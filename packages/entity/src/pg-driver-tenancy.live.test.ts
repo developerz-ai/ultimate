@@ -194,7 +194,10 @@ describe.skipIf(!hasPostgres)('live · postgres · tenancy', () => {
     await tag(yours.id, other, 'urgent');
 
     // The whole point: three key columns' worth of row, none of them addressable by `delete(id)`.
-    await expect(tags().delete(mine.id, { orgId: acme })).rejects.toThrow(/deleteWhere/);
+    // The refusal names the write the typed handle has: the chain's `deleteAll()`.
+    await expect(tags().delete(mine.id, { orgId: acme })).rejects.toThrow(
+      /where\(\{ … \}\)\.deleteAll\(\) to remove/,
+    );
 
     // A filter matching nothing is 0, not a throw and not a full-table delete.
     expect(await tags().deleteWhere({ invoiceId: mine.id, label: 'absent' }, { orgId: acme })).toBe(
@@ -239,7 +242,7 @@ describe.skipIf(!hasPostgres)('live · postgres · tenancy', () => {
 
     // `update(id, patch)` cannot address any of these — the defect, against a real server.
     await expect(tags().update(mine.id, { note: 'x' }, { orgId: acme })).rejects.toThrow(
-      /updateWhere/,
+      /where\(\{ … \}\)\.updateAll\(patch\) to patch/,
     );
 
     // Nothing matched is 0: not a throw, and not a table-wide write.

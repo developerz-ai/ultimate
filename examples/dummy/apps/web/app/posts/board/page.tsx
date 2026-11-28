@@ -125,7 +125,11 @@ export const config = defineRoute({
   // `Presence` (a card moved into another column fades in, the first paint does not), and a move
   // runs through `layout()` so the cards that shift slide into the gap instead of jumping. Raised
   // 121.5kb → 129.5kb.
-  budget: { js: '129.5kb' },
+  // measured: 132846 B (2026-11-28; x build --target static, against 132,116) — why: every island that
+  // builds an error carries core's registry, which now derives an error's docs link per code
+  // (`errorDocsUrl`, a framework code only) and treats `docs` as optional — about +120 B in each —
+  // with the rest of the growth from the merged 31.53.0 runtime. Raised 129.5kb → 129.8kb.
+  budget: { js: '129.8kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });

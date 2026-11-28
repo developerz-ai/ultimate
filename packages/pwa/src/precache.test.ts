@@ -39,16 +39,20 @@ describe('buildPrecacheManifest', () => {
   });
 
   test('the shell trio and `dataUrl` are gone: a hand-built one adds no entry', () => {
-    const manifest = buildPrecacheManifest({
+    const withData = buildPrecacheManifest({
       buildId: 'b1',
-      routes: [
-        // @ts-expect-error `PwaRoute.dataUrl` left in 32.0.0
-        { ...routes[0], dataUrl: '/_x/data/home.json' },
-      ],
+      // @ts-expect-error `PwaRoute.dataUrl` left in 32.0.0
+      routes: [{ ...routes[0], dataUrl: '/_x/data/home.json' }],
+    });
+    expect(withData.entries.map((e) => e.url)).toEqual(['/']);
+
+    const withShell = buildPrecacheManifest({
+      buildId: 'b1',
+      routes: [],
       // @ts-expect-error `shellUrl` left in 32.0.0
       shellUrl: '/_x/shell.html',
     });
-    expect(manifest.entries.map((e) => e.url)).toEqual(['/']);
+    expect(withShell.entries).toEqual([]);
   });
 
   /**

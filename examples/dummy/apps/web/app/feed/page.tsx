@@ -265,7 +265,11 @@ export const config = defineRoute({
   // into view (`inView`) and the rows that arrive together start one beat apart (`stagger`), both
   // over `animate` on the motion tokens, so a stilled page shows every row at rest. Raised
   // 214.7kb → 220.5kb.
-  budget: { js: '220.5kb' },
+  // measured: 226028 B (2026-11-28; x build --target static, against 225,123) — why: every island that
+  // builds an error carries core's registry, which now derives an error's docs link per code
+  // (`errorDocsUrl`, a framework code only) and treats `docs` as optional — about +120 B in each —
+  // with the rest of the growth from the merged 31.53.0 runtime. Raised 220.5kb → 220.8kb.
+  budget: { js: '220.8kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

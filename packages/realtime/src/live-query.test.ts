@@ -158,7 +158,7 @@ describe('live queries', () => {
       .subscribe({ socket: alice.socket, name: 'liveFed', input: null })
       .then(
         () => null,
-        (thrown: unknown) => thrown as { cause: string; fix: string; docs: string },
+        (thrown: unknown) => thrown as { code: string; cause: string; fix: string; docs: string },
       );
     if (error === null) expect.unreachable('expected the subscribe to be refused');
     expect(error.cause).toContain('liveFed');

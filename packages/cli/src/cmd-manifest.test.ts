@@ -8,7 +8,6 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { resetActions } from '@ultimat3/action';
-import { errorDocsUrl } from '@ultimat3/core';
 import { clearRegistry as clearEntities } from '@ultimat3/entity';
 import { resetJobs, resetTasks } from '@ultimat3/jobs';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
@@ -23,6 +22,7 @@ import { REQUIRED_BUN } from './app-root';
 import { manifestCommand } from './cmd-manifest';
 import { VERIFY_STEPS } from './cmd-verify';
 import type { CommandContext } from './command';
+import { expectDocsLink } from './docs-link-fixture';
 import { msg } from './messages';
 import type { FlagValue } from './parse';
 import { processRoot } from './process-root-fixture';
@@ -152,7 +152,7 @@ describe('unit · x manifest', () => {
     expect(result.ok).toBe(false);
     expect(result.summary).toBe(msg('cli.manifest.stale'));
     expect(result.findings?.map((finding) => finding.code)).toEqual(['X_MANIFEST_MISSING']);
-    expect(result.findings?.[0]?.docs).toBe(errorDocsUrl(result.findings?.[0]?.code));
+    expectDocsLink(result.findings?.[0]);
     expect(result.findings?.[0]?.fix).toBe('x manifest');
     expect(result.findings?.[0]?.at).toBe(MANIFEST_FILENAME);
     expect(await verified(whole)).toEqual(await checked(whole));

@@ -5,6 +5,8 @@
 import { describe, expect, test } from 'bun:test';
 import { errorDocsUrl } from '@ultimat3/core';
 import { requireBunVersion } from './app-root';
+// The table registers the cli's codes as framework-owned, which is what gives an error its docs link.
+import './error-codes';
 import {
   BadFlagError,
   BunVersionError,

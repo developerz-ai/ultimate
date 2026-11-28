@@ -54,10 +54,11 @@ export const liftToError =
         if (test === undefined) continue;
         await app.remove(testPath);
         changed.push(testPath);
-        const known = Object.hasOwn(RELEASED_GUARD_TEST_FORMS, name)
-          ? RELEASED_GUARD_TEST_FORMS[name]
-          : undefined;
-        if (known === undefined || !known.includes(guardFormHash(test))) {
+        // Hashes of public template text, never a secret: a set lookup is the right comparison.
+        const known = new Set(
+          Object.hasOwn(RELEASED_GUARD_TEST_FORMS, name) ? RELEASED_GUARD_TEST_FORMS[name] : [],
+        );
+        if (!known.has(guardFormHash(test))) {
           skipped.push({
             path: testPath,
             reason: `deleted with its rule, which is the shipped one and tested by the framework now; a case you added is gone — carry it to a test of your own`,

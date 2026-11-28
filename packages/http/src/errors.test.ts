@@ -4,7 +4,7 @@
 // that names nothing runnable.
 
 import { describe, expect, test } from 'bun:test';
-import { errorDocsUrl } from '@ultimat3/core';
+import { errorDocsUrl, hasErrorCode, registerErrorCodes } from '@ultimat3/core';
 import {
   bodyInvalid,
   buildSkew,
@@ -131,6 +131,15 @@ describe('bodyInvalid', () => {
     expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
+
+// `X_UNAUTHENTICATED` is borrowed: `@ultimat3/auth` registers it, and http never does. An app that
+// loads auth has its page link; this suite stands in for that registration.
+if (!hasErrorCode('X_UNAUTHENTICATED')) {
+  registerErrorCodes(
+    { X_UNAUTHENTICATED: { title: 'a request carries no usable credential' } },
+    { owner: 'framework' },
+  );
+}
 
 describe('unauthenticated', () => {
   test('cause names the route, fix is the exact borrowed-code text', () => {

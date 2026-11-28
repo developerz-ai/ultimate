@@ -146,6 +146,7 @@ function toRecord(fields: ReadonlyMap<string, string>): JobRecord {
     ...optional('claimedBy'),
     ...optional('traceparent'),
     ...optional('enqueuedBy'),
+    ...optional('settleResult'),
     ...(claim > 0 ? { claim } : {}),
     ...(visibleAt === undefined ? {} : { visibleAt }),
   };

@@ -200,7 +200,11 @@ export const config = defineRoute({
   // (31,904 → 32,738): a streamed soft visit scrolls to a fragment its hole brings, holds its
   // recovery while the next visit is on its way, reloads a fragment URL it must load for real,
   // and drops keep-alive frames as they arrive. Raised 109.7kb → 110.5kb.
-  budget: { js: '110.5kb' },
+  // measured: 113389 B (2026-11-28; x build --target static, against 113,150) — why: every island that
+  // builds an error carries core's registry, which now derives an error's docs link per code
+  // (`errorDocsUrl`, a framework code only) and treats `docs` as optional — about +120 B in each —
+  // with the rest of the growth from the merged 31.53.0 runtime. Raised 110.5kb → 110.8kb.
+  budget: { js: '110.8kb' },
   meta: ({ t }) => ({ title: t('app.settings.metaTitle'), robots: { index: false } }),
 });
 

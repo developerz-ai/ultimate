@@ -11,15 +11,18 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
+import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { generateMigration } from '@ultimat3/db';
 import { VERIFY_STEPS } from './cmd-verify';
+// The table registers the cli's codes as framework-owned, which is what gives a finding its docs link.
+import './error-codes';
 import { migrationSql } from './db-generate';
 import {
   checkUngeneratableMigrations,
   declaredUngeneratable,
   ungeneratableMarker,
 } from './db-ungeneratable';
+import { expectDocsLink } from './docs-link-fixture';
 import { MIGRATIONS_DIR } from './migrations';
 
 const roots: string[] = [];
@@ -59,7 +62,7 @@ describe('unit · the ungeneratable rail', () => {
     expect(finding?.cause).toContain('create trigger posts_audit');
     expect(finding?.fix).toContain(ungeneratableMarker(1));
     expect(finding?.fix).toContain(`${MIGRATIONS_DIR}/0001_init.sql`);
-    expect(finding?.docs).toBe(errorDocsUrl(finding?.code));
+    expectDocsLink(finding);
   });
 
   test('the cause carries the count, so a rewrite reads differently from a typo', async () => {

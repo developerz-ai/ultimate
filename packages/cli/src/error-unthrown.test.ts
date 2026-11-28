@@ -152,7 +152,7 @@ describe('checkErrorCodesThrownIn', () => {
 describe('the single-page names', () => {
   test('are gone from the module', async () => {
     const unthrown: Record<string, unknown> = await import('./error-unthrown');
-    expect(unthrown.declaredUnthrown).toBeUndefined();
-    expect(unthrown.checkErrorCodesThrown).toBeUndefined();
+    expect(unthrown['declaredUnthrown']).toBeUndefined();
+    expect(unthrown['checkErrorCodesThrown']).toBeUndefined();
   });
 });

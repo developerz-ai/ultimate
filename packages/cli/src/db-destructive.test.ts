@@ -10,11 +10,12 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
+import { APP_CONFIG_FILE } from '@ultimat3/core';
 import { DESTRUCTIVE_MARKER, generateMigration } from '@ultimat3/db';
 import { VERIFY_STEPS } from './cmd-verify';
 import { checkDestructiveMigrations } from './db-destructive';
 import { migrationSql } from './db-generate';
+import { expectDocsLink } from './docs-link-fixture';
 import { MIGRATIONS_DIR } from './migrations';
 
 const roots: string[] = [];
@@ -47,7 +48,7 @@ describe('unit · the destructive rail', () => {
     expect(finding?.at).toBe(`${MIGRATIONS_DIR}/0002_drop_body.sql`);
     expect(finding?.cause).toContain('alter table "post" drop column "body"');
     expect(finding?.fix).toContain(DESTRUCTIVE_MARKER);
-    expect(finding?.docs).toBe(errorDocsUrl(finding?.code));
+    expectDocsLink(finding);
   });
 
   test('the marker clears the file', async () => {

@@ -162,6 +162,7 @@ describe('an action input carrying an undeclared key', () => {
       );
       expect(hostile.fix).toContain('rename');
       expect(hostile.fix).not.toContain('\n');
+      expect(hostile.fix).toContain('#');
       // After `#`: a comment to every POSIX shell, so the caller's text never runs.
       expect(hostile.fix.indexOf('rename')).toBeGreaterThan(hostile.fix.indexOf('#'));
     }

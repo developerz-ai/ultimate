@@ -24,6 +24,7 @@ import {
   seedTotals,
   selectSeeds,
 } from './db-seed';
+import { expectDocsLink } from './docs-link-fixture';
 import { CLI_ERROR_TITLES } from './error-codes';
 import { fixProblem } from './error-contract';
 import { exec } from './exec';
@@ -194,7 +195,7 @@ describe('unit · x db seed · which seeds this environment runs', () => {
     expect(explained?.fix).toContain('--tier dev');
     expect(explained?.fix).toContain('--json');
     expect(fixProblem(explained?.fix ?? '')).toBeUndefined();
-    expect(explained?.docs).toBe(errorDocsUrl(explained?.code));
+    expectDocsLink(explained);
   });
 
   test('naming the tier is the consent: --tier dev runs it in production', () => {

@@ -70,6 +70,8 @@ describe('unit · shipped guard · repo-unbounded', () => {
   // template takes no severity, and only the gating text reads as current (`repo-unbounded-error`).
   test('there is no report-only form: one template, and it is the only current text', () => {
     expect(repoUnboundedGuardFiles.length).toBe(0);
-    expect(shippedGuardSources('repo-unbounded')).toEqual([shippedGuardSource('repo-unbounded')]);
+    const current = shippedGuardSource('repo-unbounded');
+    if (current === undefined) return expect.unreachable('repo-unbounded ships a current text');
+    expect(shippedGuardSources('repo-unbounded')).toEqual([current]);
   });
 });
