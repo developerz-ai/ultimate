@@ -24,11 +24,19 @@ export const NAMED_ROLES: Readonly<Record<'role' | 'internalRole', readonly stri
     'spinbutton',
     'tab',
     'menuitem',
+    'menuitemcheckbox',
+    'menuitemradio',
+    'listbox',
+    'option',
+    'treeitem',
     'image',
     'heading',
   ],
   internalRole: ['Iframe', 'DisclosureTriangle'],
 };
+
+/** What the browser calls an element no tag or `role` gave a meaning. */
+const UNROLED: readonly string[] = ['generic', 'none'];
 
 /** The document itself: an empty name is a page with no `<title>`. */
 export const DOCUMENT_ROLE = 'RootWebArea';
@@ -36,7 +44,7 @@ export const DOCUMENT_ROLE = 'RootWebArea';
 /** What a probe finding under `aria-hidden` is called: the tree pruned it, so it has no role. */
 export const FOCUSABLE_ROLE = 'focusable';
 
-export type A11yRule = 'name' | 'title' | 'lang' | 'aria-hidden-focus';
+export type A11yRule = 'name' | 'title' | 'lang' | 'aria-hidden-focus' | 'focusable-no-role';
 
 /** One element that fails, as the error tells it and as an `allow` entry matches it. */
 export interface A11yFinding {
@@ -56,7 +64,13 @@ const blank = (text: string): boolean => text.trim() === '';
 
 /** The rule a tree node breaks, or undefined. Only an UNIGNORED node is in the reader's tree. */
 export const ruleFor = (node: AxTreeNode): A11yRule | undefined => {
-  if (node.ignored || !blank(node.name)) return undefined;
+  if (node.ignored) return undefined;
+  // The browser says the node takes focus and names no role for it: a `<div tabindex="0">`.
+  // A labelled `<section>` is a `region` to the browser, so it passes; no DOM heuristic here.
+  if (node.focusable === true && node.roleType === 'role' && UNROLED.includes(node.role)) {
+    return 'focusable-no-role';
+  }
+  if (!blank(node.name)) return undefined;
   if (node.roleType === 'internalRole' && node.role === DOCUMENT_ROLE) return 'title';
   const named =
     node.roleType === 'role'

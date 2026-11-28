@@ -29,7 +29,7 @@ export type { DoctorProbe } from './cmd-doctor';
 export type { GenerateOptions, Generator } from './cmd-generate';
 export { GENERATORS, generate, writeFiles } from './cmd-generate';
 export { newCommand, planNewApp, writeNewApp } from './cmd-new';
-export { PLANNED_COMMANDS, PLANNED_SUBCOMMANDS, plannedSubcommand } from './cmd-planned';
+export { PLANNED_COMMANDS, PLANNED_SUBCOMMANDS } from './cmd-planned';
 export { runVerify, VERIFY_STEPS, verifyCommand, verifyStepNames } from './cmd-verify';
 export type { CliCommand } from './command';
 export { failed, ok } from './command';
@@ -52,17 +52,14 @@ export type { ErrorCodePage } from './error-contract';
 export {
   BANNED_PHRASES,
   COMMAND_TOKENS,
-  checkErrorCodeDocs,
   checkErrorCodeDocsIn,
-  checkErrorCodeRegistry,
   checkErrorCodeRegistryIn,
   checkErrorFixes,
   collectDeclaredCodes,
-  documentedCodes,
   documentedCodesIn,
   fixProblem,
 } from './error-contract';
-export { checkErrorCodesThrown, checkErrorCodesThrownIn } from './error-unthrown';
+export { checkErrorCodesThrownIn } from './error-unthrown';
 export {
   BadFlagError,
   MissingPositionalError,

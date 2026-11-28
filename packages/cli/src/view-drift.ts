@@ -2,7 +2,7 @@
 // output columns of the view the migrations created. Only a database can say what a query
 // outputs, so this reads the `drift` step's scratch replay (`schema-dump-drift.ts`), never source.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { EntityDescriptionLike } from '@ultimat3/db';
 import type { CatalogDescription } from '@ultimat3/db/schema-dump';
 import { MIGRATIONS_DIR } from './migrations';
@@ -47,7 +47,7 @@ export function viewColumnFindings(
         code: 'X_ENTITY_VIEW_DRIFT',
         cause: `${said} — its columns are ${output.join(', ')}`,
         fix: `x entities show ${quoteArg(entity.name)} --json   # then make columns name exactly the view's output, or change view.sql, and run x db gen "record ${entity.table}"`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_ENTITY_VIEW_DRIFT'),
         at: MIGRATIONS_DIR,
       },
     ];

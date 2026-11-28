@@ -152,8 +152,8 @@ describe('the search index write path, for writes that name no id', () => {
     const index = installed();
     const db = database({ notes }, { driver: mapStore() });
     await seedNotes(db);
-    await asMember(() => db.notes.updateWhere({ shelf: 'new' }, { title: 'quokka' }));
-    await asMember(() => db.notes.deleteWhere({ shelf: 'old' }));
+    await asMember(() => db.notes.where({ shelf: 'new' }).updateAll({ title: 'quokka' }));
+    await asMember(() => db.notes.where({ shelf: 'old' }).deleteAll());
     await settle();
     expect(await hits(index, notes.$name, 'zebra')).toEqual([]);
     expect(await hits(index, notes.$name, 'quokka')).toEqual([idAt(3)]);
@@ -164,7 +164,7 @@ describe('the search index write path, for writes that name no id', () => {
     const db = database({ notes }, { driver: memoryDriver() });
     await seedNotes(db);
     expect(await hits(index, notes.$name, 'zebra')).toEqual([idAt(1), idAt(2), idAt(3)]);
-    expect(await asMember(() => db.notes.deleteWhere({ shelf: 'old' }))).toBe(2);
+    expect(await asMember(() => db.notes.where({ shelf: 'old' }).deleteAll())).toBe(2);
     await settle();
     expect(await hits(index, notes.$name, 'zebra')).toEqual([idAt(3)]);
   });
@@ -173,7 +173,7 @@ describe('the search index write path, for writes that name no id', () => {
     const index = installed();
     const db = database({ notes }, { driver: memoryDriver() });
     await seedNotes(db);
-    await asMember(() => db.notes.updateWhere({ shelf: 'old' }, { title: 'quokka' }));
+    await asMember(() => db.notes.where({ shelf: 'old' }).updateAll({ title: 'quokka' }));
     await settle();
     expect(await hits(index, notes.$name, 'quokka')).toEqual([idAt(1), idAt(2)]);
     expect(await hits(index, notes.$name, 'zebra')).toEqual([idAt(3)]);
@@ -229,7 +229,7 @@ describe('the search index write path, for writes that name no id', () => {
     const db = database({ drafts }, { driver: memoryDriver() });
     await asMember(() => db.drafts.insert({ id: idAt(1), orgId: ORG, title: 'zebra' }));
     await settle();
-    await asMember(() => db.drafts.deleteWhere({ title: 'zebra' }));
+    await asMember(() => db.drafts.where({ title: 'zebra' }).deleteAll());
     await settle();
     expect(await hits(index, drafts.$name, 'zebra')).toEqual([]);
   });
@@ -256,7 +256,7 @@ describe('the search index write path, for writes that name no id', () => {
     );
     await settle();
     expect((await hits(index, labels.$name, 'zebra')).length).toBe(2);
-    await asMember(() => db.labels.deleteWhere({ name: 'red' }));
+    await asMember(() => db.labels.where({ name: 'red' }).deleteAll());
     await settle();
     expect(await hits(index, labels.$name, 'zebra')).toEqual([JSON.stringify([ORG, 'blue'])]);
   });
@@ -270,7 +270,7 @@ describe('the search index write path, for writes that name no id', () => {
       driver
         .transactor()
         .run(async () => {
-          await db.notes.deleteWhere({ shelf: 'old' });
+          await db.notes.where({ shelf: 'old' }).deleteAll();
           // The rollback is the transactor's answer to a rejected unit of work: input, not a verdict.
           return Promise.reject(new RangeError('rolled back on purpose'));
         })

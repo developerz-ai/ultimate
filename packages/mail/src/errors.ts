@@ -61,6 +61,7 @@ export const MAIL_ERROR_TITLES: Readonly<Record<MailErrorCode, string>> = {
 // to fail as X_ERROR_CODE_DUPLICATE, not quietly keep whichever title was registered first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(MAIL_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /**
@@ -103,9 +104,7 @@ export class MailError extends UltimateError {
   override readonly name = 'MailError';
 
   // No `docs:`. `UltimateError` fills it from `describeErrorCode(code).docs`, which is
-  // `@ultimat3/core`'s `ERROR_DOCS_URL` — one page for every code, never one per code, because
-  // `wiki/` is the framework's only public documentation surface and a code lives there in a TABLE
-  // ROW, which has no anchor. The `https://ultimate.dev/errors/<code>` link this class built until
+  // `@ultimat3/core`'s `errorDocsUrl(code)` — one page per code, served by the docs site. The `https://ultimate.dev/errors/<code>` link this class built until
   // 9.x answered 404, host included, on every error mail has ever thrown.
   constructor(init: MailErrorInit) {
     super({

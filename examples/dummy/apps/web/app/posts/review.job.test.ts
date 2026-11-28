@@ -323,10 +323,9 @@ jobTest(
       return expect.unreachable('the lost attempt left no checkpoint to tamper with');
     }
     // What a prompt bump or a rotated secret does to a stored handle: its signature no longer holds.
-    await db.postReviewRuns.updateWhere(
-      { orgId: draft.orgId, postId: draft.id },
-      { checkpoint: { ...(checkpoint as Record<string, unknown>), turns: 0 } as typeof checkpoint },
-    );
+    await db.postReviewRuns.where({ orgId: draft.orgId, postId: draft.id }).updateAll({
+      checkpoint: { ...(checkpoint as Record<string, unknown>), turns: 0 } as typeof checkpoint,
+    });
 
     clock.advance('1h');
     const trace = await runJobs.drain();

@@ -91,10 +91,10 @@ export async function treatPageWithHistory(
       }
       const written =
         step.treatment === 'delete'
-          ? await table.deleteWhere(filter)
+          ? await table.where(filter).deleteAll()
           : anonymize === undefined
             ? 0
-            : await table.updateWhere(filter, anonymize);
+            : await table.where(filter).updateAll(anonymize);
       if (step.history !== undefined) {
         add(step.history, await purgeImages(reader, step.history, property, value));
       }

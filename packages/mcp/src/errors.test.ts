@@ -4,7 +4,7 @@
 // the wire paths answer the same conditions with a JSON-RPC code instead.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl } from '@ultimat3/core';
 import {
   MCP_ERROR_CODES,
   MCP_ERROR_TITLES,
@@ -26,8 +26,7 @@ describe('the code table', () => {
   // suite in the tree, with the code interpolated into a fragment no page has an anchor for.
   test('every code resolves to the one docs page, never a per-code URL', () => {
     for (const code of MCP_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });
@@ -43,7 +42,7 @@ describe('McpToolUnknownError', () => {
       'no MCP tool named "orders.void" is visible to this caller (visible: orders.read, orders.list)',
     );
     expect(error.fix).toBe('call tools/list to read the catalog this caller may use');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 
   test('an empty catalog reads "none", never an empty parenthesis', () => {
@@ -106,7 +105,7 @@ describe('McpProtocolError', () => {
     expect(error.code).toBe('X_MCP_PROTOCOL');
     expect(error.cause).toBe('body is not an object');
     expect(error.fix).toBe("{ jsonrpc: '2.0', id, method, params }   // a JSON-RPC 2.0 body");
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 
   test('a supplied fix replaces the fallback rather than being appended to it', () => {

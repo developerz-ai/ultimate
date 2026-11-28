@@ -33,8 +33,8 @@ export interface ResumeOntoDeps {
 /**
  * The frame a resuming subscriber needs and the cursor it is seated under. The caller has already
  * established that `cursor` names THIS window — a cursor is client data, and one minted for another
- * window is a cold start, never a replay of a ring this window does not own — and that its `sig`,
- * when it carries one, is this cursor's and this subscriber's (`CursorTrust.admits`).
+ * window is a cold start, never a replay of a ring this window does not own — and that it carries
+ * a `sig` minted for this cursor and this subscriber (`CursorTrust.admits`).
  */
 export async function resumeOnto(
   deps: ResumeOntoDeps,

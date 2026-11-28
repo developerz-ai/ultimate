@@ -293,13 +293,12 @@ A live query without a `.limit()` is `X_QUERY_LIVE_UNBOUNDED` wherever its sourc
 
 **A patched row lands where `order by` returns it** (`As of 2026-10`). The matcher, `from()`'s in-memory execution and the cursor fallback compare two values by the column's DECLARED kind, through `@ultimat3/entity`'s own comparator — `@ultimat3/query` has none. A `bigint()` or `decimal()` column orders by its digits (its row value is decimal text: `'9'` before `'10'`), a `uuid()` is a value whatever its case, a `timestamp()` is an instant. The kinds resolve from the entity declared on the table `from(name, …)` names; a relation no entity declares has none, and its digits compare as text — as a `text` column's do. A custom `SqlSource` calling `compareRows`, `matchesFilter` or `isAfterKey` passes `kindsOf(shape.entity)`; `compareValues` is gone.
 
-**A text order is warned until it is code-point order**, `As of 31.11.0`. The matcher orders a
+**A text order is refused until it is code-point order**, `As of 32.0.0`. The matcher orders a
 text value by code point; Postgres orders it by the column's collation, and on an
 `en_US.utf8` cluster that is `apple` before `Banana`. A patched row then lands where the next read
 does not put it, and a full window evicts the wrong row. So a live query ordered by a declared text
-column — `text()`, or `enumerated()`, `url()`, `tz()`, `locale()`, which store text — not declared `.collate('C')` logs `query.live.order_collation` (`X_LIVE_ORDER_COLLATION`) at
-subscribe — in development and test, once per query, never thrown; staging and production are
-silent (`packages/query/src/live-collation.ts`). A refusal at subscribe is planned for `next`.
+column — `text()`, or `enumerated()`, `url()`, `tz()`, `locale()`, which store text — not declared `.collate('C')` is refused at subscribe with `X_LIVE_ORDER_COLLATION`, in every
+environment (`packages/query/src/live-collation.ts`).
 
 | Fix | Cost |
 |---|---|

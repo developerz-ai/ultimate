@@ -92,4 +92,5 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(REALTIME_PAGE_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );

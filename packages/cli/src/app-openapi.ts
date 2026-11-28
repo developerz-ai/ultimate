@@ -17,7 +17,7 @@ import {
   mountOpenApi,
   serializeOpenApi,
 } from '@ultimat3/action';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { bearerMount } from '@ultimat3/http';
 import type { Manifest } from '@ultimat3/manifest';
 import { queryOpenApiPaths } from '@ultimat3/query';
@@ -112,7 +112,7 @@ export async function openApiStaleness(
         ? `${artifact.file} does not match the actions the code registers`
         : `${artifact.file} is declared by a bearer mount and has not been written`,
       fix: 'x manifest',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_MANIFEST_STALE'),
       at: artifact.file,
     });
   }

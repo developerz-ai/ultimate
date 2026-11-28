@@ -3,7 +3,7 @@
 // token check before the handshake, the per-actor cap, the beat, the frame limit and the drain.
 // Pure over the `boundaries` step's one read; masked, so a comment or a string never matches.
 
-import { ERROR_DOCS_URL, maskLiterals } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals } from '@ultimat3/core';
 import type { SourceFile } from './app-boundaries';
 import { commentSafe } from './comment-safe';
 import type { Finding } from './output';
@@ -63,7 +63,7 @@ export function handRolledSocketFindings(files: readonly SourceFile[]): readonly
         code: 'X_SOCKET_HAND_ROLLED',
         cause: `${path}:${String(line)} upgrades a websocket itself, so the token check before the handshake, the per-actor cap, the heartbeat, the frame limit and the drain are the app's to remember — and the boot never serves it on the web listener`,
         fix: `x verify --only boundaries --json   # in ${commentSafe(path)}, delete the upgrade and declare the socket: export const link = deviceSocket({ path, resolveToken, onFrame }) from @ultimat3/realtime/server`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_SOCKET_HAND_ROLLED'),
         at: path,
         meta: { line },
       },

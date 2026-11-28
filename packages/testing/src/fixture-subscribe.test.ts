@@ -305,7 +305,9 @@ describe(testName('unit', 'the subscribe fixture drives a whole sync node'), () 
       { orgId: ACME },
       member('m1', ACME),
     );
-    await as(member('m1', ACME), () => db.notes.updateWhere({ orgId: ACME }, { title: 'swept' }));
+    await as(member('m1', ACME), () =>
+      db.notes.where({ orgId: ACME }).updateAll({ title: 'swept' }),
+    );
     await feed.settled();
 
     // Nothing was delivered as a patch — the point is that the subscriber is not told "no change".

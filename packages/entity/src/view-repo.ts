@@ -3,6 +3,7 @@
 // before any statement exists, in both drivers, because both return through `appendOnlyRepo`. Reads pass through untouched; a spread keeps `MemoryRepo.reset()`.
 
 import { renderFixShellArg } from '@ultimat3/core';
+import { spelledCall } from './append-only-errors';
 import { EntityError } from './entity-error';
 import type { Repo } from './repo';
 
@@ -25,7 +26,7 @@ const WRITES = [
 export const viewReadOnly = (entityName: string, operation: string): EntityError =>
   new EntityError({
     code: 'X_ENTITY_VIEW_READ_ONLY',
-    cause: `${entityName}.${operation}() — ${entityName} is a view (entity({ view })), a relation Postgres derives from its query, and no row of it can be written`,
+    cause: `${entityName}.${spelledCall(operation)}() — ${entityName} is a view (entity({ view })), a relation Postgres derives from its query, and no row of it can be written`,
     fix: `x entities show ${renderFixShellArg(entityName, '<entity>')} --json   # write the table its view.sql reads; the view answers on the next read (materialized: after its refreshView job runs)`,
   });
 

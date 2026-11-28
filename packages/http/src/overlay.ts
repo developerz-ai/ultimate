@@ -91,7 +91,7 @@ export const renderOverlay = (error: unknown, meta: OverlayMeta = {}): string =>
     <dl>
       <dt>cause</dt><dd>${escapeHtml(facts.cause)}</dd>
       <dt>fix</dt><dd><code>${escapeHtml(facts.fix)}</code></dd>
-      <dt>docs</dt><dd>${docsLink(facts.docs)}</dd>
+      ${facts.docs === undefined ? '' : `<dt>docs</dt><dd>${docsLink(facts.docs)}</dd>`}
       ${where === '' ? '' : `<dt>route</dt><dd>${escapeHtml(where)}</dd>`}
       ${meta.requestId === undefined ? '' : `<dt>request</dt><dd>${escapeHtml(meta.requestId)}</dd>`}
       ${

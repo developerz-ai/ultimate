@@ -107,7 +107,7 @@ describe('sealedRepo', () => {
     const named = db.secrets.where({ token: 'hunter2' } as never);
     expect(await codeOf(() => named.updateAll({ label: 'x' }))).toBe('X_ENTITY_SEALED_PREDICATE');
     expect(await codeOf(() => named.deleteAll())).toBe('X_ENTITY_SEALED_PREDICATE');
-    expect(await codeOf(() => db.secrets.deleteWhere({ token: 'hunter2' } as never))).toBe(
+    expect(await codeOf(() => db.secrets.where({ token: 'hunter2' } as never).deleteAll())).toBe(
       'X_ENTITY_SEALED_PREDICATE',
     );
   });

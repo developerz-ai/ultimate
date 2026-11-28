@@ -49,14 +49,14 @@ describe('memory · purging a history table', () => {
     await db.posts.update(id(1), { title: 'b' }, scope);
     await db.posts.insert({ id: id(2), orgId: ORG, title: 'c' }, scope);
     expect(await inOrg(() => db.postsHistory.count())).toBe(3);
-    const erase = () => db.postsHistory.deleteWhere({ rowId: id(1) }, scope);
+    const erase = () => db.postsHistory.where({ rowId: id(1) }).deleteAll(scope);
     expect(await codeOf(erase)).toBe('X_ENTITY_APPEND_ONLY');
     expect(await codeOf(() => purgingHistory(other.$name, erase))).toBe('X_ENTITY_APPEND_ONLY');
     // A purge scope never opens the history table to a rewrite, only to the delete.
     expect(
       await codeOf(() =>
         purgingHistory(postsHistory.$name, () =>
-          db.postsHistory.updateWhere({ rowId: id(2) }, { rowId: id(9) }, scope),
+          db.postsHistory.where({ rowId: id(2) }).updateAll({ rowId: id(9) }, scope),
         ),
       ),
     ).toBe('X_ENTITY_APPEND_ONLY');
@@ -73,7 +73,7 @@ describe('memory · purging a history table', () => {
     await ledgerDb.plain.insert({ id: id(5), amount: '1' });
     expect(
       await codeOf(() =>
-        purgingHistory(plain.$name, () => ledgerDb.plain.deleteWhere({ id: id(5) })),
+        purgingHistory(plain.$name, () => ledgerDb.plain.where({ id: id(5) }).deleteAll()),
       ),
     ).toBe('X_ENTITY_APPEND_ONLY');
   });

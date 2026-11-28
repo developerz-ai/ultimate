@@ -18,7 +18,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   APP_CONFIG_FILE,
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   isJsonObject,
   renderThrowable,
   UltimateError,
@@ -40,7 +40,7 @@ import { corpusHash } from './verify-shard';
 import { judgeSkips } from './verify-skip-ceiling';
 import { ranNothingReason, skipLines } from './verify-skip-reason';
 import { GATE_COMMAND, VERIFY_STEP_NAMES } from './verify-step';
-import { judgeUnrun, skipWhy } from './verify-strict';
+import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
 
 /**
  * A part handed to `x verify merge` that is not an `x verify --json` document. `command` is the
@@ -174,7 +174,7 @@ const gapsFor = (command: string): Gaps => {
         code: 'X_VERIFY_MERGE_INCOMPLETE',
         cause,
         fix,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_VERIFY_MERGE_INCOMPLETE'),
         ...(at === undefined ? {} : { at }),
         meta,
       };
@@ -352,7 +352,7 @@ function mergeStep(
       ? judgeSkips(name, tests, floor?.skipCeiling, {
           // Every shard had its database: one that had none skipped by design, as a whole run would.
           strictWithDatabase:
-            floor?.strict === true &&
+            isStrict(floor) &&
             required &&
             sharded.every((entry) => entry.step.services === 'reached'),
         })

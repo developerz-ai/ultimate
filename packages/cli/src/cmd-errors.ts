@@ -36,7 +36,7 @@ const asJson = (explanation: ErrorExplanation, reader?: ReaderOptions): JsonValu
     code: explanation.code,
     cause: explanation.cause,
     fix: fixForReader(explanation.fix, reader),
-    docs: explanation.docs,
+    ...(explanation.docs === undefined ? {} : { docs: explanation.docs }),
     site: site === undefined ? null : { at: site.at, line: site.line },
   };
 };
@@ -45,7 +45,7 @@ const asJson = (explanation: ErrorExplanation, reader?: ReaderOptions): JsonValu
 const detailLines = (explanation: ErrorExplanation, reader?: ReaderOptions): readonly string[] => [
   `  cause: ${singleLine(explanation.cause)}`,
   `  fix:   ${singleLine(fixForReader(explanation.fix, reader))}`,
-  `  docs:  ${singleLine(explanation.docs)}`,
+  ...(explanation.docs === undefined ? [] : [`  docs:  ${singleLine(explanation.docs)}`]),
 ];
 
 /**
@@ -96,9 +96,15 @@ const appCodeResult = (declared: AppCodeExplanation): CommandResult => ({
   lines: [
     `  status:   ${declared.status ?? 'off-socket'}`,
     ...(declared.site === null ? [] : [`  declared: ${declared.site.at}:${declared.site.line}`]),
-    `  docs:     ${singleLine(declared.docs)}`,
+    ...(declared.docs === undefined ? [] : [`  docs:     ${singleLine(declared.docs)}`]),
   ],
-  data: { ...declared },
+  data: {
+    code: declared.code,
+    title: declared.title,
+    ...(declared.docs === undefined ? {} : { docs: declared.docs }),
+    status: declared.status,
+    site: declared.site,
+  },
 });
 
 /**

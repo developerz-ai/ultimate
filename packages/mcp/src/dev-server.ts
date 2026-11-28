@@ -110,7 +110,8 @@ export interface ErrorExplanation {
   readonly code: string;
   readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  /** The docs-site page of a framework code; an app's own code has none. */
+  readonly docs?: string | undefined;
 }
 
 export interface VerifyStep {

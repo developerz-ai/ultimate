@@ -1,7 +1,7 @@
 // The handshake cookie has ONE name and ONE format, shared by `oauthLogin`'s legs and the exported
 // `handshakeCookie` family: either leg can be the built-in one and the other hand-built. A 31.1
 // adopter mounted `oauthLogin().start` with a custom callback over `readHandshakeCookie` and the
-// state was never found — the two wrote `__Host-x_sso_<p>` and read `__Host-x_oauth_<p>`.
+// state was never found — the two wrote `__Host-x_sso_<p>` and read `__Host-x_oauth_<p>`. (The latter was dropped in 32.0.0.)
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock, isUltimateError } from '@ultimat3/core';
@@ -110,35 +110,27 @@ describe('one handshake cookie for every reader and writer', () => {
   });
 });
 
-describe('the __Host-x_oauth_<p> cookie (31.1 and before), for one release', () => {
+describe('the __Host-x_oauth_<p> cookie (31.1 and before) is gone', () => {
   const LEGACY = '__Host-x_oauth_github';
 
-  test('a handshake an old pod sealed under __Host-x_oauth_<p> still opens', () => {
-    const handshake = handBuilt();
-    const request = withCookie(`${LEGACY}=${sealHandshake(handshake, seal)}`);
-    expect(readHandshakeCookie(request, 'github', seal)).toEqual(handshake);
+  test('a handshake an old pod sealed under __Host-x_oauth_<p> is not read', () => {
+    const request = withCookie(`${LEGACY}=${sealHandshake(handBuilt(), seal)}`);
+    expect(codeOf(() => readHandshakeCookie(request, 'github', seal))).toBe(
+      'X_OAUTH_STATE_INVALID',
+    );
   });
 
-  test('the current cookie wins when a browser carries both', () => {
-    const old = handBuilt();
+  test('the current cookie opens even when a browser still carries the old one', () => {
     const fresh = handBuilt();
     const request = withCookie(
-      `${LEGACY}=${sealHandshake(old, seal)}; ${pair(handshakeCookie(fresh, seal))}`,
+      `${LEGACY}=${sealHandshake(handBuilt(), seal)}; ${pair(handshakeCookie(fresh, seal))}`,
     );
     expect(readHandshakeCookie(request, 'github', seal).state).toBe(fresh.state);
   });
 
-  test('a custom name still opens the old format written under it', () => {
-    const handshake = handBuilt();
-    const request = withCookie(`mine=${sealHandshake(handshake, seal)}`);
-    expect(readHandshakeCookie(request, 'github', { ...seal, name: 'mine' })).toEqual(handshake);
-  });
-
-  test('the legacy cookie is still signed: a forged one is refused', () => {
-    const request = withCookie(
-      `${LEGACY}=${sealHandshake(handBuilt(), { ...seal, secret: 'b'.repeat(32) })}`,
-    );
-    expect(codeOf(() => readHandshakeCookie(request, 'github', seal))).toBe(
+  test('the old seal format under a custom name is refused too', () => {
+    const request = withCookie(`mine=${sealHandshake(handBuilt(), seal)}`);
+    expect(codeOf(() => readHandshakeCookie(request, 'github', { ...seal, name: 'mine' }))).toBe(
       'X_OAUTH_STATE_INVALID',
     );
   });

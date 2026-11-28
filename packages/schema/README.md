@@ -286,7 +286,7 @@ changing the parse. Objects and array items are walked; `t.record`, `t.json()` a
 skipped (their keys are the caller's or the kind's). A `discriminatedUnion` walks only the arm its
 tag selects, so a key borrowed from a sibling arm is unknown; a plain `t.union` reports a key only
 when no arm declares it. Bounded at `MAX_ISSUES`. `@ultimat3/action` and `@ultimat3/query` run it on
-every parsed input and log `X_INPUT_UNKNOWN_KEY` (#1281); an output or a row is never walked.
+every input and refuse what it names as `X_INPUT_INVALID` (#1281); an output or a row is never walked.
 
 ## JSON Schema and coercion
 

@@ -144,7 +144,7 @@ describe('a bulk write never costs a subscriber the change after it', () => {
   test('updateWhere on the SAME table, then an insert: the subscriber holds both', async () => {
     await insertEvent(1, 'started');
     const ws = await subscribe('liveEvents');
-    await asMember(() => db.events.updateWhere({ label: 'started' }, { label: 'running' }));
+    await asMember(() => db.events.where({ label: 'started' }).updateAll({ label: 'running' }));
     await replicator.settled();
     await insertEvent(2, 'step');
     await replicator.settled();
@@ -156,7 +156,7 @@ describe('a bulk write never costs a subscriber the change after it', () => {
     await insertEvent(1, 'started');
     await insertTag(9, 'blue');
     const ws = await subscribe('liveEvents');
-    await asMember(() => db.tags.updateWhere({ label: 'blue' }, { label: 'red' }));
+    await asMember(() => db.tags.where({ label: 'blue' }).updateAll({ label: 'red' }));
     await replicator.settled();
     await insertEvent(2, 'step');
     await replicator.settled();
@@ -167,7 +167,7 @@ describe('a bulk write never costs a subscriber the change after it', () => {
   test('deleteWhere on the same table, then an insert: the deleted row is gone, the new one held', async () => {
     await insertEvent(1, 'started');
     const ws = await subscribe('liveEvents');
-    await asMember(() => db.events.deleteWhere({ label: 'started' }));
+    await asMember(() => db.events.where({ label: 'started' }).deleteAll());
     await replicator.settled();
     await insertEvent(2, 'step');
     await replicator.settled();
@@ -182,7 +182,7 @@ describe('a bulk write never costs a subscriber the change after it', () => {
     const tagsWs = await subscribe('liveTags');
     expect(reads).toEqual({ events: 1, tags: 1 });
 
-    await asMember(() => db.tags.updateWhere({ label: 'blue' }, { label: 'red' }));
+    await asMember(() => db.tags.where({ label: 'blue' }).updateAll({ label: 'red' }));
     await replicator.settled();
     await insertEvent(2, 'step');
     await insertTag(10, 'green');

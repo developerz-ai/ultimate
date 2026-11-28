@@ -330,7 +330,7 @@ input. The tenant is a fact about the work, so the job declares it.
 | `undefined` or a function on a member | absent |
 | a `bigint`, a cycle | `X_STEP_OUTPUT_UNSERIALIZABLE`, terminal: `String(id)`, the ids rather than the object graph |
 | more than a declared `job({ stepOutputMax })` bytes of JSON | `X_STEP_OUTPUT_TOO_LARGE`, terminal, nothing stored: every attempt loads every output of its run, so persist the payload and return its key or cursor |
-| more than `STEP_OUTPUT_MAX_BYTES` (256 KiB), no `stepOutputMax` declared | stored, and logged once per job and step: `jobs.step.output-too-large`, `code: 'X_STEP_OUTPUT_TOO_LARGE'`, with the fix. Refused by default from the next major |
+| more than `STEP_OUTPUT_MAX_BYTES` (256 KiB), no `stepOutputMax` declared | refused: `X_STEP_OUTPUT_TOO_LARGE`, terminal, nothing stored (since 32.0.0) |
 | a stored event the wait's `schema` refuses | `X_JOB_EVENT_INVALID`, terminal, on a hit or a replay. The error carries the issues, never the payload |
 
 A boot's bus runs on the open transaction's connection (`currentTx() ?? client`, as the outbox):
@@ -459,7 +459,7 @@ without a statement, and the iteration reopens at the cursor they left behind.
 | the checkpoint is a cursor and a count, never the page | a completed step's output is retained for the whole run — checkpointing rows would hold every processed row until the job ends |
 | `handle` is given no `step` | a step name minted inside it collides with itself on batch 2 (`X_STEP_DUPLICATE`) |
 | `handle` is given a `signal` | the run's deadline composed with the batch's own ceiling — hand it to whatever the body calls |
-| `handle` runs at least once per page | an attempt cancelled between the last row and the checkpoint replays it — write through `upsertAll` / `updateWhere`, never `count + 1` |
+| `handle` runs at least once per page | an attempt cancelled between the last row and the checkpoint replays it — write through `upsertAll` / `updateAll`, never `count + 1` |
 | `idempotencyKey` is the backfill's name | re-enqueueing a live pass is the same pass, not a second writer on one table |
 | `tenant` is required, exactly as on `job()` | a backfill IS a job. `tenant: () => orgId` scopes every page to one org; `tenant: 'none'` sweeps every tenant, and the PASS opens that cross-tenant scope — `source` is a lazy chain, so the author has nothing to wrap |
 | `batch` is refused at declaration | `0`, `1.5` and a `NaN` from an env var fail the build, not the fourth attempt |
@@ -963,7 +963,7 @@ the person's data into a before image — and needs a line like any table:
 | `subject-plan-history.ts` | which history tables a written parent reaches, and how each is treated |
 | `subject-erase-history.ts` | a parent's page and its history's rows, one transaction under `x.purge` |
 | `subject-select.ts` | a table's rows of the subject a page of parent keys at a time, through `database()` over the app's driver |
-| `subject-erase-pass.ts` | targets (fresh subject row each step), cleared keys, then each table; one step per page, each write `deleteWhere`/`updateWhere` on one key |
+| `subject-erase-pass.ts` | targets (fresh subject row each step), cleared keys, then each table; one step per page, each write a chain `deleteAll`/`updateAll` on one key |
 | `subject-export-pass.ts` | one object per page per table and target, `index.json` last; sealed columns left out, instants as ISO UTC |
 | `subjectEraseTables(subject, key, step)` | the table passes alone, under the caller's context — what `@ultimat3/testing`'s `subjectProof` drives |
 
@@ -2029,7 +2029,7 @@ export const syncAccountWatched = job({
 | The run ended | `outcome` | Carries | Row state when the hook runs |
 |---|---|---|---|
 | the body returned and the ack landed | `completed` | `input`, `result` — what `run` returned, typed from it | `done` |
-| the same, the body returned `undefined`, and the worker died before its hook returned — re-driven by the scheduler leader | `completed` | `redriven: true`, `reason: 'lost'`, `input`, `result: undefined` — the value it returned | `done` |
+| the same, and the worker died before its hook returned — re-driven by the scheduler leader | `completed` | `redriven: true`, `reason: 'lost'`, `input`, `result` — the value it returned, as JSON | `done` |
 | any ending below, its worker dead before the hook returned — re-driven | the same `outcome` | the same fields read off the row, plus `redriven: true`, `reason: 'lost'` | the same |
 | failed for good, parked in the dead-letter queue | `dead-lettered` | `input` (or `undefined`: the stored payload no longer parses), `error`, `code` | `dead` |
 | its lease lapsed on the final attempt and the claim buried it — every worker that took it died | `dead-lettered` | `input`, `error` (`LEASE_LAPSED_FINAL_ATTEMPT`), `code: undefined` — nothing was thrown. Told by the burying worker beside its claim pass — never inside it, so a `'5m'` hook cannot hold the loop past its liveness bound, and a stop waits the telling out — and only while the hook still ends inside the debt's grace — a row past it is left to the re-drive, never told by both at once; the claim records the debt in the burial's write, so a burier that dies first is re-driven | `dead` |
@@ -2046,10 +2046,10 @@ export const syncAccountWatched = job({
 | Guarantee | Stated plainly |
 |---|---|
 | when | AFTER the row is settled, by the worker whose settle landed, under the job's declared tenant; `settled.ctx` is that context |
-| how often | **at least once** per ending a worker settles, across a crash — but at most once for a completion whose body **returned a value**, since a result is never stored and a re-drive could not hand it over (at least once for those too is planned for `next`). The settle records the debt in its own write (`x_jobs.settle_owed`) — the claim too, for a row it settles itself (a final-attempt burial, an expiry), named by `ClaimOptions.settleOwed` (`burialPolicy()`); the hook's return pays it, its last failed try too. A debt older than `onSettledTimeout` × 3 (`SETTLE_GRACE_FACTOR`) is a dead worker's: the scheduler leader re-drives it, ≤ 50 a pass, every minute after a find and every 5 min after none, with `redriven: true, reason: 'lost'`. A pass starts no hook it could not finish inside the grace its take bought (`onSettledTimeout` × 2 into the pass) and stops between rows once its node stops leading or drains — a drain hands the lock back first; the rest stay owed for the next pass. Every driver records it; a custom driver without `settleDebt` runs the hook at most once |
+| how often | **at least once** per ending a worker settles, across a crash, a completion included: the settle records the debt in its own write (`x_jobs.settle_owed`) and the body's returned value beside it (`x_jobs.settle_result`, JSON text, dropped once the hook returns) — the claim too, for a row it settles itself (a final-attempt burial, an expiry), named by `ClaimOptions.settleOwed` (`burialPolicy()`); the hook's return pays it, its last failed try too. A debt older than `onSettledTimeout` × 3 (`SETTLE_GRACE_FACTOR`) is a dead worker's: the scheduler leader re-drives it, ≤ 50 a pass, every minute after a find and every 5 min after none, with `redriven: true, reason: 'lost'`. A pass starts no hook it could not finish inside the grace its take bought (`onSettledTimeout` × 2 into the pass) and stops between rows once its node stops leading or drains — a drain hands the lock back first; the rest stay owed for the next pass. Every driver records it; a custom driver without `settleDebt` runs the hook at most once |
 | inside one process | `ON_SETTLED_ATTEMPTS` (3) tries, back to back. A hook that threw halfway is run again from the top, so write it idempotent |
 | a hook that keeps throwing | logged `jobs.on-settled.failed` and reported as `X_JOB_ON_SETTLED_FAILED`. The row, the outcome, the counters and `JobExecution` are untouched |
-| `result` | the value itself, in the worker's process — never stored, never serialised. `JobExecution.result` carries the same value to a caller driving a run by hand |
+| `result` | the value itself on the worker that ran the body; on a re-drive, its JSON form (a `Date` is a string, a value JSON cannot hold is `undefined`). `JobExecution.result` carries the live value to a caller driving a run by hand |
 | what must be recorded for certain | the BODY's, inside a `step.run`, when it needs the body's own values: a completion with a `result` is not re-driven. The hook is for a notification, a status column, a usage line |
 
 ## Introspection

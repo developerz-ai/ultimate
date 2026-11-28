@@ -33,9 +33,12 @@ registerErrorRetry({
  * Registered here, not in `core-error-codes.ts`: that table rides every browser page, and only
  * this server-only module throws it — the code and the module that throws it ship together.
  */
-registerErrorCodes({
-  X_OUTBOUND_TRANSPORT_REDIRECTED: { title: 'an outbound transport followed a redirect itself' },
-});
+registerErrorCodes(
+  {
+    X_OUTBOUND_TRANSPORT_REDIRECTED: { title: 'an outbound transport followed a redirect itself' },
+  },
+  { owner: 'framework' },
+);
 
 /** What a failure may say about the call: who, how, and where, never the query or a header. */
 export interface OutboundSite {

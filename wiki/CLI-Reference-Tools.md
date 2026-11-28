@@ -139,7 +139,7 @@ Warnings about how the app is held — beside the verdict, never in it: the exit
 
 **Processes per container**, the same way (`As of 2026-11-19`): one line per role — the count a production container of it runs on this host under `ULTIMATE_PROCESSES` and the clamp that bound it, its pool plus LISTEN sessions as connections per container — then, when an external database answered, one container of each role against `max_connections`. `--json`: `data.processes` = `{ environment, cores, cpuBudget, migrateReq, roles: [{ role, count, binding, pool, listen, connections } | { role, refused }], connectionsOneOfEach, maxConnections }` (`cpuBudget`, `migrateReq`, `maxConnections` are `null` when unknown; `binding` is one of `environment`, `platform`, `role`, `cpu`, `memory`, `pool`, `shared-state`, `image`, `requested`; `refused` is the code an explicit count met). On a production or staging host only, two warnings join `data.warnings[]`: `X_PROCESSES_CPU_UNDECLARED` (no CPU quota on a multi-core host, so `auto` runs one process; fix `cpus:` on the service) and `X_PROCESSES_MIGRATE_REQ_OFF` (N > 1 with `net.ipv4.tcp_migrate_req` at 0, only where the knob exists — Linux ≥ 5.14; a kernel without it is told nothing; fix: uncomment the `sysctls:` line). A listing, never a finding ([Deployment](Deployment#processes-per-container)).
 
-**Redundant indexes**, the same way (`As of 2026-11-14`): each implicit index the entities describe that another index, the primary key or a unique invariant already leads with, still in the newest migration's snapshot, is one line — `<table>.<index> (<columns>) — <covering index>` — under a header naming `x db gen "drop redundant indexes" --drop-redundant`; `--json`: `data.redundantIndexes[]` = `{ table, name, columns, coveredBy }`, `[]` when none, absent when the app would not load or has no snapshot. A listing, never a finding: every write pays for each twice, and dropping it is a migration the app opts into.
+**Redundant indexes**, the same way (`As of 2026-11-14`): each implicit index another index, the primary key or a unique invariant already leads with that the newest migration's snapshot still holds, is one line — `<table>.<index> (<columns>) — <covering index>` — under a header naming `x db gen "drop redundant indexes"` (since 32.0.0 the entities never describe a covered index, so a plain generation writes its `drop index concurrently`); `--json`: `data.redundantIndexes[]` = `{ table, name, columns, coveredBy }`, `[]` when none, absent when the app would not load or has no snapshot. A listing, never a finding: every write pays for each twice until that migration runs.
 
 **The chart's monitoring templates**, the same way (`As of 2026-11`): an app with a `docker/helm/Chart.yaml` and no `templates/servicemonitor.yaml` or `templates/alert-rules.yaml` gets one line per missing file, then `x g chart-alerts`, which writes only those (`--json`: `data.chartAlerts`, `{ missing[], add }`). The dashboard is its own row: no `dashboards/ultimate-app.json` or `templates/dashboard-configmap.yaml` lists them, then `x g chart-dashboard` (`data.chartDashboard`, the same shape). A chart that dropped them on purpose keeps a green verdict; an app with no chart is listed nothing.
 
@@ -183,7 +183,7 @@ The output is a `CommandResult` like every other command's: `findings`, not a `c
 $ x doctor --json
 {"ok":false,"command":"doctor","summary":"1 finding(s)","findings":[{"code":"X_DB_DRIFT",
   "cause":"packages/db has a schema but no migration recorded it",
-  "fix":"x db gen \"initial\"","docs":"https://github.com/developerz-ai/ultimate/wiki/Error-Codes",
+  "fix":"x db gen \"initial\"","docs":"https://ultimate.developerz.ai/errors/X_DB_DRIFT/",
   "at":"packages/db/migrations"}],"data":{"count":1,"codes":["X_DB_DRIFT"]}}
 ```
 
@@ -537,13 +537,13 @@ $ x errors explain X_CURSOR_INVALID --json
 {"ok":true,"command":"errors","summary":"X_CURSOR_INVALID — pagination cursor is malformed…",
  "data":{"code":"X_CURSOR_INVALID","cause":"pagination cursor is malformed, tampered with or from
  another query","fix":"after: null   // drop the cursor and request the first page again",
- "docs":"https://github.com/developerz-ai/ultimate/wiki/Error-Codes",
+ "docs":"https://ultimate.developerz.ai/errors/X_CURSOR_INVALID/",
  "site":{"at":"@ultimat3/core/src/cursor.ts","line":28}}}
 ```
 
 `site` is the CLI locating a throw site in the tree — it is **not** a field the thrown error
 carries. A code raised at more than one site gets one of them, named in the `fix` line; run the
-command rather than quoting the line. `docs` is `ERROR_DOCS_URL`, the same URL for every code.
+command rather than quoting the line. `docs` is `errorDocsUrl(code)`, the docs site's page for that code.
 
 `list` enumerates every registered code, and names under `data.unavailable` any package this process could not import — a list silently missing codes is worse than one that says which. An unregistered code is `X_ERROR_CODE_UNKNOWN` with the nearest real code as its fix; the command never invents an explanation.
 

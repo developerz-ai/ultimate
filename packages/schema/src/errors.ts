@@ -4,6 +4,7 @@
 
 import { ULTIMATE_ERROR_BRAND } from './error-brand';
 import { SCHEMA_ERROR_CODES } from './error-codes';
+import { errorDocsUrl } from './error-docs';
 import { renderMetaRecord } from './render-meta';
 import type { SchemaIssueParams } from './schema-rules';
 import { formatIssues } from './standard';
@@ -52,18 +53,6 @@ function boundedCause(text: string): string {
   if (last >= 0xd800 && last <= 0xdbff) keep -= 1;
   return `${text.slice(0, keep)}... (${text.length - keep} more characters)`;
 }
-
-/**
- * The same one URL `@ultimat3/core`'s `ERROR_DOCS_URL` holds. **Keep in sync**, and read the
- * reason there — briefly: `wiki/` is the only public documentation surface, codes live on that
- * page in table ROWS, and a table row has no anchor, so there is no per-code URL to build.
- *
- * Spelled out rather than imported for the same reason `singleLine` and the brand symbol above
- * are: `schema` and `core` are both tier 0, so `schema` may not import `core` (imports go DOWN,
- * never sideways). Neither tier-0 package can check the copy against its source, so the pin
- * belongs in `@ultimat3/cli` beside `single-line-pin.test.ts` — it is NOT written yet.
- */
-const ERROR_DOCS_URL = 'https://github.com/developerz-ai/ultimate/wiki/Error-Codes';
 
 /**
  * Derived, never re-typed: the declarations in `error-codes.ts` are the single source, so a title
@@ -143,7 +132,7 @@ export class SchemaError extends Error {
     this.code = code;
     this.title = title;
     this.fix = singleLine(init.fix);
-    this.docs = singleLine(init.docs ?? ERROR_DOCS_URL);
+    this.docs = singleLine(init.docs ?? errorDocsUrl(init.code));
     this.meta = init.meta;
   }
 

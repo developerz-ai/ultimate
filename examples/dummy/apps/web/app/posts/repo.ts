@@ -266,13 +266,13 @@ export const insertLike = async (
   return { inserted: written.length > 0 };
 };
 
-/** `deleteWhere`, because `likes` has a composite key and one id cannot name the row. */
+/** `.where(…).deleteAll()`, because `likes` has a composite key and one id cannot name the row. */
 export const deleteLike = async (
   orgId: OrgId,
   postId: PostId,
   memberId: MemberId,
 ): Promise<{ deleted: boolean }> => ({
-  deleted: (await db.likes.deleteWhere({ orgId, postId, memberId })) > 0,
+  deleted: (await db.likes.where({ orgId, postId, memberId }).deleteAll()) > 0,
 });
 
 export const publishedSince = async (orgId: OrgId, since: Date): Promise<PostSummary[]> =>
@@ -438,11 +438,11 @@ export const checkpointReviewRun = (
   orgId: OrgId,
   postId: PostId,
   checkpoint: PostReviewRun['checkpoint'],
-): Promise<number> => db.postReviewRuns.updateWhere({ orgId, postId }, { checkpoint });
+): Promise<number> => db.postReviewRuns.where({ orgId, postId }).updateAll({ checkpoint });
 
 /** The run is over: its review is kept. */
 export const closeReviewRun = (orgId: OrgId, postId: PostId): Promise<number> =>
-  db.postReviewRuns.deleteWhere({ orgId, postId });
+  db.postReviewRuns.where({ orgId, postId }).deleteAll();
 
 /**
  * Every retained version of one post, oldest first — `history()`, the history table's own read, so

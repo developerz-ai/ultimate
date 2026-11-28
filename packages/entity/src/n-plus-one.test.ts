@@ -179,10 +179,10 @@ describe('a write loop, fixed by the bulk form of the same call', () => {
       'db.n1_posts.insertAll(rows)   # one statement for the whole set',
     );
     expect(write('n1_posts', 'update').fix).toBe(
-      'db.n1_posts.updateWhere(filter, patch)   # one statement for the whole set',
+      'db.n1_posts.where(filter).updateAll(patch)   # one statement for the whole set',
     );
     expect(write('n1_posts', 'delete').fix).toBe(
-      'db.n1_posts.deleteWhere(filter)   # one statement for the whole set',
+      'db.n1_posts.where(filter).deleteAll()   # one statement for the whole set',
     );
   });
 
@@ -195,7 +195,7 @@ describe('a write loop, fixed by the bulk form of the same call', () => {
   test('an op with no bulk form of its own names both, rather than guessing one', () => {
     const fix = write('n1_posts', 'insertAll').fix;
     expect(fix).toContain('db.n1_posts.insertAll(rows)');
-    expect(fix).toContain('db.n1_posts.updateWhere(filter, patch)');
+    expect(fix).toContain('db.n1_posts.where(filter).updateAll(patch)');
     expect(write('n1_posts', undefined).fix).toBe(fix);
   });
 

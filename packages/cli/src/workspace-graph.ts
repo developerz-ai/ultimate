@@ -5,7 +5,7 @@
 
 // why: Bun ships no path API; `join` builds the host-separator path to each workspace manifest.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, maskLiterals, trimTrailingSlashes } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals, trimTrailingSlashes } from '@ultimat3/core';
 import { CATALOG_PACKAGES } from './error-catalog';
 import { scanAllImports } from './import-scan';
 import type { Finding } from './output';
@@ -186,7 +186,7 @@ export const unreadableWorkspaceFinding = (path: string): Finding => ({
   code: 'X_APP_PACKAGE_INVALID',
   cause: `${path} is claimed by the root "workspaces" globs and supplies no readable "name"`,
   fix: `bun --print ${quoteArg(`JSON.parse(await Bun.file(${JSON.stringify(path)}).text()).name`)}   # must print its name: repair the JSON and the "name" until it does — or drop its directory from "workspaces" in package.json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_APP_PACKAGE_INVALID'),
   at: path,
 });
 
@@ -200,7 +200,7 @@ export const undeclaredWorkspaceDepFinding = (
   // The exact line to paste, at the version the target really carries: a `workspace:*` range would
   // resolve and then fail `checkLockstep`, which compares a sibling pin against the version.
   fix: `{ "${at.endsWith(FIXTURE_SUFFIX) ? 'devDependencies' : 'dependencies'}": { "${to.name}": "${to.version ?? '0.0.0'}" } }   // merge into ${from.dir}/package.json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_WORKSPACE_DEP_UNDECLARED'),
   at: `${from.dir}/package.json`,
 });
 
@@ -278,7 +278,7 @@ export async function checkWorkspaceDependencies(root: string): Promise<readonly
         code: 'X_PACKAGE_SHAPE',
         cause: `${path} declares ${name} in ${fields.join(', ')}, but no eligible source in ${owner.dir} imports it`,
         fix: `bun -e ${quoteArg(script)} -- ${quoteArg(path)} ${quoteArg(name)} ${quoteArg(JSON.stringify(fields))}`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_PACKAGE_SHAPE'),
         at: path,
       });
     }

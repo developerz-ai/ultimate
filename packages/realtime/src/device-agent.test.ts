@@ -213,12 +213,24 @@ describe('unit · a device agent meets a newer wire', () => {
     expect(beats).toEqual([]);
   });
 
-  test('a hello at the spoken version, or with no v, beats and stays open', async () => {
-    for (const v of [DEVICE_WIRE_VERSION, undefined]) {
-      const { closes, beats } = await against(hello(v));
-      expect(closes).toEqual([]);
-      expect(beats).toEqual([5]);
-    }
+  test('a hello at the spoken version beats and stays open', async () => {
+    const { closes, beats } = await against(hello(DEVICE_WIRE_VERSION));
+    expect(closes).toEqual([]);
+    expect(beats).toEqual([5]);
+  });
+
+  test('a hello with no v closes with X_DEVICE_WIRE_VERSION, no beat — it is never read as 1', async () => {
+    const { closes, beats } = await against(hello(undefined));
+    expect(closes).toEqual([{ code: CLOSE.versionSkew, reason: 'X_DEVICE_WIRE_VERSION' }]);
+    expect(beats).toEqual([]);
+  });
+
+  test('a hello whose v is malformed is dropped like any frame the wire does not speak', async () => {
+    const { closes, beats } = await against(
+      JSON.stringify({ type: 'hello', v: '1', heartbeatMs: 5, maxFrameBytes: 9 }),
+    );
+    expect(closes).toEqual([]);
+    expect(beats).toEqual([]);
   });
 });
 

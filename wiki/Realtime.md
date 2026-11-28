@@ -533,15 +533,15 @@ Every frame carries an LSN. The client's last-seen LSN is what makes reconnect a
 | The `sig` on a resume | What the node does | Counter (`LiveQueryRegistry`) |
 |---|---|---|
 | this cursor's, for this subscriber | resumes from it: a delta inside the window, a snapshot outside. A row really held, revoked while away, is still withdrawn | — |
-| present and not this cursor's: edited `ids` or `lsn`, another subscriber's cursor, another window's, a secret rotated since, or a value that is no sig at all | a **cold start** — one snapshot of what this subscriber may see, no replay, no `delete` for an id it named | `cursorsRefused` · `onCursorRefused` |
-| absent — no `sig` key at all: a client built before 2026-11, or one that stripped its own | resumes as it always did, ids trusted | `unsignedCursors` · `onUnsignedCursor` |
+| present and not this cursor's: edited `ids` or `lsn`, another subscriber's cursor, another window's, a secret rotated since, or a value that is no sig at all | a **cold start** — one snapshot of what this subscriber may see, no replay, no `delete` for an id it named | `cursorsRefused` · `onCursorRefused`, `sig: 'mismatched'` |
+| absent — no `sig` key at all: a client built before 31.52.0, or one that stripped its own | a **cold start**, the same: an unsigned cursor's ids are client data the node never vouched for | `cursorsRefused` · `onCursorRefused`, `sig: 'absent'` |
 
-- **No honest client sends a mismatched `sig`** — only the node mints one — so the cold start is not a break. A steady `cursorsRefused` outside a secret rotation is somebody editing cursors.
-- **The unsigned row is open on `main`**, on purpose: refusing it is a break, and it flips on `next` (an unsigned cursor cold-starts). `unsignedCursors` counts resumes that sent no `sig` — old builds, or a client stripping its own; at zero, nothing resumes unsigned.
+- **Anything but a matching `sig` is a cold start** (since 32.0.0, #1280). The `ResumeReason` is `'signature-mismatch'`, and `onCursorRefused` receives `{ qid, sid, actorId, reason: 'signature-mismatch', sig: 'absent' | 'mismatched' }` — never the ids: they are the forgery.
+- **No honest client sends a mismatched `sig`** — only the node mints one. A steady `sig: 'mismatched'` rate outside a secret rotation is somebody editing cursors; `sig: 'absent'` fades as pages built before 31.52.0 reload, each paying one snapshot.
 - **Rotating the signing secret costs every open subscription one snapshot** on its next resume, as it invalidates every pagination cursor.
 - **A subscriber's own older cursor still verifies.** It names rows it really held at that position; replaying it reveals nothing it was not sent.
 - **Never the obvious fix**: intersecting `ids` with what the policy admits now cannot tell a forged id from a row held and since revoked, and drops the withdraw the second one is owed.
-- **Optional on the wire, so no `PROTOCOL_VERSION` bump**: an older node sends no `sig` and ignores one. Only an **absent** `sig` is unsigned. One that is present and is no sig — not a string, `null`, longer than 64 characters, outside `[a-z0-9:]` — is kept by the decoder as a marker that verifies for nobody: a cold start, counted in `cursorsRefused`, never a refused frame and never the legacy path.
+- **Optional on the wire, so no `PROTOCOL_VERSION` bump**: a node before 31.52.0 sends no `sig` and ignores one, so its pages cold-start once on a newer node mid-deploy. One that is present and is no sig — not a string, `null`, longer than 64 characters, outside `[a-z0-9:]` — is kept by the decoder as a marker that verifies for nobody: `sig: 'mismatched'`, never a refused frame.
 - **Cost**: one keyed fingerprint per subscriber per patch frame, ≈ 11 µs (measured 2026-11-27, one core); the ids digest is cached per ids array, and an update moves no id.
 
 ## Inbound frame order
@@ -789,7 +789,7 @@ export const revoke = (ctx: { readonly actor: ReturnType<typeof userActor> }) =>
 | Reconnect | `deviceAgent()` (a Bun client) redials on realtime's one jittered backoff, or at the slot a `reconnect` frame assigned |
 
 **Wire.** Device → node: `{ type: 'beat' }`, `{ type: 'frame', frame }`, `{ type: 'response', id, frame }`.
-Node → device: `{ type: 'hello', heartbeatMs, maxFrameBytes }`, `{ type: 'request', id, frame }`,
+Node → device: `{ type: 'hello', v, heartbeatMs, maxFrameBytes }` (`v` required: `DEVICE_WIRE_VERSION`), `{ type: 'request', id, frame }`,
 `{ type: 'frame', frame }` (what `onFrame` returned), `{ type: 'error', code }`, and the sync
 protocol's `reconnect`.
 
@@ -836,7 +836,7 @@ the listener's websocket paths are fixed when it binds. A container scans once, 
 | `X_DEVICE_OFFLINE` | `deviceLink.request()` named a device no node holds a socket for under the caller's tenant | `x doctor --json`, then retry once the device redials |
 | `X_DEVICE_REQUEST_TIMEOUT` | the device took the request and sent no `response` with its id before `deadlineMs`; or the holding node did not confirm a `disconnect()` | a longer `deadlineMs`, or answer every request the node sends the device; a disconnect: retry, a dead holder closes on its own |
 | `X_DEVICE_FRAME_TOO_LARGE` | a device frame, or a `request()` frame, past `DEVICE_FRAME_MAX_BYTES` | split the payload, or store the bytes and send their key |
-| `X_DEVICE_WIRE_VERSION` | a `deviceAgent` read a node `hello` whose `v` is above the `DEVICE_WIRE_VERSION` it speaks (1; a hello with no `v` reads as 1). Server-only: raised in the agent, never on a browser's wire | `bun update @ultimat3/realtime` on the agent side, then restart it — or pin the node to the version the device firmware speaks |
+| `X_DEVICE_WIRE_VERSION` | a `deviceAgent` read a node `hello` whose `v` is above the `DEVICE_WIRE_VERSION` it speaks (1), or that carries no `v` at all — never read as 1 (since 32.0.0). Server-only: raised in the agent, never on a browser's wire | newer `v`: `bun update @ultimat3/realtime` on the agent side, then restart it — or pin the node to the version the device firmware speaks. No `v`: `bun update @ultimat3/realtime` on the node side, then redeploy it |
 | `X_BUILD_SKEW` | client build's contract is incompatible with the server's | reload the client; see the fix line on the error |
 
 Verbatim shapes: [`packages/realtime/src/errors.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/realtime/src/errors.ts). Full index: [Error codes](Error-Codes).

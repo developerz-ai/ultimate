@@ -41,21 +41,24 @@ export type SeoErrorCode = (typeof SEO_ERROR_CODES)[keyof typeof SEO_ERROR_CODES
  * core's `NotImplementedError`, never a `SeoError` carrying the code. `X_IMAGE_UNSUPPORTED` is
  * core's codec's, untitled here.
  */
-registerErrorCodes({
-  X_SEO_META_MISSING: { title: 'a site/ route is missing required metadata' },
-  X_SEO_DUPLICATE_META: { title: 'two routes share a title or description' },
-  X_SEO_META_TOO_LONG: { title: 'title or description exceeds what search results render' },
-  X_SEO_CANONICAL_MISMATCH: { title: 'canonical URL does not match the route path' },
-  X_LD_INVALID: { title: 'JSON-LD node is missing a required schema.org field' },
-  X_SITEMAP_TOO_LARGE: { title: 'sitemap exceeds the 50,000-entry protocol limit' },
-  X_IMAGE_QUERY_INVALID: { title: 'an image transform query parameter is present but unusable' },
-  X_SEO_LINK_INVALID: { title: 'a route meta link is unsafe or would fetch nothing' },
-  X_SITEMAP_ENTRY_INVALID: {
-    title: 'a sitemap entry carries a lastmod or a locale the sitemap cannot write',
+registerErrorCodes(
+  {
+    X_SEO_META_MISSING: { title: 'a site/ route is missing required metadata' },
+    X_SEO_DUPLICATE_META: { title: 'two routes share a title or description' },
+    X_SEO_META_TOO_LONG: { title: 'title or description exceeds what search results render' },
+    X_SEO_CANONICAL_MISMATCH: { title: 'canonical URL does not match the route path' },
+    X_LD_INVALID: { title: 'JSON-LD node is missing a required schema.org field' },
+    X_SITEMAP_TOO_LARGE: { title: 'sitemap exceeds the 50,000-entry protocol limit' },
+    X_IMAGE_QUERY_INVALID: { title: 'an image transform query parameter is present but unusable' },
+    X_SEO_LINK_INVALID: { title: 'a route meta link is unsafe or would fetch nothing' },
+    X_SITEMAP_ENTRY_INVALID: {
+      title: 'a sitemap entry carries a lastmod or a locale the sitemap cannot write',
+    },
+    X_SEO_LLMS_DESCRIPTION_MISSING: { title: 'a page listed in llms.txt has no description' },
+    X_SEO_OG_IMAGE_CONFLICT: { title: 'a route meta og declares both image and capture' },
   },
-  X_SEO_LLMS_DESCRIPTION_MISSING: { title: 'a page listed in llms.txt has no description' },
-  X_SEO_OG_IMAGE_CONFLICT: { title: 'a route meta og declares both image and capture' },
-});
+  { owner: 'framework' },
+);
 
 export interface SeoErrorInit {
   readonly code: SeoErrorCode;

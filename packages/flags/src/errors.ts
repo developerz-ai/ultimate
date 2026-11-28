@@ -28,6 +28,7 @@ export const FLAGS_ERROR_TITLES: Readonly<Record<FlagsErrorCode, string>> = {
 // of these codes must surface as X_ERROR_CODE_DUPLICATE, never as a silent first-wins.
 registerErrorCodes(
   Object.fromEntries(Object.entries(FLAGS_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 export class FlagsError extends UltimateError {

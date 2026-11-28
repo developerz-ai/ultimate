@@ -2,7 +2,7 @@
 // test file used to cost eight minutes and report "2 process(es) were killed" — nothing a reader
 // could run. The finding now names the file bun says a killed worker held, and its `fix:` runs it.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { InFlightRun, StepDeadline, StepExpiry, StepProgress } from './verify-deadline';
@@ -192,7 +192,7 @@ export const stepTimeoutFinding = (
       : stuck.length > 0
         ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
         : `${rerun}   # reproduce it alone; ${longer}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_VERIFY_STEP_TIMEOUT'),
     ...(stuck[0] === undefined ? {} : { at: stuck[0] }),
     meta,
   };

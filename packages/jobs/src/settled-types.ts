@@ -17,14 +17,14 @@ interface JobSettledBase {
  * The body returned and the ack landed. `result` is what it returned, on THIS attempt.
  *
  * `redriven: true` (`reason: 'lost'`): the worker whose ack landed died before its hook returned,
- * and the scheduler leader tells the hook again. A result is never stored, so only a body that
- * returned `undefined` is owed a re-drive — the value it is handed is then the true one. A
- * completion that returned a value is told at most once across a crash.
+ * and the scheduler leader tells the hook again. The result was stored with the debt as JSON
+ * (`SettleBy.settleResult`), so the value handed over is the one the body returned, as JSON reads
+ * it back — a `Date` is its ISO string; one JSON cannot hold arrives as `undefined`.
  */
 export interface JobCompleted<I, R> extends JobSettledBase {
   readonly outcome: 'completed';
   readonly input: I;
-  /** Never stored and never serialised: the value itself, handed over in the worker's process. */
+  /** The value itself on the worker that ran the body; its JSON form on a re-drive. */
   readonly result: R;
   /** Absent when the worker that settled the row tells it; `true` on the leader's re-drive. */
   readonly redriven?: true;

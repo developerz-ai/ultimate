@@ -3,7 +3,7 @@
 // and `*-fixture.ts`, so a fake, a probe or a `bun:test` helper named anything else rode into
 // every install — 20 of them across eleven packages until 2026-10. The defect is the name.
 
-import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
 import type { ClosureHost } from './import-closure';
 import { resolveSpec } from './import-closure';
 import type { Finding } from './output';
@@ -196,7 +196,7 @@ export const testOnlyShippedFinding = (module: TestOnlyModule): Finding => {
     code: 'X_PACKAGE_TEST_ONLY_SHIPPED',
     cause: `${module.path} is imported only by tests and fixtures (${shown}${more}), and "files" publishes it — test scaffolding in every install`,
     fix: `git mv ${renderFixShellArg(module.path, '<the module above>')} ${renderFixShellArg(module.path.replace(/\.ts$/, FIXTURE_SUFFIX), '<its name>-fixture.ts')}   # and update its importers`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_PACKAGE_TEST_ONLY_SHIPPED'),
     at: module.path,
     meta: { importers: [...module.importers] },
   };

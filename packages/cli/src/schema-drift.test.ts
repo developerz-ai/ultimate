@@ -391,23 +391,30 @@ describe('unit · a retired column is on the record by design', () => {
   });
 });
 
-// `x db gen --drop-redundant` leaves a covered index out of the next snapshot while the entity
-// still describes it (so an app that never asks drops nothing). The drift check reads the same
-// settled descriptions the generator diffed — or every app that opted in is red on `drift`.
-describe('unit · a covered index --drop-redundant dropped', () => {
-  test('is not missing-index drift, before the drop or after it', async () => {
+// A covered index is never described (major 32): a snapshot still holding one owes its drop, which
+// `drift` says as it says any undeclared index, and after the plain `x db gen` there is no drift.
+describe('unit · a covered index a snapshot still holds', () => {
+  test('is owed a drop until plain generation writes it, then no drift', async () => {
     await withRoot(async (root) => {
-      clearRegistry();
-      try {
+      const declare = (handWritten: boolean): void => {
+        clearRegistry();
         const tags = entity('drift_redundant_tags', { columns: { id: uuid().primaryKey() } });
         entity('drift_redundant_links', {
           columns: { tagId: uuid().references(() => tags.id), otherId: uuid() },
           primaryKey: ['tagId', 'otherId'],
+          ...(handWritten ? { indexes: [{ on: ['tagId' as const] }] } : {}),
         });
+      };
+      try {
+        declare(true);
         // The test clock is frozen, so ids share one stamp and sort by name: a < b.
         await generateAppMigration(root, { name: 'a initial' });
         expect(await checkSnapshotDrift(root)).toEqual([]);
-        const dropped = await generateAppMigration(root, { name: 'b drop', dropRedundant: true });
+        declare(false);
+        expect((await checkSnapshotDrift(root)).map((each) => each.code)).toEqual([
+          'X_DB_SCHEMA_UNDECLARED',
+        ]);
+        const dropped = await generateAppMigration(root, { name: 'b plain' });
         expect(dropped.migration?.up).toContain('drop index concurrently');
         expect(await checkSnapshotDrift(root)).toEqual([]);
       } finally {

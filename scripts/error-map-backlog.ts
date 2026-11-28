@@ -179,7 +179,8 @@ export const OFF_SOCKET: Pins = {
     'X_QUERY_ETAG_INVALID',
     'X_QUERY_TIMEOUT_INVALID',
     'X_QUERY_MAX_PAGE_INVALID',
-    // A log-only warning (action's and query's input parse): the call answers as it did.
+    // Retired, raised by nothing (#1281): an undeclared input key is refused as X_INPUT_INVALID,
+    // which owns the HTTP answer. Kept as a decision so the registered code stays classified.
     'X_INPUT_UNKNOWN_KEY',
   ],
   // tier 3 — the sync node's own vocabulary, answered on a WebSocket frame that carries a

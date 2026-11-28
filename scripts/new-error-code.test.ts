@@ -105,7 +105,7 @@ describe('a new code, registered and documented in one edit', () => {
     );
   });
 
-  test('seo: a literal registerErrorCodes({ … }) gets a { title } entry', async () => {
+  test('seo: a literal registerErrorCodes({ … }, …) gets a { title } entry', async () => {
     const dir = await fixtureRoot();
     await newErrorCode(dir, [
       'X_SEO_ALT_MISSING',
@@ -120,7 +120,10 @@ describe('a new code, registered and documented in one edit', () => {
       '--off-socket',
     ]);
     const errors = await read(dir, 'packages/seo/src/errors.ts');
-    expect(errors).toContain("  X_SEO_ALT_MISSING: { title: 'an image with no alt text' },\n});");
+    // seo's call carries `{ owner: 'framework' }`, so Biome wraps its literal one level deeper.
+    expect(errors).toContain(
+      "    X_SEO_ALT_MISSING: { title: 'an image with no alt text' },\n  },\n  { owner: 'framework' },",
+    );
     expect(transpiles(errors)).toBe(true);
   });
 });

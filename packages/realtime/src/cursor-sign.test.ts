@@ -37,7 +37,7 @@ describe('signCursor', () => {
     expect(cursorVerdict({ ...signed, ids: ['p2', 'p1'] }, alice)).toBe('signed');
   });
 
-  test('a cursor with no sig is unsigned, never refused', () => {
+  test('a cursor with no sig is unsigned — a verdict of its own, refused by CursorTrust all the same', () => {
     expect(cursorVerdict(cursor, alice)).toBe('unsigned');
   });
 });
@@ -124,29 +124,31 @@ describe('the ids digest is cached by array identity', () => {
 });
 
 describe('CursorTrust', () => {
-  test('counts and reports an unsigned cursor, and resumes it', () => {
+  test('refuses a cursor with no sig, counts it and reports it as absent', () => {
     const seen: unknown[] = [];
-    const trust = new CursorTrust({ onUnsignedCursor: (event) => seen.push(event) });
-    expect(trust.admits(cursor, alice)).toBe(true);
-    expect(trust.unsignedCursors).toBe(1);
-    expect(trust.cursorsRefused).toBe(0);
-    expect(seen).toEqual([{ qid: 'q1', sid: 'a1', actorId: 'alice' }]);
+    const trust = new CursorTrust({ onCursorRefused: (event) => seen.push(event) });
+    expect(trust.admits(cursor, alice)).toBe(false);
+    expect(trust.cursorsRefused).toBe(1);
+    expect(seen).toEqual([
+      { qid: 'q1', sid: 'a1', actorId: 'alice', reason: 'signature-mismatch', sig: 'absent' },
+    ]);
   });
 
-  test('counts and reports a refused cursor, and does not resume it', () => {
+  test('refuses a cursor whose sig is not its own, counts it and reports it as mismatched', () => {
     const seen: unknown[] = [];
     const trust = new CursorTrust({ onCursorRefused: (event) => seen.push(event) });
     const forged = { ...signCursor(cursor, alice), ids: ['p1', 'p2', 'p3'] };
     expect(trust.admits(forged, alice)).toBe(false);
     expect(trust.cursorsRefused).toBe(1);
-    expect(trust.unsignedCursors).toBe(0);
-    expect(seen).toEqual([{ qid: 'q1', sid: 'a1', actorId: 'alice' }]);
+    expect(seen).toEqual([
+      { qid: 'q1', sid: 'a1', actorId: 'alice', reason: 'signature-mismatch', sig: 'mismatched' },
+    ]);
   });
 
   test('a signed cursor is admitted and counted nowhere', () => {
     const trust = new CursorTrust({});
     expect(trust.admits(signCursor(cursor, alice), alice)).toBe(true);
-    expect([trust.unsignedCursors, trust.cursorsRefused]).toEqual([0, 0]);
+    expect(trust.cursorsRefused).toBe(0);
   });
 });
 

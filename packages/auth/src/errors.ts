@@ -123,6 +123,7 @@ export const AUTH_ERROR_TITLES: Readonly<Record<AuthOwnedErrorCode, string>> = {
 // whichever package loaded first deciding what the code means.
 registerErrorCodes(
   Object.fromEntries(Object.entries(AUTH_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /** Every code an `AuthError` may carry — the owned ones and the two borrowed ones alike. */

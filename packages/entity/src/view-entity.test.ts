@@ -96,8 +96,8 @@ describe('every write to a view is refused, on both drivers', () => {
     ],
     ['update', (db) => db.totals.update(POST, { total: '2' })],
     ['delete', (db) => db.totals.delete(POST)],
-    ['deleteWhere', (db) => db.totals.deleteWhere({ postId: POST })],
-    ['updateWhere', (db) => db.totals.updateWhere({ postId: POST }, { total: '2' })],
+    ['deleteAll', (db) => db.totals.where({ postId: POST }).deleteAll()],
+    ['updateAll', (db) => db.totals.where({ postId: POST }).updateAll({ total: '2' })],
     [
       'updateWhereReturning',
       (db) => db.totals.updateWhereReturning({ postId: POST }, { total: '2' }),

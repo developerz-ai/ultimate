@@ -57,6 +57,12 @@ export const PACKAGE_REEXPORT_EXEMPT: readonly ReexportExemption[] = [
     from: '@ultimat3/schema',
     why: 'ui and flags judge a date string and depend on core, not schema: the ONE rule `t.date` and `timestamp()` use reaches them over the declared core -> schema edge instead of a second copy of it',
   },
+  {
+    at: 'packages/core/src/error-codes.ts',
+    name: 'errorDocsUrl',
+    from: '@ultimat3/schema',
+    why: "every package's error `docs:` and a hundred CLI findings reach the docs-site URL through core, which they depend on and schema they mostly do not; the one builder is schema's, over the declared core -> schema edge, and `SchemaError` needs the same one",
+  },
 ];
 
 const EXEMPT: ReadonlySet<string> = new Set(

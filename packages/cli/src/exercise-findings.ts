@@ -6,7 +6,7 @@
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import {
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   renderCauseValue,
   renderFixLiteral,
   renderFixShellArg,
@@ -80,7 +80,7 @@ const crashFindings = (record: ExerciseRecord): readonly Finding[] => {
       code: 'X_JOB_CRASH_DIVERGED',
       cause: `job ${renderCauseValue(record.name)} killed at ${at} made ${renderCauseValue(first.effect)} ${first.killed}× against ${first.clean}× in a clean run: ${place}, so ${how}`,
       fix: `x exercise ${job} --json   # in job(${renderFixLiteral(record.name, '<job>')}), for ${renderFixLiteral(first.effect, '<effect>')}: ${remedy}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_JOB_CRASH_DIVERGED'),
       at: `${record.kind} ${record.name}`,
     };
   });
@@ -105,10 +105,10 @@ export const exerciseFindings = (
   file?: ExerciseFileFacts,
 ): readonly Finding[] => [
   ...records.filter((one) => one.outcome === 'unreached').map(unreachedFinding(file)),
-  ...tenantProofFindings(records).map((one) => ({ ...one, docs: ERROR_DOCS_URL })),
+  ...tenantProofFindings(records).map((one) => ({ ...one, docs: errorDocsUrl(one.code) })),
   ...records.flatMap(crashFindings),
   // The plan and scale sweeps: a statement no index serves, a shape that grows with the rows.
-  ...planSweepFindings(records).map((one) => ({ ...one, docs: ERROR_DOCS_URL })),
+  ...planSweepFindings(records).map((one) => ({ ...one, docs: errorDocsUrl(one.code) })),
 ];
 
 /** The pass's phases, and the subject proof the CLI runs after it on a database of its own. */

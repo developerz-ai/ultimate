@@ -2,6 +2,7 @@
 import {
   deniedCallerFix,
   registerErrorCodes,
+  renderCauseValue,
   renderFixShellArg,
   UltimateError,
 } from '@ultimat3/core';
@@ -10,9 +11,7 @@ import type { ValidationIssue } from '@ultimat3/schema';
 
 // No `docs:` on the classes below.
 // `UltimateError` fills it from `describeErrorCode(code).docs`, which is `@ultimat3/core`'s
-// `ERROR_DOCS_URL` — one page for every code, never one per code, because `wiki/` is the
-// framework's only public documentation surface and a code lives there in a TABLE ROW, which has
-// no anchor. The `https://ultimate.dev/errors/<code>` links this file built until 9.x answered
+// `errorDocsUrl` — one page per code, served by the docs site. The `https://ultimate.dev/errors/<code>` links this file built until 9.x answered
 // 404, host included, on every read this package has ever refused.
 
 // `CursorInvalidError` is core's and imported from there: core owns the cursor codec, so core
@@ -50,10 +49,11 @@ const OWNED_TITLES: Readonly<Record<string, string>> = {
   X_LIVE_ORDER_COLLATION:
     'a live query is ordered by a text column the matcher cannot order as Postgres does',
   X_QUERY_LIVE_UNBOUNDED: 'a live query declares no limit, so its window is the whole table',
-  // Warned, never thrown — by this package's `validate-unknown-keys.ts` and by its twin in
-  // `@ultimat3/action` (#1281). Titled HERE because this table is server-only: action's is in the
-  // browser `rpc` chunk, and a log-only code buys a browser nothing for its bytes.
-  X_INPUT_UNKNOWN_KEY: 'an input carried a key its schema does not declare',
+  // Retired, and raised by nothing: an undeclared input key is refused as `X_INPUT_INVALID`
+  // (#1281). Kept registered, because a shipped code is forever: a log line from an older build
+  // still resolves through `x errors explain`.
+  X_INPUT_UNKNOWN_KEY:
+    'retired in 32.0.0 (an undeclared input key is refused as X_INPUT_INVALID): an input carried a key its schema does not declare',
 };
 
 /**
@@ -77,6 +77,7 @@ export const QUERY_BORROWED_ERROR_CODES = [
 // from an X_ERROR_CODE_DUPLICATE at import into whichever module loaded first deciding the title.
 registerErrorCodes(
   Object.fromEntries(Object.entries(OWNED_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /**
@@ -331,17 +332,21 @@ export class QueryInputInvalidError extends UltimateError {
   /** `true` when validation stopped at `MAX_ISSUES`: `issues` is a prefix. Also on `meta`. */
   readonly issuesTruncated: boolean;
 
-  /** `detail` is `formatIssues(issues).join('; ')` when both are passed (`validate.ts`). */
+  /**
+   * `detail` is `formatIssues(issues).join('; ')` when both are passed (`validate.ts`). `rename` is
+   * the first undeclared key a declared one is near (#1281): the fix line says which to send.
+   */
   constructor(
     name: string,
     detail: string,
     issues?: readonly ValidationIssue[],
     issuesTruncated = false,
+    rename?: { readonly path: string; readonly nearest: string },
   ) {
     super({
       code: 'X_INPUT_INVALID',
       cause: `input for query "${name}" failed validation: ${detail}`,
-      fix: `x queries show ${renderFixShellArg(name, '<query-name>')} --json  # prints the expected input schema`,
+      fix: `x queries show ${renderFixShellArg(name, '<query-name>')} --json  # prints the expected input schema${rename === undefined ? '' : `; rename ${renderCauseValue(rename.path)} to ${renderCauseValue(rename.nearest)} in the caller`}`,
       // Action's shape (`InputInvalidError`): http lifts `meta.issues` to the problem's `issues`.
       ...(issues === undefined
         ? {}

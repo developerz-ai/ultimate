@@ -77,8 +77,8 @@ for (const [name, build] of DRIVERS) {
         () => db.notes.upsertAll([{ id: ID, title: 'late' }], { onConflict: ['id'] }),
         () => db.notes.update(OTHER, { title: 'late' }),
         () => db.notes.delete(OTHER),
-        () => db.notes.deleteWhere({ id: OTHER }),
-        () => db.notes.updateWhere({ id: OTHER }, { title: 'late' }),
+        () => db.notes.where({ id: OTHER }).deleteAll(),
+        () => db.notes.where({ id: OTHER }).updateAll({ title: 'late' }),
       ];
       await runWithContext(ctxOf({ signal: abortedWith(reason) }), async () => {
         for (const write of writes) {

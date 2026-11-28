@@ -123,7 +123,7 @@ describe.skipIf(!hasPostgres)('live · postgres · the search mirror', () => {
   test('deleteWhere (a soft delete here) removes the stamped rows', async () => {
     const index = installed();
     await seed();
-    expect(await asMember(() => db.notes.deleteWhere({ shelf: 'old' }))).toBe(2);
+    expect(await asMember(() => db.notes.where({ shelf: 'old' }).deleteAll())).toBe(2);
     await settle();
     expect(await hits(index, notes.$name, 'zebra')).toEqual([idAt(3)]);
   });
@@ -131,7 +131,7 @@ describe.skipIf(!hasPostgres)('live · postgres · the search mirror', () => {
   test('updateWhere indexes the new text of every row it wrote', async () => {
     const index = installed();
     await seed();
-    await asMember(() => db.notes.updateWhere({ shelf: 'old' }, { title: 'quokka' }));
+    await asMember(() => db.notes.where({ shelf: 'old' }).updateAll({ title: 'quokka' }));
     await settle();
     expect(await hits(index, notes.$name, 'quokka')).toEqual([idAt(1), idAt(2)]);
     expect(await hits(index, notes.$name, 'zebra')).toEqual([idAt(3)]);
@@ -146,7 +146,7 @@ describe.skipIf(!hasPostgres)('live · postgres · the search mirror', () => {
       ]),
     );
     await settle();
-    await asMember(() => db.labels.deleteWhere({ name: 'red' }));
+    await asMember(() => db.labels.where({ name: 'red' }).deleteAll());
     await settle();
     expect(await hits(index, labels.$name, 'zebra')).toEqual([JSON.stringify([ORG, 'blue'])]);
   });
@@ -156,7 +156,7 @@ describe.skipIf(!hasPostgres)('live · postgres · the search mirror', () => {
     await seed();
     await asMember(() =>
       withTransaction(async () => {
-        await db.notes.deleteWhere({ shelf: 'old' });
+        await db.notes.where({ shelf: 'old' }).deleteAll();
         // The rollback is the transaction's answer to a rejected unit of work: input, not a verdict.
         return Promise.reject(new RangeError('rolled back on purpose'));
       }),
@@ -172,10 +172,10 @@ describe.skipIf(!hasPostgres)('live · postgres · the search mirror', () => {
     expect(updated.updatedAt.getTime()).toBe(at + 1);
     await settle();
     expect(await hits(index, notes.$name, 'quokka')).toEqual([idAt(1)]);
-    await asMember(() => db.notes.updateWhere({ shelf: 'a' }, { title: 'lantern' }));
+    await asMember(() => db.notes.where({ shelf: 'a' }).updateAll({ title: 'lantern' }));
     await settle();
     expect(await hits(index, notes.$name, 'lantern')).toEqual([idAt(1)]);
-    await asMember(() => db.notes.deleteWhere({ shelf: 'a' }));
+    await asMember(() => db.notes.where({ shelf: 'a' }).deleteAll());
     await settle();
     expect(await hits(index, notes.$name, 'lantern')).toEqual([]);
   });
@@ -196,9 +196,9 @@ describe.skipIf(!hasPostgres)('live · postgres · the search mirror', () => {
     const row = { orgId: ORG, name: 'red', title: 'zebra' };
     await asMember(() => db.labels.insert(row));
     // Two more versions in the same ms: the stored one runs ahead of the clock.
-    await asMember(() => db.labels.updateWhere({ name: 'red' }, { title: 'lantern' }));
-    await asMember(() => db.labels.updateWhere({ name: 'red' }, { title: 'harbour' }));
-    await asMember(() => db.labels.deleteWhere({ name: 'red' }));
+    await asMember(() => db.labels.where({ name: 'red' }).updateAll({ title: 'lantern' }));
+    await asMember(() => db.labels.where({ name: 'red' }).updateAll({ title: 'harbour' }));
+    await asMember(() => db.labels.where({ name: 'red' }).deleteAll());
     await asMember(() => db.labels.insert({ ...row, title: 'quokka' }));
     await settle();
     expect(await hits(index, labels.$name, 'quokka')).toEqual([JSON.stringify([ORG, 'red'])]);
@@ -225,7 +225,7 @@ describe.skipIf(!hasPostgres)('live · postgres · the search mirror', () => {
     await settle();
     await asMember(() =>
       withTransaction(async () => {
-        await db.labels.deleteWhere({ name: 'blue' });
+        await db.labels.where({ name: 'blue' }).deleteAll();
         await db.labels.insert({ ...row, title: 'quokka' });
       }),
     );

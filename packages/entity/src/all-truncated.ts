@@ -1,20 +1,10 @@
-// Single responsibility: say, in development and test, that `.all()` dropped a next page — with the
-// caller's line, once per line. `.all()` answers one page (`DEFAULT_PAGE_SIZE` rows unless the chain
-// says `.limit(n)`), and a caller that meant "every row" learns otherwise only from a missing row.
-// Refusing is a break, so the throw waits for `next`; in 31.x this is a coded `log.record` warning.
+// Single responsibility: refuse a `.all()` that dropped a next page — with the caller's line.
+// `.all()` answers one page (`DEFAULT_PAGE_SIZE` rows unless the chain says `.limit(n)`), and a
+// caller that meant "every row" would otherwise learn so only from a missing row. Since major 32 a
+// refusal in every environment; 31.x logged it in development and test only.
 
-import { DEFAULT_ENVIRONMENT, logger, tryResolveEnvironment } from '@ultimat3/core';
+import { EntityError } from './entity-error';
 import { DEFAULT_PAGE_SIZE } from './plan';
-
-/** The one log message this writes: a subscriber matches `log.record`'s `message` against it. */
-export const ALL_TRUNCATED = 'entity.all.truncated';
-
-/** The warning's code, on `fields.code`. A refusal under the same code is `next`'s, not 31.x's. */
-const CODE = 'X_ENTITY_ALL_TRUNCATED';
-
-/** Sites already warned about. Bounded: past it a dev process has said enough, and stays quiet. */
-const MAX_SITES = 1_000;
-const warned = new Set<string>();
 
 /** This package's own directory (`src/` or `dist/`): its frames are the chain, never the caller. */
 const OWN = import.meta.dir;
@@ -27,7 +17,7 @@ const FRAME = /\(?((?:file:\/\/)?(?:\/|[A-Za-z]:[\\/])[^()]*?):(\d+):(\d+)\)?\s*
  */
 function callSite(): string | undefined {
   const holder: { stack?: string } = {};
-  Error.captureStackTrace(holder, reportTruncatedAll);
+  Error.captureStackTrace(holder, assertTruncatedAll);
   for (const line of (holder.stack ?? '').split('\n').slice(1)) {
     const match = FRAME.exec(line);
     const file = match?.[1]?.replace(/^file:\/\//, '');
@@ -40,38 +30,22 @@ function callSite(): string | undefined {
 }
 
 /**
- * Called by `.all()` with the page's `nextCursor`. Silent with no next page, when the chain said
- * `.limit(n)` (one page is what it asked for), in staging or production — the warning is for the
- * author, and staging exists to behave as production does — and for a site already warned about.
- * The stack is read only past those checks, so a production `.all()` pays nothing. `env` is the
- * test seam.
+ * Called by `.all()` with the page's `nextCursor`. Silent with no next page, and when the chain said
+ * `.limit(n)` — one page is what it asked for. The same in every environment: a refusal that only
+ * development raised would let production answer the truncated page it exists to stop. The stack is
+ * read only on the refusal, so an `.all()` that fits pays nothing.
  */
-export function reportTruncatedAll(
+export function assertTruncatedAll(
   entity: string,
   next: string | null,
   explicitLimit: boolean,
-  env?: Readonly<Record<string, string | undefined>>,
 ): void {
   if (next === null || explicitLimit) return;
-  const environment = tryResolveEnvironment(env === undefined ? undefined : { env });
-  const at = environment ?? DEFAULT_ENVIRONMENT;
-  if (at !== 'development' && at !== 'test') return;
   const site = callSite();
-  const key = `${entity}@${site ?? '?'}`;
-  if (warned.has(key) || warned.size >= MAX_SITES) return;
-  warned.add(key);
   const where = site === undefined ? '' : ` at ${site}`;
-  logger.warn(ALL_TRUNCATED, {
-    code: CODE,
-    entity,
-    pageSize: DEFAULT_PAGE_SIZE,
-    ...(site === undefined ? {} : { at: site }),
-    cause: `${entity}.….all()${where} answered its first ${DEFAULT_PAGE_SIZE} rows and dropped the cursor to the rest`,
-    fix: `${entity}.….inBatches(1000) to visit every row, one page per statement — or .limit(${DEFAULT_PAGE_SIZE}) on the chain to state that one page is meant; the built-in repo-unbounded guard lists every such read: x verify --only boundaries --json`,
+  throw new EntityError({
+    code: 'X_ENTITY_ALL_TRUNCATED',
+    cause: `${entity}.….all()${where} matched more than its first ${DEFAULT_PAGE_SIZE} rows and the chain names no .limit(n), so it would answer one page and drop the rest — write .inBatches(1000) there to visit every row, one page per statement, or .limit(${DEFAULT_PAGE_SIZE}) to state that one page is meant`,
+    fix: 'x verify --only boundaries --json   # the repo-unbounded guard lists every bare .all() in a repo file',
   });
-}
-
-/** TEST SEAM: forget every warned site. */
-export function resetTruncatedSites(): void {
-  warned.clear();
 }

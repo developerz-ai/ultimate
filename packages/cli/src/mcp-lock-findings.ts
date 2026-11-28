@@ -5,7 +5,7 @@
 
 // why: Bun exposes no path-join primitive; the lock sits at the app root.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, isUltimateError, renderThrowable } from '@ultimat3/core';
+import { errorDocsUrl, isUltimateError, renderThrowable } from '@ultimat3/core';
 import type { DeclaredMcpServer } from '@ultimat3/mcp';
 import {
   declaredMcpServers,
@@ -51,7 +51,12 @@ export async function mcpLockFindings(
     const changes = lockChanges(lock.get(server.name), server.url, server.allow, live);
     if (changes.length === 0) continue;
     const drift = new McpRemoteToolChangedError({ server: server.name, changes });
-    findings.push({ code: drift.code, cause: drift.message, fix: drift.fix, docs: ERROR_DOCS_URL });
+    findings.push({
+      code: drift.code,
+      cause: drift.message,
+      fix: drift.fix,
+      docs: errorDocsUrl(drift.code),
+    });
   }
   return { findings, warnings };
 }

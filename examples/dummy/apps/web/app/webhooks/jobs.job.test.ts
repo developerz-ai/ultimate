@@ -60,11 +60,9 @@ jobTest('a disabled endpoint is not announced to', async ({ seed, actorFor, runJ
     ada: 'member:ada',
   });
   const issued = await addWebhookEndpoint.as(actorFor(ada), { orgId: ada.orgId, url: RECEIVER });
-  await db.webhookEndpoints.updateWhere(
-    { id: issued.id, orgId: ada.orgId },
-    { disabledReason: '10 consecutive failed deliveries' },
-    { orgId: ada.orgId },
-  );
+  await db.webhookEndpoints
+    .where({ id: issued.id, orgId: ada.orgId })
+    .updateAll({ disabledReason: '10 consecutive failed deliveries' }, { orgId: ada.orgId });
 
   await publishPost.as(actorFor(ada), { postId: draft.id, orgId: draft.orgId, notify: false });
 

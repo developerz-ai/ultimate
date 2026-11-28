@@ -130,7 +130,6 @@ async function generateLocked(
       name,
       allowDestructive: flagBool(ctx.args, 'allow-destructive'),
       rollingUnsafe: flagBool(ctx.args, 'rolling-unsafe'),
-      dropRedundant: flagBool(ctx.args, 'drop-redundant'),
       mergeFork: flagBool(ctx.args, 'merge-fork'),
     });
   } catch (error) {

@@ -4,7 +4,7 @@
 
 // why: `Bun.Glob.scan` throws on a missing directory, and an app need not have any catalog.
 import { existsSync } from 'node:fs';
-import { ERROR_DOCS_URL, renderThrowable } from '@ultimat3/core';
+import { errorDocsUrl, renderThrowable } from '@ultimat3/core';
 import type { Runner } from './exec';
 import { exec } from './exec';
 import type { Finding } from './output';
@@ -24,7 +24,7 @@ const finding = (code: string, cause: string, fix: string, at: string): Finding 
   code,
   cause,
   fix,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(code),
   at,
 });
 

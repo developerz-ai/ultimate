@@ -186,8 +186,8 @@ describe('a filtered write is reported as bulk, never as silence', () => {
         { id: ONE, orgId: ORG, title: 'one' },
         { id: TWO, orgId: ORG, title: 'two' },
       ]);
-      await db.notes.updateWhere({ orgId: ORG }, { title: 'swept' });
-      await db.notes.deleteWhere({ orgId: ORG });
+      await db.notes.where({ orgId: ORG }).updateAll({ title: 'swept' });
+      await db.notes.where({ orgId: ORG }).deleteAll();
     });
     expect(bulk).toEqual([
       { entity: 'observed_notes', op: 'update', rows: 2 },
@@ -202,7 +202,7 @@ describe('a filtered write is reported as bulk, never as silence', () => {
     const bulk: EntityBulkEvent[] = [];
     subscribe('entity.bulk', (event) => void bulk.push(event.payload));
     const db = database({ notes }, { driver: memoryDriver() });
-    await asMember(() => db.notes.deleteWhere({ orgId: ORG }));
+    await asMember(() => db.notes.where({ orgId: ORG }).deleteAll());
     expect(bulk).toEqual([]);
   });
 });
@@ -227,7 +227,7 @@ describe('the observer never changes what a write does', () => {
     subscribe('entity.row', (event) => void seen.push(event.payload));
     const db = database({ reads }, { driver: memoryDriver() });
     await db.reads.insert({ id: ONE, memberId: TWO, label: 'first' });
-    await db.reads.updateWhere({ id: ONE, memberId: TWO }, { label: 'second' });
+    await db.reads.where({ id: ONE, memberId: TWO }).updateAll({ label: 'second' });
     // The insert is itemised; the filtered update is the composite key's only update path and is
     // reported as bulk — neither of them invents a `before` it cannot read.
     expect(seen.map((change) => change.op)).toEqual(['insert']);

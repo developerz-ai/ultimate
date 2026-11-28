@@ -12,7 +12,6 @@ export type { Infer } from '@ultimat3/schema';
 export { t } from '@ultimat3/schema';
 export type { AggregateFn } from './aggregate';
 export { AVG_SCALE } from './aggregate';
-export { ALL_TRUNCATED } from './all-truncated';
 // Append-only entities: the same kind of seam, wrapped OUTSIDE `sealedRepo` by both drivers — a
 // driver written outside this package returns through `appendOnlyRepo(entity, sealedRepo(…))`.
 export type { AppendOnlySource } from './append-only';

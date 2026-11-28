@@ -145,10 +145,11 @@ export const MCP_ERROR_TITLES: Readonly<Record<McpErrorCode, string>> = {
 // to fail as X_ERROR_CODE_DUPLICATE, not quietly keep whichever title was registered first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(MCP_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 // No `docs:` on the subclasses below: `UltimateError` fills it from `describeErrorCode(code).docs`,
-// core's one `ERROR_DOCS_URL` — a code lives in a `wiki/` TABLE ROW, which has no anchor. The
+// core's one `errorDocsUrl` — the docs site serves one page per code. The
 // per-code links this file built until 9.x answered 404; restating one here would drift again.
 
 /**

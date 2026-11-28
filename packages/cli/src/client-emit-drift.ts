@@ -4,7 +4,7 @@
 
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, timingSafeEqual } from '@ultimat3/core';
+import { errorDocsUrl, timingSafeEqual } from '@ultimat3/core';
 import { readStamp, STAMP_MARKER, sha256 } from './client-emit-header';
 import { sourceHash } from './cmd-client-source';
 import type { Finding } from './output';
@@ -52,7 +52,7 @@ export async function checkClientDrift(root: string): Promise<readonly Finding[]
         code: 'X_CLIENT_EDITED',
         cause: `${path} no longer matches the hash in its own stamp: it was edited by hand, and the next regeneration discards that edit`,
         fix: `${fix}   # then keep the change in a file of your own that wraps this client`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_CLIENT_EDITED'),
         at: path,
       });
       continue;
@@ -63,7 +63,7 @@ export async function checkClientDrift(root: string): Promise<readonly Finding[]
         code: 'X_CLIENT_STALE',
         cause: `${path} was compiled from a ${stamp.source} that has since changed, so it calls the old contract`,
         fix,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_CLIENT_STALE'),
         at: path,
       });
     }

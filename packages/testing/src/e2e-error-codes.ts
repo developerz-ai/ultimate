@@ -42,4 +42,5 @@ export const E2E_ERROR_TITLES = Object.freeze<Record<E2eErrorCode, string>>({
 // X_ERROR_CODE_DUPLICATE rather than quietly keep whichever title registered first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(OWN_E2E_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );

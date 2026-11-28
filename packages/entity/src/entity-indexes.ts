@@ -104,7 +104,7 @@ export const entityIndexesOf = <C extends ColumnMap, Row>(
     covering: coverersOf(table, primaryKey, declared, uniques),
   });
   // A foreign key's own index named again in `indexes` is one index, not two (`index-identity.ts`).
-  const indexes = distinctIndexes(
+  const candidates = distinctIndexes(
     tenantIndex === undefined ? declared : [...declared, tenantIndex],
   );
   // Implicit: a column's own non-unique index the author did not also write in `indexes:` — one
@@ -113,6 +113,11 @@ export const entityIndexesOf = <C extends ColumnMap, Row>(
   const implicit = own.filter((index) => !index.unique && !handWritten.has(index.name));
   const covered = input.plainView
     ? []
-    : coveredImplicitIndexes(implicit, coverersOf(table, primaryKey, indexes, uniques));
+    : coveredImplicitIndexes(implicit, coverersOf(table, primaryKey, candidates, uniques));
+  // Left out of what the entity holds and describes, so `x db gen` drops one an existing table
+  // still has: every write paid for it twice. Never a coverer itself — an implicit index has one
+  // column, and one on the same column is the same index (`distinctIndexes`).
+  const gone = new Set(covered.map((index) => index.name));
+  const indexes = candidates.filter((index) => !gone.has(index.name));
   return { indexes, tenantIndex, covered };
 };

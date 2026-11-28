@@ -332,14 +332,14 @@ const preloadCalls = (candidates: readonly [PreloadCandidate, ...PreloadCandidat
 };
 
 /**
- * The bulk form of each single-row write — the call a loop of it collapses into. `deleteWhere` is
+ * The bulk form of each single-row write — the call a loop of it collapses into. `deleteAll` is
  * here too: the three are one situation, and naming only the two the code's name mentions would
  * hand a delete loop a fix for someone else's.
  */
 const BULK_WRITE_CALLS: Readonly<Record<string, string>> = {
   insert: 'insertAll(rows)',
-  update: 'updateWhere(filter, patch)',
-  delete: 'deleteWhere(filter)',
+  update: 'where(filter).updateAll(patch)',
+  delete: 'where(filter).deleteAll()',
 };
 
 /** An op with no bulk form of its own — a batch loop, or a name this table has not met — names both. */
@@ -349,7 +349,7 @@ const bulkWriteCall = (entityName: string, op: string | undefined): string => {
     op !== undefined && Object.hasOwn(BULK_WRITE_CALLS, op) ? BULK_WRITE_CALLS[op] : undefined;
   return call !== undefined
     ? `db.${entityName}.${call}`
-    : `db.${entityName}.insertAll(rows), or db.${entityName}.updateWhere(filter, patch) for a loop of patches`;
+    : `db.${entityName}.insertAll(rows), or db.${entityName}.where(filter).updateAll(patch) for a loop of patches`;
 };
 
 /**

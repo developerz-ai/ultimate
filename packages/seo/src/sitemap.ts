@@ -82,11 +82,6 @@ export interface BuildSitemapOptions {
    * seam as `BuildFeedOptions.clock`.
    */
   clock?: Clock;
-  /**
-   * @deprecated Pass `clock: frozenClock(now)`. A second clock seam beside `clock`, kept as an
-   * alias until the next major; `clock` wins when both are given.
-   */
-  now?: Date;
 }
 
 function localize(path: string, locale: string, options: BuildSitemapOptions): string {
@@ -168,7 +163,7 @@ async function sitemapClusters(
   const locales = options.locales ?? [];
   const disallowed = disallowMatcher(options.disallow ?? []);
   // Read ONCE: every page of one build is clamped to the same instant.
-  const now = options.clock?.now() ?? options.now ?? systemClock.now();
+  const now = options.clock?.now() ?? systemClock.now();
 
   for (const route of indexableRoutes(routes)) {
     for (const page of await expandRoutePages(route)) {

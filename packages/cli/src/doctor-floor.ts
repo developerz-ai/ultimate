@@ -2,7 +2,7 @@
 // input is committed — and that `x.verify.json`'s `steps` does not hold. Unfloored, deleting the
 // suite turns the step from green into skipped-and-green; floored, it is `X_VERIFY_SUITE_VANISHED`.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Runner } from './exec';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
@@ -55,7 +55,7 @@ export function unflooredStepFindings(steps: readonly VerifyStepName[]): readonl
       cause: `${steps.join(', ')} ${steps.length === 1 ? 'applies' : 'apply'} to this app and ${VERIFY_FLOOR_FILE} "steps" does not hold ${steps.length === 1 ? 'it' : 'them'}, so a deleted suite reads as skipped and the gate stays green`,
       // Run first: a step that skips here would red the gate the moment the floor names it.
       fix: `x verify --only ${quoteArg(steps.join(','))} --json   # then add each step that passed, not skipped, to "steps" in ${VERIFY_FLOOR_FILE}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(STEP_UNFLOORED),
       at: VERIFY_FLOOR_FILE,
     },
   ];

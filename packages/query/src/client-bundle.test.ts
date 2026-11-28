@@ -46,7 +46,9 @@ const isTitlesTable = (module: string): boolean =>
   module === 'core/src/core-error-codes.ts' ||
   module === 'core/src/schema-error-codes.ts' ||
   module === 'query/src/errors.ts' ||
-  (module.startsWith('schema/src/') && module !== 'schema/src/error-brand.ts');
+  (module.startsWith('schema/src/') &&
+    module !== 'schema/src/error-brand.ts' &&
+    module !== 'schema/src/error-docs.ts');
 
 describe('@ultimat3/query/client in a browser', () => {
   test('reaches no titles table', async () => {
@@ -84,8 +86,10 @@ describe('@ultimat3/query/client in a browser', () => {
   // measured: 16,182 B (2026-11-19, Bun 1.4.4), 16,170 at the last raise. why: +31 B, core's
   // `clientTransport` sends a write with no Idempotency-Key once (the unkeyed-write rule), net +12 B
   // beside the other `./page` edits since. The ceiling moves by the measured growth: 16,174 + 12.
-  test('stays under 16.2 kB minified (16,170 B as of 2026-11-16)', async () => {
+  // 16,170 → 16,264 B (2026-11-28): the registry's per-code, framework-only docs link — core's error
+  // constructor now derives `docs` from `errorDocsUrl` on read, which every client graph carries.
+  test('stays under 16.3 kB minified (16,264 B as of 2026-11-28)', async () => {
     const { bytes } = await build(true);
-    expect(bytes).toBeLessThan(16_186);
+    expect(bytes).toBeLessThan(16_265);
   }, 60_000);
 });

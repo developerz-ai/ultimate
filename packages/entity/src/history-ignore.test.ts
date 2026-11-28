@@ -93,7 +93,7 @@ const run = async (driver: Driver) => {
     await db.posts.update(ID, { price: { minor: 1900, currency: 'USD' } });
     await db.posts.update(ID, { price: { minor: 2500, currency: 'EUR' } });
     await db.posts.update(ID, { title: 'b', likeCount: 4 });
-    await db.posts.updateWhere({ orgId: ORG }, { likeCount: 9 });
+    await db.posts.where({ orgId: ORG }).updateAll({ likeCount: 9 });
     const versions = await history(db.postsHistory, ID);
     return versions.map((v) => [v.version, v.op, (v.after as { title?: string } | null)?.title]);
   });

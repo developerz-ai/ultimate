@@ -4,12 +4,7 @@
 // visible from the cause, which is why `message` alone is never the assertion.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  declaredErrorRetry,
-  describeErrorCode,
-  ERROR_DOCS_URL,
-  hasErrorCode,
-} from '@ultimat3/core';
+import { declaredErrorRetry, describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import {
   emptyClauseList,
   POLICY_ERROR_CODES,
@@ -134,8 +129,7 @@ describe('docs', () => {
       emptyClauseList('or'),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
+      expect(error.docs).toBe(errorDocsUrl(error.code));
     }
   });
 
@@ -157,7 +151,7 @@ describe('docs', () => {
     for (const code of POLICY_ERROR_CODES) {
       expect(hasErrorCode(code)).toBe(true);
       expect(describeErrorCode(code).title).toBe(POLICY_ERROR_TITLES[code]);
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

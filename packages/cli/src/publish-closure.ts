@@ -3,7 +3,7 @@
 // `src/**/*-fixture.ts`, so a module an entry reaches under that suffix is a published package
 // that fails on import — and the defect is the name, not the exclusion.
 
-import { ERROR_DOCS_URL, isJsonObject } from '@ultimat3/core';
+import { errorDocsUrl, isJsonObject } from '@ultimat3/core';
 import type { ClosureHost } from './import-closure';
 import { importClosure } from './import-closure';
 import type { Finding } from './output';
@@ -95,6 +95,6 @@ export const fixtureReachFinding = (
   code: 'X_PACKAGE_SHAPE',
   cause: `packages/${dir}/${fixture} is loaded from the package's entry points (${entries.join(', ')}), and "files" leaves every *${FIXTURE_SUFFIX} out of the tarball — the published package would fail on import`,
   fix: `git mv ${quoteArg(`packages/${dir}/${fixture}`)} ${quoteArg(`packages/${dir}/${fixture.slice(0, -FIXTURE_SUFFIX.length)}-support.ts`)}   # any name not ending in ${FIXTURE_SUFFIX}: it is shipped source, not test code — then update the imports that name it`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_SHAPE'),
   at: `packages/${dir}/${fixture}`,
 });

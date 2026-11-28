@@ -246,7 +246,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `http.ts` | the route projection — `GET /_x/query/<kebab>`, the URL the client derives |
 | `page-controls.ts` | `_first` / `_after` — the two search-string keys that page the route, split out and judged at the wire against `MAX_WIRE_PAGE_SIZE` (500) or the read's `maxPage`; `assertMaxPage` |
 | `validate.ts` | the input parse: `X_INPUT_INVALID` carrying `issues` (by path) and `issuesTruncated` — action's `validate.ts` twin |
-| `validate-unknown-keys.ts` | after a caller's parse, a key the schema does not declare (`?limt=1`) is logged once as `X_INPUT_UNKNOWN_KEY` with the nearest declared name, and put on the span every call; the answer is unchanged (#1281, refusal waits for `next`). Never for `parsedQueryInput`, an `unenforced` build, or the route's own `_first`/`_after`/`_token` |
+| `validate-unknown-keys.ts` | a key the schema does not declare (`?limt=1`) is refused as `X_INPUT_INVALID`, one issue per key naming the nearest declared one, and the fix line names the rename (#1281, 32.0.0) — on every build, `parsedQueryInput` included. The route's own `_first`/`_after`/`_token` come off before the parse |
 | `openapi.ts` | the read half of `openapi.json` — one `GET` path item per registered query, publishing a declared `rows:` |
 | `openapi-errors.ts` | a read operation's `responses` with its declared `errors:` in them |
 | `declared-errors.ts` / `declared-errors-contract.ts` | `errors:` judged around `sql` and `execute`; `.contract()`'s scan of `sql`'s source |
@@ -261,7 +261,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `source.ts` | the `SqlSource` contract + `from()`, the in-memory reference |
 | `column-kinds.ts` | `kindsOf(relation)` — the declared kind of each column, which every comparison is decided by |
 | `sealed-shape.ts` | a live read may not filter or order on a `.sealed()` column — refused at subscribe |
-| `live-collation.ts` | a live read ordered by a declared text column not `collate('C')` — a `query.live.order_collation` warning (`X_LIVE_ORDER_COLLATION`) in development and test, once per query; a refusal waits for `next` |
+| `live-collation.ts` | a live read ordered by a declared text column not `collate('C')` — refused at subscribe, `X_LIVE_ORDER_COLLATION` |
 | `scope-compose.ts` | a `scoped()` policy's predicate composed into the read before the page is cut; the rule per row |
 | `page-window.ts` | the rows one page serves and where the next resumes — from the rows the source read; a bounded refill past rows a rule dropped |
 | `download.ts` | `query({ download })` — the declaration, the in-process file, the mint and the serve |
@@ -373,7 +373,7 @@ narrowed source returns; a row it refuses is dropped (`read-scope.test.ts`).
 | `limit` | tail eviction on insert, `refill` patch on removal |
 | joins, aggregates, `group by`, subqueries | `X_MATCHER_UNSUPPORTED` with a fix line |
 | a `.sealed()` column in a filter or an order | `X_MATCHER_UNSUPPORTED` — a change row carries no sealed column |
-| an `orderBy` on a declared `text` column not `.collate('C')` | patched, and warned: a `query.live.order_collation` event (`X_LIVE_ORDER_COLLATION`) in development and test, once per query — the matcher orders by code point, Postgres by the column's collation (`en_US.utf8`: `apple` before `Banana`). A refusal waits for `next` |
+| an `orderBy` on a declared `text` column not `.collate('C')` | `X_LIVE_ORDER_COLLATION` at subscribe — the matcher orders by code point, Postgres by the column's collation (`en_US.utf8`: `apple` before `Banana`) |
 
 An honest refusal beats a silently wrong result set, so unsupported shapes fail at
 **subscribe** time, not on the first change event.
@@ -846,7 +846,7 @@ or a stream with `size`, served without buffering.
 | `X_QUERY_DEPRECATION_INVALID` | `deprecated:` with a `since`/`sunset` that is not a date | use an ISO-8601 instant |
 | `X_QUERY_POLICY_MISSING` | registration without `policy:` | add `policy: can('…')` |
 | `X_MATCHER_UNSUPPORTED` | live query the matcher cannot patch | reshape it, or `live: false` |
-| `X_LIVE_ORDER_COLLATION` | a warning event, not a throw (`As of 2026-11`): a live query ordered by a declared text column not `.collate('C')` | `text().collate('C')` on the column + `x db gen`, or `.orderBy('createdAt', 'desc').orderBy('id')` |
+| `X_LIVE_ORDER_COLLATION` | thrown at subscribe: a live query ordered by a declared text column not `.collate('C')` | `text().collate('C')` on the column + `x db gen`, or `.orderBy('createdAt', 'desc').orderBy('id')` |
 | `X_QUERY_SCOPE_UNCOMPOSABLE` | a `scoped()` policy on a read whose `sql` returns a hand-written `SqlSource`, not `from()` | return `from(entity, (window) => repo.window(window))`, or drop `scoped()` |
 | `X_CURSOR_INVALID` | tampered / foreign / malformed cursor | request the first page again |
 | `X_QUERY_NOT_PAGEABLE` | a paged or live read returned a row with no `id` | select the primary key: `db.<rows>.select({ id: true, … })` |

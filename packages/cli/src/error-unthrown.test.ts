@@ -11,12 +11,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path API — nothing native joins a path.
 import { join } from 'node:path';
 import type { ErrorCodePage } from './error-contract';
-import {
-  checkErrorCodesThrown,
-  checkErrorCodesThrownIn,
-  declaredUnthrown,
-  declaredUnthrownIn,
-} from './error-unthrown';
+import { checkErrorCodesThrownIn, declaredUnthrownIn } from './error-unthrown';
 import { UNTHROWN_CODES } from './unthrown-codes';
 
 // Under the git-ignored fixture parent, so a crashed run leaves nothing a status would show.
@@ -124,11 +119,12 @@ describe('checkErrorCodesThrownIn', () => {
     expect(findings[0]?.fix).toBe('x errors explain X_ERROR_CODE_UNTHROWN_STALE --json');
   });
 
-  test('the shipped list is the seven codes this repo retired without a thrower', () => {
+  test('the shipped list is the eight codes this repo retired without a thrower', () => {
     // `X_RPC_FAILED`'s row says "thrown by nothing", and `@ultimat3/action` still constructs it in a
     // class kept exported — so it was never the prose waiver that kept it green, and it is not listed.
     expect([...UNTHROWN_CODES].sort()).toEqual([
       'X_DB_STUDIO_FAILED',
+      'X_INPUT_UNKNOWN_KEY',
       'X_LIVE_CLIENT_MISSING',
       'X_PWA_SYNC_FLUSH_FAILED',
       'X_PWA_SYNC_INCOMPLETE',
@@ -151,20 +147,12 @@ describe('checkErrorCodesThrownIn', () => {
   });
 });
 
-// The deprecated single-page names, kept for a minor: one page path, one markdown string.
-describe('the deprecated single-page names', () => {
-  test('checkErrorCodesThrown reads its one page; an absent page reports nothing', async () => {
-    await tree();
-    expect(await checkErrorCodesThrown(ROOT, INDEX, new Set())).toEqual([]);
-    await Bun.write(join(ROOT, INDEX), '| `X_DEMO_GHOST` | the ghost |\n');
-    const findings = await checkErrorCodesThrown(ROOT, INDEX, new Set());
-    expect(findings.map((finding) => [finding.code, finding.at])).toEqual([
-      ['X_ERROR_CODE_UNTHROWN', INDEX],
-    ]);
-  });
-
-  test('declaredUnthrown reads one markdown string', () => {
-    const page = '| `X_A` | live |\n## Reserved codes\n| `X_B` | reserved |\n';
-    expect([...declaredUnthrown(page)]).toEqual(['X_B']);
+// 32.0.0 removed the single-page names: `declaredUnthrownIn` and `checkErrorCodesThrownIn` read the
+// whole page set, the one way.
+describe('the single-page names', () => {
+  test('are gone from the module', async () => {
+    const unthrown: Record<string, unknown> = await import('./error-unthrown');
+    expect(unthrown.declaredUnthrown).toBeUndefined();
+    expect(unthrown.checkErrorCodesThrown).toBeUndefined();
   });
 });

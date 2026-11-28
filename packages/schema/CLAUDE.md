@@ -94,23 +94,18 @@ is the whole edit `As of 2026-08-27`** — the title and its `terminal` retry cl
 derived from this set, where they used to be a hand-kept duplicate in core plus a hand-written
 retry list a fifth code would have been silently missing from.
 
-`ERROR_DOCS_URL` in `errors.ts` is the second deliberate tier-0 duplicate, beside `singleLine` —
-one URL, spelled out, because `SchemaError` cannot import
-`@ultimat3/core`'s constant. There is no per-code URL anywhere in the framework: codes live in
-`wiki/Error-Codes.md` as table ROWS and a table row has no anchor, so
-`https://ultimate.dev/errors/<code>` was a 404 on every error and was deleted `As of 2026-08-23`. Change it
-here and in `packages/core/src/error-codes.ts` in the same edit. **It is pinned `As of 2026-08-27`**
-— `packages/core/src/single-line-pin.test.ts` asserts a `SchemaError`'s `docs` equals an
-`UltimateError`'s, which was the one copy with no mechanical check at all and the one that decides
-where every schema refusal sends its reader.
+`errorDocsUrl(code)` (`error-docs.ts`) is the framework's ONE builder of an error's documentation URL:
+`https://ultimate.developerz.ai/errors/<CODE>/`, the docs site's page for that code. `SchemaError` uses it
+for its default `docs`, and core re-exports it for `describeErrorCode` — schema owns it because
+`core -> schema` is the declared edge and the reverse stays forbidden. There is no second copy
+to keep in sync.
 
-**These two are the whole of the duplication that remains, and the edge does not reach them.**
+**`singleLine` is the one deliberate tier-0 duplicate that remains**, and the edge does not reach it.
 `core -> schema` was declared 2026-08-27 and collapsed five copies on the CORE side, and
 `ULTIMATE_ERROR_BRAND` in 25.0.0 — declared HERE once, imported by core's `errors.ts`, because one
-value name has one declaring package (`scripts/factory-names.ts`). `singleLine` and
-`ERROR_DOCS_URL` go the other way, and `schema -> core` stays forbidden
-on its merits — `t` is in every bundle graph an app has, so a dependency here is a dependency
-everywhere.
+value name has one declaring package (`scripts/factory-names.ts`). `singleLine` goes the other way, and
+`schema -> core` stays forbidden on its merits — `t` is in every bundle graph an app has, so a
+dependency here is a dependency everywhere.
 
 `MoneyValue` in `money-value.ts` — its own file, because it is the only builtin whose *shape* other
 packages alias — is the framework's **one** declaration of a money value. Tier 0 is
@@ -161,10 +156,10 @@ Gotchas:
 - `Schema<In, Out>` splits input from output: `.default()` makes the key optional on input and
   present on output. Object key optionality is derived from that — don't hand-roll it.
 - `AnySchema = Schema<unknown, unknown>` is the general constraint. Never `any`.
-- Unknown object keys are dropped by design; JSON Schema says `additionalProperties: false`.
-  `unknown-keys.ts` (`unknownKeys(node, value)`) names what was dropped, for action's and
-  query's `X_INPUT_UNKNOWN_KEY` warning (#1281); refusing them waits for `next`. It reads the IR
-  only, never a `Check`, so it cannot change an answer.
+- An object PARSE drops a key it does not declare; JSON Schema says `additionalProperties: false`,
+  and action's and query's input parse make that true by refusing what `unknown-keys.ts`
+  (`unknownKeys(node, value)`) names (#1281). It reads the IR only, never a `Check`, so it cannot
+  change what the parse itself answers.
 - **An object parse reads every declared field with `Object.hasOwn` and answers a null-prototype
   object** — the same two halves `recordSchema` has. A raw `value[key]` read `toString` off the
   PROTOTYPE, so a field named after one was unsatisfiable for every input and its `.default()`

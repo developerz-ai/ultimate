@@ -17,12 +17,16 @@ import { JOB_ROW_COLUMNS } from './driver-pg-jobs-sql';
  * `settle_owed` is the hook's debt, recorded in the same write: there is no instant at which the
  * row is `done` and nothing says its `onSettled` is still owed.
  *
- * $1 id, $2 worker, $3 the claim, $4 the job declares `onSettled`.
+ * `settle_result` is what the body returned, as JSON text (null: it returned nothing, or its
+ * value is not JSON): kept with the debt so the leader's re-drive hands the hook the same value.
+ * Text, not `jsonb`, so a returned `null` and an absent result stay two answers.
+ *
+ * $1 id, $2 worker, $3 the claim, $4 the job declares `onSettled`, $5 the result's JSON text.
  */
 export const SQL_ACK = `
 update x_jobs
    set state = 'done', visible_at = null, claimed_by = null, updated_at = now(),
-       settle_owed = $4::boolean
+       settle_owed = $4::boolean, settle_result = case when $4::boolean then $5::text end
  where id = $1 and state = 'running' and claimed_by = $2 and claims = $3::int
 returning name
 `.trim();
@@ -46,7 +50,8 @@ update x_jobs
        last_error = coalesce($5::text, last_error),
        last_error_stack = case when $5::text is null then last_error_stack else $7::text end,
        updated_at = now(),
-       settle_owed = $9::boolean and $2::text in ('dead', 'failed')
+       settle_owed = $9::boolean and $2::text in ('dead', 'failed'),
+       settle_result = null
  where id = $1 and state = 'running' and claimed_by = $6 and claims = $8::int
 returning name
 `.trim();
@@ -59,7 +64,7 @@ returning name
  * $1 id, $2 the claim.
  */
 export const SQL_SETTLE_CLEAR = `
-update x_jobs set settle_owed = false
+update x_jobs set settle_owed = false, settle_result = null
  where id = $1 and settle_owed and claims = $2::int
 returning id
 `.trim();
@@ -87,7 +92,7 @@ with lost as (
 update x_jobs set updated_at = now()
   from lost
  where x_jobs.id = lost.lost_id
-returning ${JOB_ROW_COLUMNS}
+returning ${JOB_ROW_COLUMNS}, settle_result
 `.trim();
 
 /**

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { RecordRows, RecordSink, Row } from '@ultimat3/core';
-import { BUILD_ID_HEADER, ERROR_DOCS_URL, pageClient, RECORDS_HEADER } from '@ultimat3/core';
+import { BUILD_ID_HEADER, errorDocsUrl, pageClient, RECORDS_HEADER } from '@ultimat3/core';
 import { can } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { action } from './action';
@@ -65,7 +65,7 @@ describe('typed client', () => {
     const fetchStub: FetchLike = async () =>
       Response.json(
         {
-          type: ERROR_DOCS_URL,
+          type: errorDocsUrl('X_INPUT_INVALID'),
           title: 'input invalid',
           status: 400,
           code: 'X_INPUT_INVALID',
@@ -91,7 +91,9 @@ describe('typed client', () => {
     // resolves the descriptor — which is core's one URL unless the owning package declared its
     // own. Asserted against the constant, never a literal: a hand-copied link is how the dead
     // `ultimate.dev` host survived every suite in the tree.
-    expect((failure as RemoteActionError).docs).toBe(ERROR_DOCS_URL);
+    expect((failure as RemoteActionError).docs).toBe(
+      errorDocsUrl((failure as RemoteActionError).code),
+    );
   });
 
   test("an app's own code is marked remote-origin and never linked to an invented page", async () => {
@@ -110,9 +112,8 @@ describe('typed client', () => {
       action: 'publishPost',
       status: 403,
     });
-    // ...and no page documents it, so the link is the one wiki page, never `/errors/X_SIGNUP_CLOSED`.
-    expect((failure as RemoteActionError).docs).toBe(ERROR_DOCS_URL);
-    expect((failure as RemoteActionError).toJSON().docs).not.toContain('X_SIGNUP_CLOSED');
+    // ...and no page documents it, so it carries no link at all, never `/errors/X_SIGNUP_CLOSED/`.
+    expect((failure as RemoteActionError).docs).toBeUndefined();
   });
 
   test('the docs link the server sent wins, and a non-URL one never becomes an href', async () => {
@@ -139,7 +140,7 @@ describe('typed client', () => {
       },
       status: 403,
     });
-    expect((blank as RemoteActionError).docs).toBe(ERROR_DOCS_URL);
+    expect((blank as RemoteActionError).docs).toBeUndefined();
   });
 
   test('an unusable `docs` falls through to a usable `type` instead of burying it', async () => {

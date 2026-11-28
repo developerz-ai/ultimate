@@ -86,6 +86,26 @@ describe('ruleFor', () => {
     expect(ruleFor(node({ name: '   ' }))).toBe('name');
   });
 
+  test('a list box, its option, a checkable or radio menu item and a tree item need a name', () => {
+    for (const role of ['listbox', 'option', 'menuitemcheckbox', 'menuitemradio', 'treeitem']) {
+      expect(ruleFor(node({ role }))).toBe('name');
+      expect(ruleFor(node({ role, name: 'Open' }))).toBeUndefined();
+    }
+  });
+
+  test('a focusable node the browser gave no role is flagged, named or not; a region is not', () => {
+    expect(ruleFor(node({ role: 'generic', focusable: true }))).toBe('focusable-no-role');
+    expect(ruleFor(node({ role: 'generic', focusable: true, name: 'Feed' }))).toBe(
+      'focusable-no-role',
+    );
+    expect(ruleFor(node({ role: 'generic', focusable: false }))).toBeUndefined();
+    expect(ruleFor(node({ role: 'region', focusable: true, name: 'Feed' }))).toBeUndefined();
+    expect(ruleFor(node({ role: 'generic', focusable: true, ignored: true }))).toBeUndefined();
+    expect(ruleFor(node({ role: 'generic', roleType: 'internalRole', focusable: true }))).toBe(
+      undefined,
+    );
+  });
+
   test('an ignored node or a named one breaks nothing; a role outside the table neither', () => {
     expect(ruleFor(node({ ignored: true }))).toBeUndefined();
     expect(ruleFor(node({ name: 'Save' }))).toBeUndefined();

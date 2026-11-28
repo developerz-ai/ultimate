@@ -1,20 +1,13 @@
-// Single responsibility: say, in development and test, that a LIVE window is ordered by a text column
-// the database orders by its collation while the matcher places a patched row by code point
-// (`@ultimat3/entity`'s `byCodePoint`, Postgres' `C`). Refusing is a break, so it waits for `next`;
-// until then it is one `log.record` warning per query, carrying `X_LIVE_ORDER_COLLATION`.
+// Single responsibility: refuse, at subscribe, a LIVE window ordered by a text column the database
+// orders by its collation while the matcher places a patched row by code point
+// (`@ultimat3/entity`'s `byCodePoint`, Postgres' `C`): `X_LIVE_ORDER_COLLATION`.
 
-import { DEFAULT_ENVIRONMENT, logger, tryResolveEnvironment } from '@ultimat3/core';
+import { UltimateError } from '@ultimat3/core';
 import { entityForTable } from '@ultimat3/entity';
 import type { QueryShape } from './shape';
 
-/** The one log message this writes: a subscriber matches `log.record`'s `message` against it. */
-export const LIVE_ORDER_COLLATION = 'query.live.order_collation';
-
 /** The kinds Postgres orders by a collation. Every other kind orders the same in both readers. */
 const COLLATED = new Set(['text', 'char']);
-
-/** Once per query definition, never per subscribe: the declaration is what the author changes. */
-const warned = new WeakSet<object>();
 
 /** The order key the two readers disagree on, and whether its builder offers `.collate('C')`. */
 export interface DivergentOrderKey {
@@ -50,33 +43,24 @@ export function divergentOrderKey(shape: QueryShape): DivergentOrderKey | undefi
   return undefined;
 }
 
-/**
- * Called by `toLiveQuery` at subscribe time. Silent in staging and production — the warning is for
- * the author, and staging exists to behave as production does — and after the first warning for
- * the same `target`. `env` is the test seam.
- */
-export function reportLiveOrderCollation(
-  target: object,
-  name: string,
-  shape: QueryShape,
-  env?: Readonly<Record<string, string | undefined>>,
-): void {
-  if (warned.has(target)) return;
-  const at = tryResolveEnvironment(env === undefined ? undefined : { env }) ?? DEFAULT_ENVIRONMENT;
-  if (at !== 'development' && at !== 'test') return;
+/** A window ordered by text would be patched into a place the next read does not put the row. */
+export class QueryLiveOrderCollationError extends UltimateError {
+  constructor(name: string, entity: string, divergent: DivergentOrderKey) {
+    const { column, collatable } = divergent;
+    const reorder = `order live query "${name}" by a non-text key: .orderBy('createdAt', 'desc').orderBy('id')`;
+    super({
+      code: 'X_LIVE_ORDER_COLLATION',
+      cause: `live query "${name}" is ordered by the text column ${entity}.${column}, which Postgres orders by its collation and the live matcher by code point, so a patched row can land where the next read does not put it`,
+      fix: collatable
+        ? `${column}: text().collate('C')  # in entity ${entity}, then x db gen "${entity} ${column} collate C" — or ${reorder}`
+        : reorder,
+    });
+  }
+}
+
+/** Called by `toLiveQuery` at subscribe time, in every environment: refuses a divergent order key. */
+export function assertLiveOrderCollation(name: string, shape: QueryShape): void {
   const divergent = divergentOrderKey(shape);
-  if (divergent === undefined) return;
-  const { column, collatable } = divergent;
-  const reorder = `order live query "${name}" by a non-text key: .orderBy('createdAt', 'desc').orderBy('id')`;
-  warned.add(target);
-  logger.warn(LIVE_ORDER_COLLATION, {
-    code: 'X_LIVE_ORDER_COLLATION',
-    query: name,
-    entity: shape.entity,
-    column,
-    cause: `live query "${name}" is ordered by the text column ${shape.entity}.${column}, which Postgres orders by its collation and the live matcher by code point, so a patched row can land where the next read does not put it`,
-    fix: collatable
-      ? `${column}: text().collate('C')  # in entity ${shape.entity}, then x db gen "${shape.entity} ${column} collate C" — or ${reorder}`
-      : reorder,
-  });
+  if (divergent !== undefined)
+    throw new QueryLiveOrderCollationError(name, shape.entity, divergent);
 }

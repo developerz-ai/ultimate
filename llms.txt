@@ -249,7 +249,7 @@ The single documentation source. Source of truth is `wiki/` in this repo, mirror
 - [Routes and render modes](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Routes-And-Render-Modes.md): five render modes, hydration timing, budgets, enforced SEO.
 - [Realtime](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Realtime.md): channels → live queries → local-first, the pipeline, the reconnect problem.
 - [Caching and invalidation](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Caching-And-Invalidation.md): four tiers, one tag graph, one-hop fanout.
-- [Batching and preloading](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Batching-And-Preloading.md): JIT preload, `.preload()`, `insertAll`/`upsertAll`/`updateWhere`, `inBatches`, the tenancy guarantee.
+- [Batching and preloading](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Batching-And-Preloading.md): JIT preload, `.preload()`, `insertAll`/`upsertAll`/`updateAll`, `inBatches`, the tenancy guarantee.
 - [N+1 detection](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/N-Plus-One-Detection.md): the two codes, `expectedQueryLoop`, four surfaces, why prod pays nothing.
 - [PWA and offline](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/PWA-And-Offline.md): generated `sw.js`, precache budgets, version skew.
 - [Client navigation](https://raw.githubusercontent.com/developerz-ai/ultimate/main/wiki/Client-Navigation.md): soft navigation over server-rendered pages: one config line per surface, swap, prefetch, history, focus.

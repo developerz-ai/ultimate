@@ -1,6 +1,6 @@
 // Single responsibility: name the keys a value carries that its schema never declared. The parse
-// drops them in silence while the published contract says `additionalProperties: false` (#1281);
-// this walker is what lets a surface SAY so without changing what the parse answers.
+// drops them, and the published contract says `additionalProperties: false`: action's and query's
+// input parse refuse what this walker names (#1281), which is what makes that contract true.
 
 import { isPlainObject } from './builder';
 import { MAX_ISSUES } from './issue-cap';

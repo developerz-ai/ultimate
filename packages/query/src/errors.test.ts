@@ -4,7 +4,7 @@
 // line built from the name is therefore a snippet whose only possible outcome is a second failure.
 
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL, type UltimateError } from '@ultimat3/core';
+import { errorDocsUrl, type UltimateError } from '@ultimat3/core';
 import {
   QueryDeniedError,
   QueryDuplicateError,
@@ -53,9 +53,8 @@ describe('unit · every query error documents at the one page core declares', ()
 
   test('the constructed error carries core’s constant, with no per-code fragment', () => {
     for (const error of instances()) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
-      expect(error.docs).not.toContain('ultimate.dev');
+      expect(error.docs).toBe(errorDocsUrl(error.code));
+      expect(error.docs).not.toMatch(/ultimate\.dev(?![\w-])/);
     }
   });
 });

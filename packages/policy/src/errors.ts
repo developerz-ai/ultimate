@@ -42,6 +42,7 @@ export const POLICY_ERROR_TITLES: Readonly<Record<PolicyErrorCode, string>> = {
 // bug the registry must surface as X_ERROR_CODE_DUPLICATE, not absorb into a silent first-wins.
 registerErrorCodes(
   Object.fromEntries(Object.entries(POLICY_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /**

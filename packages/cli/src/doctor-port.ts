@@ -5,7 +5,7 @@
 import { realpathSync } from 'node:fs';
 // why: Bun ships no path-separator primitive.
 import { sep } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { PortOwner } from './dev-lock-holder-dir';
 import { ownerText, portOwner } from './dev-lock-holder-dir';
 import type { DoctorProbe } from './doctor-probe';
@@ -23,7 +23,7 @@ const finding = (code: string, cause: string, fix: string): Finding => ({
   code,
   cause,
   fix,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(code),
 });
 
 export type PortProbe = Pick<DoctorProbe, 'port' | 'portFree' | 'root'> & {

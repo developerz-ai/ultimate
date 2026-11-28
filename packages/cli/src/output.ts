@@ -2,7 +2,7 @@
 // and the JSON renderer are projections of it, so `--json` can never drift from the terminal
 // output (axiom 4). The human renderer owns the canonical 3-line error format.
 
-import { ERROR_DOCS_URL, renderThrowable, singleLine, stringField } from '@ultimat3/core';
+import { errorDocsUrl, renderThrowable, singleLine, stringField } from '@ultimat3/core';
 import type { JsonValue } from '@ultimat3/schema';
 import { unresolvedImportFinding } from './app-load-unresolved';
 import { msg } from './messages';
@@ -183,7 +183,7 @@ export function findingFrom(value: unknown): Finding {
     code: 'X_CLI_UNEXPECTED',
     cause: renderThrowable(value),
     fix: 'x doctor --json',
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_CLI_UNEXPECTED'),
   };
 }
 

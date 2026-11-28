@@ -36,7 +36,7 @@ export const VERSION_CHECKS: readonly EntityDriverCheck[] = [
     inOneMs(async () => {
       const first = await db.docs.insert(ROW);
       const second = await db.docs.update(ROW.id, { title: 'two' });
-      const third = await db.docs.updateWhere({ code: 'a' }, { title: 'three' });
+      const third = await db.docs.where({ code: 'a' }).updateAll({ title: 'three' });
       const stored = await db.docs.where({ code: 'a' }).one();
       expect(third).toBe(1);
       expect(second.updatedAt.getTime()).toBeGreaterThan(first.updatedAt.getTime());

@@ -324,6 +324,10 @@ create index if not exists x_jobs_done_idx on x_jobs (updated_at) where state = 
 -- first. Added by alter because x_jobs shipped without it.
 alter table x_jobs add column if not exists settle_owed boolean not null default false;
 
+-- What a completed run returned, as JSON text, kept while its hook is owed so a re-drive hands the
+-- hook the true value. Null once the debt is paid, and for any run that returned nothing.
+alter table x_jobs add column if not exists settle_result text;
+
 create index if not exists x_jobs_settle_owed_idx on x_jobs (updated_at) where settle_owed;
 
 -- The debounce fence (EnqueueOptions.onConflict 'replace'): the id of the request whose input the

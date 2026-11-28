@@ -1,6 +1,6 @@
 // E9: one covering rule for every implicit index. A foreign key's own index that the primary key,
-// a declared index or a unique invariant already leads with is LISTED (`coveredIndexes`) — and,
-// on `main`, still described, so an existing app's next `x db gen` drops nothing.
+// a declared index or a unique invariant already leads with is LISTED (`coveredIndexes`) and, since
+// major 32, never described — so an existing app's next `x db gen` drops it.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { text, uuid } from './columns';
@@ -96,10 +96,10 @@ describe('unit · a foreign key index another index already leads with', () => {
     expect(covered('e9_hand_declared')).toEqual([]);
   });
 
-  test('main: a covered index is still described, so an existing app generates no drop', () => {
-    expect(described('e9_post_tags')).toContain('e9_post_tags_post_id_idx');
-    expect(described('e9_declared')).toContain('e9_declared_post_id_idx');
-    expect(described('e9_unique_pair')).toContain('e9_unique_pair_post_id_idx');
+  test('a covered index is not described, so `x db gen` drops it from an existing app', () => {
+    expect(described('e9_post_tags')).toEqual(['e9_post_tags_tag_id_idx']);
+    expect(described('e9_declared')).toEqual(['e9_declared_post_id_kind_idx']);
+    expect(described('e9_unique_pair')).toEqual([]);
   });
 
   test('an index nothing leads with is not listed', () => {

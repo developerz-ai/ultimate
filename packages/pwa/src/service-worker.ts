@@ -41,19 +41,11 @@ export interface ServiceWorkerConfig {
   readonly capabilities?: CapabilityFlags;
   readonly assets?: readonly PrecacheAsset[];
   /**
-   * Forwarded verbatim to `buildPrecacheManifest`, which documents the whole trio: no caller in
-   * the framework's build path sets it, so `reason: 'shell'` is reachable only from a hand-built
-   * call to this function.
-   */
-  readonly shellUrl?: string;
-  readonly shellRevision?: string;
-  readonly shellBytes?: number;
-  /**
    * Content hash and byte size of the built offline document, forwarded to
    * `buildPrecacheManifest`. Absent, the entry is stamped with the build id and counted as 0
    * bytes — so the one page an offline navigation depends on is re-downloaded on every deploy,
-   * which is what `Precache revision` forbids for every other entry. Unlike the shell trio above,
-   * this pair is meant to be fed: the CLI's prerender pass already holds both values.
+   * which is what `Precache revision` forbids for every other entry. The CLI's prerender pass
+   * already holds both values.
    */
   readonly offlineFallbackRevision?: string;
   readonly offlineFallbackBytes?: number;
@@ -129,9 +121,6 @@ export function generateServiceWorker(
     routes,
     offlineFallbackUrl: fallback.document,
     ...(config.assets === undefined ? {} : { assets: config.assets }),
-    ...(config.shellUrl === undefined ? {} : { shellUrl: config.shellUrl }),
-    ...(config.shellRevision === undefined ? {} : { shellRevision: config.shellRevision }),
-    ...(config.shellBytes === undefined ? {} : { shellBytes: config.shellBytes }),
     // Spread, never assigned: `exactOptionalPropertyTypes` makes an explicit `undefined` a
     // different answer from an absent key, and `?? input.buildId` is what reads it.
     ...(config.offlineFallbackRevision === undefined

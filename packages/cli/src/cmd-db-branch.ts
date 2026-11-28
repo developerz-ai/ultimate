@@ -5,7 +5,7 @@
 // verb each across every `x` registry (#709): `list` and `delete`, no `ls`/`drop` alias. The facts
 // (what a branch is, per mode) are `db-branch.ts`; the client lifetime is here.
 
-import { ERROR_DOCS_URL, nearestName } from '@ultimat3/core';
+import { errorDocsUrl, nearestName } from '@ultimat3/core';
 import { type DbClient, postgresClient } from '@ultimat3/db';
 import type { CommandContext } from './command';
 import type { BranchRow } from './db-branch';
@@ -226,6 +226,6 @@ function notABranch(services: DevServices, name: string): CommandResult {
     code: 'X_DB_BRANCH_FAILED',
     cause: `"${name}" is not a branch of this database, so nothing was dropped (it would be ${target})`,
     fix: LIST_FIX,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_DB_BRANCH_FAILED'),
   });
 }

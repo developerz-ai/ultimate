@@ -1,38 +1,21 @@
-// #1281's main half, for an action: a key the input schema does not declare is still dropped and
-// the answer is unchanged, but the parse now SAYS so — a coded `log.record` warning naming the
-// nearest declared key, and an event on the active span for the dev timeline.
+// #1281, for an action: a key the input schema does not declare is refused as `X_INPUT_INVALID`,
+// one issue per key addressed by its path and naming the nearest declared key — on every surface,
+// because the one parse is where it is decided. What a surface carries for itself (a page POST's
+// URL members are the action's, a job's input is the caller's) is held to the same rule.
 
-import { afterEach, describe, expect, test } from 'bun:test';
-import type { InstrumentEventMap, ReadableSpan } from '@ultimat3/core';
-import { ctxOf, resetInstrumentation, subscribe, userActor } from '@ultimat3/core';
+import { describe, expect, test } from 'bun:test';
+import { ctxOf, isUltimateError, userActor } from '@ultimat3/core';
 import type { HttpConfig } from '@ultimat3/http';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
-import { t } from '@ultimat3/schema';
+import { MAX_ISSUES, t } from '@ultimat3/schema';
 import { action } from './action';
+import { InputInvalidError } from './errors';
 import { toRoute } from './http';
 import { invoke } from './invoke';
-import {
-  INPUT_UNKNOWN_KEY,
-  MAX_REPORTS,
-  reportUnknownInputKeys,
-  resetUnknownKeyReports,
-} from './validate-unknown-keys';
-
-afterEach(() => {
-  resetInstrumentation();
-  resetUnknownKeyReports();
-});
-
-type LogRecordEvent = InstrumentEventMap['log.record'];
-
-const heard = (): LogRecordEvent[] => {
-  const seen: LogRecordEvent[] = [];
-  subscribe('log.record', ({ payload }) => {
-    if (payload.message === INPUT_UNKNOWN_KEY) seen.push(payload);
-  });
-  return seen;
-};
+import { toJobHandle } from './job-handle';
+import { parseActionInput } from './validate';
+import { unknownKeyRefusal } from './validate-unknown-keys';
 
 const listTickets = action({
   input: t.object({ limit: t.number, filter: t.object({ status: t.string }).optional() }),
@@ -59,101 +42,146 @@ const post = (body: unknown): Promise<Response> =>
     }),
   );
 
+const refusalOf = async (run: () => Promise<unknown>): Promise<InputInvalidError> => {
+  const failure = await run().catch((error: unknown) => error);
+  if (!(failure instanceof InputInvalidError)) {
+    return expect.unreachable(`expected an InputInvalidError, got ${String(failure)}`);
+  }
+  return failure;
+};
+
 describe('an action input carrying an undeclared key', () => {
-  test('over HTTP: 200, the same bytes as without it, and one warning naming `limit`', async () => {
-    const seen = heard();
+  test('over HTTP: 400 X_INPUT_INVALID, the key addressed by path and `limit` named', async () => {
     const clean = await post({ limit: 1 });
-    expect(seen).toHaveLength(0);
+    expect(clean.status).toBe(200);
     const typo = await post({ limit: 1, limt: 5 });
 
-    expect(typo.status).toBe(200);
-    expect(clean.status).toBe(200);
-    expect(await typo.text()).toBe(await clean.text());
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.level).toBe('warn');
-    expect(seen[0]?.fields).toMatchObject({
-      code: 'X_INPUT_UNKNOWN_KEY',
-      action: 'listTickets',
-      keys: [{ path: 'limt', nearest: 'limit' }],
-    });
-    expect(String(seen[0]?.fields['fix'])).toContain('x actions show listTickets --json');
-    expect(String(seen[0]?.fields['cause'])).toContain('"limt"');
+    expect(typo.status).toBe(400);
+    const problem = (await typo.json()) as {
+      code: string;
+      issues: readonly { path: string; message: string }[];
+    };
+    expect(problem.code).toBe('X_INPUT_INVALID');
+    expect(problem.issues.map((issue) => issue.path)).toEqual(['limt']);
+    expect(problem.issues[0]?.message).toContain('"limit"');
   });
 
   test('a nested key is named by its path, and a key with no near name carries none', async () => {
-    const seen = heard();
-    await invoke(
-      listTickets,
-      { limit: 1, filter: { status: 'open', stauts: 'x' }, zzzzzz: 1 },
-      { ctx },
+    const failure = await refusalOf(() =>
+      invoke(
+        listTickets,
+        { limit: 1, filter: { status: 'open', stauts: 'x' }, zzzzzz: 1 },
+        { ctx },
+      ),
     );
-    expect(seen[0]?.fields['keys']).toEqual([
-      { path: 'filter.stauts', nearest: 'status' },
-      { path: 'zzzzzz' },
-    ]);
+    expect(failure.issues?.map((issue) => issue.path)).toEqual(['filter.stauts', 'zzzzzz']);
+    expect(failure.issues?.[0]?.message).toContain('"status"');
+    expect(failure.issues?.[1]?.message).not.toContain('did you mean');
+    expect(failure.cause).toContain('filter.stauts');
   });
 
-  test('the same typo on the same action is logged once per process, not once per call', async () => {
-    const seen = heard();
-    await invoke(listTickets, { limit: 1, limt: 5 }, { ctx });
-    await invoke(listTickets, { limit: 1, limt: 5 }, { ctx });
-    expect(seen).toHaveLength(1);
-    await invoke(listTickets, { limit: 1, lmit: 5 }, { ctx });
-    expect(seen).toHaveLength(2);
+  test('a refusal on other grounds names the undeclared key too: one round trip, every mistake', async () => {
+    const failure = await refusalOf(() => invoke(listTickets, { limt: 5 }, { ctx }));
+    expect(failure.issues?.map((issue) => issue.path)).toEqual(['limit', 'limt']);
   });
 
-  test('one call through the MCP surface warns once — the parse is the one place it is said', async () => {
-    const seen = heard();
-    await invoke(listTickets, { limit: 1, limt: 5 }, { ctx, surface: 'mcp' });
-    expect(seen).toHaveLength(1);
-  });
-
-  test('every call puts the event on the active span, for the dev timeline', async () => {
-    const ended: ReadableSpan[] = [];
-    subscribe('span.end', ({ payload }) => {
-      ended.push(payload);
-    });
-    await invoke(listTickets, { limit: 1, limt: 5 }, { ctx });
-    await invoke(listTickets, { limit: 1, limt: 5 }, { ctx });
-    const events = ended.flatMap((span) =>
-      span.events.filter((event) => event.name === INPUT_UNKNOWN_KEY),
+  test('the MCP surface and a job are refused by the same parse', async () => {
+    const mcp = await refusalOf(() =>
+      invoke(listTickets, { limit: 1, limt: 5 }, { ctx, surface: 'mcp' }),
     );
-    expect(events).toHaveLength(2);
-    expect(events[0]?.attributes).toMatchObject({
-      code: 'X_INPUT_UNKNOWN_KEY',
-      keys: ['limt'],
-    });
+    expect(mcp.code).toBe('X_INPUT_INVALID');
+    const job = await refusalOf(() =>
+      toJobHandle(listTickets).invoke({ limit: 1, limt: 5 } as { limit: number }, ctx),
+    );
+    expect(job.issues?.map((issue) => issue.path)).toEqual(['limt']);
   });
 
-  test('a clean input says nothing', async () => {
-    const seen = heard();
-    await invoke(listTickets, { limit: 1, filter: { status: 'open' } }, { ctx });
-    expect(seen).toHaveLength(0);
+  test('a clean input passes, and records, JSON and money stay open', async () => {
+    expect(await invoke(listTickets, { limit: 1, filter: { status: 'open' } }, { ctx })).toEqual({
+      limit: 1,
+    });
+    const open = t.object({
+      tags: t.record(t.string),
+      blob: t.json(),
+      price: t.money,
+    });
+    const raw = {
+      tags: { any: 'x' },
+      blob: { deep: { anything: 1 } },
+      price: { minor: 1, currency: 'EUR' },
+    };
+    expect(await parseActionInput(open, raw, 'open')).toEqual(raw);
+  });
+
+  test('a discriminated union refuses a key borrowed from the sibling arm', async () => {
+    const shape = t.discriminatedUnion(
+      'kind',
+      t.object({ kind: t.literal('a'), alpha: t.string }),
+      t.object({ kind: t.literal('b'), beta: t.string }),
+    );
+    const failure = await refusalOf(() =>
+      parseActionInput(shape, { kind: 'a', alpha: 'x', beta: 'y' }, 'pick'),
+    );
+    expect(failure.issues?.map((issue) => issue.path)).toEqual(['beta']);
   });
 
   // The key is the caller's: a 1 MiB body can carry one 1M-char key, and asking for its nearest
-  // declared name cost ~300 MB and most of a second of sync CPU on every request, dedupe or not.
-  test('a million-character key is still reported, bounded, and costs no suggestion', () => {
-    const seen = heard();
+  // declared name cost ~300 MB and most of a second of sync CPU on every request.
+  test('a million-character key is refused, bounded, and costs no suggestion', () => {
     const huge = 'l'.repeat(1_000_000);
     const started = performance.now();
-    reportUnknownInputKeys(t.object({ limit: t.number }), { limit: 1, [huge]: 1 }, 'probe');
+    const refusal = unknownKeyRefusal(t.object({ limit: t.number }), { limit: 1, [huge]: 1 });
     expect(performance.now() - started).toBeLessThan(50);
-    expect(seen).toHaveLength(1);
-    const keys = seen[0]?.fields['keys'] as readonly { path: string; nearest?: string }[];
-    expect(keys[0]?.nearest).toBeUndefined();
-    expect(keys[0]?.path.length).toBeLessThanOrEqual(129);
+    expect(refusal.rename).toBeUndefined();
+    expect(refusal.issues[0]?.path.length).toBeLessThanOrEqual(129);
+    expect(refusal.issues[0]?.message).not.toContain(huge);
   });
 
-  test('past MAX_REPORTS distinct reports the oldest is forgotten, never the newest refused', () => {
-    const seen = heard();
-    const schema = t.object({ limit: t.number });
-    for (let i = 0; i <= MAX_REPORTS; i += 1)
-      reportUnknownInputKeys(schema, { [`k${i}`]: 1 }, 'probe');
-    expect(seen).toHaveLength(MAX_REPORTS + 1);
-    // `k0` was evicted to make room, so it is said again; `k${MAX_REPORTS}` is still remembered.
-    reportUnknownInputKeys(schema, { k0: 1 }, 'probe');
-    reportUnknownInputKeys(schema, { [`k${MAX_REPORTS}`]: 1 }, 'probe');
-    expect(seen).toHaveLength(MAX_REPORTS + 2);
+  test('a flood of undeclared keys is a list no longer than MAX_ISSUES, said to be a prefix', async () => {
+    const flood = Object.fromEntries(
+      Array.from({ length: MAX_ISSUES + 50 }, (_, i) => [`k${i}`, i]),
+    );
+    const failure = await refusalOf(() => invoke(listTickets, { limit: 1, ...flood }, { ctx }));
+    expect(failure.issues).toHaveLength(MAX_ISSUES);
+    expect(failure.issuesTruncated).toBe(true);
+  });
+
+  test('the fix line still prints the schema, and names the rename after the comment', async () => {
+    const failure = await refusalOf(() => invoke(listTickets, { limit: 1, limt: 5 }, { ctx }));
+    expect(failure.fix).toBe(
+      'x actions show listTickets --json  # prints the expected input schema; rename "limt" to "limit" in the caller',
+    );
+    const none = await refusalOf(() => invoke(listTickets, { limit: 1, zzzzzz: 1 }, { ctx }));
+    expect(none.fix).not.toContain('rename');
+  });
+
+  test('a hostile key reaches the fix line only as an inert, one-line JSON string', async () => {
+    for (const key of ['lim\nt', 'lim$t', 'lim`t']) {
+      const hostile = await refusalOf(() =>
+        parseActionInput(t.object({ limit: t.number }), { limit: 1, [key]: 1 }, 'probe'),
+      );
+      expect(hostile.fix).toContain('rename');
+      expect(hostile.fix).not.toContain('\n');
+      // After `#`: a comment to every POSIX shell, so the caller's text never runs.
+      expect(hostile.fix.indexOf('rename')).toBeGreaterThan(hostile.fix.indexOf('#'));
+    }
+  });
+
+  test('the first near name rides as the rename the fix line names', () => {
+    const refusal = unknownKeyRefusal(listTickets.input, { limit: 1, zzzzzz: 1, limt: 2 });
+    expect(refusal.rename).toEqual({ path: 'limt', nearest: 'limit' });
+  });
+
+  test('a schema the active provider cannot describe is judged by its own parse alone', async () => {
+    const foreign = {
+      '~standard': {
+        version: 1 as const,
+        vendor: 'foreign',
+        validate: (value: unknown) => ({ value }),
+      },
+    };
+    expect(await parseActionInput(foreign, { anything: 1 }, 'foreign')).toEqual({ anything: 1 });
+    expect(isUltimateError(unknownKeyRefusal(foreign, { anything: 1 }))).toBe(false);
+    expect(unknownKeyRefusal(foreign, { anything: 1 }).issues).toEqual([]);
   });
 });

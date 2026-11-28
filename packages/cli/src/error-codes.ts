@@ -490,11 +490,12 @@ registerErrorCodes(
       ...CLI_VERIFY_ERROR_TITLES,
     }).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );
 
 // This file exports NO `docsFor(code)`, and adding one back is the defect. A CLI error passes no
 // `docs:` at all — `UltimateError` fills it from `describeErrorCode(code).docs`, which is
-// `@ultimat3/core`'s `ERROR_DOCS_URL`: one page for every code, because `wiki/` is the only public
+// `@ultimat3/core`'s `errorDocsUrl(code)`: one page for every code, because `wiki/` is the only public
 // documentation surface and a code lives there in a TABLE ROW, which has no anchor. A `Finding` has
-// no constructor to fill it, so it carries `ERROR_DOCS_URL` imported from core — the same constant.
+// no constructor to fill it, so it carries `errorDocsUrl` imported from core — the same constant.
 // The `https://ultimate.dev/errors/<code>` links `docsFor` built until 9.x answered 404 on every error.

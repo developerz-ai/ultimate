@@ -3,7 +3,7 @@
 // ceiling. Each is red only where `x.verify.json`'s `exercise` key opted in; otherwise a warning,
 // so an app that has not opted in stays green on `main` (X_BREAKING_ON_MAIN).
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { ExerciseRecord } from '@ultimat3/testing';
 import { STATEMENTS_MAX, scaleSeedFindings, statementCeilingFindings } from '@ultimat3/testing';
 import type { ExerciseFloor } from './exercise-floor';
@@ -82,7 +82,10 @@ export function exerciseFloorVerdict(
   const seedRed = unproven.findings.length > 0;
   const max = floor?.statementsMax;
   const statements = statementCeilingFindings(max === undefined ? records : rejudged(records, max));
-  const docs = (finding: Omit<Finding, 'docs'>): Finding => ({ ...finding, docs: ERROR_DOCS_URL });
+  const docs = (finding: Omit<Finding, 'docs'>): Finding => ({
+    ...finding,
+    docs: errorDocsUrl(finding.code),
+  });
   return {
     findings: [
       ...unproven.findings,

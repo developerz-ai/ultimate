@@ -388,15 +388,4 @@ async function readSnapshot(entry: QueryEntry, phase: LiveReadPhase): Promise<Sn
   }
 }
 
-/**
- * @deprecated Unused by the framework, and removed at the next major. A window's org is its
- * tenant — pass `tenant` to `queryEntry` — never an input property spelled `orgId`: the read runs
- * under the tenant alone, and a change's own tenant is its entity's `$tenantColumn`.
- */
-export function orgIdOf(input: JsonValue): string | null {
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) return null;
-  const value = input['orgId'];
-  return typeof value === 'string' ? value : null;
-}
-
 const noop = (): void => undefined;

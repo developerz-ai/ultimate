@@ -3,11 +3,21 @@
 // The cycle with ./errors is intentional and safe: nothing here touches UltimateError at
 // module-evaluation time.
 
+import { errorDocsUrl } from '@ultimat3/schema';
 import { UltimateError } from './errors';
+
+/** Re-exported: schema owns the one builder, and core's callers reach it through core. */
+export { errorDocsUrl };
 
 export interface ErrorCodeDescriptor {
   readonly title: string;
-  readonly docs: string;
+  /** The docs site's page for a framework code, or what a declaration set; absent otherwise. */
+  readonly docs?: string | undefined;
+}
+
+/** Who registered a code: the framework's own have a page on the docs site, an app's do not. */
+export interface RegisterOptions {
+  readonly owner?: 'framework' | 'app';
 }
 
 export interface ErrorCodeDeclaration {
@@ -20,16 +30,12 @@ export interface ErrorCodeEntry extends ErrorCodeDescriptor {
 }
 
 /**
- * Where an error sends its reader. One URL for every code, and deliberately not one per code:
- * `wiki/` is the framework's only public documentation surface, codes live there in TABLE ROWS,
- * and a table row has no anchor — so a `#X_DB_DRIFT` fragment would land on the page top while
- * declaring a target that does not exist. The `https://ultimate.dev/errors/<code>` links this
- * shipped until 9.x answered 404, host included, on every error the framework has ever thrown.
+ * A declaration as the registry keeps it: the docs URL only when the declaration set its own. The
+ * default is derived from the code on read (`describeErrorCode`), so the registry — in every
+ * browser graph — holds no URL string per code.
  */
-export const ERROR_DOCS_URL = 'https://github.com/developerz-ai/ultimate/wiki/Error-Codes';
-
-export function descriptor(declaration: ErrorCodeDeclaration): ErrorCodeDescriptor {
-  return Object.freeze({ title: declaration.title, docs: declaration.docs ?? ERROR_DOCS_URL });
+export function descriptor(declaration: ErrorCodeDeclaration): ErrorCodeDeclaration {
+  return Object.freeze({ title: declaration.title, docs: declaration.docs });
 }
 
 /**
@@ -38,22 +44,37 @@ export function descriptor(declaration: ErrorCodeDeclaration): ErrorCodeDescript
  * light path pays for the class and this lookup, not a 40-row table — an untitled code renders
  * through `humanize`, the trade `@ultimat3/realtime` already made for its own titles.
  */
-const registry = new Map<string, ErrorCodeDescriptor>();
+/** `framework`: registered by an `@ultimat3` package, so the docs site has a page for it. */
+interface Registered extends ErrorCodeDeclaration {
+  readonly framework: boolean;
+}
+
+const registry = new Map<string, Registered>();
 
 /** What `resetErrorCodes` restores: the codes `registerCoreErrorCodes` installed. */
-const coreCodes = new Map<string, ErrorCodeDescriptor>();
+const coreCodes = new Map<string, Registered>();
 
 /** `core-error-codes.ts`'s one call. Registered like any package's, and remembered for a reset. */
-export function registerCoreErrorCodes(codes: Readonly<Record<string, ErrorCodeDescriptor>>): void {
-  registerErrorCodes(codes);
-  for (const [code, value] of Object.entries(codes)) coreCodes.set(code, value);
+export function registerCoreErrorCodes(
+  codes: Readonly<Record<string, ErrorCodeDeclaration>>,
+): void {
+  registerErrorCodes(codes, { owner: 'framework' });
+  for (const code of Object.keys(codes)) {
+    const registered = registry.get(code);
+    if (registered !== undefined) coreCodes.set(code, registered);
+  }
 }
 
 /**
  * Register a package's codes. Throws `X_ERROR_CODE_DUPLICATE` on collision so two packages
- * can never disagree about what a code means.
+ * can never disagree about what a code means. `owner: 'framework'` is every `@ultimat3` package's
+ * call and the only one whose codes link to a docs-site page; the default, `'app'`, links nothing
+ * (`defineError` is an app's door), because the site documents no code it does not ship.
  */
-export function registerErrorCodes(codes: Readonly<Record<string, ErrorCodeDeclaration>>): void {
+export function registerErrorCodes(
+  codes: Readonly<Record<string, ErrorCodeDeclaration>>,
+  options?: RegisterOptions,
+): void {
   const duplicates: string[] = [];
   for (const code of Object.keys(codes)) {
     if (registry.has(code)) duplicates.push(code);
@@ -69,7 +90,7 @@ export function registerErrorCodes(codes: Readonly<Record<string, ErrorCodeDecla
     });
   }
   for (const [code, declaration] of Object.entries(codes)) {
-    registry.set(code, descriptor(declaration));
+    registry.set(code, { ...descriptor(declaration), framework: options?.owner === 'framework' });
   }
 }
 
@@ -78,10 +99,16 @@ function humanize(code: string): string {
   return code.replace(/^X_/, '').toLowerCase().replaceAll('_', ' ');
 }
 
+/** What a declaration set, else the docs-site page when the framework owns the code, else none. */
+const docsOf = (code: string, known: Registered | undefined): string | undefined =>
+  known?.docs ?? (known?.framework === true ? errorDocsUrl(code) : undefined);
+
 export function describeErrorCode(code: string): ErrorCodeDescriptor {
   const known = registry.get(code);
-  if (known !== undefined) return known;
-  return descriptor({ title: humanize(code) });
+  return Object.freeze({
+    title: known?.title ?? humanize(code),
+    docs: docsOf(code, known),
+  });
 }
 
 export function hasErrorCode(code: string): boolean {
@@ -91,7 +118,11 @@ export function hasErrorCode(code: string): boolean {
 /** Sorted, stable — the CLI prints this for `x errors --json`. */
 export function listErrorCodes(): readonly ErrorCodeEntry[] {
   return [...registry.entries()]
-    .map(([code, value]) => ({ code, title: value.title, docs: value.docs }))
+    .map(([code, value]) => ({
+      code,
+      title: value.title,
+      docs: docsOf(code, value),
+    }))
     .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
 }
 

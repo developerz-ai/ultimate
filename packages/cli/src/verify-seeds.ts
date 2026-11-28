@@ -5,7 +5,7 @@
 
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, UltimateError } from '@ultimat3/core';
+import { errorDocsUrl, UltimateError } from '@ultimat3/core';
 import type { Infer } from '@ultimat3/schema';
 import { parse, t } from '@ultimat3/schema';
 import { SEED_GLOBS } from './db-seed';
@@ -99,7 +99,7 @@ export const seedFinding = (failure: SeedFailure): Finding => {
       code: failure.code,
       cause: `${where}: ${failure.cause}`,
       fix: failure.fix,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(failure.code),
       at: failure.file,
     };
   }

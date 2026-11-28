@@ -2,7 +2,7 @@
 // repo feeds it findings it could not produce on its own. Split from the step list so a step
 // implementation can live beside the code it checks without importing the list.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { AppTestScope } from './affected-tests';
 import type { CoverageMap } from './coverage-lcov';
 import type { ExecResult, Runner } from './exec';
@@ -223,7 +223,7 @@ export function fromExec(result: ExecResult, finding: Omit<Finding, 'docs'>): St
   if (result.ok) return { ok: true, findings: [], output: execOutput(result) };
   return {
     ok: false,
-    findings: [{ ...finding, docs: ERROR_DOCS_URL }],
+    findings: [{ ...finding, docs: errorDocsUrl(finding.code) }],
     output: execOutput(result),
   };
 }

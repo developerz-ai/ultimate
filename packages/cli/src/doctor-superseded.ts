@@ -5,7 +5,7 @@
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Finding } from './output';
 import { eachSourceFile, isVendored, sortedPosix } from './source-files';
 import type { SupersededWorkaround } from './superseded';
@@ -41,7 +41,7 @@ export function supersededFinding(hit: SupersededHit, row: SupersededWorkaround)
     code: SUPERSEDED_WORKAROUND,
     cause: `${hit.at} keeps the '${row.id}' workaround; ${row.replacement} shipped in ${row.shippedIn}`,
     fix: row.fix,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl(SUPERSEDED_WORKAROUND),
     at: hit.at.replace(/:\d+$/, ''),
   };
 }

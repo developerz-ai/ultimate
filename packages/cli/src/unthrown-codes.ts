@@ -25,4 +25,6 @@ export const UNTHROWN_CODES: ReadonlySet<string> = new Set([
   'X_TEST_SHARD_FAILED',
   // 31.28.0: shipped guards run built in, so none is ever missing (X_GUARD_VENDORED names copies).
   'X_SHIPPED_GUARD_MISSING',
+  // #1281: an undeclared input key is refused as X_INPUT_INVALID, never logged.
+  'X_INPUT_UNKNOWN_KEY',
 ]);

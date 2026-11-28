@@ -1403,7 +1403,7 @@ Verbatim from [`packages/jobs/CLAUDE.md`](../../packages/jobs/CLAUDE.md), which 
 - **`progress()` is throttled in `progress.ts`** and flushed before every settle. **`onSettled`
   (`settled.ts`) is the ONE ending hook** — `completed`, `dead-lettered`, `dropped`, `refused` —
   AFTER a settle that LANDED, in the body's tenant scope, `ON_SETTLED_ATTEMPTS` tries, never
-  rethrown, at most once across a crash. Never for a cancel, a retry or a suspension. Runs in
+  rethrown, at least once across a crash (32.0.0: a completion's result rides the debt as JSON). Never for a cancel, a retry or a suspension. Runs in
   `runToCompletion`, under `run.scope` and `onSettledTimeout`, 30 s (`settled-signal.test.ts`).
 
 
@@ -1590,4 +1590,4 @@ Verbatim from `packages/jobs/CLAUDE.md`, "Rules — the driver and SQL", to make
 `limiter()`'s file row.
 
 - **The claim SEEKS** (`SQL_CLAIM`); correct only because a claim autocommits. It hands each row its steps; an IDLE loop's claim (`SQL_CLAIM_IDLE`, `onEmpty`) also says when the next row is due, and the loop rests on it, ≤ 60 s, in 2 s slices that re-read the wake (`worker-idle.test.ts`).
-- A `step.run` output past a DECLARED `stepOutputMax` (JSON bytes) is `X_STEP_OUTPUT_TOO_LARGE`, terminal. Undeclared, past `STEP_OUTPUT_MAX_BYTES` (256 KiB) it is logged once per job and step (`jobs.step.output-too-large`, same code) and stored — refusal by default waits for `next`. A waited event is not measured — its payload is the publisher's.
+- A `step.run` output past `stepOutputMax` (JSON bytes) is `X_STEP_OUTPUT_TOO_LARGE`, terminal; undeclared, the ceiling is `STEP_OUTPUT_MAX_BYTES` (256 KiB) (32.0.0: it was logged and stored on 31.x). A waited event is not measured — its payload is the publisher's.

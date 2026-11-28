@@ -200,6 +200,40 @@ describe('jobTool()', () => {
     ).toThrow(expect.objectContaining({ code: 'X_MCP_JOB_TOOL_INVALID' }));
   });
 
+  // `result` is read from the JOB's input, and a `jobInput` that adds a key (a member id) hands the
+  // query a key it does not declare — `X_INPUT_INVALID` on every `job_status` (#1281). Said where
+  // the tool is declared, never on the first poll.
+  test('a jobInput with no resultInput is refused at the declaration, naming resultInput', () => {
+    seq += 1;
+    const forMember = job({
+      tenant: 'none',
+      name: `declared${String(seq)}`,
+      input: t.object({ name: t.string, memberId: t.string }),
+      idempotencyKey: (input: { name: string }) => input.name,
+      retry: { attempts: 1 },
+      async run() {},
+    });
+    const declare = (resultInput?: (input: unknown) => unknown) => () =>
+      jobTool({
+        job: forMember,
+        policy: 'catalog:admin',
+        description: 'For the caller.',
+        input: t.object({ name: t.string }),
+        jobInput: (input, ctx) => ({ ...input, memberId: ctx.actor?.id ?? '' }),
+        result: report,
+        ...(resultInput === undefined ? {} : { resultInput }),
+      });
+    let refusal: unknown;
+    try {
+      declare()();
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({ code: 'X_MCP_JOB_TOOL_INVALID' });
+    expect((refusal as UltimateError).fix).toContain('resultInput:');
+    expect(declare((input) => input)).not.toThrow();
+  });
+
   test('a failed job crosses as its code alone — the worker’s text stays in the row', async () => {
     seq += 1;
     const failing = job({
@@ -402,6 +436,7 @@ describe('jobTool()', () => {
           input: t.object({ name: t.string }),
           jobInput: (input, ctx) => ({ ...input, memberId: ctx.actor?.id ?? '' }),
           result: report,
+          resultInput: (input) => ({ name: (input as { name: string }).name }),
           wait: async (ms) => {
             clock.advance(ms);
             await worker.tick();

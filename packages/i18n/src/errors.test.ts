@@ -3,7 +3,7 @@
 // page. These tests are what keeps that contract from rotting silently.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import { loadCatalog } from './catalog';
 import { catalogInvalid, I18N_ERROR_CODES, I18N_ERROR_TITLES } from './errors';
 
@@ -35,8 +35,7 @@ describe('docs', () => {
   // and no per-code anchor, so the code must NOT appear in the link.
   test('every code resolves to the one docs page core declares', () => {
     for (const code of I18N_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

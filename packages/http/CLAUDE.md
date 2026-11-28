@@ -147,7 +147,7 @@ Owned request lifecycle over `Bun.serve`. Tier 2.
   and writes there, for codes an app re-raises but does not declare. No projection of the app's half.
   **`error-facts.ts` renders the throwable**; the seam is `declaredStatusFor(code)`, imports one way.
 - **A problem's `type` is `problemTypeFor(code)` = `urn:ultimate:error:<CODE>`; its `docs` is core's
-  `ERROR_DOCS_URL`.** `finalize.ts`'s `lastResort` literal is pinned against `problemTypeFor('X_INTERNAL')`.
+  `errorDocsUrl`.** `finalize.ts`'s `lastResort` literal is pinned against `problemTypeFor('X_INTERNAL')`.
 - **A 5xx cause is withheld unless its code opts in** (`hasPublicCause`, `problem-meta.ts`;
   `registerProblemMeta({ CODE: { publicCause: true } })`). `toProblem(error, { dev })` defaults `dev`
   to false. An unclassified 5xx carries nothing off the throwable. **A hidden cause hides the `fix`

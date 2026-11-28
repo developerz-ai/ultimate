@@ -136,9 +136,8 @@ export interface JobDefinition<I, R = unknown> {
   readonly eventPoll?: DurationInput;
   /**
    * Most UTF-8 bytes of JSON one `step.run` output may hold: every attempt loads every output of
-   * its run, so a step returns a key or a cursor and the payload lives in storage. Declared, a step
-   * past it fails `X_STEP_OUTPUT_TOO_LARGE`, terminally. Omitted, `STEP_OUTPUT_MAX_BYTES` (256 KiB)
-   * only WARNS (logged once per job and step, same code) and stores the output.
+   * its run, so a step returns a key or a cursor and the payload lives in storage. A step past it
+   * fails `X_STEP_OUTPUT_TOO_LARGE`, terminally. Omitted, it is `STEP_OUTPUT_MAX_BYTES` (256 KiB).
    */
   readonly stepOutputMax?: number;
   /**
@@ -157,8 +156,8 @@ export interface JobDefinition<I, R = unknown> {
    * AT LEAST ONCE across a crash: the settle records the debt in its own write and this call's
    * return pays it; a worker killed between the two leaves it for the scheduler leader, which
    * calls again past `onSettledTimeout` × 3 with `redriven: true, reason: 'lost'`. Write it to be
-   * repeated. A result is never stored, so a completion is owed only when `run` returned
-   * `undefined`: one that returned a value is told AT MOST ONCE. In one process it gets `ON_SETTLED_ATTEMPTS` tries; if all throw, the failure is
+   * repeated. A completion's returned value is stored with the debt (as JSON), so the re-drive
+   * hands `result` over again — a value JSON cannot hold arrives as `undefined`. In one process it gets `ON_SETTLED_ATTEMPTS` tries; if all throw, the failure is
    * logged and reported (`X_JOB_ON_SETTLED_FAILED`), the debt is paid, and the row is untouched.
    */
   onSettled?(settled: JobSettled<I, R>): Promise<void>;

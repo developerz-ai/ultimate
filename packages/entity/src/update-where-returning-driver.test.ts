@@ -92,6 +92,6 @@ describe('updateWhereReturning on a custom store', () => {
   test('count-only writes still work', async () => {
     const db = database({ jobs }, { driver: store() });
     await db.jobs.insertAll([job(1), job(2)]);
-    expect(await db.jobs.updateWhere({ status: 'open' }, { worker: 'w' })).toBe(2);
+    expect(await db.jobs.where({ status: 'open' }).updateAll({ worker: 'w' })).toBe(2);
   });
 });

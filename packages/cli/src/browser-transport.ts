@@ -20,7 +20,7 @@
 // The global `fetch` PASSED ON — `rpc({ fetch })`, `const f = window.fetch` — is the same bypass
 // one module later (`transport-values.ts`), reported with a fix that removes the hand-off.
 
-import { ERROR_DOCS_URL, maskLiterals } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals } from '@ultimat3/core';
 import { importChain, namesFrom } from './browser-import-chain';
 import { commentSafe } from './comment-safe';
 import type { ClosureHost } from './import-closure';
@@ -196,7 +196,7 @@ export function bypassFinding(bypass: Bypass, context: FindingContext): Finding 
     at: `${bypass.file}:${bypass.line}`,
     cause: `${site} calls ${bypass.spelled} in browser-reachable code; ${holder === undefined ? 'no module may' : `only ${holder} may`}, so this request skips the page's record store, idempotency header and principal fence`,
     fix: `edit ${commentSafe(bypass.file)}:${bypass.line} — replace ${bypass.spelled} with ${REPLACEMENT.get(bypass.shape) ?? ''}; then ${context.rerun}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_BROWSER_TRANSPORT_BYPASS'),
   };
 }
 
@@ -213,7 +213,7 @@ function passedFinding(bypass: Bypass, context: FindingContext): Finding {
     at: `${bypass.file}:${bypass.line}`,
     cause: `${site} passes the global ${bypass.spelled} as a value in browser-reachable code; whatever receives it calls it directly, and ${holder === undefined ? 'no module may' : `only ${holder} may`}, so those requests skip the page's record store, idempotency header and principal fence`,
     fix: `edit ${commentSafe(bypass.file)}:${bypass.line} — delete ${bypass.spelled} (rpc() and queryClient() send through clientTransport when given none), and make the module that took it use ${REPLACEMENT.get(bypass.shape) ?? ''}; then ${context.rerun}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_BROWSER_TRANSPORT_BYPASS'),
   };
 }
 
@@ -242,7 +242,7 @@ export function barrelFinding(site: ServerBarrel, _context: FindingContext): Fin
       at: `${site.file}:${site.line}`,
       cause: `${at} imports ${site.barrel} in browser-reachable code${through}; that barrel is the package's server half, and ${site.entry} is the entry it publishes for a browser`,
       fix: `edit ${commentSafe(site.file)}:${site.line} — change the import from '${site.barrel}' to '${site.entry}'`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_BROWSER_SERVER_BARREL'),
       meta,
     };
   }
@@ -257,7 +257,7 @@ export function barrelFinding(site: ServerBarrel, _context: FindingContext): Fin
     at: `${entry}:${cut.line}`,
     cause: `${where} pulls server code into a browser bundle: ${at} takes ${taken} from ${site.barrel}, its server half, not ${site.entry}${through}`,
     fix: `edit ${commentSafe(entry)}:${cut.line} — delete the import of '${cut.spec}' and every use of what it binds; in a browser, read rows through a query (useQuery(<QUERY_REF>, input) from '@ultimat3/realtime') and write through an action (await browserClient.<action>(input))`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_BROWSER_SERVER_BARREL'),
     meta,
   };
 }

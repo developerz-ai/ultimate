@@ -3,7 +3,7 @@
 // said `bunx biome check --write .`, which exits "Skipped 1 suggested fixes", still red; a finding
 // per formatted file was twenty commands for one keystroke's worth of work (plan 101 19b, Y1).
 
-import { ERROR_DOCS_URL, isJsonObject } from '@ultimat3/core';
+import { errorDocsUrl, isJsonObject } from '@ultimat3/core';
 import { commentSafe } from './comment-safe';
 import type { ExecResult } from './exec';
 import { execOutput } from './exec';
@@ -62,7 +62,7 @@ const editFinding = (diagnostic: Diagnostic): Finding => {
     code: 'X_LINT_FAILED',
     cause: `${place} ${category}: ${message}`,
     fix: `bunx @biomejs/biome check ${quoteArg(path)}   # ${category}: edit ${commentSafe(place)}, ${commentSafe(message)}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_LINT_FAILED'),
     at: path,
   };
 };
@@ -76,7 +76,7 @@ const writeFinding = (diagnostics: readonly Diagnostic[]): Finding => {
     cause: places.join('; '),
     // Each path through `quoteArg`, joined after: one command, every file one argument.
     fix: ['bunx @biomejs/biome check --write', ...paths.map(quoteArg)].join(' '),
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_LINT_FAILED'),
     ...(paths.length === 1 ? { at: paths[0] } : {}),
   };
 };
@@ -117,7 +117,7 @@ export function lintOutcome(result: ExecResult): StepOutcome {
         code: 'X_LINT_FAILED',
         cause: 'biome exited red and reported no diagnostic to read',
         fix: 'bunx @biomejs/biome check .',
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_LINT_FAILED'),
       },
     ],
     output: execOutput(result),

@@ -18,7 +18,7 @@ import { join } from 'node:path';
 // `canonicalJson` is core's, the one serializer every content hash in the framework uses. A private
 // copy here wrote `"key":null` for an unset optional field where core drops the key, so the schema
 // hash agreed with nothing else (plan 101 slice 18 h; 22.0.0 re-stamps every sidecar once).
-import { canonicalJson, ERROR_DOCS_URL } from '@ultimat3/core';
+import { canonicalJson, errorDocsUrl } from '@ultimat3/core';
 import { describeEntities } from '@ultimat3/entity';
 import { countDeclaredEntities } from './app-entities';
 import { loadApp } from './app-load';
@@ -195,7 +195,7 @@ export async function checkSourceDrift(
         code: 'X_DB_DRIFT',
         cause: 'packages/db has a schema but no migration recorded it',
         fix: 'x db gen "initial"',
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_DB_DRIFT'),
         at: MIGRATIONS_DIR,
       },
     ];
@@ -206,7 +206,7 @@ export async function checkSourceDrift(
       code: 'X_DB_DRIFT',
       cause: `schema hashes to ${current}, newest migration ${latest.file} recorded ${latest.hash}`,
       fix: 'x db gen "describe the change"',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_DB_DRIFT'),
       at: `${DB_PACKAGE}/src`,
     },
   ];

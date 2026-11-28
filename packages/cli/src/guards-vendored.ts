@@ -2,7 +2,7 @@
 // shipped, and the one finding that names it: an unedited copy is one delete, an edited one a rename
 // to the app's own guard plus a `guards/shipped.json` row, with its diff — the migration, as an edit.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { unifiedDiff } from './codemods/engine-diff';
 import { SHIPPED_GUARD_CONFIG } from './guards-built-in';
 import type { Finding } from './output';
@@ -68,6 +68,6 @@ export const vendoredFinding = (copy: VendoredCopy): Finding => ({
     ? `${copy.path} is an unedited copy of the shipped ${copy.name} guard, which the framework now runs built in: the copy runs in its place, so a fix to it never reaches this app`
     : `${copy.path} is an edited copy of the shipped ${copy.name} guard: it runs in place of the one the framework now runs built in, so a fix to it never reaches this app, and your edit is not yet your own guard`,
   fix: resolvingEdit(copy),
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_GUARD_VENDORED'),
   at: copy.path,
 });

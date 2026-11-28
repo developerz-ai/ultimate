@@ -3,7 +3,7 @@
 // actions listed in the API index, `app.config.ts`'s `signInPath` and env keys, and — for OIDC —
 // the authenticator swap that drops `x new`'s development viewer, only over `x new`'s own bytes.
 
-import { ERROR_DOCS_URL, stringField } from '@ultimat3/core';
+import { errorDocsUrl, stringField } from '@ultimat3/core';
 import { indexBindingFindings } from './api-registration';
 import { generateSpec } from './cmd-generate-spec';
 import type { CommandContext } from './command';
@@ -93,7 +93,7 @@ export async function planAuthenticatorSwap(root: string): Promise<Authenticator
           code: 'X_GENERATE_CONFLICT',
           cause: `${edited.join(', ')} ${edited.length === 1 ? 'is' : 'are'} no longer what x new wrote, so the development viewer was left in place rather than overwritten`,
           fix: 'rm apps/web/app/auth/dev-actor.ts apps/web/app/auth/dev-actor.test.ts   # then answer null in apps/web/app/auth/authenticator.ts where it called devAuthenticate(request)',
-          docs: ERROR_DOCS_URL,
+          docs: errorDocsUrl('X_GENERATE_CONFLICT'),
           at: edited[0] ?? '',
         },
       ],

@@ -135,7 +135,7 @@ plus `backfills/<name>.ts` for a one-pass table sweep.
   `backfill()` supplies its own — the sweep's `name` — so one live pass runs per name, forced or
   not, and a second kick is the same pass rather than a second writer on one table.
 - A backfill's `handle` is **at least once**: it runs before its checkpoint lands, so an attempt
-  cancelled between the two replays that page whole. Write through `upsertAll`, `updateWhere` or a
+  cancelled between the two replays that page whole. Write through `upsertAll`, `updateAll` or a
   statement whose second run changes nothing — never `count + 1`. What a step persists is a
   **cursor**, never the page. `app/posts/backfills/post-excerpts.ts` is the worked example, and its
   `.job.test.ts` asserts the projection twice through equals once through.
@@ -235,7 +235,7 @@ plus `backfills/<name>.ts` for a one-pass table sweep.
   would refuse dead-letters every publication and is never disabled. `removeWebhookEndpoint`
   (owner, no MCP) is a leaked secret's remedy.
 - **`repo.appendEvent` updates the run by id**, one row by primary key. A filtered write
-  (`updateWhere`) re-reads every live window over that entity on the next change; the framework
+  (`updateAll`) re-reads every live window over that entity on the next change; the framework
   defect that left that change undelivered is fixed in 23.0.0, and a by-id update needs no re-read.
 - **The admin is mounted** — `apps/admin/app/admin/admin.ts`, the path `x dev` and the container
   scan — and the owner's grants for it are in `shared/policies.ts`: a permission the dashboard

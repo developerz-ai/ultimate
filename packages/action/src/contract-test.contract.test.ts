@@ -233,10 +233,11 @@ describe('the garbage assertion', () => {
   });
 
   test('a garbage value the schema ACCEPTS is drift, even when it cannot be rendered', async () => {
-    // `t.object({})` accepts anything object-shaped, so this reaches the branch that REPORTS —
-    // the one that used to interpolate the value it cannot render.
+    // A record of objects accepts anything object-shaped (its keys are the caller's, #1281), so
+    // this reaches the branch that REPORTS — the one that used to interpolate the value it cannot
+    // render.
     const permissive = action({
-      input: t.object({}),
+      input: t.record(t.object({})),
       output: t.object({}),
       policy: allow(),
       handle: () => ({}),

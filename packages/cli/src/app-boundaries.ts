@@ -18,7 +18,7 @@
 import { join as joinPath } from 'node:path';
 // The POSIX variants resolve specifiers against import-graph keys, which are POSIX on every host.
 import { dirname, join, normalize, relative } from 'node:path/posix';
-import { ADAPTER_PORTS, ERROR_DOCS_URL, SURFACES } from '@ultimat3/core';
+import { ADAPTER_PORTS, errorDocsUrl, SURFACES } from '@ultimat3/core';
 import type { BoundaryRule, ImportGraph, ImportRef } from '@ultimat3/render';
 import { checkSurfaceBoundary, importGraph, surfaceOf } from '@ultimat3/render';
 import { loaderImportFindings } from './app-loader-imports';
@@ -203,7 +203,7 @@ const surfaceFindings = (graph: ImportGraph): readonly Finding[] =>
       code,
       cause: violation.cause,
       fix: violation.fix,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(code),
       at: violation.importer,
     };
   });
@@ -301,7 +301,7 @@ function layerFindings(scanned: readonly ScannedFile[]): readonly Finding[] {
           code: 'X_BOUNDARY_ADAPTER_IMPORT',
           cause: `an app module imports "${specifier}" at runtime — its installers are the boot's, and one called from here races it (X_RUNTIME_DRIVER_SPLIT)`,
           fix: `export const runtime = { ${quoteArg(portOf(specifier))}: yourDriver } satisfies RuntimeOverrides;   # in apps/web/runtime.ts, then delete the import from ${commentSafe(file.path)}`,
-          docs: ERROR_DOCS_URL,
+          docs: errorDocsUrl('X_BOUNDARY_ADAPTER_IMPORT'),
           at: file.path,
         });
       }
@@ -310,7 +310,7 @@ function layerFindings(scanned: readonly ScannedFile[]): readonly Finding[] {
           code: 'X_BOUNDARY_ROUTE_TO_DB',
           cause: `route imports the database ("${specifier}")${isRepoSpecifier(specifier) ? ', through a repo' : ''} — routes call actions and queries`,
           fix: routeToDbFix(file.path, specifier),
-          docs: ERROR_DOCS_URL,
+          docs: errorDocsUrl('X_BOUNDARY_ROUTE_TO_DB'),
           at: file.path,
         });
       }
@@ -319,7 +319,7 @@ function layerFindings(scanned: readonly ScannedFile[]): readonly Finding[] {
           code: 'X_BOUNDARY_SERVICE_TO_HTTP',
           cause: `service imports HTTP ("${specifier}") — a service that knows about requests cannot be reused by a job`,
           fix: generate('action', file.path, 'read the request there and pass plain values to'),
-          docs: ERROR_DOCS_URL,
+          docs: errorDocsUrl('X_BOUNDARY_SERVICE_TO_HTTP'),
           at: file.path,
         });
       }

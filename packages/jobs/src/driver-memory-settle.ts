@@ -16,7 +16,7 @@ export interface MemorySettleDebt extends SettleDebt {
    * A settle — or a claim's burial — just left `jobId` in `state`: record the debt when one is
    * owed. The claim the debt is fenced on is the row's own, so only `owesSettle` is read.
    */
-  settled(jobId: string, by: Pick<SettleBy, 'owesSettle'>, state: JobState): void;
+  settled(jobId: string, by: Pick<SettleBy, 'owesSettle' | 'settleResult'>, state: JobState): void;
   /** `SQL_JOB_REQUEUE`'s `settle_owed = false`: a retried row owes nothing for its old run. */
   forget(jobId: string): void;
 }
@@ -27,14 +27,20 @@ export function memorySettleDebt(
 ): MemorySettleDebt {
   /** Row id → when its debt was recorded or last taken. Its claim is the row's own, as `claims`. */
   const owed = new Map<string, number>();
+  /** Row id → what its completed run returned, as JSON text: `x_jobs.settle_result`. */
+  const results = new Map<string, string>();
   return {
     settled(jobId, by, state) {
       // Every settle writes the flag, as `SQL_ACK`/`SQL_NACK` do: one that owes nothing clears it.
-      if (by.owesSettle === true && SETTLED_STATES.has(state)) owed.set(jobId, nowMs(clock));
-      else owed.delete(jobId);
+      results.delete(jobId);
+      if (by.owesSettle === true && SETTLED_STATES.has(state)) {
+        owed.set(jobId, nowMs(clock));
+        if (state === 'done' && by.settleResult !== undefined) results.set(jobId, by.settleResult);
+      } else owed.delete(jobId);
     },
     forget(jobId) {
       owed.delete(jobId);
+      results.delete(jobId);
     },
     clear(jobId, claim) {
       const row = jobs.get(jobId);
@@ -44,6 +50,7 @@ export function memorySettleDebt(
         return Promise.resolve(false);
       }
       owed.delete(jobId);
+      results.delete(jobId);
       return Promise.resolve(true);
     },
     takeLost(lost, limit) {
@@ -54,6 +61,7 @@ export function memorySettleDebt(
         const record = jobs.get(id);
         if (record === undefined) {
           owed.delete(id);
+          results.delete(id);
           continue;
         }
         const grace = graceOf.get(record.name);
@@ -63,7 +71,12 @@ export function memorySettleDebt(
       }
       const taken = due.sort((a, b) => a.since - b.since).slice(0, Math.max(0, limit));
       for (const { record } of taken) owed.set(record.id, at);
-      return Promise.resolve(taken.map(({ record }) => record));
+      return Promise.resolve(
+        taken.map(({ record }) => {
+          const settleResult = results.get(record.id);
+          return settleResult === undefined ? record : { ...record, settleResult };
+        }),
+      );
     },
   };
 }

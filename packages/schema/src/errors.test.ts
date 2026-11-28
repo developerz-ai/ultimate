@@ -100,16 +100,11 @@ describe('the title table is read with Object.hasOwn, never the index alone', ()
 });
 
 describe('docs', () => {
-  // The literal is a DELIBERATE duplicate of `@ultimat3/core`'s `ERROR_DOCS_URL` — schema and core
-  // are both tier 0, so neither may import the other. Pinning it here is what makes the copy
-  // checkable at all from inside this package; the cross-package pin belongs in `@ultimat3/cli`.
-  const WIKI = 'https://github.com/developerz-ai/ultimate/wiki/Error-Codes';
-
-  test('every code points at the one wiki page — never a per-code URL', () => {
+  // Schema owns the one builder (`errorDocsUrl`) and core re-exports it, so there is no copy.
+  test('every code points at its own page on the docs site', () => {
     for (const code of ['X_VALIDATION_FAILED', 'X_SCHEMA_UNSUPPORTED', 'X_APP_OWNED']) {
       const error = new SchemaError({ code, cause: 'a value', fix: 'x doctor --json' });
-      expect(error.docs).toBe(WIKI);
-      expect(error.docs).not.toContain(code);
+      expect(error.docs).toBe(`https://ultimate.developerz.ai/errors/${code}/`);
     }
   });
 

@@ -48,9 +48,9 @@ export { defineError } from './define-error';
 // The registry's one writer, for a package that titles its OWN codes in a browser chunk
 // (`@ultimat3/realtime`'s `error-titles.ts`). A function, not a table: `errors.ts` already retains
 // `error-codes.ts`, so this adds no module — and through the barrel it cost both anchored tables.
-// `hasErrorCode` and `ERROR_DOCS_URL` read the registry `errors.ts` already retains; a package's
+// `hasErrorCode` and `errorDocsUrl` read the registry `errors.ts` already retains; a package's
 // browser-reachable error classes need them, `registerErrorRetry` beside `registerErrorCodes`.
-export { ERROR_DOCS_URL, hasErrorCode, registerErrorCodes } from './error-codes';
+export { errorDocsUrl, hasErrorCode, registerErrorCodes } from './error-codes';
 export {
   renderCauseValue,
   renderFixShellArg,

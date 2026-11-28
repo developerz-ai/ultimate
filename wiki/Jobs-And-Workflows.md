@@ -106,7 +106,7 @@ External brokers are not exempted: the outbox table stays the transactional reco
 | Names unique within one `run` | `X_STEP_DUPLICATE` at `x verify` |
 | Names stable across deploys | renaming a step invalidates its stored result — it re-runs |
 | Step results must be serializable | persisted through the driver's `steps` store (`StepStore.put`) |
-| Step results are small | ≤ a declared `stepOutputMax` bytes of JSON, else `X_STEP_OUTPUT_TOO_LARGE` before anything is stored; undeclared, > 256 KiB is logged under that code and stored (refused by default from the next major) |
+| Step results are small | ≤ `stepOutputMax` bytes of JSON (default 256 KiB), else `X_STEP_OUTPUT_TOO_LARGE` before anything is stored |
 | No step inside a loop with a computed name | non-deterministic names break replay; enumerate them |
 | Non-idempotent external call inside a step | wrap with the provider's idempotency header, keyed off `${jobId}:${stepName}` — or, with no key to send, `{ once: true }` |
 | `unwinding` and `compensate:*` are the framework's | `X_JOB_DECLARATION_INVALID` on `run`, `sleep` and `waitForEvent`, for every job |
@@ -457,7 +457,7 @@ export const syncAccount = job({
 | `dead-lettered` / `dropped` | failed for good; `dropped` is a job declaring `retry.deadLetter: false`. Carries `error` (the row's `lastError`), `code` (its `X_*` code, when it has one) and `input` — `undefined` when the stored payload no longer parses |
 | `refused` | `whenBusy: 'fail'` over a busy key. The body never ran; `code` is `X_JOB_KEY_BUSY` |
 | never called for | a retry, a suspension, a drain, a row cancelled or removed by a caller, a settle that did not land |
-| delivery | **at least once** per ending a worker settles: a worker killed between the settle and the hook leaves a debt (`x_jobs.settle_owed`) the scheduler leader re-drives past `onSettledTimeout` × 3, with `redriven: true, reason: 'lost'` — write the hook to be repeated. A row the claim settles itself — a final-attempt lease lapse buried `dead`, an expired row — owes it too, recorded by the claim. **Except**, at most once: a completion whose body returned a value, as a result is never stored (planned for `next`). What must be recorded for certain is written by the body, inside a `step.run` |
+| delivery | **at least once** per ending a worker settles: a worker killed between the settle and the hook leaves a debt (`x_jobs.settle_owed`) the scheduler leader re-drives past `onSettledTimeout` × 3, with `redriven: true, reason: 'lost'` — write the hook to be repeated. A row the claim settles itself — a final-attempt lease lapse buried `dead`, an expired row — owes it too, recorded by the claim. A completion's returned value is stored with the debt (`x_jobs.settle_result`, JSON), so a re-drive hands `result` over as JSON reads it back (since 32.0.0). What must be recorded for certain is written by the body, inside a `step.run` |
 | failure | three tries back to back, all inside one `onSettledTimeout` (30 s by default), which aborts `ctx.signal` with `X_JOB_TIMEOUT` and gives the worker its slot back; then `X_JOB_ON_SETTLED_FAILED`. The job's outcome never changes |
 
 | Fact | Detail |
@@ -983,7 +983,7 @@ Every command supports `--json`. See [CLI reference](CLI-Reference).
 | `X_JOB_DECLARATION_INVALID` | a `job()` declaration lacks fields every job declares — the cause names each | add the fields the fix lists |
 | `X_IDEMPOTENCY_CONFLICT` | same key, different payload, or still in flight | fresh key for a different payload; otherwise retry after the first settles |
 | `X_JOB_BACKLOG_FULL` | an enqueue past the job's declared `maxPending` — its queue already holds that many rows waiting to run. A 429 | `x jobs list --queue <queue> --json` for the depth; retry after a backoff, add workers for the queue, or raise `maxPending` |
-| `X_STEP_OUTPUT_TOO_LARGE` | a `step.run` output past the job's declared `stepOutputMax` bytes of JSON — terminal, nothing stored. Undeclared, past 256 KiB it is logged under this code and stored | persist the payload and return its key from the step; or raise `job({ stepOutputMax })` |
+| `X_STEP_OUTPUT_TOO_LARGE` | a `step.run` output past the job's `stepOutputMax` bytes of JSON (default 256 KiB) — terminal, nothing stored | persist the payload and return its key from the step; or raise `job({ stepOutputMax })` |
 | `X_DRAINING` | the worker holding the job received SIGTERM — it is the reason on `ctx.signal`, and a body that unwinds on it is `interrupted` with the attempt uncounted | none — the job goes straight back to the queue and another worker claims it. Pass `ctx.signal` to outbound calls and `throwIfAborted(ctx)` between steps, so the body unwinds inside the drain budget instead of being killed at it |
 | `X_FORBIDDEN` | the job's actor fails the originating action's policy | grant the permission, or enqueue as a system actor |
 | `X_NOT_IMPLEMENTED` | introspection or the operator surface reached a driver with no `introspect` — a hand-rolled one | drop the `jobs:` field from `apps/<app>/runtime.ts` so the boot installs `postgresJobDriver()`, or `installJobDriver(memoryJobDriver())` from `@ultimat3/jobs/adapter` in a test. There is no config line to edit: `jobs.driver` was deleted in 5.0.0 because it never had a reader |
@@ -1030,7 +1030,7 @@ What a crash does to a job is asked by `crashProof(job, input)` — killed at ev
 
 ## Rules
 
-- Never assume a job runs once. Assume at-least-once. A `backfill()`'s `handle` is the same rule one level down: it runs *before* its checkpoint lands, so an attempt cancelled between the two hands that page to the next one — write through `upsertAll`, `updateWhere` or a statement whose second run changes nothing.
+- Never assume a job runs once. Assume at-least-once. A `backfill()`'s `handle` is the same rule one level down: it runs *before* its checkpoint lands, so an attempt cancelled between the two hands that page to the next one — write through `upsertAll`, `updateAll` or a statement whose second run changes nothing.
 - At-least-once has two JS-shaped edges. A body that ignores `ctx.signal` keeps running past a lost fleet slot, so `concurrency` is exceeded until it returns. A synchronous step that blocks the event loop longer than the 30 s visibility timeout starves the heartbeat: the lease lapses and another worker runs the job again. Await I/O, honour `signal`, split CPU work into steps, and `await lease.renew()` between chunks.
 - Never put durable business state only in the payload.
 - Never do slow work inline in an action — enqueue a job.

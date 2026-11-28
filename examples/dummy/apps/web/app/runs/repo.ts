@@ -134,7 +134,7 @@ export async function appendEvent(event: NewRunEvent): Promise<RunEvent> {
   if (status !== null) {
     // A failed run's message IS its `X_*` code; nothing else ends with one. By id because it IS
     // one row by its key: the change names that row, so a live window over `runs` is patched in
-    // place. A filtered write (`updateWhere`) would be correct too — it stales only the windows
+    // place. A filtered write (`updateAll`) would be correct too — it stales only the windows
     // reading `runs`, which re-read and re-snapshot on their next change — but it buys a re-read
     // for a row this statement already names.
     const code = status === 'failed' ? event.message : null;

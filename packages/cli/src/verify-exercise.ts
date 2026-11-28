@@ -5,7 +5,7 @@
 // why: Bun has no directory probe for the app config, and no path joiner.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { APP_CONFIG_FILE, ERROR_DOCS_URL, isCompiledBundle } from '@ultimat3/core';
+import { APP_CONFIG_FILE, errorDocsUrl, isCompiledBundle } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import { execOutput } from './exec';
 import type { Finding } from './output';
@@ -56,7 +56,7 @@ export const exerciseStep: VerifyStep = {
               code: 'X_CLI_UNEXPECTED',
               cause: `x exercise --json exited ${String(result.code)} with no finding, so x verify could not say which primitive failed`,
               fix: 'x exercise --json',
-              docs: ERROR_DOCS_URL,
+              docs: errorDocsUrl('X_CLI_UNEXPECTED'),
             },
           ];
     return { ok: false, findings, output: execOutput(result) };

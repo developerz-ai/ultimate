@@ -226,7 +226,7 @@ describe.each(DRIVERS)('history(id) · %s', (driverName, makeDriver) => {
         { id: IDS[1] ?? '', orgId: ORG_A, title: 'a' },
         { id: IDS[2] ?? '', orgId: ORG_A, title: 'x' },
       ]);
-      const written = await db.docs.updateWhere({ orgId: ORG_A }, { title: 'x' });
+      const written = await db.docs.where({ orgId: ORG_A }).updateAll({ title: 'x' });
       expect(written).toBe(3);
       return Promise.all(
         IDS.map(async (id) => shape(await history(db.docsHistory, id)).map((row) => row[1])),

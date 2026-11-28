@@ -104,13 +104,13 @@ export const blockPerson = async (
 /**
  * Lift a block.
  *
- * Idempotent, and that is the answer to "what if there is no block": `deleteWhere` returns how many
+ * Idempotent, and that is the answer to "what if there is no block": `deleteAll()` returns how many
  * rows went, so unblocking someone who is not blocked is `false` and not a refusal — the caller
  * asked for a state, and the state is already true. The friendship is NOT restored: blocking
  * declined it, and who wants to be friends again is a decision the pair makes, not a side effect.
  *
  * This threw `X_BLOCK_REMOVE_UNSUPPORTED` until 2026-08, on the ground that `@ultimat3/entity` had
- * no delete for a composite primary key. It has one — `deleteWhere` (packages/entity/src/query.ts:116)
+ * no delete for a composite primary key. It had one — today `.where(…).deleteAll()`
  * — so the refusal was instructing its reader to add code that was already there.
  */
 export const unblockPerson = async (viewerId: string, targetId: string): Promise<boolean> => {

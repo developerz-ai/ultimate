@@ -84,7 +84,7 @@ Follow in order. Each page states what it was executed against in its own first 
 |---|---|
 | [Realtime](Realtime) | channels → live queries → local-first, the pipeline, the reconnect problem |
 | [Caching and invalidation](Caching-And-Invalidation) | four tiers, one tag graph, one-hop fanout |
-| [Batching and preloading](Batching-And-Preloading) | JIT preload, `.preload()`, `insertAll`/`upsertAll`/`updateWhere`, `inBatches`, the tenancy guarantee |
+| [Batching and preloading](Batching-And-Preloading) | JIT preload, `.preload()`, `insertAll`/`upsertAll`/`updateAll`, `inBatches`, the tenancy guarantee |
 | [N+1 detection](N-Plus-One-Detection) | the two codes, `expectedQueryLoop`, four surfaces, why prod pays nothing |
 | [PWA and offline](PWA-And-Offline) | generated `sw.js`, precache budgets, version skew |
 | [Client data](Client-Data) | the one browser transport (`browserClient`, `useQuery`), the record store, and the gate that refuses a raw `fetch(` |

@@ -126,6 +126,11 @@ export interface JobRecord {
   readonly traceparent?: string;
   /** Actor id of whoever asked for this work. AUDIT ONLY — see `EnqueueRequest.enqueuedBy`. */
   readonly enqueuedBy?: string;
+  /**
+   * Only on a row `SettleDebt.takeLost` hands back: what the completed run returned, as the JSON
+   * text its ack stored. Absent when it returned nothing, or a value JSON cannot hold.
+   */
+  readonly settleResult?: string;
 }
 
 /**

@@ -97,7 +97,7 @@ export function recountSql(parent: string, counter: CounterDescriptionLike): str
   );
 }
 
-/** The drifted rows, for `x db recount`'s report: key, stored and true count. */
+/** The drifted rows, whole-table: key, stored and true count. Package-internal (not exported). */
 export function recountDriftSql(parent: string, counter: CounterDescriptionLike): string {
   return (
     `select p.${identifier(counter.key).text}::text as "key", ` +

@@ -5,7 +5,7 @@
 
 // why: Bun ships no path joiner; `guards/` sits under the app root.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { ErrorExplanation } from '@ultimat3/mcp';
 import { findAppRoot } from './app-root';
 import { SHIPPED_GUARD_CONFIG, SHIPPED_SEVERITY_FIELD } from './guards-built-in';
@@ -28,7 +28,7 @@ async function explainShipped(code: string): Promise<ErrorExplanation | undefine
     code,
     cause: `the shipped ${name} guard refuses it: ${summary} (run by the boundaries step of x verify)`,
     fix: `${RUN}   # each ${code} finding names its file:line and the edit that clears it; to stop running the guard, set "${name}": "off" under "${SHIPPED_SEVERITY_FIELD}" in ${SHIPPED_GUARD_CONFIG}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl(code),
   };
 }
 
@@ -53,7 +53,7 @@ async function explainAppGuard(code: string, cwd: string): Promise<ErrorExplanat
       code,
       cause: `this app's guard ${at} refuses it: ${summaryOf(source) ?? 'its summary is not a plain string'} (run by the boundaries step of x verify)`,
       fix: `${RUN}   # each ${code} finding names its file:line and the edit that clears it; the rule is ${at} — delete that file to drop it`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(code),
     };
   }
   return undefined;

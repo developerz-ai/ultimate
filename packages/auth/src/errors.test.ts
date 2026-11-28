@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl } from '@ultimat3/core';
 import {
   AUTH_ERROR_CODES,
   AuthError,
@@ -75,15 +75,13 @@ describe('docs', () => {
       authUnauthenticated('POST /api/posts'),
       authForbidden('deletePost', 'no grant'),
     ]) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
+      expect(error.docs).toBe(errorDocsUrl(error.code));
     }
   });
 
   test('and every code auth throws resolves to that same link', () => {
     for (const code of AUTH_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

@@ -111,8 +111,8 @@ describe('chain .updateAll(patch)', () => {
     expect(await titles(ORG)).not.toContain('First');
   });
 
-  test('updateWhere is the same write spelled with an equality filter', async () => {
-    expect(await table.updateWhere({ id: id(2) }, { title: 'Same' }, { orgId: ORG })).toBe(1);
+  test('an equality where() bounds the write as andWhere does', async () => {
+    expect(await table.where({ id: id(2) }).updateAll({ title: 'Same' }, { orgId: ORG })).toBe(1);
     expect(await table.where({ orgId: ORG, id: id(4) }).updateAll({ title: 'Same' })).toBe(1);
     expect(await titles(ORG)).toEqual(['Post 0', 'Post 1', 'Same', 'Post 3', 'Same']);
   });
@@ -158,13 +158,6 @@ describe('an undefined chain predicate', () => {
     ).rejects.toBeUltimateError('X_WRITE_UNFILTERED');
     expect(await titles(ORG)).toEqual(['Post 0', 'Post 1', 'Post 2', 'Post 3', 'Post 4']);
   });
-
-  test('updateWhere keeps dropping it, as it always has', async () => {
-    expect(
-      await table.updateWhere({ title: 'Post 2', id: missing }, { title: 'Kept' }, { orgId: ORG }),
-    ).toBe(1);
-    expect(await titles(ORG)).toContain('Kept');
-  });
 });
 
 describe('on Postgres, one statement', () => {
@@ -202,5 +195,15 @@ describe('on Postgres, one statement', () => {
       asOrg(() => pg.where({ orgId: ORG }).limit(10).deleteAll()),
     ).rejects.toBeUltimateError('X_INVARIANT_VIOLATED');
     expect(client.statements).toHaveLength(0);
+  });
+});
+
+describe('the one filtered write', () => {
+  test('the table handle has no updateWhere or deleteWhere: a chain ends in updateAll/deleteAll', () => {
+    expect(Object.keys(table).filter((key) => /^(update|delete)Where$/.test(key))).toEqual([]);
+    // @ts-expect-error — removed in major 32: `.where(filter).updateAll(patch)` is the one way.
+    expect(table.updateWhere).toBeUndefined();
+    // @ts-expect-error — removed in major 32: `.where(filter).deleteAll()` is the one way.
+    expect(table.deleteWhere).toBeUndefined();
   });
 });

@@ -93,6 +93,8 @@ describe('what reaching the barrel costs an island that only follows a channel',
     // sweep 9b R7; +78 B) — a forgotten `onCleanup` no longer holds a subscription — and the two
     // install fixes in `page-errors.ts` naming `cleanup: onCleanup` (+20 B), so a hand-built island
     // that follows them keeps it. The ceiling moves by it.
-    expect(bytes).toBeLessThan(8_556);
+    // 8,556 → 8,713 (2026-11-28, measured 8,712): core's registry derives an error's docs link per
+    // code (`errorDocsUrl`, framework-owned codes only), in every graph that constructs one.
+    expect(bytes).toBeLessThan(8_713);
   }, 60_000);
 });

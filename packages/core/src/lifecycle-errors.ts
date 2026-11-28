@@ -6,9 +6,12 @@
 import { registerErrorCodes } from './error-codes';
 import { UltimateError } from './errors';
 
-registerErrorCodes({
-  X_LIFECYCLE_DRAINED: { title: 'a drained process cannot become ready again' },
-});
+registerErrorCodes(
+  {
+    X_LIFECYCLE_DRAINED: { title: 'a drained process cannot become ready again' },
+  },
+  { owner: 'framework' },
+);
 
 /**
  * A role tried to become ready in a process whose lifecycle has already drained.

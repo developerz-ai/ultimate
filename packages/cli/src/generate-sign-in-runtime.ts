@@ -3,7 +3,7 @@
 // (`templates/sign-in-runtime.ts`). The spliced file is handed to the one writer as a replacement
 // of the exact bytes read here, so a file changed between this read and the write still conflicts.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { GenerateDisk } from './generate-disk';
 import type { Finding } from './output';
 import type { GeneratedFile } from './templates/naming';
@@ -29,7 +29,7 @@ const unrecognisedFinding = (
   code: 'X_GENERATE_CONFLICT',
   cause: `${path} is the author's, and x g sign-in found no place in it to add what sign-in needs, so nothing was written`,
   fix: `edit ${path}:${splice.line} — ${splice.edit}; then: ${invocation}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_GENERATE_CONFLICT'),
   at: path,
 });
 

@@ -389,7 +389,17 @@ describe('pg enqueue, ack and nack', () => {
     expect(executor.calls[0]?.sql).toBe(SQL_ACK);
     // The id, the claimer and the CLAIM the settle is fenced on. The duration is the counter
     // batch's, never a parameter (`driver-pg-counters.test.ts`).
-    expect(executor.calls[0]?.params).toEqual(['job-1', 'w1', 1, false]);
+    expect(executor.calls[0]?.params).toEqual(['job-1', 'w1', 1, false, null]);
+  });
+
+  test('ack binds the result only when the job owes onSettled', async () => {
+    const executor = recordingExecutor();
+    const driver = postgresJobDriver({ executor });
+    const by = { workerId: 'w1', claim: 1, settleResult: '{"sent":1}' };
+    await driver.ack('job-1', { ...by, owesSettle: true });
+    await driver.ack('job-2', by);
+    expect(executor.calls[0]?.params).toEqual(['job-1', 'w1', 1, true, '{"sent":1}']);
+    expect(executor.calls[1]?.params).toEqual(['job-2', 'w1', 1, false, null]);
   });
 
   test('nack maps deadLetter, park and neither onto three states, and park burns no attempt', async () => {

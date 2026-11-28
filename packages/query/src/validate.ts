@@ -5,35 +5,36 @@
  */
 
 import type { StandardSchemaV1 } from '@ultimat3/schema';
-import { formatIssues, toValidationIssues, validateAsync } from '@ultimat3/schema';
+import { formatIssues, MAX_ISSUES, toValidationIssues, validateAsync } from '@ultimat3/schema';
 import { QueryInputInvalidError } from './errors';
-import { reportUnknownInputKeys } from './validate-unknown-keys';
+import { unknownKeyRefusal } from './validate-unknown-keys';
 
 /**
  * `toValidationIssues`, never the raw `result.issues`: a conforming library's issue may carry the
  * rejected VALUE, and this list reaches the HTTP problem document.
+ *
+ * #1281: a key the schema does not declare is refused, never dropped — on every build, the
+ * `unenforced` one and a live window's key included, so no surface keeps the old silence. Walked on
+ * `raw` (the parsed value no longer carries the key) and beside a failed parse too.
  */
 export async function parseQueryInput(
   schema: StandardSchemaV1,
   raw: unknown,
   name: string,
-  callerInput = false,
 ): Promise<unknown> {
   const result = await validateAsync(schema, raw);
-  if (result.issues === undefined) {
-    // #1281: after the parse, never instead of it — the answer is unchanged, the warning says what
-    // it dropped. `callerInput` is `read.ts`'s enforced build alone: `parsedQueryInput` parses the
-    // same input again to KEY a live window, and an `unenforced` build re-reads input a caller
-    // already sent, so either warning would be the same report twice.
-    if (callerInput) reportUnknownInputKeys(schema, raw, name);
-    return result.value;
-  }
-  const issues = toValidationIssues(result.issues);
+  const unknown = unknownKeyRefusal(schema, raw);
+  if (result.issues === undefined && unknown.issues.length === 0) return result.value;
+  const parsed = result.issues === undefined ? [] : toValidationIssues(result.issues);
+  const issues = [...parsed, ...unknown.issues].slice(0, MAX_ISSUES);
   throw new QueryInputInvalidError(
     name,
     formatIssues(issues).join('; '),
     issues,
-    result.issuesTruncated === true,
+    (result.issues !== undefined && result.issuesTruncated === true) ||
+      unknown.truncated ||
+      parsed.length + unknown.issues.length > MAX_ISSUES,
+    unknown.rename,
   );
 }
 

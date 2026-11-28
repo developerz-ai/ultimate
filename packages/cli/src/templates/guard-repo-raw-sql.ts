@@ -208,13 +208,6 @@ const filterCalls = (where: string | undefined, literals: readonly string[]): st
 /** Whether the predicate is exactly "this id" — the shape \`update(id, …)\` and \`delete(id)\` take. */
 const byIdOnly = (where: string): boolean => /^"?id"? = \\?$/.test(where);
 
-/**
- * Whether every comparison is an equality: all \`updateWhere\`/\`deleteWhere\` take. A range is the
- * chain's one-statement \`updateAll\`/\`deleteAll\` — naming the filter would drop the range.
- */
-const equalitiesOnly = (where: string): boolean =>
-  where.split(' and ').every((comparison) => / = /.test(comparison));
-
 /** \`id, created_at\` → \`.select({ id: true, createdAt: true })\`; \`*\` is the whole row, no call. */
 const projection = (columns: string): string =>
   columns === '*'
@@ -260,17 +253,13 @@ export function handleCallFor(sql: string): string | undefined {
   if (update !== null) {
     const [, table = '', where = ''] = update;
     if (byIdOnly(where)) return \`db.\${camel(table)}.update(id, { … })\`;
-    return equalitiesOnly(where)
-      ? \`db.\${camel(table)}.updateWhere({ … }, { … })\`
-      : \`db.\${camel(table)}\${filterCalls(where, literals)}.updateAll({ … })\`;
+    return \`db.\${camel(table)}\${filterCalls(where, literals)}.updateAll({ … })\`;
   }
   const remove = DELETE.exec(text);
   if (remove !== null) {
     const [, table = '', where = ''] = remove;
     if (byIdOnly(where)) return \`db.\${camel(table)}.delete(id)\`;
-    return equalitiesOnly(where)
-      ? \`db.\${camel(table)}.deleteWhere({ … })\`
-      : \`db.\${camel(table)}\${filterCalls(where, literals)}.deleteAll()\`;
+    return \`db.\${camel(table)}\${filterCalls(where, literals)}.deleteAll()\`;
   }
   return undefined;
 }

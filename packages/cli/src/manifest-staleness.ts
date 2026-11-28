@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun exposes no path-join primitive; Bun.file takes a path already joined.
 import { join } from 'node:path';
-import { APP_CONFIG_FILE, ERROR_DOCS_URL } from '@ultimat3/core';
+import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
 import type { Manifest } from '@ultimat3/manifest';
 import { assertNoDrift, MANIFEST_FILENAME } from '@ultimat3/manifest';
 import { OPENAPI_FILE, openApiStaleness } from './app-openapi';
@@ -31,7 +31,7 @@ export function manifestMissingFindings(root: string): readonly Finding[] {
       code: 'X_MANIFEST_MISSING',
       cause: `${MANIFEST_FILENAME} does not exist, so every fact an agent reads about this app — route table, action schemas, policies, error codes — is unavailable`,
       fix: 'x manifest',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_MANIFEST_MISSING'),
       at: MANIFEST_FILENAME,
     },
   ];

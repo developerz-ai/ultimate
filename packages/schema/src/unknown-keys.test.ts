@@ -1,4 +1,4 @@
-// Pins the walker #1281's warning reads: which keys a value carries that its schema never declared,
+// Pins the walker #1281's refusal reads: which keys a value carries that its schema never declared,
 // and — for unions — which arm gets to say what is declared.
 
 import { describe, expect, test } from 'bun:test';

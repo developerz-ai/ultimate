@@ -207,7 +207,7 @@ when the app supplied none.
 | `where` / `andWhere` `eq`, `in` | compile error; `X_ENTITY_SEALED_PREDICATE` at runtime | allowed — rewritten to the stored string |
 | `andWhere(column, 'is-null')` / `'is-not-null'` | allowed — `null` is stored as NULL, never sealed, so presence is not a secret | allowed |
 | any other operator, `orderBy`, `countBy`, an aggregate, a cursor | refused | refused |
-| `deleteWhere` / `updateWhere` **filter** | refused | refused — find the row, then write by id |
+| `.where(…).updateAll()` / `.deleteAll()` **filter** | refused | refused — find the row, then write by id |
 | `.unique()`, a unique index, an upsert conflict target | refused | allowed |
 | a plain index | refused | allowed, unordered |
 | an invariant other than `unique` | refused | refused — a CHECK would read ciphertext |
@@ -686,8 +686,7 @@ the same way, concurrently or not — `@ultimat3/db`'s README, "Indexes built co
 `text().collate('C')` declares `collate "C"`: the column orders and compares by code point, the
 order the memory driver and a live window's matcher already keep. `'C'` is the only collation a
 column may declare (another is `X_INVARIANT_VIOLATED` where written). A live query ordered by a text
-column WITHOUT it is a `query.live.order_collation` warning in development and test
-(`X_LIVE_ORDER_COLLATION`): Postgres orders `apple` before `Banana`, the matcher does not.
+column WITHOUT it is refused at subscribe with `X_LIVE_ORDER_COLLATION`: Postgres orders `apple` before `Banana`, the matcher does not.
 
 ```ts
 import { entity, text, uuid } from '@ultimat3/entity';
@@ -778,7 +777,7 @@ export const find = async (orgId: string, q: string) => {
 | a document has a **version** | the row's `onUpdateNow()` instant, epoch ms. A searchable entity indexed by anything declares one — `updatedAt: timestamp().defaultNow().onUpdateNow()` — or `searchDocumentOf` and `reindex()` refuse (`X_INVARIANT_VIOLATED`) |
 | the version is STRICTLY increasing per row | a write of a searchable entity — a soft delete included — stores its version no earlier than the stored one + 1 ms: Postgres `greatest($now, updated_at + interval '1 millisecond')` in the `update` and the upsert's `on conflict` set; the memory driver in its merge (`advanceVersion`); a `defineDriver` store in ITS write, atomically per row — `DriverRepo.update`'s `advance` argument, and `advanceVersion(entity, stored, merged, (p) => plan.set.includes(p))` in its own `upsert` (`entityDriverConformance` refuses a store that skips either). So two writes inside one millisecond are two versions, and the index keeps the second. The column may run ahead of the clock by a millisecond per same-ms write. Other entities' `onUpdateNow()` columns are the clock's reading, unchanged |
 | keep only newer | an index applies a document only when its version is newer than what it holds for that id: a document, or the tombstone `remove(scope, ids, version)` leaves (a delete's: past the row's last version and no earlier than its instant). Equal = replay. EXCEPT a `committed` document — the write path's, `index(docs, { committed: true })` — which replaces a tombstone whatever its version: a key deleted and written again is live at once, inside one millisecond too. `reindex`'s reads are not `committed`, so a stale read never brings a deleted row back |
-| the write path | while an external index is installed (`runtime.ts`'s `searchIndex`, `installSearchIndex`), every COMMITTED write of a searchable entity reaches it: `insert`/`insertAll`/`upsertAll`/`update`/transition/`updateWhere` index the rows written, `delete`/`deleteWhere` (soft or hard) remove them — whatever the key: `id`, another column, composite. Taken when the write runs, merged per key per transaction (a removal then a document of one key sends both, in that order; a document then a removal, the removal), sent at COMMIT on one chain per index, so the index hears this process's writes in commit order (`search-mirror-batch.ts`). No bus subscription: a rollback indexes nothing |
+| the write path | while an external index is installed (`runtime.ts`'s `searchIndex`, `installSearchIndex`), every COMMITTED write of a searchable entity reaches it: `insert`/`insertAll`/`upsertAll`/`update`/transition/`updateAll` index the rows written, `delete`/`deleteAll` (soft or hard) remove them — whatever the key: `id`, another column, composite. Taken when the write runs, merged per key per transaction (a removal then a document of one key sends both, in that order; a document then a removal, the removal), sent at COMMIT on one chain per index, so the index hears this process's writes in commit order (`search-mirror-batch.ts`). No bus subscription: a rollback indexes nothing |
 | the rows of a delete or filtered write | the driver hands them over (`returning *` on Postgres) ONLY for a searchable entity under an external index — every other write stays a count |
 | a failed mirror never fails the write | logged as `entity.search-index.write-failed` (`entity`, `op`, `code`, `cause`, `fix`); `reindex()` (`@ultimat3/jobs`) is the repair, its sweep removing what the table lost |
 | not mirrored, logged the same way | a delete or filtered write past `MAX_ASSERTED_ROWS` rows: Postgres counts first and sends no `returning *` past it (memory and `defineDriver` stores the same) |
@@ -939,17 +938,18 @@ await db.accounts.lockKeys(['acct:' + from, 'acct:' + to], async (tx) => { /* �
 | `latestBy(group, { order, direction? })` | one row per group, ties to the primary key, groups ordered `null` last; past `MAX_LATEST_GROUPS` refused, never truncated; `orderBy()`/`limit()`/`after()` on the same chain refused. `Repo.latestBy?` is optional: without it (a hand-written repository, a custom store) paged `findMany` reads are folded — correct, never one statement. `preload(rel, { perParent: n })` reads n per parent in one `LATERAL` |
 | `countBy(col, { where })` · `aggregate({ name: { fn, column?, where? } })` | one statement on Postgres and memory; at most `MAX_MEASURES`; `sum`/`avg` decimal text, money a `MoneyValue`, never a float. A `defineDriver` store composes them from the capabilities it declares (`aggregate:countBy`, `aggregate:<fn>`): several store calls, the same answer |
 | `andWhere(col, 'contains', term)` on `text()`/`char()` | case-insensitive substring (`ilike`, the term bound and escaped). Served by a trigram index only — declare `indexes: [{ on: ['<col>'], using: 'gin', operatorClass: 'gin_trgm_ops' }]` (`trigramDeclaration(col)`); the plan sweep reports one without it |
-| `indexes:` key parts | four optional fields beside `on`, each absent by default so no existing index name or schema hash moves (`declared-index-keys.ts`, refused at `entity()` with `X_INVARIANT_VIOLATED`): `expression: 'lower(email)'` — the ONE key is that SQL over physical columns, `on` names the columns it reads (a concurrent `refreshView` refuses it as its unique key); `orders: ['desc', null]` — a direction per key, btree only, never beside `order`; `include: ['title']` — INCLUDE payload, btree only; `operatorClass: 'gin_trgm_ops'` — needs `using: 'gin'`. A foreign-key index another index already leads with is still emitted — dropping it would make an existing app's next `x db gen` remove an index the database holds — and is listed on `RegistryEntry.coveredIndexes` (`CoveredIndex`: the index and the one that covers it; `coveredImplicitIndexes`, `tenant-index.ts`) |
+| `indexes:` key parts | four optional fields beside `on`, each absent by default so no existing index name or schema hash moves (`declared-index-keys.ts`, refused at `entity()` with `X_INVARIANT_VIOLATED`): `expression: 'lower(email)'` — the ONE key is that SQL over physical columns, `on` names the columns it reads (a concurrent `refreshView` refuses it as its unique key); `orders: ['desc', null]` — a direction per key, btree only, never beside `order`; `include: ['title']` — INCLUDE payload, btree only; `operatorClass: 'gin_trgm_ops'` — needs `using: 'gin'`. A foreign-key index another index already leads with is not emitted (since 32.0.0: an existing app's next `x db gen` drops it, `drop index concurrently`) and is listed on `RegistryEntry.coveredIndexes` (`CoveredIndex`: the index and the one that covers it; `coveredImplicitIndexes`, `tenant-index.ts`) |
 | `lockKeys(keys, fn)` | `lockKey`'s tenancy and hashing per key, deduped, sorted, at most `MAX_LOCK_KEYS` (64), one transaction; `X_LOCK_UNSUPPORTED` for a repository without it |
-| `entity({ version: 'lockVersion' })` | an optimistic lock on an `integer().default(0)` column: `update(id, { …patch, lockVersion: row.lockVersion })` conditions on it and increments it — moved since the read is `X_ENTITY_STALE` (409), omitted is `X_ENTITY_VERSION_INVALID`. `updateMany` checks every row (one stale row refuses the batch). `updateWhere`/`updateAll`/`transition`/soft delete increment it and may not set it (compare-and-set goes in the filter: `where({ id, lockVersion: 3 })`). `upsertAll` with `onMatch: 'update'` is refused, `'nothing'` allowed. A mutator carries the version as input |
-| `.all()` | one page; when a next page existed and the chain named no `limit()`, dev and test log `ALL_TRUNCATED` (`'entity.all.truncated'`) with the fix (`inBatches()` or `.limit(n)`) |
+| `entity({ version: 'lockVersion' })` | an optimistic lock on an `integer().default(0)` column: `update(id, { …patch, lockVersion: row.lockVersion })` conditions on it and increments it — moved since the read is `X_ENTITY_STALE` (409), omitted is `X_ENTITY_VERSION_INVALID`. `updateMany` checks every row (one stale row refuses the batch). `updateAll`/`updateWhereReturning`/`transition`/soft delete increment it and may not set it (compare-and-set goes in the filter: `where({ id, lockVersion: 3 })`). `upsertAll` with `onMatch: 'update'` is refused, `'nothing'` allowed. A mutator carries the version as input |
+| `.all()` | one page; when a next page existed and the chain named no `limit()`, it refuses with `X_ENTITY_ALL_TRUNCATED` in every environment (since 32.0.0), naming the call site and both ways out: `inBatches(n)` or `.limit(n)` |
 | a `countedIn` child write | reports each parent whose count moved as an `entity.row` `update` (read back in the write's transaction, only while subscribed; `before` = the count moved back; a filter-pinned bulk write reports `before: null`, an unpinned one `entity.bulk` for the parent) — `counter-observed.ts` |
 | a subject's history erase | a history table is append-only in both drivers; `purgingHistory(name, work)` lets a filtered delete of THAT table through — the in-process twin of `x.purge`, which the GDPR erase opens (memory parity) |
 
 ## Writing by filter
 
-`deleteWhere`/`updateWhere` are the bulk forms of `delete`/`update` — the same fix `insertAll` is
-for a per-row insert loop, applied to the two write shapes a composite-key entity cannot address
+`.updateAll(patch)`/`.deleteAll()` at the end of a chain are the bulk forms of `update`/`delete`,
+and the one filtered write (32.0.0 removed `updateWhere`/`deleteWhere`) — the same fix `insertAll`
+is for a per-row insert loop, applied to the two write shapes a composite-key entity cannot address
 one row at a time: a `for … of` deleting or patching one row per iteration is one statement here,
 not `n`.
 
@@ -998,16 +998,16 @@ declare const rows: readonly { readonly id: string; readonly rank: number }[];
 db.posts.delete(id);                                        // by a single primary key
 db.posts.update(id, { title });                             // ditto; named columns validate as insert does
 
-db.likes.deleteWhere({ postId, userId });                   // -> 1  · the only way to unlike
-db.likes.deleteWhere({ postId });                           // -> n  · every like on that post
-db.participants.updateWhere({ conversationId, userId }, { lastReadAt });   // -> 1 · mark read
+db.likes.where({ postId, userId }).deleteAll();             // -> 1  · the only way to unlike
+db.likes.where({ postId }).deleteAll();                     // -> n  · every like on that post
+db.participants.where({ conversationId, userId }).updateAll({ lastReadAt });   // -> 1 · mark read
 // The rows it wrote, decided by the one `update … returning *`: no explicit lock
 const claimed = await db.posts.updateWhereReturning({ id, status: 'open' }, { status: 'claimed' });   // -> Row[]; [] when it was no longer open
 
-db.likes.deleteWhere({});                                   // X_WRITE_UNFILTERED, never every row
-db.participants.updateWhere({ conversationId }, {});        // X_PATCH_EMPTY, never a silent no-op
+db.likes.where({}).deleteAll();                             // X_WRITE_UNFILTERED, never every row
+db.participants.where({ conversationId }).updateAll({});    // X_PATCH_EMPTY, never a silent no-op
 
-// A chain's predicates, any operator: the same write, `updateWhere`'s guards and reports
+// Any operator the chain has: the same write, the same guards and reports
 db.likes.where({ postId }).andWhere('userId', 'in', ids).deleteAll();      // -> n
 db.posts.where({ authorId }).andWhere('publishedAt', 'is-null').updateAll({ status: 'draft' });
 db.posts.where({ authorId }).limit(10).deleteAll();         // X_INVARIANT_VIOLATED: a write has no page
@@ -1016,26 +1016,27 @@ db.posts.where({ authorId }).limit(10).deleteAll();         // X_INVARIANT_VIOLA
 db.posts.updateMany(rows.map(({ id, rank }) => ({ id, patch: { rank } })));   // -> rows written
 ```
 
-`updateAll(patch)`/`deleteAll()` end any chain and run as `updateWhere`/`deleteWhere` with the
-chain's predicates (`FilteredWriteOptions.where`): one plan builder (`write-where.ts`), so tenancy,
+`updateAll(patch)`/`deleteAll()` end any chain and reach the repository's `updateWhere`/`deleteWhere`
+(the `Repo` contract, not the typed handle) with the chain's predicates
+(`FilteredWriteOptions.where`): one plan builder (`write-where.ts`), so tenancy,
 soft delete, invariant judging, `onUpdateNow()`, sealing (a lookup column matched as a read matches
 it), the search mirror and the `entity.bulk` report cannot differ. No predicate is
-`X_WRITE_UNFILTERED`; `limit()`, `after()` and `search()` are refused. `updateMany` is `Repo`-optional:
-a hand-written repository without it gets one `updateWhere` per row from the typed handle.
+`X_WRITE_UNFILTERED`, and so is a chain predicate valued `undefined` (refused, never dropped); `limit()`, `after()` and `search()` are refused. `updateMany` is `Repo`-optional:
+a hand-written repository without it gets one `Repo.updateWhere` per row from the typed handle.
 
-`updateWhereReturning(filter, patch, options?)` is `updateWhere` answering `readonly Row[]`, the rows as
-stored. On Postgres one `update … where … returning *` is the decision: "update if it is still open" and
+`updateWhereReturning(filter, patch, options?)` is an equality-filtered `updateAll` answering
+`readonly Row[]`, the rows as stored. On Postgres one `update … where … returning *` is the decision: "update if it is still open" and
 "which rows did this call move" need no explicit lock. A filter that matches nothing (already moved,
 soft-deleted, another tenant's) answers `[]`, never `X_NOT_FOUND`. It takes the equality filter, not a
-chain, and shares `updateWhere`'s plan and judging: `X_WRITE_UNFILTERED`, `X_PATCH_EMPTY`, tenancy, soft
+chain, and shares `updateAll`'s plan and judging: `X_WRITE_UNFILTERED`, `X_PATCH_EMPTY`, tenancy, soft
 delete, invariants, the `onUpdateNow()` stamp, the version column, sealing, append-only and view refusals,
 the search mirror and the `entity.bulk` report are the same.
 
 | `updateWhereReturning` | |
 |---|---|
-| Bound | a pre-write count past `MAX_ASSERTED_ROWS` is `X_INVARIANT_VIOLATED`. Postgres also bounds returned rows inside a transaction, rolling back if the count drifts. Sweep with `.where(filter).inBatches(1000)`, or use `updateWhere`, which answers a count |
+| Bound | a pre-write count past `MAX_ASSERTED_ROWS` is `X_INVARIANT_VIOLATED`. Postgres also bounds returned rows inside a transaction, rolling back if the count drifts. Sweep with `.where(filter).inBatches(1000)`, or use `.where(filter).updateAll(patch)`, which answers a count |
 | Statements on Postgres | one when the filter names the whole primary key and no rule only the app can judge is declared. Otherwise a `count(*)` goes first, without an explicit lock |
-| `defineDriver` store | with `updateChecked` on an unversioned entity: the won compare-and-set names exactly the rows written, read back by key (a raced row is re-judged, one that left the filter is not answered). Otherwise refuses before writing: the store reports only a count, not the rows it wrote — use `updateWhere`, or implement `updateChecked` ("Custom drivers") |
+| `defineDriver` store | with `updateChecked` on an unversioned entity: the won compare-and-set names exactly the rows written, read back by key (a raced row is re-judged, one that left the filter is not answered). Otherwise refuses before writing: the store reports only a count, not the rows it wrote — use `.where(filter).updateAll(patch)`, or implement `updateChecked` ("Custom drivers") |
 | `Repo` without it | optional on the contract: the call is `X_INVARIANT_VIOLATED` with nothing written |
 
 | Bulk insert | Resolves | Statement |
@@ -1090,13 +1091,13 @@ const db = database({ entries });
 const first = await db.entries.insert({ id: newId(), account: 'cash', amountMinor: 100 });
 // Skips a row already stored, never overwrites it — the one upsert an append-only table takes.
 await db.entries.upsertAll([first], { onConflict: ['id'], onMatch: 'nothing' });
-// Rejects with X_ENTITY_APPEND_ONLY, as do delete, updateWhere and deleteWhere.
+// Rejects with X_ENTITY_APPEND_ONLY, as do delete, .updateAll() and .deleteAll().
 await db.entries.update(first.id, { amountMinor: 0 }).catch((refused: unknown) => refused);
 ```
 
 | | |
 |---|---|
-| Refused | `update`, `delete`, `updateWhere`, `deleteWhere`, and `upsertAll` unless `onMatch: 'nothing'` (the default is `'update'`). Rejected before any statement exists, in both drivers, so memory and Postgres answer the same code. `entries.$appendOnly` says which entities carry it |
+| Refused | `update`, `delete`, `.updateAll()`, `.deleteAll()`, `updateWhereReturning`, and `upsertAll` unless `onMatch: 'nothing'` (the default is `'update'`). Rejected before any statement exists, in both drivers, so memory and Postgres answer the same code. `entries.$appendOnly` says which entities carry it |
 | Refused at declaration | a `deletedAt` column (a soft delete is an UPDATE), an `onUpdateNow()` column (nothing would ever stamp it), a `.transitions()` column (a transition is an UPDATE) — `X_INVARIANT_VIOLATED` naming the column |
 | The database | `x db gen` writes `create trigger "ultimate_append_only" before update or delete … for each row` calling one shared `ultimate_refuse_append_only()`; raw SQL, an `on conflict do update` and a second app on the same schema get `X_ENTITY_APPEND_ONLY: UPDATE on public.<table> is refused`, SQLSTATE `23001`. PGlite runs the same trigger. `truncate` is not refused — it is no row write, a migration already marks it destructive, and the test harness empties tables with it; revoke `TRUNCATE` from the web role if that matters |
 | Drift | a trigger missing or disabled in the live database is `X_APPEND_ONLY_TRIGGER_MISSING` from `x db migrate`'s post-migrate check, with the two statements that restore it as the fix |
@@ -1112,7 +1113,7 @@ Three declarations, each a trigger or a purge target `x db gen` and `purge()` co
 | Declaration | Does |
 |---|---|
 | `retain: { after: '90d', on: 'createdAt' }` | `purge({ entities: 'declared' })` (`@ultimat3/jobs`) deletes older rows in batches, across tenants. The window is required; `on` is an indexed `timestamp()` (`X_ENTITY_RETAIN_UNINDEXED`); never beside `appendOnly` (`X_ENTITY_RETAIN_INVALID`). `$retain` is the checked declaration. `x verify` refuses one no purge covers (`X_ENTITY_RETAIN_UNSWEPT`) |
-| `history: true` · `{ retain: { after }, ignore: ['likeCount', 'updatedAt'] }` | `<table>_history`, a registered entity (`$history`; it carries `$historyOf`), written by trigger with a before and after image of every change — `updateWhere`, cascades and raw SQL included. A change to `ignore`d columns alone (typed: the entity's own columns) records nothing, as a counter's does; a name that is no column is `X_INVARIANT_VIOLATED`. Its repository refuses every rewrite (`X_ENTITY_APPEND_ONLY`), the table too, except a retention sweep's delete |
+| `history: true` · `{ retain: { after }, ignore: ['likeCount', 'updatedAt'] }` | `<table>_history`, a registered entity (`$history`; it carries `$historyOf`), written by trigger with a before and after image of every change — `updateAll`, cascades and raw SQL included. A change to `ignore`d columns alone (typed: the entity's own columns) records nothing, as a counter's does; a name that is no column is `X_INVARIANT_VIOLATED`. Its repository refuses every rewrite (`X_ENTITY_APPEND_ONLY`), the table too, except a retention sweep's delete |
 | `references(() => posts.id, { countedIn: () => posts.likeCount })` | the child's trigger keeps the parent's `integer()` equal to its row count, in the write's transaction; a soft-deleted child is not counted. Declared on the key because the child already names its parent: a thunk on the parent naming the child would make each declaration the other's type. `X_ENTITY_COUNTS_INVALID` when the target is no integer or the key points at no single primary key |
 | `countedIn: { to: () => posts.upCount, where: (): Expr => whereColumns(likes).kind.eq('up') }` | the same counter, counting only the child rows the predicate holds over (a NULL operand is not counted, as a SQL `where`). The predicate is the invariant language over the CHILD, built from `whereColumns(<child>)` — typed by the child's columns; the `(): Expr` return type is required, since the child names itself in its own declaration (TS7022 without it) — and compiled once into the trigger's condition, its `update of` list and the recount's truth. A predicate with no SQL (a function) is `X_ENTITY_COUNTS_INVALID`. `countsRow(counter, row)` is the same verdict for a row in hand. The memory driver applies the same verdict |
 
@@ -1257,7 +1258,7 @@ caller counts what it actually inserted.
 | Uneven batches | under `'update'` every row must name the same columns: `excluded.<column>` for a row that omitted one is that column's *default*, not "leave it alone". Under `'nothing'` and under `insertAll`, an omitted column is `default` in its cell, which is what the same row means on its own. A property present with `undefined` is absent here as in every write: refused beside a row writing a value, and left out of the set list when no row writes one |
 | Nulls | a null in the conflict target collides with nothing, in both drivers — a Postgres unique index is `NULLS DISTINCT` |
 | Size | past 65535 bind parameters the batch is several statements inside one transaction (a savepoint inside an open `withTransaction`), never one the server refuses. A failure in any chunk leaves no row of the batch, in both drivers; one chunk stays one autocommit statement, no `BEGIN`. Partial progress is yours to ask for: split the batch and call once per part |
-| Filtered writes | `updateWhere` / `deleteWhere` above are the bulk forms of `update` and `delete` — one statement for a loop that would otherwise call either per row; there is no `updateAll` |
+| Filtered writes | `.updateAll(patch)` / `.deleteAll()` on a chain are the bulk forms of `update` and `delete` — one statement for a loop that would otherwise call either per row |
 
 ## Relations are the foreign keys, read twice
 
@@ -1640,7 +1641,7 @@ statement that repeated.
 |---|---|
 | `findById` / `findMany` with a relation pointing at it | `db.<page>.preload('<relation>')`, the first candidate pasteable and the rest listed — the ledger saw the statement, never the `for … of` above it |
 | a read with no such relation, or an operation no preload answers | `db.<entity>.andWhere('id', 'in', ids).all()` |
-| `insert` / `update` / `delete` per row | `db.<entity>.insertAll(rows)` / `.updateWhere(filter, patch)` / `.deleteWhere(filter)` |
+| `insert` / `update` / `delete` per row | `db.<entity>.insertAll(rows)` / `.where(filter).updateAll(patch)` / `.where(filter).deleteAll()` |
 | hand-written SQL, attributed to no entity | the statement's own `any($1)` form, or `expectedQueryLoop('<why>', fn)` |
 
 Nothing here counts or installs anything: `x dev` owns the ledger, `@ultimat3/testing`'s `statements`

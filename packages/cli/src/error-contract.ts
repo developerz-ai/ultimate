@@ -8,7 +8,7 @@
 
 // why: `join` is `node:`-only by necessity: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { citedCommandProblem, loadCommandCatalog } from './fix-command';
 import { createHelperResolver } from './fix-imports';
 import { citedPathProblem, FILE_TOKEN_PATTERN } from './fix-path';
@@ -87,7 +87,7 @@ const fixFinding = (site: FixSite, problem: string): Finding => ({
   code: 'X_ERROR_FIX_INVALID',
   cause: problem,
   fix: `edit ${site.at}:${site.line} — rewrite the fix as a command to run, a call to paste, or an edit naming a file`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ERROR_FIX_INVALID'),
   at: `${site.at}:${site.line}`,
 });
 
@@ -100,7 +100,7 @@ const pathFinding = (site: FixSite, problem: string): Finding => ({
   code: 'X_ERROR_FIX_PATH_MISSING',
   cause: `the fix at ${site.at}:${site.line} ${problem}`,
   fix: `edit ${site.at}:${site.line} — correct the path in the fix to one this repo holds, or create the file it names`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ERROR_FIX_PATH_MISSING'),
   at: `${site.at}:${site.line}`,
 });
 
@@ -215,7 +215,7 @@ const INDEX_NAME = 'Error-Codes.md';
 
 /**
  * The index of the set — the page the reserved block lives on. A set with no `Error-Codes.md` is
- * one page a deprecated single-page caller named, and that page is its own index.
+ * one page the host named, and that page is its own index.
  */
 export const errorCodeIndex = (pages: readonly ErrorCodePage[]): string =>
   pages.find((page) => page.path === INDEX_NAME || page.path.endsWith(`/${INDEX_NAME}`))?.path ??
@@ -269,18 +269,11 @@ const mentionsOf = (
 export const documentedCodesIn = (pages: readonly ErrorCodePage[]): ReadonlyMap<string, string> =>
   mentionsOf(pages, (page) => page.text);
 
-/** The one-page set a deprecated single-page caller's markdown stands for. */
-const legacyPage = (text: string): readonly ErrorCodePage[] => [{ path: DEFAULT_INDEX, text }];
-
-/** @deprecated Use documentedCodesIn(pages) — the error reference is a page set since 31.35.0; removed at the next major. */
-export const documentedCodes = (markdown: string): ReadonlySet<string> =>
-  new Set(documentedCodesIn(legacyPage(markdown)).keys());
-
 const undocumentedFinding = (code: string, at: string, line: number, page: string): Finding => ({
   code: 'X_ERROR_CODE_UNDOCUMENTED',
   cause: `${code} is declared at ${at}:${line} and no error reference page has an entry for it`,
   fix: `x errors explain ${quoteArg(code)} --json   # its title and fix: add a row for ${code} to ${page}, with its cause and the command that fixes it`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ERROR_CODE_UNDOCUMENTED'),
   at: page,
 });
 
@@ -311,25 +304,11 @@ const liveText = (markdown: string): string => {
 export const liveCodesIn = (pages: readonly ErrorCodePage[]): ReadonlyMap<string, string> =>
   mentionsOf(pages, (page) => liveText(page.text));
 
-/** @deprecated Use liveCodesIn(pages) — the error reference is a page set since 31.35.0; removed at the next major. */
-export function liveCodes(markdown: string): ReadonlySet<string> {
-  return new Set(liveCodesIn(legacyPage(markdown)).keys());
-}
-
-/** A deprecated caller's one page, read off disk: `undefined` when it is not there. */
-export async function readLegacyPage(
-  root: string,
-  page: string,
-): Promise<readonly ErrorCodePage[] | undefined> {
-  const file = Bun.file(join(root, page));
-  return (await file.exists()) ? [{ path: page, text: await file.text() }] : undefined;
-}
-
 const unregisteredFinding = (code: string, page: string, index: string): Finding => ({
   code: 'X_ERROR_CODE_UNREGISTERED',
   cause: `${page} documents ${code} as a live code and nothing registers it, so "x errors explain ${code}" refuses a code this page promises`,
   fix: `registerErrorCodes({ ${code}: { title: '<what it means>' } })   // in its package's src/errors.ts — or move its row under "${RESERVED_HEADING}" in ${index}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ERROR_CODE_UNREGISTERED'),
   at: page,
 });
 
@@ -352,16 +331,6 @@ export function checkErrorCodeRegistryIn(
     .filter(([code]) => !known.has(code))
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([code, page]) => unregisteredFinding(code, page, index));
-}
-
-/** @deprecated Use checkErrorCodeRegistryIn(pages, known) — the error reference is a page set since 31.35.0; removed at the next major. */
-export async function checkErrorCodeRegistry(
-  root: string,
-  page: string,
-  known: ReadonlySet<string>,
-): Promise<readonly Finding[]> {
-  const pages = await readLegacyPage(root, page);
-  return pages === undefined ? [] : checkErrorCodeRegistryIn(pages, known);
 }
 
 /**
@@ -422,7 +391,7 @@ const unresolvedCodeFinding = (site: UnresolvedCodeSite): Finding => ({
   code: 'X_ERROR_CODE_UNRESOLVED',
   cause: `the code at ${site.at}:${site.line} is the name ${site.name}, and no module-scope const in that file gives it a value — so the manifest, the reference page and "x errors explain" are all blind to whatever code it holds`,
   fix: `edit ${site.at}:${site.line} — write the X_* code as a string literal, or declare it as a module-scope const in that same file`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ERROR_CODE_UNRESOLVED'),
   at: `${site.at}:${site.line}`,
 });
 
@@ -472,29 +441,10 @@ export async function checkErrorCodeDocsIn(
         code: 'X_ERROR_CODE_UNDOCUMENTED',
         cause: 'the error reference has no page, so no code can be documented',
         fix: `git restore --source=HEAD -- wiki/Error-Codes.md 'wiki/Error-Codes-*.md'   # the pages were deleted; a new repo creates them with bun run new-error-code`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_ERROR_CODE_UNDOCUMENTED'),
         at: DEFAULT_INDEX,
       },
     ];
   }
   return undocumentedIn(root, pages, (at) => errorCodeOwnerPage(pages, at));
-}
-
-/** @deprecated Use checkErrorCodeDocsIn(root, pages) — the error reference is a page set since 31.35.0; removed at the next major. */
-export async function checkErrorCodeDocs(root: string, page: string): Promise<readonly Finding[]> {
-  const pages = await readLegacyPage(root, page);
-  if (pages === undefined) {
-    return [
-      {
-        code: 'X_ERROR_CODE_UNDOCUMENTED',
-        cause: `the error reference ${page} does not exist, so no code can be documented`,
-        // Line 1 is real: the page does not exist, so the edit starts it.
-        fix: `edit ${page}:1 — create it with a row per X_* code, or stop naming it as the error reference`,
-        docs: ERROR_DOCS_URL,
-        at: page,
-      },
-    ];
-  }
-  // The one page is where every row goes: a single-page reference has no owner pages.
-  return undocumentedIn(root, pages, () => page);
 }

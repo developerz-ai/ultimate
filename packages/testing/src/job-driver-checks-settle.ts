@@ -80,6 +80,27 @@ export const SETTLE_DEBT_CHECKS: readonly JobDriverCheck[] = [
     },
   },
   {
+    name: 'a completion owes the result its ack stored, and a paid or retried debt keeps none',
+    async run(driver) {
+      const debt = debtOf(driver);
+      const at = scope();
+      const valued = await claimedRow(driver, at, 'valued');
+      const nulled = await claimedRow(driver, at, 'nulled');
+      const bare = await claimedRow(driver, at, 'bare');
+      await driver.ack(valued.id, { ...valued.by, owesSettle: true, settleResult: '{"sent":1}' });
+      await driver.ack(nulled.id, { ...nulled.by, owesSettle: true, settleResult: 'null' });
+      await driver.ack(bare.id, { ...bare.by, owesSettle: true });
+      const taken = await debt.takeLost([{ name: at.name, graceMs: 0 }], 50);
+      const resultOf = (id: string) => taken.find((row) => row.id === id)?.settleResult;
+      expect(resultOf(valued.id)).toBe('{"sent":1}');
+      expect(resultOf(nulled.id)).toBe('null');
+      expect(resultOf(bare.id)).toBeUndefined();
+      // Paid: nothing is left owed, and the stored value goes with the debt.
+      expect(await debt.clear(valued.id, valued.by.claim)).toBe(true);
+      expect(await lost(debt, at.name, 60_000)).toEqual([]);
+    },
+  },
+  {
     name: 'a retry, a suspension and an un-hooked settle owe nothing',
     async run(driver) {
       const debt = debtOf(driver);

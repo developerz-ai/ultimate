@@ -11,9 +11,7 @@ import type { RealtimeErrorCode } from './errors';
 
 /**
  * Base for every realtime error. No `docs:` — `UltimateError` fills it from
- * `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `ERROR_DOCS_URL`: one page for every
- * code, never one per code, because `wiki/` is the framework's only public documentation surface
- * and a code lives there in a TABLE ROW, which has no anchor. The
+ * `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `errorDocsUrl(code)`: one page per code, served by the docs site. The
  * `https://ultimate.dev/errors/<code>` links this class built until 9.x answered 404, host
  * included, on every error it has ever thrown — including the ones `toWireError` puts on the wire.
  */

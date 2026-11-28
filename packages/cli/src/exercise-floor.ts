@@ -3,7 +3,7 @@
 // figure to write (an app that never opted in stays green on `main`); present, above it is red.
 // The ratchet only falls: a figure under the floor is a warning naming the lower number.
 
-import { ERROR_DOCS_URL, renderCauseValue } from '@ultimat3/core';
+import { errorDocsUrl, renderCauseValue } from '@ultimat3/core';
 import type { ExerciseRecord } from '@ultimat3/testing';
 import type { Finding } from './output';
 
@@ -140,7 +140,7 @@ export function judgeUnproven(
           code: 'X_EXERCISE_UNPROVEN_ABOVE_FLOOR',
           cause: `exercise left ${count} unproven, ${String(tally.figure)} of the reached; x.verify.json "${EXERCISE_FIELD}.unprovenMax" allows ${String(max)}: ${named}`,
           fix: 'x exercise --json   # re-measures at the constant seed the gate runs (a floor from before 31.47.0 was measured under random seeds); each unproven record in .x/exercise.json names the proof and its reason: fix the seed helper or override it names, assuming no order between sized calls; the floor only falls',
-          docs: ERROR_DOCS_URL,
+          docs: errorDocsUrl('X_EXERCISE_UNPROVEN_ABOVE_FLOOR'),
           at: 'x.verify.json',
         },
       ],

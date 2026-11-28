@@ -14,7 +14,7 @@
 // for; `readFileSync` fills a sources map inside one glob walk. Bun ships no path API either.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, renderCauseValue } from '@ultimat3/core';
+import { errorDocsUrl, renderCauseValue } from '@ultimat3/core';
 import type { Finding } from './output';
 import { pathSegments } from './path-segments';
 import { toPosix } from './posix-path';
@@ -40,7 +40,7 @@ export const tooLongFinding = (path: string, lines: number): Finding => ({
   code: 'X_FILE_TOO_LONG',
   cause: `${path} is ${lines} lines, over the ${LINE_CEILING} line ceiling`,
   fix: `split ${path}: one file, one responsibility`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_FILE_TOO_LONG'),
   at: path,
 });
 
@@ -103,7 +103,7 @@ export const missingFileFinding = (dir: string, file: string, scaffolder: boolea
   fix: scaffolder
     ? `bun run scripts/new-package.ts ${quoteArg(dir)} --only ${quoteArg(file)}`
     : `ls packages/*/${quoteArg(file)}   # a sibling's: add packages/${dir}/${file} shaped like it`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_SHAPE'),
   at: `packages/${dir}/${file}`,
 });
 
@@ -125,7 +125,7 @@ export const badVersionFinding = (dir: string, found: unknown): Finding => ({
   // this finding with a TypeError from inside the gate.
   cause: `packages/${dir}/package.json has no semver "version" (found ${renderCauseValue(found)})`,
   fix: `{ "version": "0.0.0" }   // a semver one, in packages/${dir}/package.json — then: bun run verify`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_SHAPE'),
   at: `packages/${dir}/package.json`,
 });
 
@@ -160,7 +160,7 @@ export const versionSkewFinding = (dir: string, found: string, expected: string)
   code: 'X_RELEASE_VERSION_SKEW',
   cause: `packages/${dir} is at ${found}, not the lockstep version ${expected}`,
   fix: `bun run scripts/release.ts --version ${quoteArg(expected)}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_RELEASE_VERSION_SKEW'),
   at: `packages/${dir}/package.json`,
 });
 
@@ -173,7 +173,7 @@ export const pinSkewFinding = (
   code: 'X_RELEASE_VERSION_SKEW',
   cause: `packages/${dir} pins ${dep} at ${range}, not the lockstep version ${expected}`,
   fix: `bun run scripts/release.ts --version ${quoteArg(expected)}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_RELEASE_VERSION_SKEW'),
   at: `packages/${dir}/package.json`,
 });
 
@@ -238,7 +238,7 @@ export const missingPublishedFileFinding = (
   code: 'X_PACKAGE_SHAPE',
   cause: `packages/${dir}/package.json ships "${entry}" in "files", but packages/${dir}/${entry} does not exist`,
   fix: `{ "files": ${JSON.stringify(files.filter((kept) => kept !== entry))} }   // in packages/${dir}/package.json, "${entry}" dropped — or add packages/${dir}/${entry}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_SHAPE'),
   at: `packages/${dir}/package.json`,
 });
 
@@ -246,7 +246,7 @@ export const publishesTestsFinding = (dir: string, exclusion: string): Finding =
   code: 'X_PACKAGE_SHAPE',
   cause: `packages/${dir}/package.json does not exclude ${exclusion} from "files"`,
   fix: `{ "files": ["src", "${exclusion}", …] }   // in packages/${dir}/package.json — "${exclusion}" after "src"`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_SHAPE'),
   at: `packages/${dir}/package.json`,
 });
 
@@ -267,7 +267,7 @@ export const buildArtifactsFinding = (dir: string, count: number): Finding => ({
   code: 'X_PACKAGE_SHAPE',
   cause: `packages/${dir}/src/ contains ${count} build artifacts (.d.ts, .js, .jsx, .map files)`,
   fix: `find packages/${dir}/src ${SWEEP_PREDICATE} -delete`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_SHAPE'),
   at: `packages/${dir}/src/`,
 });
 
@@ -280,7 +280,7 @@ export const noFilesAllowlistFinding = (dir: string): Finding => ({
   code: 'X_PACKAGE_SHAPE',
   cause: `packages/${dir}/package.json publishes with no "files" allowlist, so the tarball carries whatever is in the directory`,
   fix: `{ "files": ["src", ${TEST_CODE_EXCLUSIONS.map((entry) => `"${entry}"`).join(', ')}, "README.md", "LICENSE"] }   // in packages/${dir}/package.json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_SHAPE'),
   at: `packages/${dir}/package.json`,
 });
 

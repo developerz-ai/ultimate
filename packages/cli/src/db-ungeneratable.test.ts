@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { APP_CONFIG_FILE, ERROR_DOCS_URL } from '@ultimat3/core';
+import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
 import { generateMigration } from '@ultimat3/db';
 import { VERIFY_STEPS } from './cmd-verify';
 import { migrationSql } from './db-generate';
@@ -59,7 +59,7 @@ describe('unit · the ungeneratable rail', () => {
     expect(finding?.cause).toContain('create trigger posts_audit');
     expect(finding?.fix).toContain(ungeneratableMarker(1));
     expect(finding?.fix).toContain(`${MIGRATIONS_DIR}/0001_init.sql`);
-    expect(finding?.docs).toBe(ERROR_DOCS_URL);
+    expect(finding?.docs).toBe(errorDocsUrl(finding?.code));
   });
 
   test('the cause carries the count, so a rewrite reads differently from a typo', async () => {

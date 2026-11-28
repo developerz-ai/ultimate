@@ -265,15 +265,12 @@ describe('the sitemap reads time the way the feed does', () => {
     expect(reads).toBe(1);
   });
 
-  test('`now`, deprecated, still clamps; `clock` wins when both are given', async () => {
-    const now = new Date('2026-01-01T00:00:00Z');
-    const viaNow = await sitemapUrls([blog], { ...BASE, now });
-    expect(viaNow[0]?.lastmod).toBe('2026-01-01T00:00:00.000Z');
-    const both = await sitemapUrls([blog], {
+  test('`now` is no longer an option: only `clock` bounds a future lastmod', async () => {
+    const urls = await sitemapUrls([blog], {
       ...BASE,
-      now,
-      clock: frozenClock(new Date('2026-10-11T12:00:00Z')),
+      // @ts-expect-error `now` left the options in 32.0.0; `clock: frozenClock(at)` is the seam
+      now: new Date('2020-01-01T00:00:00Z'),
     });
-    expect(both[0]?.lastmod).toBe('2026-10-11T12:00:00.000Z');
+    expect(urls[0]?.lastmod).not.toBe('2020-01-01T00:00:00.000Z');
   });
 });

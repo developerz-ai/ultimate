@@ -4,7 +4,7 @@
 // `authStorageFindings` — the split `doctor-sealed.ts` makes.
 
 import { countUnsealedMfaSecrets, postgresAuthAdapter } from '@ultimat3/auth';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { postgresClient, raw } from '@ultimat3/db';
 import type { Finding } from './output';
 
@@ -48,7 +48,7 @@ export function authStorageFindings(fact: AuthStorageFact): readonly Finding[] {
       code: 'X_MFA_SECRET_UNSEALED',
       cause: `${fact.unsealedMfaSecrets} user(s) hold a second-factor secret that is not sealed; the framework never reads a plaintext secret, so each of them is refused at the second factor until it is sealed`,
       fix: 'x auth seal-mfa --json',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_MFA_SECRET_UNSEALED'),
     });
   }
   for (const table of fact.retiredTables) {
@@ -58,7 +58,7 @@ export function authStorageFindings(fact: AuthStorageFact): readonly Finding[] {
       code: 'X_FRAMEWORK_TABLE_ORPHANED',
       cause: `${table} is still in the database and no release reads it any more; the boot does not drop it, because a replica on the previous release may still be writing to it during a rolling deploy`,
       fix,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_FRAMEWORK_TABLE_ORPHANED'),
     });
   }
   return findings;

@@ -39,4 +39,5 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(REALTIME_SERVER_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );

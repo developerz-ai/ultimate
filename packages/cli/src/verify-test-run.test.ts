@@ -13,7 +13,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { ExecResult, Runner } from './exec';
 import type { TestFile } from './test-select';
 import { filesIn, TEST_TIMINGS_FILE } from './test-shards';
@@ -133,7 +133,7 @@ describe('runParallel', () => {
     expect(finding?.code).toBe('X_TEST_FAILED');
     expect(finding?.cause).toContain('contract run exited 1 across 3 worker(s) (9 file(s))');
     expect(finding?.fix).toBe('x test contract --workers 3');
-    expect(finding?.docs).toBe(ERROR_DOCS_URL);
+    expect(finding?.docs).toBe(errorDocsUrl(finding?.code));
   });
 
   test('a green run contributes no output, and a red one carries the diff', async () => {

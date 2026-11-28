@@ -96,7 +96,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - The retained change window stores **pre-policy** patches; resume re-filters them per subscriber,
   outside the lane, against the live window.
 - **`cursor.ids` is trusted only under the node's `sig`** (`cursor-sign.ts`, SERVER-only):
-  mismatch = cold start; none = legacy, counted.
+  mismatch or none: cold start (`cursorsRefused`, reason `'signature-mismatch'`).
 - **`desynced` is a mark with a reader**: the next delivery re-snapshots out of the shared window,
   then clears it; `result.refill` is checked BEFORE the mark. A quiet query's three other readers
   (drain, a landed read, `repairMarked`): `docs/history/realtime.md` (2026-11-09). A bus
@@ -115,7 +115,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   service actor carrying ONLY that org, never the subscriber. †
 - **A change's tenant is its entity's `$tenantColumn`, on every producer and in `normalize`** (`change-tenant.ts`, `replicator-tenant.test.ts`),
   never a property assumed to be `orgId`; a window's org is its TENANT alone, `null` untenanted —
-  never the input's `orgId` (`query-window-tenant.test.ts`; `orgIdOf` is deprecated, unused); a window lists its tenanted tables (`shape.tenantTables`)
+  never the input's `orgId` (`query-window-tenant.test.ts`); a window lists its tenanted tables (`shape.tenantTables`)
   and `canAffect` refuses a tenant-less insert/update on one for an org-scoped window; a
   tenant-less DELETE (key-only image) passes, and `bridgeChange` keeps a delete only for an id
   the window holds (`live-tenant-column.test.ts`, `tenant-less-delete.test.ts`).

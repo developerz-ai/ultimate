@@ -105,6 +105,7 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(STORAGE_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );
 
 export interface StorageErrorInit {

@@ -308,7 +308,15 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
 
     async ack(jobId, by): Promise<boolean> {
       const owes = by.owesSettle === true ? '1' : '0';
-      const reply = await run(REDIS_ACK, [jobId, by.workerId, by.claim, stamp(), doneTtlMs, owes]);
+      const reply = await run(REDIS_ACK, [
+        jobId,
+        by.workerId,
+        by.claim,
+        stamp(),
+        doneTtlMs,
+        owes,
+        by.settleResult ?? '',
+      ]);
       return Number(reply) === 1;
     },
 

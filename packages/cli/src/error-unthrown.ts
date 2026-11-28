@@ -7,14 +7,9 @@
 
 // why: Bun ships no path API; `join` builds the absolute path of each scanned file.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, maskLiterals, stripComments } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals, stripComments } from '@ultimat3/core';
 import type { ErrorCodePage } from './error-contract';
-import {
-  documentedCodesIn,
-  errorCodeIndex,
-  RESERVED_HEADING,
-  readLegacyPage,
-} from './error-contract';
+import { documentedCodesIn, errorCodeIndex, RESERVED_HEADING } from './error-contract';
 import type { Finding } from './output';
 import { eachSourceFile, isGenerated, isTest } from './source-files';
 import { isCodeRegistry } from './ts-scan';
@@ -114,18 +109,13 @@ export function declaredUnthrownIn(pages: readonly ErrorCodePage[]): ReadonlySet
   return out;
 }
 
-/** @deprecated Use declaredUnthrownIn(pages) — the error reference is a page set since 31.35.0; removed at the next major. */
-export function declaredUnthrown(markdown: string): ReadonlySet<string> {
-  return declaredUnthrownIn([{ path: 'wiki/Error-Codes.md', text: markdown }]);
-}
-
 const unthrownFinding = (code: string, page: string): Finding => ({
   code: 'X_ERROR_CODE_UNTHROWN',
   cause: `${code} is registered and ${page} presents it as live, but no shipped source constructs it — a reader matching on it waits for an error that cannot arrive. Add it to UNTHROWN_CODES in ${UNTHROWN_CODES_FILE} and say so in its row, or throw it again where it belongs`,
   // Never "delete the registration": a shipped code is stable forever, and an old log line must
   // still explain. The row is what has to change.
   fix: 'x errors explain X_ERROR_CODE_UNTHROWN --json',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ERROR_CODE_UNTHROWN'),
   at: page,
 });
 
@@ -133,7 +123,7 @@ const staleFinding = (code: string): Finding => ({
   code: 'X_ERROR_CODE_UNTHROWN_STALE',
   cause: `${code} is listed in UNTHROWN_CODES and shipped source constructs it again — the listing would excuse a code that is live, so delete it from UNTHROWN_CODES in ${UNTHROWN_CODES_FILE}`,
   fix: 'x errors explain X_ERROR_CODE_UNTHROWN_STALE --json',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ERROR_CODE_UNTHROWN_STALE'),
   at: UNTHROWN_CODES_FILE,
 });
 
@@ -166,13 +156,4 @@ export async function checkErrorCodesThrownIn(
     .sort()
     .map((code) => staleFinding(code));
   return [...unthrown, ...stale];
-}
-
-/** @deprecated Use checkErrorCodesThrownIn(root, pages, listed) — the error reference is a page set since 31.35.0; removed at the next major. */
-export async function checkErrorCodesThrown(
-  root: string,
-  page: string,
-  listed: ReadonlySet<string> = UNTHROWN_CODES,
-): Promise<readonly Finding[]> {
-  return checkErrorCodesThrownIn(root, (await readLegacyPage(root, page)) ?? [], listed);
 }

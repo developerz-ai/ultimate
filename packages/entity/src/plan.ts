@@ -40,7 +40,7 @@ export const singleKeyOf = <Row>(entity: EntityCore<Row>, operation: string): st
         // which is a read: a composite-key row looked unwritable because the one error that fires
         // on `delete(id)`/`update(id, …)` named no write. Every surface gets named now.
         'name every key column: findMany({ where }) to read, ' +
-        'updateWhere({ … }, patch) to patch, deleteWhere({ … }) to remove',
+        'where({ … }).updateAll(patch) to patch, where({ … }).deleteAll() to remove',
     );
   }
   return only;

@@ -1,6 +1,6 @@
-// `x doctor`'s redundant-index listing: each implicit index the entities describe that another
-// index already leads with, still in the newest migration's snapshot — and the one command that
-// drops them. A LISTING, never a finding: dropping is a reviewed migration the app opts into.
+// `x doctor`'s redundant-index listing: each implicit index another index already leads with that
+// the newest migration's snapshot still holds — and the one command that drops them. A LISTING,
+// never a finding: the entities no longer describe it, so the next plain `x db gen` drops it.
 
 import type { SchemaDescription } from '@ultimat3/db';
 import { declaredSchema } from '@ultimat3/db';
@@ -12,8 +12,8 @@ import { readMigrations } from './migrations';
 import type { CommandResult, JsonValue } from './output';
 import { pendingRedundant, type RedundantIndex, redundantIndexes } from './redundant-indexes';
 
-/** The command the listing hands out — the flag `cmd-db-spec.ts` declares. */
-export const DROP_REDUNDANT_FIX = 'x db gen "drop redundant indexes" --drop-redundant';
+/** The command the listing hands out: a plain generation writes the concurrent drop. */
+export const DROP_REDUNDANT_FIX = 'x db gen "drop redundant indexes"';
 
 export interface RedundantSource {
   readonly entries: readonly RegistryEntry[];
