@@ -138,10 +138,12 @@ Commit, push, open one PR whose body lists each slice, its files and the gate ve
 
 A red CI run is the same gate as yours: read its findings, fix on the branch, push again.
 
-**The merge gate:** every required check on the head commit has passed — the required review
-included; "no thread open" is not a review — and every thread is resolved. Then
-\`gh pr merge --squash\`: the forge refuses while a required check, review or protection rule is
-unmet, and that refusal is the answer, never \`--admin\`. An optional check may be red.
+**The merge gate:** record the PR head SHA before preflight. Verify every required check on that
+head commit has passed, the required review included; "no thread open" is not a review. Verify
+every thread is resolved. Then \`gh pr merge --squash --match-head-commit <verified-sha>\`, using
+the SHA checked throughout preflight. If the head changes or the SHA mismatches, repeat the entire
+preflight on the new head before retrying. The forge refuses while a required check, review or
+protection rule is unmet, and that refusal is the answer, never \`--admin\`. An optional check may be red.
 
 ## Hard rules
 

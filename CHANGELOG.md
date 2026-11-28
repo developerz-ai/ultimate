@@ -16,7 +16,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ### Fixed
 
-- The agent kit's `audit` agent no longer runs `bun test` on the branch it reviews — a test there is that branch's code, run with the checkout writable — the `feature` skill's merge gate is every required check on the head passed (the review included) and every thread resolved, then `gh pr merge --squash`, whose refusal is final (never `--admin`); `planx` records that gate in a plan's acceptance criteria. `scripts/lib/kit-refresh-forms.ts` reads a release whose templates import the kit (31.53.0 onward).
+- The agent kit's `audit` agent never runs tests on the branch it reviews. A proposed test runs only in a disposable sandbox without writable host mounts or credentials, otherwise execution is skipped. The `feature` skill requires every check and the review on the verified head, with all threads resolved, and pins the squash merge to that SHA; a head mismatch requires a new preflight. `planx` records that gate in a plan's acceptance criteria. `scripts/lib/kit-refresh-forms.ts` reads a release whose templates import the kit (31.53.0 onward).
 
 ## Releases
 

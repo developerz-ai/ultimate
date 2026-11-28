@@ -35,7 +35,8 @@ describe('unit · the audit agent runs nothing of the branch under review', () =
     const text = textOf(path);
     expect(text).toContain('Your evidence is static');
     expect(text).toContain('A failing test you propose goes in the report');
-    expect(text).toContain('only in a disposable checkout with no credentials');
+    expect(text).toContain('sandbox with no writable host mounts or credentials');
+    expect(text).toContain('If no such sandbox is available, skip execution');
   });
 });
 
@@ -43,7 +44,7 @@ describe('unit · feature ends at a merge gate nobody bypasses', () => {
   const text = textOf('.claude/skills/feature/SKILL.md');
 
   test('every required check on the head passed, the required review included', () => {
-    expect(text).toContain('every required check on the head commit has passed');
+    expect(text).toContain('every required check on that head commit has passed');
     expect(text).toContain('the required review included');
   });
 
@@ -52,7 +53,8 @@ describe('unit · feature ends at a merge gate nobody bypasses', () => {
   });
 
   test('the merge is a squash, and the forge refusing it is the answer, never --admin', () => {
-    expect(text).toContain('`gh pr merge --squash`');
+    expect(text).toContain('`gh pr merge --squash --match-head-commit <verified-sha>`');
+    expect(text).toContain('repeat the entire preflight on the new head');
     expect(text).toContain('that refusal is the answer, never `--admin`');
   });
 });
