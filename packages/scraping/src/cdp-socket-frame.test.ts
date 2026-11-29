@@ -140,7 +140,7 @@ describe('unit · a client frame is masked and FIN', () => {
       const head = size < 126 ? 2 : size < 65_536 ? 4 : 10;
       expect(frame.subarray(head, head + 4)).toEqual(mask);
       const body = frame.subarray(head + 4).map((byte, i) => byte ^ (mask[i % 4] ?? 0));
-      expect(body).toEqual(payload);
+      expect([...body]).toEqual([...payload]);
     }
   });
 });

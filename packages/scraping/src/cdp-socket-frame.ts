@@ -53,6 +53,13 @@ class ByteQueue {
     return 0;
   }
 
+  /** A copy of the first `count` bytes, left in place; the caller has checked they are there. */
+  peek(count: number): Uint8Array {
+    const out = new Uint8Array(count);
+    for (let i = 0; i < count; i += 1) out[i] = this.at(i);
+    return out;
+  }
+
   /** Removes and returns the first `count` bytes, which the caller has checked are there. */
   take(count: number): Uint8Array {
     const out = new Uint8Array(count);
@@ -91,15 +98,14 @@ const readHeader = (queue: ByteQueue, maxBytes: number): Header | string | undef
   let headerBytes = 2;
   if (size === 126) {
     if (queue.length < 4) return undefined;
-    size = (queue.at(2) << 8) | queue.at(3);
+    size = new DataView(queue.peek(4).buffer).getUint16(2);
     headerBytes = 4;
   } else if (size === 127) {
     if (queue.length < 10) return undefined;
-    // The top three bytes must be zero: no CDP message approaches 2^40 bytes, and a desynced
-    // stream reads garbage here first. The remaining five fit a double exactly.
-    for (let i = 2; i < 5; i += 1) if (queue.at(i) !== 0) return 'a frame length beyond 2^40';
-    size = 0;
-    for (let i = 5; i < 10; i += 1) size = size * 256 + queue.at(i);
+    const wide = new DataView(queue.peek(10).buffer).getBigUint64(2);
+    // No CDP message approaches 2^40 bytes, and a desynced stream reads garbage here first.
+    if (wide >= 2n ** 40n) return 'a frame length beyond 2^40';
+    size = Number(wide);
     headerBytes = 10;
   }
   if (opcode >= CLOSE && (!fin || size > 125)) return 'a control frame was fragmented or too long';

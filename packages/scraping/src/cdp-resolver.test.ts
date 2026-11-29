@@ -131,7 +131,11 @@ describe('unit · the resolver is asked once per session, with what it needs to 
         dialled.push(`${url.pathname}${url.search}`);
         return bun.upgrade(request) ? undefined : new Response('no', { status: 400 });
       },
-      websocket: { message: (ws, message) => ws.send(message) },
+      websocket: {
+        message: (ws, message) => {
+          ws.send(message);
+        },
+      },
     });
     const rented = `ws://127.0.0.1:${String(browser.port)}/session/abc?token=t0k3n-rented`;
     const held = rental({ cdpUrl: rented });

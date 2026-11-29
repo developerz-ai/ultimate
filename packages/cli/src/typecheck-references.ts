@@ -8,6 +8,7 @@
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { ERROR_DOCS_URL } from '@ultimat3/core';
 import type { Finding } from './output';
+import { posixRelative } from './posix-path';
 import { quoteArg } from './shell-quote';
 
 interface Project {
@@ -150,7 +151,7 @@ export function declarationOutputs(info: unknown, base: string): readonly string
   return sources.map((source) => {
     const ext = extensionOf(source) ?? '.ts';
     const stem = source.slice(0, -ext.length);
-    const placed = outDir === undefined ? stem : join(resolve(base, outDir), relative(from, stem));
+    const placed = outDir === undefined ? stem : join(resolve(base, outDir), relative(from, stem)); // native-path: a filesystem path, joined and stat'ed, never printed
     return `${placed}${DECLARATION_EXT[ext]}`;
   });
 }
@@ -170,7 +171,7 @@ async function missingOutputs(project: Project): Promise<{ info: string; missing
   return { info: '', missing: [] };
 }
 
-const shown = (root: string, path: string): string => relative(root, path).split(sep).join('/');
+const shown = (root: string, path: string): string => posixRelative(root, path);
 
 /**
  * One `X_TYPECHECK_REFERENCE_INCOMPLETE` per project whose declarations another project reads and
