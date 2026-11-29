@@ -40,22 +40,17 @@ describe('unit · createTsconfigReader', () => {
     expect(reads).toEqual(['/r/x.json', '/r/y.json']);
   });
 
-  test('the configDir placeholder is the extending project, and lists come from the nearest setter', async () => {
+  test('the configDir placeholder is the extending project, not the config that wrote it', async () => {
     const { effectiveOf } = tree({
       // biome-ignore lint/suspicious/noTemplateCurlyInString: tsc's literal placeholder text
-      '/r/base.json': { compilerOptions: { outDir: '${configDir}/dist' }, include: ['src'] },
+      '/r/base.json': { compilerOptions: { outDir: '${configDir}/dist', rootDir: 'src' } },
       '/r/a/tsconfig.json': { extends: '../base.json' },
-      '/r/b/tsconfig.json': { extends: '../base.json', include: ['lib'], exclude: ['lib/x.ts'] },
+      '/r/b/tsconfig.json': { extends: '../base.json' },
     });
-    const a = await effectiveOf('/r/a/tsconfig.json');
-    const b = await effectiveOf('/r/b/tsconfig.json');
-    expect(a.options.outDir).toBe('/r/a/dist');
-    expect(b.options.outDir).toBe('/r/b/dist');
-    expect(a.membership).toEqual({ files: undefined, include: ['/r/src'], exclude: undefined });
-    expect(b.membership).toEqual({
-      files: undefined,
-      include: ['/r/b/lib'],
-      exclude: ['/r/b/lib/x.ts'],
+    expect((await effectiveOf('/r/a/tsconfig.json')).options).toEqual({
+      outDir: '/r/a/dist',
+      rootDir: '/r/src',
     });
+    expect((await effectiveOf('/r/b/tsconfig.json')).options.outDir).toBe('/r/b/dist');
   });
 });

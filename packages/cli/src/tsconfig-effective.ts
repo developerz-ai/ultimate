@@ -1,7 +1,7 @@
-// A project's effective config as the declaration preflight (`typecheck-references.ts`) needs it:
-// the four output path options and the `files`/`include`/`exclude` membership, each inherited
-// through `extends` and resolved against the config that set it, plus the build info path tsc
-// derives from them. One reader per run: a base every package extends is read once.
+// A project's effective output options as `typecheck-references.ts` needs them to find a build
+// info: the four path options, each inherited through `extends` and resolved against the config
+// that set it, plus the build info path tsc derives from them. One reader per run: a base every
+// package extends is read once.
 
 // why: Bun ships no path primitives; `basename`/`dirname`/`join`/`relative`/`resolve` derive the
 // build info path exactly as tsc's `getTsBuildInfoEmitOutputFilePath` does, on the host's separator.
@@ -15,20 +15,11 @@ export interface OutputOptions {
   readonly tsBuildInfoFile?: string;
 }
 
-/** Which sources are the project's, as tsc decides it: absolute paths and absolute globs. */
-export interface Membership {
-  readonly files: readonly string[] | undefined;
-  readonly include: readonly string[] | undefined;
-  readonly exclude: readonly string[] | undefined;
-}
-
 export interface EffectiveConfig {
   readonly options: OutputOptions;
-  readonly membership: Membership;
 }
 
 const PATH_OPTIONS = ['outDir', 'rootDir', 'declarationDir', 'tsBuildInfoFile'] as const;
-const LISTS = ['files', 'include', 'exclude'] as const;
 
 /** TS 5.5's placeholder: the project's directory wherever in the chain it is written. */
 // biome-ignore lint/suspicious/noTemplateCurlyInString: tsc's literal placeholder text, not a template
@@ -44,10 +35,9 @@ type Written =
 
 interface Layer {
   readonly options: Readonly<Partial<Record<(typeof PATH_OPTIONS)[number], Written>>>;
-  readonly lists: Readonly<Partial<Record<(typeof LISTS)[number], readonly Written[]>>>;
 }
 
-const EMPTY: Layer = { options: {}, lists: {} };
+const EMPTY: Layer = { options: {} };
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -96,16 +86,7 @@ function ownLayer(payload: Record<string, unknown>, dir: string): Layer {
     const value = compilerOptions[key];
     if (typeof value === 'string') options[key] = written(value, dir);
   }
-  const lists: Partial<Record<(typeof LISTS)[number], readonly Written[]>> = {};
-  for (const key of LISTS) {
-    const value = payload[key];
-    if (Array.isArray(value)) {
-      lists[key] = value.flatMap((entry) =>
-        typeof entry === 'string' ? [written(entry, dir)] : [],
-      );
-    }
-  }
-  return { options, lists };
+  return { options };
 }
 
 /**
@@ -129,16 +110,10 @@ export function createTsconfigReader(read: (path: string) => Promise<Record<stri
       const parent = await extendedConfig(spec, dir);
       if (parent === undefined || path.has(parent)) continue;
       const layer = await layerOf(parent, path);
-      merged = {
-        options: { ...merged.options, ...layer.options },
-        lists: { ...merged.lists, ...layer.lists },
-      };
+      merged = { options: { ...merged.options, ...layer.options } };
     }
     const own = ownLayer(payload, dir);
-    return {
-      options: { ...merged.options, ...own.options },
-      lists: { ...merged.lists, ...own.lists },
-    };
+    return { options: { ...merged.options, ...own.options } };
   }
 
   function layerOf(config: string, active: ReadonlySet<string>): Promise<Layer> {
@@ -149,7 +124,7 @@ export function createTsconfigReader(read: (path: string) => Promise<Record<stri
     return folded;
   }
 
-  /** `config`'s effective options and membership, every `extends` applied, its own last. */
+  /** `config`'s effective options, every `extends` applied, its own last. */
   return async (config: string): Promise<EffectiveConfig> => {
     const layer = await layerOf(config, new Set());
     const projectDir = dirname(config);
@@ -157,12 +132,7 @@ export function createTsconfigReader(read: (path: string) => Promise<Record<stri
     for (const [key, value] of Object.entries(layer.options)) {
       if (value !== undefined) options[key] = placed(value, projectDir);
     }
-    const list = (key: (typeof LISTS)[number]): readonly string[] | undefined =>
-      layer.lists[key]?.map((value) => placed(value, projectDir));
-    return {
-      options,
-      membership: { files: list('files'), include: list('include'), exclude: list('exclude') },
-    };
+    return { options };
   };
 }
 

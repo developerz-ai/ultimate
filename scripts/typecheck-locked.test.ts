@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
-import { incompleteReferences, typecheckArgv } from './typecheck-locked';
+import { referenceRefusal, tee, typecheckArgv } from './typecheck-locked';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
@@ -28,9 +28,10 @@ describe('unit · bun run typecheck', () => {
     expect(typecheckArgv('tsc', ['--force'])).toEqual(['tsc', '-b', '--pretty', '--force']);
   });
 
-  // #1408: the root build trusts `a`'s build info while `b` reads a declaration of `a`'s that is
-  // gone. Named before `tsc -b` runs and blames `b`; a forced, cleaning or dry run asks for no trust.
-  test('a referenced project missing a declaration is refused by name', async () => {
+  // #1408: `tsc -b` blamed `b` with TS6305 for a declaration of `a`'s that is gone. The root script
+  // reads tsc's own output back as `a`'s rebuild; with no TS6305 there is nothing to add, whatever
+  // the flags (`--dry`, `--clean` and `--force` print none).
+  test("a TS6305 in tsc's output is rendered as the upstream project's rebuild", async () => {
     const root = await mkdtemp(join(tmpdir(), 'typecheck-locked-refs-'));
     try {
       await Bun.write(
@@ -42,25 +43,28 @@ describe('unit · bun run typecheck', () => {
         join(root, 'a/tsconfig.json'),
         '{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }',
       );
-      await Bun.write(join(root, 'a/src/index.ts'), 'export {};\n');
-      await Bun.write(
-        join(root, 'a/tsconfig.tsbuildinfo'),
-        '{"root":[1],"fileNames":["./src/index.ts"],"options":{"outDir":"./dist","rootDir":"./src"}}',
-      );
-      const refused = await incompleteReferences(root, []);
+      // `--pretty`, as this script runs tsc: the colour codes are part of what is read.
+      const output = `b/src/index.ts:1:19 - \u001b[91merror\u001b[0m\u001b[90m TS6305: \u001b[0mOutput file '${join(root, 'a/dist/index.d.ts')}' has not been built from source file '${join(root, 'a/src/index.ts')}'.`;
+      const refused = await referenceRefusal(root, output);
       expect(refused).toContain('X_TYPECHECK_REFERENCE_INCOMPLETE');
-      expect(refused).toContain('a/dist/index.d.ts');
+      expect(refused).toContain('a/dist/index.d.ts (from a/src/index.ts)');
       expect(refused).toContain('fix:   rm a/tsconfig.tsbuildinfo && bun run typecheck');
-      expect(await incompleteReferences(root, ['--force'])).toBeUndefined();
-      expect(await incompleteReferences(root, ['--clean'])).toBeUndefined();
-      // A dry run prints tsc's build plan and writes nothing: it asks for no repair either.
-      expect(await incompleteReferences(root, ['--dry'])).toBeUndefined();
-      expect(await incompleteReferences(root, ['-d'])).toBeUndefined();
-
-      await Bun.write(join(root, 'a/dist/index.d.ts'), 'export {};\n');
-      expect(await incompleteReferences(root, [])).toBeUndefined();
+      expect(
+        await referenceRefusal(root, "a.ts:1:1 - error TS2322: Type 'string' …"),
+      ).toBeUndefined();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test('tee passes every byte through and answers the whole text', async () => {
+    const written: string[] = [];
+    const stream = new Response('one\ntwo ✓\n').body;
+    if (stream === null) expect.unreachable('a Response over a string has a body');
+    const text = await tee(stream, (bytes) => {
+      written.push(new TextDecoder().decode(bytes));
+    });
+    expect(text).toBe('one\ntwo ✓\n');
+    expect(written.join('')).toBe(text);
   });
 });

@@ -9,8 +9,8 @@ import type { VerifyContext } from './verify-step';
 
 /**
  * The compiler's peak in the ledger, then this checkout's one `tsc` at a time. `work` runs inside
- * both and decides whether `tsc` runs at all: what it reads beforehand (`typecheck-references.ts`'s
- * build infos) is then something no other compiler in this checkout is mid-way through writing.
+ * both, so what it reads after `tsc` (`typecheck-references.ts`'s configs, for the build info a
+ * TS6305 traces back to) is what that run left, not another compiler's half-written state.
  */
 export function runTypecheck<T>(
   ctx: VerifyContext,

@@ -14,7 +14,7 @@ import { incompleteReferenceFindings } from './typecheck-references';
 import { readVerifyFloor } from './verify-floor';
 import { runTypecheck } from './verify-heavy-steps';
 import type { StepOutcome, VerifyContext } from './verify-step';
-import { fromExec, fromFindings } from './verify-step';
+import { fromExec } from './verify-step';
 
 /**
  * A package dir no reference can name. `checkRootReferences` answers `[]` when the root has no
@@ -37,40 +37,57 @@ export async function typecheckArgs(root: string, bin: string): Promise<readonly
   return [bin, ...mode, '--pretty', 'false'];
 }
 
-/** `apps/web/a.ts(3,7): error TS2322: …`, the first line of `tsc --pretty false` that names a place. */
-const FIRST_ERROR = /^(.+?)\((\d+),\d+\): error TS/m;
+/** `apps/web/a.ts(3,7): error TS2322: …`, each line of `tsc --pretty false` that names a place. */
+const ERRORS = /^(.+?)\((\d+),\d+\): error TS(\d+)/gm;
+
+/** Every error code tsc printed, placed or not (`error TS5083: Cannot read file …` names none). */
+const CODES = /error TS(\d+)/g;
+
+/** A TS6305 is a missing upstream declaration, never an edit at the line it names (#1408). */
+const MISSING_DECLARATION = '6305';
+
+/** Whether `output` holds an error other than the TS6305s a reference finding already answers. */
+export const hasOtherErrors = (output: string): boolean =>
+  [...output.matchAll(CODES)].some((match) => match[1] !== MISSING_DECLARATION);
 
 /**
  * The step's red finding. The errors are already printed under it, so the fix opens at the first of
  * them and re-runs the step: a raw `tsc` repeats the list outside the machine ledger and this
- * checkout's compiler lock.
+ * checkout's compiler lock. `explained` skips the TS6305 lines an `X_TYPECHECK_REFERENCE_INCOMPLETE`
+ * already answers, so the fix never sends the author to edit a file that did nothing wrong.
  */
-export function typecheckFinding(output: string): Omit<Finding, 'docs'> {
-  const first = FIRST_ERROR.exec(output);
+export function typecheckFinding(output: string, explained = false): Omit<Finding, 'docs'> {
+  const first = [...output.matchAll(ERRORS)].find(
+    (match) => !explained || match[3] !== MISSING_DECLARATION,
+  );
   return {
     code: 'X_TYPECHECK_FAILED',
     cause: 'the project does not typecheck',
     fix:
-      first === null
+      first === undefined
         ? 'x verify --only typecheck --json   # its output carries what tsc printed'
         : `edit ${first[1]}:${first[2]} — and each other file(line) tsc listed under this finding, then: x verify --only typecheck`,
   };
 }
 
 /**
- * The step. `typecheckBin` (`x.verify.json`) swaps the binary and nothing else. Under `-b`, a
- * referenced project whose build info records a declaration output that is missing is refused
- * first, by name: `tsc -b` never re-emits it and blames every file that imports it (#1408).
+ * The step. `typecheckBin` (`x.verify.json`) swaps the binary and nothing else. A red run's TS6305
+ * lines — a referenced project's build info records a declaration that is gone, and `tsc -b` blames
+ * every file that imports it — become one `X_TYPECHECK_REFERENCE_INCOMPLETE` per project (#1408);
+ * any other error stays `X_TYPECHECK_FAILED`.
  */
 export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
   const floor = await readVerifyFloor(ctx.root);
   const argv = await typecheckArgs(ctx.root, floor?.typecheckBin ?? 'tsc');
   return runTypecheck(ctx, argv, async (tsc) => {
-    if (argv.includes('-b')) {
-      const incomplete = await incompleteReferenceFindings(ctx.root, 'verify');
-      if (incomplete.length > 0) return fromFindings(incomplete);
-    }
     const result = await tsc();
-    return fromExec(result, typecheckFinding(result.stdout));
+    const incomplete = result.ok
+      ? []
+      : await incompleteReferenceFindings(ctx.root, result.stdout, 'verify');
+    const explained = incomplete.length > 0;
+    const outcome = fromExec(result, typecheckFinding(result.stdout, explained));
+    if (!explained) return outcome;
+    const rest = hasOtherErrors(result.stdout) ? outcome.findings : [];
+    return { ...outcome, findings: [...incomplete, ...rest] };
   });
 }
