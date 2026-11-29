@@ -6,7 +6,7 @@
 // why: Bun ships no path primitives; `dirname`/`join`/`resolve` place each config and the
 // directory it emits into.
 import { dirname, join, resolve } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { ERROR_DOCS_URL, trimTrailingSlashes } from '@ultimat3/core';
 import type { Finding } from './output';
 import { posixRelative, toPosix } from './posix-path';
 import { quoteArg } from './shell-quote';
@@ -68,7 +68,7 @@ async function graph(root: string): Promise<readonly string[]> {
 /** `child` is `dir` or inside it, both compared `/`-spelt: tsc prints `C:/repo/…` on Windows. */
 const within = (child: string, dir: string): boolean => {
   const at = toPosix(child);
-  const base = toPosix(dir).replace(/\/+$/, '');
+  const base = trimTrailingSlashes(toPosix(dir));
   return at === base || at.startsWith(`${base}/`);
 };
 
