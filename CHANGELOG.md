@@ -16,7 +16,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Fixed
 
-- The agent kit's `audit` agent never runs tests on the branch it reviews. A proposed test runs only in a disposable sandbox without writable host mounts or credentials, otherwise execution is skipped. The `feature` skill requires every check and the review on the verified head, with all threads resolved, and pins the squash merge to that SHA; a head mismatch requires a new preflight. `planx` records that gate in a plan's acceptance criteria. `scripts/lib/kit-refresh-forms.ts` reads a release whose templates import the kit (31.53.0 onward).
+- The agent kit's `audit` agent never runs tests on the branch it reviews. A proposed test runs only in a disposable sandbox without writable host mounts, credentials or a network route to the host or an outside service, otherwise execution is skipped. The `feature` skill requires every check and the review on the verified head, with all threads resolved, and pins the squash merge to that SHA; a head mismatch requires a new preflight. `planx` records that gate in a plan's acceptance criteria. `scripts/lib/kit-refresh-forms.ts` reads a release whose templates import the kit (31.53.0 onward).
 
 ## Releases
 
