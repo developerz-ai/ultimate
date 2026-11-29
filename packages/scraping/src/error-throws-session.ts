@@ -97,6 +97,19 @@ export const launchArgsInvalid = (reason: string, route: boolean): ScrapeError =
   });
 
 /**
+ * `remoteBrowser({ options })` names the connection itself, or headers the upgrade cannot carry.
+ * The same code as the launch args: both are the driver's `options` bag handing the browser
+ * something this driver decides. Option and header NAMES only — a value may be a credential.
+ */
+export const connectOptionsInvalid = (reason: string): ScrapeError =>
+  new ScrapeError({
+    code: 'X_SCRAPE_LAUNCH_ARGS_INVALID',
+    cause: `remoteBrowser({ options }) ${reason} — the cdpUrl (or its resolver) is the one browser this driver attaches to, over its own socket; delete the option, and pass provider headers as options: { headers }`,
+    fix: "grep -rnE --include='*.ts' -e 'remoteBrowser\\(' -e 'browserWSEndpoint|browserURL|transport|channel|headers' .",
+    meta: { reason },
+  });
+
+/**
  * A name a WILDCARD admitted, resolved to an address inside the network. The address CLASS and
  * never the address: the cause reaches the dead-letter row, and the hostname is enough to act on.
  */

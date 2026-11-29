@@ -400,6 +400,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_SHOT_AGAINST_MISSING: 'bunx x design research --list',
   X_KIT_DRIFT: 'bunx x kit',
   X_KIT_SHADOWED: 'bunx x kit',
+  X_TYPECHECK_REFERENCE_INCOMPLETE: 'x verify --only typecheck --json',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>

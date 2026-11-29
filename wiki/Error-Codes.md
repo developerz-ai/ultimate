@@ -39,7 +39,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 33 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 8 |
-| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 243 |
+| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 244 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
 | `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 42 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
@@ -1415,6 +1415,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_TSCONFIG_PATH_MISSING | [scripts](Error-Codes-scripts) |
 | X_TSCONFIG_PATH_STALE | [scripts](Error-Codes-scripts) |
 | X_TYPECHECK_FAILED | [cli](Error-Codes-cli) |
+| X_TYPECHECK_REFERENCE_INCOMPLETE | [cli](Error-Codes-cli) |
 | X_TYPESCRIPT_VERSION | [cli](Error-Codes-cli) |
 | X_UI_CONTRAST_INSUFFICIENT | [ui](Error-Codes-ui) |
 | X_UI_DIFF_FILE_MISSING | [cli](Error-Codes-cli) |

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "19239d3540a927f096b0549e5854aaaecafee9b03fd6882e9071b00c8bc48c7d",
+  "buildId": "eb081d772608a2233c0006b4c00c7b8f7996bb2ef12264e25c60cd7f10053fd3",
   "tiers": {
     "0": [
       "core",
@@ -6960,6 +6960,11 @@
       "code": "X_TYPECHECK_FAILED",
       "owner": "cli",
       "at": "packages/cli/src/error-codes.ts"
+    },
+    {
+      "code": "X_TYPECHECK_REFERENCE_INCOMPLETE",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes-verify.ts"
     },
     {
       "code": "X_TYPESCRIPT_VERSION",

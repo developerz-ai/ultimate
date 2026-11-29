@@ -15,7 +15,9 @@ import type { MoneyValue } from '@ultimat3/schema';
 import type { CdpBrowserLike, CdpLauncherLike } from './cdp-port';
 import type { CdpResolver } from './cdp-resolver';
 import { acquireCdp } from './cdp-resolver';
+import { cdpSocket } from './cdp-socket';
 import { CDP_DRIVER, cdpTarget } from './cdp-target';
+import { connectOptions } from './connect-options';
 import type { ScrapeDriver, ScrapeSession, SessionInit } from './driver';
 import { browserUnreachable, cdpAttachFailed, remoteRequired } from './error-throws';
 import { egressUnsupported } from './error-throws-session';
@@ -310,6 +312,9 @@ export function localBrowser(options: LocalBrowserOptions): ScrapeDriver {
           ...(options.profileDir === undefined ? {} : { userDataDir: options.profileDir }),
           ...passthrough,
           ...(args === undefined ? {} : { args }),
+          // AFTER the caller's spread, so `options: { pipe: false }` cannot undo it: Chrome's pipe,
+          // never its WebSocket, which Bun's client misread under load (#1410).
+          pipe: true,
         });
       } catch (thrown) {
         throw browserUnreachable(CDP_DRIVER, thrown);
@@ -321,6 +326,9 @@ export function localBrowser(options: LocalBrowserOptions): ScrapeDriver {
 
 /** Attach to a browser somebody else started. The production path. */
 export function remoteBrowser(options: RemoteBrowserOptions): ScrapeDriver {
+  // At DECLARATION, before anything is rented: an option that picks the connection, or a header
+  // the upgrade cannot carry, is the deploy's literal and every run would fail the same way.
+  const { passthrough, headers } = connectOptions(options.options);
   return {
     name: CDP_DRIVER,
     async open(init: SessionInit): Promise<ScrapeSession> {
@@ -361,14 +369,22 @@ export function remoteBrowser(options: RemoteBrowserOptions): ScrapeDriver {
         // A provider's connect URL is its access token. Into the run's secret set before the
         // attach, so not even the failure artifact of a run that died here can carry it.
         for (const value of urlSecretValues(acquired.cdpUrl)) init.secrets?.conceal(value);
+        // The package's own socket, never `browserWSEndpoint`: that makes the library dial Bun's
+        // WebSocket client, which misread an intact stream under load and dropped the connection
+        // to a browser still running (#1410, `cdp-socket.ts`). It dials on the library's first send.
+        const socket = cdpSocket(acquired.cdpUrl, { headers, upgradeTimeoutMs: init.timeoutMs });
         let browser: CdpBrowserLike;
         try {
           browser = await connect.call(options.launcher, {
-            browserWSEndpoint: acquired.cdpUrl,
-            ...options.options,
+            ...passthrough,
+            transport: socket.transport,
           });
         } catch (thrown) {
-          throw cdpAttachFailed(acquired.cdpUrl, thrown);
+          // Closed BEFORE the rental is released below: a launcher that read a reply and then
+          // refused leaves an open socket to a browser this run is about to hand back.
+          socket.transport.close();
+          // The library only heard "connection closed"; the socket knows the 401 or the refusal.
+          throw cdpAttachFailed(acquired.cdpUrl, socket.failure() ?? thrown);
         }
         return await sessionOver(browser, init, options, {
           proxy,

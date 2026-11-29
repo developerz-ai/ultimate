@@ -15,6 +15,9 @@ const DEADLINE_FILES = new Set(['http.ts', 'robots-fetch.ts']);
  */
 const PROCESS_DEADLINE_FILES = new Set([
   'cdp-connection.ts',
+  // The remote CDP socket's upgrade deadline (#1410): the same handshake `cdp-connection.ts`
+  // bounds, on a socket the OS owns — a frozen clock would cut every dial before it answered.
+  'cdp-socket.ts',
   'cdp-launch.ts',
   'cdp-launch-attempt.ts',
   'cdp-launch-probe.ts',

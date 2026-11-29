@@ -11,6 +11,11 @@
 // Verified against puppeteer-core 25.8.0 on Bun 1.3.14 (both `launch` and
 // `connect({ browserWSEndpoint })`, headless Chrome 150): the WebSocket upgrade Playwright's
 // `connectOverCDP` cannot do under Bun works here, which is why this is the intended library.
+// Since #1410 neither DRIVER rides Bun's WebSocket client: `localBrowser` always asks `launch` for
+// `pipe: true`, set after the caller's options; `remoteBrowser` hands `connect` `{ transport }`
+// (`cdp-socket.ts`), never `browserWSEndpoint`, and refuses an option naming another connection.
+// A launcher wrapping `puppeteer.connect` passes the options through. The raw `cdpConnect`
+// (`cdp-connection.ts`) is not a driver here and still dials Bun's `WebSocket`.
 
 /**
  * The library's screenshot options, restated here rather than shared with `CaptureClip`.
@@ -219,7 +224,9 @@ export interface CdpBrowserLike {
 /**
  * What an app passes in: `puppeteer` itself. Both methods are optional so a launcher that can only
  * attach (a provider SDK) still satisfies the port — `remoteBrowser()` refuses one with no
- * `connect` at the call site, with a code, rather than at a property access.
+ * `connect` at the call site, with a code, rather than at a property access. `connect` receives the
+ * driver's `options` minus `headers`, plus `transport` (puppeteer's `ConnectionTransport`);
+ * `launch` receives `pipe: true`, which the caller's options cannot override.
  */
 export interface CdpLauncherLike {
   launch?(options: Record<string, unknown>): Promise<CdpBrowserLike>;

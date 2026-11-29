@@ -39,10 +39,9 @@ goes one step further and takes **no** dependency: `cdp-port.ts` declares the li
 structurally, and the app passes its own `puppeteer` in (`localBrowser({ launcher: puppeteer })`)
 — the same shape as `s3Driver({ client })` taking an `S3ClientLike`.
 
-Verified `As of 2026-08` on **Bun 1.3.14 with puppeteer-core 25.8.0 against headless Chrome 150**:
-both `launch()` and `connect({ browserWSEndpoint })` work, including the WebSocket upgrade that
-Playwright's `connectOverCDP` cannot perform under Bun (oven-sh/bun#9911) — which is why puppeteer
-is the intended library and Playwright is not.
+Neither driver rides Bun's WebSocket client (#1410): `localBrowser` forces `pipe: true`,
+`remoteBrowser` hands `connect({ transport })` (`cdp-socket.ts`) and refuses connection options.
+Raw `cdpConnect` still does.
 
 **No puppeteer type may appear outside `cdp-port.ts`, `cdp-target.ts`, `cdp-snapshot.ts`,
 `cdp-fake.ts` and `driver-cdp.ts`.** `ScrapePage`, `ScrapeTarget` and `ScrapeDriver` are the
@@ -59,7 +58,7 @@ and a value cannot leak. `driver-parity.test.ts` runs the real driver's code pat
 
 | Rule | Enforced by |
 |---|---|
-| no wait outside `clock.ts` | `clock-discipline.test.ts` scans `src/*.ts` for `setTimeout`/`setInterval`/`Bun.sleep`. `http.ts` and `robots-fetch.ts` are pinned as the exceptions — the two files that dial `fetch`, one `AbortSignal.timeout` each. The exemption covers `AbortSignal.timeout` only; a real timer in either still offends. The raw-CDP launcher's files are pinned BY NAME (`PROCESS_DEADLINE_FILES`): their deadlines are on a child Chrome, the OS's time, and a frozen clock would kill a starting browser |
+| no wait outside `clock.ts` | `clock-discipline.test.ts` scans `src/*.ts` for `setTimeout`/`setInterval`/`Bun.sleep`. `http.ts` and `robots-fetch.ts` are pinned as the exceptions — the two files that dial `fetch`, one `AbortSignal.timeout` each. The exemption covers `AbortSignal.timeout` only; a real timer in either still offends. The raw-CDP launcher's files and `cdp-socket.ts` are pinned BY NAME (`PROCESS_DEADLINE_FILES`): their deadlines are on a child Chrome or a socket, the OS's time |
 | a PDF is the app's own route, never an error page | `pdf()` (`pdf-action.ts`) joins `route()` onto the origin and refuses anything that leaves it (`X_SCRAPE_PDF_ROUTE_INVALID`); `pdf-render.ts` reads the document's status after `load` + `document.fonts.ready` and refuses 4xx/5xx (`X_SCRAPE_PDF_ROUTE_FAILED`), and closes the browser it launched in a `finally` (`pdf-render.test.ts`, `pdf-action.test.ts`). At most `maxConcurrent` browsers live per renderer (`pdf-slots.ts`, queue bounded, `X_SCRAPE_PDF_BUSY`), the request's signal kills its own, and `pdf-fence.ts` sends headers to the route's origin only and blocks every other origin (`pdf-render-slots.test.ts`, `pdf-render-fence.test.ts`) |
 | the fake never drifts from the real driver | `driver-parity.test.ts` runs one suite against `fake`, `fixture` and the puppeteer path, and pins the one honest divergence (no layout engine offline, so no box and no hit-target) |
 | an unrecorded request throws | `html-target.ts` and `http-recorded.ts`. **One request escapes: the robots read.** Offline drivers under the default `robots: 'obey'` fire a real `fetch` for `/robots.txt` (the gate is built in `scrape-run.ts`, blind to the driver), and under `bun test` the sealed network refuses it: unreachable, so `X_SCRAPE_ROBOTS_DISALLOWED`. Declare `robots: { ignore: '<reason>' }` on an offline scrape → `wiki/Known-Gaps.md` |

@@ -22,6 +22,8 @@ export const CLI_VERIFY_ERROR_CODES = [
   'X_VERIFY_STRICT_UNRUN',
   'X_GUARD_OVER_BASELINE',
   'X_GUARD_BASELINE_STALE',
+  // `typecheck`: a referenced project whose build info records a declaration output that is missing.
+  'X_TYPECHECK_REFERENCE_INCOMPLETE',
 ] as const;
 
 export type CliVerifyErrorCode = (typeof CLI_VERIFY_ERROR_CODES)[number];
@@ -44,4 +46,6 @@ export const CLI_VERIFY_ERROR_TITLES: Readonly<Record<CliVerifyErrorCode, string
   X_VERIFY_STRICT_UNRUN: 'x.verify.json is strict and a step ran no check with no written why',
   X_GUARD_OVER_BASELINE: 'a guard reports more findings than its x.verify.json baseline allows',
   X_GUARD_BASELINE_STALE: 'a guard baseline is above what the tree reports',
+  X_TYPECHECK_REFERENCE_INCOMPLETE:
+    'a referenced project is missing declarations its build info vouches for',
 };
