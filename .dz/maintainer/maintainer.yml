@@ -104,6 +104,10 @@ review:
   # default `force: false` the platform deferred every PR to CodeRabbit (202 of 202 swept), while
   # CodeRabbit reviewed 73 — the other ~129 were reviewed by nobody.
   force: true
+  # `next` holds the next major's breaks until its window (`X_BREAKING_ON_MAIN`, wiki/Stability.md);
+  # a pull request into it is reviewed like one into `main` — it is the same code a major ships.
+  auto_review:
+    base_branches: [main, next]
 
 release:
   # `.github/workflows/release.yml` is the ONE publish path (axiom 1). The platform's own cut
