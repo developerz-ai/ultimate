@@ -10,7 +10,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- `@ultimat3/scraping`: no CDP traffic rides Bun's WebSocket client, which misread intact frames under load and dropped a live browser, so a page after a refused popup failed `X_SCRAPE_BROWSER_UNREACHABLE` (#1410). `remoteBrowser` hands the launcher `connect({ transport })` over the package's own socket instead of `browserWSEndpoint`, and `localBrowser` launches with `pipe: true`; a launcher must pass `connect()`'s options through to `puppeteer.connect`, as `puppeteer` itself does.
+- `x verify`'s typecheck step and `bun run typecheck` name a referenced project whose `.tsbuildinfo` vouches for declarations that are missing (`X_TYPECHECK_REFERENCE_INCOMPLETE`, with the `rm` that rebuilds it), instead of `tsc -b` skipping it and blaming its importers with TS6305 (#1408).
 
 ## Releases
 

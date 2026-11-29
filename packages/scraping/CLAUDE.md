@@ -39,10 +39,9 @@ goes one step further and takes **no** dependency: `cdp-port.ts` declares the li
 structurally, and the app passes its own `puppeteer` in (`localBrowser({ launcher: puppeteer })`)
 — the same shape as `s3Driver({ client })` taking an `S3ClientLike`.
 
-Verified `As of 2026-08` on **Bun 1.3.14 with puppeteer-core 25.8.0 against headless Chrome 150**:
-both `launch()` and `connect({ browserWSEndpoint })` work, including the WebSocket upgrade that
-Playwright's `connectOverCDP` cannot perform under Bun (oven-sh/bun#9911) — which is why puppeteer
-is the intended library and Playwright is not.
+Puppeteer (not Playwright: oven-sh/bun#9911) drives Chrome under Bun, but **no CDP byte rides
+Bun's WebSocket client** (1.4.4 misread an intact stream under load, #1410): `connect({ transport })`
+gets `cdp-socket.ts`, `launch` gets `pipe: true` (`driver-cdp-wire.test.ts`). `cdpConnect` still does.
 
 **No puppeteer type may appear outside `cdp-port.ts`, `cdp-target.ts`, `cdp-snapshot.ts`,
 `cdp-fake.ts` and `driver-cdp.ts`.** `ScrapePage`, `ScrapeTarget` and `ScrapeDriver` are the

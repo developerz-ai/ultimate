@@ -3,12 +3,18 @@
 // checkout's one-compiler lock held. Agents share one checkout, and two unserialised `tsc -b` runs
 // write the same `.tsbuildinfo` and `dist/` and report errors that belong to neither.
 //
+// A referenced project whose build info vouches for declarations that are gone is refused by name
+// first: `tsc -b` would skip it and blame every file that imports it (#1408).
+//
 //   bun run typecheck [<tsc -b flag>…]
 
 import { withCheckoutLock, withHeavy } from '../packages/cli/src/heavy';
 import { TYPECHECK_BUILD_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { handOff } from '../packages/cli/src/local-cli-handoff';
+import { incompleteReferenceFindings } from '../packages/cli/src/typecheck-references';
+import { writeErrorLine } from '../packages/cli/src/write-line';
 import { localBin } from './lib/local-bin';
+import { renderFinding } from './lib/log';
 import { repoRoot } from './lib/run';
 
 /** A full `tsc -b` from cold is minutes; a run past this has hung. */
@@ -22,14 +28,33 @@ export const typecheckArgv = (tsc: string, passed: readonly string[]): readonly 
   ...passed,
 ];
 
+/** Flags that trust no build info: a forced rebuild re-emits everything, a clean deletes it. */
+const TRUSTS_NOTHING = new Set(['--force', '-f', '--clean']);
+
+/** The rendered refusal, or `undefined` when every read declaration is where its build info says. */
+export async function incompleteReferences(
+  root: string,
+  passed: readonly string[],
+): Promise<string | undefined> {
+  if (passed.some((flag) => TRUSTS_NOTHING.has(flag))) return undefined;
+  const findings = await incompleteReferenceFindings(root, 'root');
+  return findings.length === 0 ? undefined : findings.map((f) => renderFinding(f)).join('\n');
+}
+
 if (import.meta.main) {
   const root = repoRoot();
   const env = Bun.env;
   process.exitCode = await withHeavy(
     { label: 'typecheck', cwd: root, env, unitMb: TYPECHECK_BUILD_PEAK_MB },
     (held) =>
-      withCheckoutLock({ name: 'typecheck', root, env }, held, (child) =>
-        handOff(
+      // Read under the lock: no other compiler in this checkout is mid-way through a build info.
+      withCheckoutLock({ name: 'typecheck', root, env }, held, async (child) => {
+        const refused = await incompleteReferences(root, Bun.argv.slice(2));
+        if (refused !== undefined) {
+          writeErrorLine(refused);
+          return 1;
+        }
+        return handOff(
           typecheckArgv(localBin(root, 'tsc'), Bun.argv.slice(2)),
           { ...env, ...child.env },
           {
@@ -41,7 +66,7 @@ if (import.meta.main) {
                 timeout: TSC_TIMEOUT_MS,
               }),
           },
-        ),
-      ),
+        );
+      }),
   );
 }

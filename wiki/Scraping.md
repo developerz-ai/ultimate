@@ -161,6 +161,8 @@ Response bodies are counted **as they arrive**, capped at `DEFAULT_HTTP_MAX_BYTE
 | `fixtureBrowser(dir)` | committed page recordings | none |
 | `fakeBrowser(pages)` | inline pages, for a unit test | none |
 
+**No CDP traffic rides Bun's WebSocket client** (`As of 2026-11-29`, #1410: under load it misread intact frames and dropped a live browser): `remoteBrowser` hands the launcher `connect({ transport })` over the package's own socket, and `localBrowser` launches with `pipe: true`. A launcher wrapping `puppeteer.connect` passes the options it is given through.
+
 **The launcher is passed in, never imported.** `CdpLauncherLike` is two methods — `launch` and `connect` — so `puppeteer`, `puppeteer-core` or anything with the same shape satisfies it, and this package declares no browser dependency at all. A launcher with no `launch` is `X_SCRAPE_REMOTE_REQUIRED`, not a crash. The browser it hands back must expose `target().createCDPSession()` — puppeteer's does — because `allowHosts` is enforced at the browser too, on every tab a scraped page opens; its pages and the browser must carry every verb the page forwards to, checked when the session opens (`X_SCRAPE_LAUNCHER_INCOMPLETE`, see [The port is complete](#the-port-is-complete)).
 
 `driver-parity.test.ts` runs one suite against all three and pins the single honest divergence: the offline drivers have no layout engine, so `ElementSnapshot.box` and `hitTarget` are absent rather than faked.

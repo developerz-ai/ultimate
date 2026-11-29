@@ -78,4 +78,43 @@ describe('unit · x verify · typecheckBin', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  // #1408: `a`'s build info says up to date and `b` reads `a`'s declarations, one of which is gone.
+  // `tsc -b` would blame `b`; the step names `a` and never starts the compiler.
+  test('a referenced project missing a declaration is refused before tsc runs', async () => {
+    const step = VERIFY_STEPS.find((candidate) => candidate.name === 'typecheck');
+    const root = await mkdtemp(join(tmpdir(), 'x-typecheck-refs-'));
+    try {
+      const ran: string[][] = [];
+      const runner: Runner = async (command) => {
+        ran.push([...command]);
+        return { command, code: 0, ok: true, stdout: '', stderr: '', durationMs: 0 };
+      };
+      await Bun.write(
+        join(root, 'tsconfig.json'),
+        '{ "files": [], "references": [{ "path": "b" }] }',
+      );
+      await Bun.write(join(root, 'b/tsconfig.json'), '{ "references": [{ "path": "../a" }] }');
+      await Bun.write(join(root, 'a/tsconfig.json'), '{ "compilerOptions": { "outDir": "dist" } }');
+      await Bun.write(
+        join(root, 'a/tsconfig.tsbuildinfo'),
+        '{"root":[1],"fileNames":["./src/index.ts"],"options":{"outDir":"./dist","rootDir":"./src"}}',
+      );
+      const refused = await step?.run({ ...ctx, root, runner });
+      expect(ran).toEqual([]);
+      expect(refused?.ok).toBe(false);
+      expect(refused?.findings.map((finding) => finding.code)).toEqual([
+        'X_TYPECHECK_REFERENCE_INCOMPLETE',
+      ]);
+      expect(refused?.findings[0]?.fix).toBe(
+        'rm a/tsconfig.tsbuildinfo && x verify --only typecheck',
+      );
+
+      await Bun.write(join(root, 'a/dist/index.d.ts'), 'export {};\n');
+      expect((await step?.run({ ...ctx, root, runner }))?.ok).toBe(true);
+      expect(ran).toEqual([['bunx', 'tsc', '-b', '--pretty', 'false']]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

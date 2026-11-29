@@ -10,6 +10,11 @@
 
 import type { Finding } from './output';
 import { checkRootReferences } from './tsconfig-references';
+import { incompleteReferenceFindings } from './typecheck-references';
+import { readVerifyFloor } from './verify-floor';
+import { runTypecheck } from './verify-heavy-steps';
+import type { StepOutcome, VerifyContext } from './verify-step';
+import { fromExec, fromFindings } from './verify-step';
 
 /**
  * A package dir no reference can name. `checkRootReferences` answers `[]` when the root has no
@@ -50,4 +55,22 @@ export function typecheckFinding(output: string): Omit<Finding, 'docs'> {
         ? 'x verify --only typecheck --json   # its output carries what tsc printed'
         : `edit ${first[1]}:${first[2]} — and each other file(line) tsc listed under this finding, then: x verify --only typecheck`,
   };
+}
+
+/**
+ * The step. `typecheckBin` (`x.verify.json`) swaps the binary and nothing else. Under `-b`, a
+ * referenced project whose build info is current while its declarations are missing is refused
+ * first, by name: `tsc -b` would skip it and blame every file that imports it (#1408).
+ */
+export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
+  const floor = await readVerifyFloor(ctx.root);
+  const argv = await typecheckArgs(ctx.root, floor?.typecheckBin ?? 'tsc');
+  return runTypecheck(ctx, argv, async (tsc) => {
+    if (argv.includes('-b')) {
+      const incomplete = await incompleteReferenceFindings(ctx.root, 'verify');
+      if (incomplete.length > 0) return fromFindings(incomplete);
+    }
+    const result = await tsc();
+    return fromExec(result, typecheckFinding(result.stdout));
+  });
 }

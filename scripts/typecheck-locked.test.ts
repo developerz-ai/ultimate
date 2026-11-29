@@ -1,10 +1,14 @@
 // The root `typecheck` script is the ledgered one: a raw `tsc -b` there would let an agent's compiler
 // race the gate's over one `dist/`, with no entry in the machine ledger to explain the memory.
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+// why: Bun ships no `Bun.*` equivalent — `mkdtemp`/`rm` own the throwaway root.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
-import { typecheckArgv } from './typecheck-locked';
+import { incompleteReferences, typecheckArgv } from './typecheck-locked';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
@@ -22,5 +26,34 @@ describe('unit · bun run typecheck', () => {
 
   test('flags reach the compiler after its own', () => {
     expect(typecheckArgv('tsc', ['--force'])).toEqual(['tsc', '-b', '--pretty', '--force']);
+  });
+
+  // #1408: the root build trusts `a`'s build info while `b` reads a declaration of `a`'s that is
+  // gone. Named before `tsc -b` runs and blames `b`; a forced or cleaning run asks for no trust.
+  test('a referenced project missing a declaration is refused by name', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'typecheck-locked-refs-'));
+    try {
+      await Bun.write(
+        join(root, 'tsconfig.json'),
+        '{ "files": [], "references": [{ "path": "b" }] }',
+      );
+      await Bun.write(join(root, 'b/tsconfig.json'), '{ "references": [{ "path": "../a" }] }');
+      await Bun.write(join(root, 'a/tsconfig.json'), '{ "compilerOptions": { "outDir": "dist" } }');
+      await Bun.write(
+        join(root, 'a/tsconfig.tsbuildinfo'),
+        '{"root":[1],"fileNames":["./src/index.ts"],"options":{"outDir":"./dist","rootDir":"./src"}}',
+      );
+      const refused = await incompleteReferences(root, []);
+      expect(refused).toContain('X_TYPECHECK_REFERENCE_INCOMPLETE');
+      expect(refused).toContain('a/dist/index.d.ts');
+      expect(refused).toContain('fix:   rm a/tsconfig.tsbuildinfo && bun run typecheck');
+      expect(await incompleteReferences(root, ['--force'])).toBeUndefined();
+      expect(await incompleteReferences(root, ['--clean'])).toBeUndefined();
+
+      await Bun.write(join(root, 'a/dist/index.d.ts'), 'export {};\n');
+      expect(await incompleteReferences(root, [])).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

@@ -10,6 +10,7 @@ import { t } from '@ultimat3/schema';
 import { fakeCdpLauncher } from './cdp-fake-fixture';
 import type { CdpBrowserLike, CdpLauncherLike } from './cdp-port';
 import type { CdpResolverRequest } from './cdp-resolver';
+import type { CdpSocketTransport } from './cdp-socket';
 import type { SessionInit } from './driver';
 import { remoteBrowser } from './driver-cdp';
 import type { ScrapeDefinition } from './scrape';
@@ -20,7 +21,8 @@ const CDP_URL = 'wss://connect.provider.test/session/abc';
 interface Rental {
   readonly requests: CdpResolverRequest[];
   readonly releases: () => number;
-  readonly connected: string[];
+  /** The transport each `connect()` was handed — `cdp-socket.ts`'s, dialled on first send. */
+  readonly connected: CdpSocketTransport[];
   readonly browser: ReturnType<typeof fakeCdpLauncher>['browser'];
   readonly launcher: CdpLauncherLike;
   resolve(request: CdpResolverRequest): Promise<{
@@ -38,7 +40,7 @@ const rental = (
 ): Rental => {
   const fake = fakeCdpLauncher({ url: 'https://shop.test/', html: '<p class="row">hi</p>' });
   const requests: CdpResolverRequest[] = [];
-  const connected: string[] = [];
+  const connected: CdpSocketTransport[] = [];
   let releases = 0;
   return {
     requests,
@@ -47,7 +49,7 @@ const rental = (
     browser: fake.browser,
     launcher: {
       connect: (options) => {
-        connected.push(String(options['browserWSEndpoint']));
+        connected.push(options['transport'] as CdpSocketTransport);
         return over.connect === undefined
           ? Promise.resolve(fake.browser)
           : over.connect(fake.browser);
@@ -119,12 +121,37 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string | undefined> 
 
 describe('unit · the resolver is asked once per session, with what it needs to rent', () => {
   test('it is told the scrape, the run, the exit and the run`s signal — and its URL is what is dialled', async () => {
-    const held = rental();
+    // A browser on loopback that says which path it was dialled at.
+    const dialled: string[] = [];
+    const browser = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: (request, bun) => {
+        const url = new URL(request.url);
+        dialled.push(`${url.pathname}${url.search}`);
+        return bun.upgrade(request) ? undefined : new Response('no', { status: 400 });
+      },
+      websocket: { message: (ws, message) => ws.send(message) },
+    });
+    const rented = `ws://127.0.0.1:${String(browser.port)}/session/abc?token=t0k3n-rented`;
+    const held = rental({ cdpUrl: rented });
     const run = new AbortController();
-    await runScrape(
-      define(held, () => Promise.resolve([])),
-      runArgs(run.signal),
-    );
+    try {
+      await runScrape(
+        define(held, () => Promise.resolve([])),
+        runArgs(run.signal),
+      );
+      // The fake launcher never speaks; speaking over what it was handed dials the rented URL.
+      const transport = held.connected[0];
+      const echoed = new Promise<string>((resolve) => {
+        if (transport !== undefined) transport.onmessage = resolve;
+      });
+      transport?.send('{"id":1}');
+      expect(await echoed).toBe('{"id":1}');
+      transport?.close();
+    } finally {
+      browser.stop(true);
+    }
     expect(held.requests).toHaveLength(1);
     expect(held.requests[0]).toEqual({
       scrape: 'orders',
@@ -132,7 +159,8 @@ describe('unit · the resolver is asked once per session, with what it needs to 
       egress: 'http://exit-7.test:8080',
       signal: run.signal,
     });
-    expect(held.connected).toEqual([CDP_URL]);
+    expect(held.connected).toHaveLength(1);
+    expect(dialled).toEqual(['/session/abc?token=t0k3n-rented']);
   });
 
   test('with no run exit the resolver is told the driver`s own', async () => {

@@ -15,6 +15,7 @@ import type { MoneyValue } from '@ultimat3/schema';
 import type { CdpBrowserLike, CdpLauncherLike } from './cdp-port';
 import type { CdpResolver } from './cdp-resolver';
 import { acquireCdp } from './cdp-resolver';
+import { cdpSocket } from './cdp-socket';
 import { CDP_DRIVER, cdpTarget } from './cdp-target';
 import type { ScrapeDriver, ScrapeSession, SessionInit } from './driver';
 import { browserUnreachable, cdpAttachFailed, remoteRequired } from './error-throws';
@@ -304,6 +305,8 @@ export function localBrowser(options: LocalBrowserOptions): ScrapeDriver {
       try {
         browser = await launch.call(options.launcher, {
           headless: options.headless ?? true,
+          // Chrome's pipe, never its WebSocket: Bun's client is the one #1410 caught misreading.
+          pipe: true,
           ...(options.executablePath === undefined
             ? {}
             : { executablePath: options.executablePath }),
@@ -361,14 +364,19 @@ export function remoteBrowser(options: RemoteBrowserOptions): ScrapeDriver {
         // A provider's connect URL is its access token. Into the run's secret set before the
         // attach, so not even the failure artifact of a run that died here can carry it.
         for (const value of urlSecretValues(acquired.cdpUrl)) init.secrets?.conceal(value);
+        // The package's own socket, never `browserWSEndpoint`: that makes the library dial Bun's
+        // WebSocket client, which misread an intact stream under load and dropped the connection
+        // to a browser still running (#1410, `cdp-socket.ts`). It dials on the library's first send.
+        const socket = cdpSocket(acquired.cdpUrl);
         let browser: CdpBrowserLike;
         try {
           browser = await connect.call(options.launcher, {
-            browserWSEndpoint: acquired.cdpUrl,
+            transport: socket.transport,
             ...options.options,
           });
         } catch (thrown) {
-          throw cdpAttachFailed(acquired.cdpUrl, thrown);
+          // The library only heard "connection closed"; the socket knows the 401 or the refusal.
+          throw cdpAttachFailed(acquired.cdpUrl, socket.failure() ?? thrown);
         }
         return await sessionOver(browser, init, options, {
           proxy,
