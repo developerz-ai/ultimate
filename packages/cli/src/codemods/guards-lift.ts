@@ -45,18 +45,19 @@ function shippedTest(name: string, test: string): boolean {
   return (known ?? []).some((released) => released === form);
 }
 
-const SPECIFIER = /\b(?:from|import\s*\(|require\s*\()\s*(['"])([^'"\n]+)\1/g;
+/** `from '…'` (an import or an `export … from`), a bare `import '…'`, `import('…')`, `require('…')`. */
+const SPECIFIER = /\b(?:from|import|import\s*\(|require\s*\()\s*(['"])([^'"\n]+)\1/g;
 
 /**
- * Every file besides the guard's own companions that imports `guards/<name>`: the app's other
- * guards and its tests. Deleting the copy under one of them would break it, so the copy stays.
+ * Every app source besides the guard's own companions that imports `guards/<name>` — under
+ * `guards/`, `apps/` or `packages/`, tests or not. Deleting the copy would break it, so it stays.
  */
 async function importersOf(app: CodemodApp, name: string): Promise<readonly string[]> {
   const target = `guards/${name}`;
   const own = new Set([`${target}.ts`, `${target}.tsx`, `${target}.test.ts`, `${target}.test.tsx`]);
   const candidates = [
-    ...(await app.glob('guards/*.{ts,tsx}')),
-    ...(await app.glob('{apps,packages}/**/*.test.{ts,tsx}')),
+    ...(await app.glob('guards/**/*.{ts,tsx}')),
+    ...(await app.glob('{apps,packages}/**/*.{ts,tsx}')),
   ].filter((path) => !own.has(path) && !path.includes('node_modules/'));
   const found: string[] = [];
   for (const path of [...new Set(candidates)].sort()) {
@@ -119,24 +120,34 @@ export const liftToError =
         });
       }
       if (!shipped) continue;
-      const kept = 'the rule is the shipped one, run built in once the copy goes, but';
-      if (importers.length > 0) {
-        skipped.push({
-          path,
-          reason: `kept: ${kept} ${importers.join(', ')} import it — move what they use from it, then rm ${every}`,
-        });
-      }
-      const [first] = edited;
-      if (first !== undefined) {
+      // One notice: every edited test's cases moved and every importer repointed, THEN one rm.
+      const why: string[] = [];
+      const steps: string[] = [];
+      if (edited.length > 0) {
         const names = edited.map(([testPath]) => testPath).join(', ');
-        skipped.push({
-          path: first[0],
-          reason: `kept with ${path}, which they import: ${kept} ${names} ${edited.length === 1 ? 'holds' : 'hold'} cases no release shipped (in the diff) — carry every one to a test of your own, then rm ${every}`,
-          diff: edited
-            .map(([testPath, test]) => unifiedDiff(testPath, shippedGuardTest(name) ?? '', test))
-            .join('\n'),
-        });
+        why.push(
+          `${names} ${edited.length === 1 ? 'holds' : 'hold'} cases no release shipped (in the diff)`,
+        );
+        steps.push('carry every case to a test of your own');
       }
+      if (importers.length > 0) {
+        why.push(`${importers.join(', ')} import it`);
+        steps.push('repoint each importer off it');
+      }
+      if (why.length === 0) continue;
+      skipped.push({
+        path: edited[0]?.[0] ?? path,
+        reason: `kept: the rule is the shipped one, run built in once the copy goes, but ${why.join(', and ')} — ${steps.join(', and ')}, then rm ${every}`,
+        ...(edited.length === 0
+          ? {}
+          : {
+              diff: edited
+                .map(([testPath, test]) =>
+                  unifiedDiff(testPath, shippedGuardTest(name) ?? '', test),
+                )
+                .join('\n'),
+            }),
+      });
     }
     return { changed, skipped };
   };

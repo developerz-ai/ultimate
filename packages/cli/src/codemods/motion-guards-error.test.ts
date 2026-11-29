@@ -124,10 +124,44 @@ describe('unit · codemod motion-guards-error', () => {
         {
           path: 'guards/raw-frame-loop.ts',
           reason:
-            'kept: the rule is the shipped one, run built in once the copy goes, but apps/web/frames.test.ts, guards/no-loops.ts import it — move what they use from it, then rm guards/raw-frame-loop.ts guards/raw-frame-loop.test.ts',
+            'kept: the rule is the shipped one, run built in once the copy goes, but apps/web/frames.test.ts, guards/no-loops.ts import it — repoint each importer off it, then rm guards/raw-frame-loop.ts guards/raw-frame-loop.test.ts',
         },
       ],
     });
+  });
+
+  test('a side-effect, re-export or dynamic import in app source is an importer too', async () => {
+    const files = {
+      'guards/raw-frame-loop.ts': shippedGuardSource('raw-frame-loop') ?? '',
+      'guards/setup.ts': "import './raw-frame-loop';\n",
+      'apps/web/lib/frames.ts': "export { rawFrameLoops } from '../../../guards/raw-frame-loop';\n",
+      'packages/x/src/lazy.ts': "const m = await import('../../../guards/raw-frame-loop.ts');\n",
+      'packages/x/node_modules/y/index.ts': "import '../../../../guards/raw-frame-loop';\n",
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await codemod.run(app);
+    expect(app.files).toEqual(files);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      'kept: the rule is the shipped one, run built in once the copy goes, but apps/web/lib/frames.ts, guards/setup.ts, packages/x/src/lazy.ts import it — repoint each importer off it, then rm guards/raw-frame-loop.ts',
+    ]);
+  });
+
+  test('edited tests and importers together are one notice: move both, then one rm', async () => {
+    const mine = "import { rawFrameLoops } from './raw-frame-loop';\ntest('mine', () => {});\n";
+    const app = memoryCodemodApp({
+      'guards/raw-frame-loop.ts': shippedGuardSource('raw-frame-loop') ?? '',
+      'guards/raw-frame-loop.test.ts': mine,
+      'guards/no-loops.ts': "import { rawFrameLoops } from './raw-frame-loop';\n",
+    });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped.map(({ path, reason }) => ({ path, reason }))).toEqual([
+      {
+        path: 'guards/raw-frame-loop.test.ts',
+        reason:
+          'kept: the rule is the shipped one, run built in once the copy goes, but guards/raw-frame-loop.test.ts holds cases no release shipped (in the diff), and guards/no-loops.ts import it — carry every case to a test of your own, and repoint each importer off it, then rm guards/raw-frame-loop.ts guards/raw-frame-loop.test.ts',
+      },
+    ]);
   });
 
   test('several companions with cases of their own are one notice naming each', async () => {
