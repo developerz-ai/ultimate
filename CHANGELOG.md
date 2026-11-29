@@ -10,16 +10,13 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ## [Unreleased]
 
-### Fixed
-
-- `x dev`'s file watcher registers a directory before listing it, so a subdirectory created in that gap (the first `x db gen` into a fresh app creates `packages/db/migrations` in one go) is watched and its writes are seen.
-- `@ultimat3/scraping`: neither browser driver rides Bun's WebSocket client, which misread intact frames under load and dropped a live browser, so a page after a refused popup failed `X_SCRAPE_BROWSER_UNREACHABLE` (#1410). `localBrowser` always launches with `pipe: true` (a caller's `options.pipe` no longer overrides it); `remoteBrowser` dials its URL over the package's own socket and hands the launcher `connect({ ...options, transport })` instead of `browserWSEndpoint` — a launcher must pass `connect()`'s options through to `puppeteer.connect`, as `puppeteer` itself does. `options.headers` ride that socket's upgrade, and `options` naming `transport`, `browserWSEndpoint`, `browserURL` or `channel` is refused at declaration (`X_SCRAPE_LAUNCH_ARGS_INVALID`). The raw `cdpConnect` still uses Bun's `WebSocket`.
-- `x verify`'s typecheck step and `bun run typecheck` name a referenced project whose `.tsbuildinfo` vouches for declarations that are missing (`X_TYPECHECK_REFERENCE_INCOMPLETE`, with the `rm` that rebuilds it), instead of `tsc -b` skipping it and blaming its importers with TS6305 (#1408).
+Nothing yet.
 
 ## Releases
 
 | Version | Date | Summary |
 |---|---|---|
+| [31.55.0](docs/changelog/31.55.0.md) | 2026-11-29 | **Scraping holds its browser under load:** no CDP traffic rides Bun's WebSocket client, which misread intact frames and dropped live browsers; remote browsers use the package's own validated socket, local ones a pipe. |
 | [31.54.0](docs/changelog/31.54.0.md) | 2026-11-29 | **Tests at the machine's pace, in every tier:** `@ultimat3/core/test-pace` gives any package's tests the pace `x verify` measures, and the slow suites now declare paced deadlines instead of fixed ones. |
 | [31.53.1](docs/changelog/31.53.1.md) | 2026-11-29 | **Safer agent kit:** the kit's `audit` agent never runs a reviewed branch's tests outside a sandbox that shares nothing with the host, and the `feature` skill merges only on every required check and review passed on the verified head. |
 | [31.53.0](docs/changelog/31.53.0.md) | 2026-11-28 | **Motion, ours:** `@ultimat3/ui/motion` is one WAAPI engine on the token scale — springs as CSS `linear()`, `Presence`, `layout()` (FLIP), `stagger`, `inView`, `frameLoop` — with a page-wide `MotionToggle` pause and no runtime dependency. |
