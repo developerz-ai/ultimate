@@ -89,8 +89,8 @@ export const CODEMODS: readonly Codemod[] = [
   agentsMdBudget,
   docsVisualQuality,
   settingsKitAllow,
+  agentWorktreesGitignore,
   filteredWriteChain,
   motionGuardsError,
   repoUnboundedError,
-  agentWorktreesGitignore,
 ];
