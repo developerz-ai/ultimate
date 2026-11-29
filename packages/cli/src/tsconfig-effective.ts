@@ -38,7 +38,9 @@ const CONFIG_DIR = '${configDir}';
  * A path as written, resolved against the config that wrote it — or still holding `${configDir}`,
  * which only the extending PROJECT can answer. Kept unresolved so one memoised base serves all.
  */
-type Written = { readonly at: string } | { readonly configDir: string };
+type Written =
+  | { readonly kind: 'absolute'; readonly at: string }
+  | { readonly kind: 'config-dir'; readonly configDir: string };
 
 interface Layer {
   readonly options: Readonly<Partial<Record<(typeof PATH_OPTIONS)[number], Written>>>;
@@ -81,11 +83,11 @@ async function extendedConfig(spec: string, dir: string): Promise<string | undef
 
 const written = (value: string, dir: string): Written =>
   value.startsWith(CONFIG_DIR)
-    ? { configDir: value.slice(CONFIG_DIR.length) }
-    : { at: resolve(dir, value) };
+    ? { kind: 'config-dir', configDir: value.slice(CONFIG_DIR.length) }
+    : { kind: 'absolute', at: resolve(dir, value) };
 
 const placed = (value: Written, projectDir: string): string =>
-  'at' in value ? value.at : join(projectDir, value.configDir);
+  value.kind === 'absolute' ? value.at : join(projectDir, value.configDir);
 
 function ownLayer(payload: Record<string, unknown>, dir: string): Layer {
   const compilerOptions = record(payload['compilerOptions']);
