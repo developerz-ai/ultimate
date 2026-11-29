@@ -129,6 +129,49 @@ describe('unit · the remote CDP leg reads WebSocket frames itself', () => {
   });
 });
 
+describe('unit · what RFC 6455 forbids is refused, not read', () => {
+  test.each([
+    ['a 16-bit length for 5 bytes', Uint8Array.of(0x81, 126, 0, 5, ...text('hello'))],
+    [
+      'a 64-bit length for 300 bytes',
+      Uint8Array.of(0x81, 127, 0, 0, 0, 0, 0, 0, 1, 44, ...text('y'.repeat(300))),
+    ],
+  ])('%s is a non-minimal length', (_name, wire) => {
+    expect(wsReader(1 << 20).push(wire).violation).toContain('minimal');
+  });
+
+  test.each([
+    ['a one-byte close payload', Uint8Array.of(7)],
+    ['close code 1005, which is never sent', Uint8Array.of(0x03, 0xed)],
+    ['close code 999', Uint8Array.of(0x03, 0xe7)],
+    ['a close reason that is not UTF-8', Uint8Array.of(0x03, 0xe8, 0xff)],
+  ])('%s is a violation', (_name, payload) => {
+    expect(wsReader(1 << 20).push(serverFrame(8, payload)).violation).toContain('close');
+  });
+
+  test('a close with a valid code and reason, or none, is a close', () => {
+    for (const payload of [new Uint8Array(0), Uint8Array.of(0x03, 0xe8, ...text('bye'))]) {
+      expect(wsReader(1 << 20).push(serverFrame(8, payload)).events).toEqual([{ kind: 'close' }]);
+    }
+  });
+});
+
+describe('unit · fragments are appended in place', () => {
+  test('empty continuations are skipped and 50 000 one-byte fragments join in linear time', () => {
+    const parts: Uint8Array[] = [serverFrame(1, text('{'), false)];
+    for (let i = 0; i < 1_000; i += 1) parts.push(serverFrame(0, new Uint8Array(0), false));
+    for (let i = 0; i < 50_000; i += 1) parts.push(serverFrame(0, text('a'), false));
+    parts.push(serverFrame(0, text('}'), true));
+    const wire = concat(...parts);
+    const started = performance.now();
+    const read = wsReader(1 << 20).push(wire);
+    const took = performance.now() - started;
+    expect(messages(read.events)).toEqual([`{${'a'.repeat(50_000)}}`]);
+    // Quadratic copying of the fragment list took seconds here; linear takes milliseconds.
+    expect(took).toBeLessThan(1_000);
+  });
+});
+
 describe('unit · a client frame is masked and FIN', () => {
   test('the masked payload unmasks to the text, under every length encoding', () => {
     const mask = Uint8Array.of(0x12, 0x34, 0x56, 0x78);

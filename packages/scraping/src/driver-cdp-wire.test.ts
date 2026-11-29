@@ -25,16 +25,27 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop();
 });
 
+/** What the loopback browser saw: each upgrade's headers, and the moments its sockets closed. */
+interface Seen {
+  readonly upgrades: Headers[];
+  readonly events: string[];
+}
+
 /** A loopback WebSocket server answering every message with `reply`, or refusing the upgrade. */
-const browserEndpoint = (refuse: boolean): string => {
+const browserEndpoint = (refuse: boolean, seen: Seen = { upgrades: [], events: [] }): string => {
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch: (request, bun) =>
-      !refuse && bun.upgrade(request) ? undefined : new Response('no', { status: 401 }),
+    fetch: (request, bun) => {
+      seen.upgrades.push(request.headers);
+      return !refuse && bun.upgrade(request) ? undefined : new Response('no', { status: 401 });
+    },
     websocket: {
       message(ws, message) {
         ws.send(`{"id":1,"result":{"heard":${String(message)}}}`);
+      },
+      close() {
+        seen.events.push('socket closed');
       },
     },
   });
@@ -100,6 +111,96 @@ describe('unit · an attached browser is driven over the package socket, never B
   });
 });
 
+describe("unit · the connection is the driver's, and only headers ride it", () => {
+  test.each(['transport', 'browserWSEndpoint', 'browserURL', 'channel'])(
+    'options.%s is refused when the driver is declared, before anything is rented',
+    (name) => {
+      let thrown: { code?: string; cause?: string } = {};
+      try {
+        remoteBrowser({
+          launcher: fakeCdpLauncher({ url: 'https://shop.test/', html: '' }),
+          cdpUrl: () => expect.unreachable('a refused driver rented a browser'),
+          options: { [name]: 'ws://another.test/devtools/browser/x' },
+        });
+      } catch (caught) {
+        thrown = caught as typeof thrown;
+      }
+      expect(thrown.code).toBe('X_SCRAPE_LAUNCH_ARGS_INVALID');
+      expect(thrown.cause).toContain(name);
+      expect(JSON.stringify(thrown)).not.toContain('another.test');
+    },
+  );
+
+  test('a handshake header in options.headers is refused at declaration too', () => {
+    expect(() =>
+      remoteBrowser({
+        launcher: fakeCdpLauncher({ url: 'https://shop.test/', html: '' }),
+        cdpUrl: 'ws://browser.test/1',
+        options: { headers: { Host: 'elsewhere.test' } },
+      }),
+    ).toThrow(expect.objectContaining({ code: 'X_SCRAPE_LAUNCH_ARGS_INVALID' }));
+  });
+
+  test('options.headers reach the upgrade, and are not handed to connect()', async () => {
+    const seen: Seen = { upgrades: [], events: [] };
+    const cdpUrl = browserEndpoint(false, seen);
+    const fake = fakeCdpLauncher({ url: 'https://shop.test/', html: '<p>hi</p>' });
+    const handed: Record<string, unknown>[] = [];
+    const launcher: CdpLauncherLike = {
+      connect: async (options) => {
+        handed.push(options);
+        const transport = transportOf(options);
+        await firstAnswer(transport);
+        transport.close();
+        return fake.browser;
+      },
+    };
+    const session = await remoteBrowser({
+      launcher,
+      cdpUrl,
+      options: { headers: { Authorization: 'Bearer provider-key' }, protocolTimeout: 9_000 },
+    }).open(init());
+    await session.close();
+    expect(seen.upgrades[0]?.get('authorization')).toBe('Bearer provider-key');
+    expect(handed[0]?.['headers']).toBeUndefined();
+    expect(handed[0]?.['protocolTimeout']).toBe(9_000);
+  });
+
+  test('a launcher that read a reply and then refused: the socket is closed BEFORE the rental is released', async () => {
+    const seen: Seen = { upgrades: [], events: [] };
+    const cdpUrl = browserEndpoint(false, seen);
+    const order: string[] = [];
+    const launcher: CdpLauncherLike = {
+      connect: async (options) => {
+        const transport = transportOf(options);
+        await firstAnswer(transport);
+        transport.onclose = () => order.push('transport closed');
+        return Promise.reject(new Error('the library refused the browser it reached'));
+      },
+    };
+    const code = await remoteBrowser({
+      launcher,
+      cdpUrl: () =>
+        Promise.resolve({
+          cdpUrl,
+          release: () => {
+            order.push('released');
+            return Promise.resolve();
+          },
+        }),
+    })
+      .open(init())
+      .then(
+        () => 'opened',
+        (thrown: { code?: string }) => thrown.code,
+      );
+    expect(code).toBe('X_SCRAPE_CDP_ATTACH_FAILED');
+    expect(order).toEqual(['transport closed', 'released']);
+    // And the browser end hears it: the socket is really gone, not just marked.
+    while (!seen.events.includes('socket closed')) await new Promise((turn) => setImmediate(turn));
+  });
+});
+
 describe('unit · a launched browser is driven over its pipe', () => {
   test('launch() is asked for pipe: true', async () => {
     const fake = fakeCdpLauncher({ url: 'https://shop.test/', html: '<p>hi</p>' });
@@ -113,5 +214,9 @@ describe('unit · a launched browser is driven over its pipe', () => {
     const session = await localBrowser({ launcher }).open(init());
     await session.close();
     expect(asked[0]?.['pipe']).toBe(true);
+    // A caller's own `pipe: false` cannot switch it back to the WebSocket.
+    const overridden = await localBrowser({ launcher, options: { pipe: false } }).open(init());
+    await overridden.close();
+    expect(asked[1]?.['pipe']).toBe(true);
   });
 });

@@ -5,9 +5,15 @@
 // Why: under load, Bun 1.4.4's client misread a stream that was intact on the wire (#1410) and
 // dropped the connection to a browser still running — every later call failed "Target closed".
 
-import { renderThrowable } from '@ultimat3/core';
+import { finiteCount, renderThrowable } from '@ultimat3/core';
 import { CdpCallFailedError } from './cdp-errors';
 import { encodeClientFrame, wsReader } from './cdp-socket-frame';
+import {
+  headEnd,
+  refusedUpgrade,
+  UPGRADE_HEAD_MAX_BYTES,
+  upgradeRequest,
+} from './cdp-socket-handshake';
 
 /** puppeteer's `ConnectionTransport`, declared structurally — no library type reaches this file. */
 export interface CdpSocketTransport {
@@ -29,75 +35,89 @@ export interface CdpSocket {
 /** puppeteer's own `ws` cap (`DEFAULT_MAX_PAYLOAD_BYTES`): a full-page screenshot fits. */
 export const CDP_SOCKET_MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
 
-const ACCEPT_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+/** How long the dial and the upgrade may take together when the caller names no deadline. */
+export const CDP_SOCKET_UPGRADE_TIMEOUT_MS = 30_000;
+
+/** What the socket needs of `Bun.connect`'s answer — and of a test's stand-in for it. */
+export interface CdpSocketConnection {
+  /** Bytes the kernel took, which may be fewer than offered; the rest go on `drain`. */
+  write(bytes: Uint8Array): number;
+  end(): void;
+}
+
+/** The dial: `Bun.connect` by default, injected by a test to trust a CA or to shorten writes. */
+export type CdpSocketDial = (options: {
+  readonly hostname: string;
+  readonly port: number;
+  readonly tls: { readonly serverName: string } | undefined;
+  readonly handlers: {
+    readonly data: (bytes: Uint8Array) => void;
+    readonly drain: () => void;
+    readonly close: () => void;
+    readonly error: (error: unknown) => void;
+  };
+}) => Promise<CdpSocketConnection>;
+
+export interface CdpSocketOptions {
+  /** `connect({ headers })`, sent on the upgrade; the handshake's own headers are refused. */
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  /** The dial and the upgrade, together; the run's page timeout when the driver dials. */
+  readonly upgradeTimeoutMs?: number | undefined;
+  readonly maxMessageBytes?: number | undefined;
+  readonly dial?: CdpSocketDial | undefined;
+}
+
 const TEXT = 0x1;
 const CLOSE = 0x8;
 const PONG = 0xa;
 
-type Socket = Awaited<ReturnType<typeof Bun.connect>>;
-
 const randomBytes = (count: number): Uint8Array => crypto.getRandomValues(new Uint8Array(count));
 
-const base64 = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes));
-
-/** The upgrade request. Path and query only on the request line: a provider's token lives there. */
-const upgradeRequest = (url: URL, key: string): string => {
-  const lines = [
-    `GET ${url.pathname}${url.search} HTTP/1.1`,
-    `Host: ${url.host}`,
-    'Upgrade: websocket',
-    'Connection: Upgrade',
-    `Sec-WebSocket-Key: ${key}`,
-    'Sec-WebSocket-Version: 13',
-  ];
-  // Userinfo is Basic auth, as `ws` — the client puppeteer would otherwise use — sends it.
-  if (url.username !== '' || url.password !== '') {
-    const pair = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
-    lines.push(`Authorization: Basic ${base64(new TextEncoder().encode(pair))}`);
-  }
-  return `${lines.join('\r\n')}\r\n\r\n`;
-};
-
-/** The handshake's verdict on a complete response head: `undefined` when it upgraded. */
-const refusedUpgrade = (head: string, key: string): string | undefined => {
-  const [status = ''] = head.split('\r\n');
-  if (!/^HTTP\/1\.1 101\b/.test(status)) return `the WebSocket upgrade was answered "${status}"`;
-  const expected = new Bun.CryptoHasher('sha1').update(key + ACCEPT_GUID).digest('base64');
-  const accept = /^sec-websocket-accept:\s*(\S+)\s*$/im.exec(head)?.[1];
-  return accept === expected
-    ? undefined
-    : 'the WebSocket upgrade carried a wrong Sec-WebSocket-Accept';
-};
-
-/** Where the response head ends (the `\r\n\r\n`), or -1 while it has not arrived. */
-const headEnd = (bytes: Uint8Array): number => {
-  for (let i = 0; i + 3 < bytes.length; i += 1) {
-    if (bytes[i] === 13 && bytes[i + 1] === 10 && bytes[i + 2] === 13 && bytes[i + 3] === 10) {
-      return i;
-    }
-  }
-  return -1;
-};
+const bunDial: CdpSocketDial = ({ hostname, port, tls, handlers }) =>
+  Bun.connect({
+    hostname,
+    port,
+    ...(tls === undefined ? {} : { tls }),
+    socket: {
+      data: (_socket, bytes) => handlers.data(bytes),
+      drain: () => handlers.drain(),
+      close: () => handlers.close(),
+      error: (_socket, error) => handlers.error(error),
+      connectError: (_socket, error) => handlers.error(error),
+    },
+  });
 
 /**
  * A transport that dials on its FIRST send — the moment the library starts speaking. A launcher
  * that never uses the transport (a fake, a provider SDK) therefore never opens a socket.
  */
-export function cdpSocket(
-  endpoint: string,
-  maxMessageBytes = CDP_SOCKET_MAX_MESSAGE_BYTES,
-): CdpSocket {
+export function cdpSocket(endpoint: string, options: CdpSocketOptions = {}): CdpSocket {
   const url = URL.canParse(endpoint) ? new URL(endpoint) : undefined;
-  const key = base64(randomBytes(16));
-  const reader = wsReader(maxMessageBytes);
+  const key = btoa(String.fromCharCode(...randomBytes(16)));
+  const reader = wsReader(
+    finiteCount(
+      'cdpSocket',
+      'maxMessageBytes',
+      options.maxMessageBytes ?? CDP_SOCKET_MAX_MESSAGE_BYTES,
+      1,
+    ),
+  );
+  const upgradeTimeoutMs = finiteCount(
+    'cdpSocket',
+    'upgradeTimeoutMs',
+    options.upgradeTimeoutMs ?? CDP_SOCKET_UPGRADE_TIMEOUT_MS,
+    1,
+  );
+  const dialer = options.dial ?? bunDial;
   const encoder = new TextEncoder();
   // Frames written before the upgrade answered, then bytes the kernel did not take yet.
   const queued: Uint8Array[] = [];
   const unsent: Uint8Array[] = [];
-  let socket: Socket | undefined;
-  let state: 'idle' | 'dialing' | 'upgrading' | 'open' | 'closed' = 'idle';
+  let socket: CdpSocketConnection | undefined;
+  let phase: 'idle' | 'dialing' | 'upgrading' | 'open' | 'closed' = 'idle';
   let head = new Uint8Array(0);
   let failure: CdpCallFailedError | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
 
   const flush = (): void => {
     while (socket !== undefined && unsent.length > 0) {
@@ -112,15 +132,16 @@ export function cdpSocket(
   };
   const write = (opcode: number, payload: Uint8Array): void => {
     const frame = encodeClientFrame(opcode, payload, randomBytes(4));
-    if (state === 'open') {
+    if (phase === 'open') {
       unsent.push(frame);
       flush();
     } else queued.push(frame);
   };
   const end = (detail?: string): void => {
-    if (state === 'closed') return;
+    if (phase === 'closed') return;
     if (detail !== undefined) failure ??= new CdpCallFailedError({ method: 'WebSocket', detail });
-    state = 'closed';
+    clearTimeout(deadline);
+    phase = 'closed';
     socket?.end();
     transport.onclose?.();
   };
@@ -133,7 +154,7 @@ export function cdpSocket(
         write(CLOSE, new Uint8Array(0));
         end();
       }
-      if (state === 'closed') return;
+      if (phase === 'closed') return;
     }
     if (read.violation !== undefined) end(`the browser's WebSocket stream ${read.violation}`);
   };
@@ -143,7 +164,14 @@ export function cdpSocket(
     joined.set(bytes, head.length);
     head = joined;
     const at = headEnd(head);
-    if (at < 0) return;
+    if (at < 0) {
+      if (head.length > UPGRADE_HEAD_MAX_BYTES) {
+        end(
+          `the WebSocket upgrade answer passed ${String(UPGRADE_HEAD_MAX_BYTES)} bytes of headers`,
+        );
+      }
+      return;
+    }
     const refused = refusedUpgrade(new TextDecoder().decode(head.subarray(0, at)), key);
     if (refused !== undefined) {
       end(refused);
@@ -152,34 +180,45 @@ export function cdpSocket(
     // Bytes after the head are already the first frames.
     const rest = head.subarray(at + 4);
     head = new Uint8Array(0);
-    state = 'open';
+    clearTimeout(deadline);
+    phase = 'open';
     unsent.push(...queued.splice(0));
     flush();
     if (rest.length > 0) received(rest);
   };
-  const dial = (url: URL): void => {
-    state = 'dialing';
+  const dial = (url: URL, request: string): void => {
+    phase = 'dialing';
+    // The OS's time, not the run's: a peer that accepts the dial and never answers the upgrade
+    // would otherwise hold the library's first call until its own protocol timeout.
+    deadline = setTimeout(
+      () => end(`the WebSocket upgrade did not answer within ${String(upgradeTimeoutMs)}ms`),
+      upgradeTimeoutMs,
+    );
     const tls = url.protocol === 'wss:';
-    Bun.connect({
+    dialer({
       hostname: url.hostname.replace(/^\[|\]$/g, ''),
       port: Number(url.port === '' ? (tls ? 443 : 80) : url.port),
-      ...(tls ? { tls: { serverName: url.hostname } } : {}),
-      socket: {
-        data: (_socket, bytes) => (state === 'open' ? received(bytes) : upgrade(bytes)),
+      tls: tls ? { serverName: url.hostname } : undefined,
+      handlers: {
+        data: (bytes) => (phase === 'open' ? received(bytes) : upgrade(bytes)),
         drain: () => flush(),
         close: () => end('the browser closed the WebSocket'),
-        error: (_socket, error) => end(`the WebSocket failed: ${renderThrowable(error)}`),
-        connectError: (_socket, error) => end(`the dial failed: ${renderThrowable(error)}`),
+        error: (error) =>
+          end(
+            `${phase === 'dialing' ? 'the dial failed' : 'the WebSocket failed'}: ${renderThrowable(error)}`,
+          ),
       },
     }).then(
       (opened) => {
         socket = opened;
-        if (state === 'closed') {
+        if (phase === 'closed') {
           opened.end();
           return;
         }
-        state = 'upgrading';
-        opened.write(upgradeRequest(url, key));
+        phase = 'upgrading';
+        // Through the queue like any frame: a short write keeps the rest for `drain`.
+        unsent.push(encoder.encode(request));
+        flush();
       },
       (error: unknown) => end(`the dial failed: ${renderThrowable(error)}`),
     );
@@ -187,19 +226,25 @@ export function cdpSocket(
 
   const transport: CdpSocketTransport = {
     send(message) {
-      if (state === 'closed') return;
-      if (state === 'idle') {
-        // Never a throw out of `send`: the library calls it inside its own constructor.
+      if (phase === 'closed') return;
+      if (phase === 'idle') {
+        // Never a throw out of `send`: the library calls it inside its own constructor. Every
+        // refusal is decided here, BEFORE a socket exists, and none quotes the URL.
         if (url === undefined || (url.protocol !== 'ws:' && url.protocol !== 'wss:')) {
           end('the endpoint is not a ws:// or wss:// URL');
           return;
         }
-        dial(url);
+        const built = upgradeRequest(url, key, options.headers ?? {});
+        if ('refused' in built) {
+          end(built.refused);
+          return;
+        }
+        dial(url, built.request);
       }
       write(TEXT, encoder.encode(message));
     },
     close() {
-      if (state === 'open') write(CLOSE, new Uint8Array(0));
+      if (phase === 'open') write(CLOSE, new Uint8Array(0));
       end();
     },
   };

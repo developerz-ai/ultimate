@@ -4,124 +4,21 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { cdpSocket } from './cdp-socket';
+import {
+  type RawServer,
+  rawServer,
+  serverFrame,
+  upgraded,
+  upgradedWith,
+} from './cdp-socket-fixture';
 
-const ACCEPT_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const TOKEN = 'tok_live_5e4d3c2b1a';
 
-const serverFrame = (opcode: number, text: string): Uint8Array => {
-  const payload = new TextEncoder().encode(text);
-  const head = payload.length < 126 ? 2 : 4;
-  const frame = new Uint8Array(head + payload.length);
-  frame[0] = 0x80 | opcode;
-  if (head === 2) frame[1] = payload.length;
-  else {
-    frame[1] = 126;
-    new DataView(frame.buffer).setUint16(2, payload.length);
-  }
-  frame.set(payload, head);
-  return frame;
-};
-
-/** A client frame, unmasked: the server half of RFC 6455 §5.3. */
-const clientFrames = () => {
-  const queue: Uint8Array[] = [];
-  return (bytes: Uint8Array): { opcode: number; text: string }[] => {
-    queue.push(bytes);
-    const out: { opcode: number; text: string }[] = [];
-    let all = new Uint8Array(queue.reduce((sum, part) => sum + part.length, 0));
-    let at = 0;
-    for (const part of queue.splice(0)) {
-      all.set(part, at);
-      at += part.length;
-    }
-    while (all.length >= 6) {
-      let size = (all[1] ?? 0) & 0x7f;
-      let off = 2;
-      if (size === 126) {
-        size = ((all[2] ?? 0) << 8) | (all[3] ?? 0);
-        off = 4;
-      }
-      if (all.length < off + 4 + size) break;
-      const mask = all.subarray(off, off + 4);
-      const body = all.subarray(off + 4, off + 4 + size).map((b, i) => b ^ (mask[i % 4] ?? 0));
-      out.push({ opcode: (all[0] ?? 0) & 0x0f, text: new TextDecoder().decode(body) });
-      all = all.subarray(off + 4 + size);
-    }
-    if (all.length > 0) queue.push(all);
-    return out;
-  };
-};
-
-interface Raw {
-  readonly port: number;
-  readonly dials: () => number;
-  readonly requests: string[];
-  readonly received: { opcode: number; text: string }[];
-  readonly next: () => Promise<{ opcode: number; text: string }>;
-  stop(): void;
-}
-
-/**
- * A server that upgrades by hand (`answer` decides the response head) and then, for every text
- * frame it receives, `reply` decides the bytes it writes back — one `write` per byte.
- */
-function rawServer(
-  answer: (key: string) => string,
-  reply: (text: string) => readonly Uint8Array[],
-): Raw {
-  let dials = 0;
-  const requests: string[] = [];
-  const received: { opcode: number; text: string }[] = [];
-  let waiting: ((frame: { opcode: number; text: string }) => void) | undefined;
-  const server = Bun.listen<{ upgraded: boolean; read: ReturnType<typeof clientFrames> }>({
-    hostname: '127.0.0.1',
-    port: 0,
-    socket: {
-      open(socket) {
-        dials += 1;
-        socket.data = { upgraded: false, read: clientFrames() };
-      },
-      data(socket, bytes) {
-        if (!socket.data.upgraded) {
-          const request = new TextDecoder().decode(bytes);
-          requests.push(request);
-          const key = /^sec-websocket-key:\s*(\S+)/im.exec(request)?.[1] ?? '';
-          socket.data.upgraded = true;
-          socket.write(answer(key));
-          return;
-        }
-        for (const frame of socket.data.read(bytes)) {
-          received.push(frame);
-          waiting?.(frame);
-          if (frame.opcode !== 1) continue;
-          for (const chunk of reply(frame.text)) {
-            for (const byte of chunk) socket.write(Uint8Array.of(byte));
-          }
-        }
-      },
-    },
-  });
-  return {
-    port: server.port,
-    dials: () => dials,
-    requests,
-    received,
-    next: () =>
-      new Promise((resolve) => {
-        waiting = resolve;
-      }),
-    stop: () => server.stop(true),
-  };
-}
-
-const upgraded = (key: string): string =>
-  `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${new Bun.CryptoHasher('sha1').update(key + ACCEPT_GUID).digest('base64')}\r\n\r\n`;
-
-const servers: Raw[] = [];
+const servers: RawServer[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.stop();
 });
-const serve = (...args: Parameters<typeof rawServer>): Raw => {
+const serve = (...args: Parameters<typeof rawServer>): RawServer => {
   const server = rawServer(...args);
   servers.push(server);
   return server;
@@ -202,31 +99,62 @@ describe('unit · the remote CDP leg dials its own WebSocket', () => {
     expect((await closing).opcode).toBe(0x8);
   });
 
-  test('a refused upgrade closes the transport and names the status — never the token', async () => {
+  test('a refused upgrade names its NUMERIC status — never the reason phrase, the token or the credential', async () => {
+    // A peer whose reason phrase reflects the request's Authorization value back.
     const server = serve(
-      () => 'HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n',
+      (_key, request) =>
+        `HTTP/1.1 401 ${/^authorization:\s*(.+)$/im.exec(request)?.[1] ?? ''}\r\nContent-Length: 0\r\n\r\n`,
       () => [],
     );
-    const socket = cdpSocket(`ws://127.0.0.1:${String(server.port)}/chrome?token=${TOKEN}`);
+    const socket = cdpSocket(
+      `ws://agent:s3cr3t-pass@127.0.0.1:${String(server.port)}/chrome?token=${TOKEN}`,
+    );
     const closed = heard(socket);
     socket.transport.send('{"id":1}');
     expect(await closed).toBe('<closed>');
     const failure = socket.failure();
     expect(failure?.code).toBe('X_CDP_CALL_FAILED');
-    expect(failure?.cause).toContain('401 Unauthorized');
-    expect(JSON.stringify(failure)).not.toContain(TOKEN);
+    expect(failure?.cause).toContain('HTTP status 401');
+    const everything = JSON.stringify(failure);
+    expect(everything).not.toContain(TOKEN);
+    expect(everything).not.toContain('Basic');
+    expect(everything).not.toContain(btoa('agent:s3cr3t-pass'));
   });
 
-  test('an upgrade with the wrong Sec-WebSocket-Accept is refused', async () => {
-    const server = serve(
-      () => 'HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: bm9wZQ==\r\n\r\n',
-      () => [],
-    );
+  test.each([
+    [
+      'a wrong Sec-WebSocket-Accept',
+      () =>
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: bm9wZQ==\r\n\r\n',
+      'Sec-WebSocket-Accept',
+    ],
+    [
+      'no Upgrade header',
+      (key: string) => upgraded(key).replace('Upgrade: websocket\r\n', ''),
+      'Upgrade: websocket',
+    ],
+    [
+      'no Connection header',
+      (key: string) => upgraded(key).replace('Connection: Upgrade\r\n', ''),
+      'Connection: Upgrade',
+    ],
+    [
+      'an extension nobody asked for',
+      (key: string) => upgradedWith(key, ['Sec-WebSocket-Extensions: permessage-deflate']),
+      'extension',
+    ],
+    [
+      'a subprotocol nobody asked for',
+      (key: string) => upgradedWith(key, ['Sec-WebSocket-Protocol: cdp']),
+      'subprotocol',
+    ],
+  ])('a 101 with %s is refused', async (_name, answer, word) => {
+    const server = serve(answer, () => [serverFrame(1, 'never read')]);
     const socket = cdpSocket(`ws://127.0.0.1:${String(server.port)}/`);
     const closed = heard(socket);
     socket.transport.send('{}');
     expect(await closed).toBe('<closed>');
-    expect(socket.failure()?.cause).toContain('Sec-WebSocket-Accept');
+    expect(socket.failure()?.cause).toContain(word);
   });
 
   test('a desynced stream closes the transport with the violation, never a spliced message', async () => {

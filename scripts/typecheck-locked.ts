@@ -3,8 +3,8 @@
 // checkout's one-compiler lock held. Agents share one checkout, and two unserialised `tsc -b` runs
 // write the same `.tsbuildinfo` and `dist/` and report errors that belong to neither.
 //
-// A referenced project whose build info vouches for declarations that are gone is refused by name
-// first: `tsc -b` would skip it and blame every file that imports it (#1408).
+// A referenced project whose build info records a declaration output that is missing is refused by
+// name first: `tsc -b` never re-emits it and blames every file that imports it (#1408).
 //
 //   bun run typecheck [<tsc -b flag>…]
 
@@ -28,8 +28,11 @@ export const typecheckArgv = (tsc: string, passed: readonly string[]): readonly 
   ...passed,
 ];
 
-/** Flags that trust no build info: a forced rebuild re-emits everything, a clean deletes it. */
-const TRUSTS_NOTHING = new Set(['--force', '-f', '--clean']);
+/**
+ * Flags that ask for no repair: a forced rebuild re-emits everything, a clean deletes it, and a dry
+ * run only prints the plan — refusing it would hide exactly the answer it was asked for.
+ */
+const TRUSTS_NOTHING = new Set(['--force', '-f', '--clean', '--dry', '-d']);
 
 /** The rendered refusal, or `undefined` when every read declaration is where its build info says. */
 export async function incompleteReferences(

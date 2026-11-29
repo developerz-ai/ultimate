@@ -95,7 +95,11 @@ describe('unit · x verify · typecheckBin', () => {
         '{ "files": [], "references": [{ "path": "b" }] }',
       );
       await Bun.write(join(root, 'b/tsconfig.json'), '{ "references": [{ "path": "../a" }] }');
-      await Bun.write(join(root, 'a/tsconfig.json'), '{ "compilerOptions": { "outDir": "dist" } }');
+      await Bun.write(
+        join(root, 'a/tsconfig.json'),
+        '{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }',
+      );
+      await Bun.write(join(root, 'a/src/index.ts'), 'export {};\n');
       await Bun.write(
         join(root, 'a/tsconfig.tsbuildinfo'),
         '{"root":[1],"fileNames":["./src/index.ts"],"options":{"outDir":"./dist","rootDir":"./src"}}',

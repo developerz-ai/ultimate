@@ -59,8 +59,8 @@ export function typecheckFinding(output: string): Omit<Finding, 'docs'> {
 
 /**
  * The step. `typecheckBin` (`x.verify.json`) swaps the binary and nothing else. Under `-b`, a
- * referenced project whose build info is current while its declarations are missing is refused
- * first, by name: `tsc -b` would skip it and blame every file that imports it (#1408).
+ * referenced project whose build info records a declaration output that is missing is refused
+ * first, by name: `tsc -b` never re-emits it and blames every file that imports it (#1408).
  */
 export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
   const floor = await readVerifyFloor(ctx.root);

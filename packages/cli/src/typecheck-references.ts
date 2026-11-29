@@ -1,22 +1,22 @@
-// Before `tsc -b`: a referenced project its build info calls up to date while a declaration it
-// promised is gone. `tsc -b` trusts the build info, skips the project, and reports TS6305 against
-// the DOWNSTREAM file that imports the missing output — the project that needs rebuilding is never
-// named (#1408). Read here, by the same build info tsc trusts, and reported as the rebuild it is.
+// Before `tsc -b`: a referenced project whose build info records a declaration output that is
+// gone. `tsc -b` trusts the record, never re-emits the file, and reports TS6305 against the
+// DOWNSTREAM file that imports it — the project that needs rebuilding is never named (#1408).
 
-// why: Bun ships no path primitives; `dirname`/`join`/`relative`/`resolve` place each config, build
-// info and output exactly as tsc does, on the host's separator.
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+// why: Bun ships no path primitives; `dirname`/`join`/`relative`/`resolve` place each config and
+// output exactly as tsc does, on the host's separator.
+import { dirname, join, relative, resolve } from 'node:path';
 import { ERROR_DOCS_URL } from '@ultimat3/core';
 import type { Finding } from './output';
 import { posixRelative } from './posix-path';
 import { quoteArg } from './shell-quote';
+import { buildInfoPath, outputOptions, readTsconfig } from './tsconfig-effective';
 
 interface Project {
   readonly config: string;
   /** `"files": []` and no `include`: a solution, which reads nothing it references. */
   readonly solution: boolean;
   readonly references: readonly string[];
-  readonly buildInfoCandidates: readonly string[];
+  readonly buildInfo: string;
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -26,14 +26,12 @@ const record = (value: unknown): Record<string, unknown> =>
 
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
-async function readJsonc(path: string): Promise<unknown> {
-  const file = Bun.file(path);
-  if (!(await file.exists())) return undefined;
+/** A build info as JSON, `{}` when absent or unreadable: then there is no record to doubt. */
+async function readJson(path: string): Promise<Record<string, unknown>> {
   try {
-    return Bun.JSONC.parse(await file.text());
+    return record(await Bun.file(path).json());
   } catch {
-    // An unparseable config or build info is tsc's to report, with its own message.
-    return undefined;
+    return {};
   }
 }
 
@@ -46,19 +44,8 @@ async function configOf(from: string, path: string): Promise<string> {
 }
 
 async function readProject(config: string): Promise<Project | undefined> {
-  const payload = record(await readJsonc(config));
+  const payload = await readTsconfig(config);
   if (Object.keys(payload).length === 0) return undefined;
-  const dir = dirname(config);
-  const options = record(payload['compilerOptions']);
-  const name = `${basename(config, '.json')}.tsbuildinfo`;
-  const explicit = str(options['tsBuildInfoFile']);
-  const outDir = str(options['outDir']);
-  // Only this config's own options: one `extends` deep would need tsc's whole resolver. A build
-  // info none of these finds is one this check stays silent on, never one it guesses at.
-  const buildInfoCandidates =
-    explicit === undefined
-      ? [join(dir, name), ...(outDir === undefined ? [] : [join(dir, outDir, name)])]
-      : [resolve(dir, explicit)];
   const files = payload['files'];
   const references = Array.isArray(payload['references']) ? payload['references'] : [];
   return {
@@ -70,7 +57,7 @@ async function readProject(config: string): Promise<Project | undefined> {
         return path === undefined ? [] : [configOf(config, path)];
       }),
     ),
-    buildInfoCandidates,
+    buildInfo: buildInfoPath(config, await outputOptions(config)),
   };
 }
 
@@ -115,25 +102,23 @@ const extensionOf = (file: string): string | undefined =>
     ? undefined
     : Object.keys(DECLARATION_EXT).find((e) => file.endsWith(e));
 
-function commonDir(files: readonly string[]): string {
-  const parts = files.map((file) => dirname(file).split(sep));
-  const first = parts[0] ?? [];
-  let length = first.length;
-  for (const other of parts) {
-    let i = 0;
-    while (i < length && other[i] === first[i]) i += 1;
-    length = i;
-  }
-  return first.slice(0, length).join(sep) || sep;
+/** One recorded source and the declaration its build info says was emitted for it. */
+export interface RecordedOutput {
+  readonly source: string;
+  readonly output: string;
 }
 
 /**
- * The declaration files a build info promised, absolute: each root source minus those still
- * pending emit (a rebuild writes those itself), under `declarationDir ?? outDir` mirrored from
- * `rootDir` (else the sources' common directory), or beside the source with neither. `base` is
- * the build info's directory — every path in it is relative to that.
+ * The declaration files a build info records, absolute: each root source minus those still pending
+ * emit (a rebuild writes those itself), under `declarationDir ?? outDir` mirrored from `rootDir` —
+ * else the config's directory, tsc 7's implicit root — or beside the source with neither. `base`
+ * is the build info's directory: every path in it is relative to that.
  */
-export function declarationOutputs(info: unknown, base: string): readonly string[] {
+export function declarationOutputs(
+  info: unknown,
+  base: string,
+  configDir: string,
+): readonly RecordedOutput[] {
   const payload = record(info);
   const names = Array.isArray(payload['fileNames']) ? payload['fileNames'] : [];
   const options = record(payload['options']);
@@ -144,38 +129,45 @@ export function declarationOutputs(info: unknown, base: string): readonly string
       ? []
       : [resolve(base, name)];
   });
-  if (sources.length === 0) return [];
   const outDir = str(options['declarationDir']) ?? str(options['outDir']);
   const rootDir = str(options['rootDir']);
-  const from = rootDir === undefined ? commonDir(sources) : resolve(base, rootDir);
+  const from = rootDir === undefined ? configDir : resolve(base, rootDir);
   return sources.map((source) => {
     const ext = extensionOf(source) ?? '.ts';
     const stem = source.slice(0, -ext.length);
     const placed = outDir === undefined ? stem : join(resolve(base, outDir), relative(from, stem)); // native-path: a filesystem path, joined and stat'ed, never printed
-    return `${placed}${DECLARATION_EXT[ext]}`;
+    return { source, output: `${placed}${DECLARATION_EXT[ext]}` };
   });
 }
 
 /**
- * Even a build info that still owes errors is held to its outputs: `tsc -b` re-checks such a
- * project to report them, and still never re-emits a declaration that went missing.
+ * Whether the caller must repair this record. Not when the source is gone: a renamed or deleted
+ * file's declaration is no longer required, and the rebuild its absence triggers drops it. Every
+ * other missing one is held — `tsc -b` re-emits a declaration only when its text changes, so not
+ * for a project that owes errors, rebuilds for another file's edit, or rebuilds for an edit to the
+ * very source whose declaration is gone but reads the same (#1413 review, pinned in the test).
  */
-async function missingOutputs(project: Project): Promise<{ info: string; missing: string[] }> {
-  for (const path of project.buildInfoCandidates) {
-    const info = record(await readJsonc(path));
-    if (Object.keys(info).length === 0) continue;
-    const outputs = declarationOutputs(info, dirname(path));
-    const present = await Promise.all(outputs.map((output) => Bun.file(output).exists()));
-    return { info: path, missing: outputs.filter((_, i) => present[i] === false) };
-  }
-  return { info: '', missing: [] };
+async function owed(recorded: RecordedOutput): Promise<boolean> {
+  if (!(await Bun.file(recorded.source).exists())) return false;
+  return !(await Bun.file(recorded.output).exists());
+}
+
+async function missingOutputs(project: Project): Promise<readonly string[]> {
+  if (!(await Bun.file(project.buildInfo).exists())) return [];
+  const recorded = declarationOutputs(
+    await readJson(project.buildInfo),
+    dirname(project.buildInfo),
+    dirname(project.config),
+  );
+  const owing = await Promise.all(recorded.map(owed));
+  return recorded.filter((_, i) => owing[i] === true).map((entry) => entry.output);
 }
 
 const shown = (root: string, path: string): string => posixRelative(root, path);
 
 /**
  * One `X_TYPECHECK_REFERENCE_INCOMPLETE` per project whose declarations another project reads and
- * whose build info is present while one of them is not. Only a project something other than a
+ * whose build info records one the caller must repair (`owed`). Only a project something other than a
  * solution references is held to its outputs: nothing reads the rest. `rerun` is the caller's own
  * ledgered command — the step's `x verify --only typecheck`, the repository's `bun run typecheck`.
  */
@@ -187,13 +179,14 @@ export async function incompleteReferenceFindings(
   const read = new Set(projects.filter((p) => !p.solution).flatMap((p) => p.references));
   const findings: Finding[] = [];
   for (const project of projects.filter((p) => read.has(p.config))) {
-    const { info, missing } = await missingOutputs(project);
+    const missing = await missingOutputs(project);
+    const info = project.buildInfo;
     const [first] = missing;
     if (first === undefined) continue;
     const more = missing.length > 1 ? ` (and ${missing.length - 1} more)` : '';
     findings.push({
       code: 'X_TYPECHECK_REFERENCE_INCOMPLETE',
-      cause: `${shown(root, project.config)} is up to date by ${shown(root, info)}, but its declaration output ${shown(root, first)}${more} is missing: tsc -b would skip the project and report its importers instead`,
+      cause: `${shown(root, project.config)}: its build info ${shown(root, info)} records the declaration output ${shown(root, first)}${more}, which is missing`,
       fix:
         rerun === 'verify'
           ? `rm ${quoteArg(shown(root, info))} && x verify --only typecheck`

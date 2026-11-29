@@ -22,7 +22,7 @@ export const CLI_VERIFY_ERROR_CODES = [
   'X_VERIFY_STRICT_UNRUN',
   'X_GUARD_OVER_BASELINE',
   'X_GUARD_BASELINE_STALE',
-  // `typecheck`: a referenced project whose build info vouches for declarations it lacks.
+  // `typecheck`: a referenced project whose build info records a declaration output that is missing.
   'X_TYPECHECK_REFERENCE_INCOMPLETE',
 ] as const;
 

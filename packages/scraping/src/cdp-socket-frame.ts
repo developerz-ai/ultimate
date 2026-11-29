@@ -99,6 +99,8 @@ const readHeader = (queue: ByteQueue, maxBytes: number): Header | string | undef
   if (size === 126) {
     if (queue.length < 4) return undefined;
     size = new DataView(queue.peek(4).buffer).getUint16(2);
+    // RFC 6455 §5.2: the minimal number of bytes MUST be used to encode the length.
+    if (size < 126) return 'a 16-bit length that is not minimal';
     headerBytes = 4;
   } else if (size === 127) {
     if (queue.length < 10) return undefined;
@@ -106,6 +108,7 @@ const readHeader = (queue: ByteQueue, maxBytes: number): Header | string | undef
     // No CDP message approaches 2^40 bytes, and a desynced stream reads garbage here first.
     if (wide >= 2n ** 40n) return 'a frame length beyond 2^40';
     size = Number(wide);
+    if (size < 65_536) return 'a 64-bit length that is not minimal';
     headerBytes = 10;
   }
   if (opcode >= CLOSE && (!fin || size > 125)) return 'a control frame was fragmented or too long';
@@ -114,10 +117,33 @@ const readHeader = (queue: ByteQueue, maxBytes: number): Header | string | undef
   return { fin, opcode, size, headerBytes };
 };
 
+/**
+ * RFC 6455 §5.5.1 / §7.4: a close body is empty, or a status code a peer may SEND followed by a
+ * UTF-8 reason. One byte, 1005/1006/1015 (never on the wire) or an unassigned code is a peer out
+ * of step with the protocol, and is not reported as an orderly close.
+ */
+const closeViolation = (payload: Uint8Array, decoder: TextDecoder): string | undefined => {
+  if (payload.length === 0) return undefined;
+  if (payload.length === 1) return 'a close frame carried one byte, which is no status code';
+  const code = new DataView(payload.buffer, payload.byteOffset, 2).getUint16(0);
+  const sendable =
+    (code >= 1000 && code <= 1003) ||
+    (code >= 1007 && code <= 1014) ||
+    (code >= 3000 && code <= 4999);
+  if (!sendable) return `a close frame carried status ${String(code)}, which a peer never sends`;
+  try {
+    decoder.decode(payload.subarray(2));
+    return undefined;
+  } catch {
+    return 'a close reason is not UTF-8';
+  }
+};
+
 /** A reader for one connection's server-to-client stream; `maxBytes` caps one message. */
 export function wsReader(maxBytes: number): WsReader {
   const queue = new ByteQueue();
   const decoder = new TextDecoder('utf-8', { fatal: true });
+  // The open message's fragments, appended in place — never re-spread per fragment.
   let parts: Uint8Array[] | undefined;
   let partBytes = 0;
   let violation: string | undefined;
@@ -147,14 +173,19 @@ export function wsReader(maxBytes: number): WsReader {
     const payload = queue.take(header.size);
     const { opcode, fin } = header;
     if (opcode === PING) events.push({ kind: 'ping', payload });
-    else if (opcode === CLOSE) events.push({ kind: 'close' });
-    else if (opcode === PONG) return true;
+    else if (opcode === CLOSE) {
+      const refused = closeViolation(payload, decoder);
+      if (refused === undefined) events.push({ kind: 'close' });
+      else violation = refused;
+    } else if (opcode === PONG) return true;
     else if (opcode === CONTINUATION && parts === undefined) {
       violation = 'a continuation frame with no message open';
     } else if (opcode !== CONTINUATION && parts !== undefined) {
       violation = 'a new message began inside an unfinished one';
     } else {
-      parts = [...(parts ?? []), payload];
+      parts ??= [];
+      // An empty continuation carries nothing; only its FIN bit matters.
+      if (payload.length > 0) parts.push(payload);
       partBytes += payload.length;
       if (partBytes > maxBytes) violation = `a message over the ${String(maxBytes)} cap`;
       else if (fin) {
