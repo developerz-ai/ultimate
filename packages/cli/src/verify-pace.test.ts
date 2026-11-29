@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { TEST_PACE_ENV } from '@ultimat3/testing';
+import { TEST_PACE_ENV } from '@ultimat3/core/test-pace';
 import {
   BUN_TEST_TIMEOUT_MS,
   DECLARED_PACE,

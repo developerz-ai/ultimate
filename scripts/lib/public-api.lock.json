@@ -2982,6 +2982,12 @@
       "renderNodes": {"hash":"12f11f73932f48b5","shape":{"kind":"function","head":"dd97e7ed","params":["b23a6a84","?2b177a2d","?61d6ae7f"],"returns":"0c8d7918"}},
       "withAttr": {"hash":"a8be81442c33218f","shape":{"kind":"function","head":"cd9c4684","params":["3728faef","473287f8","?b23a6a84"],"returns":"0c8d7918"}}
     },
+    "@ultimat3/core/test-pace": {
+      "TEST_PACE_ENV": {"hash":"b6bbc3797771719a","shape":{"kind":"declaration","keyword":"const","head":"b6bbc379"}},
+      "TestPaceInvalidError": {"hash":"989a4975289d2e23","shape":{"kind":"class","head":"7e09c616","members":{},"ctor":["473287f8"]}},
+      "paced": {"hash":"63f3cfb5b7ad2bfe","shape":{"kind":"function","head":"c2e08ab2","params":["12886f9d","?e4c11486"],"returns":"12886f9d"}},
+      "testPace": {"hash":"b2cd7d2398d56488","shape":{"kind":"function","head":"d4c8b811","params":["?e4c11486"],"returns":"12886f9d"}}
+    },
     "@ultimat3/db": {
       "ACTOR_SETTING": {"hash":"185ca9ee4246505a","shape":{"kind":"declaration","keyword":"const","head":"185ca9ee"}},
       "APP_ROLE": {"hash":"09300b551fb02570","shape":{"kind":"declaration","keyword":"const","head":"09300b55"}},
@@ -7849,7 +7855,6 @@
       "SweepFinding": {"hash":"7652a077d0607bef","shape":{"kind":"members","head":"2c2fd560","members":{"at":"1fb0a448","cause":"1fb0a448","code":"527f42a6","fix":"1fb0a448"}}},
       "TEMP_TREE_GIT_ENV": {"hash":"585031119573f135","shape":{"kind":"declaration","keyword":"const","head":"58503111"}},
       "TEMP_TREE_GIT_TIMEOUT_MS": {"hash":"dc0c8264b2e457f3","shape":{"kind":"declaration","keyword":"const","head":"dc0c8264"}},
-      "TEST_PACE_ENV": {"hash":"b6bbc3797771719a","shape":{"kind":"declaration","keyword":"const","head":"b6bbc379"}},
       "TEST_SERVICES_START": {"hash":"d6656f78d9efd786","shape":{"kind":"declaration","keyword":"const","head":"d6656f78"}},
       "TEST_SERVICE_ENV": {"hash":"d68ba658a249d1ed","shape":{"kind":"value","head":"cac969f2","members":{"nats":"23fe3de0","postgres":"93002372","redis":"a6b5d87c"}}},
       "TEST_TYPES": {"hash":"7b7237e00c5d02f4","shape":{"kind":"literals","head":"36e61c1e","values":["304aeb6a","4a59dbb9","844546be","a5ffe047","cc36af58","f5ed203d"]}},
@@ -7998,7 +8003,6 @@
       "openE2eBrowser": {"hash":"41cc246176013cb8","shape":{"kind":"function","head":"9b9f3719","params":["?e16aa325"],"returns":"828906f1"}},
       "openE2eBrowserIfAvailable": {"hash":"7a93637831682c28","shape":{"kind":"function","head":"b3bf6a40","params":["?e16aa325"],"returns":"be77ddcf"}},
       "overrideLine": {"hash":"dc95e756cc6a4d40","shape":{"kind":"function","head":"b70517de","params":["473287f8","21c248b4","?21837abf"],"returns":"473287f8"}},
-      "paced": {"hash":"63f3cfb5b7ad2bfe","shape":{"kind":"function","head":"c2e08ab2","params":["12886f9d","?e4c11486"],"returns":"12886f9d"}},
       "parseIslandAddress": {"hash":"4770284bb1062a34","shape":{"kind":"function","head":"4af1e41c","params":["473287f8"],"returns":"6d24bca2"}},
       "persisterInstalled": {"hash":"c528fcc0cf413372","shape":{"kind":"function","head":"dd19efb3","params":[],"returns":"bf84d3d6"}},
       "planSweepFindings": {"hash":"0b7f6d29e836c49f","shape":{"kind":"function","head":"d86703e8","params":["02f8e337"],"returns":"1ffedc03"}},

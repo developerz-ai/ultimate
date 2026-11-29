@@ -11,7 +11,7 @@ Beside 39, not a second way. 39 asks of one action, in a test someone wrote: doe
 ## Decisions
 | Question | Answer |
 |---|---|
-| Primitive? | none: a pass over `listActions()`, `listQueries()`, `registeredJobs()` (`action/src/registry.ts:148`, `query/src/registry.ts:56`, `jobs/src/job.ts:458`) |
+| Primitive? | none: a pass over `listActions()`, `listQueries()`, `registeredJobs()` (`action/src/registry.ts:148`, `query/src/registry.ts:56`, `packages/jobs/src/job.ts` (as found)) |
 | Second schema walker? | no. An id-resolving `Draw` over 39's `minimalDraw` (`@ultimat3/schema/sample`) |
 | Isolation | a fresh pair of tenants per primitive, committed. 39 rolls back, which suits one action; here the tenant proof must read rows after the call, and `testing/src/template-db.ts:1` records what rollback wrappers break. Clones per primitive cost too much |
 | Side effects | sealed network, mail fixture, memory job driver, frozen clock. A real call out is a refusal, so `unreached`, never sent |

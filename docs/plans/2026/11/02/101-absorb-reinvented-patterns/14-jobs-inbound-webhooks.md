@@ -22,10 +22,10 @@ Jobs half reproduced: a live redelivery answered `deduped:true`; a redelivery af
 - `packages/jobs/src/webhook-receiver-route.ts` (new) — the handler: bytes, verify, enqueue, ack.
 - `packages/jobs/src/index.ts`, `packages/jobs/package.json:36` — export; a new runtime dependency on `@ultimat3/http`, because `DEFAULT_WEBHOOK_BODY_LIMIT` (`http/src/webhook-verify.ts:63`) is a value and `Route` a type. Tier 3 → 2 is legal, `http` imports no `jobs`, and no `FLOOR_ABOVE` row changes. The edge is real: state it in `packages/jobs/CLAUDE.md`.
 - `packages/core/src/registrar.ts:86` — `{ factory: 'webhookReceiver', pkg: '@ultimat3/jobs', kind: 'job' }`, held by `scripts/primitive-factories.test.ts`.
-- `packages/http/src/webhook-hmac.ts` (new), `packages/http/src/index.ts:243` — `verifyBodyHmac`.
+- `packages/http/src/webhook-hmac.ts` (new), `packages/http/src/index.ts` (as found) — `verifyBodyHmac`.
 - `examples/dummy/apps/web/app/webhooks/jobs/`, `examples/dummy/apps/web/runtime.ts` (new) — one receiver, once; regenerate `x.manifest.json` and both schema dumps if touched.
 - `packages/action/src/action.ts:68`, `packages/action/src/http-path.ts:31` — these comments say `http.path` is for a webhook; they now say a vendor-held path, and point a webhook at the factory.
-- `wiki/Jobs-And-Workflows.md:284` (an "Inbound webhooks" section after the outbound one), `wiki/Actions.md:35,106`, `wiki/Mail.md:102`, `wiki/Configuration.md:654`, `wiki/CLI-Reference.md:1005`, `wiki/The-Eight-Primitives.md`, `packages/jobs/README.md`, `packages/jobs/CLAUDE.md`, `packages/http/README.md:384`.
+- `wiki/Jobs-And-Workflows.md:284` (an "Inbound webhooks" section after the outbound one), `wiki/Actions.md:35,106`, `wiki/Mail.md:102`, `wiki/Configuration.md:654`, `wiki/CLI-Reference.md` (as found), `wiki/The-Eight-Primitives.md`, `packages/jobs/README.md`, `packages/jobs/CLAUDE.md`, `packages/http/README.md:384`.
 
 ## Steps
 1. `bun run new-error-code` for the code below.

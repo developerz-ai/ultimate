@@ -29,6 +29,9 @@ const SPELLINGS: readonly string[] = [
   `-${BARE}`,
   ID.replace('-', '--'),
   ID.replace('a', 'g'),
+  // Thirty-six characters, four hyphens, all hex: only the hyphens' places are wrong.
+  `${BARE.slice(0, 9)}-${BARE.slice(9, 13)}-${BARE.slice(13, 17)}-${BARE.slice(17, 21)}-${BARE.slice(21)}`,
+  `${ID.slice(0, 35)}G`,
   '',
   '{}',
   'nope',

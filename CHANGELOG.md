@@ -37,6 +37,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 - **BREAKING — (#23) `@ultimat3/cli`: the `motion-adapter`, `raw-frame-loop` and `effect-without-fallback` guards gate in every app.** Report-only in an existing app since 31.53.0; `x upgrade` (codemod `motion-guards-error`) drops their warning rows and unedited vendored copies.
 - **BREAKING — (#24) `@ultimat3/cli`: an app with no `.claude/kit.json` is `X_KIT_DRIFT`.** It was a warning; `x upgrade` installs the kit in the same hop.
 - **BREAKING — (#25) `@ultimat3/core`: `ERROR_DOCS_URL` is removed, and only a framework code links to its own docs page.** A code an `@ultimat3` package registered (`registerErrorCodes(codes, { owner: 'framework' })`) links to `https://ultimate.developerz.ai/errors/<CODE>/` (`errorDocsUrl(code)`, from `@ultimat3/schema`, re-exported by core); an app's own (`defineError`), an unregistered or a remote code has no `docs`, so `UltimateError.docs`, `ErrorCodeDescriptor.docs`, `ErrorReport.docs`, `ProblemDocument.docs` and `x errors explain`'s `docs` are `string | undefined`. Types: `CORE_ERROR_CODES` holds `ErrorCodeDeclaration`s (no `docs`), not descriptors; `UltimateErrorJSON`, `ErrorFacts` and `ErrorExplanation` type `docs` as optional, and so does `@ultimat3/ui`'s `errorParts` answer, whose `ErrorState` shows no link without one.
+- **BREAKING — (#26) `@ultimat3/testing`: `paced` and `TEST_PACE_ENV` are no longer re-exported.** Import them from `@ultimat3/core/test-pace`, deprecated on the testing path since 31.54.0.
 
 ## Releases
 

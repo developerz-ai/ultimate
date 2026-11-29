@@ -40,7 +40,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 33 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 8 |
 | `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 243 |
-| `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 77 |
+| `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
 | `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 42 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
 | `@ultimat3/entity` | [Error-Codes-entity](Error-Codes-entity) | 44 |
@@ -63,7 +63,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | repository scripts | [Error-Codes-scripts](Error-Codes-scripts) | 363 |
 | `@ultimat3/seo` | [Error-Codes-seo](Error-Codes-seo) | 11 |
 | `@ultimat3/storage` | [Error-Codes-storage](Error-Codes-storage) | 31 |
-| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 84 |
+| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 83 |
 | `@ultimat3/time` | [Error-Codes-time](Error-Codes-time) | 8 |
 | `@ultimat3/ui` | [Error-Codes-ui](Error-Codes-ui) | 7 |
 
@@ -1366,7 +1366,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_TEST_NO_FILES | [cli](Error-Codes-cli) |
 | X_TEST_NUMBER_EXPECTED | [testing](Error-Codes-testing) |
 | X_TEST_OPENAPI_EXPECTED | [testing](Error-Codes-testing) |
-| X_TEST_PACE_INVALID | [testing](Error-Codes-testing) |
+| X_TEST_PACE_INVALID | [core](Error-Codes-core) |
 | X_TEST_POLICY_EXPECTED | [testing](Error-Codes-testing) |
 | X_TEST_PORT_PROBED | [scripts](Error-Codes-scripts) |
 | X_TEST_PORT_PROBE_PIN_STALE | [scripts](Error-Codes-scripts) |

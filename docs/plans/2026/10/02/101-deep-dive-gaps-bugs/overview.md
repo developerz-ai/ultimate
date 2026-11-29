@@ -66,7 +66,7 @@ test and `bun run verify` green. Deletions and owner decisions are sequenced las
   - single-flight with a deadline — `packages/core/src/single-flight.ts`, used by `packages/auth/src/jwks.ts`.
   - finite-bound screen — `packages/core/src/backoff.ts:51-54` (`finiteCount`).
   - a value in a cause — `renderCauseValue`, as `packages/render/src/route.ts:323`.
-  - attach-unless-gone — `packages/realtime/src/live-query.ts:429`.
+  - attach-unless-gone — `packages/realtime/src/live-query.ts` (as found).
 - New error codes only through `bun run new-error-code <CODE> --package <pkg> --title '…' --cause '…' --fix '…' (--status <n> | --off-socket)`
   — registration, `wiki/Error-Codes.md` row and status decision together. Before minting one, grep
   the owning package's registry: most slices need none.

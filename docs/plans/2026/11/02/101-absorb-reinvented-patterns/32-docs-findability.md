@@ -26,7 +26,7 @@ Measured, 20 task questions on a scaffold, right package in the top 3: 11 of 20.
 - `packages/cli/src/templates/scaffold-docs.ts`, `scaffold-claude.ts` — one line in each convention file: before stating or working around a framework limit, `x docs "<question>"`, and `x errors explain <CODE>`. Scaffold tests pin it; size check `X_AGENTS_MD_TOO_LARGE` still holds.
 - `wiki/Upgrading.md:9-36` — each row's third cell links `[28.x → 29.0.0](#28x--2900-entry-by-entry)`. `scripts/changelog-check.ts:292,302` asks for that form.
 - `wiki/Contributing.md` — cut to a pointer at `CONTRIBUTING.md`. Two pages with different sections, teaching one job twice (axiom 1).
-- `wiki/Home.md`, `wiki/Getting-Started.md`, `wiki/Troubleshooting.md` — state `x docs` as the first lookup; they do not today. Only `README.md:317`, `llms.txt:177`, `wiki/CLI-Reference.md:58` do.
+- `wiki/Home.md`, `wiki/Getting-Started.md`, `wiki/Troubleshooting.md` — state `x docs` as the first lookup; they do not today. Only `README.md` (as found), `llms.txt:177`, `wiki/CLI-Reference.md:58` do.
 
 ## Steps
 1. Add the eval set first, failing at 11 of 20.

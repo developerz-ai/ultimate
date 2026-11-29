@@ -364,7 +364,7 @@ test's own deadline (`TestOptions`), at this machine's pace. Absent is Bun's 5 s
 **`paced(ms)`** is a declared deadline at this machine's pace, for a bare `test(…, paced(90_000))`:
 `ms` times `ULTIMATE_TEST_PACE`, which `x verify` measures and sets on every test run it starts —
 1 on a 4-core CI runner, more on a 2-core or slower box. Absent (a hand-run `bun test`) is 1; a
-value that is not a number at or above 1 is `X_TEST_PACE_INVALID`. `unitTest`, `contractTest`, `liveTest` and `jobTest` hand their body the
+value that is not a number at or above 1 is `X_TEST_PACE_INVALID`. It lives in `@ultimat3/core/test-pace` (`import { paced } from '@ultimat3/core/test-pace'`). `unitTest`, `contractTest`, `liveTest` and `jobTest` hand their body the
 [fixture bag](#fixtures); `e2eTest` hands its own (`E2eFixtures`).
 
 **Registering one, `As of 2026-08-25`.** `@ultimat3/cli`'s `installE2eDriver({ page, baseUrl })` is

@@ -40,7 +40,7 @@ raw `fetch(` in non-test source, 16 inside islands, across four request styles.
   `new WebSocket(`, `new XMLHttpRequest(` — each a finding with its line; the same `fetch(` in a
   `route.ts` is not; an island uploading through `@ultimat3/storage`'s upload client passes; a
   server barrel in an island closure is `X_BROWSER_SERVER_BARREL`.
-- `scripts/browser-transport.test.ts:263` keeps passing over both tracked apps.
+- `scripts/browser-transport.test.ts` (as found) keeps passing over both tracked apps.
 - Command: `bun test packages/cli/src/browser-transport.test.ts`.
 
 ## Done when

@@ -27,7 +27,7 @@ A worker row names no build (`jobs/src/introspection.ts:132`), so a stalled work
 - `packages/cli/src/cmd-deploy-verify.ts` (new) — the command: flags, grades, result.
 - `packages/cli/src/deploy-verify-grade.ts` (new) — pure grading over samples and worker rows.
 - `packages/cli/src/jobs-json.ts` — `build` on `workerToJson`.
-- `wiki/CLI-Reference.md:750`, `wiki/Deployment.md:55` (replace the `curl` line), `docs/ops/01-kubernetes.md`, `docs/idea/11-topology.md:21`, `packages/cli/README.md`, `packages/cli/CLAUDE.md`, `packages/jobs/README.md`. No `examples/dummy` use: a command, not a primitive.
+- `wiki/CLI-Reference.md` (as found), `wiki/Deployment.md:55` (replace the `curl` line), `docs/ops/01-kubernetes.md`, `docs/idea/11-topology.md:21`, `packages/cli/README.md`, `packages/cli/CLAUDE.md`, `packages/jobs/README.md`. No `examples/dummy` use: a command, not a primitive.
 
 ## Steps
 1. `bun run new-error-code` for each code below.

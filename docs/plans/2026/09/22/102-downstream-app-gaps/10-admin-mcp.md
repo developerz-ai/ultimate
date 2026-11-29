@@ -19,7 +19,7 @@ As of 2026-09-22:
 ## Files to change
 - `packages/admin/src/registry.ts:155` (`AdminAction`) — `readonly: true`, a read-shaped admin action. `permissionsForAction` (`action-gate.ts:34-38`) returns `[ADMIN_READ, action.permission]` for it. A `readonly` action that is also `destructive` is refused at definition time.
 - `packages/admin/src/mcp-tools.ts:152-160,186-195` — tool name = `action.name` for global actions and `<resource>.<action.name>` for resource actions. The same for CRUD tools: `<resource>.list`, `.show`, `.update`, `.delete`, `search`. The `admin.` prefix is gone. **BREAKING — 21.0.0.**
-- `packages/admin/src/mcp.ts:340-365` — `AdminMcpOptions`:
+- `packages/admin/src/mcp.ts` (as found) — `AdminMcpOptions`:
   - `surface` (default `'admin'`) and `path` (default `${basePath}/mcp`), both passed to `defineAppMcp`;
   - `scopes?`, a map forwarded to `defineAppMcp.scopes`;
   - `resolveToken` returns `actor.scopes`/permissions as the MCP scopes instead of the empty set. `opts.actor` already returns roles; extend its return with `scopes?: readonly string[]`;

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect } from 'bun:test';
 // why: Bun has no file-URL-to-path API; the router's entry is located beside this file.
 import { fileURLToPath } from 'node:url';
 import { tryUseContext } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import type { Route } from '@ultimat3/http';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { clearRoutes, defineRoute, Hole, h, island, registerRoute } from '@ultimat3/render';
@@ -27,9 +28,9 @@ import { styleRoutes } from '../src/style-routes';
 import { buildNavigationScript } from '../src/worker-bundle';
 
 const BUILD = 'stream-hole-build';
-export const TIMEOUT_MS = 45_000;
+export const TIMEOUT_MS = paced(45_000);
 /** Bounded well under the test's own, so a dead button fails here and names what never happened. */
-export const WAIT_MS = 10_000;
+export const WAIT_MS = paced(10_000);
 
 const PRESS_ISLAND = `export function mount(el) {
   const button = el.querySelector('button');
@@ -281,25 +282,28 @@ export function useStreamHole(): () => StreamHoleRun {
   let server: ReturnType<typeof Bun.serve> | undefined;
   let run: StreamHoleRun | undefined;
 
-  beforeAll(async () => {
-    registerPages();
-    const pipeline = await pipelineFor();
-    server = Bun.serve({ port: 0, fetch: (request) => serve(pipeline, request) });
-    lease = leaseE2eBrowser('cli:stream-hole', () =>
-      required ? openE2eBrowser() : openE2eBrowserIfAvailable(),
-    );
-    browser = await lease.opened;
-    if (browser === undefined) expect.unreachable('a browser was found and then would not open');
-    const tab = await browser.session.newTab();
-    run = { tab, base: `http://localhost:${String(server.port)}`, pipeline };
-  }, E2E_BROWSER_OPEN_MS + E2E_TAB_OPEN_MS);
+  beforeAll(
+    async () => {
+      registerPages();
+      const pipeline = await pipelineFor();
+      server = Bun.serve({ port: 0, fetch: (request) => serve(pipeline, request) });
+      lease = leaseE2eBrowser('cli:stream-hole', () =>
+        required ? openE2eBrowser() : openE2eBrowserIfAvailable(),
+      );
+      browser = await lease.opened;
+      if (browser === undefined) expect.unreachable('a browser was found and then would not open');
+      const tab = await browser.session.newTab();
+      run = { tab, base: `http://localhost:${String(server.port)}`, pipeline };
+    },
+    paced(E2E_BROWSER_OPEN_MS + E2E_TAB_OPEN_MS),
+  );
 
   afterAll(async () => {
     await run?.tab.close();
     await lease?.release();
     await server?.stop(true);
     clearRoutes();
-  }, E2E_BROWSER_OPEN_MS);
+  }, paced(E2E_BROWSER_OPEN_MS));
 
   return () => run ?? expect.unreachable('the stream-hole suite has not started');
 }

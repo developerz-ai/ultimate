@@ -3,6 +3,7 @@
 // scaffold-owned template change with no codemod (or no written reason) for the next release.
 
 import { codemod as agentKit } from './agent-kit';
+import { codemod as agentWorktreesGitignore } from './agent-worktrees-gitignore';
 import { codemod as agentsDevMcp } from './agents-dev-mcp';
 import { codemod as agentsMdBudget } from './agents-md-budget';
 import { codemod as authenticatorSessionRefusal } from './authenticator-session-refusal';
@@ -91,4 +92,5 @@ export const CODEMODS: readonly Codemod[] = [
   filteredWriteChain,
   motionGuardsError,
   repoUnboundedError,
+  agentWorktreesGitignore,
 ];

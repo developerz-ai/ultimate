@@ -53,7 +53,7 @@ Other High drift:
 | `CLAUDE.md:29` — the image build ends in `/out/app --version` | the build dies at `docker/Dockerfile:15` and never reaches it |
 | `CLAUDE.md` / `README.md` — "49,981 received a channel patch" | a *reachability* measurement, not a consistency one ([`06-concurrency-lifecycle.md`](06-concurrency-lifecycle.md)) |
 | `docs/idea/17-scale-ladder.md:140` — `createPgLeader` is the shipped scheduler leader | the boot uses `createPgLeaseLeader`, precisely because the former is session-scoped and double-fires on a rolling update |
-| `docs/idea/12-build-deploy.md:95` — documents `x build --helm` | `CHANGELOG.md:1017` claims it was removed in 1.2.0 |
+| `docs/idea/12-build-deploy.md` — documented `x build --helm` (as found) | the changelog claimed it was removed in 1.2.0 (`docs/changelog/` now starts at 11.0.0, so no entry remains to cite); the doc now says so itself at `:98-99` |
 | `wiki/Known-Gaps.md:14,32,18` | three rows the current scaffold disproves |
 | `docker/README.md:20`, `docker/Dockerfile:52` — "All roles expose /healthz and /readyz" | only `web` and `sync` construct a server ([`11-deploy-ci.md`](11-deploy-ci.md)) |
 | `docker/Dockerfile:9`, `docker/README.md:80` — "cached on the lockfile alone" | the stage copies full source trees |
@@ -94,12 +94,12 @@ importer of the policy package (`errors.ts:13` also imports it).
 internal or export them beside it. `pg-sql.ts:210`'s comment still calls `default` "the third and last
 `raw()` in this file" where there are two.
 
-**`jobs`** — `README.md:354`'s `createWorker({ driver, queues, concurrency })` does not compile
-(`WorkerOptions.context` is non-optional). `CLAUDE.md:352` calls `PgExecutor` "a two-method
+**`jobs`** — `packages/jobs/README.md`'s (as found) `createWorker({ driver, queues, concurrency })` does not compile
+(`WorkerOptions.context` is non-optional). `packages/jobs/CLAUDE.md` (as found) called `PgExecutor` "a two-method
 duck-typed interface"; it is declared at `driver-pg.ts:62-64` with exactly one method.
 `driver.ts:196`'s docstring says a driver without leases "enforces `concurrency` per process and the
 worker says so at start (`jobs.worker.concurrency-unenforced`)" — `start()` actually **throws**
-`ConcurrencyUnenforceableError` and that log string exists nowhere; `README.md:428` and `CLAUDE.md:75`
+`ConcurrencyUnenforceableError` and that log string exists nowhere; `packages/jobs/README.md:1863` and `:2157`
 describe the throw correctly.
 
 **`auth`** — `README.md:150` lists `BUILTIN_OAUTH_PROVIDER_IDS`, which `index.ts:142` does not
@@ -111,14 +111,14 @@ MFA/TOTP subsystem (`enrolTotp`, `verifyTotp`, `generateRecoveryCodes`, `redeemR
 and undocumented. Coordinate with [`07-security.md`](07-security.md): MFA's documentation and its
 missing second leg are one piece of work.
 
-**`ai`** — `README.md:401` claims `x db gen` emits vector-store DDL; no CLI file references
+**`ai`** — `packages/ai/README.md` (as found) claimed `x db gen` emits vector-store DDL; no CLI file references
 `PgVectorStore` or `ddl()`. `:358` quotes the fix line `x test summarize`, which is not runnable
 (`x test`'s positional must be a `TestType`); **fix the code** at `eval-errors.ts:32`. `:11` documents
 `budget: { request, actor, org }` without the `BudgetStore` seam or its per-process
 `MemoryBudgetStore` default, so actor/org ceilings read as fleet-wide — which is also where the
 budget bug in [`03-tier45-bugs.md`](03-tier45-bugs.md) hides.
 
-**`cache`** — `README.md:232` tells a test author `resetTierFailures()` "is still fine", but
+**`cache`** — `packages/cache/README.md` (as found) told a test author `resetTierFailures()` "is still fine", but
 `index.ts:94` re-exports only `recentTierFailures`; the reset is deliberately package-internal per
 `CLAUDE.md:41`.
 

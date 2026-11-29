@@ -77,7 +77,7 @@ asset — and the lookup command reaches none of them. Fix: `collectDeclaredCode
 than substituting a constant. CONFIDENCE on the exact count: low (378 manifest codes minus the 51 in
 `packages/cli/src/error-codes.ts`); the mechanism is certain.
 
-### 4. `packages/cli/src/cmd-verify.ts:168,222` — the gate discards app-load findings, so modules that do not load pass `x verify`
+### 4. `packages/cli/src/cmd-verify.ts` (as found) — the gate discards app-load findings, so modules that do not load pass `x verify`
 
 ```
 x manifest → ✗ manifest not written — 2 module(s) did not load

@@ -47,6 +47,8 @@ export const OFF_SOCKET: Pins = {
     'X_CONTRACT_EXERCISE_UNSCOPED',
     'X_REDACT_PATTERN_UNSAFE',
     'X_OUTBOUND_PROXY_INVALID',
+    // `paced()` reading a hand-set `ULTIMATE_TEST_PACE` at a test's registration: a test run only.
+    'X_TEST_PACE_INVALID',
   ],
   // tier 1 — a tier's ceiling or similarity floor, screened where `app.config.ts` names it: raised
   // by `new LruCache(...)` and `memorySemanticCache(...)`, which a boot builds once.

@@ -1,0 +1,12 @@
+# The toolchain a mise-managed checkout resolves, with no global default needed (#1398).
+# Node runs only the `#!/usr/bin/env node` launchers of `tsc`, `biome` and `lefthook`, and
+# release.yml's `npm publish`, which reads this file (`node-version-file: mise.toml`); CI's other
+# jobs use the runner's Node. One exact patch: trusted publishing needs >= 22.14.0.
+# Bun is pinned in `.bun-version`, never here: the setting below makes mise read that file, which
+# mise ignores by default (idiomatic version files are off since mise 2025.10).
+# `scripts/node-pin.test.ts` holds both; `scripts/bun-pin.test.ts` holds `.bun-version`.
+[tools]
+node = "22.14.0"
+
+[settings]
+idiomatic_version_file_enable_tools = ["bun"]

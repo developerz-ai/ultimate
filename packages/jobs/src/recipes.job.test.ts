@@ -3,15 +3,7 @@
 // cursor walk resuming on the page it was killed on, and a consumer whose drained turn commits
 // nothing. `consumer()` assembles these; a change to any of them is a visible decision here first.
 
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  setDefaultTimeout,
-  test,
-} from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   configureLifecycle,
   ctxOf,
@@ -20,6 +12,7 @@ import {
   resetLifecycle,
   throwIfAborted,
 } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import { type PgliteClient, pgliteClient, withTransaction } from '@ultimat3/db';
 import { installJobDriver, resetJobDriver } from './adapter';
 import type { JobDriver } from './driver';
@@ -38,13 +31,14 @@ import { resetJobsFacade } from './outbox';
 import { jobWorker } from './worker';
 
 /**
- * The first scenario of each describe pays a cold embedded Postgres or PGlite boot (`embeddedPg()`,
- * then the consumer's own `pgliteClient()`): alone it fits Bun's 5000ms default, but beside every
- * other package's suite (`coverage-gate.ts --all`, all cores) the drain's first scenario timed out
- * at 5009ms. The ceiling `driver-pg-lifecycle.job.test.ts` and `queue-wake.job.test.ts` pin.
+ * A cold embedded Postgres boot (`embeddedPg()`, in `beforeEach`) and the consumer's own
+ * `pgliteClient()` (the drain scenarios' `appTables()`): alone each fits Bun's 5000ms default, but
+ * beside every other package's suite (`coverage-gate.ts --all`, all cores) the drain's first
+ * scenario timed out at 5009ms. The ceiling `queue-wake.job.test.ts` pins, on exactly the hook and
+ * tests that boot, at the gate's pace — never `setDefaultTimeout`, which outranks the `--timeout`
+ * the gate paces for every other test here (#1401).
  */
-const PGLITE_BOOT_MS = 120_000;
-setDefaultTimeout(PGLITE_BOOT_MS);
+const PGLITE_BOOT_MS = paced(120_000);
 
 const harness: KeyedHarness = {
   async driver(): Promise<JobDriver> {
@@ -104,7 +98,7 @@ let app: PgliteClient | undefined;
 beforeEach(async () => {
   driver = await harness.driver();
   installJobDriver(driver);
-});
+}, PGLITE_BOOT_MS);
 
 afterEach(() => {
   resetLifecycle();
@@ -349,47 +343,55 @@ async function drainedMidTurn(): Promise<DrainedConsumer> {
 }
 
 describe('a consumer under a drain', () => {
-  test('the drain aborts the body with X_DRAINING and the attempt is not counted', async () => {
-    const drained = await drainedMidTurn();
+  test(
+    'the drain aborts the body with X_DRAINING and the attempt is not counted',
+    async () => {
+      const drained = await drainedMidTurn();
 
-    const reason = drained.reason();
-    if (!isUltimateError(reason)) return expect.unreachable(`signal reason ${String(reason)}`);
-    expect(reason.code).toBe('X_DRAINING');
-    // One attempt allowed: a counted one would have dead-lettered the consumer here.
-    const row = await rowOf(driver, drained.jobId);
-    expect(row.state).toBe('ready');
-    expect(row.attempt).toBe(0);
-    expect(await driver.introspect?.deadLetters()).toEqual([]);
-  });
+      const reason = drained.reason();
+      if (!isUltimateError(reason)) return expect.unreachable(`signal reason ${String(reason)}`);
+      expect(reason.code).toBe('X_DRAINING');
+      // One attempt allowed: a counted one would have dead-lettered the consumer here.
+      const row = await rowOf(driver, drained.jobId);
+      expect(row.state).toBe('ready');
+      expect(row.attempt).toBe(0);
+      expect(await driver.introspect?.deadLetters()).toEqual([]);
+    },
+    PGLITE_BOOT_MS,
+  );
 
-  test('the drained turn commits nothing, and the next run resumes from the last finished batch', async () => {
-    const drained = await drainedMidTurn();
+  test(
+    'the drained turn commits nothing, and the next run resumes from the last finished batch',
+    async () => {
+      const drained = await drainedMidTurn();
 
-    const [refusal] = drained.refusals;
-    if (!isUltimateError(refusal)) return expect.unreachable(`refusal ${String(refusal)}`);
-    expect(refusal.code).toBe('X_DRAINING');
-    const items = async (): Promise<number[]> =>
-      (
-        await drained.client.query<{ item: number }>({
-          text: 'select item from recipe_items order by item',
-          values: [],
-        })
-      ).map((row) => row.item);
-    const cursor = async (): Promise<number | undefined> =>
-      (
-        await drained.client.query<{ cursor: number }>({
-          text: 'select cursor from recipe_cursors',
-          values: [],
-        })
-      )[0]?.cursor;
-    expect(await items()).toEqual([1, 2]);
-    expect(await cursor()).toBe(2);
+      const [refusal] = drained.refusals;
+      if (!isUltimateError(refusal)) return expect.unreachable(`refusal ${String(refusal)}`);
+      expect(refusal.code).toBe('X_DRAINING');
+      const items = async (): Promise<number[]> =>
+        (
+          await drained.client.query<{ item: number }>({
+            text: 'select item from recipe_items order by item',
+            values: [],
+          })
+        ).map((row) => row.item);
+      const cursor = async (): Promise<number | undefined> =>
+        (
+          await drained.client.query<{ cursor: number }>({
+            text: 'select cursor from recipe_cursors',
+            values: [],
+          })
+        )[0]?.cursor;
+      expect(await items()).toEqual([1, 2]);
+      expect(await cursor()).toBe(2);
 
-    const next = workerOn(harness, driver, 'w-replacement');
-    expect((await next.tick()).map((execution) => execution.outcome)).toEqual(['completed']);
-    // Resumed at 2, not 0 and not 4: nothing re-fetched before the cursor, no batch skipped.
-    expect(drained.fetched).toEqual([0, 2, 2, 4, 6]);
-    expect(await items()).toEqual(ITEMS);
-    expect(await cursor()).toBe(6);
-  });
+      const next = workerOn(harness, driver, 'w-replacement');
+      expect((await next.tick()).map((execution) => execution.outcome)).toEqual(['completed']);
+      // Resumed at 2, not 0 and not 4: nothing re-fetched before the cursor, no batch skipped.
+      expect(drained.fetched).toEqual([0, 2, 2, 4, 6]);
+      expect(await items()).toEqual(ITEMS);
+      expect(await cursor()).toBe(6);
+    },
+    PGLITE_BOOT_MS,
+  );
 });

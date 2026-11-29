@@ -387,6 +387,7 @@ describe('this repository', () => {
         'src/outbound-errors.ts',
         'src/schema-error-codes.ts',
         'src/secrets-errors.ts',
+        'src/test-pace.ts',
       ]);
       expect(measured.get('packages/i18n')).toEqual(['src/errors.ts', 'src/framework.ts']);
       expect(measured.get('packages/money')).toEqual(['src/errors.ts']);

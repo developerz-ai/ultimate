@@ -9,29 +9,39 @@ name: deploy-docs-site
 # points the domain's DNS at Pages and enables Pages for the repository — the one outward-facing
 # act this workflow cannot take on its own. Unset, every run of this workflow is a skipped job and
 # nothing is built or published. `scripts/ci-workflow-shape-docs.test.ts` holds that gate on every
-# job, and holds the triggers to the two below.
+# job, and holds the trigger to the one below.
 #
-# Triggered as deploy-social-demo.yml is: by ci.yml FINISHING green on main, for exactly the
-# commit it judged, or by hand. Never by a push or a pull request of its own. And, as it does, it
-# publishes only when a path the site is built from changed since the last green run of this
-# workflow, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`); every doubt and
-# every dispatch publish.
-run-name: deploy-docs-site ${{ github.event.workflow_run.head_sha || github.sha }}
+# Triggered by every ci.yml run on main that COMPLETES, whatever its conclusion — `workflow_run`
+# filters on completion, never on the verdict — and by nothing else: never a push, a pull request
+# or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
+# job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
+# commit ci judged, and publishes only when a path the site is built from changed since the last
+# green run of this workflow, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`);
+# every doubt publishes.
+#
+# BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. A ci run that was itself a
+# dispatch always publishes. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
+# #164/#165, actions/cache-poisoning/poisonable-step): a dispatch runs this workflow in the
+# dispatched ref's own context, with that branch's cache scope writable, and the job below checks
+# out a commit and runs its code. Under `workflow_run` alone the commit is one ci judged on main,
+# from this repository — the job's `if:` says so before a step runs — so no code from an unchecked
+# ref executes here, and the build restores no cache at all (below).
+# `scripts/ci-workflow-shape-docs.test.ts` holds the trigger, the gate and the cache-free build.
+run-name: deploy-docs-site ${{ github.event.workflow_run.head_sha }}
 
 on:
-  # Not the insecure shape: every job is gated on `workflow_run.event == 'push'`
-  # from this repository, so no fork's pull request reaches it.
+  # Not the insecure shape: every job is gated on a ci run started by a push or a dispatch of
+  # THIS repository, so no fork's pull request reaches it.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [ci]
     types: [completed]
     branches: [main]
-  workflow_dispatch:
 
 # One deployment at a time, and never cancel one mid-flight: Pages takes the newest artifact.
 concurrency:
   # Keyed on what triggered ci: a scheduled ci run, every job here skipped, must never replace a
   # push's deploy pending in the group.
-  group: deploy-docs-site-${{ github.event.workflow_run.event || github.event_name }}
+  group: deploy-docs-site-${{ github.event.workflow_run.event }}
   cancel-in-progress: false
 
 permissions:
@@ -46,10 +56,10 @@ jobs:
   build:
     if: >-
       vars.DOCS_SITE_ORIGIN != '' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -57,11 +67,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
-      # Only a commit ON main publishes: a dispatch from a branch builds that branch, and its
-      # pages would replace the manual every visitor reads. Fails closed on an API error.
+      # Only a commit ON main publishes: a branch's pages would replace the manual every visitor
+      # reads. `branches: [main]` filters ci's head branch; this reads the commit itself, and fails
+      # closed on an API error.
       # The commit is handed on as a step OUTPUT, never through $GITHUB_ENV: an env-file write in a
       # workflow_run job is code a later step's shell runs (zizmor's github-env).
       - name: on main
@@ -73,7 +84,7 @@ jobs:
           sha="$(git rev-parse HEAD)"
           ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${sha}" --jq .ahead_by || echo 1)"
           if [ "$ahead" != 0 ]; then
-            echo "::error::${sha} is not on main (${ahead} commit(s) main does not have) — not publishing. Dispatch this workflow from main."
+            echo "::error::${sha} is not on main (${ahead} commit(s) main does not have) — not publishing. Dispatch ci from main: gh workflow run ci.yml --ref main"
             exit 1
           fi
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
@@ -111,7 +122,13 @@ jobs:
           echo "::error::${CHECK} concluded '${conclusion:-no verdict}' for ${SHA} (${REUSED_BY}: '${reused:-no verdict}') — not publishing."
           exit 1
 
-      - uses: ./.github/actions/setup
+      # Bun alone, never the setup composite: it restores ~/.bun/install/cache, an entry any job in
+      # the default branch's cache scope can write, into the job whose artifact Pages publishes.
+      # No cache here at all — deploy-social-demo.yml's rule. `deploy-due.ts` imports nothing.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
 
       # Did anything the site is built from change since the last green publish? Fail-open: every
       # `gh` failure is "no baseline" or "no comparison", and both publish.
@@ -120,11 +137,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.on-main.outputs.sha }}
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -uo pipefail
           if [ "$EVENT" = workflow_dispatch ]; then
-            echo "a dispatch always publishes"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "a dispatched ci run always publishes"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-docs-site.yml --branch main \
             --status success --limit 20 --json displayTitle \
@@ -138,6 +155,12 @@ jobs:
           echo "last publish: ${base:-none}; $(jq -r '.summary' "$RUNNER_TEMP/due.json")"
           jq -r '.data.shipped[:20][] | "  " + .' "$RUNNER_TEMP/due.json"
           echo "due=$(jq -r '.data.due' "$RUNNER_TEMP/due.json")" >> "$GITHUB_OUTPUT"
+
+      # The composite was also the install, and `bunx x build` is this workspace's CLI. From the
+      # committed lock, uncached (a cold install, paid only by a run that publishes).
+      - name: install from the committed lockfile
+        if: steps.due.outputs.due != 'false'
+        run: bun install --frozen-lockfile
 
       # `ULTIMATE_ENV=production`: robots.txt and llms.txt fail closed everywhere else, so a build
       # without it would tell every crawler to skip the site this exists to get indexed. CNAME is

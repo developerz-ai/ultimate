@@ -12,7 +12,7 @@ A deletion that is not breaking does not wait here — it belongs in [`07-cleanu
 | # | Delete / collapse | Where | Guard keeping it gone |
 |---|---|---|---|
 | M1 | action/query tool projection twins (O-tool): `toMcpTool`, `toMcpTools`, `McpToolDescriptor` (+ its dead `action` field `:27`); `toQueryTool`, `toQueryTools`, `QueryToolDescriptor`; `.tool()` returns mcp's projection | `packages/action/src/mcp-tool.ts`, `packages/query/src/mcp-tool.ts`, `action/src/facade.ts:36` | parity test: `.tool()` deep-equals the `tools/list` entry |
-| M2 | `assertEnvExample` + export | `packages/core/src/env-example.ts:124`, `core/src/index.ts:199` | declaration-readers-style rule: a core export throwing a registered code has a non-test caller |
+| M2 | `assertEnvExample` + export | `packages/core/src/env-example.ts` (as found), `core/src/index.ts:199` | declaration-readers-style rule: a core export throwing a registered code has a non-test caller |
 | M3 | aliases: `nearest` (`cli/src/parse.ts:17`, `cli/src/index.ts:126`), `toolFromQuery` (`mcp/src/from-action.ts:189`), manifest `contentHash` (`manifest/src/build.ts:114` → `fingerprint`), three `isExposed` wrappers (`action/src/mcp-tool.ts:83`, `query/src/mcp-tool.ts:90`, `mcp/src/from-action.ts:105`) | — | `declaration-readers` + unused-export check |
 | M4 | `McpExposure.name` (never settable) + `primitive.mcp?.name ??` branch | `mcp/src/from-action.ts:52,114`, `mcp/src/projectable.ts:152` | `declaration-readers` (field read but never written → finding) — extend the guard for this shape |
 | M5 | action/query `deprecation` re-exports (moved to core in 07 T2) | `packages/{action,query}/src/index.ts` | `HELPER_HOMES` |

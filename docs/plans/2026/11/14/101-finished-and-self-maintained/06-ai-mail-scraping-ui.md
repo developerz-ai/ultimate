@@ -6,7 +6,7 @@
 - `packages/ai/src/gateway.ts:270` — A1. Fallback across providers belongs to `generate` alone; no cross-model fallback, provider parameters not passed through. Two adopters wrote their own routing (4,533 and ~1,950 LOC).
 - `packages/ai/src/` prompt cache — A2. **Falsified 2026-11-15**: shipped in 31.23.0 as provider rows (`openAiProvider({ baseUrl, promptCache: { rules } })`, `prompt-cache.ts` `promptCacheRule`); the gap note predates it.
 - `packages/mail/src/` — M1. Delivery events only (`*-event-receiver.ts`); no inbound. The one mail-using app parses inbound itself.
-- `packages/scraping/src/cdp-target.ts:200-430` (11), `html-target.ts:370,393` — S1. `NotImplementedError` on the port.
+- `packages/scraping/src/cdp-target.ts` (as found) (11), `html-target.ts:370,393` — S1. `NotImplementedError` on the port.
 - `packages/ui/src/` — U1. a11y roles deferred (2026/11/11 slice 15 T3); touch-drag proofs (2026/11/02 slice 38).
 - `packages/admin/src/` — U2. `search_tsv` (2026/11/11 slice 15 D1). Ranked order deferred: `ts_rank` is a computed value the keyset cursor cannot carry (`packages/entity/src/query.ts:93`), and the memory driver refuses `matches` by design; sweep 3 ships the tsv path ordered by the resource's default sort, substring fill kept.
 - `packages/notify/src/`, `packages/pwa/src/`, `packages/flags/src/` — N1. Imported by 0, 0 and 0 of 10 apps.

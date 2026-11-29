@@ -14,12 +14,12 @@
 | `wiki/Known-Gaps.md:36,130` | default flips "in the next major" | two majors have passed and `packages/render/src/render-isr-key.ts:22` still keys on the whole query. Decided: flip, in [`35-fix-isr-default.md`](35-fix-isr-default.md), which removes these rows |
 | `wiki/Known-Gaps.md:125,129-139` | `main`, no published release | stamp each with its release from `CHANGELOG.md` (first checked: 27.8.1) |
 | `wiki/Known-Gaps.md:3,90,94` | whole-page stamp `As of 2026-10-07` | per-row stamps already exist; drop the page stamp, it reads as a promise about every row |
-| `wiki/MCP-And-AI.md:224` | `As of Unreleased` | shipped, `CHANGELOG.md:5542`. Stamp the version |
+| `wiki/MCP-And-AI.md:224` | `As of Unreleased` | shipped, `CHANGELOG.md` (as found). Stamp the version |
 | `wiki/Migrating-An-Existing-App.md:427` | "next major closes it, not yet tagged", action on 21.x | shipped. Say the version; keep the action as a pinned-below note |
 | `wiki/Home.md:55` | tutorials 2–5 were run on 1.1.0 | replace after the re-run below |
 | `wiki/Tutorial-02-First-Feature.md:5`, `Tutorial-03:5`, `Tutorial-04:5`, `Tutorial-05:5` | same stamp | same |
-| `wiki/Tutorial-02-First-Feature.md:49,60`, `wiki/CLI-Reference.md:311` | `x g resource` writes 33, 35 with `--admin` | a run prints 38 before setup, 40 after setup, 41 with `--admin` (see Steps 2) |
-| `wiki/Tutorial-02-First-Feature.md:254-268`, `wiki/CLI-Reference.md:575` | `x verify` green, 17 of 20, e2e skipped | `✗ budgets X_BUDGET_UNMEASURED`, only `roadmap` skipped. Slice [21](21-cli-verify-and-stop.md) changes this; take the output after it lands |
+| `wiki/Tutorial-02-First-Feature.md:49,60`, `wiki/CLI-Reference.md` (as found) | `x g resource` writes 33, 35 with `--admin` | a run prints 38 before setup, 40 after setup, 41 with `--admin` (see Steps 2) |
+| `wiki/Tutorial-02-First-Feature.md:254-268`, `wiki/CLI-Reference.md` (as found) | `x verify` green, 17 of 20, e2e skipped | `✗ budgets X_BUDGET_UNMEASURED`, only `roadmap` skipped. Slice [21](21-cli-verify-and-stop.md) changes this; take the output after it lands |
 | `wiki/Testing.md:516` | `associations: { orgId }` on a `post` with no `orgId` | TS2353 under the stubbed compile. Add the column to the example |
 | `docs/idea/05-caching.md` | link to `packages/cache/src/single-flight.ts` | moved to `packages/core/src/single-flight.ts` |
 | `wiki/Timezones-And-Dates.md` | no month arithmetic | add `addMonthsInZone`, `addPlainMonths`, from `packages/time/README.md:137` |

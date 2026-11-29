@@ -523,7 +523,6 @@ export {
 // are what `x exercise` prints; `tenancy:cross` is `@ultimat3/entity`'s `CROSS_TENANT_SCOPE`.
 export type { TenantProofFinding } from './tenant-proof-report';
 export { tenantFindingLines, tenantProofFindings } from './tenant-proof-report';
-export { paced, TEST_PACE_ENV } from './test-pace';
 // `x exercise` is a test process too: it hands itself the same key, judged by the same rule.
 export { testSealKeyEnv } from './test-seal-key';
 export type {

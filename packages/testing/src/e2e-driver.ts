@@ -3,6 +3,7 @@
 // made, which is what keeps a CI box with no Chrome answering `hasE2eDriver() === false`.
 
 import { test as bunTest } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import type { A11yOptions, A11yRun } from './e2e-a11y-run';
 import { checkAllow, startA11yRun } from './e2e-a11y-run';
 import type { E2eBrowserPage, E2ePageOptions } from './e2e-page';
@@ -12,7 +13,6 @@ import { FixtureUnavailableError } from './errors';
 import { withFailureContext } from './failure-context';
 import { unavailableFixture } from './fixture-drivers';
 import { defineFixtures } from './fixtures';
-import { paced } from './test-pace';
 import type { E2eBody, E2eFixtures, PageLike } from './test-types';
 import { resetE2eDriver, useE2eDriver } from './test-types';
 

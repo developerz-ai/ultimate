@@ -28,7 +28,7 @@ Recorded objections: off the gate, and a second walker. Answers: a fourth assert
 - `packages/action/src/exercise.ts` (new) — the run loop and verdict; `tx-scope.ts` — a rolled-back scope.
 - `packages/action/src/invoke.ts:286` — a private handler-reached counter, off the barrel.
 - `packages/query/src/exercise.ts`, `contract-test.ts` (new), `.contract()` on the facade: `query` has none today.
-- `packages/cli/src/templates/action.ts:341`, query template — `target.contract({ exercise: { actor: member } })`.
+- `packages/cli/src/templates/action.ts` (as found), query template — `target.contract({ exercise: { actor: member } })`.
 - `examples/dummy/apps/web/app/posts/actions.contract.test.ts`, `dummy/social-media-clone` contract tests — pass an actor; fix what it finds.
 - `wiki/Testing.md`, `wiki/Actions.md`, `wiki/Error-Codes.md`, `wiki/Upgrading.md`, `packages/{schema,action,query}/{README,CLAUDE}.md`.
 

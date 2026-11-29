@@ -349,6 +349,8 @@ declare module '*.scss' {
 // matches a directory of that name at ANY depth, so `apps/web/site/dist/page.tsx` — an app's own
 // `/dist` route, the directory IS the URL — was a file git refused to commit and `x dev` refused to
 // reload. `packages/*/dist/` keeps a workspace's build output ignored without reaching a surface.
+// `/.claude/worktrees/`: an agent's git worktree is a whole second checkout, which `lint` (Biome
+// reads this file) and `x dev`'s watcher would otherwise take for the app's own source.
 const gitignore = (): string => `node_modules/
 .x/
 /dist/
@@ -361,6 +363,7 @@ packages/*/dist/
 playwright-report/
 test-results/
 repro/bundle-*.json
+/.claude/worktrees/
 `;
 
 // Values, not declarations — the declaration is `envSchema` and `.env.example` is its projection.

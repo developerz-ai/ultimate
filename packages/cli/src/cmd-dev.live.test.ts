@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { paced } from '@ultimat3/testing';
+import { paced } from '@ultimat3/core/test-pace';
 import { descendantsOf, leftovers, pump, reap, reapIn, waitFor } from './dev-live-fixture';
 import { processRoot } from './process-root-fixture';
 
