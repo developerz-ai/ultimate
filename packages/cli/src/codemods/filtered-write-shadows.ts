@@ -68,7 +68,7 @@ export function shadowRanges(
     return /^\s*:/.test(after) ? [open, block(open)[1]] : body(open, end + 1);
   };
   const ranges: Range[] = [];
-  const escaped = name.replace(/\$/g, '\\$');
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   for (const match of masked.matchAll(new RegExp(`(?<![\\w$.])${escaped}(?![\\w$])`, 'g'))) {
     const at = match.index;
     // A read of the name — `db.posts`, `db(…)`, `db[k]` — binds nothing.
