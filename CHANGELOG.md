@@ -10,7 +10,9 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- `x dev`'s file watcher registers a directory before listing it, so a subdirectory created in that gap (the first `x db gen` into a fresh app creates `packages/db/migrations` in one go) is watched and its writes are seen.
 
 ## Releases
 
