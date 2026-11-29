@@ -199,15 +199,21 @@ describe('unit · x new · the test stack is the checkout’s own', () => {
       bunVersion: REQUIRED_BUN,
     });
 
-  /** The compose project name and the ports the env file points at, in one scaffold. */
-  const stackOf = async (dir: string) => ({
-    name: /^name: (.+)$/m.exec(
-      await Bun.file(join(dir, 'docker/docker-compose.test.yml')).text(),
-    )?.[1],
-    ports: [
-      ...(await Bun.file(join(dir, 'docker/test-services.env')).text()).matchAll(/:(\d{4,5})\b/g),
-    ].map((match) => match[1]),
-  });
+  /**
+   * The compose project name, the host ports the compose file publishes, and the ports the env file
+   * points at, in one scaffold. Both port lists: the env file is what the suites dial, the compose
+   * file is what binds — two stacks collide on the second whatever the first says.
+   */
+  const stackOf = async (dir: string) => {
+    const compose = await Bun.file(join(dir, 'docker/docker-compose.test.yml')).text();
+    return {
+      name: /^name: (.+)$/m.exec(compose)?.[1],
+      published: [...compose.matchAll(/'127\.0\.0\.1:(\d+):\d+'/g)].map((match) => match[1]),
+      ports: [
+        ...(await Bun.file(join(dir, 'docker/test-services.env')).text()).matchAll(/:(\d{4,5})\b/g),
+      ].map((match) => match[1]),
+    };
+  };
 
   /**
    * Two parents whose roots land on different port offsets. The band is `TEST_PORT_SPREAD` wide, so
@@ -237,6 +243,13 @@ describe('unit · x new · the test stack is the checkout’s own', () => {
       expect(a?.name).not.toBe(b?.name);
       expect(a?.ports.length).toBeGreaterThan(0);
       expect(a?.ports).not.toEqual(b?.ports);
+      // Each compose file binds exactly what its env file names — one port per service, four.
+      for (const stack of [a, b]) {
+        expect(stack?.published).toHaveLength(4);
+        expect(stack?.published.toSorted()).toEqual(stack?.ports.toSorted());
+      }
+      // And no host port is bound by both: the collision itself, asked of what binds.
+      expect(a?.published.filter((port) => b?.published.includes(port))).toEqual([]);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

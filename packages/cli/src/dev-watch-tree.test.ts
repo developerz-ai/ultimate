@@ -245,11 +245,12 @@ describe('watchTree', () => {
   // was in neither the listing nor an event — unwatched for good, every later migration unseen.
   test('a directory made while its parent is being watched is watched too', () => {
     const root = tree('mkdir-race');
+    const seen: string[] = [];
     const watchers = fakeWatchers(root);
     const handle = watchTree({
       root,
       debounceMs: 1,
-      onChange: () => undefined,
+      onChange: (file) => seen.push(file),
       watchDirectory: (absolute, listener) => {
         if (absolute === join(root, 'packages/db')) mkdirSync(join(absolute, 'migrations'));
         return watchers.watchDirectory(absolute, listener);
@@ -258,6 +259,12 @@ describe('watchTree', () => {
     mkdirSync(join(root, 'packages/db'), { recursive: true });
     watchers.fire('', 'rename', 'packages');
     expect(handle.directories()).toContain('packages/db/migrations');
+    // Held is not heard: a descriptor whose listener drops the save is the same lost migration.
+    jest.advanceTimersByTime(100);
+    seen.length = 0;
+    watchers.fire('packages/db/migrations', 'change', '0001.sql');
+    jest.advanceTimersByTime(100);
+    expect(seen).toEqual(['packages/db/migrations/0001.sql']);
     handle.close();
     rmSync(root, { recursive: true, force: true });
   });

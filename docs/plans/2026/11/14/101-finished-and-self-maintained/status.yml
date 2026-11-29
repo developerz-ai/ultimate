@@ -5,7 +5,7 @@ created_by: sebi
 worked_by: "sebi"              # executor fills with their git user.name
 owner: sebi
 percent: 90
-current_focus: "superseded by 2026/11/27/101-finish-ultimate-close-issues, which finished at 31.54.0. Open rows moved to wiki/Known-Gaps.md (Carried from the 2026-11 plans): the seven-night flake bar (slice 10) and the maintainer app closing the loop (slice 12). Slices 08 and 09 shipped in this tree."
+current_focus: "superseded by 2026/11/27/101-finish-ultimate-close-issues, which finished at 31.54.0. Open rows moved to wiki/Known-Gaps.md (Carried from the 2026-11 plans): the four-green-weekly-runs flake bar (slice 10) and the maintainer app closing the loop (slice 12). Slices 08 and 09 shipped in this tree."
 slices:
   - file: 01-production-hotfixes.md
     tier: 3
