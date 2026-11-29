@@ -157,16 +157,16 @@ describe('unit · what RFC 6455 forbids is refused, not read', () => {
 });
 
 describe('unit · fragments are appended in place', () => {
-  test('empty continuations are skipped and 50 000 one-byte fragments join in linear time', () => {
+  test('empty continuations are skipped and 200 000 one-byte fragments join in linear time', () => {
     const parts: Uint8Array[] = [serverFrame(1, text('{'), false)];
     for (let i = 0; i < 1_000; i += 1) parts.push(serverFrame(0, new Uint8Array(0), false));
-    for (let i = 0; i < 50_000; i += 1) parts.push(serverFrame(0, text('a'), false));
+    for (let i = 0; i < 200_000; i += 1) parts.push(serverFrame(0, text('a'), false));
     parts.push(serverFrame(0, text('}'), true));
     const wire = concat(...parts);
     const started = performance.now();
     const read = wsReader(1 << 20).push(wire);
     const took = performance.now() - started;
-    expect(messages(read.events)).toEqual([`{${'a'.repeat(50_000)}}`]);
+    expect(messages(read.events)).toEqual([`{${'a'.repeat(200_000)}}`]);
     // Quadratic copying of the fragment list took seconds here; linear takes milliseconds.
     expect(took).toBeLessThan(1_000);
   });

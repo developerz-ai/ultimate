@@ -24,15 +24,15 @@ const heard = (socket: ReturnType<typeof cdpSocket>): Promise<string> =>
     socket.transport.onclose = () => resolve('<closed>');
   });
 
-/** `Bun.connect` to loopback, whatever host the URL names, trusting `ca` when given. */
+/** `Bun.connect` to loopback, with a kernel that takes at most `accept` bytes per write. */
 const loopbackDial =
-  (ca?: string, accept = Number.POSITIVE_INFINITY): CdpSocketDial =>
+  (accept = Number.POSITIVE_INFINITY): CdpSocketDial =>
   ({ port, tls, handlers }) => {
     let drain = (): void => undefined;
     return Bun.connect({
       hostname: '127.0.0.1',
       port,
-      ...(tls === undefined ? {} : { tls: { ...tls, ...(ca === undefined ? {} : { ca }) } }),
+      ...(tls === undefined ? {} : { tls }),
       socket: {
         data: (_s, bytes) => handlers.data(bytes),
         drain: () => handlers.drain(),
@@ -57,12 +57,14 @@ const loopbackDial =
     });
   };
 
-describe('unit · the remote CDP socket over TLS, with credentials in the URL', () => {
-  test('wss:// verifies the named host, sends percent-decoded userinfo as Basic, and round-trips', async () => {
-    const minted = await selfSignedCert('browser.test');
-    const server = serve(upgraded, echo, minted);
-    const socket = cdpSocket(`wss://ag%40ent:p%3Ass@browser.test:${String(server.port)}/cdp`, {
-      dial: loopbackDial(minted.cert),
+describe('unit · the remote CDP socket over TLS, through the default dial', () => {
+  // `localhost` resolves to the loopback listener, so the PRODUCTION `Bun.connect` path dials it;
+  // the only test seam is `ca`, the root the socket trusts besides the system's.
+  test('wss:// to a certificate for the host upgrades, with percent-decoded userinfo as Basic', async () => {
+    const minted = await selfSignedCert('localhost');
+    const server = serve(upgraded, echo, minted, 'localhost');
+    const socket = cdpSocket(`wss://ag%40ent:p%3Ass@localhost:${String(server.port)}/cdp`, {
+      ca: minted.cert,
     });
     const answer = heard(socket);
     socket.transport.send('{"id":1}');
@@ -71,16 +73,25 @@ describe('unit · the remote CDP socket over TLS, with credentials in the URL', 
     socket.transport.close();
   });
 
-  test('wss:// to a certificate nobody trusts never upgrades', async () => {
+  test('wss:// to a trusted certificate for ANOTHER host never upgrades', async () => {
     const minted = await selfSignedCert('browser.test');
-    const server = serve(upgraded, echo, minted);
-    const socket = cdpSocket(`wss://browser.test:${String(server.port)}/cdp`, {
-      dial: loopbackDial(),
-    });
+    const server = serve(upgraded, echo, minted, 'localhost');
+    const socket = cdpSocket(`wss://localhost:${String(server.port)}/cdp`, { ca: minted.cert });
     const closed = heard(socket);
     socket.transport.send('{}');
     expect(await closed).toBe('<closed>');
     expect(socket.failure()).toBeDefined();
+    expect(server.requests).toEqual([]);
+  });
+
+  test('wss:// to a certificate nobody trusts never upgrades', async () => {
+    const minted = await selfSignedCert('localhost');
+    const server = serve(upgraded, echo, minted, 'localhost');
+    const socket = cdpSocket(`wss://localhost:${String(server.port)}/cdp`);
+    const closed = heard(socket);
+    socket.transport.send('{}');
+    expect(await closed).toBe('<closed>');
+    expect(server.requests).toEqual([]);
   });
 });
 
@@ -88,7 +99,7 @@ describe('unit · a short write keeps its suffix for drain', () => {
   test('the upgrade request and every frame arrive whole, in order, three bytes per write', async () => {
     const server = serve(upgraded, (text) => (text === 'third' ? echo('done') : []));
     const socket = cdpSocket(`ws://127.0.0.1:${String(server.port)}/devtools/browser/abc`, {
-      dial: loopbackDial(undefined, 3),
+      dial: loopbackDial(3),
       headers: { 'X-Provider-Key': 'k-123' },
     });
     const done = heard(socket);

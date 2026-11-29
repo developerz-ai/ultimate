@@ -9,7 +9,9 @@ import { ERROR_DOCS_URL } from '@ultimat3/core';
 import type { Finding } from './output';
 import { posixRelative } from './posix-path';
 import { quoteArg } from './shell-quote';
-import { buildInfoPath, outputOptions, readTsconfig } from './tsconfig-effective';
+import type { EffectiveConfig } from './tsconfig-effective';
+import { buildInfoPath, createTsconfigReader, readTsconfig } from './tsconfig-effective';
+import { isMember } from './tsconfig-membership';
 
 interface Project {
   readonly config: string;
@@ -17,7 +19,10 @@ interface Project {
   readonly solution: boolean;
   readonly references: readonly string[];
   readonly buildInfo: string;
+  readonly effective: EffectiveConfig;
 }
+
+type Read = (path: string) => Promise<Record<string, unknown>>;
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -43,31 +48,44 @@ async function configOf(from: string, path: string): Promise<string> {
     : join(target, 'tsconfig.json');
 }
 
-async function readProject(config: string): Promise<Project | undefined> {
-  const payload = await readTsconfig(config);
+async function readProject(
+  config: string,
+  read: Read,
+  effectiveOf: (config: string) => Promise<EffectiveConfig>,
+): Promise<Project | undefined> {
+  const payload = await read(config);
   if (Object.keys(payload).length === 0) return undefined;
-  const files = payload['files'];
   const references = Array.isArray(payload['references']) ? payload['references'] : [];
+  const effective = await effectiveOf(config);
+  const { files, include } = effective.membership;
   return {
     config,
-    solution: Array.isArray(files) && files.length === 0 && payload['include'] === undefined,
+    solution: files !== undefined && files.length === 0 && include === undefined,
     references: await Promise.all(
       references.flatMap((entry) => {
         const path = str(record(entry)['path']);
         return path === undefined ? [] : [configOf(config, path)];
       }),
     ),
-    buildInfo: buildInfoPath(config, await outputOptions(config)),
+    buildInfo: buildInfoPath(config, effective.options),
+    effective,
   };
 }
 
-/** Every project the root's graph reaches, the root first. */
+/** Every project the root's graph reaches, the root first; each config read once per run. */
 async function walk(root: string): Promise<readonly Project[]> {
+  const reads = new Map<string, Promise<Record<string, unknown>>>();
+  const read: Read = (path) => {
+    const known = reads.get(path) ?? readTsconfig(path);
+    reads.set(path, known);
+    return known;
+  };
+  const effectiveOf = createTsconfigReader(read);
   const seen = new Map<string, Project | undefined>();
   const queue = [join(root, 'tsconfig.json')];
   for (let config = queue.shift(); config !== undefined; config = queue.shift()) {
     if (seen.has(config)) continue;
-    const project = await readProject(config);
+    const project = await readProject(config, read, effectiveOf);
     seen.set(config, project);
     if (project !== undefined) queue.push(...project.references);
   }
@@ -141,13 +159,16 @@ export function declarationOutputs(
 }
 
 /**
- * Whether the caller must repair this record. Not when the source is gone: a renamed or deleted
- * file's declaration is no longer required, and the rebuild its absence triggers drops it. Every
+ * Whether the caller must repair this record. Not when the source is gone, or no longer one of the
+ * project's root files by its CURRENT `files`/`include`/`exclude` (the build info's `root` is the
+ * last build's list until tsc rebuilds): that declaration is no longer required. Every
  * other missing one is held — `tsc -b` re-emits a declaration only when its text changes, so not
  * for a project that owes errors, rebuilds for another file's edit, or rebuilds for an edit to the
  * very source whose declaration is gone but reads the same (#1413 review, pinned in the test).
  */
-async function owed(recorded: RecordedOutput): Promise<boolean> {
+async function owed(recorded: RecordedOutput, project: Project): Promise<boolean> {
+  const { membership, options } = project.effective;
+  if (!isMember(recorded.source, membership, options, dirname(project.config))) return false;
   if (!(await Bun.file(recorded.source).exists())) return false;
   return !(await Bun.file(recorded.output).exists());
 }
@@ -159,7 +180,7 @@ async function missingOutputs(project: Project): Promise<readonly string[]> {
     dirname(project.buildInfo),
     dirname(project.config),
   );
-  const owing = await Promise.all(recorded.map(owed));
+  const owing = await Promise.all(recorded.map((entry) => owed(entry, project)));
   return recorded.filter((_, i) => owing[i] === true).map((entry) => entry.output);
 }
 

@@ -93,6 +93,7 @@ export function rawServer(
   answer: (key: string, request: string) => string | undefined,
   reply: (text: string) => readonly Uint8Array[],
   tls?: { readonly key: string; readonly cert: string },
+  hostname = '127.0.0.1',
 ): RawServer {
   let dials = 0;
   const requests: string[] = [];
@@ -109,7 +110,7 @@ export function rawServer(
     }
   };
   const server = Bun.listen<Conn>({
-    hostname: '127.0.0.1',
+    hostname,
     port: 0,
     ...(tls === undefined ? {} : { tls }),
     socket: {

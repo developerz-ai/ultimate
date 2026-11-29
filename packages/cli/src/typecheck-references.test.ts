@@ -127,6 +127,30 @@ describe('unit · a referenced project trusted while its declarations are missin
     }
   }, 60_000);
 
+  // A source taken out of the project by its config, still on disk: the build info's `root` lists
+  // it until tsc rebuilds, so membership is asked of the CURRENT config (#1413 re-review).
+  test('a source the config now excludes does not block, and tsc -b rebuilds past it', async () => {
+    const root = await solution();
+    try {
+      expect((await tscB(root)).code).toBe(0);
+      const own = JSON.parse(await Bun.file(join(root, 'a/tsconfig.json')).text());
+      await Bun.write(
+        join(root, 'a/tsconfig.json'),
+        JSON.stringify({ ...own, exclude: ['src/deep/more.ts'] }),
+      );
+      await rm(join(root, 'a/dist/deep/more.d.ts'));
+      // The stale record, pinned: tsc 7 has not rewritten `root` yet.
+      const info = await Bun.file(join(root, 'a/tsconfig.tsbuildinfo')).text();
+      expect(info).toContain('./src/deep/more.ts');
+      expect(await incompleteReferenceFindings(root, RERUN)).toEqual([]);
+      expect((await tscB(root)).code).toBe(0);
+      const rebuilt = await Bun.file(join(root, 'a/tsconfig.tsbuildinfo')).text();
+      expect(rebuilt).not.toContain('./src/deep/more.ts');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   // "Due to be rebuilt" excuses nothing: tsc 7 writes a declaration only when its text changes,
   // so an edit after the build that leaves `index.d.ts` reading the same never brings it back.
   test('a rebuild that would not re-emit the missing declaration still blocks', async () => {

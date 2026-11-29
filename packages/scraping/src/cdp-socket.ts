@@ -49,7 +49,7 @@ export interface CdpSocketConnection {
 export type CdpSocketDial = (options: {
   readonly hostname: string;
   readonly port: number;
-  readonly tls: { readonly serverName: string } | undefined;
+  readonly tls: { readonly serverName: string; readonly ca?: string | undefined } | undefined;
   readonly handlers: {
     readonly data: (bytes: Uint8Array) => void;
     readonly drain: () => void;
@@ -65,6 +65,11 @@ export interface CdpSocketOptions {
   readonly upgradeTimeoutMs?: number | undefined;
   readonly maxMessageBytes?: number | undefined;
   readonly dial?: CdpSocketDial | undefined;
+  /**
+   * A PEM root trusted for `wss://` besides the system's — a self-hosted browser behind a private
+   * CA. The host name is verified against the certificate either way.
+   */
+  readonly ca?: string | undefined;
 }
 
 const TEXT = 0x1;
@@ -198,7 +203,9 @@ export function cdpSocket(endpoint: string, options: CdpSocketOptions = {}): Cdp
     dialer({
       hostname: url.hostname.replace(/^\[|\]$/g, ''),
       port: Number(url.port === '' ? (tls ? 443 : 80) : url.port),
-      tls: tls ? { serverName: url.hostname } : undefined,
+      tls: tls
+        ? { serverName: url.hostname, ...(options.ca === undefined ? {} : { ca: options.ca }) }
+        : undefined,
       handlers: {
         data: (bytes) => (phase === 'open' ? received(bytes) : upgrade(bytes)),
         drain: () => flush(),

@@ -1,6 +1,7 @@
-// A project's effective output options — its own `compilerOptions` over each config it `extends` —
-// and the build info path tsc derives from them. Only the four path options the declaration
-// preflight (`typecheck-references.ts`) needs, each resolved against the config that set it.
+// A project's effective config as the declaration preflight (`typecheck-references.ts`) needs it:
+// the four output path options and the `files`/`include`/`exclude` membership, each inherited
+// through `extends` and resolved against the config that set it, plus the build info path tsc
+// derives from them. One reader per run: a base every package extends is read once.
 
 // why: Bun ships no path primitives; `basename`/`dirname`/`join`/`relative`/`resolve` derive the
 // build info path exactly as tsc's `getTsBuildInfoEmitOutputFilePath` does, on the host's separator.
@@ -14,14 +15,37 @@ export interface OutputOptions {
   readonly tsBuildInfoFile?: string;
 }
 
+/** Which sources are the project's, as tsc decides it: absolute paths and absolute globs. */
+export interface Membership {
+  readonly files: readonly string[] | undefined;
+  readonly include: readonly string[] | undefined;
+  readonly exclude: readonly string[] | undefined;
+}
+
+export interface EffectiveConfig {
+  readonly options: OutputOptions;
+  readonly membership: Membership;
+}
+
 const PATH_OPTIONS = ['outDir', 'rootDir', 'declarationDir', 'tsBuildInfoFile'] as const;
+const LISTS = ['files', 'include', 'exclude'] as const;
 
 /** TS 5.5's placeholder: the project's directory wherever in the chain it is written. */
 // biome-ignore lint/suspicious/noTemplateCurlyInString: tsc's literal placeholder text, not a template
 const CONFIG_DIR = '${configDir}';
 
-/** `extends` past this depth is a cycle tsc itself refuses; this reader just stops. */
-const MAX_DEPTH = 16;
+/**
+ * A path as written, resolved against the config that wrote it — or still holding `${configDir}`,
+ * which only the extending PROJECT can answer. Kept unresolved so one memoised base serves all.
+ */
+type Written = { readonly at: string } | { readonly configDir: string };
+
+interface Layer {
+  readonly options: Readonly<Partial<Record<(typeof PATH_OPTIONS)[number], Written>>>;
+  readonly lists: Readonly<Partial<Record<(typeof LISTS)[number], readonly Written[]>>>;
+}
+
+const EMPTY: Layer = { options: {}, lists: {} };
 
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -55,34 +79,90 @@ async function extendedConfig(spec: string, dir: string): Promise<string | undef
   return undefined;
 }
 
-async function chain(config: string, projectDir: string, depth: number): Promise<OutputOptions> {
-  if (depth > MAX_DEPTH) return {};
-  const payload = await readTsconfig(config);
-  const dir = dirname(config);
-  const parents =
-    typeof payload['extends'] === 'string' ? [payload['extends']] : payload['extends'];
-  let merged: OutputOptions = {};
-  for (const spec of Array.isArray(parents) ? parents : []) {
-    if (typeof spec !== 'string') continue;
-    const parent = await extendedConfig(spec, dir);
-    if (parent !== undefined)
-      merged = { ...merged, ...(await chain(parent, projectDir, depth + 1)) };
-  }
-  const options = record(payload['compilerOptions']);
-  const own: Record<string, string> = {};
+const written = (value: string, dir: string): Written =>
+  value.startsWith(CONFIG_DIR)
+    ? { configDir: value.slice(CONFIG_DIR.length) }
+    : { at: resolve(dir, value) };
+
+const placed = (value: Written, projectDir: string): string =>
+  'at' in value ? value.at : join(projectDir, value.configDir);
+
+function ownLayer(payload: Record<string, unknown>, dir: string): Layer {
+  const compilerOptions = record(payload['compilerOptions']);
+  const options: Partial<Record<(typeof PATH_OPTIONS)[number], Written>> = {};
   for (const key of PATH_OPTIONS) {
-    const value = options[key];
-    if (typeof value !== 'string') continue;
-    own[key] = value.startsWith(CONFIG_DIR)
-      ? join(projectDir, value.slice(CONFIG_DIR.length))
-      : resolve(dir, value);
+    const value = compilerOptions[key];
+    if (typeof value === 'string') options[key] = written(value, dir);
   }
-  return { ...merged, ...own };
+  const lists: Partial<Record<(typeof LISTS)[number], readonly Written[]>> = {};
+  for (const key of LISTS) {
+    const value = payload[key];
+    if (Array.isArray(value)) {
+      lists[key] = value.flatMap((entry) =>
+        typeof entry === 'string' ? [written(entry, dir)] : [],
+      );
+    }
+  }
+  return { options, lists };
 }
 
-/** `config`'s effective path options, every `extends` applied in order, the config's own last. */
-export const outputOptions = (config: string): Promise<OutputOptions> =>
-  chain(config, dirname(config), 0);
+/**
+ * One run's reader. Each config is read and folded once, keyed by its absolute path, so a base
+ * every package extends costs one read however many paths reach it. A config already on the
+ * ACTIVE traversal path is a cycle (tsc refuses it) and contributes nothing; one reached twice
+ * through a diamond is no cycle, and is answered from the memo.
+ */
+export function createTsconfigReader(read: (path: string) => Promise<Record<string, unknown>>) {
+  const memo = new Map<string, Promise<Layer>>();
+
+  async function fold(config: string, active: ReadonlySet<string>): Promise<Layer> {
+    const payload = await read(config);
+    const dir = dirname(config);
+    const parents =
+      typeof payload['extends'] === 'string' ? [payload['extends']] : payload['extends'];
+    const path = new Set([...active, config]);
+    let merged: Layer = EMPTY;
+    for (const spec of Array.isArray(parents) ? parents : []) {
+      if (typeof spec !== 'string') continue;
+      const parent = await extendedConfig(spec, dir);
+      if (parent === undefined || path.has(parent)) continue;
+      const layer = await layerOf(parent, path);
+      merged = {
+        options: { ...merged.options, ...layer.options },
+        lists: { ...merged.lists, ...layer.lists },
+      };
+    }
+    const own = ownLayer(payload, dir);
+    return {
+      options: { ...merged.options, ...own.options },
+      lists: { ...merged.lists, ...own.lists },
+    };
+  }
+
+  function layerOf(config: string, active: ReadonlySet<string>): Promise<Layer> {
+    const known = memo.get(config);
+    if (known !== undefined) return known;
+    const folded = fold(config, active);
+    memo.set(config, folded);
+    return folded;
+  }
+
+  /** `config`'s effective options and membership, every `extends` applied, its own last. */
+  return async (config: string): Promise<EffectiveConfig> => {
+    const layer = await layerOf(config, new Set());
+    const projectDir = dirname(config);
+    const options: Record<string, string> = {};
+    for (const [key, value] of Object.entries(layer.options)) {
+      if (value !== undefined) options[key] = placed(value, projectDir);
+    }
+    const list = (key: (typeof LISTS)[number]): readonly string[] | undefined =>
+      layer.lists[key]?.map((value) => placed(value, projectDir));
+    return {
+      options,
+      membership: { files: list('files'), include: list('include'), exclude: list('exclude') },
+    };
+  };
+}
 
 /**
  * Where tsc writes `config`'s build info: `tsBuildInfoFile`; else under `outDir`, mirrored from
@@ -93,9 +173,9 @@ export function buildInfoPath(config: string, options: OutputOptions): string {
   if (options.tsBuildInfoFile !== undefined) return options.tsBuildInfoFile;
   const stem = join(dirname(config), basename(config, '.json'));
   if (options.outDir === undefined) return `${stem}.tsbuildinfo`;
-  const placed =
+  const placedAt =
     options.rootDir === undefined
       ? join(options.outDir, basename(stem))
       : resolve(options.outDir, relative(options.rootDir, stem)); // native-path: a filesystem path, resolved and stat'ed; printed only through posixRelative
-  return `${placed}.tsbuildinfo`;
+  return `${placedAt}.tsbuildinfo`;
 }

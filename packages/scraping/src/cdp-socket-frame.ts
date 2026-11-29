@@ -5,6 +5,8 @@
 // under CPU load (#1410): it reported "RSV2 and RSV3 must be clear" and "invalid opcode 5" on bytes
 // a second reader of the same TCP stream parsed cleanly, then dropped the connection.
 
+import { byteSlab } from './cdp-socket-slab';
+
 /** What the server said, in order: a whole message, a ping to answer, or the closing handshake. */
 export type WsEvent =
   | { readonly kind: 'message'; readonly text: string }
@@ -143,22 +145,20 @@ const closeViolation = (payload: Uint8Array, decoder: TextDecoder): string | und
 export function wsReader(maxBytes: number): WsReader {
   const queue = new ByteQueue();
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  // The open message's fragments, appended in place — never re-spread per fragment.
-  let parts: Uint8Array[] | undefined;
-  let partBytes = 0;
+  // The open message's bytes, in ONE slab that doubles to the cap: a message sent a byte per
+  // frame costs a few reallocations, never an array and a list entry per fragment.
+  const message = byteSlab(maxBytes);
+  let open = false;
   let violation: string | undefined;
 
-  const finish = (payloads: readonly Uint8Array[]): WsEvent | string => {
-    const whole = new Uint8Array(payloads.reduce((sum, part) => sum + part.length, 0));
-    let at = 0;
-    for (const part of payloads) {
-      whole.set(part, at);
-      at += part.length;
-    }
+  const finish = (): WsEvent | string => {
     try {
-      return { kind: 'message', text: decoder.decode(whole) };
+      return { kind: 'message', text: decoder.decode(message.bytes()) };
     } catch {
       return 'a message is not UTF-8';
+    } finally {
+      message.clear();
+      open = false;
     }
   };
 
@@ -178,20 +178,17 @@ export function wsReader(maxBytes: number): WsReader {
       if (refused === undefined) events.push({ kind: 'close' });
       else violation = refused;
     } else if (opcode === PONG) return true;
-    else if (opcode === CONTINUATION && parts === undefined) {
+    else if (opcode === CONTINUATION && !open) {
       violation = 'a continuation frame with no message open';
-    } else if (opcode !== CONTINUATION && parts !== undefined) {
+    } else if (opcode !== CONTINUATION && open) {
       violation = 'a new message began inside an unfinished one';
+    } else if (message.length + payload.length > maxBytes) {
+      violation = `a message over the ${String(maxBytes)} cap`;
     } else {
-      parts ??= [];
-      // An empty continuation carries nothing; only its FIN bit matters.
-      if (payload.length > 0) parts.push(payload);
-      partBytes += payload.length;
-      if (partBytes > maxBytes) violation = `a message over the ${String(maxBytes)} cap`;
-      else if (fin) {
-        const done = finish(parts);
-        parts = undefined;
-        partBytes = 0;
+      open = true;
+      message.append(payload);
+      if (fin) {
+        const done = finish();
         if (typeof done === 'string') violation = done;
         else events.push(done);
       }
