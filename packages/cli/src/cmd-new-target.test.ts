@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun has no temp-directory API and no recursive remove.
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
@@ -15,6 +15,8 @@ import type { CommandContext } from './command';
 import { exec } from './exec';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
+import { names } from './templates/naming';
+import { testPorts } from './templates/scaffold-test-services';
 
 /** The refused run's one finding, plus its summary: a refusal is a result, never a throw. */
 const refusalOf = async (ctx: CommandContext) => {
@@ -207,9 +209,27 @@ describe('unit · x new · the test stack is the checkout’s own', () => {
     ].map((match) => match[1]),
   });
 
+  /**
+   * Two parents whose roots land on different port offsets. The band is `TEST_PORT_SPREAD` wide, so
+   * two RANDOM roots share one 1 time in 500 by design — two `mkdtemp` parents made this test red
+   * that often (compat run 46277241383). Picked, not drawn: a derivation that ignored the root
+   * picks no second parent at all, and is as red as one whose written ports matched.
+   */
+  const parentsApart = (base: string): readonly [string, string] => {
+    const portsOf = (parent: string) => testPorts(names('bareapp'), join(parent, 'bareapp'));
+    const first = join(base, 'a');
+    const second = ['b', 'c', 'd', 'e', 'f', 'g', 'h']
+      .map((name) => join(base, name))
+      .find((parent) => !Bun.deepEquals(portsOf(parent), portsOf(first)));
+    if (second === undefined) expect.unreachable(`no root under ${base} moved the test ports`);
+    for (const parent of [first, second]) mkdirSync(parent);
+    return [first, second];
+  };
+
   test('two directories, one name: different project names and different ports', async () => {
-    const parents = [0, 1].map(() => mkdtempSync(join(tmpdir(), 'x-new-stack-')));
+    const base = mkdtempSync(join(tmpdir(), 'x-new-stack-'));
     try {
+      const parents = parentsApart(base);
       for (const parent of parents) expect((await run(parent)).ok).toBe(true);
       const [a, b] = await Promise.all(parents.map((parent) => stackOf(join(parent, 'bareapp'))));
       expect(a?.name).toStartWith('bareapp-test-');
@@ -218,7 +238,7 @@ describe('unit · x new · the test stack is the checkout’s own', () => {
       expect(a?.ports.length).toBeGreaterThan(0);
       expect(a?.ports).not.toEqual(b?.ports);
     } finally {
-      for (const parent of parents) rmSync(parent, { recursive: true, force: true });
+      rmSync(base, { recursive: true, force: true });
     }
   }, 60_000);
 

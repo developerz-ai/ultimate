@@ -135,7 +135,7 @@ The test-kit row of that plan's table shipped in 23.0.0 work (`renderView`, `run
 
 ## Carried from the 2026-11 plans
 
-`As of 2026-11-15`. The open rows of the
+`As of 2026-11-29`. The open rows of the
 [2026/11/02](https://github.com/developerz-ai/ultimate/blob/main/docs/plans/2026/11/02/101-absorb-reinvented-patterns/status.yml)
 and [2026/11/11](https://github.com/developerz-ai/ultimate/blob/main/docs/plans/2026/11/11/101-full-stack-efficiency-sweeps/status.yml)
 plans that no slice of the
@@ -160,6 +160,9 @@ step (`X_ROADMAP_TRACKER_STALE`), so this list, not a stale tracker, is where op
 | Sign-in e2e against an out-of-process stub identity provider, in the reference app | deferred | the e2e suites sign in with the development viewer, which answers only a cookie-less request under `x dev`; a stub provider is a second process the e2e harness does not start. 2026/11/11 slice 18, A7 |
 | A sync-node subscribe fixture for the deployed demo app (`dummy/social-media-clone`) | deferred | needs the app's API importable without its demo seeding side effect (`apps/web/api/index.ts`). 2026/11/11 slice 18, A8 |
 | The reference app's three hourly task + job pairs, as `cronJob()` | rejected | `cronJob()` is one job on its own cron, and `hourlyLikes` and `hourlyRetention` each enqueue two jobs; `hourlyPurge` fires a `purge()` job, a factory of its own. The reference app shows `task` here and `cronJob()` in `app/digest/jobs/send-digest.ts`. 2026/11/11 slice 18, A13 |
+| Seven-night flake bar: `flake-hunt.yml` has not been green long enough | deferred | `As of 2026-11-29`: 1 of the last 4 scheduled hunts passed (`bun run scripts/finished.ts --check`, row `tests-deterministic`, wants 4 green weekly runs in a row); the newest scheduled runs fail in the `unit` rounds and no `flake-hunt` issue is open to name the test. Read the failing round with `gh run list --workflow flake-hunt.yml --limit 10` then `gh run view <id> --log-failed`. 2026/11/14 slice 10 (its fixes shipped in #1238; the proof is the run history) |
+| The maintainer app opens releases and repairs `main` itself | deferred | `As of 2026-11-29`: the newest release PR (#1404) and the newest main-red repair (#1387) were opened by a person, so `finished.ts` row `loop-closed` is red. The platform side merged (P8); the next release due is the first the app can open, and a person cutting it keeps the row red. 2026/11/14 slice 12 |
+| Motion acceptance re-run: Windows 11 and screen recordings | deferred | `As of 2026-11-29`: #1374 closed on #1385 (motion, effects, design research, agent kit shipped); the issue's re-run on Windows 11 and the side-by-side recordings judged by a fresh reviewer are not recorded, and the planned record `motion-acceptance` under `docs/history/` was never written. Needs a Windows 11 machine and a recording rig. 2026/11/27 slice 12 |
 | One shared `OnTheWire<T>` type | deferred | named once by the tracked-app pass with no second caller measured. 2026/11/11 slice 18 |
 | The reference app's identity model (`members.userId` against `x_users.id == members.id`) | deferred | a schema change in the reference app with no defect behind it. 2026/11/11 slice 18 |
 

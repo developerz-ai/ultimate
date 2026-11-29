@@ -239,6 +239,29 @@ describe('watchTree', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  // `Bun.write('packages/db/migrations/0001.sql')` is a `mkdir -p` racing this walk. The losing
+  // interleaving, made deterministic: the child appears as its parent's descriptor is opened, and
+  // that descriptor reports nothing that came before it. Listed before it was watched, `migrations`
+  // was in neither the listing nor an event — unwatched for good, every later migration unseen.
+  test('a directory made while its parent is being watched is watched too', () => {
+    const root = tree('mkdir-race');
+    const watchers = fakeWatchers(root);
+    const handle = watchTree({
+      root,
+      debounceMs: 1,
+      onChange: () => undefined,
+      watchDirectory: (absolute, listener) => {
+        if (absolute === join(root, 'packages/db')) mkdirSync(join(absolute, 'migrations'));
+        return watchers.watchDirectory(absolute, listener);
+      },
+    });
+    mkdirSync(join(root, 'packages/db'), { recursive: true });
+    watchers.fire('', 'rename', 'packages');
+    expect(handle.directories()).toContain('packages/db/migrations');
+    handle.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
   // The root `.gitignore` is matched against ROOT-relative paths. The new directory's walk matched
   // it against paths relative to that directory, so an anchored `/build` hid `pricing/build/` —
   // saves there never reloaded until a restart — while the boot's own walk admitted it.

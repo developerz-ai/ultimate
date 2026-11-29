@@ -1,11 +1,11 @@
 plan: 101-finished-and-self-maintained
 title: "Finished and self-maintained: the last build plan before maintenance-only"
-status: in_progress        # not_started | in_progress | blocked | complete | superseded
+status: superseded         # not_started | in_progress | blocked | complete | superseded
 created_by: sebi
 worked_by: "sebi"              # executor fills with their git user.name
 owner: sebi
 percent: 90
-current_focus: "31.48.0 released (many-agent ledger); the multi-agent DX round (12 audit findings) is on its way to main, released by the maintainer app on its own. Two finished rows remain, both waiting on time or the platform: seven green flake-hunt nights, and the maintainer app opening a release PR."
+current_focus: "superseded by 2026/11/27/101-finish-ultimate-close-issues, which finished at 31.54.0. Open rows moved to wiki/Known-Gaps.md (Carried from the 2026-11 plans): the seven-night flake bar (slice 10) and the maintainer app closing the loop (slice 12). Slices 08 and 09 shipped in this tree."
 slices:
   - file: 01-production-hotfixes.md
     tier: 3
@@ -160,5 +160,5 @@ evidence:
   - "slice 31 (2026-11-17): P1–P10 filed in the maintainer platform's repository as issues 9342–9351, generic wording, evidence from this tree. P8 is already configuration here (`.dz/maintainer/maintainer.yml` releases + `.dz/briefs/release-due.md`); the gap is the platform opening the bump PR. Left: re-measure each as it lands; the staged drills for loops 1–7. Round 3 P2-A (live skips) redone on a services-reached signal: #1212."
   - "sweep 0: #1138 merged; 31.23.0 released (#1139) — registry-audit: 31/31 publishable packages are on npm at 31.23.0, every one attested; demo /readyz 200, /llms.txt 200 (2026-11-14)"
   - "sweep 0 corrections: H3 premise false (sweep used the partial index; cost was dead index entries); H7 failures already fixed on main (#1036, #1060); bench release trigger never fired (GITHUB_TOKEN); released as a minor (additive API)" 
-notes: "Written 2026-11-14 at 31.22.3 from four read-only passes: residual work in this tree, ten adopter repositories, 7–14 days of production evidence from two deployed apps, and a trace of the maintenance loop. Carries every open row of the 2026/11/02 and 2026/11/11 plans (12 step 1 marks them superseded). 90-owner-decisions.md is not a slice. Audit rounds (20) record per-round P0/P1/P2 counts and the read ledger here. Adopter letter mapping is off-tree with the owner."
-last_updated: 2026-11-19
+notes: "Superseded 2026-11-29: one ledger means one plan in flight, and the 2026/11/27 plan carried this one's tail. Slice 08 (guards run from the framework, codemods, doctor superseded table, repro bundle: cmd-upgrade-guards, cmd-upgrade-codemods, doctor-superseded, repro-archive in packages/cli/src) and slice 09 (gating migrate Job docker/helm/templates/migrate-job.yaml, 21 alert rules in alert-rules.yaml, the roll-before-migrate drill in cmd-drill.ts) are in the tree; their adopter-side and demo-rollout evidence lives off-tree and is not re-verified here. Slices 10 and 12 are Known-Gaps rows. Slices 13, 30 and 31 keep their last stated percent: their remainders sit in the infrastructure and platform repositories. Written 2026-11-14 at 31.22.3 from four read-only passes: residual work in this tree, ten adopter repositories, 7–14 days of production evidence from two deployed apps, and a trace of the maintenance loop. Carries every open row of the 2026/11/02 and 2026/11/11 plans (12 step 1 marks them superseded). 90-owner-decisions.md is not a slice. Audit rounds (20) record per-round P0/P1/P2 counts and the read ledger here. Adopter letter mapping is off-tree with the owner."
+last_updated: 2026-11-29
