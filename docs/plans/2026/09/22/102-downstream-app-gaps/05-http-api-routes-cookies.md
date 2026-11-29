@@ -6,7 +6,7 @@ Rule: an `api/**/route.ts` is a **route** whose handler reads the request itself
 for what an action structurally cannot do: raw bytes, inbound headers, a foreign protocol. It is
 declared, and never silently ignored.
 
-As of 2026-09-22 the tree reserves the file (`packages/render/src/registry.ts:33`, `CLAUDE.md:393`)
+As of 2026-09-22 the tree reserves the file (`packages/render/src/registry.ts:33`, `CLAUDE.md` (as found))
 and documents a `POST` export (`packages/http/README.md:284-310`,
 `docs/architecture/17-uploads.md:108-125`, `wiki/Known-Gaps.md:40`). `app-load.ts:166-170` imports
 the module, registers its actions and queries, and drops the method exports. Every mount list

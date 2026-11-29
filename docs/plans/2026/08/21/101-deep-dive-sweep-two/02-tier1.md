@@ -12,7 +12,7 @@
 - `packages/seo/src/sitemap.ts:75` — `locales` without `defaultLocale` emits prefixed `<loc>`s and an `x-default` pointing at the unprefixed path the sitemap never lists. Mirror `packages/seo/src/meta.ts:152-161` (`hreflangSet` takes an explicit fallback).
 
 ## Steps
-1. i18n: route both caches through `@ultimat3/core`'s `intl-cache.ts:11-25` (`cachedFormatter`, bounded at `MAX_CACHED_FORMATTERS`) keyed on `canonicalLocale(locale) ?? locale` — the shape `packages/money/src/format.ts:471-472` and `packages/time/src/zones.ts:156-157` already use. Put the bound at the cache, not at one caller.
+1. i18n: route both caches through `@ultimat3/core`'s `intl-cache.ts:11-25` (`cachedFormatter`, bounded at `MAX_CACHED_FORMATTERS`) keyed on `canonicalLocale(locale) ?? locale` — the shape `packages/money/src/format.ts` (as found) and `packages/time/src/zones.ts:156-157` already use. Put the bound at the cache, not at one caller.
 2. money `moneyNotInteger`: when the fraction digits exceed the currency exponent emit `fromDecimal('<v>', '<ccy>', { rounding: 'half-up' })`; when they fit, `{ scale: <digits> }`; when the spelling is not a plain decimal (`1e21`, non-finite), drop the `fromDecimal` offer and name `money(Math.round(…))` or the integer the caller meant.
 3. money `currency.ts`: `Object.freeze` each `TABLE` row and the exported array at declaration. `bun run frozen-records` must stay green — use the `Object.freeze<…>({…})` form it accepts.
 4. cache `purge-http.ts`: `renderThrowable(error)`.

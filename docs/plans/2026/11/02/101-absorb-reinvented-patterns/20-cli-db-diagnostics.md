@@ -23,7 +23,7 @@ Proved 2026-11-02 through `readOnlyQuery` on Postgres 17 and on PGlite: activity
 - `cli/src/cmd-db.ts:69` — `runDiagnostics`, `--json`, connects as `x db migrate` does.
 - `cli/src/db-diagnostics.ts` (new) — the terminal rendering.
 - `db/src/errors.ts:226`, the `X_DB_LOCK_TIMEOUT` fix: `x db diagnostics --json` replaces the raw `psql`; `wiki/Error-Codes.md:267`, `docs/ops/06-runbooks.md`.
-- `wiki/CLI-Reference.md:33,399`, `wiki/Observability.md`, `packages/db/README.md`, `packages/db/CLAUDE.md`, `packages/cli/CLAUDE.md`.
+- `wiki/CLI-Reference.md` (as found), `wiki/Observability.md`, `packages/db/README.md`, `packages/db/CLAUDE.md`, `packages/cli/CLAUDE.md`.
 - No reference-app use needed: not primitive-level.
 
 ## Steps

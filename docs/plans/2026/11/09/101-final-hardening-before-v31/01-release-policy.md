@@ -3,7 +3,7 @@
 > Part of [`overview.md`](overview.md). Depends on: none. Tier: `scripts/`, docs. Lands in sweep 0, before any breaking slice.
 
 ## Why
-Owner ruling 2026-11-09: this plan is the last big change; breaking changes land on `main` now and ship together as **v31, the final major**. v30.0.0 shipped 2026-11-07 (`CHANGELOG.md:303`), so today's window would refuse v31 until 2027-02-05 and `X_BREAKING_ON_MAIN` would refuse every break. Only our own apps run Ultimate in production, so the window protects no one yet. It starts protecting adopters from v31.
+Owner ruling 2026-11-09: this plan is the last big change; breaking changes land on `main` now and ship together as **v31, the final major**. v30.0.0 shipped 2026-11-07 (`CHANGELOG.md` (as found)), so today's window would refuse v31 until 2027-02-05 and `X_BREAKING_ON_MAIN` would refuse every break. Only our own apps run Ultimate in production, so the window protects no one yet. It starts protecting adopters from v31.
 
 ## Files to change
 - `scripts/lib/major-window.ts:11` — `WINDOW_OPENS_AT_MAJOR = 30` → `31`. The rest of the file (`:87`, `:116`, `:128`) keys off the constant.

@@ -38,7 +38,7 @@
 | `packages/entity/src/aggregate.ts:85-86` | `mixedCurrency` handed unit labels — a same-currency scale mix reports "2 currencies (USD, USD@6)" with a fix that leaves the mix | PLAUSIBLE |
 | `packages/policy/src/surfaces.ts:65-68` | `HttpDenial` pins `status: 403` when `problem.code` is `X_UNAUTHENTICATED` (latent: nothing renders the status) | CONFIRMED |
 | `packages/action/src/openapi.ts:80-93` | published `Problem` schema omits `issues`, `requestId`, `instance`, `meta`; pins `code` to `^X_[A-Z0-9_]+$` while `factsOf` serves any string | PLAUSIBLE |
-| `packages/policy/src/decisions.ts:84` | `memoryDecisionSink` unbounded; `audit-memory.ts` was capped for this reason | PLAUSIBLE |
+| `packages/policy/src/decisions.ts` (as found) | `memoryDecisionSink` unbounded; `audit-memory.ts` was capped for this reason | PLAUSIBLE |
 | `packages/policy/src/define.ts:65-70` | a `check` returning `undefined` → bare `TypeError` at `policy.ts:80` (fails closed, not as an `UltimateError`) | CONFIRMED |
 | `packages/http/src/config.ts:244` | `hostname` falls back to `env('HOSTNAME')` — the container id under Docker; only a direct `createServer` embedder is exposed | low confidence |
 

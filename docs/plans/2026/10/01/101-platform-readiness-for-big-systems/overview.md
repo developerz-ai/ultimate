@@ -178,7 +178,7 @@ before the second lands.
   gate against a real server as the NATS wrap had (`:71-79`), one importing file, an exact pin.
   The stub drivers stay an open ship-or-delete row in the audit plan.
 - **Owner decision carried, not taken here:** `recover: 'agent'`
-  (`packages/scraping/src/recover.ts:40-44`) is listed in
+  (`packages/scraping/src/recover.ts` (as found)) is listed in
   [`../../../09/28/101-audit-bugs-and-gaps/overview.md`](../../../09/28/101-audit-bugs-and-gaps/overview.md)
   as ship-or-delete. Evidence for *ship*: 55 of 830 monthly sessions on one integration failed on
   "a page the code does not know". Shape if shipped: an `llm()` step bounded by steps, seconds

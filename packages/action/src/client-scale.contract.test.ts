@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path joiner; `Bun.write` and `Bun.spawn` take a path already joined.
 import { join, resolve } from 'node:path';
+import { paced } from '@ultimat3/core/test-pace';
 
 const ROOT = resolve(import.meta.dir, '../../..');
 const ACTION_MODULES = 100;
@@ -117,6 +118,9 @@ const tsconfig = (): string =>
     include: ['./*.ts'],
   });
 
+/** `tsc` over the 150-module fixture, at the gate's pace. */
+const COMPILE_MS = paced(120_000);
+
 const dir = mkdtempSync(join(tmpdir(), 'x-client-scale-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -157,8 +161,12 @@ describe('contract · the typed client at 300 actions and 100 queries', () => {
     expect(Math.min(ACTION_MODULES, QUERY_MODULES)).toBeGreaterThan(47);
   });
 
-  test("rpc<Api['actions']>, queryClient<Api['queries']> and one call of each compile", async () => {
-    // The diagnostics themselves, so a red gate reads `client.ts(5,27): error TS2589: …`.
-    expect(await compile()).toBe('');
-  }, 120_000);
+  test(
+    "rpc<Api['actions']>, queryClient<Api['queries']> and one call of each compile",
+    async () => {
+      // The diagnostics themselves, so a red gate reads `client.ts(5,27): error TS2589: …`.
+      expect(await compile()).toBe('');
+    },
+    COMPILE_MS,
+  );
 });

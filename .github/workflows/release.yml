@@ -230,13 +230,14 @@ jobs:
       # credential, which npm prefers over the OIDC exchange — publish then fails
       # ENEEDAUTH on a workflow that is otherwise configured correctly. Trusted
       # publishing needs no .npmrc at all.
-      # Node must be >= 22.14.0 for trusted publishing.
+      # Node must be >= 22.14.0 for trusted publishing. The version is the repository's one Node
+      # pin, `mise.toml` (`scripts/node-pin.test.ts` holds the floor and the file).
       # No cache restored into a job that publishes: a poisoned cache entry would ship (zizmor's
       # cache-poisoning, `.github/workflows/workflow-lint.yml`). setup-node caches by default when
       # `package.json` names a package manager, so it is said out loud here.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22.14.0
+          node-version-file: mise.toml
           package-manager-cache: false
 
       # Trusted publishing needs npm >= 11.5.1; Node 22 ships an older npm.

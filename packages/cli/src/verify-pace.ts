@@ -6,7 +6,7 @@
 // five to seven times longer: the gate failed there on the deadlines, never on the code. Measured
 // once per gate, before any step runs, and applied to every one of those numbers.
 
-import { TEST_PACE_ENV } from '@ultimat3/testing';
+import { TEST_PACE_ENV } from '@ultimat3/core/test-pace';
 import { availableCpus } from './test-workers';
 
 /**
@@ -115,7 +115,7 @@ export const defaultTimeoutArgs = (pace: MachinePace | undefined): readonly stri
 
 /**
  * What a test run started at this pace is told, so its own declared deadlines stretch with it
- * (`@ultimat3/testing`'s `paced`). Set at 1 too, whenever a pace was measured: a gate nested in a
+ * (`@ultimat3/core/test-pace`'s `paced`). Set at 1 too, whenever a pace was measured: a gate nested in a
  * test must not inherit the outer run's pace as its own. Nothing when none was measured.
  */
 export const paceEnv = (pace: MachinePace | undefined): Readonly<Record<string, string>> =>

@@ -11,7 +11,7 @@ until the consuming slice lands.
   - Refuses a name or value holding `;`, `,`, CR/LF or controls.
   - Tier 0, because `http` (slice 05) and `auth` are both tier 2 and may not import each other.
 - `packages/auth/src/session.ts:272,277`, `oauth-cookie.ts:191,202` — rewritten over `serializeSetCookie`. Same bytes, pinned by the existing tests.
-- `packages/core/src/audit.ts` (new) — move `AuditOutcome`, `AuditFailure`, `AuditRecord`, `AuditSink`, `setAuditSink`/`getAuditSink`/`resetAuditSink` from `packages/action/src/audit.ts:18-107`.
+- `packages/core/src/audit.ts` (new) — move `AuditOutcome`, `AuditFailure`, `AuditRecord`, `AuditSink`, `setAuditSink`/`getAuditSink`/`resetAuditSink` from `packages/action/src/audit.ts` (as found).
   - Widen `AuditRecord` with `kind: 'action' | 'query'`.
   - Rename `action` to `name`. This is the one breaking rename, so it gets a `BREAKING —` entry for 21.0.0.
   - `@ultimat3/action` re-exports the moved names so `import { setAuditSink } from '@ultimat3/action'` keeps compiling.

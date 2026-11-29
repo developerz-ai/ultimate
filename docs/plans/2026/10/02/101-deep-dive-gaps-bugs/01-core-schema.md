@@ -6,7 +6,7 @@
 ## Files to change
 | Where | Change | Row |
 |---|---|---|
-| `packages/core/src/retry.ts:77`, `:128` | screen `attempts` and `timeBudgetMs` with `finiteCount` | `s1-t01 #4` |
+| `packages/core/src/retry.ts` (as found), `:128` | screen `attempts` and `timeBudgetMs` with `finiteCount` | `s1-t01 #4` |
 | `packages/core/src/flight-gate.ts:68` | screen `maxConcurrent` / `maxQueued` | `s1-t01` gaps |
 | `packages/core/src/context.ts:304` | child signal composes the parent's (`AbortSignal.any`) | `s2-cds #7` |
 | `packages/core/src/config.ts:304-399`, `config-merge.ts:15`, `config-site.ts:112` | list-ness / object-ness screened before use; one closed-set or boolean check per key | `s2-cds #8, #9` |

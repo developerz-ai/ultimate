@@ -34,7 +34,7 @@ No pinned step is currently passing. The two defects in the gate are the missing
 
 - `examples/dummy/apps/web/app/posts/new/page.tsx:29` and `app/posts/[id]/page.tsx:129` — both native
   forms POST to `/_x/action/<kebab>`, which **nothing mounts**. Actions project to
-  `POST /api/<resource>/<verb>` (`packages/action/src/naming.ts:56-67`); `x actions` prints
+  `POST /api/<resource>/<verb>` (`packages/action/src/naming.ts` (as found)); `x actions` prints
   `/api/posts/create` and `/api/comments/create`, matching `openapi.json`. `/posts/new` is
   `hydrate: 'never'`, so the form is the only path — the page cannot work.
   `site/pricing/page.tsx:40` gets it right via `derivePath`. Fix: use `derivePath` in both.
@@ -51,7 +51,7 @@ No pinned step is currently passing. The two defects in the gate are the missing
 | `dummy/social-media-clone/apps/web/app/friends/service.ts:115` | `unblockPerson` throws citing a framework gap that **closed**: `deleteWhere` exists (`packages/entity/src/query.ts:116,345`) and is already used at `examples/dummy/apps/web/app/posts/repo.ts:191`. Blocking is a one-way door |
 | `dummy/social-media-clone/apps/web/app/friends/repo.ts:25` | `peopleByIds` caps at 100 while `screen.ts:57-61` passes up to 300 ids; `viewOf` returns `null` and the caller filters, so friendships silently vanish with no error |
 | `dummy/social-media-clone/apps/web/app/messages/service.ts:45-60` | three awaited reads per conversation, bounded at 50 → ~152 statements per `/messages` render — the `X_N_PLUS_ONE_QUERY` shape the sibling `friends/screen.ts:41-43` explicitly avoids |
-| `dummy/social-media-clone/packages/i18n/src/index.ts:28` | `useT()` has **zero callers**; all 28 rendering files use the untyped `t`, so a mistyped key renders `⟦key⟧` instead of failing the build — contradicting lines 2 and 25-27 |
+| `dummy/social-media-clone/packages/i18n/src/index.ts` (as found) | `useT()` has **zero callers**; all 28 rendering files use the untyped `t`, so a mistyped key renders `⟦key⟧` instead of failing the build — contradicting lines 2 and 25-27 |
 | `dummy/social-media-clone/packages/mcp/src/index.ts:3` | imports `@social-media-clone/web/api/health`, a `packages/ → apps/` **upward edge** its own `CLAUDE.md:7` forbids, resolving only through the root tsconfig alias |
 | `examples/dummy/packages/mcp/src/tools.ts:97-98` | `planQuote` hardcodes `daysRemaining: 15, daysInCycle: 30` while `upgradePlan` computes both from the real cycle — the quote disagrees with the charge on every day but one |
 

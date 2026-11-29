@@ -259,6 +259,9 @@ describe('the Bun series is pinned once, in agreement', () => {
       // The file a toolchain manager reads. `engines.bun` is a RANGE, and mise resolves no Bun from
       // it: a box with mise but no `.bun-version` ran this gate on whatever Bun it carried, 1.4.0
       // among them, and went red in `browser-barrel.test.ts` over oven-sh/bun#40578 (2026-10-18).
+      // mise reads this file only because `mise.toml` enables it
+      // (`idiomatic_version_file_enable_tools`, off by default since mise 2025.10) — held by
+      // `scripts/node-pin.test.ts`.
       toolchainFile: (await slurp('.bun-version')).trim(),
     };
     for (const [path, floor] of Object.entries(await enginesFloors())) patches[path] = floor;
@@ -326,6 +329,80 @@ describe('the Bun series is pinned once, in agreement', () => {
     // `.github/workflows/deploy-social-demo.yml` builds this file on every push to main, and it
     // was the furthest thing from CI's reach: nothing exercised the series it names.
     expect(appDockerfiles()).toContain('dummy/social-media-clone/docker/Dockerfile.monorepo');
+  });
+});
+
+/**
+ * The files whose setup-bun may spell the patch: the composite every CI job starts with — the
+ * measured pin the patch test above reads — and the two jobs whose output ships (release.yml
+ * publishes, deploy-social-demo.yml builds the demo's image). Every other job names no Bun of its
+ * own: it reads `.bun-version` (`bun-version-file:`), so a bump cannot leave it behind — the docs
+ * site built on 1.4.4 after a bump would have passed every assertion above (#1403).
+ */
+const LITERAL_PIN_SITES = new Set([
+  '.github/actions/setup/action.yml',
+  '.github/workflows/release.yml',
+  '.github/workflows/deploy-social-demo.yml',
+]);
+/** compat.yml runs a matrix of Bun versions by design; its value is an expression. */
+const EXPRESSION_PIN_SITES = new Set(['.github/workflows/compat.yml']);
+
+const record = (value: unknown): Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+/** Each `oven-sh/setup-bun` step's `with` mapping in a workflow's jobs or a composite's `runs`. */
+const setupBunSteps = (document: unknown): Readonly<Record<string, unknown>>[] => {
+  const doc = record(document);
+  return [
+    record(doc['runs'])['steps'],
+    ...Object.values(record(doc['jobs'])).map((job) => record(job)['steps']),
+  ]
+    .flatMap((steps) => listOf(steps).map(record))
+    .filter((step) => String(step['uses'] ?? '').startsWith('oven-sh/setup-bun@'))
+    .map((step) => record(step['with']));
+};
+
+/** What one setup-bun step pins, or why it is wrong; `ok` is the only passing verdict. */
+const setupBunVerdict = (
+  path: string,
+  given: Readonly<Record<string, unknown>>,
+  toolchain: string,
+): string => {
+  const file = given['bun-version-file'];
+  const version = given['bun-version'];
+  if (file !== undefined) {
+    return file === '.bun-version' && version === undefined ? 'ok' : `reads ${String(file)}`;
+  }
+  if (typeof version !== 'string') return 'names no Bun: setup-bun installs `latest`';
+  if (version.startsWith('${{')) return EXPRESSION_PIN_SITES.has(path) ? 'ok' : 'an expression';
+  if (!LITERAL_PIN_SITES.has(path)) return `hard-codes ${version}: read .bun-version`;
+  return version === toolchain ? 'ok' : `hard-codes ${version}, .bun-version says ${toolchain}`;
+};
+
+describe('every setup-bun in .github reads .bun-version or names its patch', () => {
+  test('a job outside the literal sites hard-codes no Bun, and a literal site agrees', async () => {
+    const toolchain = (await slurp('.bun-version')).trim();
+    const wrong: Record<string, string> = {};
+    let steps = 0;
+    for (const pattern of [
+      '.github/workflows/*.{yml,yaml}',
+      '.github/actions/*/action.{yml,yaml}',
+    ]) {
+      for (const path of new Bun.Glob(pattern).scanSync({ cwd: ROOT, dot: true })) {
+        setupBunSteps(Bun.YAML.parse(await slurp(path))).forEach((given, at) => {
+          steps += 1;
+          const verdict = setupBunVerdict(path, given, toolchain);
+          if (verdict !== 'ok') wrong[`${path} step ${at}`] = verdict;
+        });
+      }
+    }
+    // A glob matching nothing would pass with nothing checked: six steps across five files today.
+    expect(steps).toBeGreaterThanOrEqual(6);
+    expect(setupBunVerdict('.github/workflows/x.yml', { 'bun-version': '1.4.4' }, '1.4.4')).toBe(
+      'hard-codes 1.4.4: read .bun-version',
+    );
+    expect(wrong).toEqual({});
   });
 });
 

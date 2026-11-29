@@ -15,7 +15,7 @@ The largest single blocker for a stranger, and our own adopters already vote: al
 | `CHANGELOG.md` | 1,010,748 B. A Release body is the raw section: 5,026 chars for 29.4.0, no summary |
 | support | `SECURITY.md:5-10`: latest major only. On a 5-day cadence, a fix can mean 2 majors of migration |
 | deprecation | none. `recordDeprecatedCall` itself was removed (`wiki/Upgrading.md:255`); no notice period exists |
-| who decides | `README.md:396`, `.dz/maintainer/maintainer.yml:114`: a breaking change is "the bot's call"; nothing limits how often |
+| who decides | `README.md` (as found), `.dz/maintainer/maintainer.yml:114`: a breaking change is "the bot's call"; nothing limits how often |
 
 Most of those majors were honest fixes. The fault is not the count of breaks; it is that each ships alone.
 
@@ -45,9 +45,9 @@ Most of those majors were honest fixes. The fault is not the count of breaks; it
 ## Files to change
 - `wiki/Stability.md` (new), `wiki/_Sidebar.md`, `wiki/Home.md`, `wiki/FAQ.md` — the promise: covered surface (primitive shapes, `x` CLI and `--json`, `X_*` codes, tier table, documented exports), not covered (undocumented exports, `.x/`), cadence, next date, window table.
 - `SECURITY.md:5-10` — the window.
-- `README.md:396-398`, `docs/architecture/19-cutting-a-major.md`, `PUBLISHING.md`, `.dz/briefs/release-due.md`, `.dz/maintainer/maintainer.yml:12,114` comment — the bot's call now sits inside the window.
+- `README.md` (as found), `docs/architecture/19-cutting-a-major.md`, `PUBLISHING.md`, `.dz/briefs/release-due.md`, `.dz/maintainer/maintainer.yml:12,114` comment — the bot's call now sits inside the window.
 - `scripts/release.ts:195-202` + test — the window check; `scripts/lib/release-due-rule.ts:35,242` — `major_needs_a_maintainer` becomes "next window on <date>".
-- `scripts/deprecation-window.ts` (new) + test — removal without prior `@deprecated`; `scripts/verify.ts:343` host check.
+- `scripts/deprecation-window.ts` (new) + test — removal without prior `@deprecated`; `scripts/verify.ts` (as found) host check.
 - `.github/workflows/release.yml:290` — `npm publish -w "$name"` has no `--tag`, so a maintenance release would move `latest`; derive the tag from the branch.
 - `.github/workflows/release-tag.yml`, `ci.yml` triggers — `next`, `release/*`. `scripts/registry-audit.ts:189` — audits `latest` and each open `maint-*`.
 - `scripts/changelog-check.ts` + test, `CHANGELOG.md` head, release body step — Highlights.

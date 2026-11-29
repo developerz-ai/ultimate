@@ -8,6 +8,12 @@
 // `test` is OURS (fixture-injecting); everything else passes through. Re-exported so an app
 // test has one import line, and so `expect` carries this package's matchers already installed.
 export { afterAll, afterEach, beforeAll, beforeEach, describe, expect } from 'bun:test';
+/**
+ * @deprecated Import `paced` and `TEST_PACE_ENV` from `@ultimat3/core/test-pace`, their one home
+ * since 31.54.0, where a test in any tier reads them. This second path goes when `next` merges
+ * (`scripts/lib/next-breaks-list.ts`, `#1401`).
+ */
+export { paced, TEST_PACE_ENV } from '@ultimat3/core/test-pace';
 // The two arguments `hooks.authenticate` is handed, for a test of an app's own authenticator.
 // `@ultimat3/http` is imported inside the function.
 export type { AuthRequestInit } from './auth-request';
@@ -523,7 +529,6 @@ export {
 // are what `x exercise` prints; `tenancy:cross` is `@ultimat3/entity`'s `CROSS_TENANT_SCOPE`.
 export type { TenantProofFinding } from './tenant-proof-report';
 export { tenantFindingLines, tenantProofFindings } from './tenant-proof-report';
-export { paced, TEST_PACE_ENV } from './test-pace';
 // `x exercise` is a test process too: it hands itself the same key, judged by the same rule.
 export { testSealKeyEnv } from './test-seal-key';
 export type {

@@ -27,7 +27,7 @@ them with the `file:line` that disproves each.
 
 | Fix | Primitive |
 |---|---|
-| raw inbound handler | `route` on the `api/` surface. The tree already reserves `api/**/route.ts` (`packages/render/src/registry.ts:33`, `CLAUDE.md:393`) and never mounts it |
+| raw inbound handler | `route` on the `api/` surface. The tree already reserves `api/**/route.ts` (`packages/render/src/registry.ts:33`, `CLAUDE.md` (as found)) and never mounts it |
 | human-confirmed MCP call | an `action` factory in `mcp` |
 | append-only table | an `entity` option |
 | audited read | a `query` option |
@@ -37,7 +37,7 @@ them with the `file:line` that disproves each.
 - Reference patterns:
   - blank-reason refusal: `packages/query/src/read.ts:216-226`.
   - one-list mount: `packages/cli/src/api-routes.ts:14-16`.
-  - opt-in audit: `packages/action/src/audit.ts:38-107`.
+  - opt-in audit: `packages/action/src/audit.ts` (as found).
   - existing signature check: `packages/http/src/webhook-verify.ts:117-175`.
   - model rows: `packages/ai/src/models.ts:285-321`.
 
@@ -53,13 +53,13 @@ means it removes or renames a public surface and must ride the in-progress major
 | 3 | One app MCP mount: the first `apps/*/mcp.ts`, at `config.ai.mcp.path` (`cli/src/app-mcp.ts:19,73,104-127`). `defineAppMcp({ path })` is **ignored** by the CLI (`mcp/src/app-tools.ts:79-80` vs `app-mcp.ts:120`). `include: 'exposed'` has no surface filter (`app-tools.ts:146-147`) | blocks-app | a customer `/mcp` plus a staff `/admin/mcp` | 07, 11 | **21.0.0** (`ai.mcp.path` removed) |
 | 4 | No two-step or human-confirm for mutating MCP tools (only `destructive`, `from-action.ts:96`) | workaround-exists | "agent may draft a send; a human approves it" | 07 | minor |
 | 5 | `resolveToken(token)` never sees the request (`mcp/src/transport-http.ts:62,136`). Denials are log lines only, with no app hook (`mcp/src/audit.ts:118-132`) | workaround-exists | IP allowlist on the staff surface; denials as DB rows | 07 | minor |
-| 6 | `adminMcp()` names tools `admin.action.<name>` (`admin/src/mcp-tools.ts:155,190`), resolves to empty scopes (`admin/src/mcp.ts:363`), and gates every admin action on `admin:write` (`action-gate.ts:37`) | workaround-exists | reusing the admin catalog over MCP | 10 | **21.0.0** (tool names change) |
+| 6 | `adminMcp()` names tools `admin.action.<name>` (`admin/src/mcp-tools.ts:155,190`), resolves to empty scopes (`packages/admin/src/mcp.ts` (as found)), and gates every admin action on `admin:write` (`action-gate.ts:37`) | workaround-exists | reusing the admin catalog over MCP | 10 | **21.0.0** (tool names change) |
 | 7 | A query has no audit (`wiki/Queries-And-Live-Queries.md:3`). The `audit: true` sink is action-only (`action/src/action.ts:119,352`) | workaround-exists | audit every staff read of personal data | 01, 06 | **21.0.0** (`AuditRecord.action` → `name`) |
 | 8 | No append-only table: the entity has no trigger or grant concept (`entity/src/entity.ts:65-93`), and a hand migration needs a snapshot sidecar (`wiki/Migrations-And-Backfills.md:50`) | workaround-exists | audit, evidence and ledger tables | 04 | minor |
 | 9 | Mail ships memory, log, SMTP and Resend drivers only (`mail/README.md:43-50`). No SES driver, no access to the exact MIME bytes sent, no delivery-event shape | workaround-exists | keep the exact `.eml` as evidence; ingest bounces | 01, 08 | minor |
 | 10 | `claude-opus-5-5` is not registered (`ai/src/models.ts:26-30`), and its "thinking can't be disabled" rule is not expressible (`models.ts:57-63`). `AiContentBlock` is text or tool only (`ai/src/provider.ts:32-45`) | workaround-exists | extracting data from uploaded PDFs and scans | 09 | minor |
 | 11 | No cookie setter for a loader or handler. `ctx.headers` merges with `.set` (`http/src/stages.ts:444`), so a second `Set-Cookie` overwrites the first | workaround-exists | a referral cookie set from a landing route | 01, 05 | minor + patch |
-| 12 | No month arithmetic (`time/src/index.ts:104-148`). Holidays are a flat date list (`time/src/business.ts:19-26`) | workaround-exists | monthly renewals with end-of-month clamp; multi-week recess closures | 02 | minor |
+| 12 | No month arithmetic (`packages/time/src/index.ts` (as found)). Holidays are a flat date list (`time/src/business.ts:19-26`) | workaround-exists | monthly renewals with end-of-month clamp; multi-week recess closures | 02 | minor |
 | 13 | Two default-locale sources. `AppConfig.defaultLocale` and `locales` are read only by their own validation (`core/src/config.ts:333`), while the runtime reads `defineCatalogs({ default })` (`cli/src/app-load.ts:146`). `x i18n add` copies source values unmarked (`cli/src/i18n-audit.ts:188-190`) | papercut | a non-`en` default locale | 01, 12 | **21.0.0** (config keys removed) |
 | 14 | The scaffold Dockerfile runs `USER bun` and chowns `/app/.x` to it (`templates/scaffold-container.ts:66-68`). Its Helm values run as `65532` (`templates/scaffold-helm.ts:44-47`) | papercut (deploy risk) | first deploy | 12 | patch |
 | 15 | A route importing `repo` passes the gate. `isDbSpecifier` only knows `db` (`cli/src/app-boundaries.ts:55-59`), and the scaffold's own dashboard does it (`templates/scaffold-dashboard-example.ts:39`) | papercut | the "Data" row in the scaffold's AGENTS.md | 12 | patch |

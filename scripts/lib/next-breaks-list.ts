@@ -284,6 +284,18 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
       { path: KNOWN_GAPS, anchor: 'Requiring `v` flips on `next`' },
     ],
   },
+  {
+    ids: '#1401',
+    title: '`paced` and `TEST_PACE_ENV` leave `@ultimat3/testing`',
+    change:
+      'importing either from `@ultimat3/testing` stops compiling; `@ultimat3/core/test-pace` is their one home since 31.54.0',
+    sources: [
+      {
+        path: 'packages/testing/src/index.ts',
+        anchor: "export { paced, TEST_PACE_ENV } from '@ultimat3/core/test-pace';",
+      },
+    ],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

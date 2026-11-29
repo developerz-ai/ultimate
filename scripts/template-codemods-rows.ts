@@ -32,6 +32,11 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
+  ...['.gitignore', 'packages/cli/src/templates/scaffold-repo.ts'].map((template) => ({
+    template,
+    since: '31.54.0',
+    codemod: 'agent-worktrees-gitignore',
+  })),
   ...['data', 'server', 'shape', 'web'].map((name) => ({
     template: `.claude/agents/${name}.md`,
     since: '31.53.0',

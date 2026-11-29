@@ -7,7 +7,7 @@ One adopter hand-rolled a remote-cursor sweep (530 LOC), one a supervised consum
 Reproduced on the memory driver:
 - Consumer: `job` with `concurrency: { key, limit: 1 }` and an `idempotencyKey` per key. A re-arm while running answered `deduped:true`, same id. That is the supervisor: a `task` re-enqueueing on a cron is a no-op while live and a restart once it is not. Drain is `ctx.signal` with `X_DRAINING`, attempt uncounted (`wiki/Jobs-And-Workflows.md:382`).
 - The trap: the same `enqueue` from **inside the body** also answered `deduped:true`, deduped onto the running row, so a job re-arming itself on its way out silently never runs again.
-- Remote sweep: a page walk under `backfill()` ran through a structural fake source (`rows [1,2,3]`, ledger `completed`), but only by a cast, and only once per name: `jobs/src/backfill.ts:194` keys one pass per `name`, the payload carries only `force`, and the `x_backfills` row skips a completed name. A per-account remote import, the case adopters have, cannot be that. A `step.run` loop returning the cursor can (`wiki/Jobs-And-Workflows.md:218`), and `x jobs show` already reads its steps.
+- Remote sweep: a page walk under `backfill()` ran through a structural fake source (`rows [1,2,3]`, ledger `completed`), but only by a cast, and only once per name: `packages/jobs/src/backfill.ts` (as found) keys one pass per `name`, the payload carries only `force`, and the `x_backfills` row skips a completed name. A per-account remote import, the case adopters have, cannot be that. A `step.run` loop returning the cursor can (`wiki/Jobs-And-Workflows.md:218`), and `x jobs show` already reads its steps.
 
 ## Decisions
 | Candidate | Outcome |

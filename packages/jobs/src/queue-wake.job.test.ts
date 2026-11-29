@@ -6,16 +6,9 @@
 // Fake time (`fake-time-fixture.ts`, installed after the boot) moves every loop's timers, so a
 // bound asserted is counted in the timers the loops armed, never in what a loaded runner did.
 
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  setDefaultTimeout,
-  test,
-} from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ctxOf } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import type { Tx } from '@ultimat3/entity';
 import type { JobDriver } from './driver';
 import { postgresJobDriver } from './driver-pg';
@@ -41,16 +34,16 @@ import type { Worker } from './worker-types';
 
 /**
  * The embedded Postgres is booted, and the whole jobs DDL applied, inside the FIRST `beforeEach` —
- * so the suite's first test carries the boot on Bun's 5000ms default, which three of these booting
- * at once in the `job` step's parallel run passed with nothing wrong. The boot's own budget is the
- * honest ceiling, as `packages/entity/src/sealed-column.test.ts` sets it for the same reason — and
- * it must sit ABOVE the boot, never under it: bun cancels nothing, so a hook that times out
- * mid-boot completed later anyway and registered these taps a SECOND time, doubling every payload
- * the rest of the file read. `test-database.test.ts` budgets the same WASM compile plus initdb
- * generously; this box measures the boot alone at 32-42s (2026-10).
+ * so that hook carries the boot, which on Bun's 5000ms default three of these booting at once in
+ * the `job` step's parallel run passed with nothing wrong. The boot's own budget is the honest
+ * ceiling — and it must sit ABOVE the boot, never under it: bun cancels nothing, so a hook that
+ * times out mid-boot completed later anyway and registered these taps a SECOND time, doubling every
+ * payload the rest of the file read. `test-database.test.ts` budgets the same WASM compile plus
+ * initdb generously; this box measures the boot alone at 32-42s (2026-10). On the HOOK, at the
+ * gate's pace, never `setDefaultTimeout`: that outranks the `--timeout` the gate paces for every
+ * test here (#1401).
  */
-const PGLITE_BOOT_MS = 120_000;
-setDefaultTimeout(PGLITE_BOOT_MS);
+const PGLITE_BOOT_MS = paced(120_000);
 
 const context = () => ctxOf({ role: 'worker', buildId: 'test' });
 /** The floor every loop here polls at, and so the unit a "small bound" is counted in. */
@@ -92,7 +85,7 @@ beforeEach(async () => {
       heard.push({ channel: OUTBOX_WAKE_CHANNEL, payload });
     }),
   ];
-});
+}, PGLITE_BOOT_MS);
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();

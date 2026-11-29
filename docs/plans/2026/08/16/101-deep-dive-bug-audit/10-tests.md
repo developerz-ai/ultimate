@@ -176,7 +176,7 @@ poisoned-template angle; one fix closes both.)
   rejecting `close`. Lands with [`03-tier45-bugs.md`](03-tier45-bugs.md)'s seal/determinism Critical —
   same function.
 
-- `scripts/lib/gated-apps.ts:33-58` — `examples/dummy` has `contract`, `live`, `job` and `e2e` all
+- `scripts/lib/gated-apps.ts` (as found) — `examples/dummy` has `contract`, `live`, `job` and `e2e` all
   pinned red. Combined with #5, **not one `.live.test.ts`, `.job.test.ts` or e2e test across both
   tracked apps is currently proving anything**, and the framework's own `live` step is 114/118 skipped
   locally. The end-to-end claim for realtime, jobs and the built output rests entirely on CI's

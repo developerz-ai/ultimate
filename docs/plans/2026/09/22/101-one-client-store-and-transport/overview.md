@@ -48,7 +48,7 @@ forbids, and the major is what makes deleting them legal.
 | Sockets | one per island that mounts a client; the framework never constructs one — the app does | `examples/dummy/apps/web/shared/live-socket.ts:19`, `feed.island.tsx:88-95`, `like.island.tsx:172-182` |
 | Channel API | raw string topics, `subscribe(topic, handler)`; frames never reach the store | `packages/realtime/src/client.ts:277,291`, `client-topics.ts:27` |
 | Optimistic writes | always roll back: no host wires `onMutate` | `packages/cli/src/dev-sync.ts:190-205`, `packages/realtime/src/sync-frames.ts:143-160` |
-| Offline | OPFS `LocalStore` throws `NotImplemented`; SW posts to unmounted `/_x/outbox/flush` | `realtime/src/local-store.ts:236`, `pwa/src/background-sync.ts:38,77` |
+| Offline | OPFS `LocalStore` throws `NotImplemented`; SW posts to unmounted `/_x/outbox/flush` | `realtime/src/local-store.ts:236`, `packages/pwa/src/background-sync.ts:38` (as found) |
 | App data paths | 7 distinct ways (SSR service call, SSR rpc, form POST, raw fetch, `useLive`, `useMutation`+queue, hand-mirrored `identity.subscribe`→`createSignal`) | `like.island.tsx:110-116` is the mirror |
 
 - Reference patterns:

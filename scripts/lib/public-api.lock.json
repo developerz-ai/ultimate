@@ -2996,6 +2996,12 @@
       "renderNodes": {"hash":"12f11f73932f48b5","shape":{"kind":"function","head":"dd97e7ed","params":["b23a6a84","?2b177a2d","?61d6ae7f"],"returns":"0c8d7918"}},
       "withAttr": {"hash":"a8be81442c33218f","shape":{"kind":"function","head":"cd9c4684","params":["3728faef","473287f8","?b23a6a84"],"returns":"0c8d7918"}}
     },
+    "@ultimat3/core/test-pace": {
+      "TEST_PACE_ENV": {"hash":"b6bbc3797771719a","shape":{"kind":"declaration","keyword":"const","head":"b6bbc379"}},
+      "TestPaceInvalidError": {"hash":"989a4975289d2e23","shape":{"kind":"class","head":"7e09c616","members":{},"ctor":["473287f8"]}},
+      "paced": {"hash":"63f3cfb5b7ad2bfe","shape":{"kind":"function","head":"c2e08ab2","params":["12886f9d","?e4c11486"],"returns":"12886f9d"}},
+      "testPace": {"hash":"b2cd7d2398d56488","shape":{"kind":"function","head":"d4c8b811","params":["?e4c11486"],"returns":"12886f9d"}}
+    },
     "@ultimat3/db": {
       "ACTOR_SETTING": {"hash":"185ca9ee4246505a","shape":{"kind":"declaration","keyword":"const","head":"185ca9ee"}},
       "APP_ROLE": {"hash":"09300b551fb02570","shape":{"kind":"declaration","keyword":"const","head":"09300b55"}},

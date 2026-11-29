@@ -10,6 +10,7 @@
 // its bytes. `x new --no-example` hid all of it, which is why `scaffold-smoke` was green.
 
 import { describe, expect, test } from 'bun:test';
+import { AGENT_WORKTREES_IGNORE } from '../codemods/agent-worktrees-gitignore';
 import { msg } from '../messages';
 import { names } from './naming';
 import { repoFiles } from './scaffold-repo';
@@ -158,6 +159,12 @@ describe('unit · the tsconfig.json x new writes', () => {
     const lines = emitted('.gitignore').split('\n');
     expect(lines).toContain('.env.production');
     expect(lines).not.toContain('.env.development');
+  });
+
+  // An agent's git worktree under `.claude/worktrees/` is a whole second checkout. Unignored, the
+  // `lint` step's Biome (`vcs.useIgnoreFile`) linted every one of them as the app's own source.
+  test('.gitignore keeps agent worktrees out of git and out of the lint step', () => {
+    expect(emitted('.gitignore').split('\n')).toContain(AGENT_WORKTREES_IGNORE);
   });
 });
 

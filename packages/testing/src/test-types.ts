@@ -3,11 +3,11 @@
 // failure line say which of the six steps it belongs to. See packages/cli/src/verify-tests.ts.
 
 import { test } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import type { A11yOptions } from './e2e-a11y-run';
 import { TestEvalThresholdError } from './errors';
 import type { FixtureBody } from './fixtures';
 import { runWithFixtures } from './fixtures';
-import { paced } from './test-pace';
 import type { TestService } from './test-types-services';
 import { serviceSkipReason } from './test-types-services';
 

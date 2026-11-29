@@ -7,7 +7,7 @@ the opt-in suites (`packages/cli/src/verify-tests.ts:34-55`).
 
 ## The gate hides its own skips
 
-- `x verify` counts steps, not skips (`packages/cli/src/cmd-verify.ts:250-253`); a non-applying suite records `{ ok: true, skipped: true }` (`:226-229`) and live suites `describe.skipIf` to zero assertions without `TEST_DATABASE_URL`/`TEST_NATS_URL`/`TEST_REPLICATION_URL`. Today "17/17 green" is compatible with `contract`/`job`/`eval` never existing (counts: contract 1 file, live 9, job 0, e2e 1, eval 0).
+- `x verify` counts steps, not skips (`packages/cli/src/cmd-verify.ts` (as found)); a non-applying suite records `{ ok: true, skipped: true }` (`:226-229`) and live suites `describe.skipIf` to zero assertions without `TEST_DATABASE_URL`/`TEST_NATS_URL`/`TEST_REPLICATION_URL`. Today "17/17 green" is compatible with `contract`/`job`/`eval` never existing (counts: contract 1 file, live 9, job 0, e2e 1, eval 0).
 - Fix: summary line shows `N passed, M skipped (contract, job, eval)`; `--json` already carries the fact. Optionally a `budgets`-style floor: suites that once applied must keep applying (ratchet, like `scripts/reference-app-gate.ts`).
 
 ## Uncovered clusters, priority order

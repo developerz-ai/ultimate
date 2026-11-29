@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "e7dde6dab3013d24d41728f27201925689a6699eaf4587121eeff3b58e3adfc3",
+  "buildId": "15f619f8a3b4bd60b2fc28f671c5e2ec533c751ae9ec282b0a2ad06e4ab424da",
   "tiers": {
     "0": [
       "core",
@@ -6718,8 +6718,8 @@
     },
     {
       "code": "X_TEST_PACE_INVALID",
-      "owner": "testing",
-      "at": "packages/testing/src/errors.ts"
+      "owner": "core",
+      "at": "packages/core/src/test-pace.ts"
     },
     {
       "code": "X_TEST_POLICY_EXPECTED",

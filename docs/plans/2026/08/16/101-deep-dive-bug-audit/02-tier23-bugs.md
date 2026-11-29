@@ -56,7 +56,7 @@ mode gets a registered code, a runnable `fix:`, a `wiki/Error-Codes.md` row, the
   "load shedding, not a crash"). Fix: reserve the slot synchronously before the first await and
   release it on the failure path, or serialize inbound frames per socket in `sync-node.message`.
 
-- `packages/http/src/error-map.ts:12-119` — the closed status table omits framework codes reachable
+- `packages/http/src/error-map.ts` (as found) — the closed status table omits framework codes reachable
   from a request and caused by the caller, so each answers **500** and pages the on-call:
   `statusFor` falls through to `DEFAULT_STATUS` and `packages/http/src/stages.ts:295` calls
   `reportError` for every `status >= 500`.
@@ -101,7 +101,7 @@ mode gets a registered code, a runnable `fix:`, a `wiki/Error-Codes.md` row, the
   the other tenant's rows. CONFIDENCE: medium on exploitability, high on the weakness. Fix: use the
   primitive `entity` chose — `new Bun.CryptoHasher('sha256')…slice(0,16)`, as
   `packages/entity/src/cursor.ts:145-155` (`planScope`) does. The same 32-bit hash also backs
-  `packages/action/src/stable.ts:66` (the idempotency `requestHash`) and
+  `packages/action/src/stable.ts` (as found) (the idempotency `requestHash`) and
   `packages/query/src/query.ts:267` (`queryHash`, the cursor scope).
 
 - `packages/realtime/src/channel.ts:157` with `packages/realtime/src/socket.ts:123-131` — Bun's

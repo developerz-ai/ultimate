@@ -15,7 +15,9 @@ import { Marquee } from './marquee/Marquee';
 import { MosaicGrid } from './mosaic-grid/MosaicGrid';
 import { type FakePage, installFakePage, mountEntry } from './mount-harness-fixture';
 import { Noise } from './noise/Noise';
+import { loadPreset } from './shader-background/load-preset';
 import { ShaderBackground } from './shader-background/ShaderBackground';
+import { SHADER_PRESETS } from './shader-background/shader-background-view';
 import { Shimmer } from './shimmer/Shimmer';
 import { SpotlightCard } from './spotlight-card/SpotlightCard';
 import { TextReveal } from './text-reveal/TextReveal';
@@ -35,8 +37,10 @@ const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
 let page: FakePage | undefined;
 
-beforeAll(() => {
-  page = installFakePage();
+/** Hits recorded while the lazy chunks loaded, before any entry mounted. */
+let warmUpHits: readonly string[] = [];
+
+beforeAll(async () => {
   for (const name of NETWORK) {
     saved.set(name, scope[name]);
     scope[name] = sealed(name);
@@ -46,6 +50,13 @@ beforeAll(() => {
     configurable: true,
     value: { sendBeacon: sealed('navigator.sendBeacon'), language: 'en' },
   });
+  // Every lazy chunk an entry imports, loaded once up front — under the seal, so a chunk that
+  // requests at import time fails here. A cold `import()` settles after an unspecified number of
+  // event-loop turns, more than one on Bun 1.4.6-canary (compat run 46144257240: `mesh` drew no
+  // frame); a loaded one settles in one.
+  await Promise.all([...SHADER_PRESETS.map(loadPreset), import('./shader-mount')]);
+  warmUpHits = hits.splice(0);
+  page = installFakePage();
 });
 
 afterAll(() => {
@@ -84,11 +95,15 @@ const ENTRIES: readonly (readonly [string, unknown, Record<string, unknown>, boo
   ];
 
 describe('network seal · every entry, 1,000 frames, no request', () => {
+  test('loading every lazy chunk requests nothing', () => {
+    expect(warmUpHits).toEqual([]);
+  });
+
   for (const [name, component, props, loops, webgl2] of ENTRIES) {
     test(name, async () => {
       const before = hits.length;
       const unmount = mountEntry(component, props, { webgl2: webgl2 ?? true });
-      // A lazy preset or mount resolves on a microtask: let it land before the frames run.
+      // The mount's lazy chunks are already loaded (`beforeAll`): one turn lands them.
       await Bun.sleep(0);
       let ran = 0;
       for (let frame = 0; frame < FRAMES; frame++) ran += page?.frame() ?? 0;

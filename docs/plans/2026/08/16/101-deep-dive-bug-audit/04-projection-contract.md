@@ -37,7 +37,7 @@ something already correct, so a closed one says so and a void one is struck.
   by exactly one reader — `packages/action/src/sample-input.ts:65`. `annotate()` applies
   `description`, `default` and `x-ultimate-refinements` and nothing else; `requiredKeys()`
   (`node.ts:102`) filters on `optional`/`hasDefault` only. `null` therefore vanishes from **every**
-  surface at once: OpenAPI bodies, MCP `inputSchema`, `respondToolFor` (`packages/ai/src/llm.ts:407`),
+  surface at once: OpenAPI bodies, MCP `inputSchema`, `respondToolFor` (`packages/ai/src/llm.ts` (as found)),
   and any generated client. Proven:
 
   ```

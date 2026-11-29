@@ -72,14 +72,14 @@ small work (done in sweep 14) · **d** large or breaking work (its own issue). #
 | 4 | b | **Keep "job handle" in axiom 2.** The bridge exists: `agentJob(action, { tenant, retry, actor })` takes any action, and `X_ACTION_JOB_UNBRIDGED`'s fix names it. No rename | `action/src/job-handle.ts:16-31`, `jobs/src/errors.ts:247-248` |
 | 5 | a + d | Stubs deleted in 25.0.0 (CHANGELOG #15). **Build the Redis job driver** (the Default) as a feature in #710 | `wiki/Known-Gaps.md` drift fixed in sweep 14 |
 | 6 | a | Deleted in 25.0.0 (CHANGELOG #2); refused by name | `core/src/config-removed.ts:33-42` |
-| 7 | d | **Delete `recover: 'agent'` and `AgentRecovery`; move `scraping` to tier 4** and drop its `FLOOR_ABOVE` row. A recover hook is a function; an app wraps `llm()` itself (axiom 8). Built in #709 | `scraping/src/recover.ts:28-45`, `scripts/lib/tiers.ts:82-86` |
+| 7 | d | **Delete `recover: 'agent'` and `AgentRecovery`; move `scraping` to tier 4** and drop its `FLOOR_ABOVE` row. A recover hook is a function; an app wraps `llm()` itself (axiom 8). Built in #709 | `packages/scraping/src/recover.ts` (as found), `scripts/lib/tiers.ts:82-86` |
 | 8 | c | **Shipped guards stay copies the app owns** (axiom 8); `x doctor` also lists a shipped guard whose content differs from the current template, with the command that refreshes it. Done in sweep 14 | `cli/src/doctor-guards.ts:17-23` |
 | 9 | c + d | **The demo adopts `@ultimat3/auth`** (needs a handle-keyed `login()`), built in #710. `DOMAIN.md` corrected in sweep 14 | `dummy/social-media-clone/apps/web/app/auth/` |
 | 10 | d | **The generator's directory form is the one layout** (`<slice>/actions/<name>.ts`), both apps migrated, a guard refusing a sibling `X.ts` + `X/`. Built in #710 | `cli/src/api-registration.ts:24`, `docs/architecture/12-generated-app.md:126` |
 | 11 | d | **Wire push**: a `pwa.vapid` key, a subscription action, a notify `deliveryChannel`, VAPID + RFC 8291 on WebCrypto (no dependency). Built in #710 | `pwa/src/service-worker.ts:163`, `cli/src/sw-artifacts.ts:222-228` |
 | 12 | a | One `Page`, core's — 25.0.0 (CHANGELOG #7, #11) | `core/src/cursor-page.ts:18` |
 | 13 | a | Adapter methods required — answered before this sweep | `auth/src/adapter.ts:75-79` |
-| 14 | d | **Remove `APPLE_PROVIDER` from the built-ins**: it cannot complete a sign-in (GET-only callback, Apple POSTs). An app registers its own with `registerOAuthProvider`. Built in #709 | `auth/src/oauth-builtins.ts:42-64`, `oauth-route.ts:407,414` |
+| 14 | d | **Remove `APPLE_PROVIDER` from the built-ins**: it cannot complete a sign-in (GET-only callback, Apple POSTs). An app registers its own with `registerOAuthProvider`. Built in #709 | `packages/auth/src/oauth-builtins.ts` (as found), `oauth-route.ts:407,414` |
 | 15 | a | Keep the 2026-09-05 decision | root `CLAUDE.md` |
 | 16 | c | **Accept one master key**, documented in `SECURITY.md` in sweep 14 | `core/src/seal-keys.ts:46-59` |
 | 17 | c | **Keep the org-wide lockout**, documented in `SECURITY.md` in sweep 14 | `auth/src/auth.ts:145-149` |

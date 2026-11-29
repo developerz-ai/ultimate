@@ -45,7 +45,7 @@
 
 ## Owned elsewhere
 - `packages/http/src/csrf.ts:58`, `navigation.ts:36`, `cache-policy.ts:16`, `deadline.ts:99`, `packages/entity/src/containment.ts:26` — 2026-09-28 plan, slice 03.
-- `packages/http/src/stages.ts:449` (Set-Cookie merged by `headers.set` in a loop) — 2026-09-22 plan 102, slice 05. **Live bug; pull it into this slice if that plan stays parked.**
+- `packages/http/src/stages.ts` (as found) (Set-Cookie merged by `headers.set` in a loop) — 2026-09-22 plan 102, slice 05. **Live bug; pull it into this slice if that plan stays parked.**
 - Two comparators (`packages/query/src/shape.ts:142` vs `packages/entity/src/memory-match.ts:45`) — slice 06.
 
 ## Done when

@@ -73,7 +73,7 @@
 | 3 | `packages/render/src/registry.ts:110` | `routePathFromFile` uses `indexOf` instead of the match position, mis-deriving every URL under a directory whose name ends with a surface name |
 | 4 | `packages/render/src/render-isr.ts:162-167` | every rendered ISR path registers a permanent cache-graph dependent, never unregistered on LRU eviction |
 | 5 | `packages/render/src/hydrate.ts:71-76,96-103` | a second interaction before the island's chunk loads flushes the replay queue before mount, losing every queued event |
-| 6 | `packages/pwa/src/background-sync.ts:114` | the no-Background-Sync fallback posts `flush-outbox`, which the generated `sw.js` never handles |
+| 6 | `packages/pwa/src/background-sync.ts` (as found) | the no-Background-Sync fallback posts `flush-outbox`, which the generated `sw.js` never handles |
 | 7 | `packages/ui/src/components/Textarea.tsx:34`, `Select.tsx:41` | `value` passed as an HTML attribute the platform ignores — SSR renders an empty textarea and an unselected select |
 | 8 | `packages/admin/src/mcp-tools.ts:145` | an admin **action** tool is derived with `input: []`, so every argument is rejected before the handler runs |
 | 9 | `packages/admin/src/pagination.ts:114-133` | a backward page computes `hasMore`/`nextCursor` as a forward page, stranding the operator on page one |

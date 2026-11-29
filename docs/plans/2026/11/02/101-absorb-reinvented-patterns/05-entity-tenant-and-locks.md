@@ -36,7 +36,7 @@ The row is then reachable through every preload and join on that edge.
 - `entity/src/repo.ts:95` — optional `lock?` and `lockKey?`; optional so a hand-written driver still compiles.
 - `entity/src/pg-lock.ts` (new), `entity/src/pg-sql.ts:378` — `for update`, `pg_advisory_xact_lock(hashtextextended(key, 0))`.
 - `entity/src/memory-lock.ts` (new) — per-key promise queue, reentrant within one async chain, bounded wait.
-- `entity/src/query.ts:205,465` — `lock`, `lockKey` on the table.
+- `packages/entity/src/query.ts:205` (as found) — `lock`, `lockKey` on the table.
 - `entity/src/sealed-repo.ts`, `entity/src/append-only.ts`, `entity/src/row-observer.ts` — forward both; sealed values open before `fn` sees the row.
 - `cli/src/templates/guard-repo-raw-sql.ts:136,184` and its test — `select * … where id = ? for update` is reported, the fix names `db.<table>.lock(id, fn)`.
 - `wiki/Entities-And-Migrations.md:216`, `wiki/Policies-And-Authz.md`, `wiki/Error-Codes.md`, `SECURITY.md`, `packages/entity/README.md`, `packages/entity/CLAUDE.md`.

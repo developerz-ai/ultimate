@@ -13,6 +13,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import type { Bucket } from './rate-limit';
 import { memoryRateLimitStore } from './rate-limit';
 import {
@@ -42,6 +43,8 @@ const SCHEMA = `x_rl_${String(process.pid)}_${crypto.randomUUID().slice(0, 8)}`;
 const connect = (max: number): Bun.SQL =>
   new Bun.SQL(url as string, { max, connection: { search_path: SCHEMA } });
 
+/** 2,000 buckets seeded and 3,000 takes on a real Postgres, at the gate's pace. */
+const WIDE_HOT_RATIO_MS = paced(30_000);
 const bucket: Bucket = { capacity: 4, refillPerSecond: 1 };
 
 beforeAll(async () => {
@@ -206,11 +209,15 @@ describeLive('live · postgres · the rate-limit table writes no WAL', () => {
     expect(ratio).toBeGreaterThan(0.9);
   });
 
-  test('3,000 takes over 2,000 live buckets stay HOT too — the page has room', async () => {
-    const { updates, ratio } = await hotRatio(2_000, 3_000);
-    expect(updates).toBe(3_000);
-    expect(ratio).toBeGreaterThan(0.9);
-  }, 30_000);
+  test(
+    '3,000 takes over 2,000 live buckets stay HOT too — the page has room',
+    async () => {
+      const { updates, ratio } = await hotRatio(2_000, 3_000);
+      expect(updates).toBe(3_000);
+      expect(ratio).toBeGreaterThan(0.9);
+    },
+    WIDE_HOT_RATIO_MS,
+  );
 });
 
 describeLive('live · postgres · upgrading a table an earlier boot created', () => {

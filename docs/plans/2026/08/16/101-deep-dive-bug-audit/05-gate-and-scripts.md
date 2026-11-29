@@ -42,7 +42,7 @@ omitted from `x.verify.json`'s floor). The defects below are holes *inside* pass
 - **Neither tracked app commits an `x.verify.json` suite floor** — `examples/dummy/` and
   `dummy/social-media-clone/`. `readVerifyFloor` (`packages/cli/src/verify-floor.ts:67-69`) returns
   `undefined` when no file exists ("no file is no floor"); `runVerify`
-  (`packages/cli/src/cmd-verify.ts:270-284`) records a non-applying step as `ok: true, skipped: true`;
+  (`packages/cli/src/cmd-verify.ts` (as found)) records a non-applying step as `ok: true, skipped: true`;
   and `scripts/reference-app-gate.ts:98` defines `redSteps` as `!(step.ok || step.skipped)` — **a
   skipped step is not red**. So deleting an entire suite in either gated app (`contract`, `live`,
   `job`, `e2e`, `eval`) turns its step from red-and-pinned into skipped-and-green: neither a
