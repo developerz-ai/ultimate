@@ -10,18 +10,13 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ## [Unreleased]
 
-### Deprecated
-
-- `ERROR_DOCS_URL` (`@ultimat3/core`): every framework error links its own docs-site page at the next major (`errorDocsUrl(code)`). `recountSql` and `recountDriftSql` (`@ultimat3/db`): no longer exported at the next major; `x db recount` reads and repairs drift. `ALL_TRUNCATED` (`@ultimat3/entity`): a truncated `.all()` refuses at the next major, so there is no log message to match.
-
-### Fixed
-
-- The agent kit's `audit` agent never runs tests on the branch it reviews. A proposed test runs only in a disposable sandbox that shares nothing with the host — no host mount (read-only ones and service sockets included), no credentials, no network route to the host or an outside service — otherwise execution is skipped. The `feature` skill requires every check and the review on the verified head, with all threads resolved, and pins the squash merge to that SHA; a head mismatch requires a new preflight. `planx` records that gate in a plan's acceptance criteria. `scripts/lib/kit-refresh-forms.ts` reads a release whose templates import the kit (31.53.0 onward).
+Nothing yet.
 
 ## Releases
 
 | Version | Date | Summary |
 |---|---|---|
+| [31.53.1](docs/changelog/31.53.1.md) | 2026-11-29 | **Safer agent kit:** the kit's `audit` agent never runs a reviewed branch's tests outside a sandbox that shares nothing with the host, and the `feature` skill merges only on every required check and review passed on the verified head. |
 | [31.53.0](docs/changelog/31.53.0.md) | 2026-11-28 | **Motion, ours:** `@ultimat3/ui/motion` is one WAAPI engine on the token scale — springs as CSS `linear()`, `Presence`, `layout()` (FLIP), `stagger`, `inView`, `frameLoop` — with a page-wide `MotionToggle` pause and no runtime dependency. |
 | [31.52.0](docs/changelog/31.52.0.md) | 2026-11-28 | **Signed live cursors and a versioned device wire:** a resumed live query trusts only a cursor the node signed, and device agents speak `DEVICE_WIRE_VERSION` 1, with published fixtures for non-JS clients. |
 | [31.51.0](docs/changelog/31.51.0.md) | 2026-11-25 | **Sign-in by mailed link:** an app can sign a user in from a link issued under a purpose it declared for that. |
