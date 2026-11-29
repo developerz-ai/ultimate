@@ -16,7 +16,7 @@ Nothing yet.
 
 | Version | Date | Summary |
 |---|---|---|
-| [31.55.0](docs/changelog/31.55.0.md) | 2026-11-29 | **Scraping holds its browser under load:** no CDP traffic rides Bun's WebSocket client, which misread intact frames and dropped live browsers; remote browsers use the package's own validated socket, local ones a pipe. |
+| [31.55.0](docs/changelog/31.55.0.md) | 2026-11-29 | **Scraping holds its browser under load:** `localBrowser` and `remoteBrowser` no longer ride Bun's WebSocket client, which misread intact frames and dropped live browsers — `remoteBrowser` uses the package's own validated socket, `localBrowser` a pipe (raw `cdpConnect` still uses Bun's `WebSocket`). |
 | [31.54.0](docs/changelog/31.54.0.md) | 2026-11-29 | **Tests at the machine's pace, in every tier:** `@ultimat3/core/test-pace` gives any package's tests the pace `x verify` measures, and the slow suites now declare paced deadlines instead of fixed ones. |
 | [31.53.1](docs/changelog/31.53.1.md) | 2026-11-29 | **Safer agent kit:** the kit's `audit` agent never runs a reviewed branch's tests outside a sandbox that shares nothing with the host, and the `feature` skill merges only on every required check and review passed on the verified head. |
 | [31.53.0](docs/changelog/31.53.0.md) | 2026-11-28 | **Motion, ours:** `@ultimat3/ui/motion` is one WAAPI engine on the token scale — springs as CSS `linear()`, `Presence`, `layout()` (FLIP), `stagger`, `inView`, `frameLoop` — with a page-wide `MotionToggle` pause and no runtime dependency. |
