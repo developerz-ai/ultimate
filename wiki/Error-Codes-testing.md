@@ -87,3 +87,11 @@ Part of [Error codes](Error-Codes): every code `@ultimat3/testing` registers. `x
 | `X_TEST_STUB_TARGET_UNSUPPORTED` | stub() was handed something that is not an action, llm(), query or job | the argument is not a primitive action(), query() or job() built — often the action's result or its name | `await stub(publishPost) — pass the action, llm(), query or job your module exports` |
 | `X_TEST_STUB_UNANSWERED` | a stubbed primitive was called before any answer was scripted | stub(target) replaced the body, and the code under test called it before .returns() or .throws() said what to answer | `const stubbed = await stub(publishPost); stubbed.returns(<output>) — or .throws(new YourError(...)) — before the code under test runs` |
 | `X_TEST_TEMP_TREE_LEFT` | a temp tree survived its own remove | a process the tree never awaited wrote under it while the remove walked it | `tree.track(Bun.spawn(['…'], { cwd: tree.path, env: { ...Bun.env, ...tree.gitEnv } }))` |
+
+## Moved codes
+
+A code this package once registered, now registered by another: its row, cause and fix are on the page it links to. Codes never change, so a link saved from an earlier release still finds it here.
+
+| Code | Now on |
+|---|---|
+| X_TEST_PACE_INVALID | [core](Error-Codes-core) |

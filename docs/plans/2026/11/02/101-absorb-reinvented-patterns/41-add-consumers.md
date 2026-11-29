@@ -24,7 +24,7 @@ A factory is the shape the framework already uses for this. `ROLES` stays closed
 - `packages/jobs/src/consumer.ts` (new) — factory.
 - `packages/jobs/src/consumer-loop.ts` (new) — the turn: read, handle plus save in a transaction, heartbeat, drain check.
 - `packages/core/src/registrar.ts:83` — `consumer`, `kind: 'job'`.
-- `packages/jobs/src/backfill.ts,194` — `pages?`; `input?` with `scope`, so a ledger key is `name + scope(input)`.
+- `packages/jobs/src/backfill.ts:77` — `pages?`; `input?` with `scope`, so a ledger key is `name + scope(input)`.
 - `packages/jobs/src/backfill-pass.ts` — walk a page function; the cursor checkpoint already exists (`:35`).
 - `packages/jobs/src/backfill-ledger.ts` — `backfillChecksum` covers `pages`; a scoped key.
 - `packages/jobs/src/backfill-registry.ts` — `x db backfill` lists a scoped pass per scope.

@@ -6,8 +6,14 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun has no tmpdir() of its own; node:os is the only way to find the platform temp root.
 import { tmpdir } from 'node:os';
-import { errorCodeIndexFindings, misplacedRows } from './error-code-pages';
+import {
+  errorCodeIndexFindings,
+  forwardRows,
+  misplacedRows,
+  staleForwards,
+} from './error-code-pages';
 import { INDEX_CLOSE, INDEX_OPEN, renderIndex, withIndex } from './lib/error-code-index';
+import { readErrorCodePages } from './lib/error-code-pages';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 const made: string[] = [];
@@ -113,6 +119,46 @@ describe('misplacedRows', () => {
     expect(misplacedRows([index], owners)).toEqual([
       { code: 'X_A', at: 'wiki/Error-Codes.md:1', owner: 'core' },
     ]);
+  });
+});
+
+// A code that moved package keeps a forwarding line on the page it left, so a link saved from an
+// earlier release still finds the code — and the line is held to the page that now owns it.
+describe('staleForwards', () => {
+  const owners = new Map([
+    ['X_A', 'core'],
+    ['X_GATE', 'scripts'],
+  ]);
+  const moved = (line: string) => ({
+    path: 'wiki/Error-Codes-testing.md',
+    text: `# testing\n\n${HEAD}\n| \`X_T\` | t | w | f |\n\n## Moved codes\n\nMoved.\n\n| Code | Now on |\n|---|---|\n${line}\n\n## Notes\n\n| X_GATE | [cli](Error-Codes-cli) |\n`,
+  });
+
+  test('only the Moved codes section is read, and only on an owner page', () => {
+    const page = moved('| X_A | [core](Error-Codes-core) |');
+    expect(forwardRows([page, { ...page, path: 'wiki/Error-Codes.md' }])).toEqual([
+      { code: 'X_A', at: 'wiki/Error-Codes-testing.md:13', to: 'core', page: 'testing' },
+    ]);
+  });
+
+  test('a forward to the page that owns the code is clean', () => {
+    expect(staleForwards([moved('| X_A | [core](Error-Codes-core) |')], owners)).toEqual([]);
+  });
+
+  test('a forward to a page that does not own it, or from a page that still has its row', () => {
+    expect(staleForwards([moved('| X_A | [cli](Error-Codes-cli) |')], owners)).toEqual([
+      { code: 'X_A', at: 'wiki/Error-Codes-testing.md:13', owner: 'core' },
+    ]);
+    expect(
+      staleForwards([moved('| X_T | [core](Error-Codes-core) |')], new Map([['X_T', 'core']])),
+    ).toEqual([{ code: 'X_T', at: 'wiki/Error-Codes-testing.md:13', owner: 'core' }]);
+  });
+
+  test('X_TEST_PACE_INVALID, moved from testing to core, is forwarded from testing', async () => {
+    const pages = await readErrorCodePages(repoRoot());
+    expect(forwardRows(pages)).toContainEqual(
+      expect.objectContaining({ code: 'X_TEST_PACE_INVALID', page: 'testing', to: 'core' }),
+    );
   });
 });
 

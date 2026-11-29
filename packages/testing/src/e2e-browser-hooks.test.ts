@@ -141,47 +141,60 @@ function declarations(
 
 type Lookup = (name: string) => string | undefined;
 
-/**
- * Every `paced(x)` read as `x`: `paced` multiplies by the gate's pace, which is never below 1
- * (`X_TEST_PACE_INVALID`), so the call holds at least what its argument does.
- */
-function unpaced(expression: string): string {
-  const at = expression.search(/\bpaced\(/);
-  if (at < 0) return expression;
-  const open = at + 'paced'.length;
+/** `expression` split at its top-level `+`: a `+` inside parentheses belongs to its group. */
+function sumTerms(expression: string): string[] {
+  const out: string[] = [];
   let depth = 0;
-  for (let i = open; i < expression.length; i += 1) {
-    if (expression[i] === '(') depth += 1;
-    else if (expression[i] === ')' && --depth === 0) {
-      return unpaced(
-        `${expression.slice(0, at)}${expression.slice(open + 1, i)}${expression.slice(i + 1)}`,
-      );
+  let from = 0;
+  for (let i = 0; i < expression.length; i += 1) {
+    const ch = expression[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    else if (ch === '+' && depth === 0) {
+      out.push(expression.slice(from, i));
+      from = i + 1;
     }
   }
-  return expression;
+  out.push(expression.slice(from));
+  return out.map((term) => term.trim());
 }
 
 /**
- * The deadline as its top-level SUM, each named term expanded to its declaration — or `undefined`
- * when anything is subtracted, which no "at least" can be read through.
+ * `x` when `term` is exactly `paced(x)` or `(x)`, else `undefined`. `paced` multiplies by the gate's
+ * pace, never below 1 (`X_TEST_PACE_INVALID`), so the call holds at least what its argument does —
+ * but only as a whole: `paced(x) / 1000` holds far less than `x`, and stays one opaque term.
+ */
+function unwrapped(term: string): string | undefined {
+  const open = /^(?:paced\s*)?\(/.exec(term)?.[0].length;
+  if (open === undefined || !term.endsWith(')')) return undefined;
+  let depth = 1;
+  for (let i = open; i < term.length - 1; i += 1) {
+    if (term[i] === '(') depth += 1;
+    else if (term[i] === ')' && --depth === 0) return undefined;
+  }
+  return term.slice(open, -1);
+}
+
+/**
+ * The deadline as its top-level SUM, each named term expanded to its declaration and each whole
+ * `paced(…)` or `(…)` term opened — or `undefined` when anything is subtracted, which no "at least"
+ * can be read through.
  */
 function terms(written: string, lookup: Lookup, depth = 0): readonly string[] | undefined {
-  const expression = unpaced(written);
-  if (/(^|[^e])-/.test(expression.replace(/\s+/g, ''))) return undefined;
+  if (/(^|[^e])-/.test(written.replace(/\s+/g, ''))) return undefined;
   const out: string[] = [];
-  for (const raw of expression.split('+')) {
-    const term = raw
-      .trim()
-      .replace(/^\((.*)\)$/s, '$1')
-      .trim();
-    const declared = /^[A-Z_][A-Z0-9_]*$/.test(term) && depth < 8 ? lookup(term) : undefined;
-    if (declared === undefined) {
+  for (const term of sumTerms(written.trim())) {
+    const inner = unwrapped(term);
+    const declared =
+      inner === undefined && /^[A-Z_][A-Z0-9_]*$/.test(term) ? lookup(term) : undefined;
+    const expanded = inner ?? declared;
+    if (expanded === undefined || depth >= 8) {
       out.push(term);
       continue;
     }
-    const inner = terms(declared, lookup, depth + 1);
-    if (inner === undefined) return undefined;
-    out.push(...inner);
+    const nested = terms(expanded, lookup, depth + 1);
+    if (nested === undefined) return undefined;
+    out.push(...nested);
   }
   return out;
 }
@@ -299,6 +312,12 @@ describe('browser hook deadlines', () => {
       `k.ts:2 — paced(60_000) (needs ${OPEN})`,
     ]);
     expect(scanned('l.ts', suite(`, paced(${OPEN}) - 1`))).toHaveLength(1);
+    // `paced()` is unwrapped only whole or as a standalone sum term: divided, it holds nothing.
+    expect(scanned('m.ts', suite(`, paced(${OPEN} + 1) / 1000`))).toEqual([
+      `m.ts:2 — paced(${OPEN} + 1) / 1000 (needs ${OPEN})`,
+    ]);
+    expect(scanned('o.ts', suite(`, TAB_MS + paced(${OPEN} + 1)`))).toEqual([]);
+    expect(scanned('p.ts', suite(`, paced(1) / (1 + ${OPEN})`))).toHaveLength(1);
     // A file that opens no browser has no browser hooks.
     expect(scanned('g.ts', 'beforeAll(async () => {}, 1);')).toEqual([]);
   });

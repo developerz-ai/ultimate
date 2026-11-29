@@ -34,6 +34,38 @@ describe('unit · codemod agent-worktrees-gitignore', () => {
     }
   });
 
+  // Git's last matching line wins: an ignore followed by its negation leaves the worktree visible.
+  test('a later negation is not coverage: it is reported, never overridden, the file untouched', async () => {
+    for (const [source, negation] of [
+      ['/.claude/worktrees/\n!/.claude/worktrees/\n', '!/.claude/worktrees/'],
+      ['.claude/worktrees\n!.claude/worktrees/\n', '!.claude/worktrees/'],
+      ['.claude/\n!/.claude\n', '!/.claude'],
+    ] as const) {
+      const app = memoryCodemodApp({ '.gitignore': source });
+      const result = await codemod.run(app);
+      expect(result.changed).toEqual([]);
+      expect(result.skipped).toEqual([
+        expect.objectContaining({ path: '.gitignore', diff: `-${negation}` }),
+      ]);
+      expect(result.skipped[0]?.reason).toContain(negation);
+      expect(app.files['.gitignore']).toBe(source);
+    }
+  });
+
+  test('the effective rule is the last matching line: an ignore after a negation covers', async () => {
+    for (const source of [
+      '!/.claude/worktrees/\n/.claude/worktrees/\n',
+      // `.claude/` stays ignored: the negation names its child, which Git cannot re-include.
+      '.claude/\n!.claude/worktrees/\n',
+      // The worktrees line still matches the worktrees; the negation only re-includes `.claude`.
+      '.claude/worktrees/\n!.claude/\n',
+    ]) {
+      const app = memoryCodemodApp({ '.gitignore': source });
+      expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+      expect(app.files['.gitignore']).toBe(source);
+    }
+  });
+
   test('no .gitignore is reported with the line it would add, and none is created', async () => {
     const app = memoryCodemodApp({ 'package.json': '{}' });
     const result = await codemod.run(app);

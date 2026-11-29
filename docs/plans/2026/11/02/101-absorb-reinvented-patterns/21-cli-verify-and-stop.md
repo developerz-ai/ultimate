@@ -3,7 +3,7 @@
 > Part of [`overview.md`](overview.md). Depends on: none. Tier: 5 (`cli`).
 
 ## Why
-**Budgets.** Axiom 5 says one command; a fresh tree says otherwise. `x verify` reports `X_BUDGET_UNMEASURED` until `x build --target static` has run (`cli/src/budgets.ts:151`), so the scaffold ships `bin/check.ts` (`cli/src/templates/scaffold-bin.ts` (as found)) and `docs/architecture/15-adding-a-feature.md` warns "**Not `x verify` alone**". One adopter wrote a 100+ line wrapper to get a green first run.
+**Budgets.** Axiom 5 says one command; a fresh tree says otherwise. `x verify` reports `X_BUDGET_UNMEASURED` until `x build --target static` has run (`cli/src/budgets.ts:151`), so the scaffold ships `bin/check.ts` (`packages/cli/src/templates/scaffold-bin.ts` (as found)) and `docs/architecture/15-adding-a-feature.md` warns "**Not `x verify` alone**". One adopter wrote a 100+ line wrapper to get a green first run.
 The other half is a false green: stats from an earlier build are read as current. `budgets.ts:224` only checks the measuring rule, so a heavier island weighs the old bytes until someone rebuilds. CI builds first; a local agent does not.
 **Stop.** Two adopters wrote one (129, 210 LOC). `X_DEV_ALREADY_RUNNING`'s fix is `kill <pid>` (`cli/src/dev-lock.ts:118`), which returns before the drain ends, so the next `x dev` refuses again. Agents sharing a box reach for `pkill` and end each other's servers; the lock is the per-checkout answer and nothing reads it for this.
 

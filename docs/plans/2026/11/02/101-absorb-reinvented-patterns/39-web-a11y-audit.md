@@ -39,7 +39,7 @@ Full tree of a 51-node fixture: **30.5 ms**, one round trip. Role spellings prin
 
 ## Files to change
 - `packages/testing/src/e2e-a11y.ts` (new) — role table, `auditTree`, the in-page probe, finding rendering.
-- `packages/testing/src/ax-node.ts` (moved from `cli/src/cdp-shot-a11y.ts` (as found)), `packages/cli/src/cdp-shot-a11y.ts` — import it.
+- `packages/testing/src/ax-node.ts` (moved from `packages/cli/src/cdp-shot-a11y.ts` (as found)), `packages/cli/src/cdp-shot-a11y.ts` — import it.
 - `packages/testing/src/cdp-e2e-page.ts:48,148` — `accessibilityTree()`: `Accessibility.getFullAXTree`, then `DOM.describeNode` per finding only.
 - `packages/testing/src/e2e-page.ts:34` — optional member; goto hook. `packages/testing/src/e2e-driver.ts:102-111` — audit after the body, inside `withFailureContext`. `packages/testing/src/test-types.ts:155` — `TestOptions.a11y`.
 - `examples/dummy/apps/**`, `dummy/social-media-clone/apps/**`, framework components in `packages/ui/src/components` and `packages/admin/src` — fix what it finds, through `t()`.

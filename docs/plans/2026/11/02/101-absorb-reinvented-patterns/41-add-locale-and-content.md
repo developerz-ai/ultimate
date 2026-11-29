@@ -7,7 +7,7 @@
 |---|---|
 | `llms.txt` is claimed and absent | `docs/idea/07-rendering-seo.md:105`, `wiki/Routes-And-Render-Modes.md:369` state it. `grep -i llms` over `seo/src`, `render/src`, `cli/src` finds no generator, and `/llms.txt` 404s on any app. `robots.txt` and `sitemap.xml` are one answer served two ways (`cli/src/seo-routes.ts`, `site-seo-write.ts`): this is one more row |
 | A mail is seen only once sent | the dev panel shows caught mail (`admin/src/dev/panel-mail.ts:1`). `renderMessage` exists "which previews call" (`mail/src/mail.ts:113,182`), and no preview calls it. Checking a template in five locales means triggering five flows |
-| No grammatical select or ordinal | `t()` has CLDR plurals through key suffixes (`i18n/src/interpolate.ts` (as found)), nothing else. Probe, ICU-style text printed `{gender, select, female ⟦her⟧ other ⟦their⟧}`. "1st, 2nd" and gendered agreement cannot be translated correctly; translators ask by locale |
+| No grammatical select or ordinal | `t()` has CLDR plurals through key suffixes (`packages/i18n/src/interpolate.ts` (as found)), nothing else. Probe, ICU-style text printed `{gender, select, female ⟦her⟧ other ⟦their⟧}`. "1st, 2nd" and gendered agreement cannot be translated correctly; translators ask by locale |
 | A typed amount has no parser | `fromDecimal` takes `12.99` (`money/src/money.ts:62`). A German user types `1.234,56`. Each form hand-parses or stores 1.234 euros. `Intl` has the separators: probe `de-DE` parts `integer:1 group:. integer:234 decimal:, fraction:5` |
 | First paint is in UTC | the zone sources are user, cookie, query, header (`time/src/context.ts:14-24`). A document navigation sends no `x-timezone`, so a new visitor sees UTC in server-rendered `app/` pages until they choose |
 

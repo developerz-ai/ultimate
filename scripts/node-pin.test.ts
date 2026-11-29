@@ -38,7 +38,8 @@ const setupNodes = (file: string, document: unknown): SetupNode[] => {
 const githubFiles = async (): Promise<Map<string, string>> => {
   const files = new Map<string, string>();
   // `dot: true`: Bun.Glob matches nothing under `.github` without it on some Bun releases.
-  for (const pattern of ['.github/workflows/*.yml', '.github/actions/*/action.yml']) {
+  // GitHub reads both extensions for a workflow and a composite's manifest.
+  for (const pattern of ['.github/workflows/*.{yml,yaml}', '.github/actions/*/action.{yml,yaml}']) {
     for await (const path of new Bun.Glob(pattern).scan({ cwd: ROOT, dot: true })) {
       files.set(path, await Bun.file(join(ROOT, path)).text());
     }
@@ -94,6 +95,8 @@ describe('unit · .github · every setup-node reads the pin file', () => {
     }
     expect(steps.map((step) => step.file)).toContain('.github/workflows/release.yml');
     for (const step of steps) {
+      // setup-node prefers `node-version` over the file, in any spelling the text scan misses.
+      expect(Object.keys(step.with), step.file).not.toContain('node-version');
       expect(step.with['node-version-file'], step.file).toBe(PIN_FILE);
       expect(step.with['package-manager-cache'], step.file).toBe(false);
     }

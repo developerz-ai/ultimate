@@ -51,7 +51,7 @@
 | 1 | `packages/realtime/src/channel-authz.ts:25-29` | **sign-out keeps the channel too.** The `row` loader runs under the node context when the actor is `null`; `onActorChange(socket, null)` returned `dropped=[]` — the tenant-scoped read threw before the policy ran. Widens security H2. Whether the grant sweep ever passes a null actor (rather than evicting) was not traced |
 | 2 | `wiki/Known-Gaps.md:42`, `packages/realtime/README.md:625` | both say a keyed table does not need `REPLICA IDENTITY FULL` — true for live queries, false for a channel with params (it silently loses deletes). Acknowledged only in a code comment (`channel-records.ts:24-25`) |
 | 3 | `packages/auth/src/auth-lockout.test.ts:49` | `X_ACCOUNT_LOCKED`'s `cause` contains the org id — once an org is locked, a login attempt for any member's address confirms membership. Whether `cause` is served on this status over HTTP was not checked |
-| 4 | `packages/auth/src/oauth-route.ts,354,361` | the Apple gap needs a POST leg and a handshake cookie that survives it, not only `response_mode` |
+| 4 | `packages/auth/src/oauth-route.ts` | the Apple gap needs a POST leg and a handshake cookie that survives it, not only `response_mode` |
 | 5 | `packages/storage/CLAUDE.md:19` | also names `createUploadGrant`; the export is `grantUpload` |
 
 ## Not reached

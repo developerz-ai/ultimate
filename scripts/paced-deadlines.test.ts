@@ -26,13 +26,42 @@ const CITED = [
   'packages/jobs/src/recipes.job.test.ts',
 ] as const;
 
+/** A test or hook call, and where its deadline sits: `test(name, fn, ms)`, `beforeAll(fn, ms)`. */
+const CALL =
+  /(?<![\w$.])(?:(test|it)(?:\.(?:skip|only|todo|serial|concurrent|failing))*|(?:before|after)(?:All|Each))\s*\(/g;
+
+const CLOSER: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}' };
+
 /**
- * A call's closing `}, <deadline>)` whose deadline is a number or a `*_MS` name (sums included):
- * what `test`, `beforeEach` and friends take last, hugged or one argument per line. A string there
- * (`}, 'rollback')`) is no deadline.
+ * The top-level arguments of the call whose `(` is at `open`, each with its offset — skipping
+ * strings, template literals and comments, so a `,` or `)` inside one ends nothing.
  */
-const DEADLINE =
-  /\}\s*,\s*((?:[\d_]+|[A-Z][A-Z0-9_]*_MS)(?:\s*[+*]\s*(?:[\d_]+|[A-Z][A-Z0-9_]*_MS))*)\s*,?\s*\)/g;
+function callArguments(source: string, open: number): { text: string; at: number }[] {
+  const args: { text: string; at: number }[] = [];
+  const stack: string[] = [];
+  let from = open + 1;
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i] ?? '';
+    if (ch === '"' || ch === "'" || ch === '`') {
+      for (i += 1; i < source.length && source[i] !== ch; i += 1) if (source[i] === '\\') i += 1;
+    } else if (ch === '/' && (source[i + 1] === '/' || source[i + 1] === '*')) {
+      const end = source[i + 1] === '/' ? '\n' : '*/';
+      const next = source.indexOf(end, i + 2);
+      i = next < 0 ? source.length : next + end.length - 1;
+    } else if (CLOSER[ch] !== undefined) stack.push(CLOSER[ch]);
+    else if (ch === stack.at(-1)) {
+      stack.pop();
+      if (stack.length === 0) {
+        args.push({ text: source.slice(from, i), at: from });
+        break;
+      }
+    } else if (ch === ',' && stack.length === 1) {
+      args.push({ text: source.slice(from, i), at: from });
+      from = i + 1;
+    }
+  }
+  return args.filter((arg, index) => index < args.length - 1 || arg.text.trim() !== '');
+}
 
 /** The `*_MS` names this source declares at the gate's pace: `const NAME = paced(…)`. */
 const pacedNames = (source: string): ReadonlySet<string> =>
@@ -40,12 +69,31 @@ const pacedNames = (source: string): ReadonlySet<string> =>
     [...source.matchAll(/\bconst ([A-Z][A-Z0-9_]*_MS) = paced\(/g)].map((hit) => hit[1] ?? ''),
   );
 
-/** Every unpaced deadline in a source, as `line: expression`. A paced constant alone is paced. */
+/** `paced(…)` as the whole expression: a paced call divided or offset is no longer at the pace. */
+const wholePaced = (expression: string): boolean => {
+  if (!/^paced\s*\(/.test(expression)) return false;
+  const args = callArguments(expression, expression.indexOf('('));
+  const last = args.at(-1);
+  return last !== undefined && expression.slice(last.at + last.text.length).trim() === ')';
+};
+
+/**
+ * Every unpaced deadline in a source, as `line: expression`: the argument after a test's or hook's
+ * callback, whatever that callback's body. A paced constant alone, or `paced(…)` whole, is paced.
+ */
 export function rawDeadlines(source: string): readonly string[] {
   const paced = pacedNames(source);
-  return [...source.matchAll(DEADLINE)]
-    .filter((hit) => !paced.has(hit[1] ?? ''))
-    .map((hit) => `${String(source.slice(0, hit.index).split('\n').length)}: ${hit[1] ?? ''}`);
+  const found: string[] = [];
+  for (const call of source.matchAll(CALL)) {
+    const args = callArguments(source, (call.index ?? 0) + call[0].length - 1);
+    const deadline = args[call[1] === undefined ? 1 : 2];
+    if (deadline === undefined) continue;
+    const expression = deadline.text.trim();
+    if (paced.has(expression) || wholePaced(expression)) continue;
+    const at = deadline.at + deadline.text.indexOf(expression);
+    found.push(`${String(source.slice(0, at).split('\n').length)}: ${expression}`);
+  }
+  return found;
 }
 
 describe('the rule, on fixtures', () => {
@@ -58,15 +106,53 @@ describe('the rule, on fixtures', () => {
     expect(rawDeadlines("await tx(async () => {}, 'rollback');")).toEqual([]);
   });
 
+  // The callback's body shape is not the reader's business: the deadline is the call's argument.
+  test('an expression-bodied callback is read as a block-bodied one is', () => {
+    expect(rawDeadlines("test('a', () => work(), 60_000);")).toEqual(['1: 60_000']);
+    expect(rawDeadlines("test('a', async () => {\n  await work();\n}, 60_000);")).toEqual([
+      '3: 60_000',
+    ]);
+    expect(rawDeadlines('beforeAll(() => boot({ at: 1 }), RUN_MS);')).toEqual(['1: RUN_MS']);
+    expect(rawDeadlines("test.skip('a', () => work('}, 1)'), BOOT_MS * 2);")).toEqual([
+      '1: BOOT_MS * 2',
+    ]);
+    expect(rawDeadlines("test('a', () => work(), paced(60_000));")).toEqual([]);
+    expect(rawDeadlines('afterEach(() => stop(), paced(1_000));')).toEqual([]);
+    expect(rawDeadlines("test('a', () => work(), paced(60_000) / 1_000);")).toEqual([
+      '1: paced(60_000) / 1_000',
+    ]);
+    // No deadline is no deadline; `.test(` on a regex is no test.
+    expect(rawDeadlines("test('a', () => work());\n/x/.test(a, 1);")).toEqual([]);
+  });
+
   test('a *_MS constant is paced only when this file declares it = paced(…)', () => {
     const call = "test(\n  'a',\n  async () => {\n  },\n  RUN_MS,\n);";
     expect(rawDeadlines(`const RUN_MS = paced(60_000);\n${call}`)).toEqual([]);
-    expect(rawDeadlines(`const RUN_MS = 60_000;\n${call}`)).toEqual(['5: RUN_MS']);
-    expect(rawDeadlines(call)).toEqual(['4: RUN_MS']);
+    expect(rawDeadlines(`const RUN_MS = 60_000;\n${call}`)).toEqual(['6: RUN_MS']);
+    expect(rawDeadlines(call)).toEqual(['5: RUN_MS']);
   });
 });
 
+/** Every `export const NAME_MS = …;` in a source, as `NAME_MS → initializer`. */
+const exportedDeadlines = (source: string): ReadonlyMap<string, string> =>
+  new Map(
+    [...source.matchAll(/\bexport const ([A-Z][A-Z0-9_]*_MS)\s*=\s*([^;]+);/g)].map((hit) => [
+      hit[1] ?? '',
+      (hit[2] ?? '').trim(),
+    ]),
+  );
+
 describe('the cited suites', () => {
+  // The e2e suites take these as their deadlines: a raw number here is a flat deadline in each.
+  test('stream-hole-fixture.ts exports TIMEOUT_MS and WAIT_MS at the gate`s pace', async () => {
+    const source = await Bun.file(
+      join(repoRoot(), 'packages/cli/e2e/stream-hole-fixture.ts'),
+    ).text();
+    const exported = exportedDeadlines(source);
+    expect([...exported.keys()]).toEqual(expect.arrayContaining(['TIMEOUT_MS', 'WAIT_MS']));
+    for (const [name, initializer] of exported) expect(initializer, name).toStartWith('paced(');
+  });
+
   for (const path of CITED) {
     test(
       `${path} declares every deadline at the gate's pace`,

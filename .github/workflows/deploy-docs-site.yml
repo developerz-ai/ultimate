@@ -11,10 +11,13 @@ name: deploy-docs-site
 # nothing is built or published. `scripts/ci-workflow-shape-docs.test.ts` holds that gate on every
 # job, and holds the trigger to the one below.
 #
-# Triggered by ci.yml FINISHING green on main, for exactly the commit it judged — and by nothing
-# else. Never by a push, a pull request or a dispatch of its own. It publishes only when a path the
-# site is built from changed since the last green run of this workflow, whose commit its `run-name`
-# carries (`scripts/lib/ci/deploy-due.ts`); every doubt publishes.
+# Triggered by every ci.yml run on main that COMPLETES, whatever its conclusion — `workflow_run`
+# filters on completion, never on the verdict — and by nothing else: never a push, a pull request
+# or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
+# job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
+# commit ci judged, and publishes only when a path the site is built from changed since the last
+# green run of this workflow, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`);
+# every doubt publishes.
 #
 # BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. A ci run that was itself a
 # dispatch always publishes. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
@@ -124,7 +127,7 @@ jobs:
       # No cache here at all — deploy-social-demo.yml's rule. `deploy-due.ts` imports nothing.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.4.4'
+          bun-version-file: .bun-version
           no-cache: true
 
       # Did anything the site is built from change since the last green publish? Fail-open: every

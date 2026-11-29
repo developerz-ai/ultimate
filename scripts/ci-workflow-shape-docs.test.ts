@@ -87,16 +87,16 @@ describe(`unit · ${FILE} · no unchecked ref and no cache reach the build (#139
 
   test('it runs only for a green ci run a push or a dispatch of THIS repository started', () => {
     // A folded scalar keeps the newline before a more-indented line: compare words, not layout.
-    const condition = text(build.if).replace(/\s+/g, ' ');
-    expect(condition).toContain("github.event.workflow_run.conclusion == 'success'");
-    expect(condition).toContain(
-      "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+    // The whole condition, not its parts: `!(… == 'success')` or a `!=` contains every part.
+    const condition = text(build.if).replace(/\s+/g, ' ').trim();
+    expect(condition).toBe(
+      [
+        GATE,
+        "github.event.workflow_run.conclusion == 'success'",
+        "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')",
+        'github.event.workflow_run.head_repository.full_name == github.repository',
+      ].join(' && '),
     );
-    expect(condition).toContain(
-      'github.event.workflow_run.head_repository.full_name == github.repository',
-    );
-    // An `||` at the top level would let one arm skip the others.
-    expect(condition.replace(/\([^()]*\)/g, '')).not.toContain('||');
   });
 
   test('it checks out the commit ci judged, and nothing names the run`s own ref or event', () => {

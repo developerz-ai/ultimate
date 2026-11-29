@@ -37,13 +37,10 @@ const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
 let page: FakePage | undefined;
 
+/** Hits recorded while the lazy chunks loaded, before any entry mounted. */
+let warmUpHits: readonly string[] = [];
+
 beforeAll(async () => {
-  // Every lazy chunk an entry imports, loaded once up front. A cold `import()` settles after an
-  // unspecified number of event-loop turns, more than one on Bun 1.4.6-canary (compat run
-  // 46144257240: `mesh` drew no frame); a loaded one settles in one. The seal stays on what an
-  // entry calls: these are module loads from disk, not requests.
-  await Promise.all([...SHADER_PRESETS.map(loadPreset), import('./shader-mount')]);
-  page = installFakePage();
   for (const name of NETWORK) {
     saved.set(name, scope[name]);
     scope[name] = sealed(name);
@@ -53,6 +50,13 @@ beforeAll(async () => {
     configurable: true,
     value: { sendBeacon: sealed('navigator.sendBeacon'), language: 'en' },
   });
+  // Every lazy chunk an entry imports, loaded once up front — under the seal, so a chunk that
+  // requests at import time fails here. A cold `import()` settles after an unspecified number of
+  // event-loop turns, more than one on Bun 1.4.6-canary (compat run 46144257240: `mesh` drew no
+  // frame); a loaded one settles in one.
+  await Promise.all([...SHADER_PRESETS.map(loadPreset), import('./shader-mount')]);
+  warmUpHits = hits.splice(0);
+  page = installFakePage();
 });
 
 afterAll(() => {
@@ -91,6 +95,10 @@ const ENTRIES: readonly (readonly [string, unknown, Record<string, unknown>, boo
   ];
 
 describe('network seal · every entry, 1,000 frames, no request', () => {
+  test('loading every lazy chunk requests nothing', () => {
+    expect(warmUpHits).toEqual([]);
+  });
+
   for (const [name, component, props, loops, webgl2] of ENTRIES) {
     test(name, async () => {
       const before = hits.length;

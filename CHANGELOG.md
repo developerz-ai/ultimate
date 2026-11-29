@@ -12,7 +12,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ### Added
 
-- `@ultimat3/core/test-pace` (new subpath): `paced()`, `testPace()` and `TEST_PACE_ENV`, so a test in any tier reads the pace `x verify` measures. `@ultimat3/testing` still re-exports `paced` and `TEST_PACE_ENV`; `X_TEST_PACE_INVALID` is now registered by `@ultimat3/core`, the code unchanged.
+- `@ultimat3/core/test-pace` (new subpath): `paced()`, `testPace()` and `TEST_PACE_ENV`, so a test in any tier reads the pace `x verify` measures. `@ultimat3/testing` still re-exports `paced` and `TEST_PACE_ENV`; `X_TEST_PACE_INVALID` is now registered by `@ultimat3/core`, the code unchanged; `wiki/Error-Codes-testing.md` keeps a `## Moved codes` line forwarding to its row.
 
 ### Deprecated
 
@@ -20,19 +20,19 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ### Changed
 
-- `x new` writes `/.claude/worktrees/` into `.gitignore`, so an agent's git worktree is never linted as the app's source or committed; the `agent-worktrees-gitignore` codemod adds the line to an existing app on `x upgrade`.
+- `x new` writes `/.claude/worktrees/` into `.gitignore`, so an agent's git worktree is never linted as the app's source or committed; the `agent-worktrees-gitignore` codemod adds the line to an existing app on `x upgrade`, and reports — never overrides — a later `!` line that un-ignores the worktrees (Git's last matching line wins).
 - A mise-managed checkout of this repository resolves its toolchain with no global default (#1398): `mise.toml` pins Node once (22.14.0, the version the release publish reads through `node-version-file`) and turns on mise's reading of `.bun-version`, where Bun stays pinned. `scripts/node-pin.test.ts` refuses a second Node version under `.github/`. Nothing changes for an app.
 
 ### Fixed
 
 - The memory entity driver checks a canonical uuid id without a regex or copies, roughly halving a filtered write over a large table.
 - The sign-in, typed-client-scale, rate-limit Postgres and stream-hole suites declare their deadlines at the gate's pace, and the queue-wake and recipes job suites no longer override the gate's paced default with `setDefaultTimeout` (#1401); `scripts/paced-deadlines.test.ts` holds them there.
-- The effects network-seal test loads ShaderBackground's lazy chunks before mounting, so a runtime whose first `import()` takes more than one turn (the Bun canary) still counts its frames (#1397).
+- The effects network-seal test loads ShaderBackground's lazy chunks before mounting, under the seal (a request at import time fails it), so a runtime whose first `import()` takes more than one turn (the Bun canary) still counts its frames (#1397).
 - Plan and audit documents under `docs/plans/` cite no line past the end of its file (#1390, #1392, #1394, #1395).
 
 ### Security
 
-- The docs-site publish no longer takes a `workflow_dispatch` of its own: only a green `ci` run on `main`, started by a push or a dispatch of this repository, starts it, and its build job restores no cache — closing code-scanning `actions/cache-poisoning/poisonable-step` #164 and #165 (#1391). Publishing by hand is `gh workflow run ci.yml --ref main`. Nothing changes for an app.
+- The docs-site publish no longer takes a `workflow_dispatch` of its own: every completed `ci` run on `main` triggers it, whatever its conclusion, and only a successful one started by a push or a dispatch of this repository starts the build. The build job restores no cache — closing code-scanning `actions/cache-poisoning/poisonable-step` #164 and #165 (#1391). Publishing by hand is `gh workflow run ci.yml --ref main`. Nothing changes for an app.
 
 ## Releases
 

@@ -185,7 +185,7 @@ Fix: split the entry — `"."` (server) and `"./client"` (`client.ts`, `hooks.ts
 
 | Doc claims | Reality |
 |---|---|
-| `http → i18n`, `http → time` | http imports **core, schema only** — and re-implements `negotiateLocale`, `isValidTimeZone`, `resolveTimeZone` in `packages/http/src/locale.ts,119` |
+| `http → i18n`, `http → time` | http imports **core, schema only** — and re-implements `negotiateLocale`, `isValidTimeZone`, `resolveTimeZone` in `packages/http/src/locale.ts` |
 | `policy → i18n`, `cache → time`, `seo → i18n` | each imports **core only** |
 | `render → query` | render imports cache, core, i18n, seo |
 | `ui → render` | ui imports core, i18n, money, time |
@@ -208,7 +208,7 @@ check.
 
 ### H2 — http re-implements two tier-1 packages it is allowed to import
 
-`packages/http/src/locale.ts,119`:
+`packages/http/src/locale.ts`:
 
 | Concern | http | owner | divergence |
 |---|---|---|---|
@@ -229,7 +229,7 @@ CLAUDE.md. Lands with C2 — same subsystem, same request stage.
 
 | Duplicate | Sites |
 |---|---|
-| `fnv1a` | `action/src/stable.ts:56` (hex), `query/src/stable.ts` (as found) (hex), `realtime/src/json.ts:62` (hex), `flags/src/bucket.ts:17` (number), `ai/src/embeddings.ts:82` (number) |
+| `fnv1a` | `action/src/stable.ts:56` (hex), `packages/query/src/stable.ts` (as found) (hex), `realtime/src/json.ts:62` (hex), `flags/src/bucket.ts:17` (number), `ai/src/embeddings.ts:82` (number) |
 | canonical JSON | `action/src/stable.ts:14`, `query/src/stable.ts:11`, `realtime/src/json.ts:53`, `manifest/src/build.ts:104`, `ai/src/prompt.ts:160` |
 | `tagKeys` | `action/src/tags.ts:15`, `query/src/tags.ts:15`, `render/src/route.ts:203`, over `cache/src/tags.ts:53`'s existing `serializeTags` |
 | `contentHash` | `render/src/render-static.ts:29` (FNV hex), `manifest/src/build.ts:97` (sha256/16), `ai/src/prompt.ts:142` (sha256) |
@@ -311,7 +311,7 @@ Condensed — each is a second path, a dead declaration, or a seam two implement
   declaration site" and `createPipeline` never consults it; it works only because
   `cli/dev-hooks.ts:47` reads it back. An app following the docs gets `anonymousActor()` on every
   request, silently.
-- `entity/src/repo.ts` (as found) + `pg-driver.ts:396` — `Transactor`/`memoryTransactor`/
+- `packages/entity/src/repo.ts:138` (as found) + `pg-driver.ts:396` — `Transactor`/`memoryTransactor`/
   `postgresTransactor` are public and constructed by nothing; `Tx.onRollback(undo)` is meaningless to
   a database, so two implementations mean different things behind one interface.
 - `policy/src/define.ts:59` — `definePolicy()` is a second declaration form for `can()` with zero
