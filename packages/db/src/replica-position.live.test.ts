@@ -89,13 +89,14 @@ describe.skipIf(!hasStandby)('live · standby · a paused replay', () => {
         // up to a paced deadline, rather than a fixed count of polls a loaded runner outlasts.
         const deadline = performance.now() + paced(10_000);
         let caughtUp = false;
-        while (!caughtUp && performance.now() < deadline) {
+        for (;;) {
           const replayed = await standby.one<{ lsn: string | null }>(
             sql`select pg_last_wal_replay_lsn()::text as lsn`,
           );
           caughtUp = (parsePosition(replayed?.lsn) ?? 0n) >= (written ?? 0n);
+          if (caughtUp || performance.now() >= deadline) break;
           // real-clock: the standby replays WAL in its own process
-          if (!caughtUp) await Bun.sleep(20);
+          await Bun.sleep(20);
         }
         expect(caughtUp).toBe(true);
         await withReplicaReads(() => pair.query(sql`select 1`), { minPosition: written });
