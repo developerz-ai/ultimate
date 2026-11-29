@@ -35,9 +35,9 @@ describe('unit · the audit agent runs nothing of the branch under review', () =
     const text = textOf(path);
     expect(text).toContain('Your evidence is static');
     expect(text).toContain('A failing test you propose goes in the report');
-    expect(text).toContain(
-      'sandbox with no writable host mounts, no credentials and no network route',
-    );
+    expect(text).toContain('sandbox that shares nothing with the host: no host mount');
+    expect(text).toContain('the Docker socket included');
+    expect(text).toContain('no credentials and no network route to the host');
     expect(text).toContain('If no such sandbox is available, skip execution');
   });
 });

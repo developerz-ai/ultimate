@@ -43,9 +43,10 @@ Read-only commands only: the registries (\`bunx x routes\`, \`bunx x actions\`, 
 \`bun test\`: a test on the branch under review is that branch's code, and running it executes it
 with this checkout writable. Your evidence is static — the file:line, the input, the path through
 the code. A failing test you propose goes in the report; the coordinator runs it only in a
-disposable sandbox with no writable host mounts, no credentials and no network route to the host
-or an outside service (isolated test fixtures only), never the working checkout. If no such sandbox
-is available, skip execution and report the gap. Never \`bunx x db migrate\`, never a
+disposable sandbox that shares nothing with the host: no host mount (read-only ones and service
+sockets such as the Docker socket included), no credentials and no network route to the host or an
+outside service (isolated test fixtures only), never the working checkout. If no such sandbox is
+available, skip execution and report the gap. Never \`bunx x db migrate\`, never a
 \`--write\`.
 
 ## Report
