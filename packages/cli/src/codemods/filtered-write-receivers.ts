@@ -37,7 +37,7 @@ function namedImports(source: string): readonly ImportBinding[] {
 /** `[export] const NAME[: T] = CALLEE(` at the start of a statement, read from masked text. */
 const declaredBy = (callee: string, exported: boolean): RegExp =>
   new RegExp(
-    `(?:^|[;{}\\n])\\s*${exported ? 'export\\s+' : '(?:export\\s+)?'}(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]*)?=\\s*${callee.replace(/\$/g, '\\$')}\\s*(?:<[^(;]*>)?\\(`,
+    `(?:^|[;{}\\n])\\s*${exported ? 'export\\s+' : '(?:export\\s+)?'}(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=;]*)?=\\s*${callee.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(?:<[^(;]*>)?\\(`,
     'g',
   );
 
