@@ -21,6 +21,10 @@ interface Property {
   readonly end: number;
   readonly value: string;
   readonly spread: boolean;
+  /** `[expr]: …` — whatever key it evaluates to, possibly `severity`. */
+  readonly computed: boolean;
+  /** The top-level `,` that ends it, read on masked text — never one inside a comment. */
+  readonly comma: number | undefined;
 }
 
 /** The top-level properties of the object literal opening at `open`, or `undefined` unclosed. */
@@ -28,7 +32,7 @@ function properties(source: string, masked: string, open: number): Property[] | 
   const found: Property[] = [];
   let depth = 0;
   let start = open + 1;
-  const close = (end: number): void => {
+  const close = (end: number, comma: number | undefined): void => {
     const lead = masked.slice(start, end).search(/\S/);
     if (lead === -1) return;
     const at = start + lead;
@@ -42,6 +46,8 @@ function properties(source: string, masked: string, open: number): Property[] | 
       end: at + tail,
       value: source.slice(valueAt, at + tail).trim(),
       spread: text.startsWith('...'),
+      computed: masked[at] === '[',
+      comma,
     });
   };
   for (let index = open; index < masked.length; index += 1) {
@@ -50,37 +56,47 @@ function properties(source: string, masked: string, open: number): Property[] | 
     else if (char === ')' || char === '}' || char === ']') {
       depth -= 1;
       if (depth === 0) {
-        close(index);
+        close(index, undefined);
         return found;
       }
     } else if (depth === 1 && char === ',') {
-      close(index);
+      close(index, index);
       start = index + 1;
     }
   }
   return undefined;
 }
 
-/** `source` without the property: its whole line when it stands alone on one, else just its text. */
-function without(source: string, property: Property): string {
-  const comma = source.indexOf(',', property.end);
-  const hasComma = comma !== -1 && /^\s*$/.test(source.slice(property.end, comma));
-  let from = property.start;
-  let to = hasComma ? comma + 1 : property.end;
-  const lineStart = source.lastIndexOf('\n', from - 1) + 1;
-  const newline = source.indexOf('\n', to);
-  const lineEnd = newline === -1 ? source.length : newline;
-  if (/^\s*$/.test(source.slice(lineStart, from)) && /^\s*$/.test(source.slice(to, lineEnd))) {
-    return source.slice(0, lineStart) + source.slice(lineEnd + 1);
+/** `ranges` cut out of `source`; where a cut leaves two blank runs touching, the second goes. */
+function cut(source: string, ranges: readonly (readonly [number, number])[]): string {
+  let out = '';
+  let copied = 0;
+  for (const [from, to] of [...ranges].sort(([a], [b]) => a - b)) {
+    const kept = source.slice(copied, from);
+    out += /[ \t]$/.test(out) ? kept.replace(/^[ \t]+/, '') : kept;
+    copied = to;
   }
-  // A comment after it on the line stays; only the blank run before that goes.
-  if (hasComma) to += /^[ \t]*/.exec(source.slice(to))?.[0].length ?? 0;
-  else {
-    // The last property and no trailing comma: the separator before it goes instead.
-    const before = source.lastIndexOf(',', from);
-    if (before !== -1) from = before;
-  }
-  return source.slice(0, from) + source.slice(to);
+  const rest = source.slice(copied);
+  return out + (/[ \t]$/.test(out) ? rest.replace(/^[ \t]+/, '') : rest);
+}
+
+/**
+ * `source` without the property and one separator — its own `,`, else the one before it — both as
+ * the masked parse found them, so a comment beside it, commas and all, stays. A line the cut leaves
+ * blank goes whole.
+ */
+function without(source: string, property: Property, before: Property | undefined): string {
+  const comma = property.comma ?? before?.comma;
+  const ranges: [number, number][] = [[property.start, property.end]];
+  if (comma !== undefined) ranges.push([comma, comma + 1]);
+  const text = cut(source, ranges);
+  const at = comma !== undefined && comma < property.start ? property.start - 1 : property.start;
+  const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+  const newline = text.indexOf('\n', lineStart);
+  const lineEnd = newline === -1 ? text.length : newline;
+  return /^\s*$/.test(text.slice(lineStart, lineEnd))
+    ? text.slice(0, lineStart) + text.slice(lineEnd + 1)
+    : text;
 }
 
 /** The copy with its exported guard gating, or why this cannot say. */
@@ -97,7 +113,14 @@ export function liftSeverity(source: string): SeverityLift {
   if (props === undefined) {
     return { kind: 'unreadable', reason: 'its exported `guard` object does not close' };
   }
-  const severity = props.find((property) => property.name === 'severity');
+  if (props.some((property) => property.computed)) {
+    return {
+      kind: 'unreadable',
+      reason: 'its exported `guard` has a computed key, which may be its severity',
+    };
+  }
+  const index = props.findIndex((property) => property.name === 'severity');
+  const severity = props[index];
   if (severity === undefined) {
     return props.some((property) => property.spread)
       ? { kind: 'unreadable', reason: 'its exported `guard` spreads another object' }
@@ -111,5 +134,5 @@ export function liftSeverity(source: string): SeverityLift {
     };
   }
   if (literal[2] === 'error') return { kind: 'gates' };
-  return { kind: 'lifted', source: without(source, severity) };
+  return { kind: 'lifted', source: without(source, severity, props[index - 1]) };
 }

@@ -37,6 +37,28 @@ describe('unit · liftSeverity', () => {
     });
   });
 
+  test('a comment beside the property stays, its comma never read as the separator', () => {
+    expect(
+      liftSeverity("export const guard = { check, /* local, keep */ severity: 'warning' };\n"),
+    ).toEqual({ kind: 'lifted', source: 'export const guard = { check /* local, keep */ };\n' });
+    expect(
+      liftSeverity("export const guard = { severity: 'warning' /* a, b */, check };\n"),
+    ).toEqual({ kind: 'lifted', source: 'export const guard = { /* a, b */ check };\n' });
+    expect(liftSeverity(guard("  /* mine, kept */\n  severity: 'warning',\n  check,\n"))).toEqual({
+      kind: 'lifted',
+      source: guard('  /* mine, kept */\n  check,\n'),
+    });
+  });
+
+  test('a computed key could be the severity: reported, never read as gating', () => {
+    const computed = {
+      kind: 'unreadable' as const,
+      reason: 'its exported `guard` has a computed key, which may be its severity',
+    };
+    expect(liftSeverity(guard("  ['severity']: 'warning',\n  check,\n"))).toEqual(computed);
+    expect(liftSeverity(guard("  [KEY]: 'warning',\n  check,\n"))).toEqual(computed);
+  });
+
   test('a comment, a string or a nested object saying it is not the property', () => {
     const source = guard(
       "  // severity: 'warning',\n  summary: \"severity: 'warning'\",\n  meta: { severity: 'warning' },\n  check,\n",

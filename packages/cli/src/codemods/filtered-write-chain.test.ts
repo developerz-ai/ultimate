@@ -5,17 +5,10 @@
 
 import { describe, expect, test } from 'bun:test';
 import { memoryCodemodApp } from './codemod';
-import { codemod } from './filtered-write-chain';
+import { codemod, emitCalls, planCalls } from './filtered-write-chain';
+import { DB_PACKAGE } from './filtered-write-chain-fixture';
 
 const REPO = 'apps/web/app/posts/repo.ts';
-const DB_PACKAGE = {
-  'packages/db/package.json': JSON.stringify({ name: '@app/db' }),
-  'packages/db/src/client.ts': [
-    "import { type Driver, database } from '@ultimat3/entity';",
-    'export const db = database(entities, { driver });',
-    '',
-  ].join('\n'),
-};
 const IMPORT_DB = "import { db } from '@app/db';\n";
 
 /** The app with the db package and `REPO` holding `body` after the db import. */
@@ -135,6 +128,40 @@ describe('unit · codemod filtered-write-chain', () => {
       `${IMPORT_DB}await db.posts.where({ id }).updateAll({ n: await db.likes.where({ postId }).deleteAll() });\n`,
     );
     expect(result).toEqual({ changed: [REPO], skipped: [] });
+  });
+
+  test('a top-level spread argument is reported, never rewritten into a filter', async () => {
+    const app = appWith('db.posts.deleteWhere(...args);\ndb.posts.updateWhere(filter, ...rest);\n');
+    const before = app.files[REPO];
+    const result = await codemod.run(app);
+    expect(app.files[REPO]).toBe(before);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      'db.posts.deleteWhere(…) at line 2 spreads its arguments, which this codemod does not split: write it as .where(filter).deleteAll()',
+      'db.posts.updateWhere(…) at line 3 spreads its arguments, which this codemod does not split: write it as .where(filter).updateAll(patch)',
+    ]);
+  });
+
+  test('the rewrite reads each call a bounded number of times, not once per argument', () => {
+    const count = 2000;
+    const body = Array.from(
+      { length: count },
+      (_, n) => `db.t.updateWhere({ id: ${n} }, { n: await db.u.deleteWhere({ id: ${n} }) });`,
+    ).join('\n');
+    const plan = planCalls(body, REPO, new Map([['db', new Set<number>()]]));
+    expect(plan.calls).toHaveLength(2 * count);
+    let reads = 0;
+    const counted = new Proxy(plan.calls, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const next = emitCalls(body, plan.masked, counted);
+    expect(next).toContain(
+      'db.t.where({ id: 1999 }).updateAll({ n: await db.u.where({ id: 1999 }).deleteAll() });',
+    );
+    // Linear: a few reads per call (and a binary search per argument). Quadratic was ~16 million.
+    expect(reads).toBeLessThan(40 * plan.calls.length);
   });
 
   test('a call with the wrong argument count is reported with the edit, not guessed at', async () => {

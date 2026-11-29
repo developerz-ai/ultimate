@@ -85,6 +85,26 @@ describe('unit · codemod motion-guards-error', () => {
     expect(result.skipped[0]?.diff).toContain("+test('my case'");
   });
 
+  test('a .test.tsx companion with a case of its own is judged too: nothing is deleted', async () => {
+    const copy = shippedGuardSource('raw-frame-loop') ?? '';
+    const shippedTest = shippedGuardTest('raw-frame-loop') ?? '';
+    const tsx = "import { rawFrameLoops } from './raw-frame-loop';\ntest('mine', () => {});\n";
+    const app = memoryCodemodApp({
+      'guards/raw-frame-loop.ts': copy,
+      'guards/raw-frame-loop.test.ts': shippedTest,
+      'guards/raw-frame-loop.test.tsx': tsx,
+    });
+    const result = await codemod.run(app);
+    expect(app.files['guards/raw-frame-loop.ts']).toBe(copy);
+    expect(app.files['guards/raw-frame-loop.test.ts']).toBe(shippedTest);
+    expect(app.files['guards/raw-frame-loop.test.tsx']).toBe(tsx);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped.map((skip) => skip.path)).toEqual(['guards/raw-frame-loop.test.tsx']);
+    expect(result.skipped[0]?.reason).toContain(
+      'rm guards/raw-frame-loop.ts guards/raw-frame-loop.test.ts guards/raw-frame-loop.test.tsx',
+    );
+  });
+
   test('an edited vendored copy keeps its edit and loses only the report-only line', async () => {
     const edited = reportOnly('raw-frame-loop').replace('frameLoop', 'frameLoop /* mine */');
     const app = memoryCodemodApp({ 'guards/raw-frame-loop.ts': edited });
