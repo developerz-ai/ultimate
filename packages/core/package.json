@@ -17,7 +17,8 @@
   "type": "module",
   "sideEffects": [
     "./src/core-error-codes.ts",
-    "./src/schema-error-codes.ts"
+    "./src/schema-error-codes.ts",
+    "./src/test-pace.ts"
   ],
   "repository": {
     "type": "git",
