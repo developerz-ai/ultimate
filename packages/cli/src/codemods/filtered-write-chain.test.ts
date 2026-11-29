@@ -1,189 +1,68 @@
-// The major-32 migration: a table handle's `updateWhere(filter, patch)` / `deleteWhere(filter)` become
-// the chain's `.where(filter).updateAll(patch)` / `.where(filter).deleteAll()`, options kept — only on
-// a root that resolves to a `database(…)` handle. A repository's own `updateWhere` (the `Repo`
-// contract), a root it cannot resolve and a call it cannot parse are left alone, the last two reported.
+// The major-32 migration, report-only: every `<x>.<table>.updateWhere(…)` / `deleteWhere(…)` call
+// the masked scan sees is listed with the chain form to write, and no file is edited — a call it
+// cannot see is TS2339 in the app's typecheck. A string or a comment naming one is no call.
 
 import { describe, expect, test } from 'bun:test';
 import { memoryCodemodApp } from './codemod';
-import { codemod, emitCalls, planCalls } from './filtered-write-chain';
-import { DB_PACKAGE } from './filtered-write-chain-fixture';
+import { codemod } from './filtered-write-chain';
 
 const REPO = 'apps/web/app/posts/repo.ts';
-const IMPORT_DB = "import { db } from '@app/db';\n";
-
-/** The app with the db package and `REPO` holding `body` after the db import. */
-const appWith = (body: string, head = IMPORT_DB) =>
-  memoryCodemodApp({ ...DB_PACKAGE, [REPO]: `${head}${body}` });
+const UPDATE = '.where(filter).updateAll(patch, options)';
+const DELETE = '.where(filter).deleteAll(options)';
+const notice = (call: string, line: number, verb: string, chain: string): string =>
+  `${call}(…) at line ${line}: a database() table handle has no ${verb} from 32.0.0 — write ${call.slice(0, -verb.length - 1)}${chain}, options only where the call passed them, and guard a filter value that can be undefined (X_WRITE_UNFILTERED); a Repo of your own keeps its ${verb}. A call this list misses is TS2339 in x verify's typecheck`;
 
 describe('unit · codemod filtered-write-chain', () => {
-  test('both calls on an imported database() handle, options and multi-line arguments kept', async () => {
-    const app = appWith(
-      [
-        'export const unlike = () => db.likes.deleteWhere({ orgId, postId });',
-        'export const mark = () => db.participants.updateWhere(key, { lastReadAt }, { orgId });',
-        'export const wipe = () => db.runs.deleteWhere({ id }, { orgId });',
-        'export const move = () =>',
-        '  db.posts.updateWhere(',
-        "    { orgId, status: 'draft' },",
-        '    { title: `a, b` },',
-        '  );',
-        '',
-      ].join('\n'),
-    );
-    const result = await codemod.run(app);
-    expect(app.files[REPO]).toBe(
-      IMPORT_DB +
-        [
-          'export const unlike = () => db.likes.where({ orgId, postId }).deleteAll();',
-          'export const mark = () => db.participants.where(key).updateAll({ lastReadAt }, { orgId });',
-          'export const wipe = () => db.runs.where({ id }).deleteAll({ orgId });',
-          'export const move = () =>',
-          "  db.posts.where({ orgId, status: 'draft' }).updateAll({ title: `a, b` });",
-          '',
-        ].join('\n'),
-    );
-    expect(result).toEqual({ changed: [REPO], skipped: [] });
-  });
-
-  test('a handle declared in the file, or imported relatively inside the db package', async () => {
-    const local = [
-      "import { database as open } from '@ultimat3/entity';",
-      'const store = open(entities);',
-      'store.posts.deleteWhere({ id });',
-      '',
-    ].join('\n');
-    const seed = "import { db } from './client';\ndb.posts.deleteWhere({ id });\n";
-    const app = memoryCodemodApp({
-      ...DB_PACKAGE,
-      'apps/web/app/local.ts': local,
-      'packages/db/src/seed.ts': seed,
-    });
-    const result = await codemod.run(app);
-    expect(app.files['apps/web/app/local.ts']).toBe(
-      local.replace('store.posts.deleteWhere({ id })', 'store.posts.where({ id }).deleteAll()'),
-    );
-    expect(app.files['packages/db/src/seed.ts']).toBe(
-      "import { db } from './client';\ndb.posts.where({ id }).deleteAll();\n",
-    );
-    expect(result.skipped).toEqual([]);
-  });
-
-  test("a repository's own updateWhere is the Repo contract, never rewritten", async () => {
-    const source = 'const n = await repo.updateWhere(filter, patch, options);\n';
-    const app = memoryCodemodApp({ 'packages/db/src/store.ts': source });
-    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
-    expect(app.files['packages/db/src/store.ts']).toBe(source);
-  });
-
-  test('a custom Repo stored as db.posts is reported, never rewritten into a chain it lacks', async () => {
+  test('every call is reported with its chain form, and no file changes', async () => {
     const source = [
-      'const db = { posts: new PostsRepo() };',
-      'await db.posts.deleteWhere({ id });',
-      'await tx.likes.updateWhere({ id }, { n: 1 });',
+      "import { db } from '@app/db';",
+      'export const unlike = () => db.likes.deleteWhere({ orgId, postId });',
+      'export const mark = () => tx.participants.updateWhere(key, { lastReadAt }, { orgId });',
+      'export const wipe = () => ctx.db.runs.deleteWhere(...args);',
+      'await db.posts.updateWhere({ id }, { n: await db.likes.deleteWhere({ postId }) });',
       '',
     ].join('\n');
-    const app = memoryCodemodApp({ ...DB_PACKAGE, [REPO]: source });
+    const app = memoryCodemodApp({ [REPO]: source });
     const result = await codemod.run(app);
     expect(app.files[REPO]).toBe(source);
     expect(result.changed).toEqual([]);
     expect(result.skipped).toEqual([
-      {
-        path: REPO,
-        reason:
-          "db.posts.deleteWhere(…) at line 2 is on db, which this codemod cannot resolve to a database() handle from '@ultimat3/entity': if it is one, write it as .where(filter).deleteAll(); a Repo of your own keeps its deleteWhere",
-      },
-      {
-        path: REPO,
-        reason:
-          "tx.likes.updateWhere(…) at line 3 is on tx, which this codemod cannot resolve to a database() handle from '@ultimat3/entity': if it is one, write it as .where(filter).updateAll(patch); a Repo of your own keeps its updateWhere",
-      },
+      { path: REPO, reason: notice('db.likes.deleteWhere', 2, 'deleteWhere', DELETE) },
+      { path: REPO, reason: notice('tx.participants.updateWhere', 3, 'updateWhere', UPDATE) },
+      { path: REPO, reason: notice('db.runs.deleteWhere', 4, 'deleteWhere', DELETE) },
+      { path: REPO, reason: notice('db.posts.updateWhere', 5, 'updateWhere', UPDATE) },
+      { path: REPO, reason: notice('db.likes.deleteWhere', 5, 'deleteWhere', DELETE) },
     ]);
   });
 
-  test('a paren inside a comment or a string does not end the call', async () => {
-    const app = appWith(
-      [
-        'db.posts.deleteWhere(/* ) */ { id });',
-        `db.posts.updateWhere({ title: ')' }, { body: \`(\${x})\` } // )\n);`,
-        '',
-      ].join('\n'),
-    );
-    await codemod.run(app);
-    expect(app.files[REPO]).toBe(
-      IMPORT_DB +
-        [
-          'db.posts.where(/* ) */ { id }).deleteAll();',
-          `db.posts.where({ title: ')' }).updateAll({ body: \`(\${x})\` } // )\n);`,
-          '',
-        ].join('\n'),
-    );
-  });
-
-  test('a call nested in another is rewritten inside it, never as a detached second edit', async () => {
-    const app = appWith(
-      'await db.posts.updateWhere({ id }, { n: await db.likes.deleteWhere({ postId }) });\n',
-    );
-    const result = await codemod.run(app);
-    expect(app.files[REPO]).toBe(
-      `${IMPORT_DB}await db.posts.where({ id }).updateAll({ n: await db.likes.where({ postId }).deleteAll() });\n`,
-    );
-    expect(result).toEqual({ changed: [REPO], skipped: [] });
-  });
-
-  test('a top-level spread argument is reported, never rewritten into a filter', async () => {
-    const app = appWith('db.posts.deleteWhere(...args);\ndb.posts.updateWhere(filter, ...rest);\n');
-    const before = app.files[REPO];
-    const result = await codemod.run(app);
-    expect(app.files[REPO]).toBe(before);
+  test('whitespace and comments between the parts of a call still match', async () => {
+    const source = 'db /* a */ .posts\n  // b\n  .deleteWhere /* c */ ({ id });\n';
+    const result = await codemod.run(memoryCodemodApp({ [REPO]: source }));
     expect(result.skipped.map((skip) => skip.reason)).toEqual([
-      'db.posts.deleteWhere(…) at line 2 spreads its arguments, which this codemod does not split: write it as .where(filter).deleteAll()',
-      'db.posts.updateWhere(…) at line 3 spreads its arguments, which this codemod does not split: write it as .where(filter).updateAll(patch)',
+      notice('db.posts.deleteWhere', 1, 'deleteWhere', DELETE),
     ]);
   });
 
-  test('the rewrite reads each call a bounded number of times, not once per argument', () => {
-    const count = 2000;
-    const body = Array.from(
-      { length: count },
-      (_, n) => `db.t.updateWhere({ id: ${n} }, { n: await db.u.deleteWhere({ id: ${n} }) });`,
-    ).join('\n');
-    const plan = planCalls(body, REPO, new Map([['db', new Set<number>()]]));
-    expect(plan.calls).toHaveLength(2 * count);
-    let reads = 0;
-    const counted = new Proxy(plan.calls, {
-      get(target, key, receiver) {
-        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
-        return Reflect.get(target, key, receiver);
-      },
-    });
-    const next = emitCalls(body, plan.masked, counted);
-    expect(next).toContain(
-      'db.t.where({ id: 1999 }).updateAll({ n: await db.u.where({ id: 1999 }).deleteAll() });',
-    );
-    // Linear: a few reads per call (and a binary search per argument). Quadratic was ~16 million.
-    expect(reads).toBeLessThan(40 * plan.calls.length);
-  });
-
-  test('a call with the wrong argument count is reported with the edit, not guessed at', async () => {
-    const app = appWith('db.posts.updateWhere({ id });\n');
-    const before = app.files[REPO];
-    const result = await codemod.run(app);
-    expect(app.files[REPO]).toBe(before);
-    expect(result.changed).toEqual([]);
-    expect(result.skipped).toEqual([
-      {
-        path: REPO,
-        reason:
-          'db.posts.updateWhere(…) at line 2 takes arguments this codemod does not rewrite: write it as .where(filter).updateAll(patch)',
-      },
-    ]);
-  });
-
-  test('a second run changes nothing', async () => {
-    const app = appWith('db.likes.deleteWhere({ id });\n');
-    await codemod.run(app);
-    const once = { ...app.files };
+  test('a string, a template or a comment naming a call is not one', async () => {
+    const source = [
+      "const a = 'db.posts.deleteWhere({ id })';",
+      `const b = \`db.posts.updateWhere(\${x}, y)\`;`,
+      '// db.posts.deleteWhere({ id })',
+      'const n = await repo.updateWhere(filter, patch);',
+      '',
+    ].join('\n');
+    const app = memoryCodemodApp({ [REPO]: source });
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
-    expect(app.files).toEqual(once);
+  });
+
+  test('only app sources are read, and node_modules never', async () => {
+    const call = 'db.posts.deleteWhere({ id });\n';
+    const app = memoryCodemodApp({
+      'scripts/seed.ts': call,
+      'packages/db/node_modules/x/index.ts': call,
+      'packages/db/src/seed.tsx': call,
+    });
+    const result = await codemod.run(app);
+    expect(result.skipped.map((skip) => skip.path)).toEqual(['packages/db/src/seed.tsx']);
   });
 });

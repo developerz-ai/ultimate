@@ -105,6 +105,50 @@ describe('unit · codemod motion-guards-error', () => {
     );
   });
 
+  test('a guard another file imports is kept, and every importer is named', async () => {
+    const copy = shippedGuardSource('raw-frame-loop') ?? '';
+    const files = {
+      'guards/raw-frame-loop.ts': copy,
+      'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+      'guards/no-loops.ts': "import { rawFrameLoops } from './raw-frame-loop';\n",
+      'apps/web/frames.test.ts':
+        "import { rawFrameLoops } from '../../guards/raw-frame-loop.ts';\n",
+      'apps/web/other.test.ts': "import { x } from './raw-frame-loop';\n",
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await codemod.run(app);
+    expect(app.files).toEqual(files);
+    expect(result).toEqual({
+      changed: [],
+      skipped: [
+        {
+          path: 'guards/raw-frame-loop.ts',
+          reason:
+            'kept: the rule is the shipped one, run built in once the copy goes, but apps/web/frames.test.ts, guards/no-loops.ts import it — move what they use from it, then rm guards/raw-frame-loop.ts guards/raw-frame-loop.test.ts',
+        },
+      ],
+    });
+  });
+
+  test('several companions with cases of their own are one notice naming each', async () => {
+    const copy = shippedGuardSource('raw-frame-loop') ?? '';
+    const mine = "import { rawFrameLoops } from './raw-frame-loop';\ntest('mine', () => {});\n";
+    const app = memoryCodemodApp({
+      'guards/raw-frame-loop.ts': copy,
+      'guards/raw-frame-loop.test.ts': mine,
+      'guards/raw-frame-loop.test.tsx': mine,
+    });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0]?.reason).toContain(
+      'guards/raw-frame-loop.test.ts, guards/raw-frame-loop.test.tsx hold cases no release shipped',
+    );
+    expect(result.skipped[0]?.reason).toContain(
+      'then rm guards/raw-frame-loop.ts guards/raw-frame-loop.test.ts guards/raw-frame-loop.test.tsx',
+    );
+  });
+
   test('an edited vendored copy keeps its edit and loses only the report-only line', async () => {
     const edited = reportOnly('raw-frame-loop').replace('frameLoop', 'frameLoop /* mine */');
     const app = memoryCodemodApp({ 'guards/raw-frame-loop.ts': edited });

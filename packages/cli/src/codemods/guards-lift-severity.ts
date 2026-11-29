@@ -113,6 +113,10 @@ export function liftSeverity(source: string): SeverityLift {
   if (props === undefined) {
     return { kind: 'unreadable', reason: 'its exported `guard` object does not close' };
   }
+  // A spread may carry a severity, or be overridden by one: either way the result is not readable.
+  if (props.some((property) => property.spread)) {
+    return { kind: 'unreadable', reason: 'its exported `guard` spreads another object' };
+  }
   if (props.some((property) => property.computed)) {
     return {
       kind: 'unreadable',
@@ -121,11 +125,7 @@ export function liftSeverity(source: string): SeverityLift {
   }
   const index = props.findIndex((property) => property.name === 'severity');
   const severity = props[index];
-  if (severity === undefined) {
-    return props.some((property) => property.spread)
-      ? { kind: 'unreadable', reason: 'its exported `guard` spreads another object' }
-      : { kind: 'gates' };
-  }
+  if (severity === undefined) return { kind: 'gates' };
   const literal = LITERAL.exec(severity.value);
   if (literal === null) {
     return {

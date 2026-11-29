@@ -50,6 +50,13 @@ describe('unit · liftSeverity', () => {
     });
   });
 
+  test('a spread beside a severity is reported, never claimed as lifted', () => {
+    expect(liftSeverity(guard("  ...base,\n  severity: 'warning',\n  check,\n"))).toEqual({
+      kind: 'unreadable',
+      reason: 'its exported `guard` spreads another object',
+    });
+  });
+
   test('a computed key could be the severity: reported, never read as gating', () => {
     const computed = {
       kind: 'unreadable' as const,

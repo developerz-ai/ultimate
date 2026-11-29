@@ -1,8 +1,11 @@
 // The major-32 lift of a shipped guard from report-only to gating, one body for every guard that
-// moves: a `warning` row goes; a shipped vendored copy goes with its test unless that test holds
-// the app's own cases (both kept, reported); an edited copy loses only its `warning` severity
-// (`guards-lift-severity.ts`). An `error` or `off` row is the app's own choice and stays.
+// moves: a `warning` row goes; a shipped vendored copy goes with its tests unless one holds the
+// app's own cases or another file imports it (all kept, reported once); an edited copy loses only
+// its `warning` severity (`guards-lift-severity.ts`). An `error` or `off` row is the app's and stays.
 
+// why: Bun ships no path normaliser; an importer's relative specifier is resolved against its file.
+import { posix } from 'node:path';
+import { stripComments } from '@ultimat3/core';
 import {
   parseShippedConfig,
   SHIPPED_GUARD_CONFIG,
@@ -42,6 +45,35 @@ function shippedTest(name: string, test: string): boolean {
   return (known ?? []).some((released) => released === form);
 }
 
+const SPECIFIER = /\b(?:from|import\s*\(|require\s*\()\s*(['"])([^'"\n]+)\1/g;
+
+/**
+ * Every file besides the guard's own companions that imports `guards/<name>`: the app's other
+ * guards and its tests. Deleting the copy under one of them would break it, so the copy stays.
+ */
+async function importersOf(app: CodemodApp, name: string): Promise<readonly string[]> {
+  const target = `guards/${name}`;
+  const own = new Set([`${target}.ts`, `${target}.tsx`, `${target}.test.ts`, `${target}.test.tsx`]);
+  const candidates = [
+    ...(await app.glob('guards/*.{ts,tsx}')),
+    ...(await app.glob('{apps,packages}/**/*.test.{ts,tsx}')),
+  ].filter((path) => !own.has(path) && !path.includes('node_modules/'));
+  const found: string[] = [];
+  for (const path of [...new Set(candidates)].sort()) {
+    const text = stripComments((await app.read(path)) ?? '');
+    for (const match of text.matchAll(SPECIFIER)) {
+      const specifier = match[2] as string;
+      if (!specifier.startsWith('.')) continue;
+      const resolved = posix.normalize(posix.join(posix.dirname(path), specifier));
+      if (resolved.replace(/\.(?:tsx?|js)$/, '') === target) {
+        found.push(path);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 /** The codemod body that makes `guards` gate in an app holding a report-only form of any. */
 export const liftToError =
   (guards: readonly string[]) =>
@@ -65,8 +97,11 @@ export const liftToError =
         if (test !== undefined) tests.push([testPath, test]);
       }
       const shipped = shippedFormSeverity(name, copy) !== undefined;
-      // A shipped rule whose tests are all shipped goes with them; a test of the app's keeps all.
-      if (shipped && tests.every(([, test]) => shippedTest(name, test))) {
+      const every = [path, ...tests.map(([testPath]) => testPath)].join(' ');
+      const edited = tests.filter(([, test]) => !shippedTest(name, test));
+      const importers = shipped ? await importersOf(app, name) : [];
+      // A shipped rule nothing else needs goes with its shipped tests; anything else keeps them all.
+      if (shipped && edited.length === 0 && importers.length === 0) {
         for (const doomed of [path, ...tests.map(([testPath]) => testPath)]) {
           await app.remove(doomed);
           changed.push(doomed);
@@ -84,13 +119,22 @@ export const liftToError =
         });
       }
       if (!shipped) continue;
-      const every = [path, ...tests.map(([testPath]) => testPath)].join(' ');
-      for (const [testPath, test] of tests) {
-        if (shippedTest(name, test)) continue;
+      const kept = 'the rule is the shipped one, run built in once the copy goes, but';
+      if (importers.length > 0) {
         skipped.push({
-          path: testPath,
-          reason: `kept with ${path}, which it imports: the rule is the shipped one, run built in once the copy goes, but ${testPath} holds a case no release shipped (in the diff) — carry it to a test of your own, then rm ${every}`,
-          diff: unifiedDiff(testPath, shippedGuardTest(name) ?? '', test),
+          path,
+          reason: `kept: ${kept} ${importers.join(', ')} import it — move what they use from it, then rm ${every}`,
+        });
+      }
+      const [first] = edited;
+      if (first !== undefined) {
+        const names = edited.map(([testPath]) => testPath).join(', ');
+        skipped.push({
+          path: first[0],
+          reason: `kept with ${path}, which they import: ${kept} ${names} ${edited.length === 1 ? 'holds' : 'hold'} cases no release shipped (in the diff) — carry every one to a test of your own, then rm ${every}`,
+          diff: edited
+            .map(([testPath, test]) => unifiedDiff(testPath, shippedGuardTest(name) ?? '', test))
+            .join('\n'),
         });
       }
     }
