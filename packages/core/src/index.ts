@@ -417,7 +417,7 @@ export {
   describeErrorCode,
   describeValue,
   EnvMissingError,
-  /** @deprecated Removed at the next major: `errorDocsUrl(code)` links each code's own page. */
+  /** @deprecated Goes when `next` merges: `errorDocsUrl(code)` links each code's own page. */
   ERROR_DOCS_URL,
   ERROR_RETRY_KINDS,
   errorCodeSnapshot,

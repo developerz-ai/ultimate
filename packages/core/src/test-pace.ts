@@ -2,8 +2,14 @@
 // measures it (`packages/cli/src/verify-pace.ts`) and passes it as `ULTIMATE_TEST_PACE`. On core's
 // own subpath so a test in any tier reads one number; `@ultimat3/testing` re-exports it.
 
-import './core-error-codes';
+import { registerErrorCodes } from './error-codes';
 import { UltimateError } from './errors';
+
+// Registered HERE, not in `core-error-codes.ts`: that table rides every browser page, and a test's
+// pace is never read there (axiom 6).
+registerErrorCodes({
+  X_TEST_PACE_INVALID: { title: 'ULTIMATE_TEST_PACE is not a number at or above 1' },
+});
 
 /** Set by `x verify` on each test run it starts. Absent — a hand-run `bun test` — is pace 1. */
 export const TEST_PACE_ENV = 'ULTIMATE_TEST_PACE';
