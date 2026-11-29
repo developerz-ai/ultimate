@@ -37,7 +37,7 @@ restated `pathStyle` in a hand-written module because the browser cannot read th
    for that caller the server answers a wrong-style path with `X_CONTRACT_DRIFT` naming the
    style it serves, instead of today's bare `X_ROUTE_NOT_FOUND` — matching build ids prove
    nothing about a hand-passed option.
-5. Scaffold `shared/browser-client.ts` from `examples/dummy/apps/web/shared/browser-client.ts:35-38`.
+5. Scaffold `shared/browser-client.ts` from `examples/dummy/apps/web/shared/browser-client.ts` (as found).
 
 ## Tests
 - `packages/action/src/client-scale.test.ts` — the fixture; the test fails on today's tree if the

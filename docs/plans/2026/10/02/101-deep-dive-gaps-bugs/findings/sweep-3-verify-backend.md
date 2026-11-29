@@ -10,7 +10,7 @@
 
 | Finding | Verdict | Evidence / corrected `file:line` |
 |---|---|---|
-| [`sweep-2-concurrency.md`](sweep-2-concurrency.md) 1 — ISR `attach()` never called | STANDS | the only `attach()` calls in `packages/cli/src`, `packages/render/src`, `packages/testing/src` and both tracked apps are in `packages/render/src/render-isr.test.ts`. The three `createIsrController` sites (`packages/cli/src/runtime-render.ts:432`, `serve-web.ts:150`, `cmd-dev.ts:244`) never attach. `revalidateByTags` has no caller either. Prerender / `x build` does not touch the controller |
+| [`sweep-2-concurrency.md`](sweep-2-concurrency.md) 1 — ISR `attach()` never called | STANDS | the only `attach()` calls in `packages/cli/src`, `packages/render/src`, `packages/testing/src` and both tracked apps are in `packages/render/src/render-isr.test.ts`. The three `createIsrController` sites (`packages/cli/src/runtime-render.ts` (as found), `serve-web.ts:150`, `cmd-dev.ts:244`) never attach. `revalidateByTags` has no caller either. Prerender / `x build` does not touch the controller |
 | [`sweep-2-concurrency.md`](sweep-2-concurrency.md) 2 — replicator failure unread | REPRODUCED | `createReplicator` over `feedOver(FakeWalsender)`, `copyDone()` pushed → `stats().failure` set, `replicator.running === true`, a second `start()` answers `true`, dial count 1. `ChangeFeed` (`packages/realtime/src/changefeed.ts:50-56`) has no failure member. `registerReadinessCheck` callers: `packages/cli/src/runtime-services.ts:272,393` only |
 | [`sweep-2-realtime.md`](sweep-2-realtime.md) 3 — one rejected `onChange` kills the stream | REPRODUCED | `transport.publish` rejects once, two transactions pushed → one publish call, zero after, `running` true |
 | [`sweep-1-concurrency.md`](sweep-1-concurrency.md) 2 — mutator replay not idempotent | STANDS | correction: `dummy/social-media-clone/…/notifications/mutator.ts:33` does declare `idempotent: true`; the two `examples/dummy` mutator files do not |
@@ -28,7 +28,7 @@
 | [`sweep-1-security.md`](sweep-1-security.md) M10 — publish gate inside the tagged ref | STANDS | the repository has no rulesets; environment `npm-publish` has a `v*` tag deployment policy, no reviewers, admins may bypass. `.github/workflows/release.yml:117` interpolates a step output into `run:`; that job holds no `id-token` |
 | [`sweep-1-security.md`](sweep-1-security.md) L1 — vector store unscoped by default | NARROWED | stated design (`packages/ai/src/vector-scope.ts:19-20`). Hardening, not a contract violation |
 | [`sweep-1-security.md`](sweep-1-security.md) L2 — one AES key for every purpose | STANDS | `packages/core/src/seal-keys.ts:50-59`; purpose is in the AAD and IV derivation (`seal.ts:83-98`), not the key. Hardening |
-| [`sweep-2-jobs-auth.md`](sweep-2-jobs-auth.md) 9 — the shipped Apple provider | STANDS | plus a second half: `packages/auth/src/oauth-route.ts:316-317` reads `state` / `code` from `searchParams` only; `:354,361` register GET only |
+| [`sweep-2-jobs-auth.md`](sweep-2-jobs-auth.md) 9 — the shipped Apple provider | STANDS | plus a second half: `packages/auth/src/oauth-route.ts` (as found) reads `state` / `code` from `searchParams` only; `:354,361` register GET only |
 | [`sweep-2-jobs-auth.md`](sweep-2-jobs-auth.md) lows | STANDS | all read, none refuted |
 | [`sweep-2-realtime.md`](sweep-2-realtime.md) 10 — `channelTopics` keyed by client sid | REPRODUCED | add sid A and sid B for one channel, drop A → `socket.topics` empty while B is "held". 20,000 adds with fresh sids: all accepted, heap +43.5 MB |
 | [`sweep-2-realtime.md`](sweep-2-realtime.md) 11 — DELETE under default replica identity | REPRODUCED (function level) | `updatesFor` with a params channel: full `before` → one `remove`; key-only `before` → zero updates, nothing logged. `x db gen` grants FULL only to live-query `subscribes:` tables (`packages/cli/src/db-subscribes.ts:1-3`) |
@@ -51,7 +51,7 @@
 | 1 | `packages/realtime/src/channel-authz.ts:25-29` | **sign-out keeps the channel too.** The `row` loader runs under the node context when the actor is `null`; `onActorChange(socket, null)` returned `dropped=[]` — the tenant-scoped read threw before the policy ran. Widens security H2. Whether the grant sweep ever passes a null actor (rather than evicting) was not traced |
 | 2 | `wiki/Known-Gaps.md:42`, `packages/realtime/README.md:625` | both say a keyed table does not need `REPLICA IDENTITY FULL` — true for live queries, false for a channel with params (it silently loses deletes). Acknowledged only in a code comment (`channel-records.ts:24-25`) |
 | 3 | `packages/auth/src/auth-lockout.test.ts:49` | `X_ACCOUNT_LOCKED`'s `cause` contains the org id — once an org is locked, a login attempt for any member's address confirms membership. Whether `cause` is served on this status over HTTP was not checked |
-| 4 | `packages/auth/src/oauth-route.ts:316-317,354,361` | the Apple gap needs a POST leg and a handshake cookie that survives it, not only `response_mode` |
+| 4 | `packages/auth/src/oauth-route.ts,354,361` | the Apple gap needs a POST leg and a handshake cookie that survives it, not only `response_mode` |
 | 5 | `packages/storage/CLAUDE.md:19` | also names `createUploadGrant`; the export is `grantUpload` |
 
 ## Not reached

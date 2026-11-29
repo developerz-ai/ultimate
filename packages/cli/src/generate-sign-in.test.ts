@@ -9,11 +9,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { paced } from '@ultimat3/core/test-pace';
 import { generateSpec } from './cmd-generate-spec';
 import { writeNewApp } from './cmd-new';
 import { dispatch } from './dispatch';
 import { appName, planAuthenticatorSwap } from './generate-sign-in';
 import { signInConfigEdit } from './generate-sign-in-config';
+
+/** One generator run through the CLI over a fresh scaffold, at the gate's pace. */
+const RUN_MS = paced(60_000);
 
 let root = '';
 beforeEach(async () => {
@@ -64,94 +68,118 @@ const read = (path: string): Promise<string> => Bun.file(join(root, path)).text(
 const AUTH = 'apps/web/app/auth';
 
 describe('x g sign-in --password', () => {
-  test('writes the page, the two legs, sign-out and the guard, and lists the actions', async () => {
-    const result = await run('g', 'sign-in', '--password');
-    expect(result.codes).toEqual([]);
-    for (const path of [
-      `${AUTH}/sign-in/page.tsx`,
-      `${AUTH}/sign-in/second-factor/page.tsx`,
-      `${AUTH}/actions/create-session.ts`,
-      `${AUTH}/actions/confirm-session.ts`,
-      `${AUTH}/actions/destroy-session.ts`,
-      `${AUTH}/sign-in-guard.ts`,
-      `${AUTH}/sign-in-flow.ts`,
-      `${AUTH}/sign-in-challenge.ts`,
-    ]) {
-      expect(result.files).toContain(path);
-      expect(await exists(path)).toBe(true);
-    }
-    // The actions reach the API index, the catalog its keys, the config its sign-in page.
-    expect(await read('apps/web/api/index.ts')).toContain('createSession');
-    expect(await read('packages/i18n/catalogs/en.json')).toContain('"signIn"');
-    expect(await read('app.config.ts')).toContain("auth: { signInPath: '/auth/sign-in' },");
-    expect(await read(`${AUTH}/sign-in-guard.ts`)).toContain("['ULTIMATE_SECRETS_KEY']");
-    // The guard runs where a throw stops the boot: the runtime, imported before a port is bound.
-    expect(await read('apps/web/runtime.ts')).toContain('assertSignInConfigured(process.env);');
-    // A password app keeps the development viewer: there is no sign-up page to make a user with.
-    expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(true);
-  }, 60_000);
+  test(
+    'writes the page, the two legs, sign-out and the guard, and lists the actions',
+    async () => {
+      const result = await run('g', 'sign-in', '--password');
+      expect(result.codes).toEqual([]);
+      for (const path of [
+        `${AUTH}/sign-in/page.tsx`,
+        `${AUTH}/sign-in/second-factor/page.tsx`,
+        `${AUTH}/actions/create-session.ts`,
+        `${AUTH}/actions/confirm-session.ts`,
+        `${AUTH}/actions/destroy-session.ts`,
+        `${AUTH}/sign-in-guard.ts`,
+        `${AUTH}/sign-in-flow.ts`,
+        `${AUTH}/sign-in-challenge.ts`,
+      ]) {
+        expect(result.files).toContain(path);
+        expect(await exists(path)).toBe(true);
+      }
+      // The actions reach the API index, the catalog its keys, the config its sign-in page.
+      expect(await read('apps/web/api/index.ts')).toContain('createSession');
+      expect(await read('packages/i18n/catalogs/en.json')).toContain('"signIn"');
+      expect(await read('app.config.ts')).toContain("auth: { signInPath: '/auth/sign-in' },");
+      expect(await read(`${AUTH}/sign-in-guard.ts`)).toContain("['ULTIMATE_SECRETS_KEY']");
+      // The guard runs where a throw stops the boot: the runtime, imported before a port is bound.
+      expect(await read('apps/web/runtime.ts')).toContain('assertSignInConfigured(process.env);');
+      // A password app keeps the development viewer: there is no sign-up page to make a user with.
+      expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(true);
+    },
+    RUN_MS,
+  );
 
-  test('a second run refuses, and writes nothing', async () => {
-    expect((await run('g', 'sign-in', '--password')).ok).toBe(true);
-    const page = await read(`${AUTH}/sign-in/page.tsx`);
-    await Bun.write(join(root, `${AUTH}/sign-in/page.tsx`), `${page}// the author's\n`);
-    const again = await run('g', 'sign-in', '--password');
-    expect(again.ok).toBe(false);
-    expect(again.codes).toContain('X_GENERATE_CONFLICT');
-    expect(await read(`${AUTH}/sign-in/page.tsx`)).toEndWith("// the author's\n");
-  }, 60_000);
+  test(
+    'a second run refuses, and writes nothing',
+    async () => {
+      expect((await run('g', 'sign-in', '--password')).ok).toBe(true);
+      const page = await read(`${AUTH}/sign-in/page.tsx`);
+      await Bun.write(join(root, `${AUTH}/sign-in/page.tsx`), `${page}// the author's\n`);
+      const again = await run('g', 'sign-in', '--password');
+      expect(again.ok).toBe(false);
+      expect(again.codes).toContain('X_GENERATE_CONFLICT');
+      expect(await read(`${AUTH}/sign-in/page.tsx`)).toEndWith("// the author's\n");
+    },
+    RUN_MS,
+  );
 });
 
 describe('x g sign-in --oidc', () => {
-  test('writes the provider, its routes and the runtime, declares its env and swaps the viewer out', async () => {
-    const result = await run('g', 'sign-in', '--oidc', 'corp-sso');
-    expect(result.codes).toEqual([]);
-    for (const path of [
-      `${AUTH}/oidc.ts`,
-      `${AUTH}/sign-in-routes.ts`,
-      'apps/web/runtime.ts',
-      `${AUTH}/sign-in/page.tsx`,
-    ]) {
-      expect(await exists(path)).toBe(true);
-    }
-    const config = await read('app.config.ts');
-    for (const key of ['CORP_SSO_ISSUER', 'CORP_SSO_CLIENT_ID', 'CORP_SSO_CLIENT_SECRET']) {
-      expect(config).toContain(`${key}: {`);
-    }
-    expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(false);
-    expect(await exists(`${AUTH}/dev-actor.test.ts`)).toBe(false);
-    const authenticator = await read(`${AUTH}/authenticator.ts`);
-    expect(authenticator).not.toContain('devAuthenticate');
-    // A stale cookie is nobody: thrown through, sign-in itself answered 401 to the browser.
-    expect(authenticator).toContain('if (isSessionRefusal(error)) return null;');
-    expect(await read(`${AUTH}/authenticator.test.ts`)).toContain('await logout(');
-  }, 60_000);
+  test(
+    'writes the provider, its routes and the runtime, declares its env and swaps the viewer out',
+    async () => {
+      const result = await run('g', 'sign-in', '--oidc', 'corp-sso');
+      expect(result.codes).toEqual([]);
+      for (const path of [
+        `${AUTH}/oidc.ts`,
+        `${AUTH}/sign-in-routes.ts`,
+        'apps/web/runtime.ts',
+        `${AUTH}/sign-in/page.tsx`,
+      ]) {
+        expect(await exists(path)).toBe(true);
+      }
+      const config = await read('app.config.ts');
+      for (const key of ['CORP_SSO_ISSUER', 'CORP_SSO_CLIENT_ID', 'CORP_SSO_CLIENT_SECRET']) {
+        expect(config).toContain(`${key}: {`);
+      }
+      expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(false);
+      expect(await exists(`${AUTH}/dev-actor.test.ts`)).toBe(false);
+      const authenticator = await read(`${AUTH}/authenticator.ts`);
+      expect(authenticator).not.toContain('devAuthenticate');
+      // A stale cookie is nobody: thrown through, sign-in itself answered 401 to the browser.
+      expect(authenticator).toContain('if (isSessionRefusal(error)) return null;');
+      expect(await read(`${AUTH}/authenticator.test.ts`)).toContain('await logout(');
+    },
+    RUN_MS,
+  );
 
-  test('an authenticator the author edited is never overwritten: the swap is a finding', async () => {
-    const path = join(root, `${AUTH}/authenticator.ts`);
-    const edited = `${await Bun.file(path).text()}// mine\n`;
-    await Bun.write(path, edited);
-    const result = await run('g', 'sign-in', '--oidc', 'corp-sso');
-    expect(result.codes).toEqual(['X_GENERATE_CONFLICT']);
-    expect(await Bun.file(path).text()).toBe(edited);
-    expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(true);
-  }, 60_000);
+  test(
+    'an authenticator the author edited is never overwritten: the swap is a finding',
+    async () => {
+      const path = join(root, `${AUTH}/authenticator.ts`);
+      const edited = `${await Bun.file(path).text()}// mine\n`;
+      await Bun.write(path, edited);
+      const result = await run('g', 'sign-in', '--oidc', 'corp-sso');
+      expect(result.codes).toEqual(['X_GENERATE_CONFLICT']);
+      expect(await Bun.file(path).text()).toBe(edited);
+      expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(true);
+    },
+    RUN_MS,
+  );
 
-  test('a dry run names the deletions as removed, never among the files it writes', async () => {
-    const result = await run('g', 'sign-in', '--oidc', 'corp-sso', '--dry-run');
-    expect(result.codes).toEqual([]);
-    expect(result.removed).toEqual([`${AUTH}/dev-actor.ts`, `${AUTH}/dev-actor.test.ts`]);
-    for (const path of result.removed) expect(result.files).not.toContain(path);
-    expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(true);
-  }, 60_000);
+  test(
+    'a dry run names the deletions as removed, never among the files it writes',
+    async () => {
+      const result = await run('g', 'sign-in', '--oidc', 'corp-sso', '--dry-run');
+      expect(result.codes).toEqual([]);
+      expect(result.removed).toEqual([`${AUTH}/dev-actor.ts`, `${AUTH}/dev-actor.test.ts`]);
+      for (const path of result.removed) expect(result.files).not.toContain(path);
+      expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(true);
+    },
+    RUN_MS,
+  );
 
-  test('a dev viewer file already gone is skipped, and the real run says removed', async () => {
-    await rm(join(root, `${AUTH}/dev-actor.test.ts`));
-    const result = await run('g', 'sign-in', '--oidc', 'corp-sso');
-    expect(result.codes).toEqual([]);
-    expect(result.removed).toEqual([`${AUTH}/dev-actor.ts`, `${AUTH}/dev-actor.test.ts`]);
-    expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(false);
-  }, 60_000);
+  test(
+    'a dev viewer file already gone is skipped, and the real run says removed',
+    async () => {
+      await rm(join(root, `${AUTH}/dev-actor.test.ts`));
+      const result = await run('g', 'sign-in', '--oidc', 'corp-sso');
+      expect(result.codes).toEqual([]);
+      expect(result.removed).toEqual([`${AUTH}/dev-actor.ts`, `${AUTH}/dev-actor.test.ts`]);
+      expect(await exists(`${AUTH}/dev-actor.ts`)).toBe(false);
+    },
+    RUN_MS,
+  );
 
   test('a package.json that does not parse degrades to a finding, not a throw', async () => {
     await Bun.write(join(root, 'package.json'), '{ "name": ');
@@ -177,7 +205,7 @@ describe('an API index already binding a sign-in action', () => {
       expect(result.files).toEqual([]);
       expect(await exists(`${AUTH}/sign-in/page.tsx`)).toBe(false);
     },
-    60_000,
+    RUN_MS,
   );
 });
 

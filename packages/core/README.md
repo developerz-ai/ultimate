@@ -965,6 +965,21 @@ Server-only, on its own subpath: `import { outbound, screenDial } from '@ultimat
 | `breaker({ name, failures, cooldownMs, classify?, clock? })` → `admit`, `succeeded`, `failed`, `released`, `state`, `failures`, `judge`, `refusal`, `run` | is a dependency down | one state machine, the trigger stays the caller's. One probe in `half-open`, lapsing after `cooldownMs`; `X_BREAKER_OPEN` names `retryAfterSeconds`; `breaker_transitions_total{name,to}`. Per process |
 | `retryBudgetOf(breaker)` → `called()`, `spend()` | retries as a share of calls, per breaker key | whether one more retry may go out during a partial outage the breaker cannot see: a call earns 1 token, a retry costs 5 (retries ≤ 20% of calls), a quiet key starts with a burst of 10 retries. Keyed by breaker identity, per process; `outbound` consults it, and a refused retry answers the last error |
 
+## A test deadline at the gate's pace
+
+On its own subpath: `import { paced } from '@ultimat3/core/test-pace'` (the barrel exports none of
+it, `test-pace.test.ts`). `paced(ms)` is `ms` times `ULTIMATE_TEST_PACE`, which `x verify` measures
+and sets on every test run it starts; absent is 1, and a value that is not a number at or above 1 is
+`X_TEST_PACE_INVALID`. Core's so a test in any tier reads the one number: `@ultimat3/testing`
+re-exports `paced` and `TEST_PACE_ENV` from here. `As of 2026-11`.
+
+| Export | The one answer |
+|---|---|
+| `paced(ms, env?)` | a declared test or hook deadline at this machine's pace: `test(name, body, paced(90_000))` |
+| `testPace(env?)` | the pace itself, 1 or more |
+| `TEST_PACE_ENV` | `'ULTIMATE_TEST_PACE'` |
+| `TestPaceInvalidError` | `X_TEST_PACE_INVALID` |
+
 ## One Redis client
 
 Server-only, on its own subpath: `import { redisClient } from '@ultimat3/core/redis'` (the barrel

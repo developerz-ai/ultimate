@@ -20,7 +20,7 @@
 
 ## Files to change
 - `packages/ai/src/prompt-cache.ts:151-164` — `promptCacheRule(wire, baseUrl, model, rows?)`; `ProviderCacheRow` type.
-- `packages/ai/src/provider.ts:231,338` — option, screen, pass through; `prompt-cache-blocks.ts` caller.
+- `packages/ai/src/provider.ts` (as found) — option, screen, pass through; `prompt-cache-blocks.ts` caller.
 - `packages/ai/src/openai-provider.ts:37,112`, `openai-body.ts:41` — same. `sessionHeaders` reads the resolved row.
 - `packages/ai/src/index.ts` — type export.
 - `packages/ai/README.md`, `packages/ai/CLAUDE.md` (provider prompt caching section), `wiki/MCP-And-AI.md` or `wiki/Agents.md` caching section, `docs/history/ai.md`. No `examples/dummy` use: an endpoint fact. Add a line to the scaffold's AI comment only if one names the option.

@@ -27,7 +27,7 @@ No adopter renders `DataTable` on a real list. Four wrote a table or a table kit
 - `packages/ui/src/components/Pagination.module.scss` — Next pinned to the end.
 - `packages/ui/src/components/sparkline-view.ts:17,32`, `Sparkline.tsx:15` — same family, one row: `value: number | null`, one `M` per run, as `lineLayout`. Probe: `[5, null, 5]` draws `M4,4 L300,68 L596,4`, unknown as a dive to zero, though `LineChart` holds `null` is a gap. `sparkline-view.test.ts`: two runs, no point at the baseline; fails today.
 - `packages/ui/src/list-url.ts` (new), `index.ts:240` — `listUrl`.
-- `packages/ui/src/i18n-keys.ts:18`, `packages/i18n/src/catalogs/en.json` — `ui.first`.
+- `packages/ui/src/i18n-keys.ts` (as found), `packages/i18n/src/catalogs/en.json` — `ui.first`.
 - `packages/cli/src/templates/resource-page.ts:115` — generated list reads `listUrl`, renders `DataTable` in link mode; `:89` comment goes.
 - `dummy/social-media-clone/apps/web/app/dashboard/page.tsx:146` — link-mode sort and pager, the deployed use.
 - `wiki/UI-Components.md`, `wiki/Interface-Rules.md`, `packages/ui/README.md`, `packages/ui/CLAUDE.md`, `packages/ui/CATALOG.md` (`bun run --filter @ultimat3/ui catalog`).

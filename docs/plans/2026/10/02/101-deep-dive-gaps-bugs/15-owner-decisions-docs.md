@@ -35,7 +35,7 @@
 |---|---|---|
 | `docs/idea/14-roadmap.md:18,22,25,33,44,149`, `docs/idea/16-app-targets.md:109` | M2, M6, M9 claims; "28 packages" marked historical; the missing table reference; `ui` is tier 4 | `s1-arch` drift |
 | `scripts/lib/gated-apps.ts:36-43` | comment matches `{}` | `s1-arch` drift |
-| `wiki/CLI-Reference.md:1126,566-570,1347` + index | worker defaults; planned-command behaviour; four build targets; `x mcp tools` | `s2-arch` drift |
+| `wiki/CLI-Reference.md-570,1347` + index | worker defaults; planned-command behaviour; four build targets; `x mcp tools` | `s2-arch` drift |
 | `packages/cli/src/cmd-manifest-spec.ts`, `cmd-planned.ts:21` | usage names the `openapi` flag; fix strings equal the wiki's | `s2-arch` drift |
 | `wiki/PWA-And-Offline.md:274,277` | what `push` / `shareTarget` generate — follows decision 11 | `s2-arch` drift |
 | `docs/architecture/02-boundaries.md:46-47` | the three checkers ship as `raw-colour`, `untranslated-string`, `unzoned-date` | `s2-arch` drift |

@@ -36,7 +36,7 @@
 | L3 | `packages/entity/src/preload.ts:78-95` | a `hasMany` preload pages until exhausted — no per-parent or total cap | reading |
 | L4 | `packages/pwa/src/push.ts:195-198` | `notificationclick` opens any absolute URL the payload carries — no same-origin check | reading |
 | L5 | `packages/ai/src/remote-embedder.ts:135` | a non-2xx body quoted into the error without the `withoutKey` scrub (`error-body.ts`) | reading |
-| L6 | `packages/ai/src/llm.ts:451` | `parseJsonish` is quadratic on an unterminated fence followed by whitespace — 32k chars, 0.9 s; bounded by `maxTokens`; model-controlled | CONFIRMED |
+| L6 | `packages/ai/src/llm.ts` (as found) | `parseJsonish` is quadratic on an unterminated fence followed by whitespace — 32k chars, 0.9 s; bounded by `maxTokens`; model-controlled | CONFIRMED |
 | L7 | `packages/entity/src/memory-match.ts:158` | only runs of `%` are collapsed; separated wildcards still explode. Memory driver only; needs an app forwarding a raw LIKE pattern | CONFIRMED |
 | L8 | `packages/cache/src/cdn.ts:46-48` | emitted `Surrogate-Key` / `Cache-Tag` joined unvalidated; purge refuses a key with whitespace or a comma (`purge-http.ts`) — such a row is tagged and can never be purged. Fix: `assertPurgeableKeys` at emission | reading |
 | L9 | `docker/helm/templates/_helpers.tpl:88` | one secret is `envFrom`'d into every role and the migrate job; no NetworkPolicy template; `/tmp` `emptyDir` has no `sizeLimit` | reading |

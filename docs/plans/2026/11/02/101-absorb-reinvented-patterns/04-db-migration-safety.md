@@ -41,10 +41,10 @@ The last is worse than unenforced: **no zero-downtime column drop exists.** Dele
 - `db/src/entity-shape.ts:18`, `db/src/generate.ts:75,355` — a retired column stays in the snapshot with `retired: true` (absent otherwise) and emits `-- retires "t"."c"`; a recorded retired column leaving the list emits the drop under `-- contracts "t"."c"`.
 - `db/src/generate.ts:360` — `X_MIGRATION_IRREVERSIBLE`'s fix stops saying "deprecate it" and names `retired`.
 - `db/src/rolling.ts` (new, beside `destructive.ts`), `cli/src/db-rolling.ts` (new, beside `db-destructive.ts`), `cli/src/verify-checks.ts:194` — the fifth rail in the `drift` step.
-- `cli/src/verify-floor.ts:70`, `cli/src/templates/scaffold-repo.ts:471` — `rollingSince` read; the scaffold writes it.
+- `cli/src/verify-floor.ts:70`, `cli/src/templates/scaffold-repo.ts` (as found) — `rollingSince` read; the scaffold writes it.
 - `cli/src/doctor-rolling.ts` (new), `cli/src/cmd-doctor.ts:15` — the unset case.
 - `cli/src/cmd-db-spec.ts`, `cli/src/db-generate.ts` — `--rolling-unsafe`.
-- `wiki/Migrations-And-Backfills.md:99,208`, `wiki/Entities-And-Migrations.md:727,799`, `docs/ops/01-kubernetes.md:217`, `docs/ops/06-runbooks.md:136`, `wiki/CLI-Reference.md:399`, `wiki/Upgrading.md`, `packages/db/README.md`, `packages/db/CLAUDE.md`, `packages/entity/README.md`.
+- `wiki/Migrations-And-Backfills.md:99,208`, `wiki/Entities-And-Migrations.md:727,799`, `docs/ops/01-kubernetes.md:217`, `docs/ops/06-runbooks.md:136`, `wiki/CLI-Reference.md` (as found), `wiki/Upgrading.md`, `packages/db/README.md`, `packages/db/CLAUDE.md`, `packages/entity/README.md`.
 - `examples/dummy/packages/db/src/schema/` — one nullable column added, then retired, across two migrations; both tracked apps' `x.verify.json` set `rollingSince`.
 
 ## Steps

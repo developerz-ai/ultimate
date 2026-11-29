@@ -59,7 +59,7 @@ Land lowest tier first inside a sweep. No new sideways edge; S4 (`action` → `h
 
 **Sweep 0 issue triage** (coordinator, after this PR merges; comment cites the evidence, then close):
 - Already fixed:
-  - #629 `render/src/navigation-swap.ts:290-295`, ef16a571
+  - #629 `render/src/navigation-swap.ts` (as found), ef16a571
   - #628 beaad04a, 23.0.0
   - #490 `2a72c00b`
   - #446 `18efd906` + `10edffe0`

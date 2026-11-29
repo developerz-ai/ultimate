@@ -11,7 +11,7 @@ Everything tracked, except `CHANGELOG.md`, `docs/history/` and `docs/plans/`, wh
 ## Files to change
 - Hits, about 113 files; regenerate, never from this page. Mostly `packages/cli` (over half), then `seo`, `ui`, `pwa`, `http`, `render`, `testing`; `wiki/` 5 lines; `scripts/`, `docs/`, `examples/` a few; the root `.gitignore` 2 lines.
 - `scripts/private-names.ts` (new) + `scripts/private-names.test.ts` — the guard.
-- `scripts/verify.ts:343` — add the guard to the `boundaries` host check, so `x verify` runs it.
+- `scripts/verify.ts` (as found) — add the guard to the `boundaries` host check, so `x verify` runs it.
 - `package.json` — `private-names` script.
 - `.github/workflows/ci.yml:62` — `ULTIMATE_PRIVATE_NAMES: ${{ secrets.ULTIMATE_PRIVATE_NAMES }}` in the workflow `env`.
 - `docs/architecture/guards.md` — `bun run scripts/guards-doc.ts --write`.

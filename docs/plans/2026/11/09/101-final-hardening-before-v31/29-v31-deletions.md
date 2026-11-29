@@ -5,7 +5,7 @@
 ## Deletions
 | # | Delete | Keep | Est. files |
 |---|---|---|---|
-| D1 | The six framework mails (`welcome`, `verify-email`, `reset-password`, `invite`, `mfa-enrolled`, `security-alert`) and `FRAMEWORK_MAILS` (`mail/src/templates/index.ts:34`, `mail/src/catalog.ts:52,64`). Nothing sends them; `verify-email`/`reset-password` expect `{name, url, expiresMinutes}` while auth sends `auth.email-verify`/`auth.password-reset` with `{link, expiresAt}` (`auth/src/verify.ts:40-43,110`); `welcome`/`invite` are business convention (axiom 8) | auth's `auth.<purpose>` templates in the app catalog | ~12 |
+| D1 | The six framework mails (`welcome`, `verify-email`, `reset-password`, `invite`, `mfa-enrolled`, `security-alert`) and `FRAMEWORK_MAILS` (`mail/src/templates/index.ts:34`, `mail/src/catalog.ts` (as found)). Nothing sends them; `verify-email`/`reset-password` expect `{name, url, expiresMinutes}` while auth sends `auth.email-verify`/`auth.password-reset` with `{link, expiresAt}` (`auth/src/verify.ts:40-43,110`); `welcome`/`invite` are business convention (axiom 8) | auth's `auth.<purpose>` templates in the app catalog | ~12 |
 | D5 | Retry shapes `RetryPolicy` (`ai/src/gateway.ts:48`), `BackoffPolicy` (`realtime/src/thundering-herd.ts:25`), jobs' `jitter: boolean` (`jobs/src/retry.ts:18`) | core `RetryPolicy` (`core/src/retry-loop.ts:16`) | ~15 |
 | D6 | `JsonValue` copies: `cli/src/output.ts:95`, `manifest/src/schema.ts:26`, `render/src/island-props.ts:10` | `schema/src/json-value.ts:23` | 4 |
 | D7 | `Surface` in `seo/src/routes.ts:9` | render's (`render/src/surfaces.ts:12`) moved to `core/src/route-vocabulary.ts` | 4 |

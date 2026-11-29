@@ -12,12 +12,12 @@ Every row was checked against the tree during the audit. Counts are measured `As
 | `CLAUDE.md` realtime paragraph | "the bridge is the one caller that still throws the answer away" | literally true, but `SocketRegistry.deliver` (`packages/realtime/src/socket.ts:369-392`) counts, logs and exposes every drop — say "unrepairable, not uncounted" |
 | `CLAUDE.md` primitives section | two factory examples | six exist; point at `PRIMITIVE_FACTORIES` (slice 01) |
 | `llms.txt:3,46` | "eighteen steps", list omits `i18n` | 19 |
-| `README.md:334` | demo app "16 of 18" | 17 of 19 |
+| `README.md` (as found) | demo app "16 of 18" | 17 of 19 |
 | `dummy/social-media-clone/CLAUDE.md:9` | "2 red of 17" | 2 red of 19 |
-| `scripts/reference-app-gate.ts:109,404`, `scripts/lib/gated-apps.ts:19,75`, `scripts/lib/unpin.ts:57`, `scripts/scaffold-gate.ts:4`, `.claude/commands/planx.md:113` | "17" | 19 |
+| `scripts/reference-app-gate.ts:109,404`, `scripts/lib/gated-apps.ts` (as found), `scripts/lib/unpin.ts:57`, `scripts/scaffold-gate.ts:4`, `.claude/commands/planx.md:113` | "17" | 19 |
 | `scripts/lib/tiers.ts:55` | "28 framework packages" | 29 |
 | `wiki/Error-Codes.md:505` | scraping "owns 24 codes" | 26 (#285 added two); nothing derives the number — either derive it in `gate-codes.ts` or delete the count |
-| `wiki/CLI-Reference.md:917` | `x shot` `ok` is "exactly two conditions" | three in code, four after slice 07 — restate from `buildVerdict` |
+| `wiki/CLI-Reference.md` (as found) | `x shot` `ok` is "exactly two conditions" | three in code, four after slice 07 — restate from `buildVerdict` |
 | `docs/architecture/04-error-contract.md:168,196`, `docs/architecture/08-jobs-internals.md:81`, `docs/idea/17-scale-ladder.md:140-141` | `jobs.driver` as the worked `fix:` example / the ladder's switch | deleted in 5.0.0; the page defining axiom 4 demonstrates it with a no-op |
 | `docs/idea/14-roadmap.md:26` | "every `x g` generator's output passing unmodified is not gated" | `ci.yml:232-234` runs `scaffold-first-run.ts` (every generator) then `scaffold-gate.ts` — the roadmap understates the tree |
 | `packages/render/CLAUDE.md:73` | "ui (tier 5, upward)" | ui is tier 4; same tier, not a declared edge (`docs/architecture/01-package-map.md:67` has it right) |

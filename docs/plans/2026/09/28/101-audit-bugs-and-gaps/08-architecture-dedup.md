@@ -7,9 +7,9 @@ Axiom 1 (one way) and axiom 3 (enforced). Each row deletes copies in favour of o
 ## Files to change
 | # | Duplicate / drift | Keep | Delete | Enforcer |
 |---|---|---|---|---|
-| 1 | xxHash32 hex-8 content hash ×3: `render/src/render-static.ts:36`, `cli/src/site-assets.ts:72`, `cli/src/revalidated-response.ts:28` | render's `contentHash`, widened to `string \| Uint8Array` | both cli copies | ETag equality test across the two cli callers |
+| 1 | xxHash32 hex-8 content hash ×3: `render/src/render-static.ts:36`, `cli/src/site-assets.ts` (as found), `cli/src/revalidated-response.ts:28` | render's `contentHash`, widened to `string \| Uint8Array` | both cli copies | ETag equality test across the two cli callers |
 | 2 | HTML escapers disagree: http 5 chars (`html-render.ts:11`), mail 5 (`mail/src/html.ts:14`), cli 4 (`cmd-shot-matrix.ts:97`), admin 3, no quotes (`admin/src/dev/server.ts:88`) | http's | mail, cli, admin copies | lint/guard: no local `escapeHtml` outside http |
-| 3 | `readCookie` + `decodeCookieValue` twice at tier 2: `auth/src/session.ts:284`, `http/src/locale.ts:52` | move to `core` | both | — (sideways import impossible, so one owner below) |
+| 3 | `readCookie` + `decodeCookieValue` twice at tier 2: `auth/src/session.ts:284`, `http/src/locale.ts` (as found) | move to `core` | both | — (sideways import impossible, so one owner below) |
 | 4 | Two public `Page` types, opposite cursor meaning: `entity/src/repo.ts:75` (`nextCursor`, null = last) vs `query/src/pagination.ts:23` (`endCursor`, `hasNextPage`) | query's (wire shape) | entity's; reshape `batch.ts:103`, `preload.ts:93` | typecheck |
 | 5 | `fnv1a` ×2: `ai/src/embeddings.ts:107`, `flags/src/bucket.ts:17`; `ai/src/llm-cache.ts:122` keys a stored cache on 32-bit variable-width hex → collisions overwrite | flags' (bucketing needs FNV) | ai's; key llm cache on core `fingerprint` | cache test with two colliding inputs |
 | 6 | Sideways-edge prose hand-written and wrong: `docs/architecture/02-boundaries.md:28` (deleted `cli → scraping`, missing `core → schema`), `llms.txt:56`, `packages/scraping/CLAUDE.md:23-24` | generate from `SIDEWAYS_ALLOW` into `llms-txt.ts`'s generated block | hand lists | existing generated-block drift check |

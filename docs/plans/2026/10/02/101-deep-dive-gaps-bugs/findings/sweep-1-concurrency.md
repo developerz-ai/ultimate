@@ -37,7 +37,7 @@
 | `packages/db/src/transaction.ts:308-315` | an ambiguous `COMMIT` rejection runs undos and drops `onCommit` for a tx that may be durable | reading |
 | `packages/jobs/src/driver-pg.ts:248-254` | `requeue({ fromStep })` deletes steps then requeues in two statements | reading |
 | `packages/jobs/src/scheduler.ts:326-334` | `run-once` fires then marks `at` in two steps; a crash between fires a second catch-up | reading |
-| `packages/cli/src/runtime-render.ts:451-467` | static memo is check-then-act with no single-flight: N cold requests → N renders | reading |
+| `packages/cli/src/runtime-render.ts` (as found) | static memo is check-then-act with no single-flight: N cold requests → N renders | reading |
 
 ## Not a bug (do not re-open)
 

@@ -13,13 +13,13 @@
 Enforced: `X_INSTRUMENT_SLOT_FORBIDDEN` — a guard in the `boundaries` step refusing any exported `set*Observer`/`set*Sink`/single exporter slot in `packages/*/src` (allowlist: none).
 
 ## Replaces (all v31-break)
-`setStatementObserver` (`db/src/observe.ts:79`; installed only by `x dev` at `cli/src/dev-boot.ts:165`, so **prod has no DB spans**), `setRowObserver` (`entity/src/row-observer.ts:77`), `setCrossTenantObserver` (`entity/src/cross-tenant.ts:31`), `setDecisionSink` (`policy/src/decisions.ts:41`), `recentInvalidations`/`recentTierFailures` ring buffers (`cache/src/invalidate.ts:104`, `cache/src/tier-failures.ts:30`), `configureTelemetry`'s single exporter (`core/src/telemetry.ts:139`, written by `cli/src/dev-boot.ts:154` and `cli/src/otlp-export.ts:54`), `setLogSink` (`core/src/logger.ts:203`). Evidence single slots fail: `realtime/src/live-replicator.ts:162` installs without chaining `previous`.
+`setStatementObserver` (`db/src/observe.ts:79`; installed only by `x dev` at `cli/src/dev-boot.ts:165`, so **prod has no DB spans**), `setRowObserver` (`entity/src/row-observer.ts:77`), `setCrossTenantObserver` (`entity/src/cross-tenant.ts:31`), `setDecisionSink` (`policy/src/decisions.ts` (as found)), `recentInvalidations`/`recentTierFailures` ring buffers (`cache/src/invalidate.ts:104`, `cache/src/tier-failures.ts:30`), `configureTelemetry`'s single exporter (`core/src/telemetry.ts:139`, written by `cli/src/dev-boot.ts:154` and `cli/src/otlp-export.ts:54`), `setLogSink` (`core/src/logger.ts:203`). Evidence single slots fail: `realtime/src/live-replicator.ts:162` installs without chaining `previous`.
 
 ## Event names and spans
 | Event | Span (kind) | Semconv attributes | Today |
 |---|---|---|---|
 | `http.request` | server | `http.request.method`, `http.response.status_code`, `url.path`, `url.scheme`, `server.address`, `http.route` | old `http.method`/`http.status_code` (`http/src/pipeline.ts:305-311`) |
-| `db.statement` | client | `db.system.name=postgresql`, `db.query.text` (parameterised), `db.operation.name`, `db.collection.name` | `db.statement`, only under `x dev` (`db/src/statement-funnel.ts:71-72`, `statement-span.ts:15`) |
+| `db.statement` | client | `db.system.name=postgresql`, `db.query.text` (parameterised), `db.operation.name`, `db.collection.name` | `db.statement`, only under `x dev` (`db/src/statement-funnel.ts` (as found), `statement-span.ts:15`) |
 | `entity.row`, `entity.bulk`, `entity.cross_tenant` | events | — | single slots |
 | `policy.decision` | event | — | single slot |
 | `action.invoke`, `query.read` | internal | `ultimate.*` | ok (`action/src/invoke.ts:249`, `query/src/read.ts:200`) |

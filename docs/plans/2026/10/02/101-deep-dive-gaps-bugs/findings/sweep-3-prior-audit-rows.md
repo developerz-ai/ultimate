@@ -80,9 +80,9 @@ No commit has touched `transaction.ts` since 22.0.0. `transaction-commit.test.ts
 
 | # | Row | Verdict | Now at |
 |---|---|---|---|
-| 1 | xxHash32 ×3 | OPEN | `packages/render/src/render-static.ts:36`, `packages/cli/src/site-assets.ts:73`, `revalidated-response.ts:28` |
+| 1 | xxHash32 ×3 | OPEN | `packages/render/src/render-static.ts:36`, `packages/cli/src/site-assets.ts` (as found), `revalidated-response.ts:28` |
 | 2 | four HTML escapers | OPEN | `packages/http/src/html-render.ts:11`, `packages/mail/src/html.ts:14`, `packages/cli/src/cmd-shot-matrix.ts:97`, `packages/admin/src/dev/server.ts:88` |
-| 3 | `readCookie` ×2 | OPEN | `packages/auth/src/session.ts:284`, `packages/http/src/locale.ts:44,52` |
+| 3 | `readCookie` ×2 | OPEN | `packages/auth/src/session.ts:284`, `packages/http/src/locale.ts` (as found) |
 | 4 | two public `Page` types | OPEN, changed | field names converged in 22.11.0; two types remain, null-meaning differs |
 | 5 | `fnv1a` ×2, llm cache keyed on it | OPEN | `packages/ai/src/embeddings.ts:107`, `packages/flags/src/bucket.ts:17`, `packages/ai/src/llm-cache.ts:122` |
 | 6 | hand-written sideways-edge prose | OPEN | `docs/architecture/02-boundaries.md:28`, `llms.txt:56`, `packages/scraping/CLAUDE.md:24-25`; truth `scripts/lib/tiers.ts:43-48` |
@@ -98,12 +98,12 @@ No commit has touched `transaction.ts` since 22.0.0. `transaction-commit.test.ts
 | A | Redis / NATS drivers | OPEN | `packages/jobs/src/driver-redis.ts:36-41`; `packages/cli/src/cmd-jobs.ts:65` |
 | A | `defaultTimeZone` / `defaultCurrency` unread | OPEN | `packages/core/src/config.ts:185-186,228-229,271-272` |
 | A | locales declared twice | OPEN, half moved | `config.ts:183-184` remain; the CLI now reads `localeConfig().fallback` (`packages/cli/src/app-load.ts:257`) |
-| A | `recover: 'agent'` always throws | OPEN | `packages/scraping/src/recover.ts:40-44`; `scripts/lib/tiers.ts:82-86` |
+| A | `recover: 'agent'` always throws | OPEN | `packages/scraping/src/recover.ts` (as found); `scripts/lib/tiers.ts:82-86` |
 | B | three reserved codes with no thrower | OPEN | `wiki/Error-Codes.md:1050-1052` |
 | C | factories absent from tracked apps | OPEN, 8 remain | `scrape` now used (`examples/dummy/apps/web/app/runs/jobs.ts:72`) |
 | C | demo app has no e2e test | OPEN | no `*.e2e.test.ts` under `dummy/social-media-clone` |
 | D | generator counts; `x jobs` index `cancel`; scraping proxy | FIXED | `wiki/Known-Gaps.md:112,113`, `wiki/CLI-Reference.md:45` |
-| D | `.env.example` drift "→ Closed" | row was wrong — the gap is real | `assertEnvExample` (`packages/core/src/env-example.ts:124`) has no caller; do not close it |
+| D | `.env.example` drift "→ Closed" | row was wrong — the gap is real | `assertEnvExample` (`packages/core/src/env-example.ts` (as found)) has no caller; do not close it |
 | D | ISR key | doc stale | code fixed (`packages/cli/src/runtime-render.ts:316`); still Open at `wiki/Known-Gaps.md:38` |
 | D | tier-3 local-first shipped | HALF | still wrong at `docs/idea/21-the-range.md:124` |
 | D | roadmap M6, M9 | OPEN | `docs/idea/14-roadmap.md:22,25` |
@@ -121,12 +121,12 @@ Only slice 05 step 1 (`bodyBytes()`) is done.
 | 02 | `addPlainMonths`, `addMonthsInZone`, `plainDateRange`; `isHoliday` still `holidays.includes` (`packages/time/src/business.ts:33`) |
 | 03 | `retention` / `legalHold`, `driver-s3-put.ts` |
 | 04 | `appendOnly` |
-| 05 | `defineApiRoute`, `verifyHmacSignature`, `setCookie`, `clearCookie`. **The Set-Cookie merge bug is live: `packages/http/src/stages.ts:449` (`response.headers.set` in a loop)** |
+| 05 | `defineApiRoute`, `verifyHmacSignature`, `setCookie`, `clearCookie`. **The Set-Cookie merge bug is live: `packages/http/src/stages.ts` (as found) (`response.headers.set` in a loop)** |
 | 06 | `audit` option on `query` |
 | 07 | `mcp.surfaces`, `onAudit`, `McpRequestFacts`, `mcpConfirmations` |
 | 08 | a second mail transport driver, `retainMime`, `DeliveryEvent` |
 | 09 | a current model row, a `'never'` thinking rule, provider `models`, document / image blocks |
-| 10 | `adminMcp()` still resolves `scopes: new Set()` (`packages/admin/src/mcp.ts:441`); no `readonly` admin action |
+| 10 | `adminMcp()` still resolves `scopes: new Set()` (`packages/admin/src/mcp.ts` (as found)); no `readonly` admin action |
 | 11 | `api/**/route.ts` exports unmounted (see [`sweep-2-architecture.md`](sweep-2-architecture.md) H1); `ai.mcp.path` still in config (`packages/core/src/config.ts:297`) |
 | 12 | scaffold rows a–h: no `cli.new.renamed`; scaffold imports `../post/repo` (`scaffold-dashboard-example.ts:38`); `DEFAULT_DEV_ROLE = 'admin'` (`scaffold-auth.ts:45`); `runAsUser: 65532` (`scaffold-helm.ts:46`); no `--runner` / `--publish` |
 | 13 | the planned Known-Gaps rows; a "not mounted" warning in `packages/http/README.md` |

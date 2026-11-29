@@ -37,7 +37,8 @@
     "./outbound": "./src/outbound-subpath.ts",
     "./redis": "./src/redis-client.ts",
     "./render-node": "./src/render-node.ts",
-    "./render-nodes": "./src/render-nodes.ts"
+    "./render-nodes": "./src/render-nodes.ts",
+    "./test-pace": "./src/test-pace.ts"
   },
   "files": [
     "src",

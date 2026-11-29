@@ -6,7 +6,7 @@
 
 - **`query` has no HTTP projection.** `packages/query/src/naming.ts:31` derives `/_x/query/<kebab>` and `packages/query/src/client.ts:52` fetches it, but nothing builds or mounts the route — `packages/cli/src/serve.ts:188-193` composes only `listActions().map(toRoute)`. `query.client()` 404s in every app while `wiki/Queries-And-Live-Queries.md:45,57` and `packages/query/README.md:33` document it as shipped. Fix: a `toRoute` in `packages/query/src/http.ts` mirroring `packages/action/src/http.ts:35`, mounted from `serve.ts` (cli → query is downward, legal). Unblocks the dummy-app call sites in [`05-dummy-app.md`](05-dummy-app.md).
 - **The realtime client never reconnects.** `packages/realtime/src/client.ts:392-399` computes backoff into a signal but schedules no timer and never calls `connect()`; after `onClose` (`client.ts:150-155`) every registration is `offline` forever. `hooks.test.ts:386` admits it. Fix: schedule the reconnect; cancel on `close()`; test with fake timers.
-- **MCP exposure decided two ways.** Fail-open readers `packages/action/src/action.ts:288` (`?? true`) and `http.ts:130` (`!== false`) vs four fail-closed readers (`expose === true`: `action/src/mcp-tool.ts:62`, `query/src/mcp-tool.ts:64`, `mcp/src/from-action.ts:61`, `mcp/src/projectable.ts:88`). Manifest publishes the wrong answer; `manifest/src/diff.ts:94-99` then misclassifies a real opt-in as breaking. Fix: `expose === true` everywhere; one shared predicate.
+- **MCP exposure decided two ways.** Fail-open readers `packages/action/src/action.ts:288` (`?? true`) and `http.ts:130` (`!== false`) vs four fail-closed readers (`expose === true`: `action/src/mcp-tool.ts:62`, `query/src/mcp-tool.ts:64`, `mcp/src/from-action.ts:61`, `mcp/src/projectable.ts:88`). Manifest publishes the wrong answer; `manifest/src/diff.ts` (as found) then misclassifies a real opt-in as breaking. Fix: `expose === true` everywhere; one shared predicate.
 - **Memory vs SQL semantics diverge on NULL.** `packages/query/src/shape.ts:88-102` sorts/matches `null` as string `"null"` and `same()` matches `null === null`; `source.ts:88-98` emits `= $1`, `:158-172` emits `> $n` — so `where({deletedAt: null})` matches in memory, never in Postgres, and a NULL sort key blanks page 2. The live matcher (`matcher.ts:113-121`) inserts rows at positions the DB wouldn't. Fix: `is null` emission + explicit NULL ordering semantics, mirrored in `shape.ts`; parity tests.
 
 ## S2 — correctness under concurrency and failure
@@ -36,7 +36,7 @@
 | `ctx as unknown as TData` when route has no `load` | `route-data.ts:23` | type it honestly |
 | pg-replication leaves connection open when stream dies | `packages/realtime/src/pg-replication.ts:214-228` | close in the catch |
 | `drain()` leaks changefeed subscription + sweep timer | `packages/realtime/src/sync-node.ts:341-357` | make drain include stop's teardown |
-| `create-ultimate` stdout truncation (the bug `x` fixed) | `packages/create-ultimate/src/bin.ts:31-33` | copy `packages/cli/src/bin.ts:8-35` |
+| `create-ultimate` stdout truncation (the bug `x` fixed) | `packages/create-ultimate/src/bin.ts` (as found) | copy `packages/cli/src/bin.ts:8-35` |
 
 ## S3 — dev-surface polish
 

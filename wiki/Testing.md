@@ -1679,7 +1679,7 @@ $ x verify
 **The declared numbers are a 4-core CI runner's.** `x verify` measures the machine once, before
 any step — its cores against 4, a short single-threaded probe against the runner's — and multiplies
 every declared deadline by that pace: each step's above, Bun's 5 s per test (`--timeout`), and a
-test's own `{ timeoutMs }` or `paced(ms)` (`ULTIMATE_TEST_PACE`). A faster machine is pace 1, never
+test's own `{ timeoutMs }` or `paced(ms)` (`ULTIMATE_TEST_PACE`; `import { paced } from '@ultimat3/core/test-pace'`). A faster machine is pace 1, never
 a tighter number. A number in `x.verify.json` is taken as written. `--json` carries the reading as
 `data.pace` — `{ factor, cpus, probeMs }` — and a timed-out step whose deadline was stretched says
 by how much.

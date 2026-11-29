@@ -47,7 +47,7 @@
 
 ## Owned elsewhere
 - Admin create / update authz never seeing written values (residual, `s3-prior` 05) — 2026-09-28 plan, slice 05.
-- `packages/admin/src/mcp.ts:441` (`scopes: new Set()`) — 2026-09-22 plan 102, slice 10.
+- `packages/admin/src/mcp.ts` (as found) (`scopes: new Set()`) — 2026-09-22 plan 102, slice 10.
 - Scraping's tier and `recover: 'agent'` (`s1-arch #5`), three CDP drivers (`s2-arch H3`) — slices 15, 14.
 - Unaudited: `admin` form / widgets / registry / authz past line 80; `scraping` page and target layer; `testing` e2e stack (`s2-atss`, last table).
 

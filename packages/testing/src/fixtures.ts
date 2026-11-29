@@ -9,6 +9,7 @@
 // the framework. `defineFixtures` merges, so a package can add one without knowing the others.
 
 import { test as bunTest } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import { fixtureUnknown } from './errors';
 import { withFailureContext } from './failure-context';
 import type { TestClock } from './fixture-clock';
@@ -18,7 +19,6 @@ import type { TestMail } from './fixture-mail';
 import type { TestNetwork } from './fixture-network';
 import type { TestPush } from './fixture-push';
 import type { TestStatements } from './fixture-statements';
-import { paced } from './test-pace';
 import type { PageLike, TestOptions } from './test-types';
 
 /** Built once per test, on first use. */

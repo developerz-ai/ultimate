@@ -14,7 +14,7 @@ dates and for zoned instants.
   - Refuses `from > to` and ranges over 3,660 days (`scheduleInvalid`).
   - This is how a multi-week recess becomes `holidays: [...fixed, ...plainDateRange('2026-12-20', '2027-01-10')]`. `BusinessCalendar` (`business.ts:19-26`) keeps its one list, and no second `closures` field is added (axiom 1).
 - `packages/time/src/business.ts:30-33` — `isHoliday` does `holidays.includes()` per day. Build a `Set` once per calendar through a `WeakMap<BusinessCalendar, Set>` so a 21-day range times N lookups is not quadratic.
-- `packages/time/src/index.ts:104-148` — export the three functions.
+- `packages/time/src/index.ts` (as found) — export the three functions.
 - `packages/time/README.md` — "Months clamp", plus a "Closures are dates" example (a fixed holiday list plus a range).
 
 ## Steps

@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
-import { TEST_PACE_ENV } from './test-pace';
+import { TEST_PACE_ENV } from '@ultimat3/core/test-pace';
 import type { E2eBody, TestOptions } from './test-types';
 import { e2eTest, resetE2eDriver, useE2eDriver } from './test-types';
 

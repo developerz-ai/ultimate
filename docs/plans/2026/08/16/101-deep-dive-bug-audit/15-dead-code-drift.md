@@ -55,7 +55,7 @@ because a test suite that runs on the memory driver proves nothing about the Pos
 | Site | Dead thing | Evidence |
 |---|---|---|
 | `packages/cli/src/budgets.ts:155` | `measureJsBytes` has no production caller | 5 test uses + one stale doc ref (`docs/architecture/16-build-pipeline.md:34`); not in `src/index.ts`; the real caller uses `measureDocumentJs`. Its own doc comment names a caller that does not exist |
-| `packages/pwa/src/background-sync.ts:21,54` | `PERIODIC_SYNC_TAG` and `periodicMinIntervalMs` | no `addEventListener('periodicsync'` anywhere; the option's total repo mentions is 1 — its own declaration. `wiki/PWA-And-Offline.md:136,147` documents a `periodicSync` config key that is not in `CAPABILITIES` |
+| `packages/pwa/src/background-sync.ts` (as found; both symbols are gone from `packages/`) | `PERIODIC_SYNC_TAG` and `periodicMinIntervalMs` | no `addEventListener('periodicsync'` anywhere; the option's total repo mentions is 1 — its own declaration. `wiki/PWA-And-Offline.md:136,147` documents a `periodicSync` config key that is not in `CAPABILITIES` |
 | `packages/jobs/src/driver-nats.ts:48`, `driver-redis.ts:51` | `streamPrefix`, `consumerGroup` | both drivers take `_options` and discard it; the only other hit is a test passing the knob to prove the type compiles |
 | `packages/pwa/src/capabilities.ts:65,66` | `badging` and `shareTarget` SW markers never asserted | `service-worker.test.ts:86,95` iterates only `push` and `backgroundSync`, though the table's doc comment says it exists "to assert nothing leaks when disabled" |
 | `packages/core/src/env-example.ts:100` | `EnvExampleReport.extra` reaches no surface | computed at `:108`, consumed only inside an unreachable throw; `app-env.ts:95-102` builds its finding from `missing` only. CONFIDENCE: medium — documented as "reported, never fatal", so only the reporting half is missing |
@@ -100,8 +100,8 @@ because a test suite that runs on the memory driver proves nothing about the Pos
 
 | Duplicate | Sites | Divergence | Canonical |
 |---|---|---|---|
-| `formatBytes` | `packages/pwa/src/precache.ts:125`, `packages/render/src/islands.ts:58` | render lacks the `mb` branch: 5 MiB → `5mb` vs `5120kb`. `cli/budgets.ts:12` imports render's, so one warning says `5mb` and the budget error says `5120kb` for the same size | pwa's → core |
-| byte-budget parsing | `packages/render/src/islands.ts:48`, `packages/seo/src/budgets.ts:58` | `'40000'` → render returns `null` (silently unbudgeted), seo returns `40000` and **throws** on unparseable | seo's leniency + render's non-throwing contract, in one tier-0 parser |
+| `formatBytes` | `packages/pwa/src/precache.ts`, `packages/render/src/islands.ts` (as found; one copy now, `packages/core/src/format-bytes.ts:31`) | render lacks the `mb` branch: 5 MiB → `5mb` vs `5120kb`. `cli/budgets.ts:12` imports render's, so one warning says `5mb` and the budget error says `5120kb` for the same size | pwa's → core |
+| byte-budget parsing | `packages/render/src/islands.ts:24`, `packages/seo/src/budgets.ts` (as found; the seo file is deleted) | `'40000'` → render returns `null` (silently unbudgeted), seo returns `40000` and **throws** on unparseable | seo's leniency + render's non-throwing contract, in one tier-0 parser |
 | JWT payload decode | `packages/auth/src/id-token.ts:39-50`, `workload.ts:87-96`, near-copy at `jwks.ts:72-80` | same six lines, different error | extract `decodeJwtSegment` into `tokens.ts`, which already owns `base64UrlBytes` |
 | constant-time compare | `packages/core/src/cursor.ts:110` (`sameSignature`) vs `timing-safe-equal.ts:11` | identical algorithm, **same package**, in the file that exists to be the one copy | delete `sameSignature` |
 | `notImplemented` job drivers | `packages/jobs/src/driver-nats.ts` (74 lines), `driver-redis.ts` (77) | structurally identical: same FIX modulo one word, same closure, same 5-method `StepStore` stub, same 6-method driver stub — and near-identical tests | extract `unimplementedDriver(name, fix)` |
@@ -109,7 +109,7 @@ because a test suite that runs on the memory driver proves nothing about the Pos
 | the tier-4 "may import" sentence | `packages/{ai,manifest,mcp,render,pwa}/CLAUDE.md` | copy-pasted five times and **stale in all five** — omits `db`, `storage`, `flags`; render and pwa also omit `jobs`, `realtime`. `packages/ai/CLAUDE.md:3` contradicts `:6` and its own `package.json:37` three lines apart | derive from `scripts/lib/tiers.ts`, as `tier-table-drift.test.ts` already does for the root table |
 
 **Three `checkBudgets` and two `RouteBudget`, one subsystem entirely dead.** `packages/cli/src/budgets.ts:47`
-is live; `packages/render/src/islands.ts:171` and `packages/seo/src/budgets.ts` are exported and called
+is live; `packages/render/src/islands.ts` and `packages/seo/src/budgets.ts` (as found; the graph API in the first and the whole second file are since deleted) were exported and called
 by nothing. Every one of the 14 `@ultimat3/seo` imports across the repo takes `renderMeta`, `RouteMeta`,
 `ld` or an image helper — **nothing** imports seo's budget surface. `X_SEO_BUDGET_EXCEEDED` is
 registered, documented, in the manifest, and throwable only by a function nobody calls. Delete seo's
@@ -226,7 +226,7 @@ output; `examples/dummy` predates it and diverges structurally — which matters
   referenced.
 - **Three CLI commands the reference app invokes that do not exist**: `x db seed dev`
   (`package.json:23` — `DB_SUBCOMMANDS` has no `seed`), `x setup --json` (`bin/setup:7`), and a
-  `fix:` line reading `x db seed --list` (`scripts/test-setup.ts:94`) — an unrunnable instruction
+  `fix:` line reading `x db seed --list` (`examples/dummy/scripts/test-setup.ts:162`) — an unrunnable instruction
   inside an error.
 - **Four error-code declaration styles across two apps**, where `packages/core/src/error-codes.ts:28`
   says "every other package calls `registerErrorCodes()`" and

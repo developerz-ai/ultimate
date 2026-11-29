@@ -38,7 +38,7 @@ Findings proven empirically with `bun -e` against workspace source unless marked
   caches are unbounded `Map`s keyed on the **raw, unnormalized** zone/locale string, and
   `isValidTimeZone` (`zones.ts:38-46`) accepts every casing of an IANA name. `x-timezone:
   eUrOpE/bErLiN` passes `resolveTimeZone` (`packages/time/src/context.ts:52-63`) and
-  `packages/http/src/locale.ts:118-124` unchanged, so each casing mints a permanent
+  `packages/http/src/locale.ts` (as found) unchanged, so each casing mints a permanent
   `Intl.DateTimeFormat`. Proven: 4,096 case-variants of `Europe/Berlin` grow the heap **44.3 MB**
   (~11 KB each); a 13-letter zone gives 2^12 variants across ~600 zones — unbounded memory keyed on
   a request header. `packages/time/src/cron-describe.ts:126-144` documents this exact hazard and

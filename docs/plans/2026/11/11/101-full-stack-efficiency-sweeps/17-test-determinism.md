@@ -4,7 +4,7 @@
 
 Owner rule (2026-10): a flaky test is root-caused, never rerun to green and never given a longer timeout. A negative assertion standing on a real sleep passes on a slow runner without proving anything.
 
-The rail exists: `scripts/test-real-sleep.ts` (a host check of the `errors` step, `scripts/verify.ts:305`) refuses a new wall-clock wait in a test, with a per-package ratchet in `scripts/lib/test-real-sleep-pins.ts`. **This slice adds no guard and no code. It drives the pins to zero.** No `.skip`, `.todo` or `.only` exists in the packages.
+The rail exists: `scripts/test-real-sleep.ts` (a host check of the `errors` step, `scripts/verify.ts` (as found)) refuses a new wall-clock wait in a test, with a per-package ratchet in `scripts/lib/test-real-sleep-pins.ts`. **This slice adds no guard and no code. It drives the pins to zero.** No `.skip`, `.todo` or `.only` exists in the packages.
 
 ## The ratchet, as of 2026-11-11
 

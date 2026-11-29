@@ -37,13 +37,13 @@
 | `packages/admin/src/screen-resource.tsx:293` | the related card reads with `scope: null`; `listHref` cannot spell "no scope" — the "all" link opens under the target's default scope, fewer rows than the card | CONFIRMED |
 | `packages/admin/src/relations.ts:143` | `MAX_LABEL_IDS = 200` truncates silently — 300 referenced ids → 200 labels, the rest raw ids. Fix: chunk the `in` read | CONFIRMED |
 | `packages/admin/src/dev/panel-timeline.ts:72`, `panel-cache.ts:27-29` | bare `.catch` on a source — a real failure shown as "no detector" / "no invalidations yet"; package `CLAUDE.md` says only `DevSourceUnavailableError` is caught. Pattern: `panel-live.ts:37-43` | CONFIRMED (reading) |
-| `packages/admin/src/search.ts:179` | one resource whose repo throws takes down the whole search instead of listing under `skipped` | CONFIRMED |
+| `packages/admin/src/search.ts` (as found) | one resource whose repo throws takes down the whole search instead of listing under `skipped` | CONFIRMED |
 | `packages/admin/src/list-filters.ts:95-102` | number / date filters accept non-values: a blank → 0, `0x10` → 16, an impossible calendar date reaches the driver | CONFIRMED |
 | `packages/admin/src/jobs/fleet-repo.ts:28-34` | a keyset bound from a row whose sort value is `null` compares as `NaN` | PLAUSIBLE, low |
 | `packages/scraping/src/robots-fetch.ts:87-90` | the robots read uses the platform's default redirect following and is never screened by `allowHosts` — the hole `http.ts:240-247` closed for the HTTP leg | PLAUSIBLE |
-| `packages/scraping/src/expect.ts:333-336` | `maxDrop` has no range check — a value ≥ 1 (percent habit) makes the alarm never fire | PLAUSIBLE |
+| `packages/scraping/src/expect.ts` (as found) | `maxDrop` has no range check — a value ≥ 1 (percent habit) makes the alarm never fire | PLAUSIBLE |
 | `packages/scraping/src/http-recorded.ts:59` | `age > maxAgeMs` fails open on an unparseable `recordedAt`; `auth.ts:191` uses `!(age <= limit)` for this reason | PLAUSIBLE |
-| `packages/scraping/src/cdp-target.ts:400`, `:384` | a launcher without `browser.setCookie` / `browser.cookies` silently restores or persists nothing; every other missing port method refuses | PLAUSIBLE |
+| `packages/scraping/src/cdp-target.ts` (as found), `:384` | a launcher without `browser.setCookie` / `browser.cookies` silently restores or persists nothing; every other missing port method refuses | PLAUSIBLE |
 | `packages/testing/src/fixture-jobs.ts:246-252` | `driver.close()` runs first — a throw skips restoring the ambient event bus and job driver for every later file. Fix: `finally` | PLAUSIBLE |
 | `packages/testing/src/harness.ts:174` | `throw new ReferenceError('app is not booted yet')` — a bare error in shipped source | reading |
 

@@ -27,7 +27,7 @@
 | `job`, `task` | already write no entity with no slice (`templates/job.ts:49`). Unchanged |
 | `action` | still scaffolds `policy.ts` with no slice, today's passing shape. Entity-less. Unchanged |
 | `route`, `island` | name no slice (`cmd-generate.ts:325`). Unchanged |
-| Docs saying `x g query <name>` | `wiki/CLI-Reference.md:22,405`, `wiki/The-Eight-Primitives.md`, `docs/architecture/12-generated-app.md:246`, `15-adding-a-feature.md`, `wiki/Realtime.md:136`, `wiki/Migrations-And-Backfills.md`: each gains `--feature <slice>` |
+| Docs saying `x g query <name>` | `wiki/CLI-Reference.md` (as found), `wiki/The-Eight-Primitives.md`, `docs/architecture/12-generated-app.md:246`, `15-adding-a-feature.md`, `wiki/Realtime.md:136`, `wiki/Migrations-And-Backfills.md`: each gains `--feature <slice>` |
 
 ## Files
 `cli/src/cmd-generate.ts`, `cli/src/generate-feature.ts`, `cli/src/templates/{action,query,backfill}.ts`, `cli/src/app-boundaries.ts`, `entity/src/memory-repo.ts`, `testing/src/fixture-statements.ts`, tests beside each. `packages/cli/src/templates/` regenerates scaffold emitted tests; `examples/dummy` unchanged unless the manifest moves. Docs above plus `wiki/Testing.md`, `wiki/Error-Codes.md`, `wiki/Upgrading.md`, `packages/cli/CLAUDE.md`, `packages/entity/README.md`. No guard copy touched: `x doctor` lists nothing new.

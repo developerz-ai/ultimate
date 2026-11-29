@@ -259,6 +259,9 @@ describe('the Bun series is pinned once, in agreement', () => {
       // The file a toolchain manager reads. `engines.bun` is a RANGE, and mise resolves no Bun from
       // it: a box with mise but no `.bun-version` ran this gate on whatever Bun it carried, 1.4.0
       // among them, and went red in `browser-barrel.test.ts` over oven-sh/bun#40578 (2026-10-18).
+      // mise reads this file only because `mise.toml` enables it
+      // (`idiomatic_version_file_enable_tools`, off by default since mise 2025.10) — held by
+      // `scripts/node-pin.test.ts`.
       toolchainFile: (await slurp('.bun-version')).trim(),
     };
     for (const [path, floor] of Object.entries(await enginesFloors())) patches[path] = floor;

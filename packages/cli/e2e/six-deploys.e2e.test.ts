@@ -9,6 +9,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only a per-file delete.
 // why: Bun exposes no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
+import { paced } from '@ultimat3/core/test-pace';
 import { findChrome, LAUNCHED_CLOSE_MS } from '@ultimat3/scraping/cdp';
 import type { E2eBrowser } from '@ultimat3/testing';
 import {
@@ -17,7 +18,6 @@ import {
   e2ePage,
   openE2eBrowser,
   openE2eBrowserIfAvailable,
-  paced,
 } from '@ultimat3/testing';
 import { pump, reapIn, waitFor } from '../src/dev-live-fixture';
 import { processRoot } from '../src/process-root-fixture';

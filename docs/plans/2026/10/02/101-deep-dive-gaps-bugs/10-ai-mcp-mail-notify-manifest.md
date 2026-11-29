@@ -12,8 +12,8 @@
 | `packages/ai/src/llm.ts:264`, `agent.ts:276`, `gateway.ts:119` | `actorKey` / `orgKey` derived from `ctx.actor`, as `actorScope()` (`llm-cache.ts`) | `s2-sec M1` |
 | `packages/ai/src/budget.ts:169-205`, `gateway.ts:126` | reserve by debit-then-check, or key the turnstile on `(store, key)` | `s2-con #5` |
 | `packages/ai/src/gateway.ts:381`, `:173-175` | the cache key includes each tool's `input_schema` and uses core's `fingerprint`; `cache.set` guarded | `s1-t4 #6`, `s1-arch #13`, `s2-con` low |
-| `packages/ai/src/llm.ts:412-418`, `:364-366`, `wire.ts:130` | a non-object `output` is wrapped in `{ value }` and unwrapped, or refused at declaration | `s1-t4 #5` |
-| `packages/ai/src/llm.ts:451` | `parseJsonish` linear on an unterminated fence | `s2-sec L6` |
+| `packages/ai/src/llm.ts` (as found), `:364-366`, `wire.ts:130` | a non-object `output` is wrapped in `{ value }` and unwrapped, or refused at declaration | `s1-t4 #5` |
+| `packages/ai/src/llm.ts` (as found) | `parseJsonish` linear on an unterminated fence | `s2-sec L6` |
 | `packages/ai/src/rag.ts:51-83`, `:59`, `:186` | carried overlap dropped until the chunk fits; `source` written after the spread | `s1-t4 #7, #8` |
 | `packages/ai/src/eval-baseline.ts:70,74,94,110` | both sides rounded | `s1-t4 #9` |
 | `packages/ai/src/scorers.ts:93`, `openai-wire.ts:109`, `wire.ts:71`, `remote-embedder.ts:135,228`, `provider.ts:470-472` | exact match scores 1 at tolerance 0; one rule for an unknown finish reason; `withoutKey` scrub; clamped estimate | `s1-t4` lows, `s2-sec L5` |

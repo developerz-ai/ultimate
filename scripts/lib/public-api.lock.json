@@ -1869,7 +1869,7 @@
       "CookieInvalidError": {"hash":"0ffde499a6b6d8de","shape":{"kind":"class","head":"5c267029","members":{"name":"c0ea0a09"},"ctor":["bcac3f6f","473287f8","473287f8","473287f8"]}},
       "CookiePriority": {"hash":"d6fe197f18664f6e","shape":{"kind":"literals","head":"27dcd899","values":["80353240","866bf047","b7712746"]}},
       "CookieSameSite": {"hash":"4f310ff3e17aa7c8","shape":{"kind":"literals","head":"11812cce","values":["580831bb","d3153d51","f2953d29"]}},
-      "CoreErrorCode": {"hash":"fba2dc7260c6211b","shape":{"kind":"literals","head":"c43d22c4","values":["00cf6826","065e3541","070e6fc4","0fc66ba7","0fc73a6f","1de85ca3","1eb435fe","1f4da745","26235cc6","282f9e9f","2871504c","2bd64507","35cb5f63","37990692","3c811e2d","3c983646","3da82527","3eb47a93","409c097f","4429ddf6","4cc8f65b","4fe2870f","5ebab101","657f4cb7","660ddafc","68bda2b0","6bd41be7","72446e1c","7991e2aa","7acc4ab6","7bbfa233","7cf36fb4","7fc1780f","87b44bfd","87e0b40f","8d565dc3","92c253a8","95ed94e8","9dd52009","a35d001b","a57d78b3","a7cc18a1","a85acba5","aa35ef5f","ab927fa2","af2692cf","b72a90a4","b7a7a18e","baa3bbef","bb6918a6","bcade356","be6e24a8","c0cadd22","d2ff4825","d35576cf","d842477e","d924e298","decfbfd6","df540d98","e3467568","e3d320bc","e4380419","e6fad96e","ea324bbd","eadb0aec","ece7957c","f0ec059d","f82e761c"]}},
+      "CoreErrorCode": {"hash":"ee1f4cdada2dd5f7","shape":{"kind":"literals","head":"c43d22c4","values":["00cf6826","065e3541","070e6fc4","0fc66ba7","0fc73a6f","1de85ca3","1eb435fe","1f4da745","26235cc6","282f9e9f","2871504c","2bd64507","35cb5f63","37990692","3c811e2d","3c983646","3da82527","3eb47a93","409c097f","4429ddf6","4cc8f65b","4fe2870f","5ebab101","657f4cb7","660ddafc","68bda2b0","6bd41be7","72446e1c","7991e2aa","7acc4ab6","7bbfa233","7cf36fb4","7fc1780f","87b44bfd","87e0b40f","8d565dc3","92c253a8","95ed94e8","9dd52009","a35d001b","a57d78b3","a7cc18a1","a85acba5","aa35ef5f","ab927fa2","af2692cf","b72a90a4","b7a7a18e","baa3bbef","bb6918a6","bcade356","be6e24a8","c0cadd22","d2ff4825","d35576cf","d842477e","d924e298","decfbfd6","df540d98","e3467568","e3d320bc","e4380419","e6fad96e","e936656a","ea324bbd","eadb0aec","ece7957c","f0ec059d","f82e761c"]}},
       "Counter": {"hash":"9d761add8104a17a","shape":{"kind":"members","head":"270c9a85","members":{"add":"53945b53"}}},
       "Ctx": {"hash":"4298db84bcc9482b","shape":{"kind":"members","head":"9992e375","members":{}}},
       "CtxFacts": {"hash":"b4a4c0796e7149f3","shape":{"kind":"members","head":"086d905e","members":{"actor":"43af3a0c","buildId":"1fb0a448","clock":"5a6c9eb0","deadlineAt":"4a7123ef","locale":"1fb0a448","logger":"edcac83e","now":"da553446","requestId":"1fb0a448","role":"3c27f169","services":"69fbd4ae","signal":"2b99db86","traceId":"1fb0a448","tz":"1fb0a448"}}},
@@ -2995,6 +2995,12 @@
       "one": {"hash":"7c1a65aa0a652251","shape":{"kind":"function","head":"bdeb3274","params":["3728faef","473287f8"],"returns":"8462b0a6"}},
       "renderNodes": {"hash":"12f11f73932f48b5","shape":{"kind":"function","head":"dd97e7ed","params":["b23a6a84","?2b177a2d","?61d6ae7f"],"returns":"0c8d7918"}},
       "withAttr": {"hash":"a8be81442c33218f","shape":{"kind":"function","head":"cd9c4684","params":["3728faef","473287f8","?b23a6a84"],"returns":"0c8d7918"}}
+    },
+    "@ultimat3/core/test-pace": {
+      "TEST_PACE_ENV": {"hash":"b6bbc3797771719a","shape":{"kind":"declaration","keyword":"const","head":"b6bbc379"}},
+      "TestPaceInvalidError": {"hash":"989a4975289d2e23","shape":{"kind":"class","head":"7e09c616","members":{},"ctor":["473287f8"]}},
+      "paced": {"hash":"63f3cfb5b7ad2bfe","shape":{"kind":"function","head":"c2e08ab2","params":["12886f9d","?e4c11486"],"returns":"12886f9d"}},
+      "testPace": {"hash":"b2cd7d2398d56488","shape":{"kind":"function","head":"d4c8b811","params":["?e4c11486"],"returns":"12886f9d"}}
     },
     "@ultimat3/db": {
       "ACTOR_SETTING": {"hash":"185ca9ee4246505a","shape":{"kind":"declaration","keyword":"const","head":"185ca9ee"}},

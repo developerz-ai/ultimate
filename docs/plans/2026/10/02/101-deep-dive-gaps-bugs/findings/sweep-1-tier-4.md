@@ -20,7 +20,7 @@
 | # | Where | Defect | Failing input → wrong output | Verdict | Test |
 |---|---|---|---|---|---|
 | 4 | `packages/render/src/duration.ts:27` | `parseTtlMs('0s')` returns `0`; the number arm returns `null` for `0` (`:21`) | `revalidate: { ttl: '0s' }` registers; `entryTtlMs` treats 0 as tag-only → after 10 simulated days still `hit`, `s-maxage=60`, `isr.entry_ttl_invalid` logged per request | CONFIRMED | `packages/render/src/duration.test.ts`, `modes.test.ts` |
-| 5 | `packages/ai/src/llm.ts:412-418` | `respondToolFor` projects a non-object `output` straight into `input_schema`; nothing refuses it at declaration. `.stream()` documents `t.string` as supported (`:364-366`); `asToolInput` (`wire.ts:130`) coerces an array answer to `{}` | `llm({ output: t.string })` sends `input_schema: {"type":"string"}`; a prose answer costs two provider calls and ends `X_LLM_OUTPUT_INVALID` | CONFIRMED (stub provider) | `packages/ai/src/llm.test.ts` |
+| 5 | `packages/ai/src/llm.ts` (as found) | `respondToolFor` projects a non-object `output` straight into `input_schema`; nothing refuses it at declaration. `.stream()` documents `t.string` as supported (`:364-366`); `asToolInput` (`wire.ts:130`) coerces an array answer to `{}` | `llm({ output: t.string })` sends `input_schema: {"type":"string"}`; a prose answer costs two provider calls and ends `X_LLM_OUTPUT_INVALID` | CONFIRMED (stub provider) | `packages/ai/src/llm.test.ts` |
 | 6 | `packages/ai/src/gateway.ts:381` | `cacheKeyFor` keys tools by name only; every `llm()` tool is named `respond` | two requests differing only in the `respond` `input_schema` share a key — an answer shaped for the old schema is served after a schema change | CONFIRMED (key equality) | `packages/ai/src/gateway.test.ts` |
 | 7 | `packages/ai/src/rag.ts:39-51` | `flush()` carries overlap units, then pushes the next unit with no size check | units of 10, 500, 400 tokens, `size: 512, overlap: 64` → chunks `[511, 901]` | CONFIRMED | `packages/ai/src/rag.test.ts` |
 | 8 | `packages/ai/src/rag.ts:34,122` | caller metadata spread over the framework's `source` key; `indexDocument` prunes by `{ source: document.id }` | index `doc1` with `metadata: { source: 'upload' }`, re-index shorter → `doc1#1..#3` stay searchable. Inverse (cross-document prune) follows from the code, not run | CONFIRMED | `packages/ai/src/rag.test.ts` |
@@ -71,7 +71,7 @@
 - `packages/mcp/src/list-params.ts:97-108` — `listParamsSchema` keeps every base input property; header says "nothing else admitted". Low confidence.
 - `packages/pwa/src/strategies.ts:160,180,228` — exported strategies await `cache.put`, emitted ones do not; header calls them identical.
 - `packages/pwa/src/route-rules.ts:105` — `/docs/*path` → `^/docs/.*/?$` misses `/docs`, which `static-path.ts` allows.
-- `packages/ai/src/provider.ts:470-472` — `estimateTokens` reserves unclamped `maxTokens`; `estimateCost` clamps.
+- `packages/ai/src/provider.ts` (as found) — `estimateTokens` reserves unclamped `maxTokens`; `estimateCost` clamps.
 - No eval test uses `tolerance: 0`.
 
 ## Not a bug (do not re-open)

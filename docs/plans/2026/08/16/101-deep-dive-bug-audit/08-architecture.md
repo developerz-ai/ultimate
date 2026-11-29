@@ -14,7 +14,7 @@ disjoint package sets, which is the strongest signal available on a read-only ax
 
 ### C1 — `app.config.ts`, "the one config file", configures nothing
 
-`packages/core/src/config.ts:253` (`defineConfig`) · only reader: `packages/cli/src/app-auth.ts:29`
+`packages/core/src/config.ts:253` (`defineConfig`) · only reader: `packages/cli/src/app-auth.ts` (as found)
 (`config.auth.signInPath`) · the *actual* config path: `packages/cli/src/dev-services.ts:47` (env-var
 presence) plus 28 `configureX()`/`setX()` process globals.
 
@@ -185,7 +185,7 @@ Fix: split the entry — `"."` (server) and `"./client"` (`client.ts`, `hooks.ts
 
 | Doc claims | Reality |
 |---|---|
-| `http → i18n`, `http → time` | http imports **core, schema only** — and re-implements `negotiateLocale`, `isValidTimeZone`, `resolveTimeZone` in `packages/http/src/locale.ts:80,110,119` |
+| `http → i18n`, `http → time` | http imports **core, schema only** — and re-implements `negotiateLocale`, `isValidTimeZone`, `resolveTimeZone` in `packages/http/src/locale.ts,119` |
 | `policy → i18n`, `cache → time`, `seo → i18n` | each imports **core only** |
 | `render → query` | render imports cache, core, i18n, seo |
 | `ui → render` | ui imports core, i18n, money, time |
@@ -208,7 +208,7 @@ check.
 
 ### H2 — http re-implements two tier-1 packages it is allowed to import
 
-`packages/http/src/locale.ts:80,110,119`:
+`packages/http/src/locale.ts,119`:
 
 | Concern | http | owner | divergence |
 |---|---|---|---|
@@ -229,7 +229,7 @@ CLAUDE.md. Lands with C2 — same subsystem, same request stage.
 
 | Duplicate | Sites |
 |---|---|
-| `fnv1a` | `action/src/stable.ts:56` (hex), `query/src/stable.ts:39` (hex), `realtime/src/json.ts:62` (hex), `flags/src/bucket.ts:17` (number), `ai/src/embeddings.ts:82` (number) |
+| `fnv1a` | `action/src/stable.ts:56` (hex), `query/src/stable.ts` (as found) (hex), `realtime/src/json.ts:62` (hex), `flags/src/bucket.ts:17` (number), `ai/src/embeddings.ts:82` (number) |
 | canonical JSON | `action/src/stable.ts:14`, `query/src/stable.ts:11`, `realtime/src/json.ts:53`, `manifest/src/build.ts:104`, `ai/src/prompt.ts:160` |
 | `tagKeys` | `action/src/tags.ts:15`, `query/src/tags.ts:15`, `render/src/route.ts:203`, over `cache/src/tags.ts:53`'s existing `serializeTags` |
 | `contentHash` | `render/src/render-static.ts:29` (FNV hex), `manifest/src/build.ts:97` (sha256/16), `ai/src/prompt.ts:142` (sha256) |
@@ -258,7 +258,7 @@ pair, `ai/prompt.ts`'s `stableJson`, and all three `tagKeys`.**
 
 `seo/src/budgets.ts:81,116`, `seo/src/routes.ts:26` (`RouteRecord` — **no producer anywhere**),
 `sitemap.ts:60`, `robots.ts`, `validate.ts:47` — all zero callers. Only `renderMeta` is wired. The
-live checker is `packages/cli/src/budgets.ts:47`; `packages/render/src/islands.ts:171` is also dead.
+live checker is `packages/cli/src/budgets.ts:47`; `packages/render/src/islands.ts` (as found) is also dead.
 
 `RouteBudget` is declared four times, mutually incompatible: `seo/routes.ts:14`
 (`js: string|number`, `inp`), `render/route.ts:50` (`js: string`, `tbt`, no `inp`),
@@ -283,7 +283,7 @@ gate, `manifest.RouteFact.budget` widens to every metric render can declare.
 | H5 | `packages/pwa` (3,407 LOC, tier 4) | on no execution path — only `planIcons` is wired; no CLI file emits `sw.js` or `webmanifest`, and the scaffold emits an `/offline` page no SW can serve. Meanwhile `render/route.ts:151` makes `offline` **required by the type** | wire it (the CLI already owns `dev-render` + `prerender`), or delete `offline` from `RouteDefinition` |
 | H6 | `packages/mail/src/mail.ts:65` | `defineMail` is a ninth primitive (id, input schema, registry, server-authoritative invocation) absent from `PRIMITIVE_KINDS`, with no `MailFact`; and `:158` hand-assembles an enqueue from `sendMailJob`'s *fields* rather than calling `.enqueue()`, bypassing the facade and actor attribution | the private registry; make `defineMail` return a `JobHandle` as `backfill()` does |
 | H7 | `packages/schema/src/errors.ts:60` | `SchemaError` is a second implementor of the error contract that omits `retry` and `sourceError` and hands `meta` past `renderMetaRecord`. Root cause: **`core → schema` is not in `SIDEWAYS_ALLOW`** though schema imports nothing at all — the framework pays five duplications for it (`describeValue`, `humanize`, `SCHEMA_ERROR_CODES`, `isTimeZone`/`isLocale`, the error class), kept in step by pin tests living in tier-5 `cli` | add `core: ['schema']`, then delete `core/error-render.ts:213-249`, `core/schema-error-codes.ts`, `core/config.ts:157-172`, `SchemaError`, `cli/schema-error-codes-pin.test.ts` |
-| H8 | `packages/auth/src/guards.ts:23,33` | `requireRole`/`requireScope` decide a 403 outside `@ultimat3/policy` — zero callers repo-wide. A route guarded this way reports `policy: null` in `x routes`, the manifest and `openapi.json`, and `x policy list` reports its permission unenforced: **a route can ship guarded while reporting unguarded** | `requireRole`, `requireScope`. Keep `requireActor`/`currentActor` — those assert authentication |
+| H8 | `packages/auth/src/guards.ts` (as found) | `requireRole`/`requireScope` decide a 403 outside `@ultimat3/policy` — zero callers repo-wide. A route guarded this way reports `policy: null` in `x routes`, the manifest and `openapi.json`, and `x policy list` reports its permission unenforced: **a route can ship guarded while reporting unguarded** | `requireRole`, `requireScope`. Keep `requireActor`/`currentActor` — those assert authentication |
 | H9 | `packages/realtime/src/channel.ts:70,100` | `hub.guard(pattern, closure)` is a second authz vocabulary (no `Policy`, no `enforce()`, no `KnownPermission`, invisible to `x policy list`) in the package whose CLAUDE.md forbids one; and `onActorChange`'s bare `catch` permanently revokes a channel when a guard times out — the denial-vs-failure conflation `live-query.ts:265-281` explains at length | branch on `isPolicyDenial`; make a topic rule a declared `Policy` |
 | H10 | `packages/entity/src/query.ts:322` vs `repo.ts:78` | two sanctioned write paths: `Table.update` runs `touch()` and `$parse`, `Repo.update` does neither — so `repo.update` writes a **stale `updatedAt`**. The deployed demo uses the escape hatch (`dummy/social-media-clone/apps/admin/app/admin/repo.ts:92`) and, because `cursorFor` is unexported, hand-rolls a **third** keyset pagination reintroducing the tie-boundary problem `cursor.ts` exists to solve | the app-side `seekOf`/`dropThroughTie`; make `Table` the only public row API |
 | H11 | `packages/db/src/pglite.ts:145` | the driver every author develops against classifies **no SQLSTATE** — every embedded failure is `X_DB_UNAVAILABLE` ("set DATABASE_URL to a reachable Postgres url"). An app branching on `X_DB_UNIQUE_VIOLATION` passes in production and 500s in dev | the `dbUnavailable` call site; call `driverError(...)` |
@@ -311,7 +311,7 @@ Condensed — each is a second path, a dead declaration, or a seam two implement
   declaration site" and `createPipeline` never consults it; it works only because
   `cli/dev-hooks.ts:47` reads it back. An app following the docs gets `anonymousActor()` on every
   request, silently.
-- `entity/src/repo.ts:138,474` + `pg-driver.ts:396` — `Transactor`/`memoryTransactor`/
+- `entity/src/repo.ts` (as found) + `pg-driver.ts:396` — `Transactor`/`memoryTransactor`/
   `postgresTransactor` are public and constructed by nothing; `Tx.onRollback(undo)` is meaningless to
   a database, so two implementations mean different things behind one interface.
 - `policy/src/define.ts:59` — `definePolicy()` is a second declaration form for `can()` with zero

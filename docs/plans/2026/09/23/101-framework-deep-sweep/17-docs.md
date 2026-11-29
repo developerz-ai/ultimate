@@ -16,9 +16,9 @@ file an agent loads on every session.
 | 5 | `docs/architecture/15-adding-a-feature.md:193` | tier 3 = pass a `LocalStore`; cites `client-mutations.ts:58` | the file is gone; it is `persist: true` | Rewrite |
 | 6 | `wiki/Upgrading.md:98` | `MemoryLocalStore`/`LocalStore` deleted; offline "pending" | still exported (`realtime/src/index.ts:99-103`), `pageOutbox` ships | Correct row 14 |
 | 7 | `README.md:100` | HTTP `ctx` lacks logger/now/signal/services | fixed in #348 (`http/src/context.ts:40-97`) | Delete the callout |
-| 8 | `README.md:352` | `installRealtimeTopics`, `api/realtime.ts` | neither exists | Re-measure the demo's wiring |
+| 8 | `README.md` (as found) | `installRealtimeTopics`, `api/realtime.ts` | neither exists | Re-measure the demo's wiring |
 | 9 | `README.md:22`, `llms.txt:55` | llms.txt is generated | hand-kept, missing `notify` | 14 o |
-| 10 | `wiki/CLI-Reference.md:769`, `wiki/Getting-Started.md:58`, `wiki/Tutorial-02-First-Feature.md:308`, `packages/cli/README.md:17`, `packages/cli/CLAUDE.md:9` | `x mcp serve` has 13 tools | 18 (plus `ui.shot/island/inspect/interact/diff`) | Say 18 and add the rows |
+| 10 | `wiki/CLI-Reference.md` (as found), `wiki/Getting-Started.md:58`, `wiki/Tutorial-02-First-Feature.md:308`, `packages/cli/README.md:17`, `packages/cli/CLAUDE.md:9` | `x mcp serve` has 13 tools | 18 (plus `ui.shot/island/inspect/interact/diff`) | Say 18 and add the rows |
 | 11 | `wiki/Getting-Started.md` (~l.160-166) | `actions.list`, `manifest.get` | `actions.describe`, `manifest.read` | Rename |
 | 12 | `wiki/CLI-Reference.md:19` | `x db --help` fails | prints help | Delete |
 | 13 | `wiki/CLI-Reference.md:17` | no-app commands list | also `docs`, `affected`, `ci`, `pr` | Add |

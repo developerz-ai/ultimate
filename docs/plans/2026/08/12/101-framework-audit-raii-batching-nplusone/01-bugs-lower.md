@@ -17,7 +17,7 @@ Fix in severity order. Every new failure mode gets a registered `X_*` code with 
 - `packages/storage/src/signed-url.ts:143` — `decodeURIComponent` in `parseConstraints` throws a bare `URIError` on `%ZZ`; header claims "Verification never throws". Catch → `'malformed'` (already a `SIGNED_URL_FAILURES` member). Copy `packages/auth/src/session.ts:243` (`decodeCookieValue`).
 - `packages/http/src/router.ts:186,191` — unguarded `decodeURIComponent` on params/wildcards; a client typo becomes `X_INTERNAL` → 500 → error-monitor page (`packages/http/src/pipeline.ts:306`). Catch → coded 400.
 - `packages/seo/src/rss.ts:52-54` — unparseable `published` → `new Date(NaN).toISOString()` throws `RangeError`; `Math.max(...times)` spread overflows on large feeds; `Date.now()` has no clock seam. Fix all three; reduce instead of spread.
-- `packages/http/src/pipeline.ts:413-416` — finalize-stage loop unguarded, so `handle()` can reject despite the "always resolves to a Response" contract at `:378` (its own comment at `:443-447` anticipates the throw). Wrap; degrade to the coded 500 path.
+- `packages/http/src/pipeline.ts` (as found) — finalize-stage loop unguarded, so `handle()` can reject despite the "always resolves to a Response" contract at `:378` (its own comment at `:443-447` anticipates the throw). Wrap; degrade to the coded 500 path.
 - `packages/db/src/transaction.ts:90` — `ROLLBACK TO SAVEPOINT` without `.catch`; a dead connection's rollback error masks the original. Match the outer rollback at `:118`.
 
 ## Medium

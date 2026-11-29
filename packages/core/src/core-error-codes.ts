@@ -69,6 +69,9 @@ const CORE_CODE_TITLES = {
   // and a caller that went away are one pair of facts, so they are titled and classified in one
   // place rather than by whichever package happened to raise one first.
   X_TIMEOUT: 'operation exceeded its deadline',
+  // `test-pace.ts`'s, on core's subpath: tests in every tier read the gate's pace, so the reader and
+  // its refusal sit at tier 0. Owned by `@ultimat3/testing` until 31.54.0; the code is unchanged.
+  X_TEST_PACE_INVALID: 'ULTIMATE_TEST_PACE is not a number at or above 1',
   X_UNREACHABLE: 'unreachable branch was reached',
   X_SECRETS_KEY_ACL_FAILED: 'key file ACL not owner-only',
   X_COOKIE_INVALID: 'a Set-Cookie value would be dropped, misread or injectable',

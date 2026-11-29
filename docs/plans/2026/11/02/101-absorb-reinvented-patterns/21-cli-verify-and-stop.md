@@ -3,7 +3,7 @@
 > Part of [`overview.md`](overview.md). Depends on: none. Tier: 5 (`cli`).
 
 ## Why
-**Budgets.** Axiom 5 says one command; a fresh tree says otherwise. `x verify` reports `X_BUDGET_UNMEASURED` until `x build --target static` has run (`cli/src/budgets.ts:151`), so the scaffold ships `bin/check.ts` (`cli/src/templates/scaffold-bin.ts:101`) and `docs/architecture/15-adding-a-feature.md` warns "**Not `x verify` alone**". One adopter wrote a 100+ line wrapper to get a green first run.
+**Budgets.** Axiom 5 says one command; a fresh tree says otherwise. `x verify` reports `X_BUDGET_UNMEASURED` until `x build --target static` has run (`cli/src/budgets.ts:151`), so the scaffold ships `bin/check.ts` (`cli/src/templates/scaffold-bin.ts` (as found)) and `docs/architecture/15-adding-a-feature.md` warns "**Not `x verify` alone**". One adopter wrote a 100+ line wrapper to get a green first run.
 The other half is a false green: stats from an earlier build are read as current. `budgets.ts:224` only checks the measuring rule, so a heavier island weighs the old bytes until someone rebuilds. CI builds first; a local agent does not.
 **Stop.** Two adopters wrote one (129, 210 LOC). `X_DEV_ALREADY_RUNNING`'s fix is `kill <pid>` (`cli/src/dev-lock.ts:118`), which returns before the drain ends, so the next `x dev` refuses again. Agents sharing a box reach for `pkill` and end each other's servers; the lock is the per-checkout answer and nothing reads it for this.
 
@@ -36,7 +36,7 @@ Killed from the same candidate, recorded so they are not re-proposed:
 - `examples/dummy/package.json`, `dummy/social-media-clone/package.json` — `check` out.
 - `packages/cli/src/cmd-stop-spec.ts`, `cmd-stop.ts` (new), `registry.ts` — the command.
 - `packages/cli/src/dev-lock.ts:118` — fix becomes `x stop --json`.
-- `wiki/CLI-Reference.md:31` and a `## x stop` section, `wiki/CLI-Reference.md:534` (a guard may spawn; set `stepTimeoutMs.boundaries`), `wiki/Error-Codes.md:101,544`, `docs/architecture/15-adding-a-feature.md` step 14, `wiki/Getting-Started.md`, `wiki/Installation.md`, `wiki/Bare-VM.md`, `wiki/Tutorial-01-First-App.md`, `wiki/CI-Parallel-Gate.md`, `docs/architecture/12-generated-app.md`, `docs/idea/00-thesis.md`, `14-roadmap.md`, `21-the-range.md`, `README.md`, `docs/idea/README.md`, `llms.txt`, `packages/cli/README.md`, `packages/cli/CLAUDE.md`. No `examples/dummy` use beyond the script.
+- `wiki/CLI-Reference.md:31` and a `## x stop` section, `wiki/CLI-Reference.md` (as found) (a guard may spawn; set `stepTimeoutMs.boundaries`), `wiki/Error-Codes.md:101,544`, `docs/architecture/15-adding-a-feature.md` step 14, `wiki/Getting-Started.md`, `wiki/Installation.md`, `wiki/Bare-VM.md`, `wiki/Tutorial-01-First-App.md`, `wiki/CI-Parallel-Gate.md`, `docs/architecture/12-generated-app.md`, `docs/idea/00-thesis.md`, `14-roadmap.md`, `21-the-range.md`, `README.md`, `docs/idea/README.md`, `llms.txt`, `packages/cli/README.md`, `packages/cli/CLAUDE.md`. No `examples/dummy` use beyond the script.
 
 ## Steps
 1. `bun run new-error-code` for each code below.

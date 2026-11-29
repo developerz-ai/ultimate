@@ -16,7 +16,7 @@ Second whole-repo sweep after [`2026/08/16/101`](../../16/101-deep-dive-bug-audi
 | 1 | `packages/scraping/src/page-over-target.ts:104` | `ScrapePage.url()` frozen at `about:blank` → **`x shot` fails on every route of every app** | 06 |
 | 2 | `packages/core/src/lifecycle.ts:337` | `drain()` memo published after the accept phase starts → an accept hook calling `drain()`/`handle.stop()` recurses (9,400+ invocations measured) | 01 |
 | 3 | `packages/core/src/lifecycle.ts:148` | `registerReadinessCheck` has **zero callers** → `/readyz` = "socket bound"; the chart and compose healthchecks route on it | 01, 07 |
-| 4 | `packages/realtime/src/index.ts:200-237` | one barrel ships `useLive` beside `nats`/pg-stream → `bun build --target=browser` **fails**; an island calling `useLive` cannot build | 04 |
+| 4 | `packages/realtime/src/index.ts` (as found) | one barrel ships `useLive` beside `nats`/pg-stream → `bun build --target=browser` **fails**; an island calling `useLive` cannot build | 04 |
 | 5 | `packages/entity/src/pg-row.ts:109` | `arrayOf(json(…))` / `arrayOf(bytes())` written to Postgres as `{"",""}`; memory driver keeps the value | 03 |
 | 6 | `packages/entity/src/memory-match.ts:55` | memory driver matches NULL rows on `gt/gte/lt/lte/like`; Postgres never does → green tests over a production miss | 03 |
 | 7 | `packages/cli/src/sync-authenticator.ts:57` | grant has no `expiresAt`/`refresh` → logout/revoke/disable **never reach an open WebSocket** | 07 |

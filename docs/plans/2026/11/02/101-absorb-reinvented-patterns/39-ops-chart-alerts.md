@@ -31,7 +31,7 @@ Each carries `runbook_url` from `alerts.runbookBase`, default the `docs/ops/06-r
 
 ## Files to change
 - `packages/cli/src/templates/scaffold-helm-alerts.ts` (new) — the rule table and both renderers.
-- `packages/cli/src/templates/scaffold-helm-templates.ts:463-472` — adds `servicemonitor.yaml`, `alert-rules.yaml`; `scaffold-helm.ts` — `values.yaml` keys.
+- `packages/cli/src/templates/scaffold-helm-templates.ts` (as found) — adds `servicemonitor.yaml`, `alert-rules.yaml`; `scaffold-helm.ts` — `values.yaml` keys.
 - `docker/helm/templates/alert-rules.yaml` (new), `docker/helm/templates/servicemonitor.yaml:14`, `docker/helm/values.yaml:65-72` — `auto`.
 - `packages/cli/src/templates/scaffold-helm-parity.test.ts` — behaviour parity for both files, and its header line.
 - `packages/cli/src/cmd-generate*` — `x g chart-alerts`; `packages/cli/src/cmd-doctor*` — the two rows. `wiki/CLI-Reference.md`, `llms.txt`.

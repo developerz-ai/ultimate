@@ -37,7 +37,7 @@
 | sweep-1-tier-4 low | `mcp/src/meta-surface.ts:224` | `:302` |
 | sweep-1-tier-4 low | `ai/src/remote-embedder.ts:150-174` | local `detailOf` `:228`; unscrubbed call `:135` |
 | sweep-1-tier-4 18 | `pg-vector-sql.ts:96,126`, `vector.ts:103-116` | `pg-vector-sql.ts:136-138`, `:174-175`; `vector.ts:149-170` (`searchText`) |
-| sweep-2-admin low | `scraping/src/expect.ts:333-336` | `:78-88` |
+| sweep-2-admin low | `scraping/src/expect.ts` (as found) | `:78-88` |
 | sweep-2-admin low | `scraping/src/http-recorded.ts:59` | `:65-67` |
 | sweep-2-admin 14 | `testing/src/template-db.ts:147-151` | lock `:132`, unlock `:146`, drop + clone `:148-149`, pooled client `:93` |
 | sweep-1-architecture 5 | `scripts/lib/tiers.ts:88-92` | `:82-86` |

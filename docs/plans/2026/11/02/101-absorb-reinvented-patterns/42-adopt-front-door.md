@@ -11,7 +11,7 @@ Grade, cold read 2026-11-02. **What it is: clear in 10 seconds. Why pick it: now
 | a reason over the alternatives, and when not to | none. `wiki/FAQ.md:161-168` is one row each, all favourable | fail |
 | a live demo | **live** (200, 0.43 s), linked from no public page: `git grep` finds the host only in `dummy/social-media-clone/PLAN.md` and `deploy-social-demo.yml:74`. Repo homepage is the wiki | fail, and the cheapest fix here |
 | what it looks like | first code at line 72, after a 130-word paragraph on `x manifest` (line 56) and a film still (line 33) | poor |
-| honesty | `README.md:350-358` "what the number does not say" is rare and good. Keep it | good |
+| honesty | `README.md` (as found) "what the number does not say" is rare and good. Keep it | good |
 | true numbers | `:44` "installs 104 packages" (run: 299 tarballs, 117 `bun pm ls --all` lines). `:165,285` and `llms.txt`: capacity figures "in `CLAUDE.md`", moved out 2026-09-23 (`scripts/bench-claims.ts:6`). `:169` "no production deployments… none exist" while `overview.md` counts nine adopters | false |
 | rights | `assets/never-send-a-human.webp`, `README.md:33,36`: a still from a commercial film in an MIT repository, shown nowhere under a licence | a risk for zero information |
 | wiki landing | `wiki/Home.md` opens with lockstep and provenance history; 218 `As of 2026-08` stamps across 41 pages; "Is it production ready?" (`wiki/FAQ.md:7`) answers about 2.0.0's attestation | poor |
@@ -31,7 +31,7 @@ Grade, cold read 2026-11-02. **What it is: clear in 10 seconds. Why pick it: now
 ## Files to change
 - `README.md` — restructure; `:44,165,285,169`.
 - `assets/never-send-a-human.webp` — delete.
-- `scripts/readme-sample.ts` (new) + test, `scripts/verify.ts:343` — sample guard. `scripts/readme-fences.ts` is the neighbour; extend it if its shape fits.
+- `scripts/readme-sample.ts` (new) + test, `scripts/verify.ts` (as found) — sample guard. `scripts/readme-fences.ts` is the neighbour; extend it if its shape fits.
 - `wiki/Home.md`, `wiki/FAQ.md` status section, `wiki/_Footer.md` — lead with what and how; move publication history to `PUBLISHING.md`.
 - `packages/create-ultimate/README.md`, `packages/core/README.md` and any package failing step 4.
 - all 31 `package.json` — `keywords`, `homepage` per package page once [`42-adopt-docs-site`](42-adopt-docs-site.md) lives, the wiki page until then. Stamped by `scripts/new-package.ts` going forward.

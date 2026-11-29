@@ -1,9 +1,9 @@
-// How much slower this machine runs than the one a test's declared deadline was measured on.
-// `x verify` measures it (`packages/cli/src/verify-pace.ts`) and hands it to every test run it
-// starts as `ULTIMATE_TEST_PACE`; a test's own timeout is read at that pace, so a 2-core 1.8 GHz
-// box is held to the same bound a CI runner is instead of failing on a number set for the runner.
+// How much slower this machine runs than the one a test's deadline was measured on: `x verify`
+// measures it (`packages/cli/src/verify-pace.ts`) and passes it as `ULTIMATE_TEST_PACE`. On core's
+// own subpath so a test in any tier reads one number; `@ultimat3/testing` re-exports it.
 
-import { UltimateError } from '@ultimat3/core';
+import './core-error-codes';
+import { UltimateError } from './errors';
 
 /** Set by `x verify` on each test run it starts. Absent — a hand-run `bun test` — is pace 1. */
 export const TEST_PACE_ENV = 'ULTIMATE_TEST_PACE';

@@ -10,7 +10,7 @@ corrected on day one, before any code slice.
 - `packages/http/README.md:284-310` — before slice 11 lands, add a warning line to the webhook example: "`api/**/route.ts` method exports are not mounted in 20.x; see Known-Gaps". Slice 05 rewrites the section.
 - `docs/architecture/17-uploads.md:108-125` and `wiki/Known-Gaps.md:40` (`acceptSignedUpload` row) — both tell the reader to mount a `PUT` in `api/`. That is the same unmounted surface: point them at the new row below until slice 11 lands.
 - `wiki/Tutorial-03-Auth-And-Admin.md:185-187` — **stale**. It says "nothing wires [AUTH_TABLES] into a migration … paste each statement". `FRAMEWORK_SCHEMA` applies them at every boot (`packages/cli/src/framework-schema.ts:30-94`). Rewrite it to say so, citing `x db migrate` and `ROLE=migrate`.
-- `wiki/Jobs-And-Workflows.md` (and the `x jobs` section, `wiki/CLI-Reference.md:855`) — one paragraph: an app reads queue state with `jobDriver()` plus `inspectQueues()`/`inspectJob()` from `@ultimat3/jobs`. This closes the "no runtime accessor" question with the exported API.
+- `wiki/Jobs-And-Workflows.md` (and the `x jobs` section, `wiki/CLI-Reference.md` (as found)) — one paragraph: an app reads queue state with `jobDriver()` plus `inspectQueues()`/`inspectJob()` from `@ultimat3/jobs`. This closes the "no runtime accessor" question with the exported API.
 - `wiki/Queries-And-Live-Queries.md:3`, `wiki/Actions.md:96`, `wiki/MCP-And-AI.md:120-126` — edited by slices 06, 05 and 07.
 - `CHANGELOG.md` `[Unreleased]` — one `### Added` / `BREAKING —` / `### Fixed` entry per slice. Fixed: `Set-Cookie` merge, `defineAppMcp({ path })` ignored, scaffold uid, `--feature` ignored, route→repo import unguarded.
 - `wiki/Upgrading.md` 21.0.0 — lines for:

@@ -142,10 +142,31 @@ function declarations(
 type Lookup = (name: string) => string | undefined;
 
 /**
+ * Every `paced(x)` read as `x`: `paced` multiplies by the gate's pace, which is never below 1
+ * (`X_TEST_PACE_INVALID`), so the call holds at least what its argument does.
+ */
+function unpaced(expression: string): string {
+  const at = expression.search(/\bpaced\(/);
+  if (at < 0) return expression;
+  const open = at + 'paced'.length;
+  let depth = 0;
+  for (let i = open; i < expression.length; i += 1) {
+    if (expression[i] === '(') depth += 1;
+    else if (expression[i] === ')' && --depth === 0) {
+      return unpaced(
+        `${expression.slice(0, at)}${expression.slice(open + 1, i)}${expression.slice(i + 1)}`,
+      );
+    }
+  }
+  return expression;
+}
+
+/**
  * The deadline as its top-level SUM, each named term expanded to its declaration — or `undefined`
  * when anything is subtracted, which no "at least" can be read through.
  */
-function terms(expression: string, lookup: Lookup, depth = 0): readonly string[] | undefined {
+function terms(written: string, lookup: Lookup, depth = 0): readonly string[] | undefined {
+  const expression = unpaced(written);
   if (/(^|[^e])-/.test(expression.replace(/\s+/g, ''))) return undefined;
   const out: string[] = [];
   for (const raw of expression.split('+')) {
@@ -271,6 +292,13 @@ describe('browser hook deadlines', () => {
     expect(scanned('e.ts', suite(`, 2 * ${OPEN}`))).toEqual([]);
     expect(scanned('f.ts', `const HOOK_MS = ${OPEN} + 1;\n${suite(', HOOK_MS')}`)).toEqual([]);
     expect(scanned('h.ts', suite(`,\n  // why it is this long\n  ${OPEN} + 1`))).toEqual([]);
+    // `paced(x)` is x at the gate's pace, never below it (a pace is at least 1): x is what it holds.
+    expect(scanned('i.ts', suite(`, paced(${OPEN} + TAB_MS)`))).toEqual([]);
+    expect(scanned('j.ts', `const HOOK_MS = paced(${OPEN});\n${suite(', HOOK_MS')}`)).toEqual([]);
+    expect(scanned('k.ts', suite(', paced(60_000)'))).toEqual([
+      `k.ts:2 — paced(60_000) (needs ${OPEN})`,
+    ]);
+    expect(scanned('l.ts', suite(`, paced(${OPEN}) - 1`))).toHaveLength(1);
     // A file that opens no browser has no browser hooks.
     expect(scanned('g.ts', 'beforeAll(async () => {}, 1);')).toEqual([]);
   });

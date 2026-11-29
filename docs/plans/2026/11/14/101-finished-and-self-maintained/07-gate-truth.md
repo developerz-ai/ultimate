@@ -8,7 +8,7 @@
 - `packages/cli/src/` `live` step + `packages/testing/src/` — G3. Three adopters built a real-Postgres runner because the embedded database hid driver bugs (a `uuid[]` decode) and `unitTest` has no conditional skip.
 - `packages/cli/src/` coverage remap, `fixture-island.ts`, `island-outputs.ts` — G4. Island chunks cannot be source-mapped; three adopters lower or exclude coverage (carried: X9).
 - `packages/cli/src/cmd-dev.ts:51` — G5. Binds `localhost` only; one adopter runs a TLS terminator and an IPv6 relay beside it.
-- `packages/cli/src/cmd-planned.ts:27-115` — G6. Eight planned commands.
+- `packages/cli/src/cmd-planned.ts` (as found) — G6. Eight planned commands.
 - `packages/cli/src/mcp-host.ts:125,353` — G7. Two stubs.
 - Carried from 2026/11/11 slice 13/14: X5 template-database clone + `--shard`, X3 self-API loads, `x profile`, U1/U3/U4, the three missing generators; from slice 18: A12 route loads via `defineExercise`.
 - `packages/cli/src/templates/` scaffold `x.verify.json` + CI workflow.
