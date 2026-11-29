@@ -1,6 +1,7 @@
 // Single responsibility: a read's cache key is the PARSED input the policy decided about, never
 // the raw payload. Keyed raw, an unknown search key (`?junk=N`) that the schema strips was a new
-// tier entry and a database read per N — and every one of them evicted a hot entry.
+// tier entry and a database read per N — and every one of them evicted a hot entry. Now
+// (#1281) such a key is refused before any read: no entry, no execution, `X_INPUT_INVALID`.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
@@ -58,12 +59,15 @@ function counted(name: string) {
 const asReader = () => ({ ctx: ctxOf({ actor: userActor({ id: 'u-1' }) }) });
 
 describe('the read cache key', () => {
-  test('{ q } then { q, junk } is one entry and one read', async () => {
+  test('{ q, junk } is refused before it can be an entry or a read', async () => {
     const { target, counts } = counted('junkFeed');
 
     await runQuery(target, { q: 'a' }, asReader());
-    await runQuery(target, { q: 'a', junk: 1 }, asReader());
-    await runQuery(target, { q: 'a', junk: 2 }, asReader());
+    for (const junk of [1, 2]) {
+      await expect(runQuery(target, { q: 'a', junk }, asReader())).rejects.toMatchObject({
+        code: 'X_INPUT_INVALID',
+      });
+    }
 
     expect(counts.executed).toBe(1);
   });
@@ -77,7 +81,7 @@ describe('the read cache key', () => {
     expect(counts.executed).toBe(2);
   });
 
-  test('over HTTP, ?junk= varies nothing the tier is keyed on', async () => {
+  test('over HTTP, ?junk= is a 400 that reaches neither the tier nor the source', async () => {
     const { target, counts } = counted('junkRoute');
     const server = httpServer({
       routes: [toQueryRoute(target)],
@@ -87,8 +91,9 @@ describe('the read cache key', () => {
     const get = (search: string): Promise<Response> =>
       server.fetch(new Request(`http://dev.test/_x/query/junk-route${search}`));
 
-    for (const search of ['?q=a', '?q=a&junk=1', '?q=a&junk=2', '?junk=3&q=a']) {
-      expect((await get(search)).status).toBe(200);
+    expect((await get('?q=a')).status).toBe(200);
+    for (const search of ['?q=a&junk=1', '?q=a&junk=2', '?junk=3&q=a']) {
+      expect((await get(search)).status).toBe(400);
     }
 
     expect(counts.executed).toBe(1);
@@ -96,10 +101,13 @@ describe('the read cache key', () => {
 });
 
 describe('parsedQueryInput', () => {
-  test('answers the input the schema keeps, which is what every key hashes', async () => {
+  test('answers the input the schema keeps, and refuses a key it does not declare', async () => {
     const { target } = counted('parsedFeed');
 
-    expect(await parsedQueryInput(target, { q: 'a', junk: 1 })).toEqual({ q: 'a' });
+    expect(await parsedQueryInput(target, { q: 'a' })).toEqual({ q: 'a' });
+    await expect(parsedQueryInput(target, { q: 'a', junk: 1 })).rejects.toMatchObject({
+      code: 'X_INPUT_INVALID',
+    });
   });
 
   test('refuses an input the schema refuses, with the read path’s own code', async () => {
@@ -112,7 +120,7 @@ describe('parsedQueryInput', () => {
 });
 
 describe('a live read’s identity', () => {
-  test('`.live()` hashes the parsed input: a stripped key is the same window and cursor scope', async () => {
+  test('`.live()` hashes the parsed input, and an undeclared key opens no window', async () => {
     const feed = query({
       input: t.object({ q: t.string }),
       policy: allow(),
@@ -126,9 +134,10 @@ describe('a live read’s identity', () => {
     const { ctx } = asReader();
 
     const plain = await toLiveQuery(feed, { q: 'a' }, { ctx, epoch: 'e' });
-    const junk = await toLiveQuery(feed, { q: 'a', junk: 1 }, { ctx, epoch: 'e' });
+    await expect(toLiveQuery(feed, { q: 'a', junk: 1 }, { ctx, epoch: 'e' })).rejects.toMatchObject(
+      { code: 'X_INPUT_INVALID' },
+    );
 
-    expect(junk.queryHash).toBe(plain.queryHash);
     expect(plain.queryHash).toBe(queryHash('liveJunk', { q: 'a' }));
   });
 });

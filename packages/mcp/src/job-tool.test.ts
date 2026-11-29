@@ -377,6 +377,14 @@ describe('jobTool()', () => {
   test('jobInput builds the job input from the tool input and the caller', async () => {
     seq += 1;
     const seen: unknown[] = [];
+    // The result query is handed exactly what `resultInput` built: no `memberId` leaks through.
+    const asked: unknown[] = [];
+    const strict = {
+      as: (_actor: Actor | null, input: unknown) => {
+        asked.push(input);
+        return Promise.resolve([{ report: 'shop' }]);
+      },
+    } as unknown as AnyQuery;
     const forMember = job({
       tenant: 'none',
       name: `member${String(seq)}`,
@@ -401,7 +409,8 @@ describe('jobTool()', () => {
           description: 'For the caller.',
           input: t.object({ name: t.string }),
           jobInput: (input, ctx) => ({ ...input, memberId: ctx.actor?.id ?? '' }),
-          result: report,
+          result: strict,
+          resultInput: (input) => ({ name: (input as { name: string }).name }),
           wait: async (ms) => {
             clock.advance(ms);
             await worker.tick();
@@ -414,8 +423,9 @@ describe('jobTool()', () => {
         tool(mcp.tools, 'member').handle({ name: 'shop' }, caller(admin('u7'))),
       ),
     );
-    expect(answer).toMatchObject({ status: 'done' });
+    expect(answer).toMatchObject({ status: 'done', result: [{ report: 'shop' }] });
     expect(seen).toEqual([{ name: 'shop', memberId: 'u7' }]);
+    expect(asked).toEqual([{ name: 'shop' }]);
   });
 
   test('an abort during the wait answers running and leaves the job queued', async () => {

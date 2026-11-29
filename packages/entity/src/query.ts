@@ -7,7 +7,7 @@
 
 import type { Page } from '@ultimat3/core';
 import { pageOf } from '@ultimat3/core';
-import { reportTruncatedAll } from './all-truncated';
+import { assertTruncatedAll } from './all-truncated';
 import { assertBatchable, type BatchIterator, batchIterator } from './batch';
 import { shrinkingPages } from './batch-bytes';
 import type { EntityCore } from './entity';
@@ -182,7 +182,7 @@ export interface Table<Row, C extends ColumnMap = ColumnMap>
    *
    * `observed` (the row a decision read, and what it read) pins those columns in the same statement
    * — a row changed under the decision is `X_STATE_CONFLICT` too (#702, `transition-pins.ts`).
-   * Tenant-scoped as `updateWhere` is: another org's row reads back absent, `X_NOT_FOUND`.
+   * Tenant-scoped as `updateAll` is: another org's row reads back absent, `X_NOT_FOUND`.
    */
   transition<K extends keyof Row & string>(
     column: K,
@@ -195,24 +195,12 @@ export interface Table<Row, C extends ColumnMap = ColumnMap>
   update(id: IdOf<Row>, patch: RowPatch<Row>, options?: RepoOptions): Promise<Row>;
   delete(id: IdOf<Row>, options?: RepoOptions): Promise<void>;
   /**
-   * Delete by equality filter; resolves with the number of rows removed. The only way to remove a
-   * row from an entity whose primary key is composite — `likes`, `blocks`, a join table — where
-   * one id cannot name it. `deleteWhere({})` is `X_WRITE_UNFILTERED`, never every row.
-   */
-  deleteWhere(filter: RowPatch<Row>, options?: RepoOptions): Promise<number>;
-  /**
-   * Update by equality filter; resolves with the number of rows written. The `update(id, patch)`
-   * a composite primary key cannot express — `participants.updateWhere({ conversationId, userId },
-   * { lastReadAt })` is the reference case. Empty filter: `X_WRITE_UNFILTERED`. Empty patch:
-   * `X_PATCH_EMPTY`. `onUpdateNow()` columns are stamped exactly as `update(id, patch)` stamps them.
-   */
-  updateWhere(filter: RowPatch<Row>, patch: RowPatch<Row>, options?: RepoOptions): Promise<number>;
-  /**
-   * `updateWhere` that resolves with the rows it wrote, as stored — on Postgres one `update … where
+   * An equality-filtered update that resolves with the rows it wrote, as stored (`.where(filter)
+   * .updateAll(patch)` resolves with a count) — on Postgres one `update … where
    * … returning *`, so "update if it is still open" and "which rows did THIS call move" are decided
    * by one statement and need no explicit lock. A filter matching nothing (the row was already
    * moved, deleted or is another tenant's) resolves `[]`, never `X_NOT_FOUND`. Every guard
-   * `updateWhere` has is this call's: the filter and patch refusals (`X_WRITE_UNFILTERED`,
+   * `updateAll` has is this call's: the filter and patch refusals (`X_WRITE_UNFILTERED`,
    * `X_PATCH_EMPTY`), tenancy, soft-delete, invariants, the `onUpdateNow()` stamp and the version
    * column, sealing, the search mirror and the `entity.bulk` report. The rows are held at once, so a
    * result past `MAX_ASSERTED_ROWS` is refused (`X_INVARIANT_VIOLATED`), including when concurrent
@@ -380,11 +368,11 @@ const builder = <Source, Row>(
       return pageOf(await attach(result.rows), result.nextCursor);
     },
 
-    // A page, never the table: when a next one existed and no `limit()` said so, dev and test hear
-    // about it (`all-truncated.ts`) — the refusal is a break and waits on `next`.
+    // A page, never the table: when a next one existed and no `limit()` said so, the call refuses
+    // (`all-truncated.ts`) rather than answer a page that reads like the whole set.
     all: async () => {
       const page = await repo.findMany(args());
-      reportTruncatedAll(entity.$name, page.nextCursor, state.limit !== undefined);
+      assertTruncatedAll(entity.$name, page.nextCursor, state.limit !== undefined);
       return attach(page.rows);
     },
 
@@ -440,9 +428,6 @@ export const tableFor = <Row, C extends ColumnMap>(
   ...tableBulkWrites(entity, repo),
   update: async (id, patch, options) => repo.update(id, touch(entity, patch), options),
   delete: async (id, options) => repo.delete(id, options),
-  deleteWhere: async (filter, options) => repo.deleteWhere(filter, options),
-  updateWhere: async (filter, patch, options) =>
-    repo.updateWhere(filter, touch(entity, patch), options),
   updateWhereReturning: async (filter, patch, options) => {
     // No fallback through `updateWhere`: its count names no rows, and by then they are written.
     if (repo.updateWhereReturning === undefined) throw returningUnsupported(entity.$name);

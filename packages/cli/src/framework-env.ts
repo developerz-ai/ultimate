@@ -9,7 +9,7 @@ import {
   CURSOR_SECRET_KEY,
   devSecretsRefused,
   ENV_EXAMPLE_PATH,
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   renderEnvExample,
   tryResolveEnvironment,
   usesDevCursorSecret,
@@ -150,7 +150,12 @@ export const configOwes = (secret: FrameworkSecret, app: AppSecretFacts): boolea
 
 /** The doctor/check finding for one secret — one wording per condition, wherever it is reported. */
 export function frameworkSecretFinding(secret: FrameworkSecret): Finding {
-  return { code: secret.code, cause: secret.cause, fix: secret.fix, docs: ERROR_DOCS_URL };
+  return {
+    code: secret.code,
+    cause: secret.cause,
+    fix: secret.fix,
+    docs: errorDocsUrl(secret.code),
+  };
 }
 
 /** Every secret this table's deploy shape needs and lacks, ungated. */

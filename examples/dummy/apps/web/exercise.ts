@@ -150,7 +150,9 @@ async function importSession(
     const url = await signPart({ disk: disk(), ...session, partNumber: 1, size, policy });
     await acceptSignedPart({ url, disk: disk(), orgId, bytes: CSV_HEADER });
   }
-  return { ...session, size: CSV_HEADER.byteLength };
+  // The session alone: `size` is `signPostsImportPart`'s field, and every other session call
+  // refuses a key it does not declare (#1281).
+  return session;
 }
 
 /** Unpadded base64url, the alphabet a subscription's keys are spelled in. */
@@ -334,7 +336,12 @@ export const exercise = defineExercise(
     // The session calls act on a session grantPostsImport opened, which no draw names.
     signPostsImportPart: {
       empty: 'signs one part URL for an open session: the part lands when the client PUTs it',
-      input: async (drawn) => ({ ...drawn, ...(await importSession(drawn)), partNumber: 1 }),
+      input: async (drawn) => ({
+        ...drawn,
+        ...(await importSession(drawn)),
+        partNumber: 1,
+        size: CSV_HEADER.byteLength,
+      }),
     },
     listPostsImportParts: {
       empty: 'lists the parts already on the disk: a storage read, no row and no write',

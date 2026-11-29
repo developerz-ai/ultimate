@@ -1,9 +1,7 @@
 // The `effect-without-fallback` guard: a GPU or canvas effect is `EffectCanvas` from
 // `@ultimat3/effects`, whose `fallback` is required by type. A raw `<canvas`, a WebGL context or
 // `navigator.gpu` in a page is an effect with no static frame: blank under reduced motion, no
-// WebGL, a lost context, and in every screenshot and server-rendered byte. REPORT ONLY in an app
-//
-// that predates it (`severity: 'warning'`); `x new` writes the `"error"` row.
+// WebGL, a lost context, and in every screenshot and server-rendered byte. An error in every app.
 
 import { guardCode } from './guard';
 import { TS_BLANK_SOURCE } from './guard-raw-motion-ts-scan';
@@ -20,7 +18,7 @@ const source =
 //
 // Read: \`<canvas\`, \`getContext('webgl…')\` and \`navigator.gpu\` in a \`.tsx\` outside tests. A canvas
 // the app draws is
-// \`<EffectCanvas draw={…} fallback={…} />\`. REPORT ONLY (\`severity: 'warning'\`) until clean.
+// \`<EffectCanvas draw={…} fallback={…} />\`. An error.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 
@@ -62,7 +60,6 @@ export function effectsWithoutFallback(files: readonly SourceFile[]): readonly F
 
 export const guard: Guard = {
   summary: 'a canvas or GPU effect is EffectCanvas, whose fallback is required, never a raw canvas',
-  severity: 'warning',
   async check(_root, sources) {
     const code = await sources.files('{apps,packages}/**/*.tsx');
     return effectsWithoutFallback(

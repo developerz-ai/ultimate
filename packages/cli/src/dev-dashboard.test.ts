@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resetActions } from '@ultimat3/action';
 import type { DevPanel, PanelPayload, TimelinePanelData } from '@ultimat3/admin/dev';
-import { DEV_PANELS, panelPayload, staticDevSources, timelinePanel } from '@ultimat3/admin/dev';
+import { DEV_PANELS, panelPayload, staticDevSources } from '@ultimat3/admin/dev';
 import { declareTags, invalidateTags, isolateDeclaredTags, tag } from '@ultimat3/cache';
 import {
   ctxOf,
@@ -31,11 +31,15 @@ import { createTraceRecorder } from './dev-traces';
 import type { DevServices, ServiceBinding } from './runtime-bindings';
 import type { RunningServices } from './runtime-services';
 
+const timelinePanel: DevPanel =
+  DEV_PANELS.find((panel) => panel.key === 'timeline') ??
+  expect.unreachable('DEV_PANELS lists no timeline panel');
+
 /**
  * The timeline panel's own data, off a payload that has lost its type.
  *
  * `PanelPayload.data` is `unknown` because `panelPayload(panel: DevPanel, …)` takes the NON-generic
- * `DevPanel` — so `timelinePanel`, which IS a `DevPanel<TimelinePanelData>`, has its `Data` erased
+ * `DevPanel` — so the timeline panel, which IS a `DevPanel<TimelinePanelData>`, has its `Data` erased
  * at the call. Recovered here against the panel's own exported type, so this cannot claim a shape
  * `@ultimat3/admin` does not publish. The real fix is a generic `panelPayload`, and it lives there.
  */
@@ -403,7 +407,7 @@ describe('unit · x dev mounts the dashboard', () => {
       const loops = timelineData(payload).nPlusOne ?? [];
       expect(loops.map((loop) => loop.code)).toEqual(['X_N_PLUS_ONE_QUERY']);
       // The `fix:` is `@ultimat3/entity`'s, so the panel shows the line an author pastes.
-      expect(loops[0]?.fix).toContain("db.members.andWhere('id', 'in', ids).all()");
+      expect(loops[0]?.fix).toContain("db.members.andWhere('id', 'in', ids).inBatches(500)");
       expect(loops[0]?.count).toBe(6);
       expect(loops[0]?.subject).toBe('members.findById');
     } finally {

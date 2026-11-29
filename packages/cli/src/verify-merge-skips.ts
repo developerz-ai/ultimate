@@ -6,7 +6,7 @@ import { isJsonObject } from '@ultimat3/core';
 import type { StepResult } from './output';
 import type { VerifyFloor } from './verify-floor';
 import { ranNothingReason } from './verify-skip-reason';
-import { skipWhy } from './verify-strict';
+import { isStrict, skipWhy } from './verify-strict';
 
 /** A part document's `data.skipReasons`, string values only; absent when it carries none. */
 export const readPartSkipReasons = (
@@ -23,7 +23,7 @@ export const readPartSkipReasons = (
 /**
  * Per merged step, in declared order: the reason a part gave, else — a split step whose shards
  * together ran nothing — the reason the sum gives. Then the steps no `skip` why excuses, on a
- * floor that is not strict.
+ * floor that opted out of strict.
  */
 export function foldSkipReasons(
   steps: readonly StepResult[],
@@ -38,12 +38,11 @@ export function foldSkipReasons(
       (step.tests !== undefined && step.tests.ran === 0 ? ranNothingReason(step.tests) : undefined);
     if (reason !== undefined) reasons.set(step.name, reason);
   }
-  const unwaived =
-    floor?.strict === true
-      ? []
-      : steps
-          .filter((step) => step.skipped === true && reasons.has(step.name))
-          .filter((step) => skipWhy(floor, step.name) === undefined)
-          .map((step) => step.name);
+  const unwaived = isStrict(floor)
+    ? []
+    : steps
+        .filter((step) => step.skipped === true && reasons.has(step.name))
+        .filter((step) => skipWhy(floor, step.name) === undefined)
+        .map((step) => step.name);
   return { reasons: Object.fromEntries(reasons), unwaived };
 }

@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { tempTrees } from '@ultimat3/testing';
 import { REQUIRED_BUN } from './app-root';
 import { errorsCommand } from './cmd-errors';
@@ -41,7 +41,7 @@ describe('unit · x errors explain, guard codes', () => {
     expect(String(data['cause'])).toContain('a stylesheet names a semantic token, never a colour');
     expect(String(data['fix'])).toStartWith('x verify --only boundaries --json');
     expect(String(data['fix'])).toContain('"raw-colour": "off"');
-    expect(data['docs']).toBe(ERROR_DOCS_URL);
+    expect(data['docs']).toBe(errorDocsUrl('X_RAW_COLOUR'));
     // The catalog load reads every installed package's source once (`cmd-errors.test.ts`).
   }, 180_000);
 
@@ -65,6 +65,8 @@ describe('unit · x errors explain, guard codes', () => {
     expect(String(data['cause'])).toContain('no lodash import');
     expect(String(data['cause'])).toContain('guards/no-lodash.ts');
     expect(String(data['fix'])).toStartWith('x verify --only boundaries --json');
+    // The app owns the code: the framework's docs site has no page for it.
+    expect(Object.hasOwn(data, 'docs')).toBe(false);
   }, 180_000);
 
   test('a code no guard raises is still refused', async () => {

@@ -104,13 +104,13 @@ const script = async (db: Db): Promise<readonly (readonly [string, readonly Hear
   await step('soft delete', () => db.likes.update(like(3), { deletedAt: AT }));
   await step('delete', () => db.likes.delete(like(1)));
   await step('no key touched', () => db.likes.update(like(4), { note: 'x' }));
-  await step('deleteWhere, key pinned', () => db.likes.deleteWhere({ postId: B }));
+  await step('deleteAll, key pinned', () => db.likes.where({ postId: B }).deleteAll());
   await step('insert again', () => db.likes.insert({ id: like(5), postId: A, deletedAt: null }));
-  await step('updateWhere, key unpinned', () =>
-    db.likes.updateWhere({ id: like(5) }, { postId: B }),
+  await step('updateAll, key unpinned', () =>
+    db.likes.where({ id: like(5) }).updateAll({ postId: B }),
   );
   await step('updateWhere, nothing counted', () =>
-    db.likes.updateWhere({ postId: B }, { note: 'y' }),
+    db.likes.where({ postId: B }).updateAll({ note: 'y' }),
   );
   return steps;
 };
@@ -150,9 +150,9 @@ describe('countedIn · the parent rewrite is a reported change', () => {
       ['delete', [['update', 'A', 1, 0]]],
       ['no key touched', []],
       // A filter names no rows: the parent is re-read, and its `before` is unknown — `null`.
-      ['deleteWhere, key pinned', [['update', 'B', null, 0]]],
+      ['deleteAll, key pinned', [['update', 'B', null, 0]]],
       ['insert again', [['update', 'A', 0, 1]]],
-      ['updateWhere, key unpinned', [['bulk', 'update', 1]]],
+      ['updateAll, key unpinned', [['bulk', 'update', 1]]],
       ['updateWhere, nothing counted', []],
     ]);
     expect(memory).toEqual(postgres);
@@ -203,7 +203,7 @@ describe('countedIn · the parent rewrite is a reported change', () => {
       if (payload.entity === notes.$name) heard.push(null);
     });
     await db.stars.insert({ id: like(1), orgId: org, noteId: A });
-    await db.stars.deleteWhere({ orgId: org, noteId: A });
+    await db.stars.where({ orgId: org, noteId: A }).deleteAll();
     expect(heard).toEqual([1, 0]);
   });
 });

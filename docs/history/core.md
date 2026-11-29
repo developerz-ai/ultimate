@@ -764,3 +764,15 @@ The cause quotes at most `MAX_LOCALE_EXCERPT` (35) code points; the whole tag ri
   option.** `finiteCount(subject, option, value, min)` takes `min: 0 | 1` because only the caller
   knows what zero means. `bun run finite-bounds` recognises a repair by the call's shape, so a
   package screen carries `Finite` in its name.
+
+
+## Moved out 2026-11-28: failure capture, in full
+
+**Failure capture is OFF by default** (`config-failure-capture.ts`, `failureCapture.enabled`;
+  `x dev` forces it on): with no `FailureStore` installed nothing allocates. The OUTER
+  `invoke`/`runQuery` opens one buffer (`withFailureCapture`, `failure-capture.ts`); seams record
+  into it (`recordFailureFact`: entity reads, flag answers), masked and path-listed by
+  `captureValue` (`failure-capture-mask.ts`). A 5xx HOLDS the buffer on the thrown value, a 4xx
+  never; `reportError` releases it keyed by `errorFingerprint` over the same report
+  (`failure-capture-flush.ts`). Caps: `perHour` 5 per fingerprint per process, `maxRows` 50,
+  `maxBytes` 64 KiB — past one, stored `truncated`. A refused save is a log line, never awaited.

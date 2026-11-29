@@ -38,6 +38,7 @@ import {
 } from './retry-classification';
 import { raceTimeout } from './run-deadline';
 import { createRunSignal } from './run-signal';
+import { encodeSettleResult } from './settle-result';
 import { announceSettled, settledCode } from './settled';
 import type { EventLookup } from './steps';
 import { isStepSuspension, stepRunner } from './steps';
@@ -451,10 +452,19 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
   // lapses and the queue re-delivers, which is the honest outcome for "we could not say it ended".
   await progress.flush();
   let acked = false;
-  // A result is never stored: only an `undefined` one can be re-driven truthfully (J11).
-  const owesSettle = handle.declaresOnSettled && result === undefined;
+  // The result is stored with the debt as JSON, so a re-drive hands the hook its JSON form (a `Date`
+  // is its ISO string), or `undefined` for a value JSON cannot hold.
+  const owesSettle = handle.declaresOnSettled;
+  const settleResult = owesSettle ? encodeSettleResult(handle.name, result) : undefined;
   try {
-    acked = landed(await driver.ack(claimed.id, { ...by(), owesSettle }), 'completed');
+    acked = landed(
+      await driver.ack(claimed.id, {
+        ...by(),
+        owesSettle,
+        ...(settleResult === undefined ? {} : { settleResult }),
+      }),
+      'completed',
+    );
   } finally {
     // Unacked, the row is another worker's (or re-delivered once the lease lapses): cancelled.
     if (!acked) release();

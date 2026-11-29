@@ -393,5 +393,8 @@
  * raised 1594 → 1595, measured 1595 (2026-11-28, x design research, metafile walk): `cli/src/messages-design.ts`,
  * the design-research and `x shot --against` rows `messages.ts` spreads into its one catalog, which
  * every role's boot lines read through.
+ * raised 1595 → 1597, measured 1597 (2026-11-28, plan 101 next-breaks): `schema/src/error-docs.ts` (the one `errorDocsUrl` builder every
+ * error's `docs` derives from) and `jobs/src/settle-result.ts` (a completion's result kept with its
+ * `onSettled` debt).
  */
-export const SERVING_ROLE_CEILING = 1595;
+export const SERVING_ROLE_CEILING = 1597;

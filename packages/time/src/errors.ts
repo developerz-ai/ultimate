@@ -38,6 +38,7 @@ export const TIME_ERROR_TITLES: Readonly<Record<TimeErrorCode, string>> = {
 // to fail as X_ERROR_CODE_DUPLICATE, not quietly keep whichever title was registered first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(TIME_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 export class TimeError extends UltimateError {

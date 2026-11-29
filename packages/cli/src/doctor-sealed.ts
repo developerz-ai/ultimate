@@ -4,7 +4,7 @@
 // is the same too: reaching the disk is `sealedKeysProbe`, deciding is `sealedKeyFindings`.
 
 import {
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   findMasterKey,
   readSecretsFile,
   SECRETS_RETIRED_KEYS_ENV,
@@ -56,7 +56,7 @@ export function sealedKeyFindings(fact: SealedKeysFact): readonly Finding[] {
         code: 'X_SEAL_KEY_MISSING',
         cause: `${named(columns)} ${columns.length === 1 ? 'is' : 'are'} sealed and this environment has no usable master key, so every write to ${columns.length === 1 ? 'it' : 'them'} is refused`,
         fix: 'x secrets init   # or, where the key already exists: export ULTIMATE_SECRETS_KEY="$(cat .secrets.key)"',
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_SEAL_KEY_MISSING'),
       },
     ];
   }
@@ -73,7 +73,7 @@ export function sealedKeyFindings(fact: SealedKeysFact): readonly Finding[] {
       cause: `${named(columns)} may still hold values sealed under retired master key(s) ${fact.keys.retired.join(', ')}: a rotation whose re-seal has not finished${weakened}`,
       // The id is 16 hex characters computed here from a key, never text read from a file.
       fix: `x secrets rotate --drop ${quoteArg(oldest)} --json   # AFTER a backfill() has rewritten every row — update(id, { column: row.column }) seals under the current key`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_SEAL_RESEAL_PENDING'),
     },
   ];
 }

@@ -43,4 +43,42 @@ describe('the settle-debt checks', () => {
     await expect(owed.run(forgetful)).rejects.toThrow();
     await owed.run(memoryJobDriver());
   });
+
+  test('fail a clear that answers paid and leaves the debt owed', async () => {
+    const inner = memoryJobDriver();
+    const debt = inner.settleDebt;
+    if (debt === undefined) return expect.unreachable('the memory driver records the debt');
+    const unpaid: JobDriver = {
+      ...inner,
+      settleDebt: { ...debt, clear: () => Promise.resolve(true) },
+    };
+    const kept = check('a completion owes the result');
+    await expect(kept.run(unpaid)).rejects.toThrow();
+    await kept.run(memoryJobDriver());
+  });
+
+  test('fail a driver whose stored result outlives the run that wrote it', async () => {
+    const inner = memoryJobDriver();
+    const debt = inner.settleDebt;
+    if (debt === undefined) return expect.unreachable('the memory driver records the debt');
+    // Every result an ack stored, handed back with its row for good: a requeue never drops it.
+    const stored = new Map<string, string>();
+    const sticky: JobDriver = {
+      ...inner,
+      ack: (id, by) => {
+        if (by.settleResult !== undefined) stored.set(id, by.settleResult);
+        return inner.ack(id, by);
+      },
+      settleDebt: {
+        ...debt,
+        takeLost: async (jobs, limit) =>
+          (await debt.takeLost(jobs, limit)).map((row) => {
+            const settleResult = stored.get(row.id);
+            return settleResult === undefined ? row : { ...row, settleResult };
+          }),
+      },
+    };
+    const kept = check('a completion owes the result');
+    await expect(kept.run(sticky)).rejects.toThrow();
+  });
 });

@@ -8,7 +8,7 @@
 // check, and the synchronous read a `replaces-pristine` file is compared through.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { commentSafe } from './comment-safe';
 import { GenerateJsonInvalidError, ScaffoldPathEscapeError } from './errors';
 import { mergeJsonDeep, mergeJsonInPlace, sortJsonDeep } from './json-merge';
@@ -138,7 +138,7 @@ async function planJsonMerge(
         code: 'X_GENERATE_CONFLICT',
         cause: `${file.path} exists but is not a JSON object, so its keys cannot be merged`,
         fix: `bun --print ${quoteArg(`JSON.parse(await Bun.file(${JSON.stringify(file.path)}).text())`)}   # its parse error, from the app root: edit it until it is a JSON object, or delete it and re-run x g`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_GENERATE_CONFLICT'),
         at: file.path,
       },
     };
@@ -256,7 +256,7 @@ function planFile(
         // when run, and a `fix:` is copied and pasted verbatim. Same construction as
         // `generate-kinds.ts`'s `assertSurfaceSupported`.
         fix: conflictFix(file.path, absolute, invocation, name),
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_GENERATE_CONFLICT'),
         at: file.path,
       },
     };

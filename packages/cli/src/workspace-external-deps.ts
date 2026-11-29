@@ -6,7 +6,7 @@
 // why: Bun has no native "is this specifier a runtime builtin" predicate; `bun` and `bun:*` included.
 import { isBuiltin } from 'node:module';
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
-import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
 import { scanRuntimeImports, stripShebang } from './import-scan';
 import type { Finding } from './output';
 import { FIXTURE_SUFFIX } from './publish-closure';
@@ -104,7 +104,7 @@ export const undeclaredExternalDepFinding = (
     code: 'X_WORKSPACE_EXTERNAL_DEP_UNDECLARED',
     cause: `${at} imports ${dependency}, which neither ${owner.dir}/package.json nor the root package.json declares — it resolves only while another workspace's copy is hoisted`,
     fix: dev ? `bun add ${added} --dev --cwd ${cwd}` : `bun add ${added} --cwd ${cwd}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_WORKSPACE_EXTERNAL_DEP_UNDECLARED'),
     at: `${owner.dir}/package.json`,
   };
 };

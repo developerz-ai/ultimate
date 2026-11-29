@@ -2,7 +2,7 @@
 // is brought under it. Up to the count they are notices; above it red. The count only falls: one
 // above what the tree has is red too, naming the lower number, so slack is never banked.
 
-import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
 import type { Finding } from './output';
 
 /** The floor's per-guard baseline key. Named once: the problem quotes it and the fix repairs it. */
@@ -60,7 +60,7 @@ const stale = (path: string, name: string, count: number, allowed: number): Find
     count === 0
       ? `x verify --only boundaries --json   # then drop "${name}" from "${GUARD_BASELINE_FIELD}" in x.verify.json`
       : `x verify --only boundaries --json   # then lower your baseline to ${String(count)}: "${GUARD_BASELINE_FIELD}": { "${name}": ${String(count)} } in x.verify.json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(GUARD_BASELINE_STALE_CODE),
   at: 'x.verify.json',
 });
 
@@ -68,7 +68,7 @@ const over = (path: string, count: number, allowed: number): Finding => ({
   code: GUARD_OVER_BASELINE_CODE,
   cause: `${path} reports ${String(count)} finding(s) and x.verify.json "${GUARD_BASELINE_FIELD}" allows ${String(allowed)}`,
   fix: `x verify --only boundaries --json   # fix what ${renderFixShellArg(path, '<guard>')} lists until at most ${String(allowed)} remain — the baseline never rises`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(GUARD_OVER_BASELINE_CODE),
   at: path,
 });
 

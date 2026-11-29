@@ -230,7 +230,11 @@ export const config = defineRoute({
   // measured: 253272 B (2026-11-28; x build --target static) — why: the client router +59 B
   // (32,738 → 32,797): a navigation takes no view transition when the reader has paused motion
   // (`html[data-motion="paused"]`), the same as under reduced motion. Raised 247.3kb → 247.4kb.
-  budget: { js: '247.4kb' },
+  // measured: 253651 B (2026-11-28; x build --target static, against 253,272) — why: every island that
+  // builds an error carries core's registry, which now derives an error's docs link per code
+  // (`errorDocsUrl`, a framework code only) and treats `docs` as optional — about +120 B in each —
+  // with the rest of the growth from the merged 31.53.0 runtime. Raised 247.4kb → 247.8kb.
+  budget: { js: '247.8kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await memberQueries.runConnections({ orgId: useActor().orgId }),

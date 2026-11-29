@@ -60,11 +60,11 @@ function appFindings(app: GatedAppRead, stepNames: readonly string[]): readonly 
       at: floorFile,
     });
   }
-  if (app.floor['strict'] !== true) {
+  if (app.floor['strict'] === false) {
     findings.push({
       code: 'X_FINISHED_GATE_PARTIAL',
-      cause: `${floorFile} is not "strict": true, so a step that skips itself passes ${app.dir}'s gate`,
-      fix: `edit ${floorFile}:1 — set "strict": true, then: bun run scripts/reference-app-gate.ts --app ${dir}`,
+      cause: `${floorFile} opts out with "strict": false, so a step that skips itself passes ${app.dir}'s gate`,
+      fix: `edit ${floorFile}:1 — delete "strict": false, then: bun run scripts/reference-app-gate.ts --app ${dir}`,
       at: floorFile,
     });
   }

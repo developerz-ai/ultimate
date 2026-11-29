@@ -5,9 +5,9 @@
  */
 
 import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
-import { formatIssues, toValidationIssues, validateAsync } from '@ultimat3/schema';
+import { formatIssues, MAX_ISSUES, toValidationIssues, validateAsync } from '@ultimat3/schema';
 import { InputInvalidError, OutputInvalidError } from './errors';
-import { reportUnknownInputKeys } from './validate-unknown-keys';
+import { unknownKeyRefusal } from './validate-unknown-keys';
 
 /**
  * The refusal carries the issue list as well as the line, and the two are ONE value rendered twice:
@@ -25,22 +25,26 @@ export async function parseActionInput<S extends StandardSchemaV1>(
   actionName: string,
 ): Promise<InferOutput<S>> {
   const result = await validateAsync(schema, raw);
-  if (result.issues !== undefined) {
-    const issues = toValidationIssues(result.issues);
-    // `issuesTruncated`: validation stopped at `MAX_ISSUES`, and the refusal must say the list is
-    // a prefix rather than let a client render 100 rejections as the whole answer.
-    throw new InputInvalidError(
-      actionName,
-      formatIssues(issues).join('; '),
-      issues,
-      'action',
-      result.issuesTruncated === true,
-    );
-  }
-  // After the parse, never instead of it: the answer is the parse's, and the warning only says
-  // what it dropped (#1281). `raw`, because the parsed value no longer carries the key.
-  reportUnknownInputKeys(schema, raw, actionName);
-  return result.value;
+  // #1281: a key the schema does not declare is refused, never dropped — the published
+  // `additionalProperties: false` is what the parse does. Walked on `raw` (the parsed value no
+  // longer carries the key) and beside a failed parse too, so one answer names every mistake —
+  // within the room the parse left: a parse that filled the list earns no walk at all.
+  const parsed = result.issues === undefined ? [] : toValidationIssues(result.issues);
+  const unknown = unknownKeyRefusal(schema, raw, MAX_ISSUES - parsed.length);
+  if (result.issues === undefined && unknown.issues.length === 0) return result.value;
+  const issues = [...parsed, ...unknown.issues].slice(0, MAX_ISSUES);
+  // `issuesTruncated`: validation stopped at `MAX_ISSUES`, and the refusal must say the list is
+  // a prefix rather than let a client render 100 rejections as the whole answer.
+  throw new InputInvalidError(
+    actionName,
+    formatIssues(issues).join('; '),
+    issues,
+    'action',
+    (result.issues !== undefined && result.issuesTruncated === true) ||
+      unknown.truncated ||
+      parsed.length + unknown.issues.length > MAX_ISSUES,
+    unknown.rename,
+  );
 }
 
 /**

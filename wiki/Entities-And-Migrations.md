@@ -116,12 +116,12 @@ export const users = entity('users', {
 | `include` | `INCLUDE` payload columns, the entity's own properties. btree only, never empty |
 | `operatorClass` | `'gin_trgm_ops'` on every key; needs `using: 'gin'`. `x db gen` writes `create extension if not exists pg_trgm` in the migration that first builds one |
 
-A column's own index (`.references()`, `.index()`, `.tenant()`) that the primary key, another
-total btree index or a unique invariant already leads with is **still emitted**: dropping it would
-make `x db gen` remove a live index in every existing app. It is listed on
-`RegistryEntry.coveredIndexes` (`CoveredIndex`: `name`, `columns`, `coveredBy`), outside
-`$describe()` so no schema hash moves. Nothing reads the list yet — a report and an opt-in drop are
-planned.
+A column's own non-unique index (`.references()`, `.index()`) that the primary key, another total
+btree index or a unique invariant already leads with is **not emitted**: every write would pay for
+it twice. Since 32.0.0 it is left out of `$describe()`, so an existing app's next `x db gen` drops
+the one its table still holds (`drop index concurrently`). One the author also wrote in `indexes:`
+is theirs and kept. `RegistryEntry.coveredIndexes` (`CoveredIndex`: `name`, `columns`, `coveredBy`)
+names each, and which index serves instead — what `x doctor` lists until that migration runs.
 
 ### Substring search is `contains` on a text column
 
@@ -153,7 +153,7 @@ migration or a psql session can violate.
 | `c.satisfies(fn, ['status', 'publishedAt'])` | **no** | `sql: null`, by construction — a JS function over several columns |
 
 **A patch is refused as the row would be.** `insert` judges the whole row before its statement; an
-`update` or `updateWhere` patch only becomes a row on the server, so there the CHECK judges first,
+`update` or `updateAll` patch only becomes a row on the server, so there the CHECK judges first,
 and its `23514` on a rule this entity declares answers `X_INVARIANT_VIOLATED` naming that rule (a
 422), the same as `insert`. A CHECK no invariant declares stays `X_DB_STATEMENT_FAILED`. As of
 2026-11; before it a refused patch was a 500.
@@ -379,7 +379,7 @@ export async function saveNote(id: string, body: string, lockVersion: number): P
 |---|---|
 | `update(id, patch)` | the patch must name the version (else `X_ENTITY_VERSION_INVALID`, 500). The statement is conditioned on it and increments it: `where "lock_version" = $n`, `set "lock_version" = "lock_version" + 1`. Moved since the read: `X_ENTITY_STALE` (409); absent: `X_NOT_FOUND` |
 | `updateMany(rows)` | every row names its version; one stale row refuses the whole batch, nothing written |
-| `updateWhere` · chain `updateAll` · `transition` · soft delete | increment it on every matched row and may not set it (`X_ENTITY_VERSION_INVALID`). Compare-and-set over a filter goes in the filter: `where({ id, lockVersion: 3 }).updateAll(patch)` |
+| chain `updateAll` · `updateWhereReturning` · `transition` · soft delete | increment it on every matched row and may not set it (`X_ENTITY_VERSION_INVALID`). Compare-and-set over a filter goes in the filter: `where({ id, lockVersion: 3 }).updateAll(patch)` |
 | `upsertAll` | `onMatch: 'update'` — the default — is refused: it would overwrite rows it never read. `onMatch: 'nothing'` is allowed |
 | `insert`, `insertAll`, `copyAll`, hard delete | untouched; an insert takes the column default |
 | Declaration | the column is an `integer()`, not nullable, with a `.default(n)`, neither key nor tenant column — else `X_ENTITY_VERSION_INVALID` at `entity()` |
@@ -669,9 +669,10 @@ A page is bounded on purpose, so reading everything is iteration — and the ite
 on the same chain, not something written around `page()`, `As of 2026-08`:
 
 `.all()` is that one page too — 50 rows unless the chain says `.limit(n)`. When a next page existed
-and the chain named no limit, a development or test process logs one warning, `entity.all.truncated`
-(`ALL_TRUNCATED`), naming the entity and both ways out: `.inBatches(n)` for every row, `.limit(n)`
-for one page meant. Staging and production say nothing; refusing is a break, and waits for a major.
+and the chain named no limit, it refuses with `X_ENTITY_ALL_TRUNCATED`, in every environment (since
+32.0.0), naming the entity, the call site when the stack supplies one (a promise returned
+un-awaited can leave no caller frame) and both ways out: `.inBatches(n)` for every row,
+`.limit(n)` for one page meant. A page that only reads like the whole set is never answered.
 
 ```ts
 // One statement per batch, one page of rows in memory at a time.
@@ -741,7 +742,7 @@ await db.checkpoints.update(id, { cursor: batches.cursor });   // resume with .a
 | Batch size | a whole number of rows, at least one. A chain that also called `limit()` is `X_INVARIANT_VIOLATED`: one number with two meanings, and neither reading is safe to guess |
 | Sort order | an ordering no cursor can carry is refused at `inBatches()`, not one batch later — a result that fits in a single batch mints no cursor, so deferring it would hide the mistake until the table grew. **An ordinary nullable sort column is no longer one of them, `As of 2026-08-24`**: NULL has a written-down place (`asc nulls last` / `desc nulls first`), the cursor carries it and the seek reaches it. What is refused is a **nullable primary-key column** — the tiebreak `totalOrder` appends precisely so two rows sharing a sort value cannot straddle a page boundary, and `null = null` is unknown, so it cannot do that job. Reachable only through `primaryKey: [...]`; drop `.nullable()` from the column |
 | Unsortable kinds | `orderBy` on a `json`, `bytes` or array column is refused at plan time, at any row count (`X_INVARIANT_VIOLATED`). It paged wrongly or threw past page 1. Order by a scalar |
-| Patches | `update`, `updateWhere` validate named columns, with `insert`'s issues, before the statement, on both drivers. Absent stays absent, `null` clears a nullable column |
+| Patches | `update`, `updateAll` validate named columns, with `insert`'s issues, before the statement, on both drivers. Absent stays absent, `null` clears a nullable column |
 | Tenancy | the plan's, as everywhere else: an unscoped chain is `X_TENANCY_UNSCOPED` on its first batch |
 | Heavy rows | a batch past the [page byte bound](#a-page-is-bounded-in-bytes) is re-read from the same cursor at half the rows, down to one, and the smaller size is kept for the batches after it (`batch-bytes.ts`): a sweep over heavy rows finishes. At most `⌈log2(size)⌉` refused statements per batch; one row over the bound on its own is still `X_ENTITY_PAGE_TOO_LARGE`. `As of 2026-11` |
 
@@ -925,7 +926,7 @@ already stored is skipped and absent, which is how a caller counts what it actua
 |---|---|
 | One builder | every insert in the framework compiles through the same function, so `insertAll([row])` is the text `insert(row)` always produced. There is no second insert path to drift |
 | What a collision writes | every column the batch's rows **named** (defaults `$parse` fills reach a new row only, so an unnamed `createdAt` or `label` keeps its stored value; `onUpdateNow()` columns move), minus the conflict target (how the row was found), minus the primary key (where it lives) and minus the soft-delete stamp (whether the row is there at all). Moving either of the first two moves a row nobody asked to move, and every foreign key pointing at that id misses it |
-| A soft-deleted row it lands on | stays deleted, and takes the batch's other columns. A stamped row still occupies its conflict target — that unique index is not partial — so writing `deletedAt` from the incoming row would bring back a row the app deleted, which is the resurrection `update()` and `updateWhere()` refuse by carrying `deleted_at is null`. `insertAll` is unaffected: a row that collides with nothing writes the stamp it carries |
+| A soft-deleted row it lands on | stays deleted, and takes the batch's other columns. A stamped row still occupies its conflict target — that unique index is not partial — so writing `deletedAt` from the incoming row would bring back a row the app deleted, which is the resurrection `update()` and `updateAll()` refuse by carrying `deleted_at is null`. `insertAll` is unaffected: a row that collides with nothing writes the stamp it carries |
 | Conflict target | properties of a **declared** unique constraint — the primary key, a `unique()` column, an `indexes: [{ on, unique: true }]` entry, or an `invariant(name, c.unique([…]))`. Anything else is `X_INVARIANT_VIOLATED` here rather than `42P10` from the server |
 | Tenancy | on a tenant-scoped entity, `onMatch: 'update'` requires the tenant column *inside* the conflict target, else `X_TENANCY_UNSCOPED`: an upsert builds no read plan, so a target that omits it matches another tenant's row and rewrites it. `'nothing'` is allowed — it writes nothing to a row it does not own |
 | A batch repeating itself | two rows with one conflict target under `'update'` is refused: Postgres answers that statement `ON CONFLICT DO UPDATE command cannot affect row a second time`, so it cannot pass in memory either |
@@ -1017,11 +1018,11 @@ export const parkUnpublished = (authorId: string): Promise<number> =>
 
 | Property | Behavior |
 |---|---|
-| One plan | `updateWhere(filter, patch)` / `deleteWhere(filter)` and the chain build the same plan (`write-where.ts`): tenancy, soft-delete reach, invariant judging, `onUpdateNow()`, sealing, the search mirror and the `entity.bulk` report cannot differ. The filter is the chain's equalities |
-| Unbounded | no predicate is `X_WRITE_UNFILTERED`. So is a chain predicate whose value is `undefined` — dropped, it would widen the write to everything the rest of the chain matches; `.andWhere('<col>', 'is-null')` is SQL NULL. In `updateWhere`'s filter an `undefined` is dropped, as it always was |
+| One way | a chain's `updateAll(patch)` / `deleteAll()` is the typed handle's one filtered write — `updateWhere`/`deleteWhere` went in 32.0.0. One plan (`write-where.ts`): tenancy, soft-delete reach, invariant judging, `onUpdateNow()`, sealing, the search mirror and the `entity.bulk` report |
+| Unbounded | no predicate is `X_WRITE_UNFILTERED`. So is a chain predicate whose value is `undefined` — dropped, it would widen the write to everything the rest of the chain matches; `.andWhere('<col>', 'is-null')` is SQL NULL. |
 | No page | `limit()`, `after()` and `search()` on a write chain are `X_INVARIANT_VIOLATED`: a write reaches every match, and a search index answers a bounded sample of ids. `orderBy`, `select` and `preload` are ignored |
-| Sealed columns | on a chain, a lookup column matched as a read matches it; a null test passes; any other predicate on a sealed column is refused. In `updateWhere`'s or `deleteWhere`'s filter every sealed column is refused, lookup included |
-| The rows back | `updateWhereReturning(filter, patch)` is `updateWhere` resolving `readonly Row[]`: on Postgres one `update … returning *` decides, with no explicit lock, and `[]` is nothing matched. It takes the equality filter, not a chain, and `updateWhere`'s guards: a sealed column in that filter is `X_ENTITY_SEALED_PREDICATE`, a lookup column included (the row above is a chain's). On Postgres a `count(*)` goes first unless the filter names the whole primary key and no rule only the app can judge is declared; a count past `MAX_ASSERTED_ROWS` is refused (`X_INVARIANT_VIOLATED`). A transaction rolls back if concurrent changes increase the result past that bound. A `defineDriver` store refuses before writing because it reports counts only. On a hand-written `Repo` it is optional: absent, the call is refused with nothing written |
+| Sealed columns | on a chain, a lookup column matched as a read matches it; a null test passes; any other predicate on a sealed column is refused. In `updateWhereReturning`'s filter every sealed column is refused, lookup included |
+| The rows back | `updateWhereReturning(filter, patch)` is an equality-filtered `updateAll` resolving `readonly Row[]`: on Postgres one `update … returning *` decides, with no explicit lock, and `[]` is nothing matched. It takes the equality filter, not a chain, and `updateAll`'s guards: a sealed column in that filter is `X_ENTITY_SEALED_PREDICATE`, a lookup column included (the row above is a chain's). On Postgres a `count(*)` goes first unless the filter names the whole primary key and no rule only the app can judge is declared; a count past `MAX_ASSERTED_ROWS` is refused (`X_INVARIANT_VIOLATED`). A transaction rolls back if concurrent changes increase the result past that bound. A `defineDriver` store refuses before writing because it reports counts only. On a hand-written `Repo` it is optional: absent, the call is refused with nothing written |
 
 ### A different value per row is `updateMany`
 
@@ -1045,11 +1046,11 @@ export const rerank = (ranked: readonly { id: string; rank: number }[]): Promise
 | Property | Behavior |
 |---|---|
 | Shape | every patch names the same columns, each id appears once, a single-column primary key: else `X_INVARIANT_VIOLATED`. An empty patch is `X_PATCH_EMPTY` |
-| Missing rows | an absent, soft-deleted or other tenant's id is neither written nor counted, never `X_NOT_FOUND` — `updateWhere`'s semantics |
+| Missing rows | an absent, soft-deleted or other tenant's id is neither written nor counted, never `X_NOT_FOUND` — `updateAll`'s semantics |
 | Atomicity | on Postgres one chunk is one autocommit statement; several chunks, or a JS-only invariant, run in one transaction. Memory and a `defineDriver` store judge the batch whole (tenant, invariants, uniques) before a row lands; a `defineDriver` store gets one `update` per row, and a store refusal part way writes the moved rows back |
 | Typing | the source rows are typed from the table (`select … where false union all select $…`): `values (…)` binds as text and Postgres refuses `uuid = text` |
-| Reports | `entity.bulk`, as `updateWhere` |
-| A hand-written `Repo` | `updateMany`, `copyAll`, `insertAllCount` and `upsertAllCount` are optional on it. Absent, the typed handle sends one `updateWhere` per row, and `insertAll(…)` / `upsertAll(…)` counted |
+| Reports | `entity.bulk`, as `updateAll` |
+| A hand-written `Repo` | `updateMany`, `copyAll`, `insertAllCount` and `upsertAllCount` are optional on it. Absent, the typed handle sends one `Repo.updateWhere` per row, and `insertAll(…)` / `upsertAll(…)` counted |
 
 The composite unique index the tenancy rule requires is emitted correctly since 2.0.0 — declare it
 on the entity and generate. Through 1.2.0 `indexes: [{ on: ['orgId','createdAt'] }]` emitted one
@@ -1407,7 +1408,7 @@ Rule: `.search(term)` on a chain asks the INSTALLED `SearchIndex` — one search
 |---|---|
 | the version | every `SearchDocument` carries `version`, the row's `onUpdateNow()` instant in epoch ms — STRICTLY increasing per row: a write (a soft delete included) stores it no earlier than the stored one + 1 ms (Postgres `greatest($now, updated_at + interval '1 millisecond')`; the memory driver and a `defineDriver` store through `advanceVersion` / `DriverRepo.update`'s `advance`), so two writes inside one millisecond are two versions and the column may run a millisecond ahead of the clock per same-ms write. A searchable entity declares `updatedAt: timestamp().defaultNow().onUpdateNow()`; without one `searchDocumentOf` and `reindex()` refuse (`X_INVARIANT_VIOLATED`) |
 | keep only newer | an adapter applies a document only when its version is newer than the document or tombstone it holds for that id; `remove(scope, ids, version)` leaves a tombstone (a delete's: past the row's last version and no earlier than its instant); an equal version is a replay. EXCEPT a `committed` document — the write path's, `index(docs, { committed: true })` — which replaces a tombstone whatever its version, so a key deleted and written again is live at once; `reindex()`'s reads are not `committed`, so a stale read never brings a deleted row back. `searchIndexConformance` (`@ultimat3/testing/conformance`) checks each case |
-| the write path | with an external index installed, every committed write of a searchable entity reaches it: insert, upsert, `copyAll`, update, transition, `updateWhere`/`updateAll` and `updateMany` index the rows written; `delete` and `deleteWhere`/`deleteAll` (soft or hard) remove them — whatever the primary key (`id`, another column, composite; an instant in a key is spelled ISO 8601 UTC). Taken when the write runs, merged per key per transaction, sent at commit on one chain per index (`search-mirror-batch.ts`), so a rolled-back write indexes nothing. The driver hands a delete's or filtered write's rows over (`returning *` on Postgres) only for a searchable entity under an external index; under the built-in index every write is the statement it always was |
+| the write path | with an external index installed, every committed write of a searchable entity reaches it: insert, upsert, `copyAll`, update, transition, `updateAll` and `updateMany` index the rows written; `delete` and `deleteAll` (soft or hard) remove them — whatever the primary key (`id`, another column, composite; an instant in a key is spelled ISO 8601 UTC). Taken when the write runs, merged per key per transaction, sent at commit on one chain per index (`search-mirror-batch.ts`), so a rolled-back write indexes nothing. The driver hands a delete's or filtered write's rows over (`returning *` on Postgres) only for a searchable entity under an external index; under the built-in index every write is the statement it always was |
 | a failed index write | never fails the business write: one `entity.search-index.write-failed` log line; repair with `reindex()` ([Jobs](Jobs-And-Workflows#rebuilding-a-search-index--reindex)), whose sweep also removes what the table lost |
 | not mirrored | a delete or filtered write past `MAX_ASSERTED_ROWS` rows: Postgres counts first and sends no `returning *` past it (memory and `defineDriver` stores the same) — logged the same way; `reindex()` repairs it |
 
@@ -1458,11 +1459,11 @@ export const likes = entity('likes', {
 ```
 
 - **Retention is a promise `x verify` checks.** A `retain` no `purge()` covers is `X_ENTITY_RETAIN_UNSWEPT` in the `manifest` step. `purge({ entities: 'declared' })` covers every one, history tables included, and needs no line per entity.
-- **History is recorded by trigger**, so `updateWhere`, a cascade and raw SQL are recorded too. An update that changes nothing records nothing; a change to a counted column, or to columns `history: { ignore }` names, alone records nothing — on both drivers (`history-ignore.test.ts`). `ignore` takes the entity's own columns, typed; another name is `X_INVARIANT_VIOLATED`. Declaring it changes the trigger's arguments, so `x db gen` writes the migration that reinstalls it. `.sealed()` columns stay ciphertext in the images. `actor_id`/`request_id` are what the WRITE'S transaction set (`x.actor`, `x.request`): the repository sets them before its first write to a history entity inside a transaction; an autocommit write records `null`, never a guess. Update of a history row is refused always; delete only under `x.purge` naming that table, which the retention sweep and a subject erase set (`X_ENTITY_APPEND_ONLY`, SQLSTATE `23001`). Reading it is an ordinary, tenant-scoped, cursor-paged read: `database({ posts, postsHistory: posts.$history })`.
+- **History is recorded by trigger**, so `updateAll`, a cascade and raw SQL are recorded too. An update that changes nothing records nothing; a change to a counted column, or to columns `history: { ignore }` names, alone records nothing — on both drivers (`history-ignore.test.ts`). `ignore` takes the entity's own columns, typed; another name is `X_INVARIANT_VIOLATED`. Declaring it changes the trigger's arguments, so `x db gen` writes the migration that reinstalls it. `.sealed()` columns stay ciphertext in the images. `actor_id`/`request_id` are what the WRITE'S transaction set (`x.actor`, `x.request`): the repository sets them before its first write to a history entity inside a transaction; an autocommit write records `null`, never a guess. Update of a history row is refused always; delete only under `x.purge` naming that table, which the retention sweep and a subject erase set (`X_ENTITY_APPEND_ONLY`, SQLSTATE `23001`). Reading it is an ordinary, tenant-scoped, cursor-paged read: `database({ posts, postsHistory: posts.$history })`.
 - **One row's history is `history(db.postsHistory, id)`**: every version, oldest first, each numbered `version` from 1 — ordered by chaining each `before` onto the previous `after` across every version, `at` only breaking ties: `at` is the transaction's START, so a transaction that began first and committed last carries the earlier `at` and the later image. `history(table, id, { limit: n })` reads the `n` versions with the latest `at` (ties at the edge kept), numbered as the whole history numbers them — chosen by transaction start, so a transaction that began before that window and committed inside it can fall outside. The read is the history table's, so another tenant's row reads back `[]`; the policy is the query or action that calls it. `version` counts what is retained: after a `retain` sweep, 1 is the oldest kept. As of 31.3.
 - **A counter locks its parent row.** A hot parent serializes its writers; where that matters, `countBy` plus a cache is the alternative. A soft-deleted child is not counted. A new counter's migration recounts once, so an existing table starts true; `x db recount posts.likeCount` reports drift and `--write` repairs it, in key-range batches.
 - **A counter's `where` is the invariant language over the CHILD**, built from `whereColumns(<child>)` — a thunk, like `to`, so it is typed by the child's own columns. Annotate it `(): Expr =>` (`import type { Expr } from '@ultimat3/entity'`): the child names itself inside its own declaration, and without the return type TypeScript reports the cycle (TS7022). A NULL operand is not counted, as a SQL `where` decides it; memory decides it the same way (`counter-where.test.ts`). Changing the predicate reinstalls the trigger and recounts in the same migration. The bare `countedIn: () => col` form is unchanged. As of 31.23.
-- **A counter's write is reported as the parent's change.** The WAL replicator sees the trigger's write; the in-process `entity.row` event (what `x dev` on PGlite and the memory driver feed live queries from) reports it too: after a child write, while `entity.row` has a subscriber, the parents whose count moved are read back in the write's transaction and each is an `update` at COMMIT, `before` the row with the count moved back. A filtered write (`deleteWhere`, `updateWhere`, a chain's `deleteAll`/`updateAll`) pinned to one parent by its key reports that row with `before: null`; one spanning parents is `entity.bulk` for the parent table. With no subscriber, nothing is read. So a live count needs no recount in the mutator (`counter-observed.test.ts`). As of 2026-11.
+- **A counter's write is reported as the parent's change.** The WAL replicator sees the trigger's write; the in-process `entity.row` event (what `x dev` on PGlite and the memory driver feed live queries from) reports it too: after a child write, while `entity.row` has a subscriber, the parents whose count moved are read back in the write's transaction and each is an `update` at COMMIT, `before` the row with the count moved back. A filtered write (a chain's `deleteAll`/`updateAll`) pinned to one parent by its key reports that row with `before: null`; one spanning parents is `entity.bulk` for the parent table. With no subscriber, nothing is read. So a live count needs no recount in the mutator (`counter-observed.test.ts`). As of 2026-11.
 - **An erase reaches history.** A parent `subjectErase()` deletes or anonymizes writes the person into a before image, so its `<table>_history` needs a line in `defineSubject({ tables })`: `'delete'` removes every image of those rows in the parent's own transaction — under `x.purge` on Postgres, under `purgingHistory(table, work)` in memory, the one delete each lets through — `{ retain: '<why>' }` keeps them, `anonymize` is refused. An undeclared one is `X_SUBJECT_TABLE_UNDECLARED`, an `anonymize` `X_SUBJECT_TREATMENT_INVALID`; images written before an upgrade are reached only by the next erase of that subject ([Jobs and workflows](Jobs-And-Workflows#one-persons-data--subjectexport-and-subjecterase)). As of 2026-11.
 - **Memory answers as Postgres does**: the memory driver records history and moves counters in its repository (`counter.test.ts`, `history.test.ts` are the parity tables).
 - Drift names a missing or disabled lifecycle trigger: `X_LIFECYCLE_TRIGGER_MISSING`, its fix the statements that re-create it.
@@ -1519,7 +1520,7 @@ of 2026-11:
 
 | Rule | |
 |---|---|
-| Writes | `insert`, `insertAll`, `upsertAll`, `copyAll`, `update`, `delete`, `updateWhere`, `deleteWhere`, `updateMany`, a chain's `updateAll`/`deleteAll`, `lock`: `X_ENTITY_READ_ONLY`, in both drivers, before a statement exists, the reason in the cause |
+| Writes | `insert`, `insertAll`, `upsertAll`, `copyAll`, `update`, `delete`, `updateWhereReturning`, `updateMany`, a chain's `updateAll`/`deleteAll`, `lock`: `X_ENTITY_READ_ONLY`, in both drivers, before a statement exists, the reason in the cause |
 | Refused at declaration | a blank reason, `view` (already read-only), `appendOnly` (it admits the inserts this refuses): `X_INVARIANT_VIOLATED` |
 | Seeds | `x db seed --generate` and `x exercise` seed no row of it. A nullable reference into it is seeded null; a NOT NULL one is `X_SEED_GRAPH_UNSATISFIED` naming the table, its reason, and the fix: `readOnly` on the referencing table too, or `.nullable()` then `x db gen` |
 | Subjects | `defineSubject`'s `'delete'` or `anonymize` on it is `X_SUBJECT_TREATMENT_INVALID`; `retain` is the one treatment that holds |

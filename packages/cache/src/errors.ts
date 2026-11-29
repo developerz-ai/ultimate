@@ -35,6 +35,7 @@ export const CACHE_ERROR_TITLES: Readonly<Record<CacheOwnedErrorCode, string>> =
 // X_ERROR_CODE_DUPLICATE instead of losing silently to whichever module imported first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(CACHE_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /** A tier's backing store is missing at runtime (no Redis binding, no CDN token). */

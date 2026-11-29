@@ -37,6 +37,7 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(SECRETS_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );
 
 /**

@@ -28,6 +28,7 @@ export { describeValue, expected } from './describe-value';
 export { ULTIMATE_ERROR_BRAND } from './error-brand';
 export type { SchemaErrorCodeDeclaration } from './error-codes';
 export { SCHEMA_ERROR_CODES } from './error-codes';
+export { errorDocsUrl } from './error-docs';
 export type {
   SchemaErrorInit,
   SchemaErrorJSON,

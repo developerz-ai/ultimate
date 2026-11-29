@@ -10,8 +10,8 @@ export { defineError } from '../define-error';
 export type { ErrorCodeDeclaration, ErrorCodeDescriptor, ErrorCodeEntry } from '../error-codes';
 export {
   describeErrorCode,
-  ERROR_DOCS_URL,
   errorCodeSnapshot,
+  errorDocsUrl,
   hasErrorCode,
   listErrorCodes,
   registerErrorCodes,

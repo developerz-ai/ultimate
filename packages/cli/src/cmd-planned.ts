@@ -2,9 +2,6 @@
 // are empty, and `bun run scripts/finished.ts` is red the moment either holds a row: a command
 // either ships or is refused by the parser as unknown, with its decision in wiki/Known-Gaps.md.
 
-import { NotImplementedError } from '@ultimat3/core';
-import { quoteArg } from './shell-quote';
-
 export interface PlannedCommand {
   readonly name: string;
   readonly summary: string;
@@ -34,19 +31,3 @@ export interface PlannedSubcommand {
  * each reason is its row in `wiki/Known-Gaps.md`.
  */
 export const PLANNED_SUBCOMMANDS: readonly PlannedSubcommand[] = [];
-
-/**
- * @deprecated No command calls this: a subcommand a command lacks is `X_CLI_UNKNOWN_COMMAND`. It is
- * a public export, so it stays until a major may remove it (`wiki/Stability.md`, Deprecation).
- */
-export function plannedSubcommand(command: string, subcommand: string): NotImplementedError {
-  const planned = PLANNED_SUBCOMMANDS.find(
-    (entry) => entry.command === command && entry.subcommand === subcommand,
-  );
-  return new NotImplementedError({
-    cause: `x ${command} ${subcommand} is not implemented in this build`,
-    // `x help <command>`, not `x <command> --help`: for a command that declares subcommands and no
-    // default, the latter is refused by the parser before help is ever rendered.
-    fix: planned?.fix ?? `x help ${quoteArg(command.split(' '))}`,
-  });
-}

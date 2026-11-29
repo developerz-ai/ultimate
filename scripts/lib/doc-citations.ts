@@ -86,6 +86,9 @@ export function scanDocCitations(file: MarkdownFile): readonly DocCitation[] {
   );
 }
 
+/** Where agents keep a second checkout of this repository; never part of its corpus. */
+export const AGENT_WORKTREES = '.claude/worktrees/';
+
 /**
  * Every markdown file under a glob, sorted, so two runs on one tree report in one order.
  *
@@ -121,7 +124,9 @@ export async function readMarkdown(
     // `/`-spelt, so a page is one key on every host: Windows' `wiki\_Footer.md` was a second page
     // beside the `wiki/_Footer.md` every pin and stamp names, and reported as unscanned.
     const path = toPosix(scanned);
-    if (skip(path)) continue;
+    // `dot: true` would also read an agent's git worktree (`.claude/worktrees/<name>/` — a whole
+    // second checkout): its pages are another branch's, reported under this tree's paths.
+    if (path.startsWith(AGENT_WORKTREES) || skip(path)) continue;
     files.push({ path, text: await Bun.file(`${root}/${path}`).text() });
   }
   return files.sort((a, b) => (a.path < b.path ? -1 : 1));

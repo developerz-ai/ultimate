@@ -1,6 +1,7 @@
 // Every change producer hoists the tenant from the column the ENTITY declares — `$tenantColumn` —
 // never from a property literally called `orgId`. The write-ahead-log decoder and `recordPublisher`
-// each read `row.orgId`, so a table declared `tenant: 'workspaceId'` published `orgId: null`.
+// each read `row.orgId`, so a table declared `tenant: 'workspaceId'` published `orgId: null`. That
+// neither takes a `tenantColumn` option any more is pinned in `type-pins.ts`, where tsc reads it.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { clearRegistry, entity, entityForTable, text } from '@ultimat3/entity';

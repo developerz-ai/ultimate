@@ -3,7 +3,7 @@
 // rides every barrel import and none of the light paths: `UltimateError` alone no longer carries
 // 40 titles into a browser island that throws one code. Listed in `SIDE_EFFECTS_ANCHORS`.
 
-import type { ErrorCodeDescriptor } from './error-codes';
+import type { ErrorCodeDeclaration } from './error-codes';
 import { descriptor, registerCoreErrorCodes } from './error-codes';
 
 /** Codes owned by `@ultimat3/core`. Every other package calls `registerErrorCodes()`. */
@@ -98,10 +98,11 @@ const CORE_CODE_TITLES = {
 
 export type CoreErrorCode = keyof typeof CORE_CODE_TITLES;
 
-export const CORE_ERROR_CODES: Readonly<Record<CoreErrorCode, ErrorCodeDescriptor>> = Object.freeze(
-  Object.fromEntries(
-    Object.entries(CORE_CODE_TITLES).map(([code, title]) => [code, descriptor({ title })]),
-  ) as Record<CoreErrorCode, ErrorCodeDescriptor>,
-);
+export const CORE_ERROR_CODES: Readonly<Record<CoreErrorCode, ErrorCodeDeclaration>> =
+  Object.freeze(
+    Object.fromEntries(
+      Object.entries(CORE_CODE_TITLES).map(([code, title]) => [code, descriptor({ title })]),
+    ) as Record<CoreErrorCode, ErrorCodeDeclaration>,
+  );
 
 registerCoreErrorCodes(CORE_ERROR_CODES);

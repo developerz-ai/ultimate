@@ -24,6 +24,12 @@ const draftReview = jobTool({
   input: t.object({ postId: t.uuid, orgId: t.uuid }),
   jobInput: async (input, ctx) => ({ ...input, memberId: (await ctx.orgs.me()).id }),
   result: postReview,
+  // The answer is read from the JOB's input, which carries `memberId`; `postReview` declares only
+  // the post, and refuses a key it does not declare (#1281).
+  resultInput: (input) => {
+    const { orgId, postId } = input as { readonly orgId: string; readonly postId: string };
+    return { orgId, postId };
+  },
   inlineMs: 0,
 });
 

@@ -489,7 +489,7 @@ x db backfill --pending --json         # declared minus completed; non-zero exit
 | Property | Why it matters here |
 |---|---|
 | Every page is its own `step.run` | a killed attempt resumes on the page it stopped at. What a step persists is a **cursor**, never the page |
-| `handle` is **at least once** | it runs before its checkpoint lands, so an attempt cancelled between the two replays that page. Write with `upsertAll`, `updateWhere`, or a statement whose second run changes nothing — **never `count + 1`** |
+| `handle` is **at least once** | it runs before its checkpoint lands, so an attempt cancelled between the two replays that page. Write with `upsertAll`, an `updateAll` whose predicate the first write stops matching (`.where({ status: 'pending' }).updateAll({ status: 'synced' })` — one that still matches writes again, bumping `lockVersion` each time), or a statement whose second run changes nothing — **never `count + 1`** |
 | Pacing is mandatory | `rate` defaults to 5 batches/second and there is **no unthrottled mode**: this pass shares its pool with the requests the app is still serving |
 | `environments` is a gate | a mismatch is `X_BACKFILL_ENVIRONMENT`, refused inside the pass as well as by the CLI, because a backfill enqueued by app code never passes through a command |
 | `requires` names a migration | checked against `x_migrations`, so a sweep cannot run against a schema that has not caught up |

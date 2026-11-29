@@ -1,9 +1,8 @@
-// The planned tables stay empty and nothing in the registry claims otherwise; the one builder left
-// is a deprecated public export, which still answers the shape its callers were promised.
+// The planned tables stay empty and nothing in the registry claims otherwise; no builder of a
+// planned refusal is left.
 
 import { describe, expect, test } from 'bun:test';
-import { NotImplementedError } from '@ultimat3/core';
-import { PLANNED_COMMANDS, PLANNED_SUBCOMMANDS, plannedSubcommand } from './cmd-planned';
+import { PLANNED_COMMANDS, PLANNED_SUBCOMMANDS } from './cmd-planned';
 import { commandFor, SPECS } from './registry';
 
 describe('unit · the planned tables', () => {
@@ -37,13 +36,11 @@ describe('unit · the planned tables', () => {
   });
 });
 
-describe('unit · plannedSubcommand, deprecated', () => {
-  test('still answers X_NOT_IMPLEMENTED with a fix that runs', () => {
-    const error = plannedSubcommand('db', 'nope');
-    expect(error).toBeUltimateError('X_NOT_IMPLEMENTED');
-    expect(error).toBeInstanceOf(NotImplementedError);
-    expect(error.cause).toBe('x db nope is not implemented in this build');
-    // `x db --help` is refused by the parser: `db` declares subcommands and no default.
-    expect(error.fix).toBe('x help db');
+// 32.0.0: the last builder of a planned refusal went with the planned commands. A command either
+// ships or the parser refuses it as unknown; nothing builds an `X_NOT_IMPLEMENTED` for one.
+describe('unit · plannedSubcommand', () => {
+  test('is gone from the module', async () => {
+    const planned: Record<string, unknown> = await import('./cmd-planned');
+    expect(planned['plannedSubcommand']).toBeUndefined();
   });
 });

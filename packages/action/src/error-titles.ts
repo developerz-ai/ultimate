@@ -60,6 +60,7 @@ export const ACTION_ERROR_TITLES: Readonly<Record<string, string>> = {
 // from an X_ERROR_CODE_DUPLICATE at import into whichever module loaded first deciding the title.
 registerErrorCodes(
   Object.fromEntries(Object.entries(ACTION_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /**

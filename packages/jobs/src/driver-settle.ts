@@ -19,6 +19,13 @@ export interface SettleBy extends ClaimIdentity {
    * returns. A retry, a suspension or a shed owes nothing whatever this says.
    */
   readonly owesSettle?: boolean;
+  /**
+   * An ack's only: what the body returned, as JSON text, stored with the debt `owesSettle` records.
+   * A re-drive hands the hook what it parses back — the value's JSON form (a `Date` is its ISO
+   * string), not the value. Absent: nothing to store (the body returned `undefined` or a value
+   * JSON cannot hold), and the re-drive hands over `undefined`.
+   */
+  readonly settleResult?: string;
 }
 
 /** An ack is a settle by the claimer: every ack is a completed run and adds to the counters. */

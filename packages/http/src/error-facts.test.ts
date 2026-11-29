@@ -3,7 +3,7 @@
 // file exists because the two answer different questions about the same error.
 
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { callerCode, factsOf, renderErrorLines, toProblem } from './error-facts';
 import { bodyInvalid, forbidden, routeNotFound } from './errors';
 import { rateLimited } from './rate-limit-errors';
@@ -15,7 +15,7 @@ describe('factsOf', () => {
     expect(facts.cause).toContain('GET /missing');
     expect(facts.fix).toContain('x routes --json');
     expect(facts.status).toBe(404);
-    expect(facts.docs).toBe(ERROR_DOCS_URL);
+    expect(facts.docs).toBe(errorDocsUrl(facts.code));
   });
 
   test('titles a borrowed code from its owning package, without repeating the code', () => {

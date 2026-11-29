@@ -278,15 +278,15 @@ import { t, unknownKeys } from '@ultimat3/schema';
 
 const page = t.object({ limit: t.number });
 unknownKeys(page.node, { limt: 1 });
-// [{ path: 'limt', key: 'limt', declared: ['limit'] }]
+// [{ path: 'limt', key: 'limt', declared: ['limit'], present: [] }]
 ```
 
-An object parse drops a key it does not declare; `unknownKeys(node, value)` names them, without
-changing the parse. Objects and array items are walked; `t.record`, `t.json()` and `t.money` are
+An object parse drops a key it does not declare; `unknownKeys(node, value, limit?)` names them,
+without changing the parse; `present` lists the declared keys that object already carries. Objects and array items are walked; `t.record`, `t.json()` and `t.money` are
 skipped (their keys are the caller's or the kind's). A `discriminatedUnion` walks only the arm its
 tag selects, so a key borrowed from a sibling arm is unknown; a plain `t.union` reports a key only
-when no arm declares it. Bounded at `MAX_ISSUES`. `@ultimat3/action` and `@ultimat3/query` run it on
-every parsed input and log `X_INPUT_UNKNOWN_KEY` (#1281); an output or a row is never walked.
+when no arm declares it. Bounded at `limit`, itself at most `MAX_ISSUES`. `@ultimat3/action` and `@ultimat3/query` run it on
+every input and refuse what it names as `X_INPUT_INVALID` (#1281); an output or a row is never walked.
 
 ## JSON Schema and coercion
 

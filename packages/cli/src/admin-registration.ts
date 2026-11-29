@@ -5,7 +5,7 @@
 // override nothing lists under `resources:` is a dead file. Performed here; where the admin is not
 // a `defineAdmin({ … })` this can add to, the finding names the two lines.
 
-import { ERROR_DOCS_URL, maskLiterals, stripComments } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals, stripComments } from '@ultimat3/core';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
 import type { Finding } from './output';
@@ -43,7 +43,7 @@ export const adminResourceUnwiredFinding = (
   code: 'X_ADMIN_RESOURCE_UNWIRED',
   cause: `${ADMIN_FILE} ${reason}, so the override ${entry.binding} is read by nothing and /admin/${entry.table} keeps its derived defaults`,
   fix: `import { ${entry.binding} } from '${entry.specifier}';   # at the top of ${ADMIN_FILE}, then resources: { ${entry.table}: ${entry.binding} } in its defineAdmin() call`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ADMIN_RESOURCE_UNWIRED'),
   at: ADMIN_FILE,
 });
 

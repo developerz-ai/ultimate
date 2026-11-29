@@ -96,7 +96,11 @@ export const config = defineRoute({
   // (`X_UI_INVALID_VALUE`) instead of observing at a bound nobody asked for; `CountUp` reaches
   // `inView` through its effect host, so the screen and its fix text ride in the island.
   // Raised 85.5kb → 86.5kb.
-  budget: { js: '86.5kb' },
+  // measured: 88629 B (2026-11-29; x verify --only budgets, against 88,209) — why: +420 B across
+  // the island and the inline runtime: `errorDocsUrl` validates a code before building a docs path
+  // (a `..` code escaped `/errors/`, PR #1406) and the major-32 error and input contracts it carries.
+  // Raised 86.5kb → 86.6kb.
+  budget: { js: '86.6kb' },
   load: async ({ url }): Promise<RunHealthData> => {
     // The kill switch first: switched off, the page does not exist and neither read is sent.
     assertCoded(

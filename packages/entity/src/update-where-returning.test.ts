@@ -313,7 +313,7 @@ describe('postgres statement', () => {
     const table = tableFor(tasks, postgresRepo(tasks));
     const filter = { id: id(1), status: 'open' };
     client.on('update', { rows: [], affected: 0 });
-    await asMember(() => table.updateWhere(filter, { status: 'closed' }));
+    await asMember(() => table.where(filter).updateAll({ status: 'closed' }));
     const counted = client.statements.at(-1);
     expect(await asMember(() => table.updateWhereReturning(filter, { status: 'closed' }))).toEqual(
       [],

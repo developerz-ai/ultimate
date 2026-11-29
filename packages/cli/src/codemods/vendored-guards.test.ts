@@ -5,13 +5,13 @@
 import { describe, expect, test } from 'bun:test';
 import { SHIPPED_GUARD_CONFIG } from '../guards-built-in';
 import { guardFormHash } from '../guards-vendored';
-import { repoUnboundedGuardFiles } from '../templates/guard-repo-unbounded';
 import {
   SHIPPED_GUARD_NAMES,
   shippedGuardSource,
   shippedGuardTest,
 } from '../templates/scaffold-guards';
 import { memoryCodemodApp } from './codemod';
+import { codemod as repoUnboundedError } from './repo-unbounded-error';
 import { codemod, vendoredGuardsCodemod } from './vendored-guards';
 
 const rule = (name: string): string => shippedGuardSource(name) ?? '';
@@ -79,12 +79,19 @@ describe('unit · codemod vendored-guards', () => {
     expect(severities(app.files)).toEqual({ 'raw-fetch': 'warning' });
   });
 
-  test("an older app's report-only repo-unbounded is a current form: a row, not an app guard", async () => {
-    const older = String(repoUnboundedGuardFiles('warning')[0]?.contents);
+  // The whole upgrade of an older app's report-only repo-unbounded: this codemod turns the copy
+  // into a "warning" row, and major 32's `repo-unbounded-error` lifts the row, so it gates.
+  test("an older app's report-only repo-unbounded ends up gating: a row, then no row", async () => {
+    const older = rule('repo-unbounded').replace(
+      'export const guard: Guard = {\n',
+      "export const guard: Guard = {\n  severity: 'warning',\n",
+    );
     const app = memoryCodemodApp({ ...vendoredTree(), 'guards/repo-unbounded.ts': older });
     await codemod.run(app);
     expect(app.files['guards/repo-unbounded.ts']).toBeUndefined();
     expect(severities(app.files)).toEqual({ 'repo-unbounded': 'warning' });
+    await repoUnboundedError.run(app);
+    expect(severities(app.files)).toEqual({});
   });
 
   test('a shipped guard a legacy app lacks stays report-only; one that ships report-only needs no row', async () => {

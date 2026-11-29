@@ -19,7 +19,7 @@ const withApp = async (run: (root: string) => Promise<void>): Promise<void> => {
 };
 
 describe('unit · x doctor, the agent kit', () => {
-  test('no marker is one warning naming the fix', async () => {
+  test('no marker is one finding naming the fix', async () => {
     await withApp(async (root) => {
       const warnings = await kitWarnings(root);
       expect(warnings.map((w) => [w.code, w.fix])).toEqual([['X_KIT_DRIFT', 'bunx x kit']]);

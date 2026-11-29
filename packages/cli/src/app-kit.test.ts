@@ -29,7 +29,6 @@ describe('unit · app kit verdict', () => {
   test('an app holding every managed file as rendered is clean', async () => {
     const verdict = await judgeKit(diskOf(CLEAN), MANAGED);
     expect(verdict.findings).toEqual([]);
-    expect(verdict.warnings).toEqual([]);
   });
 
   test('a missing managed file is X_KIT_DRIFT, fixed by bunx x kit', async () => {
@@ -74,11 +73,11 @@ describe('unit · app kit verdict', () => {
     ]);
   });
 
-  test('no marker: one warning, no findings, whatever the disk holds', async () => {
+  test('no marker: one X_KIT_DRIFT naming the marker and the fix, whatever the disk holds', async () => {
     const verdict = await judgeKit(diskOf({ '.claude/agents/audit.md': 'edited' }), MANAGED);
-    expect(verdict.findings).toEqual([]);
-    expect(verdict.warnings).toHaveLength(1);
-    expect(verdict.warnings[0]).toContain('fix: bunx x kit');
+    expect(verdict.findings.map((f) => [f.code, f.at, f.fix])).toEqual([
+      ['X_KIT_DRIFT', KIT_MARKER, 'bunx x kit'],
+    ]);
   });
 
   test('off switches an entry off: neither missing nor edited is a finding', async () => {

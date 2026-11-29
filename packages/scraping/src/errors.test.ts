@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   declaredErrorRetry,
   describeErrorCode,
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   isRetryableStatus,
   listErrorCodes,
   RETRYABLE_STATUSES,
@@ -162,14 +162,13 @@ describe('unit · docs', () => {
       wedged('https://shop.test', 30_000),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
+      expect(error.docs).toBe(errorDocsUrl(error.code));
     }
   });
 
   test('and every owned code resolves to that same link through the registry', () => {
     for (const code of SCRAPE_OWNED_ERROR_CODES) {
-      expect(describeErrorCode(code).docs, code).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs, code).toBe(errorDocsUrl(code));
       expect(describeErrorCode(code).title, code).toBe(SCRAPE_ERROR_TITLES[code]);
     }
   });

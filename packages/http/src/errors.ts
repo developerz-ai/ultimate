@@ -47,9 +47,7 @@ export const HTTP_ERROR_CODES = [...HTTP_OWNED_ERROR_CODES, ...HTTP_BORROWED_ERR
 export type HttpErrorCode = (typeof HTTP_ERROR_CODES)[number];
 
 // No `docs:` below. `UltimateError` fills it from `describeErrorCode(code).docs`, which is
-// `@ultimat3/core`'s `ERROR_DOCS_URL` — one page for every code, never one per code, because
-// `wiki/` is the framework's only public documentation surface and a code lives there in a TABLE
-// ROW, which has no anchor. The `https://ultimate.dev/errors/<code>` links this file built until
+// `@ultimat3/core`'s `errorDocsUrl(code)` — one page per code, served by the docs site. The `https://ultimate.dev/errors/<code>` links this file built until
 // 9.x answered 404, host included — and this package put them in `type` AND `docs` of every
 // problem document, so the dead link was on every 4xx and 5xx an app has ever served.
 

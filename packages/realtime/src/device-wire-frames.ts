@@ -46,7 +46,12 @@ export const DEVICE_WIRE_FIXTURES: readonly DeviceWireFixture[] = [
     'hello',
     `{"type":"hello","v":1,"heartbeatMs":10000,"maxFrameBytes":${DEVICE_FRAME_MAX_BYTES}}`,
   ),
-  down('hello-without-v-reads-as-1', '{"type":"hello","heartbeatMs":10000,"maxFrameBytes":262144}'),
+  // Refused, and more: a reader closes the socket with X_DEVICE_WIRE_VERSION, as for a newer `v`.
+  down(
+    'hello-without-v-closes',
+    '{"type":"hello","heartbeatMs":10000,"maxFrameBytes":262144}',
+    false,
+  ),
   down(
     'hello-newer-version-decodes',
     `{"type":"hello","v":${DEVICE_WIRE_VERSION + 1},"heartbeatMs":10000,"maxFrameBytes":262144}`,

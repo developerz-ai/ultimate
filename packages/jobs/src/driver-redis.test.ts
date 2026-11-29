@@ -325,7 +325,7 @@ describe('redisJobDriver', () => {
     );
     expect(await driver.heartbeat('j1', { visibilityTimeoutMs: 1_000 })).toBe(true);
     expect(sent.map((each) => [each.command, ...each.args.slice(2)])).toEqual([
-      ['ack', 'j1', 'w1', '2', String(AT), '0', '1'],
+      ['ack', 'j1', 'w1', '2', String(AT), '0', '1', ''],
       [
         'nack',
         'j1',

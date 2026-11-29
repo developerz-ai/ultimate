@@ -143,7 +143,7 @@ describe('redriveLostSettles', () => {
     expect(told[1]).toMatchObject({ outcome: 'completed', redriven: true, reason: 'lost' });
   });
 
-  test('a completion that returned a value owes nothing: told once, at most once', async () => {
+  test('a completion that returned a value is owed too, and re-driven with that value', async () => {
     const clock = fakeClock();
     const told: JobSettled<OrgInput, string | undefined>[] = [];
     const handle = hookedJob(told, false, 'sent');
@@ -151,11 +151,68 @@ describe('redriveLostSettles', () => {
     const claimed = await claimOne(driver);
     await executeJob({ driver, claimed, handle, ctx: context(), clock });
     expect(told).toMatchObject([{ outcome: 'completed', result: 'sent' }]);
-    // No debt was recorded, so none is paid and none is re-driven: the value is never stored.
-    expect(cleared).toEqual([]);
+    expect(cleared).toEqual([[claimed.id, claimed.claim]]);
+    // The clear was refused: the debt stands, and the leader hands the hook the stored value.
     clock.advance(GRACE_MS);
-    expect(await redriveLostSettles({ driver, context })).toBe(0);
-    expect(told).toHaveLength(1);
+    expect(await redriveLostSettles({ driver, context })).toBe(1);
+    expect(told[1]).toMatchObject({ outcome: 'completed', redriven: true, result: 'sent' });
+  });
+
+  test('a returned Date is the value live and its ISO string on the re-drive', async () => {
+    const clock = fakeClock();
+    const at = new Date(Date.UTC(2026, 10, 12, 9, 30));
+    const live: unknown[] = [];
+    const redriven: unknown[] = [];
+    const handle = job<OrgInput, Date>({
+      name: 'notifyOrg',
+      tenant: 'none',
+      input: passthrough,
+      idempotencyKey: ({ orgId }) => `notify:${orgId}`,
+      retry: { attempts: 1 },
+      run: () => Promise.resolve(at),
+      onSettled: (settled) => {
+        if (settled.outcome !== 'completed') return Promise.resolve();
+        if (settled.redriven === true) redriven.push(settled.result);
+        else live.push(settled.result, 'redriven' in settled, 'reason' in settled);
+        return Promise.resolve();
+      },
+    });
+    const { driver } = unpaid(memoryJobDriver({ clock }));
+    const claimed = await claimOne(driver);
+    await executeJob({ driver, claimed, handle, ctx: context(), clock });
+    expect(live).toEqual([at, false, false]);
+    expect(live[0]).toBeInstanceOf(Date);
+    clock.advance(GRACE_MS);
+    expect(await redriveLostSettles({ driver, context })).toBe(1);
+    expect(redriven).toEqual([at.toISOString()]);
+  });
+
+  test('a returned null survives the re-drive as null, not as undefined', async () => {
+    const clock = fakeClock();
+    const told: JobSettled<OrgInput, unknown>[] = [];
+    job<OrgInput, null>({
+      name: 'notifyOrg',
+      tenant: 'none',
+      input: passthrough,
+      idempotencyKey: ({ orgId }) => `notify:${orgId}`,
+      retry: { attempts: 1 },
+      run: () => Promise.resolve(null),
+      onSettled: (settled) => {
+        told.push(settled);
+        return Promise.resolve();
+      },
+    });
+    const driver = memoryJobDriver({ clock });
+    const claimed = await claimOne(driver);
+    await driver.ack(claimed.id, {
+      workerId: 'w1',
+      claim: claimed.claim,
+      owesSettle: true,
+      settleResult: 'null',
+    });
+    clock.advance(GRACE_MS);
+    expect(await redriveLostSettles({ driver, context })).toBe(1);
+    expect(told[0]).toMatchObject({ redriven: true, result: null });
   });
 
   test('a dead letter is owed too, and re-driven with its recorded failure', async () => {

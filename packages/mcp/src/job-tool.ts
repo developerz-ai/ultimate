@@ -37,7 +37,11 @@ export interface JobToolDef<TInput extends StandardSchemaV1 = StandardSchemaV1> 
   readonly jobInput?: (input: InferOutput<TInput>, ctx: Ctx) => unknown;
   /** Where the answer is read from, as the caller: the job writes where this query reads. */
   readonly result: AnyQuery;
-  /** The `result` query's input. Default: the tool's input. */
+  /**
+   * The `result` query's input, from the JOB's input (the stored row is all `job_status` holds).
+   * Default: the job's input, unchanged — so REQUIRED beside a `jobInput`, whose added keys the
+   * query does not declare and refuses (`X_INPUT_INVALID`, #1281).
+   */
   readonly resultInput?: (input: unknown) => unknown;
   /** How long to answer inline before `running`. Default 5,000 ms, at most 25,000. */
   readonly inlineMs?: number;
@@ -81,6 +85,15 @@ export function jobTool<TInput extends StandardSchemaV1 = StandardSchemaV1>(
   if (!Number.isSafeInteger(inlineMs) || inlineMs < 0 || inlineMs > JOB_TOOL_INLINE_CEILING_MS) {
     throw new McpJobToolInvalidError({
       reason: `was given inlineMs ${String(inlineMs)}; it must be a whole number of ms, 0 to ${String(JOB_TOOL_INLINE_CEILING_MS)}`,
+    });
+  }
+  // Refused here, not on the first poll: the default hands `result` the job's input, and a
+  // `jobInput` exists to make that differ from the tool's.
+  if (def.jobInput !== undefined && def.resultInput === undefined) {
+    throw new McpJobToolInvalidError({
+      reason:
+        "was given a jobInput and no resultInput, so result would be read with the job's input, carrying keys its schema does not declare",
+      fix: 'resultInput: (input) => { const { orgId, postId } = input as { orgId: string; postId: string }; return { orgId, postId }; }   # in the jobTool({ … }) declaration: keep jobInput, add this beside it, destructuring every key the result query declares (here orgId and postId) and none jobInput added',
     });
   }
   const resultInput = def.resultInput ?? ((input: unknown) => input);

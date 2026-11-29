@@ -2,7 +2,7 @@
 // standard URL, and each factory must actually throw the code it claims to own.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import {
   conflictingFieldNameError,
   invalidBrandTokenError,
@@ -43,8 +43,7 @@ describe('UI_ERROR_CODES', () => {
   // and no per-code anchor, so the code must NOT appear in the link.
   test('every code documents at the one page core declares', () => {
     for (const code of Object.values(UI_ERROR_CODES)) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

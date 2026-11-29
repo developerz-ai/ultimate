@@ -13,7 +13,7 @@ import {
 } from './identity-provider-cookie';
 import { decodeOidcState, encodeOidcState } from './identity-provider-oidc';
 import type { OAuthHandshake, OAuthProviderId } from './oauth';
-import { type HandshakeSealOptions, handshakeTtlMs, openHandshake } from './oauth-cookie';
+import { type HandshakeSealOptions, handshakeTtlMs } from './oauth-cookie';
 import { oauthStateInvalid } from './oauth-errors';
 import type { RequestLike } from './session';
 
@@ -26,14 +26,6 @@ import type { RequestLike } from './session';
  */
 export const handshakeCookieName = (provider: OAuthProviderId): string =>
   identityStateCookieName(provider);
-
-/**
- * The name, and the `sealHandshake` format, this family wrote up to 31.1. Read — never written —
- * so a handshake begun on an old pod finishes on a new one during the deploy. Its life is the
- * handshake TTL (10 min by default), so one release of reading it is the whole transition.
- * Delete with the fallback below in 32.0.0.
- */
-const LEGACY_HANDSHAKE_COOKIE_PREFIX = '__Host-x_oauth';
 
 export interface HandshakeCookieOptions extends HandshakeSealOptions {
   /**
@@ -66,27 +58,9 @@ export function handshakeCookie(
  * handshake that authorised it must not outlive it. A mismatched attribute set leaves a live twin.
  *
  * `provider` is required: clearing every provider's would cancel a login running in another tab.
- * A legacy `__Host-x_oauth_<p>` cookie is not cleared — one `Set-Cookie` names one cookie; it
- * expires on its own `Max-Age`, and the code it guarded is spent.
  */
 export const clearHandshakeCookie = (provider: OAuthProviderId, name?: string): string =>
   clearIdentityStateCookie(provider, 'GET', name);
-
-/** Opens the current format, else the legacy one; the first refusal is the one reported. */
-function open(sealed: string, provider: OAuthProviderId, options?: HandshakeSealOptions) {
-  const clock = options?.clock ?? systemClock;
-  try {
-    const ttlMs = handshakeTtlMs(options);
-    const state = openIdentityState(sealed, provider, { ...options, clock, ttlMs });
-    return decodeOidcState(provider, state).handshake;
-  } catch (refusal) {
-    try {
-      return openHandshake(sealed, provider, options);
-    } catch {
-      throw refusal;
-    }
-  }
-}
 
 /** Reads the cookie set on the redirect — by either leg — and returns the handshake. */
 export function readHandshakeCookie(
@@ -95,13 +69,15 @@ export function readHandshakeCookie(
   options?: HandshakeCookieOptions,
 ): OAuthHandshake {
   const header = request.headers.get('cookie');
-  const sealed =
-    readCookie(header, options?.name ?? handshakeCookieName(provider)) ??
-    (options?.name === undefined
-      ? readCookie(header, `${LEGACY_HANDSHAKE_COOKIE_PREFIX}_${provider}`)
-      : null);
+  const sealed = readCookie(header, options?.name ?? handshakeCookieName(provider));
   if (sealed === null) {
     throw oauthStateInvalid(provider, 'no handshake cookie arrived with the callback');
   }
-  return open(sealed, provider, options);
+  const clock = options?.clock ?? systemClock;
+  const state = openIdentityState(sealed, provider, {
+    ...options,
+    clock,
+    ttlMs: handshakeTtlMs(options),
+  });
+  return decodeOidcState(provider, state).handshake;
 }

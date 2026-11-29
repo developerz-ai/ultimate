@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { dbUnavailable } from '@ultimat3/db';
 import {
   emptyCatalog,
@@ -73,7 +73,7 @@ describe('checkSchemaDump', () => {
         code: 'X_SCHEMA_DUMP_DRIFT',
         cause: `${MIGRATIONS_DIR} holds migrations and ${SCHEMA_DUMP_DIR} does not exist: the schema dump was never generated`,
         fix: 'x db gen',
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_SCHEMA_DUMP_DRIFT'),
         at: SCHEMA_DUMP_DIR,
       },
     ]);
@@ -96,7 +96,7 @@ describe('checkSchemaDump', () => {
         code: 'X_SCHEMA_DUMP_DRIFT',
         cause: 'schema dump file 04_tables/posts.sql differs from what the migrations produce',
         fix: 'x db gen',
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_SCHEMA_DUMP_DRIFT'),
         at: `${SCHEMA_DUMP_DIR}/04_tables/posts.sql`,
       },
     ]);

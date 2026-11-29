@@ -6,7 +6,7 @@
 // to the file and never the directory. A component module beside its folder (`ui.tsx` + `ui/`) is
 // not a primitive's home, and `x g resource` writes exactly that pair.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { SourceFile } from './app-boundaries';
 import type { Finding } from './output';
 
@@ -39,7 +39,7 @@ export function siblingModuleFindings(files: readonly SourceFile[]): readonly Fi
         code: 'X_LAYOUT_SIBLING_MODULE',
         cause: `${path} sits beside the directory ${stem}/ — \`./${name}\` resolves to the file, and the directory form is the one layout`,
         fix: `x verify --only boundaries --json   # move each declaration in ${path} to ${stem}/<its-export-in-kebab-case>.ts, then delete ${path}`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_LAYOUT_SIBLING_MODULE'),
         at: path,
       },
     ];

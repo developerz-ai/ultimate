@@ -8,7 +8,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 // why: Bun ships no path API; `dirname`/`join` place the sibling the fix names.
 import { dirname, join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { appNameIssue } from './app-name';
 import { msg } from './messages';
 import type { CommandResult } from './output';
@@ -107,7 +107,7 @@ export function targetConflict(input: NewTarget): CommandResult | undefined {
           quoteArg(freeSibling(target, slug) ?? '<another-name>'),
           ...flags.filter((flag) => flag !== '--force'),
         ].join(' '),
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_GENERATE_CONFLICT'),
         at: target,
       },
     ],

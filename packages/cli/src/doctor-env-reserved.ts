@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { FrameworkEnvName } from '@ultimat3/core';
 import {
   APP_CONFIG_FILE,
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   findMasterKey,
   frameworkEnvEntry,
   readSecretsFile,
@@ -60,7 +60,7 @@ export function reservedEnvFindings(fact: AppEnvNamesFact): readonly Finding[] {
       cause: `${ENV_SCHEMA_EXPORT} in ${APP_CONFIG_FILE} declares ${name}, and ${what(name, entry)}`,
       // A rename, never an allow: a name meant for the framework needs no app declaration at all.
       fix: `edit ${APP_CONFIG_FILE}:${fact.lines?.get(name) ?? 1} — rename ${name} in ${ENV_SCHEMA_EXPORT} to ${APP_ENV_PREFIX}${name} (or delete it where the value is meant for @ultimat3/${entry.owner}); then: x env example --json && x doctor --json`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(ENV_NAME_RESERVED),
       at: APP_CONFIG_FILE,
     });
   }
@@ -71,7 +71,7 @@ export function reservedEnvFindings(fact: AppEnvNamesFact): readonly Finding[] {
       code: ENV_NAME_RESERVED,
       cause: `secrets.enc.json seals ${name}, and ${what(name, entry)}`,
       fix: `x secrets edit   # rename ${name} to ${APP_ENV_PREFIX}${name} unless the value is meant for @ultimat3/${entry.owner}; then: x doctor --json`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(ENV_NAME_RESERVED),
       at: 'secrets.enc.json',
     });
   }

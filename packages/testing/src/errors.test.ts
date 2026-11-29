@@ -3,7 +3,7 @@
 // registry actually reflects what TESTING_ERROR_TITLES declares.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import {
   FixtureUnknownError,
   fixtureUnknown,
@@ -49,7 +49,7 @@ describe(testName('unit', 'error code registry'), () => {
 
   test('every testing code documents at its own X_* url', () => {
     for (const code of TESTING_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

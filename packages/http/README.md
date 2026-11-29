@@ -611,10 +611,11 @@ middleware to add it.
 
 A problem document's `type` and `docs` answer different questions and are two different
 values. `type` is `problemTypeFor(code)` — `urn:ultimate:error:X_BODY_INVALID`, the RFC-9457
-identifier a client switches on, per code, with no host to resolve or rot. `docs` is
-`@ultimat3/core`'s `ERROR_DOCS_URL`, one wiki page for every code, because a code lives there
-in a table row and a table row has no anchor. Assert against `problemTypeFor` and
-`ERROR_DOCS_URL`, never against a copy of either string.
+identifier a client switches on, per code, with no host to resolve or rot, and is on every
+document. `docs` is optional: the error's own `docs` — for a framework code, `@ultimat3/core`'s
+`errorDocsUrl(code)`, the docs site's page for that code; for an app's code, only the link its
+declaration set, and absent from the JSON when it set none. Assert against `problemTypeFor` and
+`errorDocsUrl`, never against a copy of either string.
 
 An error's `meta` is **operator-only by default** and the document never carries it: that bag is
 where `bodyInvalid` keeps the excerpt the parser choked on, where the limiter keeps the internal

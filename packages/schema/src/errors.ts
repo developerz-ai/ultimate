@@ -4,6 +4,7 @@
 
 import { ULTIMATE_ERROR_BRAND } from './error-brand';
 import { SCHEMA_ERROR_CODES } from './error-codes';
+import { errorDocsUrl } from './error-docs';
 import { renderMetaRecord } from './render-meta';
 import type { SchemaIssueParams } from './schema-rules';
 import { formatIssues } from './standard';
@@ -54,18 +55,6 @@ function boundedCause(text: string): string {
 }
 
 /**
- * The same one URL `@ultimat3/core`'s `ERROR_DOCS_URL` holds. **Keep in sync**, and read the
- * reason there — briefly: `wiki/` is the only public documentation surface, codes live on that
- * page in table ROWS, and a table row has no anchor, so there is no per-code URL to build.
- *
- * Spelled out rather than imported for the same reason `singleLine` and the brand symbol above
- * are: `schema` and `core` are both tier 0, so `schema` may not import `core` (imports go DOWN,
- * never sideways). Neither tier-0 package can check the copy against its source, so the pin
- * belongs in `@ultimat3/cli` beside `single-line-pin.test.ts` — it is NOT written yet.
- */
-const ERROR_DOCS_URL = 'https://github.com/developerz-ai/ultimate/wiki/Error-Codes';
-
-/**
  * Derived, never re-typed: the declarations in `error-codes.ts` are the single source, so a title
  * edited there cannot fall out of step with what `SchemaError` renders locally.
  */
@@ -93,7 +82,8 @@ export interface SchemaErrorJSON {
   readonly title: string;
   readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  /** Absent when the error has no link: an app's code, with none set. */
+  readonly docs?: string | undefined;
   /** Always present, as on `UltimateErrorJSON` — a client never has to infer it. */
   readonly retry: 'terminal';
   readonly meta?: Readonly<Record<string, unknown>> | undefined;
@@ -111,7 +101,8 @@ export class SchemaError extends Error {
   readonly title: string;
   declare readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  /** The docs-site page for a code schema declares, or what the caller set; absent otherwise. */
+  readonly docs: string | undefined;
   /**
    * `terminal` on every instance: a value that does not match its schema does not match it on
    * attempt five. Carried HERE as well as in core's retry registry because `errorRetryOf` reads
@@ -143,14 +134,17 @@ export class SchemaError extends Error {
     this.code = code;
     this.title = title;
     this.fix = singleLine(init.fix);
-    this.docs = singleLine(init.docs ?? ERROR_DOCS_URL);
+    // A default link only for a code schema declares: the docs site has a page per framework code
+    // and none for an app's, the rule core's registry applies (`describeErrorCode`).
+    const docs = init.docs ?? (declared === undefined ? undefined : errorDocsUrl(init.code));
+    this.docs = docs === undefined ? undefined : singleLine(docs);
     this.meta = init.meta;
   }
 
   /** The same 3-line rendering as `UltimateError.format()`, escaped in the same place: neither. */
   format(options?: SchemaFormatOptions): string {
     const lines = [`${this.code}: ${this.title}`, `  cause: ${this.cause}`, `  fix:   ${this.fix}`];
-    if (options?.docs === true) lines.push(`  docs:  ${this.docs}`);
+    if (options?.docs === true && this.docs !== undefined) lines.push(`  docs:  ${this.docs}`);
     return lines.join('\n');
   }
 
@@ -160,7 +154,7 @@ export class SchemaError extends Error {
       title: this.title,
       cause: this.cause,
       fix: this.fix,
-      docs: this.docs,
+      ...(this.docs === undefined ? {} : { docs: this.docs }),
       retry: this.retry,
       // A schema error's `meta` can hold what the caller sent; a `bigint` or a cycle in it threw
       // here, at `--json` render time, one layer past a constructor that had already succeeded.

@@ -18,7 +18,6 @@ const routes: readonly PwaRoute[] = [
     offline: 'precache',
     revision: 'r2',
     bytes: 4_096,
-    dataUrl: '/_x/data/pricing.json',
   },
   { path: '/blog/:slug', surface: 'site', mode: 'isr', offline: 'precache', dynamic: true },
   { path: '/dashboard', surface: 'app', mode: 'stream', offline: 'runtime' },
@@ -26,25 +25,34 @@ const routes: readonly PwaRoute[] = [
 ];
 
 describe('buildPrecacheManifest', () => {
-  test('contains exactly the precache routes, their data, the shell and the fallback', () => {
+  test('contains exactly the precache routes and the fallback', () => {
     const manifest = buildPrecacheManifest({
       buildId: 'b1',
       routes,
-      shellUrl: '/_x/shell.html',
-      shellRevision: 's1',
       offlineFallbackUrl: '/offline',
     });
 
-    expect(manifest.entries.map((e) => e.url)).toEqual([
-      '/',
-      '/_x/data/pricing.json',
-      '/_x/shell.html',
-      '/offline',
-      '/pricing',
-    ]);
+    expect(manifest.entries.map((e) => e.url)).toEqual(['/', '/offline', '/pricing']);
     // runtime and network-only routes are never precached
     expect(manifest.entries.some((e) => e.url === '/dashboard')).toBe(false);
     expect(manifest.entries.some((e) => e.url === '/legal')).toBe(false);
+  });
+
+  test('the shell trio and `dataUrl` are gone: a hand-built one adds no entry', () => {
+    const withData = buildPrecacheManifest({
+      buildId: 'b1',
+      // @ts-expect-error `PwaRoute.dataUrl` left in 32.0.0
+      routes: [{ ...routes[0], dataUrl: '/_x/data/home.json' }],
+    });
+    expect(withData.entries.map((e) => e.url)).toEqual(['/']);
+
+    const withShell = buildPrecacheManifest({
+      buildId: 'b1',
+      routes: [],
+      // @ts-expect-error `shellUrl` left in 32.0.0
+      shellUrl: '/_x/shell.html',
+    });
+    expect(withShell.entries).toEqual([]);
   });
 
   /**

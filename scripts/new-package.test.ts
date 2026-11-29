@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { PACKAGE_FILES } from '@ultimat3/cli';
+import { errorDocsUrl } from '@ultimat3/core';
 import { checkDocTestPaths } from './doc-test-paths';
 import { registerIn } from './lib/error-code-plan';
 import { allowedTiersFor, TIERS } from './lib/tiers';
@@ -78,17 +79,34 @@ describe('unit · a scaffolded package documents its OWN boundary', () => {
    * The `docs:` line is the assertion that CHANGED, and it changed because it was wrong: this
    * template wrote `https://ultimate.dev/errors/<code>` into every package it ever scaffolded and
    * that host answers 404. `UltimateError`'s constructor resolves the registered descriptor, whose
-   * default is `ERROR_DOCS_URL` — so the correct template emits no `docs:` at all, and a test
+   * default is `errorDocsUrl` — so the correct template emits no `docs:` at all, and a test
    * pinning the old one was pinning the defect.
    */
   test('the scaffolded error class carries a namespaced code and NO docs url', () => {
     const errors = fileNamed('widget-set', 1, 'src/errors.ts');
     expect(errors).toContain("'X_WIDGET_SET_INVALID'");
     expect(errors).toContain('extends UltimateError');
-    expect(errors).not.toContain('ultimate.dev');
+    expect(errors).not.toMatch(/ultimate\.dev(?![\w-])/);
     // The CONSTRUCTOR call, not the word: the file's own header explains why the line is absent,
     // and asserting the word never appears would forbid it saying so.
     expect(errors).not.toContain("docs: '");
+  });
+
+  /**
+   * Run, not read: the emitted registration is what gives the class its docs page. Without
+   * `owner: 'framework'` a registered code links nothing, so the class carrying no `docs:` would
+   * carry no link at all. A child process, so the code never lands in this one's registry.
+   */
+  test('the emitted registration links the scaffolded error to its framework docs page', () => {
+    const errors = fileNamed('widget-set', 1, 'src/errors.ts');
+    expect(errors).toContain("\n  { owner: 'framework' },\n);\n");
+    const probe = `${errors}\nconsole.log(JSON.stringify(new WidgetSetInvalidError({ cause: 'c', fix: 'x help' }).docs));\n`;
+    const run = Bun.spawnSync([process.execPath, '-e', probe], {
+      cwd: import.meta.dir,
+      timeout: 30_000,
+    });
+    expect(run.stderr.toString()).toBe('');
+    expect(JSON.parse(run.stdout.toString())).toBe(errorDocsUrl('X_WIDGET_SET_INVALID'));
   });
 });
 

@@ -22,7 +22,6 @@ import {
 import { fixProblem } from './error-contract';
 import { GUARD_VENDORED_CODE } from './guards-built-in';
 import { resolvingEdit } from './guards-vendored';
-import { repoUnboundedGuardFiles } from './templates/guard-repo-unbounded';
 import { SHIPPED_GUARD_NAMES, shippedGuardSource } from './templates/scaffold-guards';
 
 const template = (name: string): string => shippedGuardSource(name) ?? '';
@@ -59,12 +58,19 @@ describe('unit · x doctor · copies of shipped guards', () => {
     ]);
   });
 
-  test("an older app's report-only repo-unbounded copy is a current form, not an edit", () => {
-    const reportOnly = String(repoUnboundedGuardFiles('warning')[0]?.contents);
+  // Major 32: `repo-unbounded` gates everywhere, so the report-only copy an older app held is no
+  // longer a current form — an edit, which `x upgrade` lifts (`repo-unbounded-error`).
+  test("an older app's report-only repo-unbounded copy is an edit, not a current form", () => {
+    const reportOnly = template('repo-unbounded').replace(
+      'export const guard: Guard = {\n',
+      "export const guard: Guard = {\n  severity: 'warning',\n",
+    );
     expect(reportOnly).toContain("severity: 'warning',");
-    expect(
-      vendoredShippedGuards([{ path: 'guards/repo-unbounded.ts', source: reportOnly }]),
-    ).toEqual([{ name: 'repo-unbounded', path: 'guards/repo-unbounded.ts', identical: true }]);
+    const [copy] = vendoredShippedGuards([
+      { path: 'guards/repo-unbounded.ts', source: reportOnly },
+    ]);
+    expect(copy).toMatchObject({ name: 'repo-unbounded', identical: false });
+    expect(copy?.diff).toContain("+  severity: 'warning',");
   });
 
   test('the probe reads the directory the gate reads, and never counts a test as a guard', async () => {

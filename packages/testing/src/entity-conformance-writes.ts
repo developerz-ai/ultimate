@@ -144,7 +144,7 @@ const undefinedIsAbsent: readonly EntityDriverCheck[] = [
   }),
   checkOver({ notes }, 'updateWhere keeps a column the patch names as undefined', async (db) => {
     await db.notes.insert({ id: ID, title: 'kept', body: 'kept body' });
-    await db.notes.updateWhere({ id: ID }, { title: 'moved', body: undefined });
+    await db.notes.where({ id: ID }).updateAll({ title: 'moved', body: undefined });
     expect(await db.notes.where({ id: ID }).one()).toEqual({
       id: ID,
       title: 'moved',
@@ -205,7 +205,7 @@ const keysAreKept: readonly EntityDriverCheck[] = [
       await db.notes.insert({ id: idAt(1), title: 'one', body: 'same' });
       await db.notes.insert({ id: idAt(2), title: 'two', body: 'same' });
       expect(
-        await duplicate(() => db.notes.updateWhere({ body: 'same' }, { id: idAt(3) })),
+        await duplicate(() => db.notes.where({ body: 'same' }).updateAll({ id: idAt(3) })),
       ).toEqual(DUPLICATE);
       const kept = (await db.notes.all()).map((row) => [row.id, row.title, row.body]).sort();
       expect(kept).toEqual([
@@ -221,7 +221,7 @@ const keysAreKept: readonly EntityDriverCheck[] = [
       await db.countries.insert({ id: idAt(1), iso: 'AA', name: 'Same' });
       await db.countries.insert({ id: idAt(2), iso: 'BB', name: 'Same' });
       expect(
-        await duplicate(() => db.countries.updateWhere({ name: 'Same' }, { iso: 'ZZ' })),
+        await duplicate(() => db.countries.where({ name: 'Same' }).updateAll({ iso: 'ZZ' })),
       ).toEqual(DUPLICATE);
       const kept = (await db.countries.all()).map((row) => [row.id, row.iso]).sort();
       expect(kept).toEqual([

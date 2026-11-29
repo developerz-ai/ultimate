@@ -1,22 +1,15 @@
-// Single responsibility: say, in development and test, that a LIVE window is ordered by a text column
-// the database orders by its collation while the matcher places a patched row by code point
-// (`@ultimat3/entity`'s `byCodePoint`, Postgres' `C`). Refusing is a break, so it waits for `next`;
-// until then it is one `log.record` warning per query, carrying `X_LIVE_ORDER_COLLATION`.
+// Single responsibility: refuse, at subscribe, a LIVE window ordered by a text column the database
+// orders by its collation while the matcher places a patched row by code point
+// (`@ultimat3/entity`'s `byCodePoint`, Postgres' `C`): `X_LIVE_ORDER_COLLATION`.
 
-import { DEFAULT_ENVIRONMENT, logger, tryResolveEnvironment } from '@ultimat3/core';
+import { UltimateError } from '@ultimat3/core';
 import { entityForTable } from '@ultimat3/entity';
 import type { QueryShape } from './shape';
-
-/** The one log message this writes: a subscriber matches `log.record`'s `message` against it. */
-export const LIVE_ORDER_COLLATION = 'query.live.order_collation';
 
 /** The kinds Postgres orders by a collation. Every other kind orders the same in both readers. */
 const COLLATED = new Set(['text', 'char']);
 
-/** Once per query definition, never per subscribe: the declaration is what the author changes. */
-const warned = new WeakSet<object>();
-
-/** The order key the two readers disagree on, and whether its builder offers `.collate('C')`. */
+/** The order key the two readers disagree on, and the two ways out the entity really offers. */
 export interface DivergentOrderKey {
   readonly column: string;
   /**
@@ -25,6 +18,35 @@ export interface DivergentOrderKey {
    * one, so the fix printed for them is a different order key, never a call that does not exist.
    */
   readonly collatable: boolean;
+  /** The column's own `text(…)` call, its length bound kept — what `.collate('C')` is appended to. */
+  readonly declaration?: string;
+  /** A column of the same entity both readers order alike, when it declares one. */
+  readonly alternative?: string;
+}
+
+/** The kinds both readers order alike, best order key first: an instant, then a number, then an id. */
+const AGREED: readonly string[] = ['timestamptz', 'date', 'integer', 'bigint', 'numeric', 'uuid'];
+
+type Columns = NonNullable<ReturnType<typeof entityForTable>>['$columns'];
+
+/**
+ * The best key the matcher and Postgres order alike, other than `except` — a `text().collate('C')`
+ * column last. A sealed column is ciphertext, no order key at all. `undefined`: the entity has none.
+ */
+function agreedKey(columns: Columns, except: string): string | undefined {
+  let best: string | undefined;
+  let rank: number = AGREED.length + 1;
+  for (const [key, column] of Object.entries(columns)) {
+    const meta = column.$meta;
+    if (key === except || meta.sealed !== undefined) continue;
+    const codePoint = COLLATED.has(meta.kind) && meta.collation === 'C';
+    const at = codePoint ? AGREED.length : AGREED.indexOf(meta.kind);
+    if (at >= 0 && at < rank) {
+      best = key;
+      rank = at;
+    }
+  }
+  return best;
 }
 
 /**
@@ -41,42 +63,45 @@ export function divergentOrderKey(shape: QueryShape): DivergentOrderKey | undefi
     const meta = column?.$meta;
     if (meta !== undefined && COLLATED.has(meta.kind) && meta.collation !== 'C') {
       // The builder's own surface, read as a value: no `ColumnMeta` field restates what it is.
+      const collatable = typeof Reflect.get(column ?? {}, 'collate') === 'function';
+      const alternative = agreedKey(columns, key.column);
       return {
         column: key.column,
-        collatable: typeof Reflect.get(column ?? {}, 'collate') === 'function',
+        collatable,
+        ...(collatable
+          ? { declaration: meta.length === undefined ? 'text()' : `text({ max: ${meta.length} })` }
+          : {}),
+        ...(alternative === undefined ? {} : { alternative }),
       };
     }
   }
   return undefined;
 }
 
-/**
- * Called by `toLiveQuery` at subscribe time. Silent in staging and production — the warning is for
- * the author, and staging exists to behave as production does — and after the first warning for
- * the same `target`. `env` is the test seam.
- */
-export function reportLiveOrderCollation(
-  target: object,
-  name: string,
-  shape: QueryShape,
-  env?: Readonly<Record<string, string | undefined>>,
-): void {
-  if (warned.has(target)) return;
-  const at = tryResolveEnvironment(env === undefined ? undefined : { env }) ?? DEFAULT_ENVIRONMENT;
-  if (at !== 'development' && at !== 'test') return;
+/** A window ordered by text would be patched into a place the next read does not put the row. */
+export class QueryLiveOrderCollationError extends UltimateError {
+  constructor(name: string, entity: string, divergent: DivergentOrderKey) {
+    const { column, collatable, declaration, alternative } = divergent;
+    const reorder =
+      alternative === undefined
+        ? `declare a non-text order key in entity ${entity} — createdAt: timestamp().defaultNow() — then x db gen "${entity} createdAt", and order live query "${name}" by it: .orderBy('createdAt')`
+        : `order live query "${name}" by a key both readers order alike: .orderBy('${alternative}')`;
+    const collate = `${column}: ${declaration ?? 'text()'}.collate('C')  # append .collate('C') to the existing declaration in entity ${entity}, its other modifiers kept, then x db gen "${entity} ${column} collate C"`;
+    super({
+      code: 'X_LIVE_ORDER_COLLATION',
+      cause: `live query "${name}" is ordered by the text column ${entity}.${column}, which Postgres orders by its collation and the live matcher by code point, so a patched row can land where the next read does not put it`,
+      fix: !collatable
+        ? reorder
+        : alternative === undefined
+          ? collate
+          : `${collate} — or ${reorder}`,
+    });
+  }
+}
+
+/** Called by `toLiveQuery` at subscribe time, in every environment: refuses a divergent order key. */
+export function assertLiveOrderCollation(name: string, shape: QueryShape): void {
   const divergent = divergentOrderKey(shape);
-  if (divergent === undefined) return;
-  const { column, collatable } = divergent;
-  const reorder = `order live query "${name}" by a non-text key: .orderBy('createdAt', 'desc').orderBy('id')`;
-  warned.add(target);
-  logger.warn(LIVE_ORDER_COLLATION, {
-    code: 'X_LIVE_ORDER_COLLATION',
-    query: name,
-    entity: shape.entity,
-    column,
-    cause: `live query "${name}" is ordered by the text column ${shape.entity}.${column}, which Postgres orders by its collation and the live matcher by code point, so a patched row can land where the next read does not put it`,
-    fix: collatable
-      ? `${column}: text().collate('C')  # in entity ${shape.entity}, then x db gen "${shape.entity} ${column} collate C" — or ${reorder}`
-      : reorder,
-  });
+  if (divergent !== undefined)
+    throw new QueryLiveOrderCollationError(name, shape.entity, divergent);
 }

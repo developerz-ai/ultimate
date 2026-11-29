@@ -131,7 +131,7 @@ describe.each(DRIVERS)('one millisecond, many versions — %s', (_, driver) => {
     const db = database({ notes }, { driver: driver() });
     await asMember(() => db.notes.insert({ id: ID, orgId: ORG, title: 'zebra', shelf: 'a' }));
     await asMember(() => db.notes.update(ID, { title: 'quokka' }));
-    await asMember(() => db.notes.updateWhere({ shelf: 'a' }, { title: 'lantern' }));
+    await asMember(() => db.notes.where({ shelf: 'a' }).updateAll({ title: 'lantern' }));
     await settle();
     expect(await hits(index, 'lantern')).toEqual([ID]);
   });

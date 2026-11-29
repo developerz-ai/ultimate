@@ -9,6 +9,7 @@ import { queryHash } from '@ultimat3/query';
 import { RingChangeBuffer } from './change-buffer';
 import { type ChangeEvent, formatLsn } from './changefeed';
 import { makeCursor, type ResumeSource } from './cursor';
+import { signCursor } from './cursor-sign';
 import type { JsonValue, LiveRow, RowPatch } from './json';
 import type { LiveQueryDefinition, SnapshotResult } from './live-contract';
 import { LiveQueryRegistry } from './live-query';
@@ -337,7 +338,11 @@ describe('a delta resume decides about whole rows', () => {
       socket: bob.socket,
       name: 'liveFeed',
       input,
-      cursor: makeCursor(qid, formatLsn(1), rows, 1_000),
+      // Signed as the node would have handed it to bob: an unsigned cursor is a cold start.
+      cursor: signCursor(makeCursor(qid, formatLsn(1), rows, 1_000), {
+        sid: 'any',
+        actor: bob.socket.actor,
+      }),
     });
 
     if (frame.type !== 'patch') expect.unreachable('expected a patch frame');

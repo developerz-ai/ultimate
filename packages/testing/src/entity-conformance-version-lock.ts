@@ -125,11 +125,11 @@ const filtered: readonly EntityDriverCheck[] = [
     async (db, raw) => {
       await seed(db);
       await inOrg(ORG, async () => {
-        await db.docs.updateWhere({ id: D1 }, { title: 'a' });
+        await db.docs.where({ id: D1 }).updateAll({ title: 'a' });
         await db.docs.where({ title: 'a' }).updateAll({ title: 'b' });
       });
       const named = await inOrg(ORG, async () => [
-        await codeOf(() => db.docs.updateWhere({ id: D1 }, { title: 'x', lockVersion: 9 })),
+        await codeOf(() => db.docs.where({ id: D1 }).updateAll({ title: 'x', lockVersion: 9 })),
         await codeOf(() => db.docs.where({ id: D1 }).updateAll({ title: 'x', lockVersion: 9 })),
       ]);
       expect(named).toEqual([INVALID, INVALID]);

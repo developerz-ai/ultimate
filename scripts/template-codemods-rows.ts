@@ -73,6 +73,13 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     since: '31.53.0',
     none: 'the five new guards run built in as warnings in an existing app; only x new writes their error rows into guards/shipped.json, because a stricter row written on upgrade would be a break on 31.x',
   })),
+  // Major 32: the motion, effect and repo-unbounded guards gate in every app; `motion-guards-error`
+  // and `repo-unbounded-error` lift an app's warning rows and report-only vendored copies.
+  ...['guards/shipped.json', 'packages/cli/src/templates/scaffold-guards.ts'].map((template) => ({
+    template,
+    since: '32.0.0',
+    codemod: 'motion-guards-error',
+  })),
   ...['x.verify.json', 'packages/cli/src/templates/scaffold-verify-floor.ts'].map((template) => ({
     template,
     since: '31.53.0',

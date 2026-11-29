@@ -4,7 +4,7 @@
 // NAME belongs in the cause, which is what finds the file; the PERMISSION's shape belongs in the fix.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, statedDelayMs } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, statedDelayMs } from '@ultimat3/core';
 import {
   ActionDeniedError,
   ActionDuplicateError,
@@ -58,9 +58,8 @@ describe('unit · docs', () => {
       new IdempotencyConflictError('k1', 'payload-mismatch'),
     ];
     for (const error of errors) {
-      expect(error.docs, error.code).toBe(ERROR_DOCS_URL);
-      expect(error.docs, error.code).not.toContain(error.code);
-      expect(describeErrorCode(error.code).docs, error.code).toBe(ERROR_DOCS_URL);
+      expect(error.docs, error.code).toBe(errorDocsUrl(error.code));
+      expect(describeErrorCode(error.code).docs, error.code).toBe(errorDocsUrl(error.code));
     }
   });
 });

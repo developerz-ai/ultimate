@@ -4,7 +4,7 @@
 // would replace `X_MIGRATION_IRREVERSIBLE`'s exact `--allow-destructive` line with `x doctor`.
 
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL, UltimateError } from '@ultimat3/core';
+import { errorDocsUrl, UltimateError } from '@ultimat3/core';
 import { stepFinding } from './db-finding';
 
 describe('stepFinding', () => {
@@ -27,7 +27,7 @@ describe('stepFinding', () => {
       code: 'X_DB_GEN_FAILED',
       cause: 'Error: connection refused',
       fix: 'x doctor --json',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_DB_GEN_FAILED'),
     });
   });
 

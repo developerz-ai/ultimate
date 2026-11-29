@@ -47,7 +47,7 @@ async function eraseTarget(step: StepApi, reader: SubjectReader, target: Subject
   }
 }
 
-/** One write per parent key in the page: `deleteWhere`/`updateWhere`, the repository's own. */
+/** One write per parent key in the page: `deleteAll`/`updateAll` on the filtered chain. */
 async function treatPage(
   reader: SubjectReader,
   step: SubjectStep,
@@ -60,9 +60,9 @@ async function treatPage(
     const filter = { [property]: value };
     count +=
       step.treatment === 'delete'
-        ? await table.deleteWhere(filter)
+        ? await table.where(filter).deleteAll()
         : typeof step.treatment === 'object' && 'anonymize' in step.treatment
-          ? await table.updateWhere(filter, step.treatment.anonymize)
+          ? await table.where(filter).updateAll(step.treatment.anonymize)
           : 0;
   }
   return count;
@@ -158,7 +158,7 @@ export async function subjectErasePass(
       await stepApi.run(`unlink:${unlink.entity}.${unlink.property}:${n}`, async () => {
         const table = reader.table(unlink.entity);
         for (const value of values) {
-          await table.updateWhere({ [unlink.property]: value }, { [unlink.property]: null });
+          await table.where({ [unlink.property]: value }).updateAll({ [unlink.property]: null });
         }
         return null;
       });

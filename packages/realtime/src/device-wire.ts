@@ -16,8 +16,9 @@ export const DEVICE_FRAME_MAX_BYTES = 256 * 1024;
 /**
  * The device wire's version, spoken in the node's `hello` (`v`). A node newer than an agent says so
  * there, and the agent refuses with `X_DEVICE_WIRE_VERSION` instead of misreading a frame. An
- * additive optional field never bumps it; a changed or removed one does. A hello with no `v` is a
- * node from before the field existed and reads as 1.
+ * additive optional field never bumps it; a changed or removed one does. A hello with no `v` is
+ * closed the same way: guessing which version an unversioned node speaks is the misreading this
+ * number exists to prevent.
  */
 export const DEVICE_WIRE_VERSION = 1;
 
@@ -86,7 +87,7 @@ export function decodeNodeFrame(text: string): DeviceOutbound | undefined {
     case 'hello': {
       const { heartbeatMs, maxFrameBytes } = raw;
       if (typeof heartbeatMs !== 'number' || typeof maxFrameBytes !== 'number') return undefined;
-      const v = Object.hasOwn(raw, 'v') ? raw['v'] : 1;
+      const { v } = raw;
       if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return undefined;
       return { type: 'hello', v, heartbeatMs, maxFrameBytes };
     }
@@ -109,6 +110,16 @@ export function decodeNodeFrame(text: string): DeviceOutbound | undefined {
     default:
       return undefined;
   }
+}
+
+/**
+ * A node `hello` with no `v` key at all — a node from before the field. `decodeNodeFrame` refuses
+ * it like any frame it does not speak; the agent asks this of a refused frame, because a hello it
+ * cannot place is a wire to close on (`X_DEVICE_WIRE_VERSION`), not one to sit on without a beat.
+ */
+export function isUnversionedHello(text: string): boolean {
+  const raw = parseJson(text);
+  return isJsonObject(raw) && raw['type'] === 'hello' && !Object.hasOwn(raw, 'v');
 }
 
 /** A request on its way to the node that holds the device. */

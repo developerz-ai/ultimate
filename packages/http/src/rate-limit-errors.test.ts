@@ -3,7 +3,7 @@
 // it says about the bucket it hit is disclosure.
 
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { HttpError } from './errors';
 import {
   rateLimited,
@@ -25,7 +25,7 @@ describe('rateLimited', () => {
     expect(error.meta?.['key']).toBe('posts.create|org:o_9fd21');
     expect(error.cause).toContain('7s');
     expect(error.fix).toContain('configureHttp({ rateLimit: { buckets } })');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 

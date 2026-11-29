@@ -13,7 +13,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun ships no path joiner of its own, and this path is built to be probed, never opened.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { EntityDescriptionLike, UnrenderedDeclaration } from '@ultimat3/db';
 import {
   declaredSchema,
@@ -34,7 +34,6 @@ import {
 import { MIGRATIONS_DIR, readMigrations } from './migrations';
 import type { Finding } from './output';
 import { findingFrom } from './output';
-import { settledDescriptions } from './redundant-indexes';
 import { appRowSecurity, type RowSecurityWanted, rowSecurityFindings } from './row-security-wanted';
 import { diffDeclaredSchema, type SchemaDifference } from './schema-diff';
 import { quoteArg } from './shell-quote';
@@ -57,9 +56,8 @@ export type DeclaredEntities = (
 export const appEntities: DeclaredEntities = async (root) => {
   const app = await loadApp(root);
   if (app.findings.length > 0) return undefined;
-  // What `x db gen` diffed (`settledDescriptions`): a covered index `--drop-redundant` dropped is
-  // still described by its entity, and reading the raw registry would report it as unmigrated.
-  return settledDescriptions(registeredEntities(), await readMigrations(root), false);
+  // What `x db gen` diffs: each entity's description, a covered implicit index already left out.
+  return registeredEntities().map((entry) => entry.describe());
 };
 
 /**
@@ -137,8 +135,20 @@ function findingFor(difference: SchemaDifference, repair: Repair): Finding {
   const stated = schemaDifferenceCause(difference);
   const cause = repair.why === undefined ? stated : `${stated} — ${repair.why}`;
   return difference.direction === 'unmigrated'
-    ? { code: 'X_DB_SCHEMA_UNMIGRATED', cause, fix, docs: ERROR_DOCS_URL, at: MIGRATIONS_DIR }
-    : { code: 'X_DB_SCHEMA_UNDECLARED', cause, fix, docs: ERROR_DOCS_URL, at: MIGRATIONS_DIR };
+    ? {
+        code: 'X_DB_SCHEMA_UNMIGRATED',
+        cause,
+        fix,
+        docs: errorDocsUrl('X_DB_SCHEMA_UNMIGRATED'),
+        at: MIGRATIONS_DIR,
+      }
+    : {
+        code: 'X_DB_SCHEMA_UNDECLARED',
+        cause,
+        fix,
+        docs: errorDocsUrl('X_DB_SCHEMA_UNDECLARED'),
+        at: MIGRATIONS_DIR,
+      };
 }
 
 /**
@@ -165,7 +175,12 @@ export async function checkSnapshotDrift(
   // the second `create table` a replay refuses. It needs no entity, so a load failure hides nothing.
   const fork = migrationFork(migrations);
   if (fork !== undefined) {
-    return [{ ...findingFrom(migrationForked(fork)), docs: ERROR_DOCS_URL, at: MIGRATIONS_DIR }];
+    return [
+      {
+        ...findingFrom(migrationForked(fork)),
+        at: MIGRATIONS_DIR,
+      },
+    ];
   }
   const entities = await declared(root);
   if (entities === undefined) return [];

@@ -32,15 +32,15 @@ export type {
   TimelineSpan,
 } from './facts';
 export { type DevPanel, type PanelPayload, panelPayload } from './panel';
-export { type CachePanelData, cachePanel } from './panel-cache';
-export { assertReadOnly, type DbPanelData, dbPanel, type ReadOnlyVerdict } from './panel-db';
-export { type JobsPanelData, jobsPanel } from './panel-jobs';
-export { type LivePanelData, livePanel } from './panel-live';
-export { type MailPanelData, mailPanel } from './panel-mail';
-export { type ManifestPanelData, manifestPanel } from './panel-manifest';
-export { type PolicyPanelData, policyPanel } from './panel-policy';
-export { type RoutesPanelData, routesPanel } from './panel-routes';
-export { type TimelinePanelData, timelinePanel } from './panel-timeline';
+export type { CachePanelData } from './panel-cache';
+export { assertReadOnly, type DbPanelData, type ReadOnlyVerdict } from './panel-db';
+export type { JobsPanelData } from './panel-jobs';
+export type { LivePanelData } from './panel-live';
+export type { MailPanelData } from './panel-mail';
+export type { ManifestPanelData } from './panel-manifest';
+export type { PolicyPanelData } from './panel-policy';
+export type { RoutesPanelData } from './panel-routes';
+export type { TimelinePanelData } from './panel-timeline';
 export {
   assertDevOnly,
   DEV_BASE_PATH,

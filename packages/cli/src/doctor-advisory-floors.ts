@@ -5,7 +5,7 @@
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 
@@ -127,7 +127,7 @@ export async function advisoryFloorFindings(
           row.via === 'app'
             ? ['bun', 'add', '--exact', `${quoteArg(row.name)}@${row.floor}`].join(' ')
             : ['bun', 'update', ...transitive].join(' '),
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl(ADVISORY_FLOOR_UNMET),
         at: 'bun.lock',
       },
     ];

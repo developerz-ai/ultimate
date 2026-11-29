@@ -2,7 +2,7 @@
 // carries the command that fixes it; a diagnostic that only describes a problem has handed the
 // work back to the reader.
 
-import { ENV_EXAMPLE_PATH, ERROR_DOCS_URL } from '@ultimat3/core';
+import { ENV_EXAMPLE_PATH, errorDocsUrl } from '@ultimat3/core';
 import { REQUIRED_BUN, versionAtLeast } from './app-root';
 import { doctorSpec } from './cmd-doctor-spec';
 import { pendingCodemodFindings } from './codemods/pending';
@@ -44,8 +44,8 @@ export type { DoctorProbe } from './doctor-probe';
 
 const finding = (code: string, cause: string, fix: string, at?: string): Finding =>
   at === undefined
-    ? { code, cause, fix, docs: ERROR_DOCS_URL }
-    : { code, cause, fix, docs: ERROR_DOCS_URL, at };
+    ? { code, cause, fix, docs: errorDocsUrl(code) }
+    : { code, cause, fix, docs: errorDocsUrl(code), at };
 
 /** The file `x doctor` reports missing, and the one the reader creates. */
 export const ENV_DEVELOPMENT = '.env.development';

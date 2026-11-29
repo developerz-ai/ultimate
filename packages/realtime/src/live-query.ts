@@ -79,12 +79,7 @@ export class LiveQueryRegistry {
     return this.#gate.gateFailures;
   }
 
-  /** `live.cursors_unsigned`: resumes from a cursor with no sig — a client older than #1280. */
-  get unsignedCursors(): number {
-    return this.#trust.unsignedCursors;
-  }
-
-  /** `live.cursors_refused`: cursors whose sig was not their own, each answered a cold start. */
+  /** `live.cursors_refused`: cursors without a sig minted for them, each answered a cold start. */
   get cursorsRefused(): number {
     return this.#trust.cursorsRefused;
   }
@@ -249,7 +244,7 @@ export class LiveQueryRegistry {
     //
     // Nor is a cursor whose `sig` is not its own: its ids are read as rows this subscriber HOLDS,
     // and a forged one is handed that row's `delete`. Asked last, so only a cursor that would
-    // otherwise resume is counted. One with no sig is a client older than the signature: resumed.
+    // otherwise resume is counted. One with no sig at all is refused the same: it is client data.
     const who: Subscriber = { sid, actor: args.socket.actor };
     if (
       args.cursor &&

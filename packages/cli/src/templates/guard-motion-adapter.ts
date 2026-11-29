@@ -1,9 +1,7 @@
 // The `motion-adapter` guard: motion and GPU effects go through `@ultimat3/ui/motion` and
 // `@ultimat3/effects`, never a second engine imported into app code. Every engine here is the
 // framework's own (WAAPI for motion, a WebGL2 mount for shaders); a second one is a second tempo,
-// a second reduced-motion story and a second bundle graph nobody budgeted. REPORT ONLY in an app
-//
-// that predates it (`severity: 'warning'`); `x new` writes the `"error"` row.
+// a second reduced-motion story and a second bundle graph nobody budgeted. An error in every app.
 
 import { guardCode } from './guard';
 import { TS_BLANK_SOURCE } from './guard-raw-motion-ts-scan';
@@ -19,8 +17,7 @@ const source =
 // step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
 //
 // Read: an import, re-export, \`import()\` or \`require()\` of an engine's package or one of its
-// subpaths, in a script outside tests. REPORT ONLY (\`severity: 'warning'\`): listed, never red,
-// until an app is clean of it; \`"error"\` in \`guards/shipped.json\` makes it gate.
+// subpaths, in a script outside tests. An error; a \`guards/shipped.json\` row can lower it.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 
@@ -86,7 +83,6 @@ export function motionAdapter(files: readonly ScriptFile[]): readonly Finding[] 
 export const guard: Guard = {
   summary:
     'motion and effects come from @ultimat3/ui/motion and @ultimat3/effects, never a direct engine',
-  severity: 'warning',
   async check(_root, sources) {
     const code = await sources.files('{apps,packages}/**/*.{ts,tsx}');
     return motionAdapter(

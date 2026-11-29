@@ -253,7 +253,9 @@ describe('recipes: an error that links to one', () => {
     // The code registry is process state, and a module evaluates once: a file that loaded an app
     // earlier on this worker left that app's codes — and their recipe links — registered for good.
     // Those links are this test's environment, served as such; the link it declares is its subject.
-    const inherited = listErrorCodes().flatMap((entry) => recipeNameOf(entry.docs) ?? []);
+    const inherited = listErrorCodes().flatMap((entry) =>
+      entry.docs === undefined ? [] : (recipeNameOf(entry.docs) ?? []),
+    );
     const served = (): ReadonlySet<string> => new Set([...servedRecipes(), ...inherited]);
     defineAppMcp({ tools, recipes: [creditNote] });
     // The seam itself, read without the inherited links: this endpoint serves the recipe.

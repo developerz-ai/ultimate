@@ -4,7 +4,7 @@
 // why: Bun has no synchronous file-exists or path-walking API; the peer is found on disk, never loaded.
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { checkDb, dbUnavailable, PGLITE_FIX, PGLITE_MISSING, postgresClient } from '@ultimat3/db';
 import type { Finding } from './output';
 import { findingFrom } from './output';
@@ -24,7 +24,7 @@ const finding = (code: string, cause: string, fix: string): Finding => ({
   code,
   cause,
   fix,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(code),
 });
 
 /**

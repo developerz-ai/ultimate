@@ -410,5 +410,5 @@ The short version of why not transaction-rollback isolation: the outbox commits,
 | `X_CURSOR_INVALID` | signature mismatch, or a cursor from another query, filter or sort order | restart pagination from `after: null` |
 | `X_INVARIANT_VIOLATED` | a write broke a declared invariant; `data.invariant` names it | fix the value, or relax the invariant |
 | `X_MATCHER_UNSUPPORTED` | a `live:` query the matcher cannot patch incrementally — no total order, or an operator outside `= != in > >= < <=` | set `live: false` and poll, or reshape to equality filters + `orderBy` + `limit` |
-| `X_WRITE_UNFILTERED` | `deleteWhere({})` / `updateWhere({}, patch)` — no filter, so every row | name the columns that bound it; a whole-table write is a migration, `x db gen "<name>"` |
-| `X_PATCH_EMPTY` | `updateWhere(filter, {})` — nothing to write | name the columns to write |
+| `X_WRITE_UNFILTERED` | `where({}).deleteAll()` / `where({}).updateAll(patch)` — no filter, so every row | name the columns that bound it; a whole-table write is a migration, `x db gen "<name>"` |
+| `X_PATCH_EMPTY` | `where(filter).updateAll({})` — nothing to write | name the columns to write |

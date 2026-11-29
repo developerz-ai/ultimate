@@ -15,7 +15,7 @@
 // child begins — a signal, the watch below, a restart — carries a hard exit past that bound.
 
 import { existsSync } from 'node:fs'; // why: one synchronous stat per tick; Bun has no sync exists.
-import { drain, drainDeadlineMs, ERROR_DOCS_URL, finiteCount, logger } from '@ultimat3/core';
+import { drain, drainDeadlineMs, errorDocsUrl, finiteCount, logger } from '@ultimat3/core';
 import { MIN_RELEASE_MS } from './hold';
 
 /** Set on the child by the supervisor: its own pid, so a child started after it died still knows. */
@@ -121,7 +121,7 @@ export function reportGone(root: string, why: DevChildGone): void {
       code: 'X_DEV_ROOT_GONE',
       cause: `${root}, the app root this x dev serves, no longer exists — nothing is left to serve, so it stops instead of polling a database whose directory is gone`,
       fix: 'x dev   # from the app root, once it exists again (restored, re-cloned or moved back)',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_DEV_ROOT_GONE'),
     });
     return;
   }

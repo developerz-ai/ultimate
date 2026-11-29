@@ -4,7 +4,7 @@
 // that names nothing runnable.
 
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorCodeSnapshot, errorDocsUrl, hasErrorCode, registerErrorCodes } from '@ultimat3/core';
 import {
   bodyInvalid,
   buildSkew,
@@ -34,7 +34,7 @@ describe('routeNotFound', () => {
     expect(error.cause).toContain('GET');
     expect(error.cause).toContain('/x');
     expect(error.fix).toBe('x routes --json   # then: x g route /x');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 
   /**
@@ -92,7 +92,7 @@ describe('pathInvalid', () => {
     expect(error.cause).toContain('/posts/%ZZ');
     expect(error.cause).toContain('%ZZ');
     expect(error.fix).toContain('encodeURIComponent');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
@@ -107,7 +107,7 @@ describe('methodNotAllowed', () => {
     expect(error.fix).toBe(
       'x routes --json   # /posts has no POST route: add one, or call it with GET',
     );
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 
   test('an empty allow list falls back to GET in the fix line', () => {
@@ -128,20 +128,41 @@ describe('bodyInvalid', () => {
     expect(error.fix).toBe(
       'x routes --surface api --json   # find /posts, a runtime.ts route, then send a body its meta.input schema accepts',
     );
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
+const authRegistered = hasErrorCode('X_UNAUTHENTICATED');
+
 describe('unauthenticated', () => {
   test('cause names the route, fix is the exact borrowed-code text', () => {
-    const error = unauthenticated('/x');
-    expect(error).toBeInstanceOf(HttpError);
-    expect(error.code).toBe('X_UNAUTHENTICATED');
-    expect(error.cause).toContain('/x');
-    expect(error.fix).toBe(
-      "meta: { auth: 'public' }   // on the route, if it is public — otherwise send a session cookie or Authorization header",
-    );
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    // `X_UNAUTHENTICATED` is borrowed: `@ultimat3/auth` registers it, and http never does. An app
+    // that loads auth has its page link; this test stands in for that registration, and only here.
+    const restore = errorCodeSnapshot();
+    try {
+      if (!hasErrorCode('X_UNAUTHENTICATED')) {
+        registerErrorCodes(
+          { X_UNAUTHENTICATED: { title: 'a request carries no usable credential' } },
+          { owner: 'framework' },
+        );
+      }
+      const error = unauthenticated('/x');
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error.code).toBe('X_UNAUTHENTICATED');
+      expect(error.cause).toContain('/x');
+      expect(error.fix).toBe(
+        "meta: { auth: 'public' }   // on the route, if it is public — otherwise send a session cookie or Authorization header",
+      );
+      expect(error.docs).toBe(errorDocsUrl(error.code));
+    } finally {
+      restore();
+    }
+  });
+
+  // One bun process runs many files: a stand-in left registered made auth's own registration,
+  // imported by a later file, throw `X_ERROR_CODE_DUPLICATE`.
+  test('the stand-in registration does not outlive its test', () => {
+    expect(hasErrorCode('X_UNAUTHENTICATED')).toBe(authRegistered);
   });
 });
 
@@ -152,7 +173,7 @@ describe('forbidden', () => {
     expect(error.code).toBe('X_FORBIDDEN');
     expect(error.cause).toContain('/x');
     expect(error.cause).toContain('not the owner');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 
   // `x policy explain` resolves a policy SUBJECT. A route pathname is not one — reproduced in
@@ -190,7 +211,7 @@ describe('buildSkew', () => {
     // id and earns the same refusal. The worker recovers on the response itself.
     expect(error.fix).not.toContain('reload');
     expect(error.fix).toContain('service worker');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
@@ -201,7 +222,7 @@ describe('serverNotStarted', () => {
     expect(error.code).toBe('X_SERVER_NOT_STARTED');
     expect(error.cause).toContain('url()');
     expect(error.fix).toBe('httpServer({ ... }).start()   // before reading url()');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
@@ -214,7 +235,7 @@ describe('pipelineNoResponse', () => {
     expect(error.fix).toBe(
       'jsonResponse(data)   // return a Response from the route handler, or from the stage that short-circuits',
     );
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
@@ -226,7 +247,7 @@ describe('finalizeFailed', () => {
     expect(error.cause).toContain('"response"');
     expect(error.cause).toContain('immutable headers');
     expect(error.fix).toContain('redirect()');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 
   // A stage may throw anything at all — the cause line has to read as an instruction regardless.
@@ -247,7 +268,7 @@ describe('routeConflict', () => {
     expect(error.fix).toBe(
       'x routes --json   # remove or rename one of the two routes at /posts/:id',
     );
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
@@ -259,7 +280,7 @@ describe('HttpError', () => {
     expect(error.code).toBe('X_ROUTE_NOT_FOUND');
     expect(error.cause).toBe('c');
     expect(error.fix).toBe('f');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
@@ -271,7 +292,7 @@ describe('noRequest', () => {
     expect(error.cause).toContain('setRedirect()');
     expect(error.cause).toContain('outside an HTTP request');
     expect(error.fix).toContain('route handler');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 
@@ -283,7 +304,7 @@ describe('errorStatusInvalid', () => {
     expect(error.cause).toContain('X_UNAUTHENTICATED');
     expect(error.cause).toContain('already maps it to 401');
     expect(error.fix).toContain('registerErrorStatus({ X_UNAUTHENTICATED: 422 })');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
   });
 });
 

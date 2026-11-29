@@ -5,7 +5,7 @@
 
 import type { ErrorAudience } from '@ultimat3/core';
 import {
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   FRAMEWORK_CODE,
   fixFor,
   hasPublicCause,
@@ -66,7 +66,7 @@ export function asFrameworkError(error: unknown): FrameworkError | undefined {
     fix: stringField(error, 'fix') ?? `x errors explain ${renderFixShellArg(code, '<code>')}`,
     ...(callerFix === undefined ? {} : { callerFix }),
     // A recipe link nothing serves is dropped (and logged): an agent is never sent nowhere.
-    ...(docs === undefined || docs === '' || docs === ERROR_DOCS_URL
+    ...(docs === undefined || docs === '' || docs === errorDocsUrl(code)
       ? {}
       : withLink(screenRecipeLink(docs, code))),
   };

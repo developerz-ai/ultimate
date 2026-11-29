@@ -13,7 +13,7 @@
  * a denial observed here is the authz decision itself and not a write that happened to fail after
  * it. The allowed path writes rows, which is `actions.contract.test.ts`'s and the live suite's
  * job — `repo.ts` runs on @ultimat3/entity's real surface now (`preload`, `upsertAll`,
- * `deleteWhere`), so the handlers reach the driver instead of throwing at the builder.
+ * `deleteAll`), so the handlers reach the driver instead of throwing at the builder.
  * `publishPost` loads its row before the guard (`ctx.posts.authorship`, scoped to the org the
  * input names — see `policy.ts`) and is exercised there, not here.
  */

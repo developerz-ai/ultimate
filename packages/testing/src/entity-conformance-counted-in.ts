@@ -159,8 +159,8 @@ const bulk: readonly EntityDriverCheck[] = [
           { id: L3, postId: P2, reaction: 'up' },
         ]);
       await three();
-      const filter = await heard(PARENT, () => db.likes.deleteWhere({ postId: P1 }));
-      await db.likes.deleteWhere({ postId: P2 });
+      const filter = await heard(PARENT, () => db.likes.where({ postId: P1 }).deleteAll());
+      await db.likes.where({ postId: P2 }).deleteAll();
       await three();
       const chain = await heard(PARENT, () =>
         db.likes.where({ postId: P1, reaction: 'up' }).deleteAll(),

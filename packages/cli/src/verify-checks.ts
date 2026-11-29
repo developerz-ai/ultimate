@@ -4,13 +4,13 @@
 
 // why: Bun ships no path API; `join` builds the host-separator path each step's `applies` probes.
 import { join } from 'node:path';
-import { APP_CONFIG_FILE, ERROR_DOCS_URL } from '@ultimat3/core';
+import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
 import { AGENTS_MD_FILENAME } from '@ultimat3/manifest';
 import type { MetaIssue } from '@ultimat3/seo';
 import { llmsDescriptionIssues, validateMeta } from '@ultimat3/seo';
 import { checkAgentsMd } from './app-agents-md';
 import { readAppSources } from './app-boundaries';
-import { devImportWarnings } from './app-dev-imports';
+import { devImportFindings } from './app-dev-imports';
 import { envExampleFindings } from './app-env';
 import { kitVerdict } from './app-kit-disk';
 import { loadApp } from './app-load';
@@ -127,18 +127,16 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
     // second time (`guard-sources.ts`).
     //
     // A report-only guard's findings ride as warnings, as the filesize band does: listed, never red.
-    // So does a development entry a role loads (`app-dev-imports.ts`).
+    // A development entry a role loads is red (`app-dev-imports.ts`): a role that cannot boot.
     async run(ctx) {
       const sources = await readAppSources(ctx.root);
       const guards = await guardReport(ctx.root, sources);
-      const warnings = [
-        ...guards.warnings.map(guardWarningLine),
-        ...(await devImportWarnings(ctx.root)),
-      ];
+      const warnings = guards.warnings.map(guardWarningLine);
       return {
         ...fromFindings([
           ...(await appBoundaryFindings(ctx.root, sources)),
           ...guards.findings,
+          ...(await devImportFindings(ctx.root)),
           ...(await hostFindings(ctx, 'boundaries')),
         ]),
         ...(warnings.length === 0 ? {} : { warnings }),
@@ -413,8 +411,9 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
       // Started first and awaited last: it is a child process, and it runs beside the rest.
       const roleLoad = app ? roleLoadFindings(ctx.root, ctx.runner) : Promise.resolve([]);
       const drift = await driftFindings(ctx.root);
-      // The agent kit, beside `AGENTS.md`: errors once `.claude/kit.json` opts the app in, else one
-      // warning (`app-kit.ts`). An app only — the framework monorepo ships the kit, it holds none.
+      // The agent kit, beside `AGENTS.md`: a managed file missing or edited is X_KIT_DRIFT, and an
+      // absent marker is X_KIT_DRIFT too (`app-kit.ts`). An app only — the framework monorepo ships
+      // the kit, it holds none.
       const kit = app ? await kitVerdict(ctx.root) : undefined;
       // Every `mcpTools()` against `tools.lock.json`: the `x mcp lock --check` of each, at once.
       const remote = app ? await mcpLockFindings(ctx.root) : { findings: [], warnings: [] };
@@ -449,10 +448,7 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
       ];
       // A page's `<form method="post">` to an action with no `native`: a JSON dead end. Advice on
       // `main` — refusing it would redden an app that passed yesterday (X_BREAKING_ON_MAIN).
-      const warnings = [
-        ...(app ? await nativeFormWarnings(ctx.root) : []),
-        ...(kit?.warnings ?? []),
-      ];
+      const warnings = [...(app ? await nativeFormWarnings(ctx.root) : [])];
       return {
         ok: findings.length === 0,
         findings,
@@ -493,6 +489,6 @@ const seoFinding = (issue: MetaIssue): Finding => ({
   code: issue.code,
   cause: issue.cause,
   fix: issue.fix,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(issue.code),
   at: issue.file,
 });

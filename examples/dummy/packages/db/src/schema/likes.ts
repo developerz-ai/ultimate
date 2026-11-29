@@ -4,7 +4,7 @@
  * rather than idempotent because the client remembered to de-duplicate.
  *
  * `posts.likeCount` is kept by the database: a trigger on this table moves it by one in the like's
- * own transaction (`countedIn`), on every path — `upsertAll`, `deleteWhere`, a cascade, raw SQL.
+ * own transaction (`countedIn`), on every path — `upsertAll`, `deleteAll`, a cascade, raw SQL.
  */
 
 import { entity, timestamp, uuid } from '@ultimat3/entity';

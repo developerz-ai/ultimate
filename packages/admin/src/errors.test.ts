@@ -3,12 +3,7 @@
 // page. These tests are what keeps that contract from rotting silently.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  describeErrorCode,
-  ERROR_DOCS_URL,
-  hasErrorCode,
-  NotImplementedError,
-} from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode, NotImplementedError } from '@ultimat3/core';
 import {
   ADMIN_BORROWED_ERROR_CODES,
   ADMIN_ERROR_CODES,
@@ -62,8 +57,7 @@ describe('registration', () => {
 describe('docs', () => {
   test('every code resolves to the one docs page, never a per-code URL', () => {
     for (const code of ADMIN_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 
@@ -74,8 +68,7 @@ describe('docs', () => {
       new AdminActionDuplicateError({ name: 'publish', entities: ['posts'] }),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
+      expect(error.docs).toBe(errorDocsUrl(error.code));
     }
   });
 });

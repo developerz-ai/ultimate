@@ -75,10 +75,10 @@
       "valid": true
     },
     {
-      "name": "hello-without-v-reads-as-1",
+      "name": "hello-without-v-closes",
       "direction": "node-to-device",
       "text": "{\"type\":\"hello\",\"heartbeatMs\":10000,\"maxFrameBytes\":262144}",
-      "valid": true
+      "valid": false
     },
     {
       "name": "hello-newer-version-decodes",

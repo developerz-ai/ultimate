@@ -70,9 +70,10 @@ describe('unit · x errors explain answers the app’s own codes', () => {
       code: 'X_TICKET_NOT_FOUND',
       title: 'no such ticket',
       status: 404,
-      docs: expect.any(String),
       site: { at: ERRORS, line: 4 },
     });
+    // An app's code has no page on the docs site, so no docs line either.
+    expect(result.data).not.toHaveProperty('docs');
     expect(result.lines?.join('\n')).toContain(`${ERRORS}:4`);
     expect(result.lines?.join('\n')).toContain('404');
   }, 30_000);
@@ -102,7 +103,6 @@ export const RefundRefusedError = defineError<{ readonly id: string }>({
       code: 'X_REFUND_REFUSED',
       title: 'refund refused',
       status: null,
-      docs: expect.any(String),
       site: { at: 'apps/web/app/refund/errors.ts', line: 7 },
     });
     const printed = result.lines?.join('\n') ?? '';

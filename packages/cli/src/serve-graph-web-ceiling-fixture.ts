@@ -340,5 +340,8 @@
  * raised 1797 → 1799, measured 1799 (2026-11-28, x design research): the one on `SERVING_ROLE_CEILING`,
  * `cli/src/messages-design.ts`, and `mcp/src/dev-agent-tools-research.ts`, the `ui.research` tool's
  * declaration the app's MCP endpoint loads beside the other agent tools.
+ * raised 1799 → 1801, measured 1801 (2026-11-28, plan 101 next-breaks): `schema/src/error-docs.ts` (the one `errorDocsUrl` builder every
+ * error's `docs` derives from) and `jobs/src/settle-result.ts` (a completion's result kept with its
+ * `onSettled` debt): the two on `SERVING_ROLE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 1799;
+export const WEB_ROLE_CEILING = 1801;

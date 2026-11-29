@@ -21,7 +21,7 @@ export interface PrecacheEntry {
   readonly url: string;
   readonly revision: string;
   readonly bytes: number;
-  readonly reason: 'shell' | 'route' | 'route-data' | 'asset' | 'fallback';
+  readonly reason: 'route' | 'asset' | 'fallback';
 }
 
 export interface PrecacheManifest {
@@ -35,21 +35,6 @@ export interface PrecacheInput {
   readonly buildId: string;
   readonly routes: readonly PwaRoute[];
   readonly assets?: readonly PrecacheAsset[];
-  /**
-   * A single document precached for every route, whatever its render mode — an app shell.
-   *
-   * **Nothing in the framework's build path sets this trio.** It said "precached for every `spa`
-   * route" until `As of 2026-09`, and `spa` was deleted from `RENDER_MODES` — so the sentence
-   * named a mode that cannot be declared, over a branch no caller reaches. Today the only way to
-   * a `reason: 'shell'` entry is a hand-built `generateServiceWorker` call: `x build`'s composer
-   * (`packages/cli/src/sw-artifacts.ts`) passes routes and assets and never a shell. Kept because
-   * deleting a public field is a major; a candidate for the next one's declared-and-never-wired
-   * sweep, with `PwaRoute.dataUrl`.
-   */
-  readonly shellUrl?: string;
-  /** Defaults to `buildId`, which re-downloads the shell on every deploy. */
-  readonly shellRevision?: string;
-  readonly shellBytes?: number;
   /** The mandatory offline document. */
   readonly offlineFallbackUrl?: string;
   /**
@@ -81,15 +66,6 @@ export function buildPrecacheManifest(input: PrecacheInput): PrecacheManifest {
     if (!entries.has(entry.url)) entries.set(entry.url, entry);
   };
 
-  if (input.shellUrl !== undefined) {
-    add({
-      url: input.shellUrl,
-      revision: input.shellRevision ?? input.buildId,
-      bytes: input.shellBytes ?? 0,
-      reason: 'shell',
-    });
-  }
-
   if (input.offlineFallbackUrl !== undefined) {
     add({
       url: input.offlineFallbackUrl,
@@ -113,14 +89,6 @@ export function buildPrecacheManifest(input: PrecacheInput): PrecacheManifest {
       bytes: route.bytes ?? 0,
       reason: 'route',
     });
-    if (route.dataUrl !== undefined) {
-      add({
-        url: route.dataUrl,
-        revision: route.revision ?? input.buildId,
-        bytes: 0,
-        reason: 'route-data',
-      });
-    }
   }
 
   for (const asset of input.assets ?? []) {

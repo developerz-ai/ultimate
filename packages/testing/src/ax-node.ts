@@ -11,6 +11,8 @@ export interface AxNode {
   readonly value?: string | undefined;
   readonly focused?: boolean | undefined;
   readonly disabled?: boolean | undefined;
+  /** The browser's own `focusable` property: Tab or a script can put focus on it. */
+  readonly focusable?: boolean | undefined;
   readonly ignored: boolean;
 }
 
@@ -52,6 +54,7 @@ const readNode = (node: Readonly<Record<string, unknown>>): AxNode => {
   const value = textOf(node['value']);
   const focused = flagOf(node, 'focused');
   const disabled = flagOf(node, 'disabled');
+  const focusable = flagOf(node, 'focusable');
   return {
     role: textOf(node['role']) ?? '',
     name: textOf(node['name']) ?? '',
@@ -59,6 +62,7 @@ const readNode = (node: Readonly<Record<string, unknown>>): AxNode => {
     ...(value === undefined ? {} : { value }),
     ...(focused === undefined ? {} : { focused }),
     ...(disabled === undefined ? {} : { disabled }),
+    ...(focusable === undefined ? {} : { focusable }),
     ignored: node['ignored'] === true,
   };
 };

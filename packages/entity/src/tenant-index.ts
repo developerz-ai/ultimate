@@ -83,9 +83,9 @@ export const coverersOf = (
 ];
 
 /**
- * Each implicit index another index already leads with, and which one. LISTED, never removed: on
- * `main` an existing app's description must keep it, or its next `x db gen` drops an index the
- * database holds (`index-plan.ts` `removeUndeclared`). The consumers report and drop on request.
+ * Each implicit index another index already leads with, and which one. `entityIndexesOf` leaves
+ * these out of the description, so an existing app's next `x db gen` drops the one its database
+ * holds (`index-plan.ts` `removeUndeclared`); the list says which, and why, to `x doctor`.
  */
 export const coveredImplicitIndexes = (
   implicit: readonly IndexCoverer[],

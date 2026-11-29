@@ -65,8 +65,8 @@ describe('singleKeyOf', () => {
   test('a composite primary key refuses, naming the write surfaces instead of a read', () => {
     const error = caught(() => singleKeyOf(marks, 'update'));
     expect(error).toBeUltimateError('X_INVARIANT_VIOLATED');
-    expect(error?.cause).toContain('updateWhere');
-    expect(error?.cause).toContain('deleteWhere');
+    expect(error?.cause).toContain('where({ … }).updateAll(patch)');
+    expect(error?.cause).toContain('where({ … }).deleteAll()');
     expect(error?.cause).toContain('findMany');
   });
 });

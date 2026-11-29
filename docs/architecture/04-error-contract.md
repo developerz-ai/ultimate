@@ -35,18 +35,23 @@ declaration, and `UltimateErrorJSON` beside it is what `--json` serialises.
 | `cause` | the throw site, required | what was observed, with the concrete identifiers | names the table, file, route, key — never "invalid input" |
 | `fix` | the throw site, required | **an executable command** or a one-line edit instruction | must be runnable/pasteable as written |
 | `title` | `describeErrorCode(code)` | the registry's one-line summary | so every instance of a code reads the same |
-| `docs` | `describeErrorCode(code)` | `ERROR_DOCS_URL` | **omit it at the throw site.** One URL for every code, not one per code |
+| `docs` | `describeErrorCode(code)` | `errorDocsUrl` | **omit it at the throw site.** A framework code's page on the docs site; an app's own code has none |
 | `retry` | `retryFor(code)`, overridable per throw | `'terminal' \| 'retryable' \| 'retry-after'` | **defaults to `terminal`** — fail closed. Not a boolean. It has an executor as of 2026-08-23: [`20-flight-control.md`](./20-flight-control.md) |
 | `meta` | the throw site, optional | structured detail: `{ route, field, chain, actual, limit }` | consumed by `--json` and by MCP tools. Rendered through `renderMetaRecord`, so a value that would throw degrades instead |
 | `sourceError` | the throw site, optional | the underlying thrown value this error wraps | never rendered into `cause` — use `renderThrowable` for that |
 | `stack` | `Error` | the JS stack | serialised, printed only under `--verbose` |
 
-**`ERROR_DOCS_URL` is the whole docs story: one constant, one page.** There is no per-code URL
-because there is no per-code **anchor** — codes live on `wiki/Error-Codes-<owner>.md` as table rows, and a
-row has no fragment to link to, so `#X_DB_DRIFT` would be a second dead declaration rather than a
-fix for the first. `ERROR_DOCS_BASE` and `errorDocsUrl(code)` are deleted; the
-`https://ultimate.dev/errors/<code>` links they built answered **404, host included**, on every
-error the framework ever threw. `As of 2026-08-23`.
+**`errorDocsUrl(code)` is the whole docs story: one builder, one page per code.** It answers
+`https://ultimate.developerz.ai/errors/<CODE>/`, the docs site's page for that code
+(`dummy/docs-site`, from `wiki/Error-Codes-<owner>.md`). `@ultimat3/schema` owns it (`error-docs.ts`) and
+core re-exports it; `UltimateError`, `SchemaError` and `describeErrorCode` derive their DEFAULT
+`docs` from it, and a declaration or a throw site may still set its own. Only a framework code gets
+that default — one an `@ultimat3` package registered with `{ owner: 'framework' }`, or one
+`SchemaError` declares: an app's (`defineError`) or an unregistered code gets no default docs-site
+link, and carries `docs` only when it sets one (`examples/dummy`'s `SeatsExceeded` links its
+recipe, `docs://recipes/make-room-for-a-member`). A string that is not an `X_SCREAMING_SNAKE` code
+never becomes a path: `errorDocsUrl` answers the `/error-codes/` index for it. `As of 32.0.0`. From 9.x to 31.x `docs` was one wiki page for
+every code, because the first per-code links (`https://ultimate.dev/errors/<code>`) answered 404.
 
 **HTTP status is not a field on the error.** `@ultimat3/http` owns the mapping: `registerErrorStatus`
 declares it and `statusFor(code)` resolves it, so a tier-0 error carries no opinion about a
@@ -89,7 +94,7 @@ Two-space indent, aligned labels, no stack trace unless `--verbose`. The stack i
 │ cause  table "posts" has column "publish_at" not present   │
 │        in any migration                                    │
 │ fix    x db gen "add publish_at"            [copy]         │
-│ docs   github.com/developerz-ai/ultimate/wiki/Error-Codes  │
+│ docs   ultimate.developerz.ai/errors/X_DB_DRIFT/           │
 │ route  GET /posts                                          │
 └────────────────────────────────────────────────────────────┘
 ```
@@ -106,7 +111,7 @@ Two-space indent, aligned labels, no stack trace unless `--verbose`. The stack i
   "title": "schema differs from migrations",
   "cause": "table \"posts\" has column \"publish_at\" not present in any migration",
   "fix": "x db gen \"add publish_at\"",
-  "docs": "https://github.com/developerz-ai/ultimate/wiki/Error-Codes",
+  "docs": "https://ultimate.developerz.ai/errors/X_DB_DRIFT/",
   "retry": "terminal",
   "meta": { "table": "posts", "column": "publish_at" },
   "stack": "…"

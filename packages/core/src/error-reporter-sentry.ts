@@ -158,6 +158,7 @@ function payloadOf(
       // paged reads the runnable fix next to the failure.
       // A fix interpolates the failing value as often as a cause does: same value redaction.
       fix: redactedValue(report.fix),
+      // Always written, absent or not: `docs` is the contract's key, never `scope.extra`'s.
       docs: report.docs,
       ...(report.scope.requestId === undefined ? {} : { requestId: report.scope.requestId }),
       ...(report.scope.actorId === undefined ? {} : { actorId: report.scope.actorId }),

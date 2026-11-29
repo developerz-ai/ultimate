@@ -2,7 +2,7 @@
 // calls for a registry both sides changed. Exit 0 is "merged"; anything else leaves the file holding
 // its remaining conflict markers and git reporting it as conflicted, as for any text merge.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { mergeDriverSpec } from './cmd-merge-driver-spec';
 import type { CliCommand, CommandContext } from './command';
 import { failed, ok } from './command';
@@ -31,7 +31,7 @@ async function install(ctx: CommandContext): Promise<CommandResult> {
             code: 'X_MERGE_DRIVER_UNSET',
             cause: `git config refused ${key}: ${set.stderr.trim()}`,
             fix: 'bunx x merge-driver install',
-            docs: ERROR_DOCS_URL,
+            docs: errorDocsUrl('X_MERGE_DRIVER_UNSET'),
             at: '.git/config',
           },
         ],
@@ -45,7 +45,7 @@ const conflictFinding = (path: string, cause: string): Finding => ({
   code: 'X_MERGE_UNRESOLVED',
   cause,
   fix: UNMERGED_FIX,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_MERGE_UNRESOLVED'),
   at: path,
 });
 

@@ -42,7 +42,7 @@ export const ranNothingReason = (tests: TestCounts): string =>
 
 /**
  * What a run adds to the human lines for its zero-check steps: one `skipped:` line each, then —
- * on a floor that is not strict — the one warning naming the steps no `skip` why excuses.
+ * on a floor that opted out of strict — the one warning naming the steps no `skip` why excuses.
  */
 export const skipLines = (
   reasons: Readonly<Record<string, string>>,

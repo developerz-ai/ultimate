@@ -294,8 +294,8 @@ const appendOnly: readonly EntityDriverCheck[] = [
       const rewrites: readonly (() => Promise<unknown>)[] = [
         () => db.ledger.update(ID, { amount: 1 }),
         () => db.ledger.delete(ID),
-        () => db.ledger.updateWhere({ account: 'cash' }, { amount: 1 }),
-        () => db.ledger.deleteWhere({ account: 'cash' }),
+        () => db.ledger.where({ account: 'cash' }).updateAll({ amount: 1 }),
+        () => db.ledger.where({ account: 'cash' }).deleteAll(),
       ];
       for (const rewrite of rewrites) expect(await codeOf(rewrite)).toBe('X_ENTITY_APPEND_ONLY');
       expect((await db.ledger.all()).map((row) => row.amount)).toEqual([100]);

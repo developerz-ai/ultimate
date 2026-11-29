@@ -29,7 +29,7 @@ const SEALED = /x1\.[0-9a-f]{16}\./;
 const accounts = entity('qe_accounts', {
   columns: {
     id: uuid().primaryKey(),
-    name: text(),
+    name: text().collate('C'),
     credential: text().sealed(),
     contact: text().sealed({ lookup: true }),
   },

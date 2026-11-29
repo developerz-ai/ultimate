@@ -51,7 +51,7 @@ interface BackfillCommon<Row, I, P> {
    * (`step.run('rewrite', …)`) collides with itself on the second batch (`X_STEP_DUPLICATE`).
    *
    * At least once, like every other job body — an attempt cancelled between the last row and the
-   * checkpoint replays this page. Write through `upsertAll`, `updateWhere` or an idempotent
+   * checkpoint replays this page. Write through `upsertAll`, `updateAll` or an idempotent
    * statement; never `count + 1`.
    */
   handle(batch: BackfillBatch<Row, I>): Promise<void> | void;

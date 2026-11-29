@@ -31,13 +31,13 @@ export function screenRecipeLink(docs: string, code: string): string | undefined
 export function assertRecipeLinks(served: ReadonlySet<string>): void {
   if (served.size === 0) return;
   const unresolved = listErrorCodes().filter((entry) => {
-    const name = recipeNameOf(entry.docs);
+    const name = entry.docs === undefined ? undefined : recipeNameOf(entry.docs);
     return name !== undefined && !served.has(name);
   });
   const first = unresolved[0];
   if (first === undefined) return;
   throw new McpRecipeUnknownError({
-    uri: first.docs,
+    uri: first.docs ?? '',
     code: unresolved.map((entry) => entry.code).join(', '),
     recipes: [...served].sort(),
   });

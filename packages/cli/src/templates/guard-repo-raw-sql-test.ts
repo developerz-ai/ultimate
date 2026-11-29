@@ -62,16 +62,16 @@ unitTest('insert, update and delete on one table are the same rule', () => {
     'db.posts.update(id, { … })',
   );
   expect(handleCallFor('update posts set title = ? where org_id = ? and slug = ?')).toBe(
-    'db.posts.updateWhere({ … }, { … })',
+    'db.posts.where({ orgId, slug }).updateAll({ … })',
   );
   expect(handleCallFor('delete from posts where id = ?')).toBe('db.posts.delete(id)');
   expect(handleCallFor('delete from likes where post_id = ? and user_id = ?')).toBe(
-    'db.likes.deleteWhere({ … })',
+    'db.likes.where({ postId, userId }).deleteAll()',
   );
 });
 
-// \`deleteWhere\`/\`updateWhere\` take equalities only: a range is the chain's one-statement write,
-// never a filter that would drop the range and write every row of the tenant.
+// A range stays in the chain's one-statement write, never a filter that would drop the range and
+// write every row of the tenant.
 unitTest('a range in an update or delete names the chain write that keeps it', () => {
   expect(handleCallFor('delete from run_logs where run_id = ? and seq <= ?')).toBe(
     "db.runLogs.where({ runId }).andWhere('seq', 'lte', value).deleteAll()",

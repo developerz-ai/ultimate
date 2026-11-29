@@ -10,6 +10,7 @@ import {
   DEVICE_WIRE_VERSION,
   type DeviceInbound,
   decodeNodeFrame,
+  isUnversionedHello,
 } from './device-wire';
 import type { JsonValue } from './json';
 import {
@@ -112,19 +113,26 @@ export function deviceAgent(options: DeviceAgentOptions): DeviceAgent {
     }
   };
 
+  // A node whose frames would be read by guessing — newer, or unversioned: close instead, and let
+  // the backoff redial. A rolling deploy may land the next dial on a node speaking this version.
+  const refuseWire = (current: AgentSocket, node: number | null): void => {
+    reportError(new DeviceWireVersionError({ spoken: DEVICE_WIRE_VERSION, node }), {
+      source: 'realtime',
+      scope: { operation: 'device.agent_wire_version' },
+    });
+    current.close(CLOSE.versionSkew, 'X_DEVICE_WIRE_VERSION');
+  };
+
   const receive = (current: AgentSocket, data: unknown): void => {
     if (current !== socket || typeof data !== 'string') return;
     const frame = decodeNodeFrame(data);
-    if (frame === undefined) return;
+    if (frame === undefined) {
+      if (isUnversionedHello(data)) refuseWire(current, null);
+      return;
+    }
     if (frame.type === 'hello') {
       if (frame.v > DEVICE_WIRE_VERSION) {
-        // A newer node's frames are read by guessing: close instead, and let the backoff redial —
-        // a rolling deploy may land the next dial on a node that still speaks this version.
-        reportError(new DeviceWireVersionError({ spoken: DEVICE_WIRE_VERSION, node: frame.v }), {
-          source: 'realtime',
-          scope: { operation: 'device.agent_wire_version' },
-        });
-        current.close(CLOSE.versionSkew, 'X_DEVICE_WIRE_VERSION');
+        refuseWire(current, frame.v);
         return;
       }
       attempt = 0;

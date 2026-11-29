@@ -28,12 +28,6 @@ export interface RecordPublisherOptions {
    * the one delivery, exactly as it is in production with no replicator.
    */
   readonly entities: readonly ChannelEntity[];
-  /**
-   * @deprecated Ignored since the tenant-column security fix: a change's tenant is read off the
-   * column its entity declares (`$tenantColumn`), as every replicator reads it. Delete the
-   * option; it is removed in the next major.
-   */
-  readonly tenantColumn?: string;
   readonly clock?: Clock;
 }
 

@@ -62,11 +62,27 @@ describe('the actor boundary holds on the fan-out path', () => {
   test('every member runs as the request actor, and the split cannot name one', async () => {
     const log: string[] = [];
     const member = worker(log);
-    const fanOut = hive({
+    const named = hive({
       input: t.object({}),
       member,
-      // The split invents an actor, exactly as a model output would. The member's own `input:`
-      // drops it before any handler sees it, and `ctx.actor` was never derivable from it anyway.
+      split: () => [{ id: 'a' }, { id: 'b' }],
+      concurrency: 2,
+      onMemberError: 'collect',
+      policy: allow(),
+    }).named('actorHive');
+
+    const result = await named({}, { ctx: ctxAs('user-7') });
+    expect(result.members.map((one) => (one.status === 'ok' ? one.value.actor : 'x'))).toEqual([
+      'user-7',
+      'user-7',
+    ]);
+
+    // The split invents an actor, exactly as a model output would. The member's own `input:`
+    // refuses the undeclared key (#1281) before any handler runs, and `ctx.actor` was never
+    // derivable from it anyway.
+    const invented = hive({
+      input: t.object({}),
+      member: worker([]),
       split: () =>
         [
           { id: 'a', actor: 'admin' },
@@ -75,14 +91,11 @@ describe('the actor boundary holds on the fan-out path', () => {
       concurrency: 2,
       onMemberError: 'collect',
       policy: allow(),
-    }).named('actorHive');
-
-    const result = await fanOut({}, { ctx: ctxAs('user-7') });
-    expect(result.members.every((one) => one.status === 'ok')).toBe(true);
-    expect(result.members.map((one) => (one.status === 'ok' ? one.value.actor : 'x'))).toEqual([
-      'user-7',
-      'user-7',
-    ]);
+    }).named('inventedActorHive');
+    const refused = await invented({}, { ctx: ctxAs('user-7') });
+    expect(refused.members.map((one) => (one.status === 'failed' ? one.code : one.status))).toEqual(
+      ['X_INPUT_INVALID', 'X_INPUT_INVALID'],
+    );
   });
 
   test("the hive's own policy still decides, before any member runs", async () => {

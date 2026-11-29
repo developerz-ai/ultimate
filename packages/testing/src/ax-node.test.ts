@@ -15,6 +15,7 @@ describe('toAxNode', () => {
           properties: [
             { name: 'focused', value: { type: 'boolean', value: true } },
             { name: 'disabled', value: { type: 'boolean', value: false } },
+            { name: 'focusable', value: { type: 'booleanOrUndefined', value: true } },
           ],
         },
         { role: { type: 'role', value: 'StaticText' }, name: { value: 'not this one' } },
@@ -26,6 +27,7 @@ describe('toAxNode', () => {
       value: '3',
       focused: true,
       disabled: false,
+      focusable: true,
       ignored: false,
     });
   });

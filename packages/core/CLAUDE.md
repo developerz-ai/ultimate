@@ -16,7 +16,7 @@ change to every package. A row or rule marked `†` has its full text in
 | A value a CALLER supplied | `describeValue()` — shape, never content. `renderCauseValue` is safe against throwing, not against leaking |
 | Reading a caught value | `renderThrowable()` / `isThrownError()` / `stringField()` / `failureStack()`; never `error.message`, `instanceof Error` or `typeof error.code === 'string'` |
 | New code | add to `CORE_CODE_TITLES` in `core-error-codes.ts` — a side-effect anchor the barrel bare-imports, so `UltimateError` alone never carries the table |
-| Where an error points | `ERROR_DOCS_URL` — one constant, never a per-code URL. `docs:` is omitted at construction and resolved from the registry |
+| Where an error points | `errorDocsUrl(code)` (schema's one builder, re-exported): a FRAMEWORK code's docs-site page. A package registers `registerErrorCodes(codes, { owner: 'framework' })`; an app (`defineError`) or unknown code gets no default link, only a `docs` it sets itself — `scripts/error-docs-links.test.ts` |
 | Time | take a `Clock` (a `SleepClock` to wait); `Date.now()` / `new Date()` only in `clock.ts`; a waiting timer only in `sleep-clock.ts` |
 | Context | never thread `ctx` as a parameter — `useContext()` |
 | A value ambient across an `await` | `asyncContext<T>(subject)` from `async-context.ts`, in **every** package — never `new AsyncLocalStorage` |
@@ -163,14 +163,7 @@ server-only, never on `page.ts`. One call site per recorder; a second is the bug
 - **`errorFingerprint` (`error-fingerprint.ts`) is a function, never an `ErrorReport` field**:
   `code`, `source`, `scope.operation`, plus the top app frame for `X_INTERNAL` only. Never `cause`,
   `meta`, ids or `release`. Total over hostile getters; the LOCAL group; the monitor's is `monitorFingerprint` (`[code]`; `X_INTERNAL` + app frame; `X_CLIENT_ERROR` + operation).
-- **Failure capture is OFF by default** (`config-failure-capture.ts`, `failureCapture.enabled`;
-  `x dev` forces it on): with no `FailureStore` installed nothing allocates. The OUTER
-  `invoke`/`runQuery` opens one buffer (`withFailureCapture`, `failure-capture.ts`); seams record
-  into it (`recordFailureFact`: entity reads, flag answers), masked and path-listed by
-  `captureValue` (`failure-capture-mask.ts`). A 5xx HOLDS the buffer on the thrown value, a 4xx
-  never; `reportError` releases it keyed by `errorFingerprint` over the same report
-  (`failure-capture-flush.ts`). Caps: `perHour` 5 per fingerprint per process, `maxRows` 50,
-  `maxBytes` 64 KiB — past one, stored `truncated`. A refused save is a log line, never awaited.
+- **Failure capture is OFF by default** (`failureCapture.enabled`; `x dev` forces it on): nothing allocates with no `FailureStore`; a 5xx holds the buffer on the thrown value, `reportError` releases it. Full rule: `docs/history/core.md`.
 - **Three OTLP variables, three codes** — `X_OTLP_ENDPOINT_INVALID`, `X_OTLP_HEADERS_INVALID`,
   `X_OTLP_PROTOCOL_UNSUPPORTED`. A header KEY is in the cause/fix/meta; its VALUE never is.
 - **A cause is cut at 4 KiB in the constructor** (`boundedCause`); schema's copy is pinned by `single-line-pin.test.ts`.

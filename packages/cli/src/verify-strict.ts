@@ -1,8 +1,9 @@
 // `strict` and `skip` in `x.verify.json`: a gate where every step either ran a check or carries a
 // written reason it cannot here. `steps` is a floor an app grows by hand, so a step it never listed
-// skips in silence forever; strict turns every unlisted skip red unless `skip` says why.
+// would skip in silence forever; strict — the default since major 32 — turns every unlisted skip red
+// unless `skip` says why. `"strict": false` is the one written opt-out, and it warns on every run.
 
-import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
 import type { Finding } from './output';
 import { GATE_COMMAND } from './verify-step';
 
@@ -71,12 +72,18 @@ export function readStrict(
   };
 }
 
+/**
+ * Strict unless the floor says `"strict": false` in so many words. No floor, and a floor silent on
+ * the key, are strict: a default that skipped in silence is what major 32 removed.
+ */
+export const isStrict = (floor: StrictFloor | undefined): boolean => floor?.strict !== false;
+
 /** The written why for this step, when the floor carries one. */
 export const skipWhy = (floor: StrictFloor | undefined, step: string): string | undefined =>
   floor?.skip !== undefined && Object.hasOwn(floor.skip, step) ? floor.skip[step] : undefined;
 
 /**
- * A step that ran no check, under a strict floor, with no why. The fix opens with the command that
+ * A step that ran no check, under a strict gate, with no why. The fix opens with the command that
  * shows what the step needs, and carries the edit that excuses it behind the `#`: either is right,
  * and neither is the gate's to perform on its own file.
  */
@@ -86,9 +93,9 @@ export const strictUnrunFinding = (
   command: string = GATE_COMMAND,
 ): Finding => ({
   code: STRICT_UNRUN_CODE,
-  cause: `x.verify.json is strict and the ${step} step ran no check (${reason}) with no written why`,
+  cause: `x verify is strict and the ${step} step ran no check (${reason}) with no written why in x.verify.json`,
   fix: `${command} --only ${renderFixShellArg(step, '<step>')} --json   # give ${step} a suite or an input to run, or write "${SKIP_FIELD}": { "${step}": "<why>" } in x.verify.json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(STRICT_UNRUN_CODE),
   at: 'x.verify.json',
 });
 
@@ -103,6 +110,6 @@ export const judgeUnrun = (
   required: boolean,
   command?: string,
 ): readonly Finding[] =>
-  floor?.strict === true && !required && skipWhy(floor, step) === undefined
+  isStrict(floor) && !required && skipWhy(floor, step) === undefined
     ? [strictUnrunFinding(step, reason, command)]
     : [];

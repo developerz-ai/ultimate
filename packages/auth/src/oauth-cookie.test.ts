@@ -147,10 +147,9 @@ describe('the handshake cookie', () => {
 
   test('the handshake is found among the other cookies on the request', () => {
     const handshake = start();
-    const sealed = sealHandshake(handshake, options);
     const request = new Request('https://app.test/auth/oauth/github/callback', {
       headers: {
-        cookie: `theme=dark; ${handshakeCookieName('github')}=${sealed}; __Host-x_session=abc`,
+        cookie: `theme=dark; ${kept(handshakeCookie(handshake, options))}; __Host-x_session=abc`,
       },
     });
     expect(readHandshakeCookie(request, 'github', options)).toEqual(handshake);

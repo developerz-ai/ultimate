@@ -1,39 +1,20 @@
-// #1281's main half, for a read: `?limt=1` is still ignored and the page is the same bytes, but the
-// parse now says so — a coded `log.record` warning naming `limit`, and an event on the active span.
-// The route's own page controls (`_first`, `_after`) never reach the parse, so they never warn.
+// #1281, for a read: `?limt=1` is refused as `X_INPUT_INVALID`, the key addressed by its path and
+// `limit` named in the issue and the fix line. The route's own members — the page controls
+// `_first`/`_after` and a download's `_token` — come off before the parse, so they are never refused.
 
-import { afterEach, describe, expect, test } from 'bun:test';
-import type { InstrumentEventMap, ReadableSpan } from '@ultimat3/core';
-import { resetInstrumentation, subscribe, userActor } from '@ultimat3/core';
+import { describe, expect, test } from 'bun:test';
+import { ctxOf, userActor } from '@ultimat3/core';
 import type { HttpConfig } from '@ultimat3/http';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
-import { t } from '@ultimat3/schema';
+import { MAX_ISSUES, t } from '@ultimat3/schema';
+import { QueryInputInvalidError } from './errors';
 import { toQueryRoute } from './http';
 import { parsedQueryInput } from './parsed-input';
 import { query } from './query';
 import { from } from './source';
-import {
-  INPUT_UNKNOWN_KEY,
-  MAX_REPORTS,
-  reportUnknownInputKeys,
-  resetUnknownKeyReports,
-} from './validate-unknown-keys';
-
-afterEach(() => {
-  resetInstrumentation();
-  resetUnknownKeyReports();
-});
-
-type LogRecordEvent = InstrumentEventMap['log.record'];
-
-const heard = (): LogRecordEvent[] => {
-  const seen: LogRecordEvent[] = [];
-  subscribe('log.record', ({ payload }) => {
-    if (payload.message === INPUT_UNKNOWN_KEY) seen.push(payload);
-  });
-  return seen;
-};
+import { parseQueryInput } from './validate';
+import { unknownKeyRefusal } from './validate-unknown-keys';
 
 interface Ticket {
   readonly id: string;
@@ -65,77 +46,102 @@ const read = (search: string): Promise<Response> =>
     hooks: { authenticate: () => userActor({ id: 'u1' }) },
   }).fetch(new Request(`http://dev.test${route.path}${search}`));
 
+const refusalOf = async (run: () => Promise<unknown>): Promise<QueryInputInvalidError> => {
+  const failure = await run().catch((error: unknown) => error);
+  if (!(failure instanceof QueryInputInvalidError)) {
+    return expect.unreachable(`expected a QueryInputInvalidError, got ${String(failure)}`);
+  }
+  return failure;
+};
+
 describe('a query input carrying an undeclared key', () => {
-  test('over HTTP: 200, the same bytes as without it, and one warning naming `limit`', async () => {
-    const seen = heard();
-    const clean = await read('?limit=1');
-    expect(seen).toHaveLength(0);
+  test('over HTTP: 400 X_INPUT_INVALID, each key by path, `limit` in the fix line', async () => {
+    expect((await read('?limit=1')).status).toBe(200);
     const typo = await read('?limit=1&limt=1&offset=5');
 
-    expect(typo.status).toBe(200);
-    expect(await typo.text()).toBe(await clean.text());
-    expect(seen).toHaveLength(1);
-    expect(seen[0]?.level).toBe('warn');
-    expect(seen[0]?.fields).toMatchObject({
-      code: 'X_INPUT_UNKNOWN_KEY',
-      query: 'ticketPage',
-      keys: [{ path: 'limt', nearest: 'limit' }, { path: 'offset' }],
-    });
-    expect(String(seen[0]?.fields['fix'])).toContain('x queries show ticketPage --json');
+    expect(typo.status).toBe(400);
+    const problem = (await typo.json()) as {
+      code: string;
+      fix: string;
+      issues: readonly { path: string; message: string }[];
+    };
+    expect(problem.code).toBe('X_INPUT_INVALID');
+    expect(problem.issues.map((issue) => issue.path)).toEqual(['limt', 'offset']);
+    expect(problem.issues[0]?.message).toContain('"limit"');
   });
 
-  test("the route's page controls are the route's, and never warn", async () => {
-    const seen = heard();
+  test('the fix line names the rename and still prints the schema', async () => {
+    const failure = await refusalOf(() =>
+      parseQueryInput(ticketPage.input, { limt: 1 }, 'ticketPage'),
+    );
+    expect(failure.code).toBe('X_INPUT_INVALID');
+    expect(failure.fix).toContain('x queries show ticketPage --json');
+    expect(failure.fix).toContain('rename "limt" to "limit"');
+  });
+
+  test("the route's page controls are the route's, and never refused", async () => {
     const paged = await read('?_first=2');
     expect(paged.status).toBe(200);
-    expect(seen).toHaveLength(0);
+    const body = (await paged.json()) as { nextCursor: string | null };
+    expect(body.nextCursor).not.toBeNull();
+    const next = await read(`?_first=2&_after=${encodeURIComponent(String(body.nextCursor))}`);
+    expect(next.status).toBe(200);
   });
 
-  test('the same typo is logged once per process; the span hears every call', async () => {
-    const seen = heard();
-    const ended: ReadableSpan[] = [];
-    subscribe('span.end', ({ payload }) => {
-      ended.push(payload);
-    });
-    await read('?limt=1');
-    await read('?limt=1');
-    expect(seen).toHaveLength(1);
-    const events = ended.flatMap((span) =>
-      span.events.filter((event) => event.name === INPUT_UNKNOWN_KEY),
+  test('a live window keying its input is refused the same way the read is', async () => {
+    const failure = await refusalOf(() => parsedQueryInput(ticketPage, { limit: 1, limt: 1 }));
+    expect(failure.issues?.map((issue) => issue.path)).toEqual(['limt']);
+    expect(await parsedQueryInput(ticketPage, { limit: 1 })).toEqual({ limit: 1 });
+  });
+
+  test('a server call is refused by the same parse: no surface keeps the old silence', async () => {
+    const ctx = ctxOf({ actor: userActor({ id: 'u1' }) });
+    const failure = await refusalOf(() =>
+      ticketPage({ limit: 1, limt: 1 } as { limit: number }, { ctx }),
     );
-    expect(events).toHaveLength(2);
-    expect(events[0]?.attributes).toMatchObject({ code: 'X_INPUT_UNKNOWN_KEY', keys: ['limt'] });
+    expect(failure.issues?.map((issue) => issue.path)).toEqual(['limt']);
   });
 
-  test('a live window keying its input says nothing: only the read itself warns', async () => {
-    const seen = heard();
-    expect(await parsedQueryInput(ticketPage, { limit: 1, limt: 1 })).toEqual({ limit: 1 });
-    expect(seen).toHaveLength(0);
+  // A parse that already filled the list leaves no room for an unknown-key issue: walking for one
+  // was work no answer could carry, and a rename for a key the list does not hold misdirects.
+  test('a parse that fills the issue budget earns no unknown-key walk: capped, no rename', async () => {
+    const shape = t.object({ limit: t.number.optional(), items: t.array(t.number) });
+    const raw = { items: Array.from({ length: MAX_ISSUES + 400 }, () => 'x'), limt: 1 };
+    const failure = await refusalOf(() => parseQueryInput(shape, raw, 'bulk'));
+    expect(failure.issues).toHaveLength(MAX_ISSUES);
+    expect(failure.issuesTruncated).toBe(true);
+    expect(failure.fix).not.toContain('rename');
   });
 
-  // The key is the caller's: a 1 MiB body can carry one 1M-char key, and asking for its nearest
-  // declared name cost ~300 MB and most of a second of sync CPU on every request, dedupe or not.
-  test('a million-character key is still reported, bounded, and costs no suggestion', () => {
-    const seen = heard();
-    const huge = 'l'.repeat(1_000_000);
-    const started = performance.now();
-    reportUnknownInputKeys(t.object({ limit: t.number }), { limit: 1, [huge]: 1 }, 'probe');
-    expect(performance.now() - started).toBeLessThan(50);
-    expect(seen).toHaveLength(1);
-    const keys = seen[0]?.fields['keys'] as readonly { path: string; nearest?: string }[];
-    expect(keys[0]?.nearest).toBeUndefined();
-    expect(keys[0]?.path.length).toBeLessThanOrEqual(129);
+  test('otherwise the walk gets only the remaining budget, and a rename only for a listed key', async () => {
+    const shape = t.object({ limit: t.number.optional(), items: t.array(t.number) });
+    const raw = { items: Array.from({ length: MAX_ISSUES - 1 }, () => 'x'), zzzzzz: 1, limt: 2 };
+    const failure = await refusalOf(() => parseQueryInput(shape, raw, 'bulk'));
+    expect(failure.issues).toHaveLength(MAX_ISSUES);
+    expect(failure.issues?.at(-1)?.path).toBe('zzzzzz');
+    expect(failure.issuesTruncated).toBe(true);
+    expect(failure.fix).not.toContain('rename');
+    const direct = unknownKeyRefusal(shape, raw, 1);
+    expect(direct.issues.map((issue) => issue.path)).toEqual(['zzzzzz']);
+    expect(direct.truncated).toBe(true);
+    expect(direct.rename).toBeUndefined();
+    expect(unknownKeyRefusal(shape, raw, 0)).toEqual({ issues: [], truncated: true });
   });
 
-  test('past MAX_REPORTS distinct reports the oldest is forgotten, never the newest refused', () => {
-    const seen = heard();
-    const schema = t.object({ limit: t.number });
-    for (let i = 0; i <= MAX_REPORTS; i += 1)
-      reportUnknownInputKeys(schema, { [`k${i}`]: 1 }, 'probe');
-    expect(seen).toHaveLength(MAX_REPORTS + 1);
-    // `k0` was evicted to make room, so it is said again; `k${MAX_REPORTS}` is still remembered.
-    reportUnknownInputKeys(schema, { k0: 1 }, 'probe');
-    reportUnknownInputKeys(schema, { [`k${MAX_REPORTS}`]: 1 }, 'probe');
-    expect(seen).toHaveLength(MAX_REPORTS + 2);
+  test('a near name the same object already carries: remove the extra key, never rename', async () => {
+    const failure = await refusalOf(() =>
+      parseQueryInput(ticketPage.input, { limit: 1, limt: 1 }, 'ticketPage'),
+    );
+    expect(failure.fix).toContain('remove "limt" in the caller — "limit" is already sent');
+    expect(failure.fix).not.toContain('rename');
+    expect(failure.issues?.[0]?.message).not.toContain('did you mean');
+  });
+
+  test('a key with no near declared name is refused with no rename', async () => {
+    const failure = await refusalOf(() =>
+      parseQueryInput(ticketPage.input, { zzzzzz: 1 }, 'ticketPage'),
+    );
+    expect(failure.fix).not.toContain('rename');
+    expect(failure.issues?.[0]?.message).not.toContain('did you mean');
   });
 });

@@ -427,7 +427,7 @@ describe('unit · one log line per request per code', () => {
 
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('members.findById ran 2 times');
-    expect(warnings[0]).toContain(" — fix: db.members.andWhere('id', 'in', ids).all()");
+    expect(warnings[0]).toContain(" — fix: db.members.andWhere('id', 'in', ids).inBatches(500)");
   });
 
   test('an expected loop is not counted, so it is not logged either', () => {

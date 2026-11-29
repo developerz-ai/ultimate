@@ -130,7 +130,7 @@ export const SQL_JOB_REQUEUE = `
 with requeued as (
   update x_jobs
      set state = 'ready', attempt = 0, run_at = now(), updated_at = now(),
-         claimed_by = null, visible_at = null, settle_owed = false, expires_at = null
+         claimed_by = null, visible_at = null, settle_owed = false, settle_result = null, expires_at = null
    where id = $1 and state in ('dead', 'cancelled', 'done', 'failed')
   returning ${JOB_ROW_COLUMNS},
             pg_notify('${JOBS_WAKE_CHANNEL}', queue)::text as woke

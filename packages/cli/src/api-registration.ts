@@ -6,7 +6,7 @@
 // b). Actions and queries are listed for the TYPE: `Api` is what the browser's client is shaped
 // from.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { API_INDEX } from './app-root';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
@@ -248,7 +248,7 @@ export function apiBindingFindings(
       code: 'X_GENERATE_CONFLICT',
       cause: `${API_INDEX} binds every listed module under its file name, and "${entry.binding}" is already ${holder.startsWith('.') ? `the namespace of ${holder}` : holder} — ${entry.specifier} cannot be listed under it`,
       fix,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_GENERATE_CONFLICT'),
       at: API_INDEX,
     });
   }

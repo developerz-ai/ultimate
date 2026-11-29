@@ -2,7 +2,7 @@
 // ONE edit that can change that — a policy predicate that refused, the entry the file already holds,
 // or the entry to paste. Only the paste carries the run's drawn ids; the other two are stable.
 
-import { ERROR_DOCS_URL, renderCauseValue, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderCauseValue, renderFixShellArg } from '@ultimat3/core';
 import type { ExerciseOverrides, ExerciseRecord } from '@ultimat3/testing';
 import type { Finding } from './output';
 
@@ -74,7 +74,7 @@ export const unreachedFinding =
       code: 'X_CONTRACT_EXERCISE_UNREACHED',
       cause: `${record.kind} ${renderCauseValue(record.name)} never reached its handler as an allowed actor in the exercise pass${stopped}${why}${defectOf(record)}`,
       fix: record.fix ?? fix,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_CONTRACT_EXERCISE_UNREACHED'),
       at: EXERCISE_FILE,
     };
   };

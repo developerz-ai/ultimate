@@ -3,7 +3,7 @@
 // reduced motion; `frameLoop` stops for each of those and for a user's pause (WCAG 2.2.2). A
 // `// why:` on the call's line, or the line above it, admits a one-shot that is not a loop —
 //
-// as `raw-interval` admits a tick. REPORT ONLY in an app that predates it.
+// as `raw-interval` admits a tick. An error in every app.
 
 import { guardCode } from './guard';
 import { LOCAL_BINDING_SOURCE } from './guard-local-binding';
@@ -23,7 +23,7 @@ const source =
 // pause it. \`frameLoop(tick, { el })\` from \`@ultimat3/ui/motion\` stops for each of those. Read: a
 // bare, \`window.\`, \`self.\` or \`globalThis.\` \`requestAnimationFrame(\` in a script outside tests.
 // Admitted: a \`// why:\` on the call's line or the line above it. Not read: a file that binds its
-// own \`requestAnimationFrame\`. REPORT ONLY (\`severity: 'warning'\`) until an app is clean of it.
+// own \`requestAnimationFrame\`. An error.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 
@@ -68,7 +68,6 @@ export function rawFrameLoops(files: readonly SourceFile[]): readonly Finding[] 
 
 export const guard: Guard = {
   summary: 'a per-frame loop is frameLoop(), never a bare requestAnimationFrame',
-  severity: 'warning',
   async check(_root, sources) {
     const code = await sources.files('{apps,packages}/**/*.{ts,tsx}');
     return rawFrameLoops(

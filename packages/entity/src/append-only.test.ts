@@ -113,12 +113,15 @@ describe('appendOnly · every write path a repository exposes', () => {
   const refusals: readonly (readonly [string, () => Promise<unknown>])[] = [
     ['update(id, patch)', () => db.events.update(ID, { note: 'edited' })],
     ['delete(id)', () => db.events.delete(ID)],
-    ['updateWhere(filter, patch)', () => db.events.updateWhere({ kind: 'opened' }, { note: 'x' })],
+    [
+      '.where(filter).updateAll(patch)',
+      () => db.events.where({ kind: 'opened' }).updateAll({ note: 'x' }),
+    ],
     [
       'updateWhereReturning(filter, patch)',
       () => db.events.updateWhereReturning({ kind: 'opened' }, { note: 'x' }),
     ],
-    ['deleteWhere(filter)', () => db.events.deleteWhere({ kind: 'opened' })],
+    ['.where(filter).deleteAll()', () => db.events.where({ kind: 'opened' }).deleteAll()],
     [
       "upsertAll(…, { onMatch: 'update' })",
       () =>
@@ -167,6 +170,12 @@ describe('appendOnly · every write path a repository exposes', () => {
       db.events.upsertAll([{ id: ID, kind: 'opened' }], { onConflict: ['id'] }),
     );
     expect(upsert).toContain("onMatch: 'nothing'");
+  });
+
+  test('a chain write is named as the author wrote it, never as the repository call beneath', async () => {
+    const text = await message(() => db.events.where({ kind: 'opened' }).deleteAll());
+    expect(text).toContain('ao_events.where(…).deleteAll()');
+    expect(text).not.toContain('deleteWhere');
   });
 
   test('an entity that is not append-only is untouched', async () => {

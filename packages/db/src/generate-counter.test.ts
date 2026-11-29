@@ -46,6 +46,15 @@ describe('counter · where', () => {
     expect(body).toContain('update of "post_id" on');
     expect(recountSql('posts', plain)).not.toContain(' and (');
   });
+
+  test('the migration-only recount stays inside the package: the window statements are the API', async () => {
+    const api: Record<string, unknown> = await import('./index');
+    expect(
+      Object.keys(api)
+        .filter((name) => /^recount/.test(name))
+        .sort(),
+    ).toEqual(['recountBatchSql', 'recountDriftBatchSql', 'recountLockSql', 'recountWindowSql']);
+  });
 });
 
 describe('counter · recount by key range', () => {

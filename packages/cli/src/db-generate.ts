@@ -27,7 +27,6 @@ import { replicaIdentityTables } from './db-subscribes';
 import { reconcileSchemaHash, writeSchemaHash } from './drift';
 import { hashFileName, MIGRATIONS_DIR, readMigrations, snapshotFileName } from './migrations';
 import type { Finding } from './output';
-import { settledDescriptions } from './redundant-indexes';
 import { appRowSecurity, type RowSecurityWanted } from './row-security-wanted';
 
 export interface GenerateMigrationOptions {
@@ -36,12 +35,6 @@ export interface GenerateMigrationOptions {
   readonly allowDestructive?: boolean | undefined;
   /** `x db gen "…" --rolling-unsafe`. A drop never retired, for an app that stops before it starts. */
   readonly rollingUnsafe?: boolean | undefined;
-  /**
-   * `x db gen "…" --drop-redundant`. Each implicit index another already leads with
-   * (`RegistryEntry.coveredIndexes`) is left out of the diff, so the follow-up drops it
-   * concurrently. Never a default; once dropped, a plain run does not rebuild it.
-   */
-  readonly dropRedundant?: boolean | undefined;
   /**
    * `x db gen --merge-fork`, the fix `X_MIGRATION_FORKED` prints. Rewrites the newest sidecar to what
    * the merged chain builds, and goes on as any run does from there. No `.sql` is touched.
@@ -187,11 +180,7 @@ export async function generateAppMigration(
     throw migrationSnapshotMissing(id, join(MIGRATIONS_DIR, snapshotFileName(id)));
   }
 
-  const entities = settledDescriptions(
-    registeredEntities(),
-    migrations,
-    options.dropRedundant === true,
-  );
+  const entities = registeredEntities().map((entry) => entry.describe());
   // Read AFTER the findings check above, never before: a module that would not import leaves the
   // registry short, and every `subscribes:` name whose entity lives in that module would then look
   // like a typo. The refusal below is only sound over a whole registry.

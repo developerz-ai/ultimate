@@ -18,18 +18,19 @@ const scope = (): { readonly queue: string; readonly name: string } => {
   return { queue: `conformance-${tag}`, name: `conformance.job-${tag}` };
 };
 
-/** One fresh row of `name` on `queue`, claimed by `workerId`. */
+/** One fresh row of `name` on `queue`, claimed by `w-settle`, with `maxAttempts` (default 3). */
 async function claimedRow(
   driver: JobDriver,
   at: { readonly queue: string; readonly name: string },
   key: string,
+  maxAttempts = 3,
 ): Promise<{ readonly id: string; readonly by: { workerId: string; claim: number } }> {
   await driver.enqueue({
     name: at.name,
     queue: at.queue,
     input: {},
     idempotencyKey: key,
-    maxAttempts: 3,
+    maxAttempts,
   });
   const [row] = await driver.claim({
     queues: [at.queue],
@@ -77,6 +78,61 @@ export const SETTLE_DEBT_CHECKS: readonly JobDriverCheck[] = [
       const [row] = await debt.takeLost([{ name: at.name, graceMs: 0 }], 50);
       expect(row?.state).toBe('dead');
       expect(row?.claim).toBe(dead.by.claim);
+    },
+  },
+  {
+    name: 'a completion owes the result its ack stored, and a paid or requeued debt keeps none',
+    async run(driver) {
+      const debt = debtOf(driver);
+      const at = scope();
+      const paid = await claimedRow(driver, at, 'paid');
+      const requeued = await claimedRow(driver, at, 'requeued', 1);
+      const nulled = await claimedRow(driver, at, 'nulled');
+      const bare = await claimedRow(driver, at, 'bare');
+      await driver.ack(paid.id, { ...paid.by, owesSettle: true, settleResult: '{"sent":1}' });
+      await driver.ack(requeued.id, {
+        ...requeued.by,
+        owesSettle: true,
+        settleResult: '{"sent":2}',
+      });
+      await driver.ack(nulled.id, { ...nulled.by, owesSettle: true, settleResult: 'null' });
+      await driver.ack(bare.id, { ...bare.by, owesSettle: true });
+      const taken = await debt.takeLost([{ name: at.name, graceMs: 0 }], 50);
+      const resultOf = (id: string) => taken.find((row) => row.id === id)?.settleResult;
+      expect(resultOf(paid.id)).toBe('{"sent":1}');
+      expect(resultOf(requeued.id)).toBe('{"sent":2}');
+      expect(resultOf(nulled.id)).toBe('null');
+      expect(resultOf(bare.id)).toBeUndefined();
+      // Paid: owed no longer, at ZERO grace — a grace would hide a debt the take just re-stamped.
+      expect(await debt.clear(paid.id, paid.by.claim)).toBe(true);
+      expect(await lost(debt, at.name)).not.toContain(paid.id);
+      // `x jobs retry` forgets the old run's debt and its value. A driver with no operator verbs
+      // (redis) has no requeue to check.
+      const requeue = driver.introspect?.requeue;
+      if (requeue === undefined) return;
+      await requeue(requeued.id);
+      expect(await lost(debt, at.name)).not.toContain(requeued.id);
+      // Its new run lapses on its final attempt and the claim buries it: owed again, by a write
+      // that stores no result — so any result the row still carries is the old run's.
+      const lapsed = await driver.claim({
+        queues: [at.queue],
+        limit: 1,
+        visibilityTimeoutMs: 0,
+        workerId: 'w-gone',
+      });
+      expect(lapsed.map((row) => row.id)).toEqual([requeued.id]);
+      await driver.claim({
+        queues: [at.queue],
+        limit: 1,
+        visibilityTimeoutMs: 30_000,
+        workerId: 'w-burier',
+        settleOwed: [at.name],
+      });
+      const reowed = await debt.takeLost([{ name: at.name, graceMs: 0 }], 50);
+      const row = reowed.find((each) => each.id === requeued.id);
+      expect(row?.state).toBe('dead');
+      expect(row?.settleResult).toBeUndefined();
+      expect(reowed.map((each) => each.id)).not.toContain(paid.id);
     },
   },
   {

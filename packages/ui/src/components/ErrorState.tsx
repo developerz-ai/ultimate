@@ -32,7 +32,7 @@ interface ErrorParts {
   readonly title: string;
   readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  readonly docs: string | undefined;
 }
 
 export function errorParts(error: unknown): ErrorParts {
@@ -117,7 +117,7 @@ export function ErrorState(props: ErrorStateProps): JSX.Element {
             {props.retryLabel ?? ui.t(UI_KEYS.retry)}
           </Button>
         )}
-        {props.showDocs === false ? null : (
+        {props.showDocs === false || parts().docs === undefined ? null : (
           <a class={styles['docs']} href={parts().docs} target="_blank" rel="noopener noreferrer">
             {parts().code}
           </a>

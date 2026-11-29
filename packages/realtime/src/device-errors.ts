@@ -103,13 +103,22 @@ export function deviceAuthUnavailable(detail: string): RealtimeError {
   });
 }
 
-/** The node's `hello` named a wire version newer than this agent speaks. */
+/** The node's `hello` named a wire version newer than this agent speaks, or none at all. */
 export class DeviceWireVersionError extends RealtimeError {
-  constructor(args: { spoken: number; node: number }) {
-    super({
-      code: 'X_DEVICE_WIRE_VERSION',
-      cause: `the node's hello carries device wire v${args.node}, and this agent speaks up to v${args.spoken}, so it cannot read the node's frames`,
-      fix: 'bun update @ultimat3/realtime   # on the agent side, then restart it — or pin the node to the version the device firmware speaks',
-    });
+  /** `node: null` — the hello carried no `v`: a node older than the versioned wire updates. */
+  constructor(args: { spoken: number; node: number | null }) {
+    super(
+      args.node === null
+        ? {
+            code: 'X_DEVICE_WIRE_VERSION',
+            cause: `the node's hello carries no device wire version (\`v\`), and this agent reads only a versioned hello (up to v${args.spoken}), so it cannot tell which frames the node speaks`,
+            fix: 'bun update @ultimat3/realtime   # on the node side, then redeploy it: every node since 31.52.0 sends v in its hello',
+          }
+        : {
+            code: 'X_DEVICE_WIRE_VERSION',
+            cause: `the node's hello carries device wire v${args.node}, and this agent speaks up to v${args.spoken}, so it cannot read the node's frames`,
+            fix: 'bun update @ultimat3/realtime   # on the agent side, then restart it — or pin the node to the version the device firmware speaks',
+          },
+    );
   }
 }

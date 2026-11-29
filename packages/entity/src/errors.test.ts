@@ -3,7 +3,7 @@
 // framework's most-read refusals (`X_TENANCY_UNSCOPED`) went nowhere.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import {
   ENTITY_ERROR_CODES,
   ENTITY_ERROR_TITLES,
@@ -39,10 +39,8 @@ describe('every entity error documents at the one page core declares', () => {
   // registry-only test could not have seen the defect at all.
   test('the constructed error carries core’s constant, with no per-code fragment', () => {
     for (const error of instances()) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      // There is ONE page and codes live on it in table rows, which have no anchor.
-      expect(error.docs).not.toContain(error.code);
-      expect(error.docs).not.toContain('ultimate.dev');
+      expect(error.docs).toBe(errorDocsUrl(error.code));
+      expect(error.docs).not.toMatch(/ultimate\.dev(?![\w-])/);
       expect(error.docs).not.toContain('#');
     }
   });
@@ -50,7 +48,7 @@ describe('every entity error documents at the one page core declares', () => {
   test('the JSON an agent reads carries the same link', () => {
     // `--json` is a separate renderer from `.docs`, and it is the one an agent reads first.
     for (const error of instances()) {
-      expect(JSON.parse(JSON.stringify(error.toJSON()))['docs']).toBe(ERROR_DOCS_URL);
+      expect(JSON.parse(JSON.stringify(error.toJSON()))['docs']).toBe(errorDocsUrl(error.code));
     }
   });
 });

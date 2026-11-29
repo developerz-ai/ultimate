@@ -106,14 +106,17 @@ describe('reading the retained set off the banners', () => {
 
 /**
  * A titles table: core's own and schema's, each a side-effect anchor the barrel loads. Any schema
- * module counts — except `error-brand.ts`, the one symbol `UltimateError` brands with: a leaf that
+ * module counts — except `error-docs.ts` (the one URL builder, 3 lines, no table) and
+ * `error-brand.ts`, the one symbol `UltimateError` brands with: a leaf that
  * declares `Symbol.for('ultimate.error')` and imports nothing, split out of `errors.ts` so exactly
  * this edge carries no table.
  */
 const isTitlesTable = (module: string): boolean =>
   module === 'core/src/core-error-codes.ts' ||
   module === 'core/src/schema-error-codes.ts' ||
-  (module.startsWith('schema/src/') && module !== 'schema/src/error-brand.ts');
+  (module.startsWith('schema/src/') &&
+    module !== 'schema/src/error-brand.ts' &&
+    module !== 'schema/src/error-docs.ts');
 
 const THROWING_PAGE =
   "import { onRescope, pageClient, renderFixShellArg, UltimateError } from '@ultimat3/core/page';\n" +
@@ -183,6 +186,7 @@ describe('the browser path to the page seam', () => {
     expect(modules.filter(isTitlesTable)).toEqual([]);
     expect(modules.filter((module) => !module.startsWith('core/src/'))).toEqual([
       'schema/src/error-brand.ts',
+      'schema/src/error-docs.ts',
     ]);
     const { bytes } = await build('transport-min', '', true, transport);
     expect(bytes).toBeLessThan(13_312);

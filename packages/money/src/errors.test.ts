@@ -3,7 +3,7 @@
 // disagrees with, is a broken contract nothing else here would catch.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode, renderThrowable } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode, renderThrowable } from '@ultimat3/core';
 import {
   allocationInvalid,
   currencyDeclarationInvalid,
@@ -51,8 +51,7 @@ describe('error code registry', () => {
   // and no per-code anchor, so the code must NOT appear in the link.
   test('every money code documents at the one page core declares', () => {
     for (const code of MONEY_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

@@ -68,7 +68,7 @@ A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](.
 - **`demand` is the seventh method, required**; a draining worker's `queue_demand` goes to 0.
 - **The claim SEEKS** (`SQL_CLAIM`); an IDLE claim (`SQL_CLAIM_IDLE`) dates the next due row. Full rule: `docs/history/jobs.md`.
 - Step results are persisted BEFORE the step returns, and it returns what it persisted: `jsonForm` (`steps-output.ts`), typed `StepOutput<T>`, one stringify + parse per EXECUTED step. Full rule: `docs/history/jobs.md`.
-- **A `step.run` output past `stepOutputMax`** is `X_STEP_OUTPUT_TOO_LARGE`, terminal; undeclared, past 256 KiB it is logged and stored. Full rule: `docs/history/jobs.md`.
+- **A `step.run` output past `stepOutputMax`** is `X_STEP_OUTPUT_TOO_LARGE`, terminal; undeclared, the ceiling is 256 KiB. Full rule: `docs/history/jobs.md`.
 - **`postgresLeader` is correct only on a DEDICATED connection**; boot uses `postgresLeaseLeader`.
 - **Debounce, expiry, backlog are driver contract** (`job-driver-checks-enqueue.ts`,
   `-debounce.ts`, all three drivers): `onConflict: 'replace'` is its own statement

@@ -98,16 +98,14 @@ describe('unit · x new · the guards it ships', () => {
     expect(scaffoldGuardFiles().map((file) => file.path)).toEqual(['guards/shipped.json']);
   });
 
-  // A stricter rule on `main` is a break (wiki/Stability.md): the three motion/effect guards are
-  // report-only in an app that predates them, and a NEW app is written the `"error"` row.
-  test('guards/shipped.json gates the report-only motion and effect guards in a new app', () => {
+  // The two script guards are still report-only in an app that predates them: a NEW app is written
+  // the `"error"` row. The motion-adapter, frame-loop and effect guards are errors for everyone
+  // since major 32, so they need no row.
+  test('guards/shipped.json gates the report-only script guards in a new app', () => {
     const text = scaffoldGuardFiles()[0]?.contents;
     expect(JSON.parse(String(text))).toEqual({
       severity: {
         'animated-layout-script': 'error',
-        'effect-without-fallback': 'error',
-        'motion-adapter': 'error',
-        'raw-frame-loop': 'error',
         'raw-motion-script': 'error',
       },
     });

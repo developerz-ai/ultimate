@@ -22,6 +22,7 @@ export const REDIS_SETTLE_CLEAR = `
 local P = ARGV[1]
 local id = ARGV[2]
 if redis.call('HGET', P .. ':job:' .. id, 'claim') ~= ARGV[3] then return 0 end
+redis.call('HDEL', P .. ':job:' .. id, 'settleResult')
 return redis.call('ZREM', P .. ':owed', id)
 `.trim();
 

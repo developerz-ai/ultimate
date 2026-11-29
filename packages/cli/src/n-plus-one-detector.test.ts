@@ -173,7 +173,7 @@ describe('detector · a real n1 loop over posts and their authors', () => {
     expect(ledger.repeats()).toEqual([]);
   });
 
-  test('a naive per-row delete loop trips X_N_PLUS_ONE_WRITE, fixed by deleteWhere', async () => {
+  test('a naive per-row delete loop trips X_N_PLUS_ONE_WRITE, fixed by deleteAll', async () => {
     const driver = stubbedDriver();
     driver.on(/delete from "n1cli_posts"/, { affectedRows: 1 });
     const client = pgliteClient({ driver });
@@ -196,7 +196,7 @@ describe('detector · a real n1 loop over posts and their authors', () => {
       `n1cli_posts.delete ran ${N_PLUS_ONE_THRESHOLD} times in one request — one write per row`,
     );
     expect(facts.fix).toBe(
-      'db.n1cli_posts.deleteWhere(filter)   # one statement for the whole set',
+      'db.n1cli_posts.where(filter).deleteAll()   # one statement for the whole set',
     );
   });
 });

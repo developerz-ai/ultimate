@@ -1,9 +1,9 @@
 // The agent kit against the app's disk: a managed file missing or edited is X_KIT_DRIFT, a command
 // that a same-named skill silently shadows is X_KIT_SHADOWED. Pure over an injected reader, so the
-// gate, `x kit`, `x doctor` and `x upgrade` all ask one function. `.claude/kit.json` is the opt-in:
-// present, the findings are errors; absent, one warning — `main` never reddens on a new rule.
+// gate, `x kit`, `x doctor` and `x upgrade` all ask one function. `.claude/kit.json` is the marker
+// `x kit` writes once: absent, that is X_KIT_DRIFT too (an error since major 32, a warning before).
 
-import { ERROR_DOCS_URL, isJsonObject, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, isJsonObject, renderFixShellArg } from '@ultimat3/core';
 import type { KitFile } from './kit/registry';
 import { KIT_MARKER } from './kit/registry';
 import type { Finding } from './output';
@@ -46,7 +46,7 @@ const finding = (code: string, cause: string, fix: string, at: string): Finding 
   code,
   cause,
   fix,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(code),
   at,
 });
 
@@ -106,8 +106,6 @@ async function shadowFindings(disk: KitDisk, files: readonly KitFile[]): Promise
 export interface KitVerdict {
   readonly marker: KitMarker;
   readonly findings: readonly Finding[];
-  /** Advice that fails nothing: the marker absent, or one the gate cannot read. */
-  readonly warnings: readonly string[];
 }
 
 /**
@@ -119,8 +117,14 @@ export async function judgeKit(disk: KitDisk, managed: readonly KitFile[]): Prom
   if (marker.state === 'absent') {
     return {
       marker,
-      findings: [],
-      warnings: [`${KIT_MARKER} is absent: this app has no managed agent kit — fix: ${KIT_FIX}`],
+      findings: [
+        finding(
+          KIT_DRIFT,
+          `${KIT_MARKER} is absent: this app has no managed agent kit`,
+          KIT_FIX,
+          KIT_MARKER,
+        ),
+      ],
     };
   }
   if (marker.state === 'invalid') {
@@ -134,13 +138,11 @@ export async function judgeKit(disk: KitDisk, managed: readonly KitFile[]): Prom
           KIT_MARKER,
         ),
       ],
-      warnings: [],
     };
   }
   const files = activeKit(managed, marker.off);
   return {
     marker,
     findings: [...(await driftFindings(disk, files)), ...(await shadowFindings(disk, files))],
-    warnings: [],
   };
 }

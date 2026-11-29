@@ -98,7 +98,8 @@ for (const [name, driver] of DRIVERS) {
       test(`updateWhere refuses ${what}, with the code insert answers`, async () => {
         const db = await seeded();
         const refused = await db.notes
-          .updateWhere({ id: ID }, loose(patch))
+          .where({ id: ID })
+          .updateAll(loose(patch))
           .catch((error: unknown) => error);
         expect(codeOf(refused)).toBe('X_INVARIANT_VIOLATED');
         expect((await db.notes.where({ id: ID }).one())?.label).toBe('abc');
@@ -151,7 +152,7 @@ for (const [name, driver] of DRIVERS) {
       if (name === 'postgres') expect(await at()).toBeGreaterThan(was);
 
       was = await before();
-      await db.notes.updateWhere({ id: ID }, { label: 'two' });
+      await db.notes.where({ id: ID }).updateAll({ label: 'two' });
       expect(await at()).toBeGreaterThanOrEqual(was);
       if (name === 'postgres') expect(await at()).toBeGreaterThan(was);
 
@@ -164,7 +165,8 @@ for (const [name, driver] of DRIVERS) {
     test('an empty patch is still the refusal it was', async () => {
       const db = await seeded();
       const refused = await db.notes
-        .updateWhere({ id: ID }, { label: undefined })
+        .where({ id: ID })
+        .updateAll({ label: undefined })
         .catch((error: unknown) => error);
       expect(codeOf(refused)).toBe('X_PATCH_EMPTY');
     });

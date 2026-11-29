@@ -90,7 +90,8 @@ describe('unit · x verify', () => {
     const result = await runVerify(stubs, ctx);
     expect(result.ok).toBe(false);
     expect(exitCodeFor(result)).toBe(1);
-    expect(result.steps?.map((step) => step.ok)).toEqual([true, false, true]);
+    // `e2e` is red too: no floor is strict (32.0.0), and nothing wrote why it runs no check.
+    expect(result.steps?.map((step) => step.ok)).toEqual([true, false, false]);
   });
 
   test('every step reports its own duration and keeps its findings', async () => {
@@ -100,9 +101,11 @@ describe('unit · x verify', () => {
     expect(drift?.findings[0]?.fix).toBe('x db gen "add publish_at"');
   });
 
-  test('a step that does not apply is skipped, not passed silently', async () => {
+  test('a step that does not apply is never passed silently: strict red without a why', async () => {
     const result = await runVerify(stubs, ctx);
-    expect(result.steps?.find((step) => step.name === 'e2e')?.skipped).toBe(true);
+    const e2e = result.steps?.find((step) => step.name === 'e2e');
+    expect([e2e?.ok, e2e?.skipped]).toEqual([false, false]);
+    expect(e2e?.findings.map((finding) => finding.code)).toEqual(['X_VERIFY_STRICT_UNRUN']);
   });
 
   // Counting the skips made them visible; nothing yet made one *fail*. A suite deleted in the same
@@ -133,16 +136,19 @@ describe('unit · x verify', () => {
       }
     };
 
-    test('no floor committed: a step with nothing to run is still an honest skip', async () => {
+    // Strict by default (32.0.0): no floor is no excuse, so the silent skip is red.
+    test('no floor committed: a step with nothing to run is strict red', async () => {
       await withFloor(undefined, async (root) => {
         const result = await runVerify([...green, vanished], { ...ctx, root });
-        expect(result.ok).toBe(true);
-        expect(result.data).toMatchObject({ failed: [], skipped: ['job'] });
+        expect(result.ok).toBe(false);
+        expect(result.data).toMatchObject({ failed: ['job'], skipped: [] });
+        const job = result.steps?.find((step) => step.name === 'job');
+        expect(job?.findings[0]?.code).toBe('X_VERIFY_STRICT_UNRUN');
       });
     });
 
-    test('a floor that does not name the step leaves it a skip', async () => {
-      await withFloor('{"steps":["typecheck"]}', async (root) => {
+    test('a floor that does not name the step, and writes why, leaves it a skip', async () => {
+      await withFloor('{"steps":["typecheck"],"skip":{"job":"no jobs here"}}', async (root) => {
         const result = await runVerify([...green, vanished], { ...ctx, root });
         expect(result.ok).toBe(true);
         expect(result.data).toMatchObject({ skipped: ['job'] });
@@ -208,11 +214,21 @@ describe('unit · x verify', () => {
       });
     });
 
-    // The floor is the claim; without one there is nothing to be measured against, so nothing is
-    // FAILED here. It is still not a pass: a suite that executed nothing is the same "nothing to
-    // check" a step with no files reports, and issue #434 is what a green check over it costs.
-    test('with no floor, an all-skipped suite is a skip rather than a pass', async () => {
+    // Never a pass: a suite that executed nothing is the same "nothing to check" a step with no
+    // files reports, and issue #434 is what a green check over it costs. With no floor it is strict
+    // red; a written why turns it into a skip, which is still never a pass.
+    test('with no floor, an all-skipped suite is strict red rather than a pass', async () => {
       await withFloor(undefined, async (root) => {
+        const result = await runVerify([...green, allSkipped], { ...ctx, root });
+        expect(result.ok).toBe(false);
+        expect(result.data).toMatchObject({ failed: ['live'], skipped: [] });
+        const live = result.steps?.find((step) => step.name === 'live');
+        expect(live?.findings[0]?.code).toBe('X_VERIFY_STRICT_UNRUN');
+      });
+    });
+
+    test('with a written why, an all-skipped suite is a skip rather than a pass', async () => {
+      await withFloor('{"steps":[],"skip":{"live":"no database here"}}', async (root) => {
         const result = await runVerify([...green, allSkipped], { ...ctx, root });
         expect(result.ok).toBe(true);
         expect(result.data).toMatchObject({ failed: [], skipped: ['live'] });
@@ -232,7 +248,7 @@ describe('unit · x verify', () => {
     // and dropping it silently would leave a floor covering nothing. The `manifest` step owns the
     // file's own integrity; the ratchet owns the suites.
     test('a typo in the floor is reported by the manifest step, not by the ratchet', async () => {
-      await withFloor('{"steps":["contarct"]}', async (root) => {
+      await withFloor('{"steps":["contarct"],"skip":{"job":"no jobs here"}}', async (root) => {
         const result = await runVerify([...green, vanished], { ...ctx, root });
         expect(result.ok).toBe(true);
         const step = VERIFY_STEPS.find((candidate) => candidate.name === 'manifest');

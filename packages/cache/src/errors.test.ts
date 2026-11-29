@@ -5,8 +5,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   describeErrorCode,
-  ERROR_DOCS_URL,
   errorCodeSnapshot,
+  errorDocsUrl,
   hasErrorCode,
   registerErrorCodes,
   resetErrorCodes,
@@ -60,7 +60,7 @@ describe('CacheDriverUnavailableError', () => {
     expect(err.cause).toContain('redis');
     expect(err.cause).toContain('ECONNREFUSED');
     expect(err.fix).toBe('start redis or set CACHE_REDIS_URL');
-    expect(err.docs).toBe(ERROR_DOCS_URL);
+    expect(err.docs).toBe(errorDocsUrl(err.code));
     expect(EVERY_CODE).toContain(err.code);
   });
 });
@@ -173,7 +173,7 @@ describe('CachePurgeFailedError', () => {
     expect(err.cause).toContain('HTTP 401');
     expect(err.cause).toContain('Provided credentials are missing or invalid');
     expect(err.fix).toBe('set FASTLY_API_TOKEN in .env.production');
-    expect(err.docs).toBe(ERROR_DOCS_URL);
+    expect(err.docs).toBe(errorDocsUrl(err.code));
     expect(EVERY_CODE).toContain(err.code);
   });
 
@@ -290,7 +290,7 @@ describe('registration', () => {
 describe('docs', () => {
   test('every code resolves to its canonical docs page', () => {
     for (const code of CACHE_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

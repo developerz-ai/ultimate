@@ -2,10 +2,6 @@
 
 CREATE INDEX friendships_addressee_id_created_at_requester_id_08493ec4_idx ON public.friendships USING btree (addressee_id DESC, created_at DESC, requester_id DESC);
 
-CREATE INDEX friendships_addressee_id_idx ON public.friendships USING btree (addressee_id);
-
 CREATE INDEX friendships_addressee_id_status_idx ON public.friendships USING btree (addressee_id, status);
 
 CREATE INDEX friendships_requester_id_created_at_addressee_id_08493ec4_idx ON public.friendships USING btree (requester_id DESC, created_at DESC, addressee_id DESC);
-
-CREATE INDEX friendships_requester_id_idx ON public.friendships USING btree (requester_id);

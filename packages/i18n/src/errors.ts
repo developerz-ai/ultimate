@@ -32,6 +32,7 @@ export const I18N_ERROR_TITLES: Readonly<Record<I18nErrorCode, string>> = {
 // to fail as X_ERROR_CODE_DUPLICATE, not quietly keep whichever title was registered first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(I18N_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 export class I18nError extends UltimateError {

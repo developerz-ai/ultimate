@@ -156,10 +156,18 @@ describe('unit · x verify merge refuses an incomplete gate', () => {
     const floored = mergeParts(parts, { steps: ['unit'], problems: [] }, DECLARED);
     expect(floored.ok).toBe(false);
     expect(codes(floored)).toContain('X_VERIFY_SUITE_VANISHED');
-    // No floor: a split suite that ran nothing is a skip, not a pass.
+    // No floor is strict (32.0.0): a split suite that ran nothing is red, never a pass.
     const bare = mergeParts(parts, undefined, DECLARED);
-    expect(bare.ok).toBe(true);
-    expect(bare.steps?.find((s) => s.name === 'unit')?.skipped).toBe(true);
+    expect(bare.ok).toBe(false);
+    expect(codes(bare)).toContain('X_VERIFY_STRICT_UNRUN');
+    // A written why: a skip, still not a pass.
+    const excused = mergeParts(
+      parts,
+      { steps: [], skip: { unit: 'no suite yet' }, problems: [] },
+      DECLARED,
+    );
+    expect(excused.ok).toBe(true);
+    expect(excused.steps?.find((s) => s.name === 'unit')?.skipped).toBe(true);
   });
 
   test('a red step in any part is red in the merge, with its findings kept', () => {

@@ -16,8 +16,8 @@ export class StepOutputUnserializableError extends UltimateError {
 }
 
 /**
- * `step.run`'s body answered more JSON bytes than the job's declared `stepOutputMax`; past the
- * undeclared default it is only logged, with this code and fix (`steps-output.ts`). Every attempt
+ * `step.run`'s body answered more JSON bytes than the job's `stepOutputMax` (default
+ * `STEP_OUTPUT_MAX_BYTES`, 256 KiB; `steps-output.ts`). Every attempt
  * loads every output of its run (`steps.ts` hydration), so a page or a file kept in a step costs
  * its size times the run's steps on every retry. The step's side effect has happened; nothing is
  * recorded.

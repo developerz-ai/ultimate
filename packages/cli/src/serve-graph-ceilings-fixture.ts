@@ -397,8 +397,11 @@
  * `core/src/outbound-default-proxy.ts` (`outbound: { proxy, direct }`, the app-wide egress proxy
  * every `outbound()` call reads), and `jobs/src/job-status{,-memory,-pg}.ts` (`jobStatusFor` /
  * `cancelJobFor` and the drivers' `tenantJobs`, on the jobs barrel).
+ * raised 1022 → 1024, measured 1024 (2026-11-28, plan 101 next-breaks): `schema/src/error-docs.ts` (the one
+ * `errorDocsUrl` builder every error's `docs` derives from, through core's registry) and
+ * `jobs/src/settle-result.ts` (a completion's result stored with its `onSettled` debt).
  */
-export const MIGRATE_CEILING = 1022;
+export const MIGRATE_CEILING = 1024;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

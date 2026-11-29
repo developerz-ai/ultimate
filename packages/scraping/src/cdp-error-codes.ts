@@ -25,4 +25,5 @@ export const CDP_ERROR_TITLES = Object.freeze<Record<CdpErrorCode, string>>({
 // X_ERROR_CODE_DUPLICATE rather than quietly keep whichever title registered first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(CDP_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );

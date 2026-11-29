@@ -91,7 +91,7 @@ const script = async (db: Db): Promise<readonly (readonly [string, number, numbe
   await read('flip in');
   await db.votes.update(vote(0), { voteKind: null });
   await read('flip to null');
-  await db.votes.deleteWhere({ voteKind: 'up' });
+  await db.votes.where({ voteKind: 'up' }).deleteAll();
   await read('deleteWhere');
   return seen;
 };
@@ -157,7 +157,7 @@ describe('counts · where · the parent change is reported only when the count m
     await db.votes.update(vote(9), { voteKind: 'up' });
     expect(heard).toEqual(['row 1']);
     // A filtered write that sets only the predicate's column still moves the count.
-    await db.votes.updateWhere({ id: vote(9) }, { voteKind: 'down' });
+    await db.votes.where({ id: vote(9) }).updateAll({ voteKind: 'down' });
     expect(heard).toEqual(['row 1', 'bulk']);
   });
 });

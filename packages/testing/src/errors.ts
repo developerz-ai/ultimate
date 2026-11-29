@@ -180,9 +180,10 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(TESTING_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );
 
-// No `docs:` below: `UltimateError` fills core's `ERROR_DOCS_URL`, one page per code set (a wiki
+// No `docs:` below: `UltimateError` fills core's `errorDocsUrl`, one page per code set (a wiki
 // TABLE ROW has no anchor; per-code links answered 404 until 9.x). Restating it here would drift.
 
 /** Which dial refused, and so which repair: `dns-record` is a query no mock answers (an MX, a TXT,

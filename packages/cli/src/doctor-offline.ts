@@ -3,7 +3,7 @@
 // `cmd-doctor.ts`'s job is the probe rather than the loading — the `db-backfill.ts` split, one
 // diagnostic over.
 
-import { APP_CONFIG_FILE, ERROR_DOCS_URL } from '@ultimat3/core';
+import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
 import { describePages } from '@ultimat3/render';
 import { loadApp } from './app-load';
 import type { Finding } from './output';
@@ -69,7 +69,7 @@ const finding = (cause: string, fix: string): Finding => ({
   code: 'X_PWA_NO_OFFLINE_FALLBACK',
   cause,
   fix,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PWA_NO_OFFLINE_FALLBACK'),
   at: APP_CONFIG_FILE,
 });
 

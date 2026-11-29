@@ -293,18 +293,17 @@ A live query without a `.limit()` is `X_QUERY_LIVE_UNBOUNDED` wherever its sourc
 
 **A patched row lands where `order by` returns it** (`As of 2026-10`). The matcher, `from()`'s in-memory execution and the cursor fallback compare two values by the column's DECLARED kind, through `@ultimat3/entity`'s own comparator — `@ultimat3/query` has none. A `bigint()` or `decimal()` column orders by its digits (its row value is decimal text: `'9'` before `'10'`), a `uuid()` is a value whatever its case, a `timestamp()` is an instant. The kinds resolve from the entity declared on the table `from(name, …)` names; a relation no entity declares has none, and its digits compare as text — as a `text` column's do. A custom `SqlSource` calling `compareRows`, `matchesFilter` or `isAfterKey` passes `kindsOf(shape.entity)`; `compareValues` is gone.
 
-**A text order is warned until it is code-point order**, `As of 31.11.0`. The matcher orders a
+**A text order is refused until it is code-point order**, `As of 32.0.0`. The matcher orders a
 text value by code point; Postgres orders it by the column's collation, and on an
 `en_US.utf8` cluster that is `apple` before `Banana`. A patched row then lands where the next read
 does not put it, and a full window evicts the wrong row. So a live query ordered by a declared text
-column — `text()`, or `enumerated()`, `url()`, `tz()`, `locale()`, which store text — not declared `.collate('C')` logs `query.live.order_collation` (`X_LIVE_ORDER_COLLATION`) at
-subscribe — in development and test, once per query, never thrown; staging and production are
-silent (`packages/query/src/live-collation.ts`). A refusal at subscribe is planned for `next`.
+column — `text()`, or `enumerated()`, `url()`, `tz()`, `locale()`, which store text — not declared `.collate('C')` is refused at subscribe with `X_LIVE_ORDER_COLLATION`, in every
+environment (`packages/query/src/live-collation.ts`).
 
 | Fix | Cost |
 |---|---|
-| `name: text().collate('C')` on a `text()` column, then `x db gen "<table> name collate C"` | an in-place `alter column … collate "C"`; every read of that column orders by code point, not only the live one ([Code-point collation](Entities-And-Migrations#code-point-collation)) |
-| order the live read by a non-text key: `.orderBy('createdAt', 'desc').orderBy('id')` | none; the text column can still be filtered on. The only fix for `enumerated()`, `url()`, `tz()`, `locale()`: they have no `.collate()` |
+| append `.collate('C')` to the `text()` column's existing declaration — `name: text({ max: 40 })` becomes `name: text({ max: 40 }).collate('C')`, its bound and modifiers kept — then `x db gen "<table> name collate C"` | an in-place `alter column … collate "C"`; every read of that column orders by code point, not only the live one ([Code-point collation](Entities-And-Migrations#code-point-collation)) |
+| order the live read by a key the entity already declares that both readers order alike — a timestamp, a number, a uuid, or a `collate('C')` text: `.orderBy('postedAt')`. The refusal names the best one the entity has, or, when it has none, says to declare one (`createdAt: timestamp().defaultNow()`) | none; the text column can still be filtered on. The only fix for `enumerated()`, `url()`, `tz()`, `locale()`: they have no `.collate()` |
 
 Not warned: a relation no entity declares (it has no kinds), and a text primary key reached only as
 the automatic `id` tiebreak.

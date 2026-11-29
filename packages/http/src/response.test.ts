@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { bodyInvalid } from './errors';
 import {
   addVary,
@@ -86,7 +86,7 @@ describe('problem()', () => {
     expect(body['fix']).toBe(
       'x routes --surface api --json   # find /posts, a runtime.ts route, then send a body its meta.input schema accepts',
     );
-    expect(body['docs']).toBe(ERROR_DOCS_URL);
+    expect(body['docs']).toBe(errorDocsUrl('X_BODY_INVALID'));
     expect(body['status']).toBe(422);
     expect(body['instance']).toBe('/posts');
     expect(body['requestId']).toBe('req-7');

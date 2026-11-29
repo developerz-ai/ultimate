@@ -17,7 +17,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 // why: Bun exposes no path API — `dirname` walks a resolved entry up to the package that owns it,
 // `join` reaches its manifest.
 import { dirname, join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Finding } from './output';
 import { posixRelative } from './posix-path';
 import { readWorkspaceGraph } from './workspace-graph';
@@ -278,7 +278,7 @@ export function duplicateFinding(
     code: 'X_PACKAGE_DUPLICATED',
     cause: duplicateCause(root, duplicate),
     fix: duplicateFix(duplicate, recheck),
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_PACKAGE_DUPLICATED'),
     ...(at === undefined ? {} : { at }),
   };
 }

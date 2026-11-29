@@ -22,5 +22,14 @@
     "eval",
     "manifest",
     "roadmap"
-  ]
+  ],
+  "skip": {
+    "exercise": "an app step: the framework monorepo holds no app.config.ts at its root; each tracked app runs it under its own gate (bun run scripts/reference-app-gate.ts)",
+    "drift": "an app step: the framework monorepo holds no app.config.ts at its root; each tracked app runs it under its own gate (bun run scripts/reference-app-gate.ts)",
+    "contract-diff": "an app step: it diffs an app's committed x.manifest.json, which the framework root does not ship; each tracked app runs it under its own gate (bun run scripts/reference-app-gate.ts)",
+    "budgets": "an app step: the framework monorepo holds no app.config.ts at its root; each tracked app runs it under its own gate (bun run scripts/reference-app-gate.ts)",
+    "seo": "an app step: the framework monorepo holds no app.config.ts at its root; each tracked app runs it under its own gate (bun run scripts/reference-app-gate.ts)",
+    "i18n": "an app step: the framework monorepo holds no app.config.ts at its root; each tracked app runs it under its own gate (bun run scripts/reference-app-gate.ts)",
+    "policy": "an app step: the framework monorepo holds no app.config.ts at its root; each tracked app runs it under its own gate (bun run scripts/reference-app-gate.ts)"
+  }
 }

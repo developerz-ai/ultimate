@@ -89,7 +89,7 @@ const script = async (db: Db) =>
     await db.notes.insert({ id: ID, orgId: ORG, title: 'a' });
     await db.notes.update(ID, { title: 'b' });
     await db.notes.update(ID, { title: 'b' });
-    await db.notes.updateWhere({ orgId: ORG }, { title: 'c' });
+    await db.notes.where({ orgId: ORG }).updateAll({ title: 'c' });
     await db.notes.delete(ID);
     // Sorted here, not by `at`: four autocommit writes can share a clock tick, and a tie is then
     // broken by the random id — the SET of images is what both drivers must agree on.

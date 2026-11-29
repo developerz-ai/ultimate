@@ -27,12 +27,15 @@ import { codemod as docsTestServices } from './docs-test-services';
 import { codemod as docsVisualQuality } from './docs-visual-quality';
 import { codemod as docsWorkerCommands } from './docs-worker-commands';
 import { codemod as e2eSuiteFloor } from './e2e-suite-floor';
+import { codemod as filteredWriteChain } from './filtered-write-chain';
 import { codemod as formatEditedHook } from './format-edited-hook';
 import { codemod as helmAlertsDeploy } from './helm-alerts-deploy';
 import { codemod as helmAlertsObjective } from './helm-alerts-objective';
 import { codemod as mergeDrivers } from './merge-drivers';
 import { codemod as metricsProbeHealthz } from './metrics-probe-healthz';
 import { codemod as migrateJobOrdered } from './migrate-job-ordered';
+import { codemod as motionGuardsError } from './motion-guards-error';
+import { codemod as repoUnboundedError } from './repo-unbounded-error';
 import { codemod as reproGitignore } from './repro-gitignore';
 import { codemod as runtimePin } from './runtime-pin';
 import { codemod as settingsKitAllow } from './settings-kit-allow';
@@ -87,4 +90,7 @@ export const CODEMODS: readonly Codemod[] = [
   docsVisualQuality,
   settingsKitAllow,
   agentWorktreesGitignore,
+  filteredWriteChain,
+  motionGuardsError,
+  repoUnboundedError,
 ];

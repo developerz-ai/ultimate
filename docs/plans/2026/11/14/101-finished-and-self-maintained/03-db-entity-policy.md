@@ -15,7 +15,7 @@
 
 ## Steps
 1. E1: keyset over nullable keys with explicit `nulls first|last` in the cursor; conformance fixture in `packages/testing`.
-2. E2: in 31.x, a bare `.all()` whose page filled logs one `X_*` warning with the call site and the guard's fix; the scaffolded guard goes from report to error for new apps. The throw lands on `next` (OD10 of the previous plan; tracked in [`11`](11-compat-and-longevity.md) L1).
+2. E2: in 31.x, a bare `.all()` whose page filled logs one `X_*` warning with the call site and the guard's fix; the scaffolded guard goes from report to error for new apps. The throw shipped in major 32, and the guard gates in every app (OD10 of the previous plan; tracked in [`11`](11-compat-and-longevity.md) L1).
 3. E3: a global read declares its proof the way a tenant read does; the tenant-proof guard covers both.
 4. E4: finish the three lifecycle items as written in `docs/plans/2026/11/02/101-absorb-reinvented-patterns/41-add-entity-lifecycle.md`.
 5. P1: `scope` accepts `or` and a declared relation hop, compiled to one statement; proven on the demo's feed read (A5).

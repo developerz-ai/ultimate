@@ -1,5 +1,5 @@
 // The Postgres driver's `onSettled` debt (J11): `x_jobs.settle_owed`, which `SQL_ACK` and an ending
-// `SQL_NACK` set, paid by `SQL_SETTLE_CLEAR` and re-driven off `SQL_SETTLE_TAKE_LOST`.
+// `SQL_NACK` set (with `settle_result`, a completion's returned value), paid by `SQL_SETTLE_CLEAR` and re-driven off `SQL_SETTLE_TAKE_LOST`.
 
 import type { PgExecutor } from '@ultimat3/core';
 import type { JobRow } from './driver-pg-rows';

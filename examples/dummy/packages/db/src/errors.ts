@@ -1,10 +1,8 @@
 /** Schema-layer error codes. Everything here is a programming error, not a user error. */
 
-// No `docs:` at any declaration below. `UltimateError` fills it from
-// `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `ERROR_DOCS_URL` — one page for
-// every code, never one per code, because a code lives on that page in a TABLE ROW and a row has
-// no anchor. The `https://ultimate.dev/errors/<code>` links these classes built until 2026-08-23
-// answered 404, host included, on every error this app has ever thrown.
+// No default docs link for any code below: an app's code has no page on the framework's docs
+// site, so `UltimateError` leaves `docs` absent (32.0.0; `errorDocsUrl(code)` is for framework
+// codes alone). A declaration that has a page to point at sets `docs:` itself.
 
 import { defineError } from '@ultimat3/core/page';
 
