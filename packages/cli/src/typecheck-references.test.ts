@@ -253,3 +253,50 @@ describe('unit · missingDeclarations', () => {
     expect(missingDeclarations('')).toEqual([]);
   });
 });
+
+describe('unit · which project produced a TS6305 pair (#1413)', () => {
+  /** Two configs in one directory, emitting to `lib/` and `tools/`; the solution lists tools first. */
+  async function sameDirectory(toolsOut: string): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), 'x-typecheck-owner-'));
+    const config = (outDir: string) =>
+      JSON.stringify({ compilerOptions: { composite: true, outDir, rootDir: 'src' } });
+    await Bun.write(join(root, 'a/tsconfig.tools.json'), config(toolsOut));
+    await Bun.write(join(root, 'a/tsconfig.lib.json'), config('lib'));
+    await Bun.write(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({
+        files: [],
+        references: [{ path: 'a/tsconfig.tools.json' }, { path: 'a/tsconfig.lib.json' }],
+      }),
+    );
+    return root;
+  }
+
+  const line = (root: string, out: string, source: string): string =>
+    `b/src/index.ts(1,19): error TS6305: Output file '${join(root, out)}' has not been built from source file '${join(root, source)}'.\n`;
+
+  test('two configs in one directory are told apart by where they emit', () =>
+    within(sameDirectory('tools'), async (root) => {
+      const output = line(root, 'a/lib/index.d.ts', 'a/src/index.ts');
+      const findings = await incompleteReferenceFindings(root, output, RERUN);
+      expect(findings.map((finding) => finding.fix)).toEqual([
+        'rm a/tsconfig.lib.tsbuildinfo && x verify --only typecheck',
+      ]);
+    }));
+
+  test('a pair two projects could have produced has no owner, so no rebuild is prescribed', () =>
+    within(sameDirectory('lib'), async (root) => {
+      const output = line(root, 'a/lib/index.d.ts', 'a/src/index.ts');
+      expect(await incompleteReferenceFindings(root, output, RERUN)).toEqual([]);
+    }));
+
+  test('many missing outputs of one project are one finding, counted', () =>
+    within(sameDirectory('tools'), async (root) => {
+      const output = Array.from({ length: 2_000 }, (_, i) =>
+        line(root, `a/lib/f${String(i)}.d.ts`, `a/src/f${String(i)}.ts`),
+      ).join('');
+      const findings = await incompleteReferenceFindings(root, output, RERUN);
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.cause).toContain('(and 1999 more)');
+    }));
+});

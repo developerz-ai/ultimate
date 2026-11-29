@@ -3,12 +3,12 @@
 // names the output and source, so this maps the source to its project and build info rather than
 // predicting what tsc will do.
 
-// why: Bun ships no path primitives; `dirname`/`join`/`resolve`/`sep` place each config and test
-// which project directory holds a source, on the host's separator.
-import { dirname, join, resolve, sep } from 'node:path';
+// why: Bun ships no path primitives; `dirname`/`join`/`resolve` place each config and the
+// directory it emits into.
+import { dirname, join, resolve } from 'node:path';
 import { ERROR_DOCS_URL } from '@ultimat3/core';
 import type { Finding } from './output';
-import { posixRelative } from './posix-path';
+import { posixRelative, toPosix } from './posix-path';
 import { quoteArg } from './shell-quote';
 import { buildInfoPath, createTsconfigReader, readTsconfig } from './tsconfig-effective';
 
@@ -65,10 +65,28 @@ async function graph(root: string): Promise<readonly string[]> {
   return [...seen];
 }
 
-/** The graph project whose directory holds `source` most closely: its nearest tsconfig. */
-function ownerOf(source: string, configs: readonly string[]): string | undefined {
-  const holding = configs.filter((config) => source.startsWith(`${dirname(config)}${sep}`));
-  return holding.sort((a, b) => dirname(b).length - dirname(a).length)[0];
+/** `child` is `dir` or inside it, both compared `/`-spelt: tsc prints `C:/repo/…` on Windows. */
+const within = (child: string, dir: string): boolean => {
+  const at = toPosix(child);
+  const base = toPosix(dir).replace(/\/+$/, '');
+  return at === base || at.startsWith(`${base}/`);
+};
+
+/**
+ * The ONE graph project that produced this pair: its directory holds the source and its declaration
+ * directory (`declarationDir`, else `outDir`, else the source's own) holds the output. Two configs
+ * in one directory are told apart by where they emit; a pair two or none could have produced has
+ * no owner, and its TS6305 stays tsc's own line.
+ */
+function ownerOf(
+  entry: MissingDeclaration,
+  projects: readonly { readonly config: string; readonly emits: string | undefined }[],
+): string | undefined {
+  const producers = projects.filter(
+    ({ config, emits }) =>
+      within(entry.source, dirname(config)) && within(entry.output, emits ?? dirname(entry.source)),
+  );
+  return producers.length === 1 ? producers[0]?.config : undefined;
 }
 
 const shown = (root: string, path: string): string => posixRelative(root, path);
@@ -86,13 +104,21 @@ export async function incompleteReferenceFindings(
 ): Promise<Finding[]> {
   const missing = missingDeclarations(output);
   if (missing.length === 0) return [];
-  const configs = await graph(root);
+  const effectiveOf = createTsconfigReader(readTsconfig);
+  const projects = await Promise.all(
+    (await graph(root)).map(async (config) => {
+      const { options } = await effectiveOf(config);
+      return { config, emits: options.declarationDir ?? options.outDir };
+    }),
+  );
   const byProject = new Map<string, MissingDeclaration[]>();
   for (const entry of missing) {
-    const owner = ownerOf(entry.source, configs);
-    if (owner !== undefined) byProject.set(owner, [...(byProject.get(owner) ?? []), entry]);
+    const owner = ownerOf(entry, projects);
+    if (owner === undefined) continue;
+    const entries = byProject.get(owner);
+    if (entries === undefined) byProject.set(owner, [entry]);
+    else entries.push(entry);
   }
-  const effectiveOf = createTsconfigReader(readTsconfig);
   const findings: Finding[] = [];
   for (const [config, entries] of byProject) {
     const [first] = entries;
