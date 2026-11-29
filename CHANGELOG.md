@@ -10,7 +10,13 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ## [Unreleased]
 
-Nothing yet.
+### Deprecated
+
+- `ERROR_DOCS_URL` (`@ultimat3/core`): every framework error links its own docs-site page at the next major (`errorDocsUrl(code)`). `recountSql` and `recountDriftSql` (`@ultimat3/db`): no longer exported at the next major; `x db recount` reads and repairs drift. `ALL_TRUNCATED` (`@ultimat3/entity`): a truncated `.all()` refuses at the next major, so there is no log message to match.
+
+### Fixed
+
+- The agent kit's `audit` agent never runs tests on the branch it reviews. A proposed test runs only in a disposable sandbox that shares nothing with the host — no host mount (read-only ones and service sockets included), no credentials, no network route to the host or an outside service — otherwise execution is skipped. The `feature` skill requires every check and the review on the verified head, with all threads resolved, and pins the squash merge to that SHA; a head mismatch requires a new preflight. `planx` records that gate in a plan's acceptance criteria. `scripts/lib/kit-refresh-forms.ts` reads a release whose templates import the kit (31.53.0 onward).
 
 ## Releases
 
