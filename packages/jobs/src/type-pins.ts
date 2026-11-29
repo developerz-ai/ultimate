@@ -4,6 +4,7 @@
 
 import type { JsonValue } from '@ultimat3/schema';
 import { t } from '@ultimat3/schema';
+import type { JobSettled } from './settled-types';
 import type { StepApi, StepOutput } from './steps';
 
 /** Fails to compile when `T` is anything but `true`. The whole mechanism. */
@@ -96,4 +97,22 @@ export async function waitForEventPins(step: StepApi): Promise<void> {
   const row = await step.run('load', () => Promise.resolve<{ id: string } | undefined>(undefined));
   const missed: Assert<Same<typeof row, { id: string } | null>> = true;
   void missed;
+}
+
+/**
+ * Never called: what `onSettled` may read off a completion. The live telling hands over the value
+ * itself; the leader's re-drive hands over its stored JSON form, or `undefined` (break #10).
+ */
+export function onSettledResultPins(settled: JobSettled<{ id: string }, Date>): void {
+  if (settled.outcome !== 'completed') return;
+  // @ts-expect-error a re-drive hands over the JSON form: narrow on `redriven` first.
+  void settled.result.getTime();
+  if (settled.redriven === true) {
+    const stored: Assert<Same<typeof settled.result, string | undefined>> = true;
+    void stored;
+    const reason: Assert<Same<typeof settled.reason, 'lost'>> = true;
+    void reason;
+    return;
+  }
+  void settled.result.getTime();
 }

@@ -146,8 +146,34 @@ describe('an action input carrying an undeclared key', () => {
     expect(failure.issuesTruncated).toBe(true);
   });
 
+  // A parse that already filled the list leaves no room for an unknown-key issue: walking for one
+  // was work no answer could carry, and a rename for a key the list does not hold misdirects.
+  test('a parse that fills the issue budget earns no unknown-key walk: capped, no rename', async () => {
+    const shape = t.object({ limit: t.number.optional(), items: t.array(t.number) });
+    const raw = { items: Array.from({ length: MAX_ISSUES + 400 }, () => 'x'), limt: 1 };
+    const failure = await refusalOf(() => parseActionInput(shape, raw, 'bulk'));
+    expect(failure.issues).toHaveLength(MAX_ISSUES);
+    expect(failure.issuesTruncated).toBe(true);
+    expect(failure.fix).not.toContain('rename');
+  });
+
+  test('otherwise the walk gets only the remaining budget, and a rename only for a listed key', async () => {
+    const shape = t.object({ limit: t.number.optional(), items: t.array(t.number) });
+    const raw = { items: Array.from({ length: MAX_ISSUES - 1 }, () => 'x'), zzzzzz: 1, limt: 2 };
+    const failure = await refusalOf(() => parseActionInput(shape, raw, 'bulk'));
+    expect(failure.issues).toHaveLength(MAX_ISSUES);
+    expect(failure.issues?.at(-1)?.path).toBe('zzzzzz');
+    expect(failure.issuesTruncated).toBe(true);
+    expect(failure.fix).not.toContain('rename');
+    const direct = unknownKeyRefusal(shape, raw, 1);
+    expect(direct.issues.map((issue) => issue.path)).toEqual(['zzzzzz']);
+    expect(direct.truncated).toBe(true);
+    expect(direct.rename).toBeUndefined();
+    expect(unknownKeyRefusal(shape, raw, 0)).toEqual({ issues: [], truncated: true });
+  });
+
   test('the fix line still prints the schema, and names the rename after the comment', async () => {
-    const failure = await refusalOf(() => invoke(listTickets, { limit: 1, limt: 5 }, { ctx }));
+    const failure = await refusalOf(() => invoke(listTickets, { limt: 5 }, { ctx }));
     expect(failure.fix).toBe(
       'x actions show listTickets --json  # prints the expected input schema; rename "limt" to "limit" in the caller',
     );
@@ -160,17 +186,33 @@ describe('an action input carrying an undeclared key', () => {
       const hostile = await refusalOf(() =>
         parseActionInput(t.object({ limit: t.number }), { limit: 1, [key]: 1 }, 'probe'),
       );
-      expect(hostile.fix).toContain('rename');
+      // `limit` is sent beside it, so the line says to remove the key — still the caller's text.
+      expect(hostile.fix).toContain('remove');
       expect(hostile.fix).not.toContain('\n');
       expect(hostile.fix).toContain('#');
       // After `#`: a comment to every POSIX shell, so the caller's text never runs.
-      expect(hostile.fix.indexOf('rename')).toBeGreaterThan(hostile.fix.indexOf('#'));
+      expect(hostile.fix.indexOf('remove')).toBeGreaterThan(hostile.fix.indexOf('#'));
     }
   });
 
   test('the first near name rides as the rename the fix line names', () => {
     const refusal = unknownKeyRefusal(listTickets.input, { limit: 1, zzzzzz: 1, limt: 2 });
-    expect(refusal.rename).toEqual({ path: 'limt', nearest: 'limit' });
+    expect(refusal.rename).toEqual({ path: 'limt', nearest: 'limit', taken: true });
+    expect(unknownKeyRefusal(listTickets.input, { limt: 2 }).rename).toEqual({
+      path: 'limt',
+      nearest: 'limit',
+      taken: false,
+    });
+  });
+
+  // Renaming `limt` to a `limit` the object already carries would send it twice: the extra key goes.
+  test('a near name the same object already carries: remove the extra key, never rename', async () => {
+    const failure = await refusalOf(() => invoke(listTickets, { limit: 1, limt: 5 }, { ctx }));
+    expect(failure.fix).toBe(
+      'x actions show listTickets --json  # prints the expected input schema; remove "limt" in the caller — "limit" is already sent',
+    );
+    expect(failure.issues?.[0]?.message).not.toContain('did you mean');
+    expect(failure.issues?.[0]?.message).toContain('"limit"');
   });
 
   test('a schema the active provider cannot describe is judged by its own parse alone', async () => {

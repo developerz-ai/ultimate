@@ -334,19 +334,28 @@ export class QueryInputInvalidError extends UltimateError {
 
   /**
    * `detail` is `formatIssues(issues).join('; ')` when both are passed (`validate.ts`). `rename` is
-   * the first undeclared key a declared one is near (#1281): the fix line says which to send.
+   * the first undeclared key a declared one is near (#1281): the fix line says which to send, or
+   * which to remove when the object already carries the near name.
    */
   constructor(
     name: string,
     detail: string,
     issues?: readonly ValidationIssue[],
     issuesTruncated = false,
-    rename?: { readonly path: string; readonly nearest: string },
+    rename?: { readonly path: string; readonly nearest: string; readonly taken?: boolean },
   ) {
+    // `taken`: the object already carries the near name, so the extra key goes — a rename would
+    // send it twice.
+    const renamed =
+      rename === undefined
+        ? ''
+        : rename.taken === true
+          ? `; remove ${renderCauseValue(rename.path)} in the caller — ${renderCauseValue(rename.nearest)} is already sent`
+          : `; rename ${renderCauseValue(rename.path)} to ${renderCauseValue(rename.nearest)} in the caller`;
     super({
       code: 'X_INPUT_INVALID',
       cause: `input for query "${name}" failed validation: ${detail}`,
-      fix: `x queries show ${renderFixShellArg(name, '<query-name>')} --json  # prints the expected input schema${rename === undefined ? '' : `; rename ${renderCauseValue(rename.path)} to ${renderCauseValue(rename.nearest)} in the caller`}`,
+      fix: `x queries show ${renderFixShellArg(name, '<query-name>')} --json  # prints the expected input schema${renamed}`,
       // Action's shape (`InputInvalidError`): http lifts `meta.issues` to the problem's `issues`.
       ...(issues === undefined
         ? {}

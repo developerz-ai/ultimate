@@ -134,6 +134,8 @@ describe('a run’s ending reaches the app', () => {
 
     const [settled] = seen;
     if (settled?.outcome !== 'completed') return expect.unreachable('expected a completed run');
+    // The worker that ran the body told it: the live report, never a re-drive's JSON form.
+    if (settled.redriven) return expect.unreachable('expected the live telling');
     expect(settled.result.rows).toEqual([{ id: 'acct-1' }]);
     expect(settled.result.usage).toMatchObject({ navigations: 1, promptsAnswered: 0 });
     expect(settled.input).toEqual({ connectionId: 'conn-1', orgId: ORG });

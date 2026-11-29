@@ -48,5 +48,7 @@ lists, because an app declares its own through `defineError`. The typed client r
 it as a `RemoteActionError` marked `meta.origin: 'remote'` — with the document's declared `meta`
 keys put back beside that marker, `As of 2026-09-05` — linked to the first of the server's
 `docs` and RFC-9457 `type` that is an absolute `http(s)` URL — a `javascript:` in the preferred
-slot costs nothing, it does not suppress the other — and otherwise to `errorDocsUrl(code)`, the docs site's page for that code
-(32.0.0; 31.x answered one wiki page for every code).
+slot costs nothing, it does not suppress the other. Otherwise a framework code (one this bundle
+registered) links to `errorDocsUrl(code)`, the docs site's page for that code, and any other code
+has no link at all — the docs site serves no page for an app's code (32.0.0; 31.x answered one
+wiki page for every code).

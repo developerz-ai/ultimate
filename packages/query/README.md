@@ -246,7 +246,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `http.ts` | the route projection — `GET /_x/query/<kebab>`, the URL the client derives |
 | `page-controls.ts` | `_first` / `_after` — the two search-string keys that page the route, split out and judged at the wire against `MAX_WIRE_PAGE_SIZE` (500) or the read's `maxPage`; `assertMaxPage` |
 | `validate.ts` | the input parse: `X_INPUT_INVALID` carrying `issues` (by path) and `issuesTruncated` — action's `validate.ts` twin |
-| `validate-unknown-keys.ts` | a key the schema does not declare (`?limt=1`) is refused as `X_INPUT_INVALID`, one issue per key naming the nearest declared one, and the fix line names the rename (#1281, 32.0.0) — on every build, `parsedQueryInput` included. The route's own `_first`/`_after`/`_token` come off before the parse |
+| `validate-unknown-keys.ts` | a key the schema does not declare (`?limt=1`) is refused as `X_INPUT_INVALID`, one issue per key naming the nearest declared one, and the fix line names the rename — or the removal, when the object already carries that name (#1281, 32.0.0) — on every build, `parsedQueryInput` included. The route's own `_first`/`_after`/`_token` come off before the parse |
 | `openapi.ts` | the read half of `openapi.json` — one `GET` path item per registered query, publishing a declared `rows:` |
 | `openapi-errors.ts` | a read operation's `responses` with its declared `errors:` in them |
 | `declared-errors.ts` / `declared-errors-contract.ts` | `errors:` judged around `sql` and `execute`; `.contract()`'s scan of `sql`'s source |
@@ -846,7 +846,7 @@ or a stream with `size`, served without buffering.
 | `X_QUERY_DEPRECATION_INVALID` | `deprecated:` with a `since`/`sunset` that is not a date | use an ISO-8601 instant |
 | `X_QUERY_POLICY_MISSING` | registration without `policy:` | add `policy: can('…')` |
 | `X_MATCHER_UNSUPPORTED` | live query the matcher cannot patch | reshape it, or `live: false` |
-| `X_LIVE_ORDER_COLLATION` | thrown at subscribe: a live query ordered by a declared text column not `.collate('C')` | `text().collate('C')` on the column + `x db gen`, or `.orderBy('createdAt', 'desc').orderBy('id')` |
+| `X_LIVE_ORDER_COLLATION` | thrown at subscribe: a live query ordered by a declared text column not `.collate('C')` | append `.collate('C')` to the column's existing declaration (`name: text({ max: 40 }).collate('C')`, its bound and modifiers kept) + `x db gen`, or order by a key the entity already declares that both readers order alike (a timestamp, a number, a uuid, a `collate('C')` text) — the refusal names one, or says to declare one |
 | `X_QUERY_SCOPE_UNCOMPOSABLE` | a `scoped()` policy on a read whose `sql` returns a hand-written `SqlSource`, not `from()` | return `from(entity, (window) => repo.window(window))`, or drop `scoped()` |
 | `X_CURSOR_INVALID` | tampered / foreign / malformed cursor | request the first page again |
 | `X_QUERY_NOT_PAGEABLE` | a paged or live read returned a row with no `id` | select the primary key: `db.<rows>.select({ id: true, … })` |

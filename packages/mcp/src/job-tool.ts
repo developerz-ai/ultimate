@@ -93,7 +93,7 @@ export function jobTool<TInput extends StandardSchemaV1 = StandardSchemaV1>(
     throw new McpJobToolInvalidError({
       reason:
         "was given a jobInput and no resultInput, so result would be read with the job's input, carrying keys its schema does not declare",
-      fix: 'resultInput: (input) => ({ orgId: (input as { orgId: string }).orgId })   # in the jobTool({ … }) declaration: only the keys the result query declares',
+      fix: 'resultInput: (input) => { const { orgId, postId } = input as { orgId: string; postId: string }; return { orgId, postId }; }   # in the jobTool({ … }) declaration: keep jobInput, add this beside it, destructuring every key the result query declares (here orgId and postId) and none jobInput added',
     });
   }
   const resultInput = def.resultInput ?? ((input: unknown) => input);

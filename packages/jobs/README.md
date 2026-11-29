@@ -1995,7 +1995,8 @@ the loop turns.
 
 ### `onSettled` — how a run ended
 
-ONE hook, told once per ending. There is no `onDead` and no `onComplete` beside it.
+ONE hook, told AT LEAST once per ending — a completion with a value included. There is no `onDead`
+and no `onComplete` beside it.
 
 ```ts
 import { job, t } from '@ultimat3/jobs';
@@ -2018,10 +2019,14 @@ export const syncAccountWatched = job({
   },
   async onSettled(settled) {
     if (settled.input === undefined) return;
-    // `redriven: true` on a failure: its worker died before the hook returned, so it may be the
-    // second telling — `markBroken` is written to be repeated.
+    // `redriven: true`: its worker died before the hook returned, so this may be the second
+    // telling — `markBroken` and `markSynced` are written to be repeated.
     if (settled.outcome !== 'completed') await markBroken(settled.input.accountId, settled.code);
-    else await markSynced(settled.input.accountId, settled.result.rows);
+    else {
+      // Live: what `run` returned. Re-driven: its JSON form, or `undefined` — narrow first.
+      const rows = settled.redriven ? settled.result?.rows : settled.result.rows;
+      if (rows !== undefined) await markSynced(settled.input.accountId, rows);
+    }
   },
 });
 ```
@@ -2029,7 +2034,7 @@ export const syncAccountWatched = job({
 | The run ended | `outcome` | Carries | Row state when the hook runs |
 |---|---|---|---|
 | the body returned and the ack landed | `completed` | `input`, `result` — what `run` returned, typed from it | `done` |
-| the same, and the worker died before its hook returned — re-driven by the scheduler leader | `completed` | `redriven: true`, `reason: 'lost'`, `input`, `result` — the value it returned, as JSON | `done` |
+| the same, and the worker died before its hook returned — re-driven by the scheduler leader | `completed` | `redriven: true`, `reason: 'lost'`, `input`, `result` — the returned value's JSON form, or `undefined` (`StepOutput<R> \| undefined`) | `done` |
 | any ending below, its worker dead before the hook returned — re-driven | the same `outcome` | the same fields read off the row, plus `redriven: true`, `reason: 'lost'` | the same |
 | failed for good, parked in the dead-letter queue | `dead-lettered` | `input` (or `undefined`: the stored payload no longer parses), `error`, `code` | `dead` |
 | its lease lapsed on the final attempt and the claim buried it — every worker that took it died | `dead-lettered` | `input`, `error` (`LEASE_LAPSED_FINAL_ATTEMPT`), `code: undefined` — nothing was thrown. Told by the burying worker beside its claim pass — never inside it, so a `'5m'` hook cannot hold the loop past its liveness bound, and a stop waits the telling out — and only while the hook still ends inside the debt's grace — a row past it is left to the re-drive, never told by both at once; the claim records the debt in the burial's write, so a burier that dies first is re-driven | `dead` |
@@ -2049,8 +2054,8 @@ export const syncAccountWatched = job({
 | how often | **at least once** per ending a worker settles, across a crash, a completion included: the settle records the debt in its own write (`x_jobs.settle_owed`) and the body's returned value beside it (`x_jobs.settle_result`, JSON text, dropped once the hook returns) — the claim too, for a row it settles itself (a final-attempt burial, an expiry), named by `ClaimOptions.settleOwed` (`burialPolicy()`); the hook's return pays it, its last failed try too. A debt older than `onSettledTimeout` × 3 (`SETTLE_GRACE_FACTOR`) is a dead worker's: the scheduler leader re-drives it, ≤ 50 a pass, every minute after a find and every 5 min after none, with `redriven: true, reason: 'lost'`. A pass starts no hook it could not finish inside the grace its take bought (`onSettledTimeout` × 2 into the pass) and stops between rows once its node stops leading or drains — a drain hands the lock back first; the rest stay owed for the next pass. Every driver records it; a custom driver without `settleDebt` runs the hook at most once |
 | inside one process | `ON_SETTLED_ATTEMPTS` (3) tries, back to back. A hook that threw halfway is run again from the top, so write it idempotent |
 | a hook that keeps throwing | logged `jobs.on-settled.failed` and reported as `X_JOB_ON_SETTLED_FAILED`. The row, the outcome, the counters and `JobExecution` are untouched |
-| `result` | the value itself on the worker that ran the body; on a re-drive, its JSON form (a `Date` is a string, a value JSON cannot hold is `undefined`). `JobExecution.result` carries the live value to a caller driving a run by hand |
-| what must be recorded for certain | the BODY's, inside a `step.run`, when it needs the body's own values: a completion with a `result` is not re-driven. The hook is for a notification, a status column, a usage line |
+| `result` | typed by `redriven`: the value itself (`R`) on the worker that ran the body; on a re-drive (`redriven: true`), its JSON form, `StepOutput<R> \| undefined` — a `Date` is its ISO string, a value JSON cannot hold (a cycle, a `bigint`) or `undefined` is `undefined`. Narrow on `redriven` before reading it as `R`: `result.getTime()` on a re-driven `Date` is a compile error. `JobExecution.result` carries the live value to a caller driving a run by hand |
+| idempotency | every hook, a value-returning completion's included: any ending may be told twice — a re-drive after a crash, a retried try. Key the write on `jobId` / `runId` (an upsert, an idempotency key on the outbound call) so a second telling changes nothing. What needs the body's own live values is recorded by the BODY, inside a `step.run`; the hook is for a notification, a status column, a usage line |
 
 ## Introspection
 

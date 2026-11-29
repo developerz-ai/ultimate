@@ -95,6 +95,8 @@ describe('what reaching the barrel costs an island that only follows a channel',
     // that follows them keeps it. The ceiling moves by it.
     // 8,556 → 8,713 (2026-11-28, measured 8,712): core's registry derives an error's docs link per
     // code (`errorDocsUrl`, framework-owned codes only), in every graph that constructs one.
-    expect(bytes).toBeLessThan(8_713);
+    // 8,713 → 8,743 (2026-11-29, measured: 8,742 B). why: +30 B, errorDocsUrl validates the code before building the path (PR #1406): a `..` code
+    // escaped `/errors/`.
+    expect(bytes).toBeLessThan(8_743);
   }, 60_000);
 });

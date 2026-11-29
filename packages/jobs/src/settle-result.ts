@@ -1,7 +1,9 @@
 // What a completed run returned, as the JSON text kept with its `onSettled` debt (J11): the ack
-// writes it, the leader's re-drive reads it back, so the hook is handed the same value either way.
+// writes it, the leader's re-drive reads it back. A round trip, not the value: the re-drive hands
+// the hook its JSON form (a `Date` is its ISO string), or `undefined` for one JSON cannot hold.
 
 import { logger, renderThrowable } from '@ultimat3/core';
+import type { JsonValue } from '@ultimat3/schema';
 
 /**
  * The text an ack stores for `result`, or `undefined` when there is nothing to store: the body
@@ -21,11 +23,14 @@ export function encodeSettleResult(job: string, result: unknown): string | undef
   return undefined;
 }
 
-/** The value `encodeSettleResult` stored, or `undefined` when none was or it no longer parses. */
-export function decodeSettleResult(job: string, stored: string | undefined): unknown {
+/**
+ * The JSON form of the value `encodeSettleResult` stored — `JSON.parse` yields nothing else — or
+ * `undefined` when none was stored or it no longer parses.
+ */
+export function decodeSettleResult(job: string, stored: string | undefined): JsonValue | undefined {
   if (stored === undefined) return undefined;
   try {
-    return JSON.parse(stored) as unknown;
+    return JSON.parse(stored) as JsonValue;
   } catch (error) {
     logger.error('jobs.on-settled.result-unreadable', { job, error: renderThrowable(error) });
     return undefined;

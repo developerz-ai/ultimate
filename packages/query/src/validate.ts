@@ -23,9 +23,10 @@ export async function parseQueryInput(
   name: string,
 ): Promise<unknown> {
   const result = await validateAsync(schema, raw);
-  const unknown = unknownKeyRefusal(schema, raw);
-  if (result.issues === undefined && unknown.issues.length === 0) return result.value;
   const parsed = result.issues === undefined ? [] : toValidationIssues(result.issues);
+  // Within the room the parse left: a parse that filled the list earns no walk at all.
+  const unknown = unknownKeyRefusal(schema, raw, MAX_ISSUES - parsed.length);
+  if (result.issues === undefined && unknown.issues.length === 0) return result.value;
   const issues = [...parsed, ...unknown.issues].slice(0, MAX_ISSUES);
   throw new QueryInputInvalidError(
     name,

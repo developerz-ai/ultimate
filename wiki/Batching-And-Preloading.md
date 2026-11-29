@@ -140,7 +140,7 @@ const removed = await db.likes.where({ orgId, postId, memberId }).deleteAll();
 |---|---|
 | `insertAll(rows)` | one multi-row `insert`, every row parsed through `$parse` exactly as `insert(row)` parses one |
 | `upsertAll(rows, { onConflict, onMatch })` | `on conflict (…) do update` / `do nothing`; a collision overwrites every column the batch names except the conflict target, the primary key, and the soft-delete stamp |
-| `.where(filter).updateAll(patch)` | the bulk form of `update(id, patch)` — and the only write path for a composite-key entity (`likes`, `blocks`, any join table) with no single-column id to address. Any chain ends in it: `andWhere('id', 'in', ids)` included |
+| `.where(filter).updateAll(patch)` | the bulk form of `update(id, patch)` — and the only write path for a composite-key entity (`likes`, `blocks`, any join table) with no single-column id to address. A filtered chain ends in it — `where` and `andWhere` predicates, `andWhere('id', 'in', ids)` included; paging and search are refused on a write chain (`limit()`, `after()`, `search()`: `X_INVARIANT_VIOLATED`), since a write reaches every match |
 | `updateWhereReturning(filter, patch)` | an equality-filtered `updateAll` answering the rows it wrote. On Postgres one `update … returning *` decides, with no explicit lock; a pre-write count past `MAX_ASSERTED_ROWS` is refused, and a transaction rolls back if concurrent changes increase the result past the bound. A custom store refuses before writing. `updateWhereReturning({ id, status: 'open' }, { status: 'claimed' })` is `[]` when another caller got there first |
 | `.where(filter).deleteAll()` | the bulk form of `delete(id)`, same reason |
 | `countBy(column)` | one grouped count, the aggregate a `count()` per row is the N+1 of — see [Entities and migrations → A count per row is one grouped count](Entities-And-Migrations#a-count-per-row-is-one-grouped-count) |
@@ -198,11 +198,11 @@ Each code carries its own `fix:` line, computed from the call that raised it —
 | `X_PRELOAD_UNKNOWN_RELATION` | `entity` | `<entity>` has no relation named `"<name>"` | `relationNamed('<entity>', '<known>')   # or: <the other names>` — and `x entities list --json` when the entity declares none |
 | `X_TENANCY_UNSCOPED` | `entity` | `<entity>.<op>()` was built without an org predicate but the entity has an `orgId` column | `pass { orgId } to <entity>.<op>(), or wrap the plan with orgScoped(entity, orgId, plan)` |
 | `X_TENANCY_UNSCOPED` (upsert) | `entity` | the collision is judged on columns that exclude the tenant column, so another tenant's row would match | `<entity>.upsertAll(rows, { onConflict: ['orgId', …] })   # or onMatch: 'nothing'` |
-| `X_N_PLUS_ONE_QUERY` | `entity` | `<subject>` ran `<n>` times in one request — one read per row | `db.<entity>.preload('<relation>')`, or `db.<entity>.andWhere('id', 'in', ids).all()` |
+| `X_N_PLUS_ONE_QUERY` | `entity` | `<subject>` ran `<n>` times in one request — one read per row | `db.<entity>.preload('<relation>')`, or every match in batches: `for await (const batch of db.<entity>.andWhere('id', 'in', ids).inBatches(500)) …` |
 | `X_N_PLUS_ONE_WRITE` | `entity` | `<subject>` ran `<n>` times in one request — one write per row | `db.<entity>.insertAll(rows)` (or `upsertAll`/`updateAll`/`deleteAll`), or `expectedQueryLoop('<why one per row is optimal>', fn)` |
 | `X_QUERY_SCALES_WITH_ROWS` | `testing` | `x exercise`'s scale sweep: `<primitive>` sent `<shape>` `<n>`× at 2 rows a table and `<m>`× at 8 — a loop no test named ([Testing](Testing#the-plan-and-scale-sweeps)) | `x exercise <primitive> --json   # after preload() …, or expectedQueryLoop('<why>', fn)` |
-| `X_WRITE_UNFILTERED` | `entity` | `<entity>.<op>()` named no filter columns — an empty filter would reach every row | `<entity>.<op>({ <primary key columns> }, …)`; a deliberate whole-table write is `x db gen "<name>"` |
-| `X_PATCH_EMPTY` | `entity` | `<entity>.<op>()` named no columns to write | `<entity>.<op>(filter, { <column>: <value> })   # pick a column from: <the entity's columns>` |
+| `X_WRITE_UNFILTERED` | `entity` | `<entity>.<op>()` named no filter columns — an empty filter would reach every row | `<entity>.where({ <primary key columns> }).updateAll(…)` (or `.deleteAll()`); a deliberate whole-table write is `x db gen "<name>"` |
+| `X_PATCH_EMPTY` | `entity` | `<entity>.<op>()` named no columns to write | `<entity>.where(filter).updateAll({ <column>: <value> })   # pick a column from: <the entity's columns>` |
 
 ```bash
 x errors explain X_N_PLUS_ONE_QUERY --json    # the canonical cause + fix for any code above

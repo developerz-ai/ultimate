@@ -1,13 +1,13 @@
 // Every change producer hoists the tenant from the column the ENTITY declares — `$tenantColumn` —
 // never from a property literally called `orgId`. The write-ahead-log decoder and `recordPublisher`
-// each read `row.orgId`, so a table declared `tenant: 'workspaceId'` published `orgId: null`.
+// each read `row.orgId`, so a table declared `tenant: 'workspaceId'` published `orgId: null`. That
+// neither takes a `tenantColumn` option any more is pinned in `type-pins.ts`, where tsc reads it.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { clearRegistry, entity, entityForTable, text } from '@ultimat3/entity';
 import { InProcessTransport } from './fanout';
-import type { LiveReplicatorOptions } from './live-replicator';
 import { begin, commit, insert, POSTS_OID, relation, start, xlog } from './pg-replication-fixture';
-import { type RecordPublisherOptions, recordPublisher } from './record-publisher';
+import { recordPublisher } from './record-publisher';
 import { CHANGE_SUBJECT_ALL } from './replicator';
 
 const A = '00000000-0000-4000-8000-0000000000a1';
@@ -79,21 +79,5 @@ describe('recordPublisher', () => {
     await publisher.publish(rows, [{ id: 'r1', workspaceId: A, label: 'x' }]);
     expect(wire[0]?.body['orgId']).toBe(A);
     expect(wire[0]?.subject).toBe(`x.change.tc_ws_rows.${A}`);
-  });
-});
-
-// The tenant is the entity's declared column: the options that once named another stopped
-// compiling in 32.0.0, and `bun run typecheck` is what notices if one comes back.
-describe('no producer takes a tenant column option', () => {
-  test('the replicator and the record publisher decline `tenantColumn`', () => {
-    const replicator: Partial<LiveReplicatorOptions> = {
-      // @ts-expect-error tenantColumn was removed: `entity(name, { tenant })` is the one way
-      tenantColumn: 'workspaceId',
-    };
-    const publisher: Partial<RecordPublisherOptions> = {
-      // @ts-expect-error tenantColumn was removed: `entity(name, { tenant })` is the one way
-      tenantColumn: 'workspaceId',
-    };
-    expect(Object.keys(replicator)).toEqual(Object.keys(publisher));
   });
 });

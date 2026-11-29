@@ -1,0 +1,38 @@
+// The lift body every major-32 guard codemod shares: an edited copy's report-only severity goes in
+// any spelling, and a copy whose severity it cannot read is reported with the edit to make by hand.
+
+import { describe, expect, test } from 'bun:test';
+import { shippedGuardSource } from '../templates/scaffold-guards';
+import { memoryCodemodApp } from './codemod';
+import { liftToError } from './guards-lift';
+
+const PATH = 'guards/raw-frame-loop.ts';
+const lift = liftToError(['raw-frame-loop']);
+const edited = (severity: string): string =>
+  (shippedGuardSource('raw-frame-loop') ?? '')
+    .replace('frameLoop', 'frameLoop /* mine */')
+    .replace('\nexport const guard: Guard = {', `\nexport const guard: Guard = {\n${severity}`);
+
+describe('unit · liftToError', () => {
+  test('an edited copy written with double quotes loses its warning severity', async () => {
+    const app = memoryCodemodApp({ [PATH]: edited('  severity: "warning",') });
+    const result = await lift(app);
+    expect(app.files[PATH]).toBe(edited('').replace('= {\n\n', '= {\n'));
+    expect(result).toEqual({ changed: [PATH], skipped: [] });
+  });
+
+  test('a severity it cannot read is left as written and reported', async () => {
+    const before = edited('  severity: LEVEL,');
+    const app = memoryCodemodApp({ [PATH]: before });
+    const result = await lift(app);
+    expect(app.files[PATH]).toBe(before);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped).toEqual([
+      {
+        path: PATH,
+        reason:
+          "raw-frame-loop gates as an error from 32.0.0, but its exported `guard`'s severity is `LEVEL`, not a literal: set it to 'error' or delete it in guards/raw-frame-loop.ts",
+      },
+    ]);
+  });
+});

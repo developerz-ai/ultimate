@@ -207,7 +207,8 @@ when the app supplied none.
 | `where` / `andWhere` `eq`, `in` | compile error; `X_ENTITY_SEALED_PREDICATE` at runtime | allowed — rewritten to the stored string |
 | `andWhere(column, 'is-null')` / `'is-not-null'` | allowed — `null` is stored as NULL, never sealed, so presence is not a secret | allowed |
 | any other operator, `orderBy`, `countBy`, an aggregate, a cursor | refused | refused |
-| `.where(…).updateAll()` / `.deleteAll()` **filter** | refused | refused — find the row, then write by id |
+| `.where(…).updateAll()` / `.deleteAll()` **chain predicate** | as a read: `eq`/`in` refused, a null test allowed | as a read: `eq`/`in` matched, a null test allowed |
+| `updateWhereReturning(filter, …)` **equality filter** | refused | refused, lookup included — chain it, or find the row and write by id |
 | `.unique()`, a unique index, an upsert conflict target | refused | allowed |
 | a plain index | refused | allowed, unordered |
 | an invariant other than `unique` | refused | refused — a CHECK would read ciphertext |
@@ -941,7 +942,7 @@ await db.accounts.lockKeys(['acct:' + from, 'acct:' + to], async (tx) => { /* �
 | `indexes:` key parts | four optional fields beside `on`, each absent by default so no existing index name or schema hash moves (`declared-index-keys.ts`, refused at `entity()` with `X_INVARIANT_VIOLATED`): `expression: 'lower(email)'` — the ONE key is that SQL over physical columns, `on` names the columns it reads (a concurrent `refreshView` refuses it as its unique key); `orders: ['desc', null]` — a direction per key, btree only, never beside `order`; `include: ['title']` — INCLUDE payload, btree only; `operatorClass: 'gin_trgm_ops'` — needs `using: 'gin'`. A foreign-key index another index already leads with is not emitted (since 32.0.0: an existing app's next `x db gen` drops it, `drop index concurrently`) and is listed on `RegistryEntry.coveredIndexes` (`CoveredIndex`: the index and the one that covers it; `coveredImplicitIndexes`, `tenant-index.ts`) |
 | `lockKeys(keys, fn)` | `lockKey`'s tenancy and hashing per key, deduped, sorted, at most `MAX_LOCK_KEYS` (64), one transaction; `X_LOCK_UNSUPPORTED` for a repository without it |
 | `entity({ version: 'lockVersion' })` | an optimistic lock on an `integer().default(0)` column: `update(id, { …patch, lockVersion: row.lockVersion })` conditions on it and increments it — moved since the read is `X_ENTITY_STALE` (409), omitted is `X_ENTITY_VERSION_INVALID`. `updateMany` checks every row (one stale row refuses the batch). `updateAll`/`updateWhereReturning`/`transition`/soft delete increment it and may not set it (compare-and-set goes in the filter: `where({ id, lockVersion: 3 })`). `upsertAll` with `onMatch: 'update'` is refused, `'nothing'` allowed. A mutator carries the version as input |
-| `.all()` | one page; when a next page existed and the chain named no `limit()`, it refuses with `X_ENTITY_ALL_TRUNCATED` in every environment (since 32.0.0), naming the call site and both ways out: `inBatches(n)` or `.limit(n)` |
+| `.all()` | one page; when a next page existed and the chain named no `limit()`, it refuses with `X_ENTITY_ALL_TRUNCATED` in every environment (since 32.0.0), naming the call site when the stack supplies one (a promise returned un-awaited can leave no caller frame) and both ways out: `inBatches(n)` or `.limit(n)` |
 | a `countedIn` child write | reports each parent whose count moved as an `entity.row` `update` (read back in the write's transaction, only while subscribed; `before` = the count moved back; a filter-pinned bulk write reports `before: null`, an unpinned one `entity.bulk` for the parent) — `counter-observed.ts` |
 | a subject's history erase | a history table is append-only in both drivers; `purgingHistory(name, work)` lets a filtered delete of THAT table through — the in-process twin of `x.purge`, which the GDPR erase opens (memory parity) |
 
@@ -1640,7 +1641,7 @@ statement that repeated.
 | The loop | The `fix` |
 |---|---|
 | `findById` / `findMany` with a relation pointing at it | `db.<page>.preload('<relation>')`, the first candidate pasteable and the rest listed — the ledger saw the statement, never the `for … of` above it |
-| a read with no such relation, or an operation no preload answers | `db.<entity>.andWhere('id', 'in', ids).all()` |
+| a read with no such relation, or an operation no preload answers | `db.<entity>.andWhere('id', 'in', ids).inBatches(500)`, iterated with `for await` — every match, a page per statement; a bare `.all()` answers one page |
 | `insert` / `update` / `delete` per row | `db.<entity>.insertAll(rows)` / `.where(filter).updateAll(patch)` / `.where(filter).deleteAll()` |
 | hand-written SQL, attributed to no entity | the statement's own `any($1)` form, or `expectedQueryLoop('<why>', fn)` |
 

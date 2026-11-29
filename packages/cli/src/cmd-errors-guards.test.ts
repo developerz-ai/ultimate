@@ -65,6 +65,8 @@ describe('unit · x errors explain, guard codes', () => {
     expect(String(data['cause'])).toContain('no lodash import');
     expect(String(data['cause'])).toContain('guards/no-lodash.ts');
     expect(String(data['fix'])).toStartWith('x verify --only boundaries --json');
+    // The app owns the code: the framework's docs site has no page for it.
+    expect(Object.hasOwn(data, 'docs')).toBe(false);
   }, 180_000);
 
   test('a code no guard raises is still refused', async () => {

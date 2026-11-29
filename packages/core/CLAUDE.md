@@ -16,7 +16,7 @@ change to every package. A row or rule marked `†` has its full text in
 | A value a CALLER supplied | `describeValue()` — shape, never content. `renderCauseValue` is safe against throwing, not against leaking |
 | Reading a caught value | `renderThrowable()` / `isThrownError()` / `stringField()` / `failureStack()`; never `error.message`, `instanceof Error` or `typeof error.code === 'string'` |
 | New code | add to `CORE_CODE_TITLES` in `core-error-codes.ts` — a side-effect anchor the barrel bare-imports, so `UltimateError` alone never carries the table |
-| Where an error points | `errorDocsUrl(code)` (schema's one builder, re-exported): a FRAMEWORK code's docs-site page. A package registers `registerErrorCodes(codes, { owner: 'framework' })`; an app (`defineError`) or unknown code has no `docs` — `scripts/error-docs-links.test.ts` |
+| Where an error points | `errorDocsUrl(code)` (schema's one builder, re-exported): a FRAMEWORK code's docs-site page. A package registers `registerErrorCodes(codes, { owner: 'framework' })`; an app (`defineError`) or unknown code gets no default link, only a `docs` it sets itself — `scripts/error-docs-links.test.ts` |
 | Time | take a `Clock` (a `SleepClock` to wait); `Date.now()` / `new Date()` only in `clock.ts`; a waiting timer only in `sleep-clock.ts` |
 | Context | never thread `ctx` as a parameter — `useContext()` |
 | A value ambient across an `await` | `asyncContext<T>(subject)` from `async-context.ts`, in **every** package — never `new AsyncLocalStorage` |

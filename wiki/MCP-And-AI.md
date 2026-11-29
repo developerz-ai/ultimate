@@ -535,19 +535,20 @@ Worked example: Postly's `quote_<plan>` tools and its multi-org token —
 
 ### Long tools: `jobTool()` and `job_status`
 
-A tool whose work outlives a client's timeout. `tools: { reindex: jobTool({ job, policy, description, result, input?, jobInput?, inlineMs? }) }`.
+A tool whose work outlives a client's timeout. `tools: { reindex: jobTool({ job, policy, description, result, input?, jobInput?, resultInput?, inlineMs? }) }` — `resultInput` required beside a `jobInput`.
 
 | Fact | Rule |
 |---|---|
 | Durable | enqueues at once (`job.as(caller)`); never an in-process promise |
 | Input | the tool's `input` (default: the job's); `jobInput(input, ctx)` builds the job's from it and the caller — a member id read off the request, never an argument an agent fills in |
+| Result input | `resultInput(jobInput)` builds the `result` query's input from the stored job input (default: unchanged). Beside a `jobInput` it maps **only the keys the result query declares** — the added member id is a key the query refuses: `resultInput: (input) => { const { orgId, postId } = input as { orgId: string; postId: string }; return { orgId, postId }; }` |
 | Inline | polls `introspect.job(id)` every 250 ms up to `inlineMs` (default 5,000, ceiling 25,000), honours `ctx.signal`. Also bounded by the poll count, so a clock that does not move still ends the wait. `inlineMs: 0` answers `running` at once — right for a model run |
 | Answers | `done` + the `result` query's rows, read **as the caller** · `running` + `poll: { tool: 'job_status', arguments: { jobId } }` · `failed` + the code it was thrown with (`X_INTERNAL` for an uncoded throw, as HTTP answers one), never the row's text |
 | `job_status` | projected once beside any job tool; no scope (gated per row); another actor, another org and an unknown id are the same `X_JOB_NOT_FOUND` |
 | Dedupe | the job's own `idempotencyKey`: a repeated call attaches to the live run |
-| Refused | `X_MCP_JOB_TOOL_INVALID`: not a `job()` handle, `inlineMs` out of range, a driver with no `introspect`, a `jobInput` with no `resultInput` |
+| Refused | `X_MCP_JOB_TOOL_INVALID`: not a `job()` handle, `inlineMs` out of range, a driver with no `introspect`, a `jobInput` with no `resultInput` — keep the `jobInput`, add the `resultInput` above |
 
-The reference app's `draftReview` (`examples/dummy/apps/web/mcp-tools.ts`) queues `reviewDraftLater` for the caller's own member and reads `postReview` back; `mcp-tools.contract.test.ts` drives it over the wire.
+The reference app's `draftReview` (`examples/dummy/apps/web/mcp-tools.ts`) queues `reviewDraftLater` for the caller's own member (`jobInput`) and reads `postReview` back with `{ orgId, postId }` (`resultInput`); `mcp-tools.contract.test.ts` drives it over the wire.
 
 ### Recipes: `docs://recipes/<name>` and the `docs` tool
 

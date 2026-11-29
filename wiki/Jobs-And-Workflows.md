@@ -93,7 +93,7 @@ External brokers are not exempted: the outbox table stays the transactional reco
 
 | API | Semantics |
 |---|---|
-| `step.run(name, fn)` | executes `fn` once ever. Result persisted under `(jobId, name)`. On replay, returns the stored result without calling `fn`. **It answers what it stored, on the first run too**, and its type says so (`StepOutput<T>`, the JSON form): a `Date` is a string, so a body writes `new Date(value)` at the read; a miss stored from `undefined` is `null`, so compare `=== null`; a `bigint` or a cycle is `X_STEP_OUTPUT_UNSERIALIZABLE`, terminal. Return a cursor or a small plain view, not a page of rows: past a declared `job({ stepOutputMax })` bytes of JSON it is `X_STEP_OUTPUT_TOO_LARGE`, terminal; undeclared, past 256 KiB (`STEP_OUTPUT_MAX_BYTES`) it is stored and logged once per job and step under that code, refused by default from the next major — every attempt loads every output of its run, so persist the payload and return its key, as `exportRows()` and `backfill()` do. `fn` receives an `AbortSignal` — this step's ceiling and the run's cancellation, whichever fires first |
+| `step.run(name, fn)` | executes `fn` once ever. Result persisted under `(jobId, name)`. On replay, returns the stored result without calling `fn`. **It answers what it stored, on the first run too**, and its type says so (`StepOutput<T>`, the JSON form): a `Date` is a string, so a body writes `new Date(value)` at the read; a miss stored from `undefined` is `null`, so compare `=== null`; a `bigint` or a cycle is `X_STEP_OUTPUT_UNSERIALIZABLE`, terminal. Return a cursor or a small plain view, not a page of rows: past a declared `job({ stepOutputMax })` bytes of JSON — undeclared, past 256 KiB (`STEP_OUTPUT_MAX_BYTES`): a 300 KiB output fails the job — it is `X_STEP_OUTPUT_TOO_LARGE`, terminal, nothing stored (since 32.0.0) — every attempt loads every output of its run, so persist the payload and return its key, as `exportRows()` and `backfill()` do. `fn` receives an `AbortSignal` — this step's ceiling and the run's cancellation, whichever fires first |
 | `step.run(name, fn, { compensate })` | `compensate(output, { signal })` undoes the step if the run fails **for good** — never on a retry, a cancel, a drain or a suspension. Needs `job({ compensates: true })`, else `X_JOB_DECLARATION_INVALID`. See [Compensation](#compensation) |
 | `step.run(name, fn, { once: true })` | at most once, ever: `started` is persisted **before** `fn`; a replay finding it (or `failed`) without `completed` stops with terminal `X_STEP_OUTCOME_UNKNOWN` and never calls `fn`. `x jobs resolve-step <id> <step> --ran --output '<json>'` or `--not-ran`, then `x jobs retry <id>` |
 | `step.sleep(duration)` | persists a wake time, releases the worker, and the job resumes in a fresh process. No held connection, no timer in memory. `'3d'` is safe |
@@ -416,7 +416,7 @@ Every operator capability is a member of `JobIntrospection` (`driver.introspect`
 | who is working | `workers()` — id, host, started, queues, slots, in-flight job ids, last heartbeat | a row expires `max(60 s, visibility timeout)` after its last renewal, renewed every third of that (20 s); a killed worker leaves by expiry, so it stays listed up to 60 s. As of 2026-11-12 |
 | history | `counters({ job, sinceMs })`, `counterTotals(sinceMs)` — `done`, `retried`, `failed`, `dead`, `durationMs` | `COUNTER_TIERS`: 1-minute buckets for 24 h, 5-minute for 7 d, 1-hour for 30 d. On Postgres a process batches its settles' counts and writes them every 10 s and on `close()`: a read from the same process flushes first, one from another process can lag up to 10 s, and a crash loses at most 10 s of counts — never a job row's state |
 | progress | `run({ progress })` → `progress(done, total, note?)`, on the row and in `x jobs show` | one write a second per run at most, and always the last before the run settles |
-| how a run ended | `job({ onSettled })` — `completed` (with what `run` returned), `dead-lettered`, `dropped` or `refused`; after the row is settled, under the job's tenant, three tries of its own, on a live `ctx.signal` under `onSettledTimeout` (30 s by default): its `fetch` and its writes land | at least once across a crash (`redriven: true` on the re-drive), but at most once for a completion whose body returned a value; a hook that keeps failing is `X_JOB_ON_SETTLED_FAILED`, logged and reported, and the row is untouched. A cancel is not a settlement: whoever cancels is the observer |
+| how a run ended | `job({ onSettled })` — `completed` (with what `run` returned), `dead-lettered`, `dropped` or `refused`; after the row is settled, under the job's tenant, three tries of its own, on a live `ctx.signal` under `onSettledTimeout` (30 s by default): its `fetch` and its writes land | at least once across a crash, a value-returning completion included (`redriven: true` on the re-drive, `result` then the value's JSON form or `undefined`): write it idempotent; a hook that keeps failing is `X_JOB_ON_SETTLED_FAILED`, logged and reported, and the row is untouched. A cancel is not a settlement: whoever cancels is the observer |
 
 ```ts
 import { t } from '@ultimat3/action';
@@ -440,10 +440,12 @@ export const syncAccount = job({
     }
     return { rows: rows.length };
   },
-  // ONE hook for every ending. `settled.result` is what `run` returned, typed from it.
+  // ONE hook for every ending, told at least once: `markAccountSynced` must be safe to repeat.
   async onSettled(settled) {
     if (settled.outcome === 'completed') {
-      await markAccountSynced(settled.input.accountId, settled.result.rows);
+      // Live: what `run` returned. Re-driven: its JSON form, or `undefined` — narrow first.
+      const rows = settled.redriven ? settled.result?.rows : settled.result.rows;
+      if (rows !== undefined) await markAccountSynced(settled.input.accountId, rows);
     } else if (settled.input !== undefined) {
       await markAccountBroken(settled.input.accountId, settled.code);
     }
@@ -453,11 +455,11 @@ export const syncAccount = job({
 
 | `onSettled` | Rule |
 |---|---|
-| `completed` | the body returned and the ack landed. Carries `input` and `result` |
+| `completed` | the body returned and the ack landed. Carries `input` and `result`: the value itself (`R`) on the live telling; on a re-drive (`redriven: true`) its JSON form, `StepOutput<R> \| undefined` — a `Date` is its ISO string, a value JSON cannot hold is `undefined`. Narrow on `redriven` before reading it as `R` |
 | `dead-lettered` / `dropped` | failed for good; `dropped` is a job declaring `retry.deadLetter: false`. Carries `error` (the row's `lastError`), `code` (its `X_*` code, when it has one) and `input` — `undefined` when the stored payload no longer parses |
 | `refused` | `whenBusy: 'fail'` over a busy key. The body never ran; `code` is `X_JOB_KEY_BUSY` |
 | never called for | a retry, a suspension, a drain, a row cancelled or removed by a caller, a settle that did not land |
-| delivery | **at least once** per ending a worker settles: a worker killed between the settle and the hook leaves a debt (`x_jobs.settle_owed`) the scheduler leader re-drives past `onSettledTimeout` × 3, with `redriven: true, reason: 'lost'` — write the hook to be repeated. A row the claim settles itself — a final-attempt lease lapse buried `dead`, an expired row — owes it too, recorded by the claim. A completion's returned value is stored with the debt (`x_jobs.settle_result`, JSON), so a re-drive hands `result` over as JSON reads it back (since 32.0.0). What must be recorded for certain is written by the body, inside a `step.run` |
+| delivery | **at least once** per ending a worker settles: a worker killed between the settle and the hook leaves a debt (`x_jobs.settle_owed`) the scheduler leader re-drives past `onSettledTimeout` × 3, with `redriven: true, reason: 'lost'` — write the hook to be repeated. A row the claim settles itself — a final-attempt lease lapse buried `dead`, an expired row — owes it too, recorded by the claim. A completion with a returned value is re-driven too (since 32.0.0): the value is stored with the debt (`x_jobs.settle_result`, JSON), so a re-drive hands `result` over as JSON reads it back — `undefined` when JSON cannot hold it. Every hook, a value-returning completion's included, is idempotent: key its write on `jobId` / `runId`. What needs the body's live values is written by the body, inside a `step.run` |
 | failure | three tries back to back, all inside one `onSettledTimeout` (30 s by default), which aborts `ctx.signal` with `X_JOB_TIMEOUT` and gives the worker its slot back; then `X_JOB_ON_SETTLED_FAILED`. The job's outcome never changes |
 
 | Fact | Detail |

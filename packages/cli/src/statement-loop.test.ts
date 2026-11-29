@@ -62,7 +62,7 @@ describe('unit · a verdict becomes the error @ultimat3/entity owns', () => {
     const facts = loopFacts(repeat({ fingerprint: 'members.findById', attribution: FIND_BY_ID }));
 
     expect(facts.subject).toBe('members.findById');
-    expect(facts.fix).toContain("db.members.andWhere('id', 'in', ids).all()");
+    expect(facts.fix).toContain("db.members.andWhere('id', 'in', ids).inBatches(500)");
   });
 
   test('a write loop is X_N_PLUS_ONE_WRITE, and its fix names the bulk call', () => {

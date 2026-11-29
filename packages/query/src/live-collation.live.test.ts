@@ -71,7 +71,12 @@ describe.skipIf(!hasPostgres)('live · postgres · text order under a non-C coll
     const matched = await builder.execute();
     expect(await served('word')).toEqual(['apple', 'Banana']);
     expect(matched.map((row) => row.word)).toEqual(['Banana', 'apple']);
-    expect(divergentOrderKey(builder.shape())).toEqual({ column: 'word', collatable: true });
+    expect(divergentOrderKey(builder.shape())).toEqual({
+      column: 'word',
+      collatable: true,
+      declaration: 'text({ max: 20 })',
+      alternative: 'code',
+    });
   });
 
   test('a collate("C") column orders as the matcher does, so it is not', async () => {

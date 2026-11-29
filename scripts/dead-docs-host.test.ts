@@ -102,6 +102,11 @@ describe('a URL the process can emit', () => {
     expect(finding.at).toBe('packages/x/src/errors.ts:1');
     expect(finding.fix).toContain('errorDocsUrl');
     expect(finding.fix).not.toMatch(/ultimate\.dev(?![\w-])/);
+    // A project or page link has no code: errorDocsUrl cannot build it, the repository URL can.
+    expect(finding.fix).toContain(
+      'a link to the project is https://github.com/developerz-ai/ultimate, to a page https://github.com/developerz-ai/ultimate/wiki/<Page>',
+    );
+    expect(finding.fix).not.toContain(`not an error link, call errorDocsUrl`);
   });
 });
 

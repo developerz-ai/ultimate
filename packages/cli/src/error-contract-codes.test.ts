@@ -278,6 +278,10 @@ describe('the code checks, over a repo', () => {
     expect(finding?.cause).toContain('X_GHOST');
     expect(finding?.cause).toContain(HTTP_PAGE);
     expect(finding?.fix).toContain('src/errors.ts');
+    // A framework package's call: without the owner a registered code links no docs page.
+    expect(finding?.fix).toContain(
+      "registerErrorCodes({ X_GHOST: { title: '<what it means>' } }, { owner: 'framework' })",
+    );
     expect(finding?.fix).toContain(RESERVED_HEADING);
     expect(finding?.fix).toContain(INDEX);
     expect(finding?.at).toBe(HTTP_PAGE);

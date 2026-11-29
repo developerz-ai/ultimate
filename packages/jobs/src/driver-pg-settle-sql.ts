@@ -18,7 +18,8 @@ import { JOB_ROW_COLUMNS } from './driver-pg-jobs-sql';
  * row is `done` and nothing says its `onSettled` is still owed.
  *
  * `settle_result` is what the body returned, as JSON text (null: it returned nothing, or its
- * value is not JSON): kept with the debt so the leader's re-drive hands the hook the same value.
+ * value is not JSON): kept with the debt so the leader's re-drive hands the hook its JSON form
+ * (a `Date` is its ISO string), or `undefined` when the column is null.
  * Text, not `jsonb`, so a returned `null` and an absent result stay two answers.
  *
  * $1 id, $2 worker, $3 the claim, $4 the job declares `onSettled`, $5 the result's JSON text.

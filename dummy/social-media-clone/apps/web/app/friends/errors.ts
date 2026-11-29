@@ -4,10 +4,9 @@
 
 import { defineError } from '@ultimat3/core/page';
 
-// No `docs:` at any declaration in this file. `UltimateError` fills it from
-// `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `errorDocsUrl(code)` — one page per code, because a code lives on that page in a TABLE ROW and a row has
-// no anchor. The `https://ultimate.dev/errors/<code>` links this file built until 2026-08-23
-// answered 404, host included, on every error this app has ever thrown.
+// No default docs link for any code in this file: an app's code has no page on the framework's
+// docs site, so `UltimateError` leaves `docs` absent (32.0.0; `errorDocsUrl(code)` is for
+// framework codes alone). A declaration that has a page to point at sets `docs:` itself.
 
 /** The graph has no self-edge: a person is neither their own friend nor their own block. */
 export const FriendSelfError = defineError<string>({

@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { SHIPPED_GUARD_CONFIG } from '../guards-built-in';
-import { shippedGuardSource } from '../templates/scaffold-guards';
+import { shippedGuardSource, shippedGuardTest } from '../templates/scaffold-guards';
 import { memoryCodemodApp } from './codemod';
 import { codemod } from './motion-guards-error';
 
@@ -46,18 +46,43 @@ describe('unit · codemod motion-guards-error', () => {
     expect(result.changed).toEqual([]);
   });
 
-  test('an unedited vendored copy and its unedited test are deleted', async () => {
+  test('an unedited vendored copy and the shipped test are deleted, with no notice', async () => {
     const copy = shippedGuardSource('motion-adapter') ?? '';
+    const shippedTest = shippedGuardTest('motion-adapter') ?? '';
     expect(copy).not.toBe('');
+    expect(shippedTest).not.toBe('');
     const app = memoryCodemodApp({
       [SHIPPED_GUARD_CONFIG]: config({}),
       'guards/motion-adapter.ts': copy,
-      'guards/motion-adapter.test.ts': 'export {};\n',
+      'guards/motion-adapter.test.ts': shippedTest,
     });
     const result = await codemod.run(app);
     expect(app.files['guards/motion-adapter.ts']).toBeUndefined();
     expect(app.files['guards/motion-adapter.test.ts']).toBeUndefined();
-    expect(result.changed).toContain('guards/motion-adapter.ts');
+    expect(result).toEqual({
+      changed: ['guards/motion-adapter.ts', 'guards/motion-adapter.test.ts'],
+      skipped: [],
+    });
+  });
+
+  test('an edited companion test keeps both files, its import working, and says so', async () => {
+    const copy = shippedGuardSource('raw-frame-loop') ?? '';
+    const edited = `${shippedGuardTest('raw-frame-loop') ?? ''}\ntest('my case', () => {});\n`;
+    const app = memoryCodemodApp({
+      'guards/raw-frame-loop.ts': copy,
+      'guards/raw-frame-loop.test.ts': edited,
+    });
+    const result = await codemod.run(app);
+    expect(app.files['guards/raw-frame-loop.test.ts']).toBe(edited);
+    expect(edited).toContain("from './raw-frame-loop'");
+    expect(app.files['guards/raw-frame-loop.ts']).toBe(copy);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0]?.path).toBe('guards/raw-frame-loop.test.ts');
+    expect(result.skipped[0]?.reason).toContain(
+      'rm guards/raw-frame-loop.ts guards/raw-frame-loop.test.ts',
+    );
+    expect(result.skipped[0]?.diff).toContain("+test('my case'");
   });
 
   test('an edited vendored copy keeps its edit and loses only the report-only line', async () => {

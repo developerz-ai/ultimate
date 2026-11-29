@@ -368,7 +368,7 @@ export const nPlusOneQuery = (subject: string, count: number, batch: QueryLoopBa
       batch.form === 'preload'
         ? preloadCalls(batch.candidates)
         : batch.form === 'in'
-          ? `db.${batch.entity}.andWhere('id', 'in', ids).all()   # read the set once, then look each row up in memory`
+          ? `db.${batch.entity}.andWhere('id', 'in', ids).inBatches(500)   # iterate it with for await, a page per statement: a bare .all() answers one page; then look each row up in memory`
           : `SELECT … WHERE <key> = any($1)   -- one statement for the set — or expectedQueryLoop('<why one per row is optimal>', fn) when the loop is deliberate`,
   });
 

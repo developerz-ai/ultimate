@@ -24,6 +24,7 @@
 //   bun run dead-docs-host  ·  bun run scripts/dead-docs-host.ts [--json]
 
 import type { SourceFile } from './boundaries';
+import { REPO_URL } from './known-gaps-links';
 import { corpus } from './lib/corpus';
 import type { Finding } from './lib/log';
 import type { PinTable, RatchetGap } from './lib/ratchet';
@@ -31,6 +32,7 @@ import { ratchetGaps, ratchetMain } from './lib/ratchet';
 import { leadSite, siteList, siteTarget } from './lib/ratchet-sites';
 import { isTestPath, lineOf } from './lib/source-scan';
 import { insideString, sourceStrings } from './lib/source-strings';
+import { WIKI_ROOT } from './package-front';
 
 const SCRIPT = 'dead-docs-host';
 const EXPLAIN = 'bun run scripts/dead-docs-host.ts --explain --json lists every one';
@@ -52,6 +54,9 @@ export const DEAD_HOST = new RegExp(`${HOST.replace('.', '\\.')}(?![\\w-])`, 'g'
 
 /** What replaces it, so the `fix:` names a symbol that exists rather than a URL to paste. */
 export const REPLACEMENT = 'errorDocsUrl';
+
+/** A link with no code — the project, a page — has no error page; these are its real addresses. */
+const NOT_AN_ERROR = `a link to the project is ${REPO_URL}, to a page ${WIKI_ROOT}/<Page>`;
 
 export interface DeadHostSite {
   readonly path: string;
@@ -134,14 +139,14 @@ const overFinding = (gap: DeadHostGap): Finding =>
 const docFinding = (gap: DeadHostGap): Finding => ({
   code: 'X_DEAD_DOCS_HOST',
   cause: `${HOST}, a host that answers HTTP 404 on every path, is linked at ${siteList(gap, at, EXPLAIN)}`,
-  fix: `bun run scripts/dead-docs-host.ts --explain --json   # lists every site: at ${siteTarget(gap, at)} link https://ultimate.developerz.ai/errors/<CODE>/ for an error, or https://github.com/developerz-ai/ultimate for the project`,
+  fix: `bun run scripts/dead-docs-host.ts --explain --json   # lists every site: at ${siteTarget(gap, at)} link https://ultimate.developerz.ai/errors/<CODE>/ for an error; ${NOT_AN_ERROR}`,
   at: at(leadSite(gap)),
 });
 
 const codeFinding = (gap: DeadHostGap): Finding => ({
   code: 'X_DEAD_DOCS_HOST',
   cause: `${gap.pkg} builds ${String(gap.found)} URL(s) on ${HOST} and is pinned at ${String(gap.pinned)} — ${siteList(gap, at, EXPLAIN)} — and that host answers HTTP 404 on every path, so the link an operator is handed at the moment of a failure goes nowhere`,
-  fix: `bun run scripts/dead-docs-host.ts --explain --json   # lists every site: delete the docs: line at ${siteTarget(gap, at)} — UltimateError resolves the registered descriptor, whose default is the code's page, ${REPLACEMENT}(code) from @ultimat3/core; if this is not an error link, call ${REPLACEMENT} rather than writing a second host`,
+  fix: `bun run scripts/dead-docs-host.ts --explain --json   # lists every site: delete the docs: line at ${siteTarget(gap, at)} — UltimateError resolves the registered descriptor, whose default is the code's page, ${REPLACEMENT}(code) from @ultimat3/core; ${NOT_AN_ERROR}`,
   at: at(leadSite(gap)),
 });
 

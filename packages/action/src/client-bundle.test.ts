@@ -23,8 +23,10 @@ const FIXTURE_DIR = join(import.meta.dir, '..', '.tmp', `client-bundle-${process
  * Raised 25,303 → 25,421 (measured, 2026-11-28): the registry keeps who owns a code and derives the
  * docs-site URL on read (`errorDocsUrl` through core's registry, `docs` absent for an app's code) —
  * the function a per-code, framework-only `docs` link costs every error constructor.
+ * Raised 25,421 → 25,451 (measured: 25,451 B, 2026-11-29, Bun 1.4.4). why: +30 B, errorDocsUrl validates the code before building the path (PR #1406) —
+ * a `..` code escaped `/errors/`, so a string that is no `X_SCREAMING_SNAKE` code answers the index.
  */
-const RPC_MINIFIED_BYTES_MAX = 25_421;
+const RPC_MINIFIED_BYTES_MAX = 25_451;
 
 /** The client module itself, and what an island writes. */
 const CLIENT_MODULE = join(import.meta.dir, 'client.ts');

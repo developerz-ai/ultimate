@@ -82,7 +82,8 @@ export interface SchemaErrorJSON {
   readonly title: string;
   readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  /** Absent when the error has no link: an app's code, with none set. */
+  readonly docs?: string | undefined;
   /** Always present, as on `UltimateErrorJSON` — a client never has to infer it. */
   readonly retry: 'terminal';
   readonly meta?: Readonly<Record<string, unknown>> | undefined;
@@ -100,7 +101,8 @@ export class SchemaError extends Error {
   readonly title: string;
   declare readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  /** The docs-site page for a code schema declares, or what the caller set; absent otherwise. */
+  readonly docs: string | undefined;
   /**
    * `terminal` on every instance: a value that does not match its schema does not match it on
    * attempt five. Carried HERE as well as in core's retry registry because `errorRetryOf` reads
@@ -132,14 +134,17 @@ export class SchemaError extends Error {
     this.code = code;
     this.title = title;
     this.fix = singleLine(init.fix);
-    this.docs = singleLine(init.docs ?? errorDocsUrl(init.code));
+    // A default link only for a code schema declares: the docs site has a page per framework code
+    // and none for an app's, the rule core's registry applies (`describeErrorCode`).
+    const docs = init.docs ?? (declared === undefined ? undefined : errorDocsUrl(init.code));
+    this.docs = docs === undefined ? undefined : singleLine(docs);
     this.meta = init.meta;
   }
 
   /** The same 3-line rendering as `UltimateError.format()`, escaped in the same place: neither. */
   format(options?: SchemaFormatOptions): string {
     const lines = [`${this.code}: ${this.title}`, `  cause: ${this.cause}`, `  fix:   ${this.fix}`];
-    if (options?.docs === true) lines.push(`  docs:  ${this.docs}`);
+    if (options?.docs === true && this.docs !== undefined) lines.push(`  docs:  ${this.docs}`);
     return lines.join('\n');
   }
 
@@ -149,7 +154,7 @@ export class SchemaError extends Error {
       title: this.title,
       cause: this.cause,
       fix: this.fix,
-      docs: this.docs,
+      ...(this.docs === undefined ? {} : { docs: this.docs }),
       retry: this.retry,
       // A schema error's `meta` can hold what the caller sent; a `bigint` or a cycle in it threw
       // here, at `--json` render time, one layer past a constructor that had already succeeded.

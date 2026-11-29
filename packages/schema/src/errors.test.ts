@@ -101,11 +101,34 @@ describe('the title table is read with Object.hasOwn, never the index alone', ()
 
 describe('docs', () => {
   // Schema owns the one builder (`errorDocsUrl`) and core re-exports it, so there is no copy.
-  test('every code points at its own page on the docs site', () => {
-    for (const code of ['X_VALIDATION_FAILED', 'X_SCHEMA_UNSUPPORTED', 'X_APP_OWNED']) {
+  test('every code schema declares points at its own page on the docs site', () => {
+    for (const code of ['X_VALIDATION_FAILED', 'X_SCHEMA_UNSUPPORTED']) {
       const error = new SchemaError({ code, cause: 'a value', fix: 'x doctor --json' });
       expect(error.docs).toBe(`https://ultimate.developerz.ai/errors/${code}/`);
+      expect(error.toJSON().docs).toBe(error.docs);
     }
+  });
+
+  // The site documents only the codes the framework ships: a page for `X_APP_OWNED` is a 404.
+  test('a code schema does not declare gets no default link, as core gives an app code none', () => {
+    const error = new SchemaError({
+      code: 'X_APP_OWNED',
+      cause: 'a value',
+      fix: 'x doctor --json',
+    });
+    expect(error.docs).toBeUndefined();
+    expect(Object.hasOwn(error.toJSON(), 'docs')).toBe(false);
+    expect(error.format({ docs: true }).split('\n')).toHaveLength(3);
+  });
+
+  test("an app code's explicit docs is kept", () => {
+    const error = new SchemaError({
+      code: 'X_APP_OWNED',
+      cause: 'a value',
+      fix: 'x doctor --json',
+      docs: 'docs://recipes/app-owned',
+    });
+    expect(error.docs).toBe('docs://recipes/app-owned');
   });
 
   test('an explicit docs still wins — the constant is the fallback, not an override', () => {

@@ -53,7 +53,7 @@ async function explainAppGuard(code: string, cwd: string): Promise<ErrorExplanat
       code,
       cause: `this app's guard ${at} refuses it: ${summaryOf(source) ?? 'its summary is not a plain string'} (run by the boundaries step of x verify)`,
       fix: `${RUN}   # each ${code} finding names its file:line and the edit that clears it; the rule is ${at} — delete that file to drop it`,
-      docs: errorDocsUrl(code),
+      // No `docs`: the app owns this code, and the framework's site has no page for it.
     };
   }
   return undefined;

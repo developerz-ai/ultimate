@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { PACKAGE_FILES } from '@ultimat3/cli';
+import { errorDocsUrl } from '@ultimat3/core';
 import { checkDocTestPaths } from './doc-test-paths';
 import { registerIn } from './lib/error-code-plan';
 import { allowedTiersFor, TIERS } from './lib/tiers';
@@ -89,6 +90,23 @@ describe('unit · a scaffolded package documents its OWN boundary', () => {
     // The CONSTRUCTOR call, not the word: the file's own header explains why the line is absent,
     // and asserting the word never appears would forbid it saying so.
     expect(errors).not.toContain("docs: '");
+  });
+
+  /**
+   * Run, not read: the emitted registration is what gives the class its docs page. Without
+   * `owner: 'framework'` a registered code links nothing, so the class carrying no `docs:` would
+   * carry no link at all. A child process, so the code never lands in this one's registry.
+   */
+  test('the emitted registration links the scaffolded error to its framework docs page', () => {
+    const errors = fileNamed('widget-set', 1, 'src/errors.ts');
+    expect(errors).toContain("\n  { owner: 'framework' },\n);\n");
+    const probe = `${errors}\nconsole.log(JSON.stringify(new WidgetSetInvalidError({ cause: 'c', fix: 'x help' }).docs));\n`;
+    const run = Bun.spawnSync([process.execPath, '-e', probe], {
+      cwd: import.meta.dir,
+      timeout: 30_000,
+    });
+    expect(run.stderr.toString()).toBe('');
+    expect(JSON.parse(run.stdout.toString())).toBe(errorDocsUrl('X_WIDGET_SET_INVALID'));
   });
 });
 

@@ -4,7 +4,7 @@
 // that names nothing runnable.
 
 import { describe, expect, test } from 'bun:test';
-import { errorDocsUrl, hasErrorCode, registerErrorCodes } from '@ultimat3/core';
+import { errorCodeSnapshot, errorDocsUrl, hasErrorCode, registerErrorCodes } from '@ultimat3/core';
 import {
   bodyInvalid,
   buildSkew,
@@ -132,25 +132,37 @@ describe('bodyInvalid', () => {
   });
 });
 
-// `X_UNAUTHENTICATED` is borrowed: `@ultimat3/auth` registers it, and http never does. An app that
-// loads auth has its page link; this suite stands in for that registration.
-if (!hasErrorCode('X_UNAUTHENTICATED')) {
-  registerErrorCodes(
-    { X_UNAUTHENTICATED: { title: 'a request carries no usable credential' } },
-    { owner: 'framework' },
-  );
-}
+const authRegistered = hasErrorCode('X_UNAUTHENTICATED');
 
 describe('unauthenticated', () => {
   test('cause names the route, fix is the exact borrowed-code text', () => {
-    const error = unauthenticated('/x');
-    expect(error).toBeInstanceOf(HttpError);
-    expect(error.code).toBe('X_UNAUTHENTICATED');
-    expect(error.cause).toContain('/x');
-    expect(error.fix).toBe(
-      "meta: { auth: 'public' }   // on the route, if it is public — otherwise send a session cookie or Authorization header",
-    );
-    expect(error.docs).toBe(errorDocsUrl(error.code));
+    // `X_UNAUTHENTICATED` is borrowed: `@ultimat3/auth` registers it, and http never does. An app
+    // that loads auth has its page link; this test stands in for that registration, and only here.
+    const restore = errorCodeSnapshot();
+    try {
+      if (!hasErrorCode('X_UNAUTHENTICATED')) {
+        registerErrorCodes(
+          { X_UNAUTHENTICATED: { title: 'a request carries no usable credential' } },
+          { owner: 'framework' },
+        );
+      }
+      const error = unauthenticated('/x');
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error.code).toBe('X_UNAUTHENTICATED');
+      expect(error.cause).toContain('/x');
+      expect(error.fix).toBe(
+        "meta: { auth: 'public' }   // on the route, if it is public — otherwise send a session cookie or Authorization header",
+      );
+      expect(error.docs).toBe(errorDocsUrl(error.code));
+    } finally {
+      restore();
+    }
+  });
+
+  // One bun process runs many files: a stand-in left registered made auth's own registration,
+  // imported by a later file, throw `X_ERROR_CODE_DUPLICATE`.
+  test('the stand-in registration does not outlive its test', () => {
+    expect(hasErrorCode('X_UNAUTHENTICATED')).toBe(authRegistered);
   });
 });
 

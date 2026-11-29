@@ -9,7 +9,7 @@ import type { QueryShape } from './shape';
 /** The kinds Postgres orders by a collation. Every other kind orders the same in both readers. */
 const COLLATED = new Set(['text', 'char']);
 
-/** The order key the two readers disagree on, and whether its builder offers `.collate('C')`. */
+/** The order key the two readers disagree on, and the two ways out the entity really offers. */
 export interface DivergentOrderKey {
   readonly column: string;
   /**
@@ -18,6 +18,35 @@ export interface DivergentOrderKey {
    * one, so the fix printed for them is a different order key, never a call that does not exist.
    */
   readonly collatable: boolean;
+  /** The column's own `text(…)` call, its length bound kept — what `.collate('C')` is appended to. */
+  readonly declaration?: string;
+  /** A column of the same entity both readers order alike, when it declares one. */
+  readonly alternative?: string;
+}
+
+/** The kinds both readers order alike, best order key first: an instant, then a number, then an id. */
+const AGREED: readonly string[] = ['timestamptz', 'date', 'integer', 'bigint', 'numeric', 'uuid'];
+
+type Columns = NonNullable<ReturnType<typeof entityForTable>>['$columns'];
+
+/**
+ * The best key the matcher and Postgres order alike, other than `except` — a `text().collate('C')`
+ * column last. A sealed column is ciphertext, no order key at all. `undefined`: the entity has none.
+ */
+function agreedKey(columns: Columns, except: string): string | undefined {
+  let best: string | undefined;
+  let rank: number = AGREED.length + 1;
+  for (const [key, column] of Object.entries(columns)) {
+    const meta = column.$meta;
+    if (key === except || meta.sealed !== undefined) continue;
+    const codePoint = COLLATED.has(meta.kind) && meta.collation === 'C';
+    const at = codePoint ? AGREED.length : AGREED.indexOf(meta.kind);
+    if (at >= 0 && at < rank) {
+      best = key;
+      rank = at;
+    }
+  }
+  return best;
 }
 
 /**
@@ -34,9 +63,15 @@ export function divergentOrderKey(shape: QueryShape): DivergentOrderKey | undefi
     const meta = column?.$meta;
     if (meta !== undefined && COLLATED.has(meta.kind) && meta.collation !== 'C') {
       // The builder's own surface, read as a value: no `ColumnMeta` field restates what it is.
+      const collatable = typeof Reflect.get(column ?? {}, 'collate') === 'function';
+      const alternative = agreedKey(columns, key.column);
       return {
         column: key.column,
-        collatable: typeof Reflect.get(column ?? {}, 'collate') === 'function',
+        collatable,
+        ...(collatable
+          ? { declaration: meta.length === undefined ? 'text()' : `text({ max: ${meta.length} })` }
+          : {}),
+        ...(alternative === undefined ? {} : { alternative }),
       };
     }
   }
@@ -46,14 +81,20 @@ export function divergentOrderKey(shape: QueryShape): DivergentOrderKey | undefi
 /** A window ordered by text would be patched into a place the next read does not put the row. */
 export class QueryLiveOrderCollationError extends UltimateError {
   constructor(name: string, entity: string, divergent: DivergentOrderKey) {
-    const { column, collatable } = divergent;
-    const reorder = `order live query "${name}" by a non-text key: .orderBy('createdAt', 'desc').orderBy('id')`;
+    const { column, collatable, declaration, alternative } = divergent;
+    const reorder =
+      alternative === undefined
+        ? `declare a non-text order key in entity ${entity} — createdAt: timestamp().defaultNow() — then x db gen "${entity} createdAt", and order live query "${name}" by it: .orderBy('createdAt')`
+        : `order live query "${name}" by a key both readers order alike: .orderBy('${alternative}')`;
+    const collate = `${column}: ${declaration ?? 'text()'}.collate('C')  # append .collate('C') to the existing declaration in entity ${entity}, its other modifiers kept, then x db gen "${entity} ${column} collate C"`;
     super({
       code: 'X_LIVE_ORDER_COLLATION',
       cause: `live query "${name}" is ordered by the text column ${entity}.${column}, which Postgres orders by its collation and the live matcher by code point, so a patched row can land where the next read does not put it`,
-      fix: collatable
-        ? `${column}: text().collate('C')  # in entity ${entity}, then x db gen "${entity} ${column} collate C" — or ${reorder}`
-        : reorder,
+      fix: !collatable
+        ? reorder
+        : alternative === undefined
+          ? collate
+          : `${collate} — or ${reorder}`,
     });
   }
 }

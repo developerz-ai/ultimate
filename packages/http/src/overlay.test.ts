@@ -171,7 +171,8 @@ describe('renderOverlay notices', () => {
   });
 
   test('docs is a link when the notice carries one, and no anchor at all when it does not', () => {
-    const url = errorDocsUrl('X_N_PLUS_ONE');
+    const url = errorDocsUrl(nPlusOne.code);
+    expect(new URL(url).pathname).toBe('/errors/X_N_PLUS_ONE_QUERY/');
     const linked = noticesCardOf(renderOverlay(error, { notices: [{ ...nPlusOne, docs: url }] }));
     expect(linked).toContain(`<a href="${url}">${url}</a>`);
 

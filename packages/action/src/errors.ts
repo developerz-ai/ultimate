@@ -167,14 +167,17 @@ export class InputInvalidError extends UltimateError {
     issuesTruncated = false,
     /**
      * The first undeclared key a declared one is near (#1281). Spliced AFTER the `#`, as JSON: a
-     * shell comment, one line, so the caller's own text in it never runs.
+     * shell comment, one line, so the caller's own text in it never runs. `taken`: the object
+     * already carries the near name, so the extra key is removed — a rename would send it twice.
      */
-    rename?: { readonly path: string; readonly nearest: string },
+    rename?: { readonly path: string; readonly nearest: string; readonly taken?: boolean },
   ) {
     const renamed =
       rename === undefined
         ? ''
-        : `; rename ${JSON.stringify(rename.path)} to ${JSON.stringify(rename.nearest)} in the caller`;
+        : rename.taken === true
+          ? `; remove ${JSON.stringify(rename.path)} in the caller — ${JSON.stringify(rename.nearest)} is already sent`
+          : `; rename ${JSON.stringify(rename.path)} to ${JSON.stringify(rename.nearest)} in the caller`;
     super({
       code: 'X_INPUT_INVALID',
       cause: `input for ${subject} "${name}" failed validation: ${detail}`,

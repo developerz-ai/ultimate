@@ -148,17 +148,19 @@ export interface JobDefinition<I, R = unknown> {
   readonly compensates?: boolean;
   run(args: JobRunArgs<I>): Promise<R>;
   /**
-   * How the run ENDED, once: `completed` with what `run` returned, `dead-lettered`, `dropped`
+   * How the run ENDED: `completed` with what `run` returned, `dead-lettered`, `dropped`
    * (`retry.deadLetter: false`) or `refused` (`whenBusy: 'fail'` over a busy key — the body never
    * ran). Called after the row is settled, by the worker whose settle landed, under the job's
    * tenant. Not called for a retry, a suspension, a drain, or a row an operator cancelled.
    *
-   * AT LEAST ONCE across a crash: the settle records the debt in its own write and this call's
-   * return pays it; a worker killed between the two leaves it for the scheduler leader, which
-   * calls again past `onSettledTimeout` × 3 with `redriven: true, reason: 'lost'`. Write it to be
-   * repeated. A completion's returned value is stored with the debt (as JSON), so the re-drive
-   * hands `result` over again — a value JSON cannot hold arrives as `undefined`. In one process it gets `ON_SETTLED_ATTEMPTS` tries; if all throw, the failure is
-   * logged and reported (`X_JOB_ON_SETTLED_FAILED`), the debt is paid, and the row is untouched.
+   * AT LEAST ONCE across a crash, a completion with a value included: the settle records the debt
+   * in its own write and this call's return pays it; a worker killed between the two leaves it for
+   * the scheduler leader, which calls again past `onSettledTimeout` × 3 with `redriven: true,
+   * reason: 'lost'`. Write it to be repeated. Only the live telling holds `result` as `R`; the
+   * re-drive's is its stored JSON form (`StepOutput<R>`, a `Date` is a string) or `undefined` for a
+   * value JSON cannot hold — narrow on `redriven` to read it. In one process it gets
+   * `ON_SETTLED_ATTEMPTS` tries; if all throw, the failure is logged and reported
+   * (`X_JOB_ON_SETTLED_FAILED`), the debt is paid, and the row is untouched.
    */
   onSettled?(settled: JobSettled<I, R>): Promise<void>;
 }

@@ -207,6 +207,14 @@ describe("sentryEnvelope · meta is the caller's, so it is rendered, nested and 
     expect(extra['big']).toBe('5n');
   });
 
+  test('docs stays reserved: an error with none never shows scope.extra.docs as its page', () => {
+    // An app's code has no `docs` (no docs-site page), and a key left out of the spread let the
+    // caller's `extra.docs` read as the error's documentation.
+    const extra = envelopeOf({}, { docs: 'https://forged.example/help', tenant: 'org-3' });
+    expect(extra['docs']).toBeUndefined();
+    expect(extra['tenant']).toBe('org-3');
+  });
+
   test('a credential under a redacted key never reaches the monitor', () => {
     const extra = envelopeOf(
       { password: 'hunter2', nested: { resetToken: 'tok_live' } },

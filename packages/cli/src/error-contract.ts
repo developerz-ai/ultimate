@@ -307,7 +307,7 @@ export const liveCodesIn = (pages: readonly ErrorCodePage[]): ReadonlyMap<string
 const unregisteredFinding = (code: string, page: string, index: string): Finding => ({
   code: 'X_ERROR_CODE_UNREGISTERED',
   cause: `${page} documents ${code} as a live code and nothing registers it, so "x errors explain ${code}" refuses a code this page promises`,
-  fix: `registerErrorCodes({ ${code}: { title: '<what it means>' } })   // in its package's src/errors.ts — or move its row under "${RESERVED_HEADING}" in ${index}`,
+  fix: `registerErrorCodes({ ${code}: { title: '<what it means>' } }, { owner: 'framework' })   // in its package's src/errors.ts — or move its row under "${RESERVED_HEADING}" in ${index}`,
   docs: errorDocsUrl('X_ERROR_CODE_UNREGISTERED'),
   at: page,
 });

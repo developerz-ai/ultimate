@@ -670,7 +670,8 @@ on the same chain, not something written around `page()`, `As of 2026-08`:
 
 `.all()` is that one page too — 50 rows unless the chain says `.limit(n)`. When a next page existed
 and the chain named no limit, it refuses with `X_ENTITY_ALL_TRUNCATED`, in every environment (since
-32.0.0), naming the entity, the call site and both ways out: `.inBatches(n)` for every row,
+32.0.0), naming the entity, the call site when the stack supplies one (a promise returned
+un-awaited can leave no caller frame) and both ways out: `.inBatches(n)` for every row,
 `.limit(n)` for one page meant. A page that only reads like the whole set is never answered.
 
 ```ts

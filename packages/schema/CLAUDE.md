@@ -95,8 +95,9 @@ derived from this set, where they used to be a hand-kept duplicate in core plus 
 retry list a fifth code would have been silently missing from.
 
 `errorDocsUrl(code)` (`error-docs.ts`) is the framework's ONE builder of an error's documentation URL:
-`https://ultimate.developerz.ai/errors/<CODE>/`, the docs site's page for that code. `SchemaError` uses it
-for its default `docs`, and core re-exports it for `describeErrorCode` — schema owns it because
+`https://ultimate.developerz.ai/errors/<CODE>/`, the docs site's page for that code; a string that is
+not an `X_…` code answers the `/error-codes/` index, never a path. `SchemaError` uses it for a
+schema-declared code's default `docs` (an app code gets none), and core re-exports it for `describeErrorCode` — schema owns it because
 `core -> schema` is the declared edge and the reverse stays forbidden. There is no second copy
 to keep in sync.
 
@@ -158,7 +159,7 @@ Gotchas:
 - `AnySchema = Schema<unknown, unknown>` is the general constraint. Never `any`.
 - An object PARSE drops a key it does not declare; JSON Schema says `additionalProperties: false`,
   and action's and query's input parse make that true by refusing what `unknown-keys.ts`
-  (`unknownKeys(node, value)`) names (#1281). It reads the IR only, never a `Check`, so it cannot
+  (`unknownKeys(node, value, limit?)`) names (#1281). It reads the IR only, never a `Check`, so it cannot
   change what the parse itself answers.
 - **An object parse reads every declared field with `Object.hasOwn` and answers a null-prototype
   object** — the same two halves `recordSchema` has. A raw `value[key]` read `toString` off the

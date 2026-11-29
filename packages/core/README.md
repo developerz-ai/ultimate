@@ -970,8 +970,9 @@ Server-only, on its own subpath: `import { outbound, screenDial } from '@ultimat
 On its own subpath: `import { paced } from '@ultimat3/core/test-pace'` (the barrel exports none of
 it, `test-pace.test.ts`). `paced(ms)` is `ms` times `ULTIMATE_TEST_PACE`, which `x verify` measures
 and sets on every test run it starts; absent is 1, and a value that is not a number at or above 1 is
-`X_TEST_PACE_INVALID`. Core's so a test in any tier reads the one number: `@ultimat3/testing`
-re-exports `paced` and `TEST_PACE_ENV` from here. `As of 2026-11`.
+`X_TEST_PACE_INVALID`. Core's so a test in any tier reads the one number, and this subpath is
+the only import path: `@ultimat3/testing` re-exported `paced` and `TEST_PACE_ENV` until 32.0.0.
+`As of 2026-11`.
 
 | Export | The one answer |
 |---|---|

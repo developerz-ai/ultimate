@@ -180,7 +180,8 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(${upper(name)}_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
- { owner: 'framework' },);
+  { owner: 'framework' },
+);
 
 export class ${Name}InvalidError extends UltimateError {
   constructor(input: { cause: string; fix: string }) {

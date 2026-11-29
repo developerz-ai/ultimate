@@ -133,7 +133,7 @@ describe('a read loop with no relation to name', () => {
   test('an entity nothing references falls back to the in form of its own statement', () => {
     expect(preloadsFor('n1_tags', 'findById')).toEqual([]);
     expect(read('n1_tags', 'findById').fix).toBe(
-      "db.n1_tags.andWhere('id', 'in', ids).all()   # read the set once, then look each row up in memory",
+      "db.n1_tags.andWhere('id', 'in', ids).inBatches(500)   # iterate it with for await, a page per statement: a bare .all() answers one page; then look each row up in memory",
     );
   });
 
@@ -165,7 +165,7 @@ describe('a read loop with no relation to name', () => {
       expect(() => relationMap()).toThrow();
       const error = read('n1_bad_badges', 'findById');
       expect(error).toBeUltimateError('X_N_PLUS_ONE_QUERY');
-      expect(error.fix).toContain("db.n1_bad_badges.andWhere('id', 'in', ids).all()");
+      expect(error.fix).toContain("db.n1_bad_badges.andWhere('id', 'in', ids).inBatches(500)");
     } finally {
       clearRegistry();
       register();

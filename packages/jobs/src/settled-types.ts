@@ -3,6 +3,8 @@
 // re-exported from it unchanged.
 
 import type { Ctx } from '@ultimat3/core';
+import type { JsonValue } from '@ultimat3/schema';
+import type { StepOutput } from './steps-output';
 
 interface JobSettledBase {
   /** The attempt that was the last. A refused run reports the attempts its body had had: 0. */
@@ -13,24 +15,36 @@ interface JobSettledBase {
   readonly ctx: Ctx;
 }
 
-/**
- * The body returned and the ack landed. `result` is what it returned, on THIS attempt.
- *
- * `redriven: true` (`reason: 'lost'`): the worker whose ack landed died before its hook returned,
- * and the scheduler leader tells the hook again. The result was stored with the debt as JSON
- * (`SettleBy.settleResult`), so the value handed over is the one the body returned, as JSON reads
- * it back — a `Date` is its ISO string; one JSON cannot hold arrives as `undefined`.
- */
-export interface JobCompleted<I, R> extends JobSettledBase {
+/** The body returned and the ack landed: what both tellings of a completion share. */
+interface JobCompletedBase<I> extends JobSettledBase {
   readonly outcome: 'completed';
   readonly input: I;
-  /** The value itself on the worker that ran the body; its JSON form on a re-drive. */
-  readonly result: R;
-  /** Absent when the worker that settled the row tells it; `true` on the leader's re-drive. */
-  readonly redriven?: true;
-  /** Why the hook is told again: the worker that settled the row did not live to tell it. */
-  readonly reason?: 'lost';
 }
+
+/** Told by the worker whose ack landed: `result` is the value the body returned, on THIS attempt. */
+export interface JobCompletedLive<I, R> extends JobCompletedBase<I> {
+  readonly result: R;
+  readonly redriven?: undefined;
+  readonly reason?: undefined;
+}
+
+/**
+ * Told again by the scheduler leader (`reason: 'lost'`): the worker whose ack landed died before
+ * its hook returned. The result was stored with the debt as JSON (`SettleBy.settleResult`), so
+ * what arrives is its JSON form — a `Date` is its ISO string — or `undefined` when nothing was
+ * stored: the body returned `undefined`, or a value JSON cannot hold (a cycle, a `bigint`).
+ */
+export interface JobCompletedRedriven<I, R> extends JobCompletedBase<I> {
+  readonly result: StepOutput<R> | undefined;
+  readonly redriven: true;
+  readonly reason: 'lost';
+}
+
+/**
+ * A completion, told at least once. Narrow on `redriven` before reading `result` as `R`: only the
+ * live telling holds the value itself.
+ */
+export type JobCompleted<I, R> = JobCompletedLive<I, R> | JobCompletedRedriven<I, R>;
 
 /**
  * The run ended without completing, for good. `dead-lettered`: parked in the dead-letter queue.
@@ -54,7 +68,12 @@ export type JobSettled<I, R = unknown> = JobCompleted<I, R> | JobFailed<I>;
 
 /** What the caller knows about the ending; the run's identity and scope are added here. */
 export type Settlement =
-  | { readonly outcome: 'completed'; readonly result: unknown; readonly redriven?: true }
+  | { readonly outcome: 'completed'; readonly result: unknown; readonly redriven?: undefined }
+  | {
+      readonly outcome: 'completed';
+      readonly result: JsonValue | undefined;
+      readonly redriven: true;
+    }
   | {
       readonly outcome: JobFailed<unknown>['outcome'];
       readonly error: string;

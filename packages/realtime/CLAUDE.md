@@ -96,7 +96,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - The retained change window stores **pre-policy** patches; resume re-filters them per subscriber,
   outside the lane, against the live window.
 - **`cursor.ids` is trusted only under the node's `sig`** (`cursor-sign.ts`, SERVER-only):
-  mismatch or none: cold start (`cursorsRefused`, reason `'signature-mismatch'`).
+  asked last; mismatch/none: cold start (`cursorsRefused`, `'signature-mismatch'`).
 - **`desynced` is a mark with a reader**: the next delivery re-snapshots out of the shared window,
   then clears it; `result.refill` is checked BEFORE the mark. A quiet query's three other readers
   (drain, a landed read, `repairMarked`): `docs/history/realtime.md` (2026-11-09). A bus

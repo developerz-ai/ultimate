@@ -1,10 +1,19 @@
 // A LIVE read ordered by a declared text column is REFUSED at subscribe time with
 // `X_LIVE_ORDER_COLLATION`, in every environment. A `collate('C')` column, a non-text key and an
-// undeclared relation (no kind to know) are left alone.
+// undeclared relation (no kind to know) are left alone. The fix names only what the entity has.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { ctxOf, isUltimateError, userActor } from '@ultimat3/core';
-import { clearRegistry, entity, enumerated, integer, text, url, uuid } from '@ultimat3/entity';
+import {
+  clearRegistry,
+  entity,
+  enumerated,
+  integer,
+  text,
+  timestamp,
+  url,
+  uuid,
+} from '@ultimat3/entity';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { toLiveQuery } from './live';
@@ -64,9 +73,37 @@ describe('assertLiveOrderCollation', () => {
     expect(isUltimateError(error) && error.code).toBe('X_LIVE_ORDER_COLLATION');
     expect(error.cause).toContain('members');
     expect(error.cause).toContain(`${TABLE}.name`);
-    expect(error.fix).toContain(".collate('C')");
     expect(error.fix).toContain('x db gen');
-    expect(error.fix).toContain(".orderBy('createdAt', 'desc').orderBy('id')");
+    // The column's own declaration, its length bound kept, with `.collate('C')` appended.
+    expect(error.fix).toContain("text({ max: 40 }).collate('C')");
+    expect(error.fix).not.toContain("text().collate('C')");
+    // A key the entity declares, never one it does not have.
+    expect(error.fix).toContain(".orderBy('rank')");
+    expect(error.fix).not.toContain('createdAt');
+  });
+
+  test('an unbounded text column is shown as text(), and a timestamp is the preferred other key', () => {
+    entity(`${TABLE}_dated`, {
+      columns: {
+        id: uuid().primaryKey(),
+        title: text(),
+        rank: integer(),
+        postedAt: timestamp(),
+      },
+    });
+    const { fix } = refusal('title', `${TABLE}_dated`);
+    expect(fix).toContain("title: text().collate('C')");
+    expect(fix).toContain(".orderBy('postedAt')");
+  });
+
+  test('an entity with no orderable non-text column is told to declare one, by name', () => {
+    entity(`${TABLE}_texts`, {
+      columns: { id: text().primaryKey(), label: enumerated(['a', 'b']) },
+    });
+    const { fix } = refusal('label', `${TABLE}_texts`);
+    expect(fix).not.toContain('collate');
+    expect(fix).toContain('declare a non-text order key');
+    expect(fix).toContain(".orderBy('createdAt')");
   });
 
   // `enumerated()`, `url()`, `tz()` and `locale()` are text in Postgres but have no `.collate()`:
@@ -80,7 +117,7 @@ describe('assertLiveOrderCollation', () => {
       const { fix } = refusal(column);
       expect(fix).not.toContain('collate');
       expect(fix).not.toContain('x db gen');
-      expect(fix).toContain(".orderBy('createdAt', 'desc').orderBy('id')");
+      expect(fix).toContain(".orderBy('rank')");
     },
   );
 

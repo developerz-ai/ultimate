@@ -347,7 +347,13 @@ export { DEFAULT_LEADER_TTL_MS, postgresLeaseLeader, postgresSchedulerState } fr
 export type { ScheduledFire, SchedulerState } from './scheduler-state';
 export { memorySchedulerState } from './scheduler-state';
 export { SETTLE_GRACE_FACTOR } from './settle-redrive';
-export type { JobCompleted, JobFailed, JobSettled } from './settled';
+export type {
+  JobCompleted,
+  JobCompletedLive,
+  JobCompletedRedriven,
+  JobFailed,
+  JobSettled,
+} from './settled';
 export { ON_SETTLED_ATTEMPTS, ON_SETTLED_TIMEOUT_MS } from './settled';
 export { currentStep } from './step-scope';
 export type {

@@ -407,7 +407,7 @@ describe('unit · x dev mounts the dashboard', () => {
       const loops = timelineData(payload).nPlusOne ?? [];
       expect(loops.map((loop) => loop.code)).toEqual(['X_N_PLUS_ONE_QUERY']);
       // The `fix:` is `@ultimat3/entity`'s, so the panel shows the line an author pastes.
-      expect(loops[0]?.fix).toContain("db.members.andWhere('id', 'in', ids).all()");
+      expect(loops[0]?.fix).toContain("db.members.andWhere('id', 'in', ids).inBatches(500)");
       expect(loops[0]?.count).toBe(6);
       expect(loops[0]?.subject).toBe('members.findById');
     } finally {

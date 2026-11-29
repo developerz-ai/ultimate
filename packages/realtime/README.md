@@ -801,11 +801,16 @@ made it — a key already queued collapses as always, and nothing queued is ever
   | The cursor's `sig` | The resume | Counted as |
   |---|---|---|
   | this cursor's, for this subscriber | decided from the cursor, ids trusted — so a row really held and revoked while away is still withdrawn | — |
-  | present, and not this cursor's — edited ids or lsn, another subscriber's, another window's, a rotated secret, or a value that is no sig at all (kept by the decoder as a marker, never read as absent) | a **cold start**: one snapshot, nothing replayed | `registry.cursorsRefused`, `onCursorRefused` (`sig: 'mismatched'`) |
+  | present, and not this cursor's — edited ids or lsn, another subscriber's, a rotated secret, a node with a different secret, or a value that is no sig at all (kept by the decoder as a marker, never read as absent) | a **cold start**: one snapshot, nothing replayed | `registry.cursorsRefused`, `onCursorRefused` (`sig: 'mismatched'`) |
   | absent — no `sig` key: a client built before 31.52.0, or one that stripped its own | a **cold start**, the same | `registry.cursorsRefused`, `onCursorRefused` (`sig: 'absent'`) |
 
   Anything but a matching `sig` cold-starts (32.0.0, #1280): `ResumeReason` `'signature-mismatch'`,
-  and the event carries `reason` and `sig` but never the ids — they are the forgery. The ids
+  and the event carries `reason` and `sig` but never the ids — they are the forgery. The check is
+  asked LAST, so only a cursor that would otherwise resume reaches it: one naming another window
+  (`qid`), or onto a window marked stale, cold-starts before it — not counted, no
+  `onCursorRefused`, no `signature-mismatch`. A sustained `'mismatched'` rate is tampering only
+  once every `sync` node is confirmed on the same `ULTIMATE_CURSOR_SECRET`: a node with another
+  secret refuses every cursor its peers signed. The ids
   are never intersected with what the policy admits now — that is the fix that loses the withdraw.
   A subscriber's own OLDER cursor still verifies: it is a position it really held. Signing costs
   one keyed fingerprint per subscriber per patch frame (≈ 11 µs, measured 2026-11-27); the id

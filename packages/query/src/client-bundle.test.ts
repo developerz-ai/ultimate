@@ -88,8 +88,10 @@ describe('@ultimat3/query/client in a browser', () => {
   // beside the other `./page` edits since. The ceiling moves by the measured growth: 16,174 + 12.
   // 16,170 → 16,264 B (2026-11-28): the registry's per-code, framework-only docs link — core's error
   // constructor now derives `docs` from `errorDocsUrl` on read, which every client graph carries.
-  test('stays under 16.3 kB minified (16,264 B as of 2026-11-28)', async () => {
+  // measured: 16,294 B (2026-11-29, Bun 1.4.4), 16,264 at the last raise. why: +30 B, errorDocsUrl validates the code before building the path (PR #1406):
+  // a `..` code escaped `/errors/`. The ceiling moves by the measured growth: 16,265 + 30.
+  test('stays under 16.3 kB minified (16,294 B as of 2026-11-29)', async () => {
     const { bytes } = await build(true);
-    expect(bytes).toBeLessThan(16_265);
+    expect(bytes).toBeLessThan(16_295);
   }, 60_000);
 });

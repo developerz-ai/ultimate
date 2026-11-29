@@ -7,13 +7,14 @@ import { ctxOf, userActor } from '@ultimat3/core';
 import type { HttpConfig } from '@ultimat3/http';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
-import { t } from '@ultimat3/schema';
+import { MAX_ISSUES, t } from '@ultimat3/schema';
 import { QueryInputInvalidError } from './errors';
 import { toQueryRoute } from './http';
 import { parsedQueryInput } from './parsed-input';
 import { query } from './query';
 import { from } from './source';
 import { parseQueryInput } from './validate';
+import { unknownKeyRefusal } from './validate-unknown-keys';
 
 interface Ticket {
   readonly id: string;
@@ -99,6 +100,41 @@ describe('a query input carrying an undeclared key', () => {
       ticketPage({ limit: 1, limt: 1 } as { limit: number }, { ctx }),
     );
     expect(failure.issues?.map((issue) => issue.path)).toEqual(['limt']);
+  });
+
+  // A parse that already filled the list leaves no room for an unknown-key issue: walking for one
+  // was work no answer could carry, and a rename for a key the list does not hold misdirects.
+  test('a parse that fills the issue budget earns no unknown-key walk: capped, no rename', async () => {
+    const shape = t.object({ limit: t.number.optional(), items: t.array(t.number) });
+    const raw = { items: Array.from({ length: MAX_ISSUES + 400 }, () => 'x'), limt: 1 };
+    const failure = await refusalOf(() => parseQueryInput(shape, raw, 'bulk'));
+    expect(failure.issues).toHaveLength(MAX_ISSUES);
+    expect(failure.issuesTruncated).toBe(true);
+    expect(failure.fix).not.toContain('rename');
+  });
+
+  test('otherwise the walk gets only the remaining budget, and a rename only for a listed key', async () => {
+    const shape = t.object({ limit: t.number.optional(), items: t.array(t.number) });
+    const raw = { items: Array.from({ length: MAX_ISSUES - 1 }, () => 'x'), zzzzzz: 1, limt: 2 };
+    const failure = await refusalOf(() => parseQueryInput(shape, raw, 'bulk'));
+    expect(failure.issues).toHaveLength(MAX_ISSUES);
+    expect(failure.issues?.at(-1)?.path).toBe('zzzzzz');
+    expect(failure.issuesTruncated).toBe(true);
+    expect(failure.fix).not.toContain('rename');
+    const direct = unknownKeyRefusal(shape, raw, 1);
+    expect(direct.issues.map((issue) => issue.path)).toEqual(['zzzzzz']);
+    expect(direct.truncated).toBe(true);
+    expect(direct.rename).toBeUndefined();
+    expect(unknownKeyRefusal(shape, raw, 0)).toEqual({ issues: [], truncated: true });
+  });
+
+  test('a near name the same object already carries: remove the extra key, never rename', async () => {
+    const failure = await refusalOf(() =>
+      parseQueryInput(ticketPage.input, { limit: 1, limt: 1 }, 'ticketPage'),
+    );
+    expect(failure.fix).toContain('remove "limt" in the caller — "limit" is already sent');
+    expect(failure.fix).not.toContain('rename');
+    expect(failure.issues?.[0]?.message).not.toContain('did you mean');
   });
 
   test('a key with no near declared name is refused with no rename', async () => {

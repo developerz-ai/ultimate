@@ -814,7 +814,7 @@ Worked example: the reference app's `keepDraftReview` → `reviewDraftLater` (`e
 
 Two `enqueue` calls with the same payload are one row. One row that a worker claims, half-runs and loses the lease on is claimed again — and **the agent runs a second time from the top**. Every turn re-executes. Every tool call re-executes.
 
-So **every write a run makes has to be idempotent** — the wrapping action's, and any tool's: an `upsertAll`, an `updateAll`, a statement whose second run changes nothing. Otherwise a replayed attempt issues a second refund against the same order. Idempotent is not aimed: a write the run needs belongs in the wrapping action, bound to its input, not in a tool the model points.
+So **every write a run makes has to be idempotent** — the wrapping action's, and any tool's: an `upsertAll`, an `updateAll` whose predicate the first write stops matching — `db.orders.where({ id, status: 'pending' }).updateAll({ status: 'refunded' })` reaches no row on the replay — or any statement whose second run changes nothing. An `updateAll` whose predicate still matches after it ran is **not** idempotent: it writes again, bumping `lockVersion` on a `version:` entity and re-stamping `onUpdateNow()` columns each time. Otherwise a replayed attempt issues a second refund against the same order. Idempotent is not aimed: a write the run needs belongs in the wrapping action, bound to its input, not in a tool the model points.
 
 The same holds one level up: `backfill()`'s `handle` is at-least-once by construction — it runs before its checkpoint lands — so an attempt cancelled between the two replays that page, and re-runs every agent on it.
 
