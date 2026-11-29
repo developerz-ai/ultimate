@@ -10,34 +10,13 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ## [Unreleased]
 
-### Added
-
-- `@ultimat3/core/test-pace` (new subpath): `paced()`, `testPace()` and `TEST_PACE_ENV`, so a test in any tier reads the pace `x verify` measures. `@ultimat3/testing` still re-exports `paced` and `TEST_PACE_ENV`; `X_TEST_PACE_INVALID` is now registered by `@ultimat3/core`, the code unchanged; `wiki/Error-Codes-testing.md` keeps a `## Moved codes` line forwarding to its row.
-
-### Deprecated
-
-- `paced` and `TEST_PACE_ENV` from `@ultimat3/testing`: import them from `@ultimat3/core/test-pace`; the re-export goes at the next major. `ERROR_DOCS_URL` is now marked `@deprecated` where `@ultimat3/core` exports it, too.
-
-### Changed
-
-- `x new` writes `/.claude/worktrees/` into `.gitignore`, so an agent's git worktree is never linted as the app's source or committed; the `agent-worktrees-gitignore` codemod adds the line to an existing app on `x upgrade`, and reports — never overrides — a later `!` line that un-ignores the worktrees (Git's last matching line wins).
-- A mise-managed checkout of this repository resolves its toolchain with no global default (#1398): `mise.toml` pins Node once (22.14.0, the version the release publish reads through `node-version-file`) and turns on mise's reading of `.bun-version`, where Bun stays pinned. `scripts/node-pin.test.ts` refuses a second Node version under `.github/`. Nothing changes for an app.
-
-### Fixed
-
-- The memory entity driver checks a canonical uuid id without a regex or copies, roughly halving a filtered write over a large table.
-- The sign-in, typed-client-scale, rate-limit Postgres and stream-hole suites declare their deadlines at the gate's pace, and the queue-wake and recipes job suites no longer override the gate's paced default with `setDefaultTimeout` (#1401); `scripts/paced-deadlines.test.ts` holds them there.
-- The effects network-seal test loads ShaderBackground's lazy chunks before mounting, under the seal (a request at import time fails it), so a runtime whose first `import()` takes more than one turn (the Bun canary) still counts its frames (#1397).
-- Plan and audit documents under `docs/plans/` cite no line past the end of its file (#1390, #1392, #1394, #1395).
-
-### Security
-
-- The docs-site publish no longer takes a `workflow_dispatch` of its own: every completed `ci` run on `main` triggers it, whatever its conclusion, and only a successful one started by a push or a dispatch of this repository starts the build. The build job restores no cache — closing code-scanning `actions/cache-poisoning/poisonable-step` #164 and #165 (#1391). Publishing by hand is `gh workflow run ci.yml --ref main`. Nothing changes for an app.
+Nothing yet.
 
 ## Releases
 
 | Version | Date | Summary |
 |---|---|---|
+| [31.54.0](docs/changelog/31.54.0.md) | 2026-11-29 | **Tests at the machine's pace, in every tier:** `@ultimat3/core/test-pace` gives any package's tests the pace `x verify` measures, and the slow suites now declare paced deadlines instead of fixed ones. |
 | [31.53.1](docs/changelog/31.53.1.md) | 2026-11-29 | **Safer agent kit:** the kit's `audit` agent never runs a reviewed branch's tests outside a sandbox that shares nothing with the host, and the `feature` skill merges only on every required check and review passed on the verified head. |
 | [31.53.0](docs/changelog/31.53.0.md) | 2026-11-28 | **Motion, ours:** `@ultimat3/ui/motion` is one WAAPI engine on the token scale — springs as CSS `linear()`, `Presence`, `layout()` (FLIP), `stagger`, `inView`, `frameLoop` — with a page-wide `MotionToggle` pause and no runtime dependency. |
 | [31.52.0](docs/changelog/31.52.0.md) | 2026-11-28 | **Signed live cursors and a versioned device wire:** a resumed live query trusts only a cursor the node signed, and device agents speak `DEVICE_WIRE_VERSION` 1, with published fixtures for non-JS clients. |
