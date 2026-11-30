@@ -39,10 +39,15 @@
   padding: t.space(2);
   color: t.role('fg');
 
+  // Anchored, a percentage is of the position area, so the panel is capped to the room on its side
+  // of the button and scrolls there; the side with more room wins, and a corner flips both ways.
   @supports (position-area: block-end) {
     inset: auto;
     margin: t.space(1) 0 0;
-    position-try-fallbacks: flip-inline, flip-block;
+    box-sizing: border-box;
+    max-block-size: min(32rem, calc(100% - #{t.space(1)}));
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    position-try-order: most-block-size;
   }
 }
 

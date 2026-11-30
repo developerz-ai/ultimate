@@ -34,7 +34,10 @@ const chrome = await findChrome(process.env);
 const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
 const SHOT_TIMEOUT_MS = 20_000;
 const HOOK_TIMEOUT_MS = E2E_BROWSER_OPEN_MS + 12 * SHOT_TIMEOUT_MS;
-const ROWS = Array.from({ length: 80 }, (_, i) => `<a href="/o/${String(i)}">Org ${String(i)}</a>`);
+const ROWS = Array.from(
+  { length: 80 },
+  (_, i) => `<a style="display:block" href="/o/${String(i)}">Org ${String(i)}</a>`,
+);
 
 describe.skipIf(chrome === undefined && !required)('NativePopover, scriptless', () => {
   let server: ReturnType<typeof Bun.serve> | undefined;
@@ -53,13 +56,19 @@ describe.skipIf(chrome === undefined && !required)('NativePopover, scriptless', 
       await one('end', 'end', 'Only text'),
       await one('long', 'start', ROWS.join('')),
     ].join('');
+    // Mid-height with a long list: neither side holds 80 rows. In the corner: no side holds the
+    // panel's minimum width on its start edge, nor its height below.
+    const placed = [
+      `<div style="position:absolute;top:280px;left:40px">${await one('middle', 'start', ROWS.join(''))}</div>`,
+      `<div style="position:absolute;bottom:0;right:0">${await one('corner', 'start', 'Only text')}</div>`,
+    ].join('');
     const theme = sass.compileString(await Bun.file(THEME).text(), {
       url: Bun.pathToFileURL(THEME),
     });
     const document = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>popover</title><style>${theme.css}\n${stylesFor('site')}</style></head><body>
 <p id="outside">outside</p><div style="display:flex;gap:8rem;justify-content:center;padding-top:4rem">
-${markup}</div></body></html>`;
+${markup}</div>${placed}</body></html>`;
     expect(document).not.toContain('<script');
     server = Bun.serve({
       port: 0,
@@ -128,6 +137,26 @@ ${markup}</div></body></html>`;
       expect(Math.abs((end['pr'] ?? 0) - (end['br'] ?? 1))).toBeLessThan(1);
     },
     8 * SHOT_TIMEOUT_MS,
+  );
+
+  test(
+    'mid-height or in a corner, the panel stays inside the viewport and clear of its button',
+    async () => {
+      for (const id of ['middle', 'corner']) {
+        await page().click(`[popovertarget="${id}"]`);
+        const [r, b] =
+          (await read(`[document.getElementById('${id}'), document.querySelector('[popovertarget="${id}"]')]
+          .map((el) => { const r = el.getBoundingClientRect(); return [r.top, r.right, r.bottom, r.left]; })`)) as readonly (readonly number[])[];
+        if (r === undefined || b === undefined) expect.unreachable(`no box for ${id}`);
+        // Clear of its button, on one side or the other: never laid over what opened it.
+        const clear = (r[0] ?? 0) >= (b[2] ?? 0) - 0.5 || (r[2] ?? 0) <= (b[0] ?? 0) + 0.5;
+        expect([id, clear]).toEqual([id, true]);
+        expect([id, ...r.map((n) => n >= -0.5)]).toEqual([id, true, true, true, true]);
+        expect([id, (r[1] ?? 0) <= 1024.5, (r[2] ?? 0) <= 600.5]).toEqual([id, true, true]);
+        await page().press('Escape');
+      }
+    },
+    6 * SHOT_TIMEOUT_MS,
   );
 
   test(
