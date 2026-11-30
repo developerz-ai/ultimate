@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
 import {
   generateMigration,
+  outsideTransaction,
   type PostgresClient,
   postgresClient,
   raw,
@@ -56,30 +57,91 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
     await client.close();
   });
 
-  test('held to the root COMMIT: a second session waits for it, not for the call', async () => {
+  /**
+   * Until the server reports `count` backends of this database parked on an advisory lock — the
+   * database fact, polled one round trip at a time. The budget is an escape so a lock nobody
+   * waits on fails by name; it is never the verdict.
+   */
+  const parkedOnLock = async (count: number): Promise<number> => {
+    const deadline = performance.now() + 5_000;
+    let parked = 0;
+    while (performance.now() < deadline) {
+      const rows = await client.query<{ n: number }>(
+        raw(`select count(*)::int as n from pg_stat_activity
+              where wait_event_type = 'Lock' and wait_event = 'advisory'
+                and datname = current_database()`),
+      );
+      parked = rows[0]?.n ?? 0;
+      if (parked >= count) return parked;
+    }
+    return parked;
+  };
+
+  /** `hold` in a root transaction; each contender a second session's `lockKey` on one key. */
+  const contended = async (
+    hold: () => Promise<void>,
+    keys: readonly string[],
+  ): Promise<readonly string[]> => {
     const release = Promise.withResolvers<void>();
     const held = Promise.withResolvers<void>();
     const order: string[] = [];
     const holder = inOrg(() =>
       withTransaction(async () => {
-        await db().ledgers.holdKeys(['acct:2', 'acct:1']);
+        await hold();
         held.resolve();
         await release.promise;
         order.push('commit');
       }),
     );
-    await held.promise;
-    const waiter = inOrg(() =>
-      db().ledgers.lockKey('acct:1', () => {
-        order.push('second session');
+    try {
+      await held.promise;
+      const waiters = keys.map((key) =>
+        inOrg(() =>
+          db().ledgers.lockKey(key, () => {
+            order.push(key);
+          }),
+        ),
+      );
+      expect(await parkedOnLock(keys.length)).toBe(keys.length);
+      expect(order).toEqual([]);
+      release.resolve();
+      await Promise.all([holder, ...waiters]);
+    } finally {
+      release.resolve();
+      await holder.catch(() => undefined);
+    }
+    return order;
+  };
+
+  test('holdKey is held to the root COMMIT: a second session waits for it', async () => {
+    const order = await contended(() => db().ledgers.holdKey('solo'), ['solo']);
+    expect(order).toEqual(['commit', 'solo']);
+  });
+
+  test('holdKeys holds every key to the root COMMIT: a session on either one waits', async () => {
+    const order = await contended(
+      () => db().ledgers.holdKeys(['acct:2', 'acct:1']),
+      ['acct:1', 'acct:2'],
+    );
+    expect(order[0]).toBe('commit');
+    expect([...order.slice(1)].sort()).toEqual(['acct:1', 'acct:2']);
+  });
+
+  test('taken inside a savepoint that rolls back, the key goes with it', async () => {
+    await inOrg(() =>
+      withTransaction(async () => {
+        const caught = await withTransaction(async () => {
+          await db().ledgers.holdKey('undone');
+          throw CALLBACK_FAILED;
+        }).catch((error: unknown) => error);
+        expect(caught).toBe(CALLBACK_FAILED);
+        // The root is still open, and another session takes the key at once.
+        const other = await outsideTransaction(() =>
+          inOrg(() => db().ledgers.lockKey('undone', () => 'free')),
+        );
+        expect(other).toBe('free');
       }),
     );
-    // real-clock: "still parked" has no event; only Postgres's lock queue, given time, can show it.
-    await Bun.sleep(50);
-    expect(order).toEqual([]);
-    release.resolve();
-    await Promise.all([holder, waiter]);
-    expect(order).toEqual(['commit', 'second session']);
   });
 
   test("a nested lockKey still rolls back a caught throw's writes; the root commits the rest", async () => {

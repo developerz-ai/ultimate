@@ -38,9 +38,11 @@ export interface MemoryLocks {
   ): Promise<R>;
   /**
    * Every key, in the order given (`lockKeysInput` sorts them), taken in the OPEN transaction
-   * (`outer`, this chain's lock, or the ambient one) and held to its root's end: `holdKey`, which
-   * Postgres sends as one statement with no savepoint. No transaction that can say when it ends,
-   * or one already ended, and `outside()` is the refusal: there is nothing to hold the keys to.
+   * (`outer`, this chain's lock, or the ambient one) and held to its root's end, or to the end
+   * of a savepoint scope that rolls back, as on Postgres: `holdKey`, which
+   * Postgres sends as one statement with no savepoint. No transaction, or a hand-written one with
+   * no `onCommit` to say when it ends, and `outside()` is the refusal: there is nothing to hold
+   * the keys to. One already ended is `X_DB_TRANSACTION_CLOSED`, as its statement would be.
    */
   hold(keys: readonly string[], outer: Tx | undefined, outside: () => Error): Promise<void>;
 }
@@ -79,6 +81,14 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   const tails = new Map<string, Promise<void>>();
   /** What a joined scope still holds once it returned, per ROOT: same root, same key, no wait. */
   const heldByTx = new WeakMap<Tx, Set<string>>();
+  /**
+   * A `hold` still waiting for its key, per ROOT: a second call on the same key in the same
+   * transaction joins that wait instead of queueing behind a holder that only its root's end
+   * releases, which no call inside the root can reach.
+   */
+  const pendingByTx = new WeakMap<Tx, Map<string, Promise<void>>>();
+  const pendingIn = (outer: Tx | undefined, name: string): Promise<void> | undefined =>
+    outer === undefined ? undefined : pendingByTx.get(memoryRoot(outer))?.get(name);
 
   const inTx = <R>(outer: Tx | undefined, work: (tx: Tx) => Promise<R> | R): Promise<R> =>
     outer === undefined
@@ -157,6 +167,11 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
         (tx: Tx) =>
           heldByChain.run({ names: new Set([...(chain?.names ?? []), name]), tx }, () => step(tx));
       if (holds(name, chain, outer)) return inTx(outer, body(work));
+      const joined = pendingIn(outer, name);
+      if (joined !== undefined) {
+        await joined;
+        return inTx(outer, body(work));
+      }
       const release = await acquire(name);
       // Held to the root's end when there is one that can say so. A hand-written `Tx` with no
       // `onCommit` cannot, and the scope's own end is the only moment left.
@@ -189,11 +204,27 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       if (outer?.onCommit === undefined) throw outside();
       refuseIfMemoryTxClosed(outer);
       const { onCommit } = outer;
+      const root = memoryRoot(outer);
+      const pending = pendingByTx.get(root) ?? new Map<string, Promise<void>>();
+      pendingByTx.set(root, pending);
       // In order and one at a time: the sorted order is what keeps two holders from deadlocking.
       for (const key of keys) {
         const name = `${instance}:${key}`;
         if (holds(name, chain, outer)) continue;
-        holdToEnd(outer, onCommit, name, await acquire(name));
+        const joined = pending.get(name);
+        if (joined !== undefined) {
+          await joined;
+          continue;
+        }
+        const taking = acquire(name).then((release) => {
+          holdToEnd(outer, onCommit, name, release);
+        });
+        pending.set(name, taking);
+        try {
+          await taking;
+        } finally {
+          pending.delete(name);
+        }
       }
     },
 

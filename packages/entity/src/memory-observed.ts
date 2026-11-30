@@ -48,7 +48,12 @@ const OPERATIONS = {
 type Operation = keyof typeof OPERATIONS;
 
 /** Taken before the body runs, as Postgres answers the lock before the body it guards. */
-const LOCKS = ['lock', 'lockKey', 'lockKeys', 'holdKey', 'holdKeys'] as const;
+const LOCKS = ['lock', 'lockKey', 'lockKeys'] as const;
+/**
+ * Reported once held: no body runs under them, and a refusal before the lock (no transaction, no
+ * tenant) is one Postgres answers without sending the statement.
+ */
+const HOLDS = ['holdKey', 'holdKeys'] as const;
 
 const report = (
   entity: string,
@@ -127,6 +132,14 @@ export function observedMemoryRepo<Row>(entity: string, repo: MemoryRepo<Row>): 
     wrapped[op] = async (...args) => {
       report(entity, op, 'select', 1, callerStack());
       return method(...args);
+    };
+  }
+  for (const op of HOLDS) {
+    const method = repo[op] as AnyMethod;
+    wrapped[op] = async (...args) => {
+      const stack = callerStack();
+      await method(...args);
+      report(entity, op, 'select', 1, stack);
     };
   }
   return Object.assign({}, repo, wrapped);

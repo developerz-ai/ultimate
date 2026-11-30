@@ -4,12 +4,13 @@
 // (a second session waits to the root COMMIT): `hold-key.live.test.ts`.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { ctxOf, isUltimateError, runWithContext, userActor } from '@ultimat3/core';
+import { ctxOf, isUltimateError, runWithContext, subscribe, userActor } from '@ultimat3/core';
 import { recordingClient, setDbClient, withTransaction } from '@ultimat3/db';
 import { text, uuid } from './columns';
 import { database, memoryDriver } from './database';
 import { entity } from './entity';
 import { lockKeyInput, lockKeysInput } from './lock-key';
+import { outsideMemoryJournal } from './memory-journal';
 import { memoryRepo } from './memory-repo';
 import { memoryTransactor } from './memory-transactor';
 import { postgresDriver } from './pg-driver';
@@ -136,6 +137,51 @@ describe('unit · postgres · what holdKey sends', () => {
 });
 
 describe('unit · memory · holdKey', () => {
+  test('calls on one key in one transaction share its wait, never queue behind themselves', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const release = Promise.withResolvers<void>();
+    const other = inOrg(() =>
+      memoryTransactor().run(async () => {
+        await db.things.holdKey('k');
+        await release.promise;
+      }),
+    );
+    await turn();
+    const order: string[] = [];
+    const mine = inOrg(() =>
+      memoryTransactor().run(async () => {
+        await Promise.all([
+          db.things.holdKey('k'),
+          db.things.holdKeys(['k']),
+          db.things.lockKey('k', () => {
+            order.push('lockKey joined');
+          }),
+        ]);
+        order.push('all held');
+      }),
+    );
+    await turn();
+    expect(order).toEqual([]);
+    release.resolve();
+    await Promise.all([other, mine]);
+    expect(order).toEqual(['lockKey joined', 'all held']);
+  });
+
+  test('a statement subscriber hears a hold once it is held, never a refused one', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const seen: string[] = [];
+    const off = subscribe('db.statement', ({ payload: { attribution } }) => {
+      if (attribution?.entity === 'hold_key_things') seen.push(attribution.op);
+    });
+    try {
+      await inOrg(() => db.things.holdKey('k')).catch(() => undefined);
+      await inOrg(() => memoryTransactor().run(() => db.things.holdKeys(['a', 'b'])));
+    } finally {
+      off();
+    }
+    expect(seen).toEqual(['holdKeys']);
+  });
+
   test('held to the root transaction end: a lockKey on the key waits for it', async () => {
     const db = database({ things }, { driver: memoryDriver() });
     const order: string[] = [];
@@ -174,6 +220,27 @@ describe('unit · memory · holdKey', () => {
     ).catch((error: unknown) => error);
     expect(rolledBack).toBe(failed);
     expect(await inOrg(() => db.things.lockKeys(['j', 'k'], () => 'free'))).toBe('free');
+  });
+
+  test('taken in a savepoint scope that rolls back, the key goes with it', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const failed = new Error('the scope failed');
+    await inOrg(() =>
+      memoryTransactor().run(async () => {
+        const caught = await memoryTransactor()
+          .run(async () => {
+            await db.things.holdKey('undone');
+            throw failed;
+          })
+          .catch((error: unknown) => error);
+        expect(caught).toBe(failed);
+        // The root is still open; another unit of work takes the key at once.
+        const other = await outsideMemoryJournal(() =>
+          inOrg(() => db.things.lockKey('undone', () => 'free')),
+        );
+        expect(other).toBe('free');
+      }),
+    );
   });
 
   test('outside a transaction both are refused', async () => {

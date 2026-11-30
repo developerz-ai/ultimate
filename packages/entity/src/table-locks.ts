@@ -38,6 +38,8 @@ export interface TableLocks<Row> {
   /**
    * `lockKey`'s lock (same table, tenant and hashing) taken in the transaction the caller already
    * holds, and held to its root's COMMIT or ROLLBACK: no callback, no savepoint, one statement.
+   * A savepoint it was taken in that is released keeps it; one rolled back to releases it, as
+   * Postgres does for every lock taken after that savepoint.
    *
    * One way for each case: inside `withTransaction`, where the caller owns the rollback and a throw
    * undoes the whole unit, `holdKey`. A callback whose writes must roll back on their own when its
@@ -54,8 +56,11 @@ export interface TableLocks<Row> {
    */
   holdKey(key: string, options?: RepoOptions): Promise<void>;
   /**
-   * `holdKey` over several keys, taken in `lockKeys`' sorted order in one statement so two callers
-   * naming them in any order never deadlock. An empty list and more than 64 keys are refused.
+   * `holdKey` over several keys, taken in `lockKeys`' sorted order in one statement, so two
+   * transactions whose only overlapping keys are these never deadlock, in whatever order they name
+   * them. Keys already held from earlier calls in the same transaction are outside that order: two
+   * transactions holding `a` and `b` apiece still wait on each other. An empty list and more than
+   * 64 keys are refused.
    */
   holdKeys(keys: readonly string[], options?: RepoOptions): Promise<void>;
 }

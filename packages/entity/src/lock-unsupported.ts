@@ -11,7 +11,7 @@ export const lockUnsupported = (
   new EntityError({
     code: 'X_LOCK_UNSUPPORTED',
     cause: `${entityName}.${method}() reached a repository that does not implement it: a hand-written driver, which the contract lets omit`,
-    fix: 'database(entities, { driver: postgresDriver() })   # the shipped driver has every one; a hand-written Repo implements lock, lockKey, lockKeys, holdKey and holdKeys',
+    fix: `database(entities, { driver: postgresDriver() })   # the shipped driver has every lock; a hand-written Repo implements ${method}`,
   });
 
 /**
@@ -25,5 +25,5 @@ export const lockHeldOutsideTx = (
   new EntityError({
     code: 'X_LOCK_HOLD_OUTSIDE_TX',
     cause: `${entityName}.${method}() was called with no open transaction, so its transaction-scoped lock would be released the moment it was taken`,
-    fix: `withTransaction(async () => { await db.${entityName}.${method}(${method === 'holdKey' ? "'k'" : "['k']"}); … })   # or db.${entityName}.${method === 'holdKey' ? 'lockKey' : 'lockKeys'}(…, fn), which opens its own`,
+    fix: `withTransaction(async () => { await db.${entityName}.${method}(${method === 'holdKey' ? "'k'" : "['k']"}); /* the writes it guards */ })   # or db.${entityName}.${method === 'holdKey' ? "lockKey('k', fn)" : "lockKeys(['k'], fn)"}, which opens its own`,
   });
