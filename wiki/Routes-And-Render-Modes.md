@@ -380,6 +380,7 @@ export const Frame = (props: { children: unknown }) => [Palette({ label: 'Search
 | Drained | into no route — a shared module is evaluated once, so no route is billed for being the first to import it |
 | `hydrate` | the route that renders it states one; at `'never'` the render refuses with `X_ISLAND_NOT_HYDRATED`, its fix the `defineRoute({ hydrate: 'idle' })` line |
 | Budget | counted from the document, as every island is |
+| Build group | the rooted islands of every shared module are one split build: they share their modules' chunk, as they did when every page named them all ([Client data](Client-Data#shared-island-chunks)) |
 | Refused | a `src` with `//`, `./` or `../` after the root (`X_ISLAND_INVALID`) |
 | Offline | a route with `offline: 'precache'` precaches it only through its prerendered document's assets: it is no route's declared island |
 

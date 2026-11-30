@@ -11,13 +11,24 @@
 // every other route of the three tracked apps byte-identical. One global split build
 // (`islands.sharedChunks`) got that route to 70,462 B and charged six others +910…+9,154 B.
 
-import { ISLAND_EXTENSION, ROUTE_FILENAME } from '@ultimat3/render';
+import { ISLAND_EXTENSION, isRootedIslandSrc, ROUTE_FILENAME } from '@ultimat3/render';
 import { islandFileOf } from './island-file';
 import { hasPathSegment } from './path-segments';
 import { posixRelative } from './posix-path';
 
 /** Every route file that can declare an island: `page.tsx` on the surfaces that render documents. */
 const ROUTE_GLOB = `apps/*/{site,app}/**/${ROUTE_FILENAME.site}`;
+
+/**
+ * Every other module an app's surfaces hold: where a shared frame declares an island from the app
+ * root (`isRootedIslandSrc`). Which routes render one is not readable from the source, so all of
+ * them share one key, `SHARED_MODULES`: the frame's islands are grouped with each other, as they
+ * were when every page named them, and with nothing a single page declares.
+ */
+const MODULE_GLOB = 'apps/*/**/*.{ts,tsx}';
+
+/** The pseudo route the rooted islands of shared modules are keyed by; no route file spells it. */
+export const SHARED_MODULES = '\0shared modules';
 
 /** A string literal naming an island file — quoted, double-quoted or a template with no holes. */
 const ISLAND_LITERAL = /(["'`])([^"'`\s$]+\.island\.tsx)\1/g;
@@ -68,6 +79,21 @@ export async function routeIslandReferences(
     }
     if (named.size > 0) references.set(file, named);
   }
+  const shared = new Set<string>();
+  for await (const absolute of new Bun.Glob(MODULE_GLOB).scan({ cwd: root, absolute: true })) {
+    const file = posixRelative(root, absolute);
+    if (hasPathSegment(file, 'node_modules') || references.has(file)) continue;
+    if (file.endsWith(ISLAND_EXTENSION) || /\.test\.tsx?$/.test(file)) continue;
+    const source = await Bun.file(absolute).text();
+    if (!source.includes(ISLAND_EXTENSION)) continue;
+    for (const match of codeOf(source).matchAll(ISLAND_LITERAL)) {
+      const src = match[2] ?? '';
+      if (!isRootedIslandSrc(src)) continue;
+      const target = islandFileOf(file, src);
+      if (islands.has(target)) shared.add(target);
+    }
+  }
+  if (shared.size > 0) references.set(SHARED_MODULES, shared);
   return references;
 }
 
