@@ -67,13 +67,6 @@ export interface E2eTab extends E2eBrowserPage {
    */
   scripting(enabled: boolean): Promise<void>;
   /**
-   * THIS tab's window (`Emulation.setDeviceMetricsOverride`), from the next layout: `width` and
-   * `height` in screen px, and `zoom` as a person's browser zoom — 2 lays a 1280 px window out at
-   * 640 CSS px with twice the pixels, which is what a 200% check is. Not a phone: no touch, no
-   * mobile viewport meta. Width, height and zoom outside a real window refuse by name.
-   */
-  viewport(size: TabViewport): Promise<void>;
-  /**
    * A REAL click: the pointer moved to the element's centre, pressed and released through
    * `Input.dispatchMouseEvent`, so the browser hit-tests it as it would a person's — and anything
    * painted over the element (a view transition's overlay, a modal) receives it instead. `click()`

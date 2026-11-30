@@ -131,9 +131,9 @@ describe.skipIf(noBrowser)('press() runs the default action of a real key', () =
     'viewport() zoom lays the page out at fewer CSS px, and a plain viewport undoes it',
     async () => {
       await page().goto(baseUrl);
-      await page().viewport({ width: 1280, height: 800, zoom: 2 });
+      await page().viewport?.({ width: 1280, height: 800, zoom: 2 });
       expect(await page().evaluate('[innerWidth, devicePixelRatio].join(" ")')).toBe('640 2');
-      await page().viewport({ width: 1280, height: 800 });
+      await page().viewport?.({ width: 1280, height: 800 });
       expect(await page().evaluate('innerWidth')).toBe(1280);
     },
     E2E_BROWSER_OPEN_MS,

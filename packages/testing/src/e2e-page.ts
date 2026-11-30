@@ -48,8 +48,10 @@ export interface E2eBrowserPage {
    */
   press?(key: string): Promise<void>;
   /**
-   * The window, at a browser zoom: what `setViewport(page, size)` forwards to. OPTIONAL as
-   * `offline` is; absent, `setViewport` refuses by name.
+   * The window (`Emulation.setDeviceMetricsOverride` on a CDP tab), from the next layout: `width`
+   * and `height` in screen px, `zoom` as a person's browser zoom — 2 lays a 1280 px window out at
+   * 640 CSS px with twice the pixels, the 200% check. Not a phone: no touch, no mobile viewport.
+   * What `setViewport(page, size)` forwards to. OPTIONAL as `offline` is; absent, it refuses.
    */
   viewport?(size: TabViewport): Promise<void>;
   /**
