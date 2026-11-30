@@ -363,6 +363,29 @@ Hydration is per-island, never per-page. A blown `budget.js` is a build failure,
 
 **One kind of island is hidden until it mounts, whatever the strategy** (`As of 2026-10`): on a signed-in page with a sync node, an island that reads realtime's record store or outbox is held (`data-x-hold`, `visibility:hidden`, its box kept), booted at once, and revealed when it mounts or after 3 s. An island that only follows a channel's events, a roster or the connection is not, and with scripting off none is. The rule and the list of names: [Realtime](Realtime#which-islands-wait-for-the-pages-restore).
 
+### An island every page shares
+
+A page declares its own islands, `island({ src: './x.island.tsx' })` above `defineRoute`, relative to the route file; the route drains them and derives `hydrate` and `budget.js` from them. A module every page shares (a frame, a layout) declares its island **once, from the app root**, `As of 2026-11-30`:
+
+```tsx
+// apps/web/shared/frame.tsx — rendered by every page in the frame
+import { island } from '@ultimat3/render';
+const Palette = island({ src: '~/apps/web/shared/palette/palette.island.tsx', props: ['label'] });
+export const Frame = (props: { children: unknown }) => [Palette({ label: 'Search' }), props.children];
+```
+
+`~/` and not `/`: a `src` with a leading `/` has always meant the route file's own directory (`'/counter.island.tsx'` on `apps/web/site/page.tsx` is `apps/web/site/counter.island.tsx`), and still does.
+
+| Rooted `src` | Rule |
+|---|---|
+| Resolves | against the app root on every route that renders it: one chunk, the same URL everywhere |
+| Drained | into no route — a shared module is evaluated once, so no route is billed for being the first to import it |
+| `hydrate` | the route that renders it states one; at `'never'` the render refuses with `X_ISLAND_NOT_HYDRATED`, its fix the `defineRoute({ hydrate: 'idle' })` line |
+| Budget | counted from the document, as every island is |
+| Build group | the rooted islands of every shared module are one split build: they share their modules' chunk, as they did when every page named them all ([Client data](Client-Data#shared-island-chunks)) |
+| Refused | a `src` with `//`, `./` or `../` after the root (`X_ISLAND_INVALID`) |
+| Offline | a route with `offline: 'precache'` precaches it only through its prerendered document's assets: it is no route's declared island |
+
 ## Budgets
 
 Per route, and one key: `budget.js`, in bytes. `budget.lcp` is deleted — nothing in the build observes a paint, so it was declared and never weighed.

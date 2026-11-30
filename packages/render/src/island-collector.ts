@@ -10,7 +10,12 @@ import { IslandInvalidError, IslandNotHydratedError } from './errors';
 import type { IslandDirective } from './hydrate';
 import { DEFAULT_REPLAY_EVENTS } from './hydrate';
 import type { IslandSpec } from './island';
-import { ISLAND_EXTENSION, isEmittableSpecifier, islandNeverDrained } from './island';
+import {
+  ISLAND_EXTENSION,
+  isEmittableSpecifier,
+  islandNeverDrained,
+  isRootedIslandSrc,
+} from './island';
 import type { IslandProps } from './island-props';
 import { checkIslandProps } from './island-props';
 import type { JsxProps } from './jsx';
@@ -121,6 +126,14 @@ function buildDirective(
 function assertHydrates(strategy: HydrateStrategy, spec: IslandSpec, file: string): void {
   if (strategy !== 'never') return;
   // Only on the failure path: the happy path returned above and never touches the list.
+  if (isRootedIslandSrc(spec.src)) {
+    throw new IslandNotHydratedError(
+      `${file} renders the ${spec.moduleId} island, declared from the app root (${spec.src}) in a ` +
+        "module the route shares, and the route's hydrate is 'never': a shared declaration is no " +
+        "route's, so the route that renders it states when it wakes",
+      `defineRoute({ hydrate: 'idle', … }) in ${file}   // or 'visible' / 'interaction'`,
+    );
+  }
   const undrained = islandNeverDrained(spec);
   const cause = undrained
     ? `no defineRoute in that module drained the ${spec.moduleId} declaration and the route ` +
