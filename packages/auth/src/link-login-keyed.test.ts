@@ -78,7 +78,7 @@ describe('signInWithLink over a purpose keyed per link', () => {
       purpose: blank.name,
       identifier: 'k',
       // The digest a keyed purpose writes: the token bound to the inbox (`addressOf`), here none.
-      tokenHash: sha256Hex(`${token}\n`),
+      tokenHash: `addr1:${sha256Hex(`${token}\n`)}`,
       expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
       consumedAt: null,
       createdAt: w.clock.now(),
@@ -128,5 +128,34 @@ describe('signInWithLink over a purpose keyed per link', () => {
     );
     expect(error?.code).toBe('X_UNAUTHENTICATED');
     expect(await w.adapter.listSessions(userId)).toHaveLength(0);
+  });
+
+  // The other way round: `addressOf` removed while bound links are live. The plain branch digests
+  // whatever string it is handed, and a tagged digest is never one it can produce.
+  test('a bound record is refused by a purpose with no addressOf, whatever token string is sent', async () => {
+    const w = world();
+    const plain = defineVerificationPurpose({
+      name: freshName('link-login-test-plain'),
+      template: 'auth.sign-in-link',
+      ttlMs: TTL_MS,
+      signIn: true,
+    });
+    await verifiedUser(w);
+    const token = 'bound-token';
+    await w.adapter.putVerification({
+      id: 'v-bound',
+      purpose: plain.name,
+      identifier: EMAIL,
+      tokenHash: `addr1:${sha256Hex(`${token}\n${EMAIL}`)}`,
+      expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
+      consumedAt: null,
+      createdAt: w.clock.now(),
+    });
+    for (const sent of [token, `${token}\n${EMAIL}`]) {
+      const error = await caught(() =>
+        signInWithLink(w.auth, { purpose: plain.name, identifier: EMAIL, token: sent }),
+      );
+      expect(error?.code).toBe('X_UNAUTHENTICATED');
+    }
   });
 });

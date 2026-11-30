@@ -182,6 +182,9 @@ export async function consumeVerification(
  * `consumeVerification` without the mailer: consuming sends nothing, so a caller with no mailer in
  * hand (`signInWithLink`) needs none. Internal, so the exported signature stays as it shipped.
  */
+/** The prefix of a digest bound to an inbox (`addressOf`); a plain digest has none. */
+const BOUND_DIGEST_TAG = 'addr1:';
+
 /**
  * The digest a record holds. A purpose with `addressOf` binds the inbox the link was mailed to into
  * it, so a record redeems only while `addressOf(key)` still names that inbox: a live link issued
@@ -190,7 +193,9 @@ export async function consumeVerification(
  */
 function tokenDigest(purpose: VerificationPurposeDef, identifier: string, token: string): string {
   if (purpose.addressOf === undefined) return sha256Hex(token);
-  return sha256Hex(`${token}\n${purpose.addressOf(identifier)}`);
+  // Tagged, so the two formats never meet: a plain digest is 64 hex characters and can never equal
+  // a bound one, whichever way a purpose's `addressOf` was added or removed with links still live.
+  return `${BOUND_DIGEST_TAG}${sha256Hex(`${token}\n${purpose.addressOf(identifier)}`)}`;
 }
 
 export async function consumeWith(
