@@ -25,6 +25,9 @@ describe('NativePopover', () => {
     expect(panel.props['role']).toBe('dialog');
     expect(panel.props['aria-label']).toBe('Your orgs');
     expect(panel.props['children']).toBe('panel');
+    // Focus moves into the panel on open, by the platform's popover focusing steps.
+    expect(panel.props['autofocus']).toBe(true);
+    expect(panel.props['tabindex']).toBe(-1);
   });
 
   test('with no id, each one gets its own and its button still points at it', () => {
@@ -54,7 +57,8 @@ describe('NativePopover', () => {
   test('ships no script: not one node carries an event handler', () => {
     const handlers = popover().flatMap((node) =>
       Object.keys(node.props).filter(
-        (name) => /^on[A-Z]/.test(name) && typeof node.props[name] === 'function',
+        (name) =>
+          /^on[A-Z]/.test(name) && node.props[name] !== undefined && node.props[name] !== null,
       ),
     );
     expect(handlers).toEqual([]);

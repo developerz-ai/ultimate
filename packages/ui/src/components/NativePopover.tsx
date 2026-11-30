@@ -1,7 +1,7 @@
-// A panel under a button, with no script: the platform `popover`. The button names the panel with
-// `popovertarget`; the browser holds the open state, the top layer, Esc and light dismiss, so it
-// costs a page no island and works with scripting off. For chrome every page carries (a switcher,
-// an account menu). `Popover` is the controlled one: use it when the panel's content is client state.
+// A panel under a button with no script: the platform `popover`, opened by `popovertarget`, closed
+// by the browser on Esc and a press outside, so it costs a page no island (a switcher, an account
+// menu). `Popover` is the controlled one, for a panel whose content is client state. An engine with
+// no popovers shows the panel in flow, always open: its content stays reachable.
 
 import type { JSX } from 'solid-js';
 import { useId } from '../a11y';
@@ -35,9 +35,15 @@ export function NativePopover(props: NativePopoverProps): JSX.Element {
       >
         {props.trigger}
       </button>
+      {/*
+        `autofocus` with `tabindex="-1"`: the browser's popover focusing steps move focus to the
+        panel when it opens, so the next Tab starts inside it even when it holds only text.
+      */}
       <div
         id={panelId}
         popover="auto"
+        tabindex={-1}
+        autofocus
         role="dialog"
         aria-label={props.label}
         class={cx(styles['panel'], styles[`align-${props.align ?? 'start'}`])}

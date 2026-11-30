@@ -32,6 +32,10 @@
   @include t.surface('surface-raised', 'lg');
   min-inline-size: 12rem;
   max-inline-size: min(22rem, 90vw);
+  // A long list scrolls inside the panel: the top layer would otherwise push rows off screen.
+  max-block-size: min(32rem, calc(100dvh - #{t.space(8)}));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: t.space(2);
   color: t.role('fg');
 

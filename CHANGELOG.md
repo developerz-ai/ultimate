@@ -12,7 +12,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Added
 
-- `NativePopover` (`@ultimat3/ui`): a panel under a button on the platform `popover` attribute, opened by `popovertarget` and closed by the browser on Esc or a press outside, so it ships no script and needs no island. Anchored under its button (`align: 'start' | 'end'`) where the engine has `position-area`, centred in the top layer where it has not. `Popover` stays the controlled one, for a panel whose content is client state. See [UI components](https://github.com/developerz-ai/ultimate/wiki/UI-Components#rules-an-agent-must-not-break).
+- `NativePopover` (`@ultimat3/ui`): a panel under a button on the platform `popover` attribute, opened by `popovertarget` and closed by the browser on Esc or a press outside, so it ships no script and needs no island. Opening it moves focus into the panel, and a long panel scrolls inside the viewport. Anchored under its button (`align: 'start' | 'end'`) where the engine has `position-area`, centred in the top layer where it has popovers but no anchoring; an engine with no popovers shows the panel in flow, always open. `Popover` stays the controlled one, for a panel whose content is client state. See [UI components](https://github.com/developerz-ai/ultimate/wiki/UI-Components#rules-an-agent-must-not-break).
 
 ### Fixed
 

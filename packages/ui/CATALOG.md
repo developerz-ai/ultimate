@@ -966,7 +966,7 @@ The page-wide motion pause, WCAG 2.2.2: one control that stops every animation o
 
 ### NativePopover
 
-A panel under a button, with no script: the platform `popover`. The button names the panel with `popovertarget`; the browser holds the open state, the top layer, Esc and light dismiss, so it costs a page no island and works with scripting off. For chrome every page carries (a switcher, an account menu). `Popover` is the controlled one: use it when the panel's content is client state.
+A panel under a button with no script: the platform `popover`, opened by `popovertarget`, closed by the browser on Esc and a press outside, so it costs a page no island (a switcher, an account menu). `Popover` is the controlled one, for a panel whose content is client state. An engine with no popovers shows the panel in flow, always open: its content stays reachable.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
