@@ -78,6 +78,7 @@ export {
   isIslandNode,
   island,
   islandModuleId,
+  isRootedIslandSrc,
 } from './island';
 export type { IslandCollector, IslandCollectorInput } from './island-collector';
 export { islandCollector, islandModuleIds } from './island-collector';

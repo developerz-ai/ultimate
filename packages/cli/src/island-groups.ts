@@ -11,9 +11,8 @@
 // every other route of the three tracked apps byte-identical. One global split build
 // (`islands.sharedChunks`) got that route to 70,462 B and charged six others +910…+9,154 B.
 
-// why: Bun ships no path API; an island's file is its route file's directory joined to its `src`.
-import { posix } from 'node:path';
 import { ISLAND_EXTENSION, ROUTE_FILENAME } from '@ultimat3/render';
+import { islandFileOf } from './island-file';
 import { hasPathSegment } from './path-segments';
 import { posixRelative } from './posix-path';
 
@@ -62,10 +61,9 @@ export async function routeIslandReferences(
     if (hasPathSegment(file, 'node_modules')) continue;
     const source = await Bun.file(absolute).text();
     if (!source.includes(ISLAND_EXTENSION)) continue;
-    const dir = posix.dirname(file);
     const named = new Set<string>();
     for (const match of codeOf(source).matchAll(ISLAND_LITERAL)) {
-      const target = posix.normalize(posix.join(dir, match[2] ?? ''));
+      const target = islandFileOf(file, match[2] ?? '');
       if (islands.has(target)) named.add(target);
     }
     if (named.size > 0) references.set(file, named);

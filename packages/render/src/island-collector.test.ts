@@ -180,6 +180,15 @@ describe("islandCollector · hydrate: 'never'", () => {
     expect(error.fix).toContain("remove hydrate: 'never'");
   });
 
+  test('a rooted declaration is no route’s, so the fix is the route stating its hydrate', () => {
+    const Palette = island({ src: '/apps/web/shared/palette.island.tsx' });
+    const collector = islandCollector({ file: FILE, hydrate: 'never' });
+    const error = thrownBy(() => collector.record(Palette({}).spec, {}));
+    expect(error.code).toBe('X_ISLAND_NOT_HYDRATED');
+    expect(error.cause).toContain('/apps/web/shared/palette.island.tsx');
+    expect(error.fix).toContain("defineRoute({ hydrate: 'idle'");
+  });
+
   test('an undrained declaration is the island sitting below the route, and says so instead', () => {
     // `island()` leaves the spec on the pending list; nothing drained it, which is what
     // "declared where no defineRoute could see it" looks like at render time.

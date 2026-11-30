@@ -13,6 +13,8 @@ import {
   ISLAND_EXTENSION,
   isIslandNode,
   island,
+  islandModuleId,
+  isRootedIslandSrc,
 } from './island';
 import { islandCollector, islandModuleIds } from './island-collector';
 import { ISLAND_PROPS_MAX_BYTES } from './island-props';
@@ -157,6 +159,31 @@ describe('island · a specifier that cannot be emitted', () => {
     expect(codeOf(() => island({ src: ISLAND_EXTENSION }))).toBe('X_ISLAND_INVALID');
     island({ src: './cart.island.tsx' });
     expect(drainDeclaredIslands().map((spec) => spec.moduleId)).toEqual(['cart']);
+  });
+});
+
+describe('island · a src from the app root, for a module every page shares', () => {
+  test('is declared once and drained into no route: the first importer is not billed for it', () => {
+    island({ src: '/apps/web/shared/palette.island.tsx' });
+    island({ src: './cart.island.tsx' });
+    expect(drainDeclaredIslands().map((spec) => spec.moduleId)).toEqual(['cart']);
+  });
+
+  test('its id is its path from the root, the same on every route', () => {
+    expect(islandModuleId('/apps/web/shared/palette.island.tsx')).toBe('apps-web-shared-palette');
+    expect(isRootedIslandSrc('/apps/web/shared/palette.island.tsx')).toBe(true);
+    expect(isRootedIslandSrc('./palette.island.tsx')).toBe(false);
+  });
+
+  test('a rooted src that is not a plain path from the root is refused where it is written', () => {
+    for (const src of [
+      '//cdn.example/x.island.tsx',
+      '/apps/../x.island.tsx',
+      '/apps/./web/x.island.tsx',
+    ]) {
+      expect(codeOf(() => island({ src }))).toBe('X_ISLAND_INVALID');
+    }
+    expect(drainDeclaredIslands()).toEqual([]);
   });
 });
 

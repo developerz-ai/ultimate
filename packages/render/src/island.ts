@@ -28,7 +28,11 @@ export function isEmittableSpecifier(value: string): boolean {
 }
 
 export interface IslandDeclaration<TKeys extends readonly string[] = readonly string[]> {
-  /** Relative specifier of the client entry, e.g. `./contact-modal.island.tsx`. */
+  /**
+   * The client entry. Relative to the route file, `./contact-modal.island.tsx`, when a page
+   * declares it; from the app root, `/apps/web/shared/palette.island.tsx`, when a module every
+   * page shares (a frame, a layout) does (`isRootedIslandSrc`).
+   */
   readonly src: string;
   /** The exact prop names this island accepts. Anything else is a build failure. */
   readonly props?: TKeys;
@@ -100,6 +104,14 @@ export function islandModuleId(src: string): string {
 }
 
 /**
+ * A `src` from the app root: `/apps/web/shared/…`. Resolved against the root on every route that
+ * renders it, so a shared frame declares it once. Never drained into a route (a shared module is
+ * evaluated once, and would be billed to whichever route imported it first): a route that renders
+ * one states its `hydrate`, and its budget counts it from the document, as every island is.
+ */
+export const isRootedIslandSrc = (src: string): boolean => src.startsWith('/');
+
+/**
  * Islands declared since the last `defineRoute` drained this list — the seam that lets a page
  * declaring an island hydrate without saying so twice.
  *
@@ -158,7 +170,7 @@ export function island<const TKeys extends readonly string[] = []>(
   declaration: IslandDeclaration<TKeys>,
 ): IslandComponent<TKeys> {
   const spec = normalizeIsland(declaration);
-  declaredIslands.push(spec);
+  if (!isRootedIslandSrc(spec.src)) declaredIslands.push(spec);
   return (props) => islandNode(spec, props as JsxProps);
 }
 
@@ -187,6 +199,13 @@ function normalizeIsland(declaration: IslandDeclaration): IslandSpec {
       `island src ${JSON.stringify(src)} contains a character that cannot appear in the ` +
         'data-x-entry attribute it is emitted into',
       `island({ src: './<name>${ISLAND_EXTENSION}' })   // the module renamed to a plain path`,
+    );
+  }
+  if (isRootedIslandSrc(src) && (src.startsWith('//') || /\/\.\.?(\/|$)/.test(src))) {
+    throw new IslandInvalidError(
+      `island src ${JSON.stringify(src)} starts at the app root but is not a plain path in it: ` +
+        "a rooted src names the file from the root down, with no '//', './' or '../'",
+      `island({ src: '/apps/web/shared/<name>${ISLAND_EXTENSION}' })   // the file's path from the app root`,
     );
   }
   if (!src.endsWith(ISLAND_EXTENSION)) {

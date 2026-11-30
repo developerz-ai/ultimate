@@ -14,6 +14,7 @@ import {
   renderHead,
 } from '@ultimat3/render';
 import type { DocumentOptions } from './document-options';
+import { islandFileOf } from './island-file';
 import { preloadTags } from './route-islands-preload';
 
 /**
@@ -45,7 +46,7 @@ export const collectorFor = (
  * only delayed the page's content (`island-realtime-state.ts`).
  */
 const restoresState = (entry: RouteEntry, options: DocumentOptions, src: string): boolean =>
-  options.realtimeIslands?.().get(posix.join(posix.dirname(entry.file), src)) === 'restores';
+  options.realtimeIslands?.().get(islandFileOf(entry.file, src)) === 'restores';
 
 /**
  * Realtime's page boot, as one deferred script — or nothing. Two conditions, both exact: the
@@ -69,7 +70,11 @@ export function bootScript(
   const pageDir = posix.dirname(entry.file);
   const reaches = [...(options.realtimeIslands?.().keys() ?? [])].some((file) => {
     const src = posix.relative(pageDir, file);
-    return rendered.has(islandModuleId(src.startsWith('.') ? src : `./${src}`));
+    // Or spelled from the app root, as a shared frame declares one (`isRootedIslandSrc`).
+    return (
+      rendered.has(islandModuleId(src.startsWith('.') ? src : `./${src}`)) ||
+      rendered.has(islandModuleId(`/${file}`))
+    );
   });
   return reaches ? renderHead(clientBootTags(options.sync)) : '';
 }
