@@ -28,6 +28,39 @@ export interface MemoryTable {
 /** One per driver, keyed by entity name: what a reference names (`Binding.table`). */
 export type MemoryTables = Map<string, MemoryTable>;
 
+/**
+ * `entity`'s rows as its neighbours see them: found by the primary key when that is what is asked,
+ * which is nearly every reference, else by a scan; written raw by a trigger.
+ */
+export const memoryTable = <Row>(
+  entity: EntityCore<Row>,
+  rows: Map<string, Row>,
+  storeKey: (row: unknown) => string,
+): MemoryTable => ({
+  entity: entity as EntityCore,
+  find: (property, value) => {
+    const kind = kindOf(entity, property) ?? '';
+    const soleColumn = entity.$primaryKey.length === 1 ? entity.$primaryKey[0] : undefined;
+    if (soleColumn === property) return rows.get(keyOf(kind, value));
+    for (const row of rows.values()) {
+      if (keyOf(kind, valueAt(row, property)) === keyOf(kind, value)) return row;
+    }
+    return undefined;
+  },
+  raw: {
+    store: (row, undo) => {
+      const key = storeKey(row);
+      rows.set(key, row as Row);
+      undo(() => rows.delete(key));
+    },
+    replace: (before, after, undo) => {
+      const key = storeKey(before);
+      rows.set(key, after as Row);
+      undo(() => rows.set(key, before as Row));
+    },
+  },
+});
+
 /** Spelled the way Postgres would, so a uuid written in capitals is still the same row. */
 const sameCell = (kind: string | undefined, left: unknown, right: unknown): boolean =>
   keyOf(kind ?? '', left) === keyOf(kind ?? '', right);

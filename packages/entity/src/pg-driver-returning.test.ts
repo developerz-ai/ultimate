@@ -135,8 +135,10 @@ describe('a filtered write over an entity Postgres can judge on its own', () => 
 });
 
 describe('a filtered write over an entity only the app can judge', () => {
+  // The patch sets the column the rule reads: one that sets none keeps the stored row's verdict and
+  // is a count (`pg-judged-scope.test.ts`).
   const patch = () =>
-    postgresRepo(tickets).updateWhere({ note: null }, { note: 'triaged' }, { orgId: ORG });
+    postgresRepo(tickets).updateWhere({ note: null }, { slug: 'b-ticket' }, { orgId: ORG });
 
   test('reads its rows back, and judges every one of them', async () => {
     client.on('count(*)', { rows: [{ count: 2 }] });
@@ -180,14 +182,16 @@ describe('a filtered write over an entity only the app can judge', () => {
     const seed: Ticket = { id: ID, orgId: ORG, slug: 'a-ticket', note: null };
     const memory = memoryRepo(tickets, [seed]);
     client.on('count(*)', { rows: [{ count: 1 }] });
-    client.on('update', { rows: [ticketRow({ note: 'triaged' })] });
+    client.on('update', { rows: [ticketRow({ slug: 'b-ticket' })] });
 
-    expect(await memory.updateWhere({ note: null }, { note: 'triaged' }, { orgId: ORG })).toBe(1);
+    expect(await memory.updateWhere({ note: null }, { slug: 'b-ticket' }, { orgId: ORG })).toBe(1);
     expect(await patch()).toBe(1);
 
     // And a patch that breaks the JS-only rule is refused by both, not by one of them.
     expect(
-      await caught(memory.updateWhere({ note: 'triaged' }, { slug: 'Not A Slug' }, { orgId: ORG })),
+      await caught(
+        memory.updateWhere({ slug: 'b-ticket' }, { slug: 'Not A Slug' }, { orgId: ORG }),
+      ),
     ).toBeUltimateError('X_INVARIANT_VIOLATED');
   });
 
@@ -208,7 +212,7 @@ describe('a filtered write over an entity only the app can judge', () => {
     const memory = memoryRepo(tickets, wide);
 
     const error = await caught(
-      memory.updateWhere({ note: null }, { note: 'triaged' }, { orgId: ORG }),
+      memory.updateWhere({ note: null }, { slug: 'b-ticket' }, { orgId: ORG }),
     );
 
     expect(error).toBeUltimateError('X_INVARIANT_VIOLATED');
@@ -217,7 +221,7 @@ describe('a filtered write over an entity only the app can judge', () => {
     // Refused BEFORE the write, exactly as the count comes before the UPDATE: not one of the rows
     // it declined to judge may have been written.
     expect(
-      await memory.count({ orgId: ORG, where: [{ column: 'note', op: 'eq', value: 'triaged' }] }),
+      await memory.count({ orgId: ORG, where: [{ column: 'slug', op: 'eq', value: 'b-ticket' }] }),
     ).toBe(0);
   });
 

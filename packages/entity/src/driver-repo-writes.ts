@@ -21,7 +21,14 @@ import {
 } from './driver-write-scope';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { notFound } from './errors';
-import { assertedRowsTooMany, MAX_ASSERTED_ROWS, returnedBound } from './invariants';
+import {
+  assertedRowsTooMany,
+  assertInvariants,
+  type Invariant,
+  MAX_ASSERTED_ROWS,
+  returnedBound,
+} from './invariants';
+import { judgedRules } from './judged-write';
 import { mergedRow } from './memory-update';
 import { idPlan, namedColumns, singleKeyOf } from './plan';
 import type { FilteredWriteOptions, Repo, RepoOptions, Tx } from './repo';
@@ -107,7 +114,8 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
    * atomically (`DriverRepo.update`'s `advance`): a value the kit computed from a read would let a
    * second process's newer version be written over. `found` is the rows a won compare-and-set
    * compared against — the row as it stood when written, which `updateMany`'s rollback restores;
-   * `cas` takes that path even with nothing to judge, so a CAS store always reports them.
+   * `cas` takes that path even with nothing to judge, so a CAS store always reports them. `rules`
+   * are the invariants judged: a filtered write's are the ones its patch can move (`judged-write.ts`).
    */
   const patchedRows = async (
     op: string,
@@ -115,6 +123,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     patch: object,
     options: RepoOptions | undefined,
     cas = false,
+    rules: readonly Invariant<Row>[] = entity.$invariants,
   ): Promise<{ readonly written: number; readonly found: readonly Row[] | undefined }> => {
     const tx = scope.txOf(op, options);
     // Nothing to judge: no read-back and no cap — one store call, as Postgres sends one statement.
@@ -127,7 +136,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     // A declared version lock is per row (`v = stored + 1`), which one store patch cannot say: the
     // judged path below, one write per row (`driver-versioned-write.ts`).
     const lock = versionOf(entity);
-    const nothingToJudge = entity.$invariants.length === 0 && !movesReference;
+    const nothingToJudge = rules.length === 0 && !movesReference;
     if (nothingToJudge && lock === null && !(cas && raw.updateChecked !== undefined)) {
       // The search mirror asked for the rows: read them first, as the judged path does. Past the
       // judged bound they are not handed over — the mirror logs the write it could not name.
@@ -155,13 +164,14 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
         narrowed,
         tx,
         references,
+        rules,
       });
       if (sink !== undefined && checked.found.length > 0) {
         sink(await writtenBack(op, plan, checked.found, tx));
       }
       return { written: checked.written, found: checked.found };
     }
-    // Every invariant, a SQL-expressible one too: a custom store enforces no CHECK.
+    // Every rule in `rules`, a SQL-expressible one always: a custom store enforces no CHECK.
     const found = scope.checked(
       op,
       plan,
@@ -173,7 +183,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     const results = found.map((row) => mergedRow(entity, row, patch));
     for (const merged of results) {
       assertRowTenant(entity.$name, entity.$tenantColumn, op, merged);
-      entity.$assert(merged);
+      assertInvariants(entity.$name, rules, merged);
     }
     await references(results);
     // The row each won write was conditioned on: what `updateMany`'s rollback restores.
@@ -194,12 +204,14 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     if (sink !== undefined) sink(await writtenBack(op, plan, found, tx));
     return { written, found: won };
   };
+  /** A filtered write: judged by the rules its patch can move. */
   const patched = async (
     op: string,
     plan: QueryPlan,
     patch: object,
     options: RepoOptions | undefined,
-  ): Promise<number> => (await patchedRows(op, plan, patch, options)).written;
+  ): Promise<number> =>
+    (await patchedRows(op, plan, patch, options, false, judgedRules(entity, patch))).written;
 
   /** Hard or soft, decided once so `delete(id)` and `deleteWhere` cannot drift apart. */
   const removed = (op: string, plan: QueryPlan, options: RepoOptions | undefined) =>
@@ -243,7 +255,8 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     assertRowTenant(entity.$name, entity.$tenantColumn, op, patch);
     const tx = scope.txOf(op, options);
     const bound = (matched: number) => returnedBound(entity.$name, matched);
-    const write = { op, plan, patch, ...shapeOf(patch), tx, references, bound };
+    const rules = judgedRules(entity, patch);
+    const write = { op, plan, patch, ...shapeOf(patch), tx, references, bound, rules };
     const { written, found } = await checkedUpdate(scope, write);
     if (written === 0) return [];
     // What the won set wrote, as `returning *` answers it: a read-back would carry a later
@@ -299,7 +312,9 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
       assertVersionedUpdate(entity, patch);
       const plan = scope.storePlan(op, idPlan(entity, id, options, op));
       assertRowTenant(entity.$name, entity.$tenantColumn, op, patch);
-      if (namedColumns(patch).length > 0 && (await patched(op, plan, patch, options)) === 0) {
+      // Every rule, as `update(id)` judges on Postgres and in memory: only a filtered write narrows.
+      const wrote = namedColumns(patch).length > 0 && (await patchedRows(op, plan, patch, options));
+      if (wrote !== false && wrote.written === 0) {
         throw notFound(entity.$name, id);
       }
       // The row as the store now holds it — what `returning *` answers on Postgres: read by the
