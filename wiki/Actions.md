@@ -118,7 +118,7 @@ export const refundOrder = action({
   errors: [DryRunKeyed.code],
   handle: ({ input, idempotencyKey }) => {
     if (input.dryRun !== true) return { refunded: true }; // in an app: the write
-    if (idempotencyKey !== null) throw new DryRunKeyed();
+    if (idempotencyKey != null) throw new DryRunKeyed();
     return { refunded: false };
   },
 });

@@ -19,7 +19,7 @@ const actor = userActor({ id: 'u1' });
 const freshKey = (label: string): string => `${label}-${crypto.randomUUID()}`;
 
 function recorder(idempotent: boolean) {
-  const seen: (string | null)[] = [];
+  const seen: (string | null | undefined)[] = [];
   const target = action({
     input: t.object({ id: t.string }),
     output: t.object({ id: t.string }),
@@ -62,7 +62,7 @@ describe("the handler's idempotencyKey", () => {
   });
 
   test('a streaming handler sees the key too', async () => {
-    const seen: (string | null)[] = [];
+    const seen: (string | null | undefined)[] = [];
     const target = action({
       input: t.object({ id: t.string }),
       output: t.object({ id: t.string }),
