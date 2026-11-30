@@ -188,11 +188,15 @@ describe('a filtered write over an entity only the app can judge', () => {
     expect(await patch()).toBe(1);
 
     // And a patch that breaks the JS-only rule is refused by both, not by one of them.
+    const broken = { slug: 'Not A Slug' };
     expect(
-      await caught(
-        memory.updateWhere({ slug: 'b-ticket' }, { slug: 'Not A Slug' }, { orgId: ORG }),
-      ),
+      await caught(memory.updateWhere({ slug: 'b-ticket' }, broken, { orgId: ORG })),
     ).toBeUltimateError('X_INVARIANT_VIOLATED');
+    client.on('update', { rows: [ticketRow(broken)] });
+    expect(
+      await caught(postgresRepo(tickets).updateWhere({ slug: 'b-ticket' }, broken, { orgId: ORG })),
+    ).toBeUltimateError('X_INVARIANT_VIOLATED');
+    expect(client.texts.at(-1)).toBe('ROLLBACK');
   });
 
   /**

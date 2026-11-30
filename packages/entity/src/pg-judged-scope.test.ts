@@ -152,6 +152,15 @@ describe('a patch that sets a column an app-only rule reads', () => {
     ]);
   });
 
+  test('a keyed updateWhereReturning breaking the rule is refused, and its row is unchanged', async () => {
+    const after = await withTransaction(async () => {
+      const code = await codeOf(() => db().things.updateWhereReturning({ id: ONE }, { b: 0 }));
+      return { code, row: await db().things.where({ id: ONE }).one() };
+    });
+    expect(after.code).toBe('X_INVARIANT_VIOLATED');
+    expect(after.row?.b).toBe(5);
+  });
+
   test('a filtered write still counts what it matches first', async () => {
     expect(await sent(() => db().things.updateWhere({ kind: 'k' }, { a: 0 }))).toEqual([
       'BEGIN',

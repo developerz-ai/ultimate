@@ -52,6 +52,7 @@ export const JUDGED_SCOPE_CHECKS: readonly EntityDriverCheck[] = [
       await whileRejecting(async () => {
         // The patch sets no column the rule reads: keyed, filtered, chained — each one writes.
         expect(await db.ranged.where({ id: ONE }).updateAll({ label: 'a' })).toBe(1);
+        expect((await db.ranged.where({ id: ONE }).one())?.label).toBe('a');
         expect(await db.ranged.updateWhere({ kind: 'k' }, { label: 'b' })).toBe(2);
         if (driver.repo(ranged).updateWhereReturning !== undefined) {
           const rows = await db.ranged.updateWhereReturning({ id: TWO }, { label: 'c' });

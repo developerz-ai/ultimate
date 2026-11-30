@@ -21,6 +21,7 @@ const priced = entity('judged_rules_priced', {
   invariants: (c) => [
     invariant('stock_non_negative', c.stock.atLeast(0)),
     invariant('label_rule', c.satisfies(holds, ['label'])),
+    invariant('currency_rule', c.price.currency.matches(holds)),
     invariant('blind_rule', c.satisfies(holds, [])),
   ],
 });
@@ -46,9 +47,13 @@ describe('judgedRules', () => {
     expect(names({ note: 'x' })).toEqual(['stock_non_negative', 'blind_rule']);
   });
 
-  test('a renamed column matches by its physical name; a money patch sets only its own parts', () => {
-    expect(names({ label: 'x' })).toContain('label_rule');
-    expect(names({ price: { minor: 1, currency: 'EUR' } })).not.toContain('label_rule');
+  test('a renamed column matches by its physical name; a money patch sets its own parts', () => {
+    expect(names({ label: 'x' })).toEqual(['stock_non_negative', 'label_rule', 'blind_rule']);
+    expect(names({ price: { minor: 1, currency: 'EUR' } })).toEqual([
+      'stock_non_negative',
+      'currency_rule',
+      'blind_rule',
+    ]);
   });
 
   test('an absent (undefined) value sets nothing; null sets the column', () => {
@@ -57,7 +62,12 @@ describe('judgedRules', () => {
   });
 
   test('a key naming no column fails closed: every rule is judged', () => {
-    expect(names({ nowhere: 1 })).toEqual(['stock_non_negative', 'label_rule', 'blind_rule']);
+    expect(names({ nowhere: 1 })).toEqual([
+      'stock_non_negative',
+      'label_rule',
+      'currency_rule',
+      'blind_rule',
+    ]);
   });
 
   test('a version lock is advanced by every update, so a rule reading it is judged', () => {
