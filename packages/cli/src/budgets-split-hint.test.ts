@@ -21,7 +21,7 @@ const apart: RouteStats = {
   ],
 };
 
-const fixOf = (row: RouteStats, sharedChunks?: boolean) =>
+const fixOf = (row: RouteStats, sharedChunks = false) =>
   checkBudgets(
     buildManifest({ app: { name: 'fixture', version: '1.0.0' }, routes: [dashboard] }),
     { routes: [row] },
@@ -39,7 +39,7 @@ describe('the split-build hint', () => {
 
   test('already one split build, or one island: no hint, the fix is as before', () => {
     expect(fixOf(apart, true)).not.toContain('sharedChunks');
-    const one = { ...apart, charged: apart.charged?.slice(0, 1) };
+    const one: RouteStats = { ...apart, charged: apart.charged?.slice(0, 1) ?? [] };
     expect(fixOf(one)).not.toContain('sharedChunks');
     expect(fixOf(one)).toEndWith("move the heavy import behind hydrate: 'interaction'");
   });
