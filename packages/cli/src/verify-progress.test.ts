@@ -245,3 +245,38 @@ test('the pointer on a red step runs where `x` is not on PATH, and only there', 
   );
   expect(humanStepLine(red)).toBe('✗ boundaries 1.3s → x verify --only boundaries --json');
 });
+
+test('the memory plan prints before the first step and the peak after the last', async () => {
+  const written: string[] = [];
+  const { every } = fakeEvery();
+  const memory = {
+    plan: async () => ({
+      lines: ['memory limit 10.0 GB (cgroup), 12 cores (machine)', 'unit: 4 workers = …'],
+      json: { memorySource: 'cgroup' },
+    }),
+    watch: () => () => ({ line: 'peak memory 3.2 GB', bytes: 3_200_000_000 }),
+  };
+  await withVerifyProgress(
+    (line) => written.push(line),
+    async ({ onStep }) => {
+      onStep({ name: 'lint', ok: true, durationMs: 1, findings: [] });
+    },
+    { every, render: 'human', memory },
+  );
+  expect(written).toEqual([
+    'memory limit 10.0 GB (cgroup), 12 cores (machine)',
+    'unit: 4 workers = …',
+    '✓ lint 0.0s',
+    'peak memory 3.2 GB',
+  ]);
+  const json: string[] = [];
+  await withVerifyProgress(
+    (line) => json.push(line),
+    async () => undefined,
+    { every, memory },
+  );
+  expect(json.map((line) => JSON.parse(line))).toEqual([
+    { plan: { memorySource: 'cgroup' } },
+    { peakBytes: 3_200_000_000 },
+  ]);
+});

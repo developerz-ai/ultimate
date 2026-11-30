@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { HEAVY_HOLD_ENV } from './heavy-env';
 import { E2E_LANE_PEAK_MB, TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from './heavy-weights';
 import { machineLease, suiteWeight } from './test-slots';
+import { PARENT_RESERVE_BYTES } from './test-workers';
+import { readWorkerPeaks } from './worker-peaks';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -90,4 +92,56 @@ describe.skipIf(NO_FLOCK)('machineLease', () => {
       baseMb: TEST_RUN_BASE_MB,
     });
   });
+
+  test('a batch re-plans against the memory free right now, never below one', async () => {
+    const GiB = 2 ** 30;
+    const take = machineLease(ledger(8), {
+      cwd: '/app',
+      label: 'test',
+      perWorkerBytes: GiB,
+      available: () => 2 * GiB + PARENT_RESERVE_BYTES,
+    });
+    const held = await take?.(6);
+    expect(held?.count).toBe(2);
+    held?.release();
+    const starved = machineLease(ledger(8), { cwd: '/app', label: 't', available: () => 0 });
+    const one = await starved?.(6);
+    expect(one?.count).toBe(1);
+    one?.release();
+  });
+
+  test('an explicit width is not narrowed by live memory either', async () => {
+    const take = machineLease(ledger(8), {
+      cwd: '/app',
+      label: 't',
+      exact: true,
+      available: () => 0,
+    });
+    const held = await take?.(3);
+    expect(held?.count).toBe(3);
+    held?.release();
+  });
+
+  test.skipIf(process.platform !== 'linux')(
+    "each worker's resident peak is recorded beside the ledger, per suite",
+    async () => {
+      const env = ledger(8);
+      const take = machineLease(env, { cwd: '/app', label: 't', suite: 'unit:isolate' });
+      const held = await take?.(2);
+      // Two live children of this process stand in for a batch's workers: sampled as they start.
+      const workers = [Bun.spawn(['sleep', '30']), Bun.spawn(['sleep', '30'])];
+      held?.watch?.(process.pid);
+      held?.release();
+      for (const worker of workers) worker.kill();
+      await Promise.all(workers.map((worker) => worker.exited));
+      // The store is written after release, off the caller's path: wait for the write, not a time.
+      let peaks: readonly number[] | undefined;
+      for (let turn = 0; turn < 1000 && peaks === undefined; turn += 1) {
+        peaks = (await readWorkerPeaks(env.ULTIMATE_HEAVY_DIR))['unit:isolate'];
+        if (peaks === undefined) await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(peaks?.length).toBeGreaterThanOrEqual(2);
+      for (const peak of peaks ?? []) expect(peak).toBeGreaterThan(0);
+    },
+  );
 });

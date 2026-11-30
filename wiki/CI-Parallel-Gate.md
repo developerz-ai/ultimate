@@ -250,12 +250,12 @@ job's runner acquisition ahead of every other job, a few seconds.
 
 ## Width and memory, per job
 
-Each job sizes its own test width the same way the laptop does (`x verify` prints it on the step
-line, e.g. `3 workers (budget 4.0 GB)`; `ran 2 at once (peak), planned 3` when the machine held it
-narrower): a budget of `max(2.75 GiB, 25% of the runner's RAM)`,
-1.25 GiB planned per worker, never more workers than cores. On a 16 GB `ubuntu-latest` that is 3
-workers; a 62 GB, 16-core workstation plans 12 (`As of 2026-11-07`, when the fixed 4 GiB cap went —
-the [machine ledger](Many-Agents) is what keeps two runs on one box inside one budget). `ULTIMATE_TEST_MEMORY_BUDGET=6g` or `ULTIMATE_TEST_MAX_WORKERS=4` override it; `--workers`
+Each job sizes its own test width the same way the laptop does (`x verify` prints it before its
+first step, e.g. `unit: 4 workers = min(cpu 4, mem 7.3 GB / 1.3 GB per worker)`; `ran 2 at once
+(peak), planned 3` when the machine held it narrower): `min(cpu, memory)`, `As of 2026-11-29` —
+every core on CI, and 50% of the runner's memory limit (cgroup `memory.max`, else RAM) less 704 MiB
+over 1.25 GiB a worker, 1.75 GiB isolated (a CI runner keeps no measured peaks: the ledger is off
+there). On a 16 GB `ubuntu-latest` that is 4 workers. `ULTIMATE_TEST_MEMORY_BUDGET=6g` or `ULTIMATE_TEST_MAX_WORKERS=4` override it; `--workers`
 wins over both. The [machine ledger](Many-Agents) has nothing to share on a one-job VM and is off under `CI`.
 
 ## Skipping the build's duplicate preflight

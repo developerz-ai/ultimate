@@ -1,5 +1,5 @@
 // The scaffold drift gate, cut into parts: each `scaffold-typecheck*.contract` file compiles one
-// part's variants, so test workers run the `tsc`s side by side instead of one file holding all of
+// part's variants, so test workers run the parts side by side instead of one file holding all of
 // them. The parts cover `scaffoldVariants()` exactly — `scaffold-typecheck.contract` proves it.
 
 import { NEW_SHAPES } from './new-shapes';
@@ -29,18 +29,26 @@ export interface CompiledVariant {
   readonly gaps: readonly KnownGap[];
 }
 
-/** One compile per variant of `part`, concurrently: `tsc` is the cost, not the assertions. */
-export const compileScaffoldPart = (part: ScaffoldPart): Promise<readonly CompiledVariant[]> => {
+/**
+ * One compile per variant of `part`, one at a time. They ran concurrently until 2026-11-29: the
+ * `shapes` part started a `tsc` per shape at once, eight of 1.2-1.4 GB under ONE test worker, and
+ * the contract step OOM-killed a 16 GB cgroup at 4 workers (10.6 GB in that worker's tree). The
+ * width of a test run is the planner's (`test-workers.ts`), which counts workers, never what a
+ * test fans out inside one; the parts are separate files so workers compile them side by side.
+ */
+export const compileScaffoldPart = async (
+  part: ScaffoldPart,
+): Promise<readonly CompiledVariant[]> => {
   const names: readonly string[] = SCAFFOLD_PARTS[part];
-  return Promise.all(
-    scaffoldVariants()
-      .filter((variant) => names.includes(variant.name))
-      .map(async (variant) => ({
-        variant,
-        report: await typecheckScaffold({ files: variant.files }),
-        gaps: gapsFor(variant.name),
-      })),
-  );
+  const compiled: CompiledVariant[] = [];
+  for (const variant of scaffoldVariants().filter((entry) => names.includes(entry.name))) {
+    compiled.push({
+      variant,
+      report: await typecheckScaffold({ files: variant.files }),
+      gaps: gapsFor(variant.name),
+    });
+  }
+  return compiled;
 };
 
 /** `<variant>: <line>` per line, so a red gate names the invocation as well as the file. */

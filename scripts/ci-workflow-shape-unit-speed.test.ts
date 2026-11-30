@@ -9,7 +9,11 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtem
 import { tmpdir } from 'node:os';
 import { join } from 'node:path'; // why: Bun ships no path API.
 import { TEST_TIMINGS_FILE } from '../packages/cli/src/test-shards';
-import { MEMORY_BUDGET_ENV, workerPlan } from '../packages/cli/src/test-workers';
+import {
+  ISOLATED_WORKER_BYTES,
+  MEMORY_BUDGET_ENV,
+  workerPlan,
+} from '../packages/cli/src/test-workers';
 import { expr, type Job, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
 
 const ci = await readWorkflow('ci.yml');
@@ -26,18 +30,26 @@ const gateRun = indexOf(gate, (step) => text(step.run).includes('scripts/verify.
 describe('unit · ci.yml · a unit part works every core of its runner', () => {
   const env = { [MEMORY_BUDGET_ENV]: text(gate.env?.[MEMORY_BUDGET_ENV]) };
 
-  test('the gate plans one worker per core — the laptop default leaves a core idle', () => {
-    // The default is a quarter of the machine, for a laptop shared with an editor and other gates
-    // (`test-workers.ts`); a runner is the gate's alone. 3 workers on 4 cores was unit-2's 276 s
-    // (run 43562415694); `packages (1/3)` already runs `cli` at 4 isolated workers on this runner.
-    expect(workerPlan(RUNNER.cpus, RUNNER.totalBytes, {}).workers).toBe(3);
-    expect(workerPlan(RUNNER.cpus, RUNNER.totalBytes, env).workers).toBe(RUNNER.cpus);
+  // A runner has no local core ceiling (CI), so no core is kept for the parent, and no measured
+  // peaks (the ledger is off): an isolated suite plans at `ISOLATED_WORKER_BYTES`.
+  const plan = (input: { env: Record<string, string> }) =>
+    workerPlan({
+      // The runner's own variable: mode=ci, the whole runner.
+      env: { GITHUB_ACTIONS: 'true', ...input.env },
+      cpu: { cpus: RUNNER.cpus, source: 'machine' },
+      memory: { bytes: RUNNER.totalBytes, source: 'machine' },
+      coreCap: undefined,
+      perWorkerBytes: ISOLATED_WORKER_BYTES,
+    });
+
+  test('the gate plans one worker per core', () => {
+    expect(plan({ env: {} }).mode).toBe('ci');
+    expect(plan({ env: {} }).workers).toBe(RUNNER.cpus);
+    expect(plan({ env }).workers).toBe(RUNNER.cpus);
   });
 
   test('the budget stays under half the runner: room for Postgres and the coordinator', () => {
-    expect(workerPlan(RUNNER.cpus, RUNNER.totalBytes, env).budgetBytes).toBeLessThanOrEqual(
-      RUNNER.totalBytes / 2,
-    );
+    expect(plan({ env }).budgetBytes).toBeLessThanOrEqual(RUNNER.totalBytes / 2);
   });
 });
 

@@ -42,8 +42,11 @@ config, a catalog) runs every test.
 | `drift-input` | `packages/db/**`, `apps/*/clients/**`, `openapi.json`, any module importing `@ultimat3/entity` and everything it imports | every step |
 | `root-config` · `deleted` · `unknown` · `outside` | a root file, any `app.config.ts`, a vanished module, another directory, a path outside the app | every step |
 
-**`As of 22.7`** — the width is a memory budget (`max(2.75 GiB, 25% of RAM)` at 1.25 GiB a worker — no fixed 4 GiB cap since 2026-11-07,
-at most one per core, printed on the step line; `ULTIMATE_TEST_MEMORY_BUDGET` /
+**`As of 2026-11-29`** — the width is `min(cpu, memory)` read from the cgroup (CPU quota,
+`memory.max`; the machine's figures only when unlimited): cores less one for the parent off CI, and
+the cgroup cap less 2.5 GiB (no cap: 50% of RAM up to 10 GiB) less 704 MiB over each suite's MEASURED p95 worker peak (1.25 GiB, 1.75 isolated, until
+measured), re-planned per batch against live free memory, printed up front with the limit it read
+and the gate's peak at the end; `ULTIMATE_TEST_MEMORY_BUDGET` /
 `ULTIMATE_TEST_MAX_WORKERS` override, `--workers` wins), shared machine-wide across concurrent runs,
 and test files are NOT isolated unless `--isolate` or `x.verify.json` `"isolate": true` says so →
 [Testing](Testing#memory-width-and-isolation). `--shard i/n` (with `--only unit|contract|live|job|e2e`)
@@ -157,9 +160,10 @@ gate's `e2e` step does, `As of 2026-11`: in an app root with a browser (`CHROME_
 device zone `America/Los_Angeles` — before, `x test e2e` never opened a browser and every
 browser-backed case skipped. With no browser both skip those cases alike, and under
 `E2E_BROWSER_REQUIRED=1` those cases refuse instead of skipping, in both. The default width is
-a memory budget, `As of 2026-11-07`: `max(2.75 GiB, 25% of RAM)` (`BUDGET_RULE`) at 1.25 GiB a worker
-(`WORKER_BYTES`, `GATE_BUDGET_FLOOR` and `GATE_BUDGET_SHARE` in
-`packages/cli/src/test-workers.ts`), at most one per core — the paragraph under `x verify` above.
+`min(cpu, memory)`, `As of 2026-11-29`: the memory side is `BUDGET_RULE` of the cgroup or machine
+limit over the suite's measured p95 worker peak (`worker-peaks.ts`; `WORKER_BYTES`, `ISOLATED_WORKER_BYTES` isolated, until measured),
+the cpu side the quota or the cores less one for the parent off CI (`packages/cli/src/test-workers.ts`)
+— the paragraph under `x verify` above.
 **No fixed ceiling of 8**: it held a 12-core box with 30 GB free to 8. `--workers` accepts 1 to
 64 on both `x verify` and `x test`; an explicit width is the caller's call and is not held to memory.
 
@@ -463,7 +467,7 @@ x test [unit|contract|live|job|e2e|eval] [--filter path[,path…]] [--allow-empt
 | `--filter` | string | — | only files whose path contains this substring — or ANY of several, comma-separated (`--filter apps/web/app/billing/,apps/web/app/case/`), in one run. An empty item (`a,,b`) is refused: `''` matches every path |
 | `--allow-empty` | boolean | off | a selection that matches no test file exits **0**, spawns nothing, and says so (`no test file matches … — 0 test file(s) ran`, `data.files: 0`, `data.empty: true`) instead of `X_TEST_NO_FILES`. For a runner that computes the selection; a hand-typed typo stays red without it |
 | `--sample` | string | — | run at most N files of the selection, deterministically. A fast signal for the eval loop — **never a gate** |
-| `--workers` | string | one per 1.25 GiB of a `max(2.75 GiB, 25% of RAM)` budget, at most one per core (the gate's width) | worker count, 1 to 64; each worker gets its own template-cloned database |
+| `--workers` | string | `min(cpu, memory)`: cores less one off CI; the cgroup cap less 2.5 GiB (no cap: half of RAM up to 10 GiB), less 704 MiB, over the measured worker peak (the gate's width) | worker count, 1 to 64; each worker gets its own template-cloned database |
 | `--affected` | boolean | off | narrow the selection to the tests the diff can break: in an app root, by import closure (the files `x affected` reports as `data.tests`); elsewhere, the workspaces the diff touches and everything that depends on them. `--base`/`--dirty` without it are refused, not ignored |
 | `--base` | string | `origin/HEAD`'s branch | the ref to diff against, merge-base (`<base>...HEAD`). Unset: `origin/HEAD`'s target, else `origin/main`, else local `main` — `x affected`'s default. Needs `--affected` |
 | `--dirty` | boolean | off | union the working tree in — uncommitted and untracked. Needs `--affected` |

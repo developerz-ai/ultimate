@@ -1,42 +1,81 @@
-// A test run's share of the machine: each batch of `bun test` workers reserves its measured memory
-// in the machine ledger (`heavy-ledger.ts`) and takes the width the core cap and the ledger allow,
-// so a second run on the same box narrows or queues instead of doubling its memory.
+// A test run's share of the machine: each batch re-plans against the memory free now, reserves its
+// per-worker figure in the machine ledger (`heavy-ledger.ts`) and takes the width the core cap and
+// the ledger allow, so a second run narrows or queues instead of doubling its memory. Each batch's
+// workers are sampled, and their peaks feed the next plan (`worker-peaks.ts`).
 
 import type { WorkerLease } from './heavy';
 import { leaseWorkers } from './heavy';
 import type { HeavyEnv } from './heavy-env';
 import { E2E_LANE_PEAK_MB, TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from './heavy-weights';
+import { liveAvailableBytes } from './memory-limit';
+import { liveWidth, workerFigure } from './test-workers';
+import { recordWorkerPeaks, watchWorkers } from './worker-peaks';
+
+const MIB = 2 ** 20;
 
 /** `0` turns the lease off for one run; the ledger's own switch is `ULTIMATE_HEAVY_MEMORY=0`. */
 export const SLOTS_ENV = 'ULTIMATE_TEST_SLOTS';
 
 export type MachineLease = (want: number) => Promise<WorkerLease>;
 
-/** What a run of this suite reserves: a browser lane is one measured whole. */
+/** What a run of this suite reserves: a browser lane is one measured whole; a worker, its figure. */
 export const suiteWeight = (
   type: string | undefined,
+  perWorkerBytes?: number,
 ): { readonly unitMb: number; readonly baseMb: number } =>
   type === 'e2e'
     ? { unitMb: E2E_LANE_PEAK_MB, baseMb: 0 }
-    : { unitMb: TEST_WORKER_PEAK_MB, baseMb: TEST_RUN_BASE_MB };
+    : {
+        unitMb:
+          perWorkerBytes === undefined ? TEST_WORKER_PEAK_MB : Math.ceil(perWorkerBytes / MIB),
+        baseMb: TEST_RUN_BASE_MB,
+      };
 
-/** `exact` is an explicit `--workers`: that width, waited for, and no core cap. */
-export const machineLease = (
-  env: HeavyEnv,
-  input: {
-    readonly cwd: string;
-    readonly label: string;
-    readonly type?: string;
-    readonly exact?: boolean;
-  },
-): MachineLease | undefined =>
+export interface LeaseInput {
+  readonly cwd: string;
+  readonly label: string;
+  readonly type?: string;
+  /** An explicit `--workers`: that width, waited for, no core cap and no live narrowing. */
+  readonly exact?: boolean;
+  /** The plan's per-worker figure (`worker-peaks.ts`); the ledger reserves this much a worker. */
+  readonly perWorkerBytes?: number;
+  /** Where this run's worker peaks are recorded: `suiteKey(type, isolate)`. Unset records nothing. */
+  readonly suite?: string;
+  /** Memory a new worker could get now; injected for a test. */
+  readonly available?: () => number;
+}
+
+/** Up to `want` workers for one batch, re-planned against live memory, sampled while they run. */
+export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | undefined =>
   env[SLOTS_ENV] === '0'
     ? undefined
-    : (want) =>
-        leaseWorkers(want, {
+    : async (want) => {
+        const perWorker = workerFigure(input.perWorkerBytes);
+        const width =
+          input.exact === true
+            ? want
+            : liveWidth(want, (input.available ?? liveAvailableBytes)(), perWorker);
+        const lease = await leaseWorkers(width, {
           label: input.label,
           cwd: input.cwd,
           env,
-          ...suiteWeight(input.type),
+          ...suiteWeight(input.type, input.perWorkerBytes),
           ...(input.exact === true ? { exact: true } : {}),
         });
+        const { dir } = lease;
+        const suite = input.suite;
+        if (dir === undefined || suite === undefined) return lease;
+        let stop: (() => readonly number[]) | undefined;
+        return {
+          ...lease,
+          watch: (pid: number) => {
+            stop = watchWorkers(pid);
+          },
+          release: () => {
+            const peaks = stop?.() ?? [];
+            lease.release();
+            // A store that cannot be written costs the next plan its measurement, never this run.
+            recordWorkerPeaks(dir, suite, peaks).catch(() => undefined);
+          },
+        };
+      };

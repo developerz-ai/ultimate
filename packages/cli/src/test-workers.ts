@@ -3,12 +3,20 @@
 // suite two different ways, and the `--workers N` a failure's reproduction prints would then name
 // a width the gate never ran.
 
-// Bun ships no CPU-count or memory primitive: `cpus()` is the fallback when navigator cannot
-// answer, and `totalmem()` is the only reader of the machine's RAM.
-// why: Bun ships no CPU-count or total-memory primitive.
-import { cpus, totalmem } from 'node:os';
-import { UltimateError } from '@ultimat3/core';
+import { assert, UltimateError } from '@ultimat3/core';
 import type { TestType } from '@ultimat3/testing';
+import type { CpuLimit } from './cpu-limit';
+import { cpuLimit } from './cpu-limit';
+import { coreCap } from './heavy-cores';
+import { ciRunner } from './heavy-env';
+import {
+  CGROUP_MARGIN_BYTES,
+  defaultShareBytes,
+  LEDGER_SHARE,
+  ledgerCapacityMb,
+} from './heavy-memory';
+import type { MemoryLimit } from './memory-limit';
+import { memoryLimit, parseBytes } from './memory-limit';
 import { msg } from './messages';
 
 /**
@@ -33,52 +41,46 @@ export class TestBudgetInvalidError extends UltimateError {
   }
 }
 
-/** navigator first: it is the runtime's own answer, and it respects a container's CPU limit. */
-export function availableCpus(): number {
-  const hinted = typeof navigator === 'undefined' ? Number.NaN : navigator.hardwareConcurrency;
-  return Math.max(1, Number.isFinite(hinted) && hinted > 0 ? Math.trunc(hinted) : cpus().length);
-}
+/** The cores a plan may use: the cgroup CPU quota when one binds, else the machine's (`cpu-limit.ts`). */
+export const availableCpus = (): number => cpuLimit().cpus;
 
 /**
- * The width of a default run is a MEMORY question first and a CPU question second, and the memory
- * it plans on is a BUDGET, not "whatever looks free".
+ * The width of a default run is `min(cpu-derived, memory-derived)`, both read from what THIS
+ * process may use — the cgroup's CPU quota and `memory.max` when set, the machine's figures only
+ * when unlimited (`cpu-limit.ts`, `memory-limit.ts`):
  *
- * Until 22.7 the default was `ceil(cpus x 1.5)` held to 60% of `os.freemem()`. Both halves failed
- * on the machines Ultimate is for (8-16 GB, 2-8 cores, often two agents' gates at once):
+ * - **cpu**: on a shared box, the cores less one for the parent (the `x` process and Bun's
+ *   coordinator), held to the local core ceiling (`heavy-cores.ts`). A CI runner has no ceiling and
+ *   is the run's alone, so every core works: 3 workers on a 4-core runner was 276 s of a 5-minute
+ *   part. Oversubscribed cores only multiply memory.
+ * - **memory**: the half of the limit heavy work may take — the machine ledger's own capacity
+ *   (`heavy-memory.ts`), so the plan is what an empty ledger admits — less `PARENT_RESERVE_BYTES`,
+ *   divided by what one worker MEASURABLY costs: the p95 of earlier runs' worker peaks
+ *   (`worker-peaks.ts`), `WORKER_BYTES` until a suite has enough of them.
  *
- * - `freemem()` is MemAvailable, which counts reclaimable page cache, so a box that had just built
- *   read as mostly free. Two gates planned independently, each took 14-18 workers, and on
- *   2026-09-27 a 45 GB box with no swap was OOM-killed with 36 `bun` processes holding ~40 GB.
- * - 1.5x the cores only paid when every worker was stalled on `--isolate` rebuilding a module
- *   registry per file. Without isolation (the default since 22.7, below) a worker is CPU-bound,
- *   and oversubscribing only multiplies memory.
- *
- * So: `max(GATE_BUDGET_FLOOR, GATE_BUDGET_SHARE x TOTAL memory)` — total, never free, so the plan
- * is the same on every run of the same machine — divided by `WORKER_BYTES`, clamped to 1..cpus.
- * `ULTIMATE_TEST_MEMORY_BUDGET` (e.g. `3g`) replaces the budget, `ULTIMATE_TEST_MAX_WORKERS` caps
- * the width, and an explicit `--workers` wins over both.
- *
- * Until 2026-11-07 the budget was also capped at a fixed 4 GiB, which held a 16-core 62 GB box to
- * the 3 workers a 16 GB laptop gets: the framework's unit step took 374 s there at 3 workers and
- * 149 s at 12. The cap is gone because the guard it stood for is elsewhere now — every run on a
- * machine leases its workers from ONE pool sized by this plan (`test-slots.ts`), so a second gate
- * shares the quarter rather than doubling it. A 16 GB runner's quarter is exactly the old cap, so
- * CI plans what it always planned.
+ * The limit, never "free" memory: `MemAvailable` counts reclaimable page cache, and on 2026-09-27
+ * two gates each planning on it OOM-killed a 45 GB box with no swap. Free memory only NARROWS a
+ * batch (`liveWidth`). Until 2026-11-29 the memory side was 25% of `os.totalmem()` at a fixed
+ * 1.25 GiB a worker. Inside
+ * a capped cgroup that planned for the host: a developerz.ai run capped at 45 GB of a 64 GB box
+ * planned 8 workers off 13.7 GB, and the platform measured 24 GB peaks per gate (ultimate#1422).
+ * `ULTIMATE_TEST_MEMORY_BUDGET` (e.g. `3g`) replaces the memory budget, `ULTIMATE_TEST_MAX_WORKERS`
+ * caps the width, and an explicit `--workers` wins over both.
  */
 
-/** A quarter of the machine: an editor, a language server and another agent's gate need the rest. */
-export const GATE_BUDGET_SHARE = 0.25;
-
 /**
- * The budget never plans below this: enough for TWO workers at `WORKER_BYTES`. A quarter of an
- * 8 GB laptop (2 GiB) planned one worker, ~4.7 min for one adopter's unit tier; two stay inside
- * the owner's 1-4 GB gate target (~2.6 GB measured).
+ * What a test run costs beside its workers: the `x` parent, Bun's coordinator and the first
+ * database boot. One worker in `examples/dummy` peaked at 1,915 MB (`x test unit --workers 1`) and
+ * 1,964 MB with coverage (`ULTIMATE_HEAVY_CORES=1 x verify --only unit`): this plus one worker.
  */
-export const GATE_BUDGET_FLOOR = 2.75 * 1024 * 1024 * 1024;
+export const PARENT_RESERVE_BYTES = 704 * 1024 * 1024;
+
+/** The cores the parent keeps on a shared box: one, never counted as a worker's. */
+export const PARENT_CPUS = 1;
 
 /**
- * What one test worker is planned at. MEASURED, whole-tree RSS sampled every 200 ms, Bun 1.4.0,
- * 12-core box, `As of 2026-09-27`, NO isolation:
+ * What one test worker is planned at until a suite has measured peaks of its own. MEASURED,
+ * whole-tree RSS sampled every 200 ms, Bun 1.4.0, 12-core box, `As of 2026-09-27`, NO isolation:
  *
  *   | corpus                                  | workers | batch | peak tree | tree / worker |
  *   |-----------------------------------------|---------|-------|-----------|---------------|
@@ -94,6 +96,14 @@ export const GATE_BUDGET_FLOOR = 2.75 * 1024 * 1024 * 1024;
  * (measured standalone), so a suite on the embedded database cannot plan below ~1 GB a worker.
  */
 export const WORKER_BYTES = 1.25 * 1024 * 1024 * 1024;
+
+/**
+ * The same figure for an ISOLATED run, until measured: every file re-evaluates its module graph,
+ * and a worker's tree counts what its tests spawn. MEASURED per worker tree (`worker-peaks.ts`),
+ * this repository, 12 cores, Bun 1.4.4, `As of 2026-11-29`: unit 0.36-1.57 GB over 12 batches,
+ * contract 1.49-1.71 GB (a scaffold `tsc` under each worker). Rounded up from the heaviest.
+ */
+export const ISOLATED_WORKER_BYTES = 1.75 * 1024 * 1024 * 1024;
 
 /** The fewest workers `--workers` accepts and the fewest a default plans: one is a legal width. */
 export const WORKER_FLOOR = 1;
@@ -129,65 +139,94 @@ export const MEMORY_BUDGET_ENV = 'ULTIMATE_TEST_MEMORY_BUDGET';
 /** Caps the default width: a positive integer. */
 export const MAX_WORKERS_ENV = 'ULTIMATE_TEST_MAX_WORKERS';
 
-/** Bun ships no memory primitive; `totalmem()` is the machine's (or the cgroup-blind host's) RAM. */
-export const totalMemory = (): number => totalmem();
-
 type Env = Readonly<Record<string, string | undefined>>;
-
-const UNITS: Readonly<Record<string, number>> = {
-  '': 1,
-  b: 1,
-  k: 1024,
-  kb: 1024,
-  kib: 1024,
-  m: 1024 ** 2,
-  mb: 1024 ** 2,
-  mib: 1024 ** 2,
-  g: 1024 ** 3,
-  gb: 1024 ** 3,
-  gib: 1024 ** 3,
-};
-
-/**
- * `3g` → 3 GiB. Binary units whatever the spelling, because the reader is sizing against RSS and
- * RSS is pages. `undefined` for anything else — the caller refuses it with the value in the cause,
- * rather than a typo silently meaning "the default".
- */
-export const parseBytes = (raw: string): number | undefined => {
-  // Trimmed first: `\s*` on both sides of an optional unit split one run of spaces two ways, which
-  // was quadratic on a long one.
-  const match = /^(\d+(?:\.\d+)?)\s*([a-z]*)$/i.exec(raw.trim());
-  if (match === null) return undefined;
-  const unit = (match[2] ?? '').toLowerCase();
-  if (!Object.hasOwn(UNITS, unit)) return undefined;
-  const bytes = Math.floor(Number(match[1]) * (UNITS[unit] as number));
-  return Number.isFinite(bytes) && bytes > 0 ? bytes : undefined;
-};
 
 /** Why the width is what it is, in words a step line can print. */
 export interface WorkerPlan {
   readonly workers: number;
+  /** The memory the workers may take: the env override, or `BUDGET_RULE` of the limit. */
   readonly budgetBytes: number;
+  /** What one worker is planned at: measured p95, or `WORKER_BYTES`. */
+  readonly perWorkerBytes: number;
+  readonly cpuWorkers: number;
+  readonly memoryWorkers: number;
   /** Which bound decided the width. */
-  readonly boundBy: 'budget' | 'cpus' | 'max-workers';
-  /** `4 workers (budget 4.0 GB)` — the step line's suffix. */
+  readonly boundBy: 'cpus' | 'memory' | 'max-workers';
+  /** `ci`: a CI runner's whole hardware. `shared`: a budget (`shareBytes`). */
+  readonly mode: 'ci' | 'shared';
+  /** What heavy work may take before the parent's share — the budget the mode line names. */
+  readonly shareBytes: number;
+  readonly memory: MemoryLimit;
+  readonly cpu: CpuLimit;
+  /** `4 workers = min(cpu 4, mem 4.3 GB / 0.9 GB per worker)` — the step line's suffix. */
   readonly reason: string;
+}
+
+/** What a plan is computed from; each defaults to this process's own reading. */
+export interface PlanInput {
+  readonly cpu?: CpuLimit;
+  readonly memory?: MemoryLimit;
+  readonly perWorkerBytes?: number;
+  /** The local core ceiling (`heavy-cores.ts`); passed as `undefined` it is none, as in CI. */
+  readonly coreCap?: number | undefined;
+  readonly env?: Env;
 }
 
 const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1);
 
-/** `memoryBudget`'s default, as every help line and page prints it — derived, never restated. */
-export const BUDGET_RULE = `max(${String(GATE_BUDGET_FLOOR / 1024 ** 3)} GiB, ${String(GATE_BUDGET_SHARE * 100)}% of RAM)`;
+/**
+ * The per-worker figure a plan divides by: the one handed in, else `WORKER_BYTES`. A NaN or a
+ * non-positive figure is a measurement bug upstream, refused here: divided by, it plans 0 or ∞.
+ */
+export function workerFigure(bytes: number | undefined): number {
+  if (bytes === undefined) return WORKER_BYTES;
+  assert(
+    Number.isFinite(bytes) && bytes > 0,
+    `a per-worker figure of ${String(bytes)} bytes is not a positive finite size`,
+    'bunx x heavy status   # then delete worker-peaks.json in the ledger directory it names',
+  );
+  return bytes;
+}
 
-/** The budget a default run plans on: the env override, or `BUDGET_RULE`. */
-export function memoryBudget(total: number = totalMemory(), env: Env = Bun.env): number {
+/**
+ * What one run's workers may take on a host with no cgroup cap, at most: an 8-16 GB laptop's
+ * worth, whatever the box (owner, 2026-11-29: "no repos should eat more than 8-16gb").
+ */
+export const SHARED_BUDGET_BYTES = 10 * 1024 ** 3;
+
+/**
+ * Under a cgroup cap, the most a run plans on however large the cap: the compile-heavy ceiling
+ * (owner, 2026-11-29: 16 GB only for compile-heavy work).
+ */
+export const CGROUP_BUDGET_CAP_BYTES = 16 * 1024 ** 3;
+
+/** `memoryBudget`'s default, as every help line and page prints it — derived, never restated. */
+export const BUDGET_RULE = `on a CI runner the whole memory limit; under a cgroup cap the cap less ${String(CGROUP_MARGIN_BYTES / 1024 ** 3)} GiB, up to ${String(CGROUP_BUDGET_CAP_BYTES / 1024 ** 3)} GiB; elsewhere ${String(LEDGER_SHARE * 100)}% of RAM up to ${String(SHARED_BUDGET_BYTES / 1024 ** 3)} GiB; less ${String(PARENT_RESERVE_BYTES / 2 ** 20)} MiB`;
+
+/** `ci` on a CI runner's own variable (`heavy-env.ts`), else `shared`. */
+export const planMode = (env: Env): WorkerPlan['mode'] => (ciRunner(env) ? 'ci' : 'shared');
+
+/**
+ * The memory heavy work may take before the parent's share: a CI runner's whole limit; else the
+ * ledger's capacity (its override included; with the ledger off, its default share), held to
+ * `CGROUP_BUDGET_CAP_BYTES` under a cgroup cap and `SHARED_BUDGET_BYTES` without one.
+ */
+export function shareBytes(limit: MemoryLimit, env: Env = Bun.env): number {
+  if (planMode(env) === 'ci') return Math.max(0, limit.bytes);
+  const ledgerMb = ledgerCapacityMb(env, limit);
+  const share = ledgerMb > 0 ? ledgerMb * 2 ** 20 : defaultShareBytes(limit);
+  return Math.min(share, limit.source === 'cgroup' ? CGROUP_BUDGET_CAP_BYTES : SHARED_BUDGET_BYTES);
+}
+
+/** The memory a default run's workers plan on: the env override, or `BUDGET_RULE` of `limit`. */
+export function memoryBudget(limit: MemoryLimit = memoryLimit(), env: Env = Bun.env): number {
   const raw = env[MEMORY_BUDGET_ENV];
   if (raw !== undefined && raw.trim() !== '') {
     const bytes = parseBytes(raw);
     if (bytes === undefined) throw new TestBudgetInvalidError(MEMORY_BUDGET_ENV, raw);
     return bytes;
   }
-  return Math.max(GATE_BUDGET_FLOOR, Math.floor(Math.max(0, total) * GATE_BUDGET_SHARE));
+  return Math.max(0, Math.floor(shareBytes(limit, env) - PARENT_RESERVE_BYTES));
 }
 
 const maxWorkersOf = (env: Env): number | undefined => {
@@ -199,34 +238,84 @@ const maxWorkersOf = (env: Env): number | undefined => {
 };
 
 /**
- * `clamp(1..cpus, floor(budget / WORKER_BYTES))`, then `ULTIMATE_TEST_MAX_WORKERS`. Never more
- * workers than cores, never fewer than one. The file-count clamp is `test-passes.ts`'s, because
- * only the caller knows the selection.
+ * `min(cpu, floor(budget / per worker))`, at least one, at most `WORKER_CEILING`, then
+ * `ULTIMATE_TEST_MAX_WORKERS`. The file-count clamp is `test-passes.ts`'s, because only the caller
+ * knows the selection.
  */
-export function workerPlan(
-  cpus: number = availableCpus(),
-  total: number = totalMemory(),
-  env: Env = Bun.env,
-): WorkerPlan {
-  const budgetBytes = memoryBudget(total, env);
-  const cores = Math.max(1, Math.trunc(cpus));
-  const byBudget = Math.max(WORKER_FLOOR, Math.floor(budgetBytes / WORKER_BYTES));
+export function workerPlan(input: PlanInput = {}): WorkerPlan {
+  const env = input.env ?? Bun.env;
+  const cpu = input.cpu ?? cpuLimit();
+  const memory = input.memory ?? memoryLimit();
+  const perWorkerBytes = workerFigure(input.perWorkerBytes);
+  const ceiling = 'coreCap' in input ? input.coreCap : coreCap(env);
+  const budgetBytes = memoryBudget(memory, env);
+  // A CI runner (no local ceiling) is the run's alone and its parent idles while workers run.
+  const parent = ceiling === undefined ? 0 : PARENT_CPUS;
+  const cpuWorkers = Math.min(
+    Math.max(WORKER_FLOOR, Math.trunc(cpu.cpus) - parent),
+    ceiling ?? Number.POSITIVE_INFINITY,
+  );
+  const memoryWorkers = Math.max(WORKER_FLOOR, Math.floor(budgetBytes / perWorkerBytes));
   const cap = maxWorkersOf(env);
-  let workers = Math.min(cores, byBudget, WORKER_CEILING);
-  let boundBy: WorkerPlan['boundBy'] = byBudget <= cores ? 'budget' : 'cpus';
+  let workers = Math.min(cpuWorkers, memoryWorkers, WORKER_CEILING);
+  let boundBy: WorkerPlan['boundBy'] = memoryWorkers <= cpuWorkers ? 'memory' : 'cpus';
   if (cap !== undefined && cap < workers) {
     workers = cap;
     boundBy = 'max-workers';
   }
   const noun = workers === 1 ? 'worker' : 'workers';
-  const why =
-    boundBy === 'max-workers'
-      ? `${MAX_WORKERS_ENV}=${String(cap)}`
-      : boundBy === 'cpus'
-        ? `${String(cores)} cores, budget ${gb(budgetBytes)} GB`
-        : `budget ${gb(budgetBytes)} GB`;
-  return { workers, budgetBytes, boundBy, reason: `${String(workers)} ${noun} (${why})` };
+  const reason =
+    msg('cli.plan.workers', {
+      workers,
+      noun,
+      cpu: cpuWorkers,
+      budget: gb(budgetBytes),
+      perWorker: gb(perWorkerBytes),
+    }) + (boundBy === 'max-workers' ? `, ${MAX_WORKERS_ENV}=${String(cap)}` : '');
+  return {
+    workers,
+    budgetBytes,
+    perWorkerBytes,
+    cpuWorkers,
+    memoryWorkers,
+    boundBy,
+    mode: planMode(env),
+    shareBytes: shareBytes(memory, env),
+    memory,
+    cpu,
+    reason,
+  };
 }
+
+/** `memory limit 10.0 GB (cgroup), 12 cores (machine), mode=shared (budget 10 GB)`: what was read. */
+export const limitsLine = (
+  plan: Pick<WorkerPlan, 'memory' | 'cpu' | 'mode' | 'shareBytes'>,
+): string =>
+  msg('cli.plan.limits', {
+    memory: gb(plan.memory.bytes),
+    memorySource: plan.memory.source,
+    cpus: plan.cpu.cpus,
+    cpuSource: plan.cpu.source,
+    mode:
+      plan.mode === 'ci'
+        ? msg('cli.plan.modeCi')
+        : msg(plan.memory.source === 'cgroup' ? 'cli.plan.modeCgroup' : 'cli.plan.modeShared', {
+            budget: gb(plan.shareBytes),
+          }),
+  });
+
+/**
+ * Re-plan against what the machine can grant NOW: before each batch a parallel run narrows to the
+ * workers `available` memory holds at the measured per-worker figure, never below one.
+ */
+export const liveWidth = (want: number, availableBytes: number, perWorkerBytes: number): number =>
+  Math.max(
+    WORKER_FLOOR,
+    Math.min(
+      want,
+      Math.floor((availableBytes - PARENT_RESERVE_BYTES) / Math.max(1, perWorkerBytes)),
+    ),
+  );
 
 /**
  * A plan cut short by the selection: one worker per file. It read `4 of 6 workers`, and a run the
@@ -242,12 +331,22 @@ export const fileBoundWidth = (files: number, reason: string): string =>
 export const reachedWidth = (peak: number, planned: number, reason: string): string =>
   peak < planned ? msg('cli.test.narrowedWhy', { peak, planned, reason }) : reason;
 
-/** The width alone — `workerPlan(...).workers`. */
+/**
+ * The width alone, for `cpus` cores and `total` bytes with no local core ceiling — the public
+ * shape `@ultimat3/cli` has exported since before the planner read the cgroup, kept as it was.
+ * Its defaults are what this process may use (`cpu-limit.ts`, `memory-limit.ts`).
+ */
 export const defaultWorkers = (
   cpus: number = availableCpus(),
-  total: number = totalMemory(),
+  total: number = memoryLimit().bytes,
   env: Env = Bun.env,
-): number => workerPlan(cpus, total, env).workers;
+): number =>
+  workerPlan({
+    cpu: { cpus, source: 'machine' },
+    memory: { bytes: total, source: 'machine' },
+    coreCap: undefined,
+    env,
+  }).workers;
 
 /**
  * The width for a parallel suite that SHARES the machine — `x verify` runs the static steps beside
@@ -256,7 +355,7 @@ export const defaultWorkers = (
  */
 export const sharedWorkers = (
   cpus: number = availableCpus(),
-  total: number = totalMemory(),
+  total: number = memoryLimit().bytes,
   env: Env = Bun.env,
 ): number => defaultWorkers(cpus, total, env);
 

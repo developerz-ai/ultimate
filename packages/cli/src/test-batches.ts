@@ -72,6 +72,14 @@ export interface BatchedRun {
   readonly output: string;
 }
 
+/** The caller's own `onSpawn` (a step deadline's pid record) and the lease's sampler, both told. */
+const spawned =
+  (options: Parameters<Runner>[1], watch: (pid: number) => void) =>
+  (pid: number): void => {
+    options.onSpawn?.(pid);
+    watch(pid);
+  };
+
 /**
  * Run `batches` one after another — never `Promise.all`, which would put every batch's workers on
  * the machine at once and undo the bound — and keep going after a red one, because the caller
@@ -115,6 +123,9 @@ export async function runBatches(input: {
               ...(lease.fds === undefined || lease.fds.length === 0
                 ? {}
                 : { inheritFds: lease.fds }),
+              ...(lease.watch === undefined
+                ? {}
+                : { onSpawn: spawned(input.options, lease.watch) }),
             },
       );
     } finally {

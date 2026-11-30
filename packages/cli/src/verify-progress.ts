@@ -12,6 +12,7 @@ import type { ReaderOptions } from './output-findings';
 import { fixForReader } from './output-findings';
 import { quoteArg } from './shell-quote';
 import { isTest } from './source-files';
+import type { GateMemoryPlan } from './verify-memory';
 import type { VerifyStepName } from './verify-step';
 
 /**
@@ -93,6 +94,14 @@ export interface VerifyProgressOptions {
   readonly render?: 'json' | 'human';
   /** Who reads the human line's pointer: `x` is not every reader's command. */
   readonly reader?: ReaderOptions;
+  /**
+   * The memory story (`verify-memory.ts`): `plan` is written before the first step — the limit read
+   * and each suite's worker plan — and `watch` samples the tree, its peak written after the last.
+   */
+  readonly memory?: {
+    readonly plan: () => Promise<GateMemoryPlan>;
+    readonly watch: () => () => { readonly line: string; readonly bytes: number };
+  };
 }
 
 /**
@@ -107,6 +116,20 @@ export async function withVerifyProgress<T>(
 ): Promise<T> {
   const clock = options.clock ?? systemClock;
   const running = new Map<string, number>();
+  const human = options.render === 'human';
+  const say = (line: string): void => {
+    try {
+      write(line);
+    } catch {
+      // stderr closed under the gate: the verdict still reaches stdout.
+    }
+  };
+  if (options.memory !== undefined) {
+    const plan = await options.memory.plan();
+    if (human) for (const line of plan.lines) say(line);
+    else say(JSON.stringify({ plan: plan.json }));
+  }
+  const peak = options.memory?.watch();
   const stop = (options.every ?? unrefInterval)(() => {
     if (running.size === 0) return;
     // Inside a timer callback a throw is an uncaught exception: stderr closed under the gate must
@@ -129,5 +152,9 @@ export async function withVerifyProgress<T>(
     });
   } finally {
     stop();
+    if (peak !== undefined) {
+      const { line, bytes } = peak();
+      say(human ? line : JSON.stringify({ peakBytes: bytes }));
+    }
   }
 }

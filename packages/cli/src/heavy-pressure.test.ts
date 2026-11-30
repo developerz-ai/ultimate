@@ -89,7 +89,7 @@ describe('the decision', () => {
 describe('where the gate applies', () => {
   test('on for a local run; off in CI, inside a test run and by the switch', () => {
     expect(cpuGateOn({}, {})).toBe(true);
-    expect(cpuGateOn({ CI: 'true' }, {})).toBe(false);
+    expect(cpuGateOn({ GITHUB_ACTIONS: 'true' }, {})).toBe(false);
     expect(cpuGateOn({ ULTIMATE_HEAVY_CPU: '0' }, {})).toBe(false);
     expect(cpuGateOn({ NODE_ENV: 'test' }, {})).toBe(false);
     expect(cpuGateOn({}, { NODE_ENV: 'test' })).toBe(false);
