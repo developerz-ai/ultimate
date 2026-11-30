@@ -2,16 +2,19 @@
 // the host's RAM only when no cgroup binds. Both planners read this, so both sides are pinned here.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  cgroupLimitBytes,
-  liveAvailableBytes,
-  memoryLimit,
-  parseBytes,
-  usableMemoryBytes,
-} from './memory-limit';
+import { cgroupLimitBytes, liveAvailableBytes, memoryLimit, parseBytes } from './memory-limit';
 
-const files = (table: Record<string, string>) => (path: string) => table[path];
 const GIB = 2 ** 30;
+/** The mounts a host with both hierarchies shows: v2 unified, v1 memory under its own name. */
+const MOUNTS = [
+  '30 24 0:26 / /sys/fs/cgroup rw,nosuid shared:4 - cgroup2 cgroup2 rw',
+  '41 30 0:35 / /sys/fs/cgroup/memory rw,nosuid shared:20 - cgroup cgroup rw,memory',
+].join('\n');
+/** A fake `/proc` and `/sys`; the mounts are present unless the table says otherwise. */
+const files =
+  (table: Record<string, string>) =>
+  (path: string): string | undefined =>
+    path === '/proc/self/mountinfo' && !Object.hasOwn(table, path) ? MOUNTS : table[path];
 
 describe('unit · cgroup v2', () => {
   test('the smallest memory.max along the chain binds, the root included', () => {
@@ -62,10 +65,13 @@ describe('unit · cgroup v1', () => {
 });
 
 describe('unit · the limit a run plans from', () => {
+  // `undefined` is "no cgroup cap", never "read the real one": this test must pass inside a cap.
   test('no cgroup at all falls back to the host figure, and says so', () => {
     expect(cgroupLimitBytes(files({}))).toBeUndefined();
-    expect(usableMemoryBytes(16 * GIB, undefined)).toBe(16 * GIB);
-    expect(memoryLimit(16 * GIB, undefined)).toEqual({ bytes: 16 * GIB, source: 'machine' });
+    expect(memoryLimit(16 * GIB, cgroupLimitBytes(files({})))).toEqual({
+      bytes: 16 * GIB,
+      source: 'machine',
+    });
   });
   test('a cap below the host is the limit, named as the cgroup', () => {
     expect(memoryLimit(45 * GIB, 16 * GIB)).toEqual({ bytes: 16 * GIB, source: 'cgroup' });
@@ -95,6 +101,27 @@ describe('unit · the memory a new worker could get now', () => {
       '/proc/meminfo': `MemAvailable: ${String(2 * 1024 * 1024)} kB\n`,
     });
     expect(liveAvailableBytes(read)).toBe(2 * GIB);
+  });
+  // tmpfs pages count in `file` but are never reclaimed without swap: they stay charged.
+  test('shared memory (tmpfs) in the cache is not counted as free', () => {
+    const read = files({
+      '/proc/self/cgroup': '0::/run\n',
+      '/sys/fs/cgroup/run/memory.max': String(10 * GIB),
+      '/sys/fs/cgroup/run/memory.current': String(7 * GIB),
+      '/sys/fs/cgroup/run/memory.stat': `anon ${String(1 * GIB)}\nfile ${String(6 * GIB)}\nshmem ${String(6 * GIB)}\n`,
+      '/proc/meminfo': `MemAvailable: ${String(30 * 1024 * 1024)} kB\n`,
+    });
+    expect(liveAvailableBytes(read)).toBe(3 * GIB);
+  });
+  test('a v1 memory cgroup constrains the next batch too', () => {
+    const read = files({
+      '/proc/self/cgroup': '4:memory:/run\n',
+      '/sys/fs/cgroup/memory/run/memory.limit_in_bytes': String(8 * GIB),
+      '/sys/fs/cgroup/memory/run/memory.usage_in_bytes': String(7 * GIB),
+      '/sys/fs/cgroup/memory/run/memory.stat': 'total_cache 0\ntotal_shmem 0\n',
+      '/proc/meminfo': `MemAvailable: ${String(30 * 1024 * 1024)} kB\n`,
+    });
+    expect(liveAvailableBytes(read)).toBe(1 * GIB);
   });
   test('no cgroup limit and no meminfo: nothing narrows the run', () => {
     expect(liveAvailableBytes(files({}))).toBe(Number.POSITIVE_INFINITY);

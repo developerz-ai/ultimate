@@ -138,6 +138,8 @@ export const GATE_MESSAGES = {
     '{workers} {noun} = min(cpu {cpu}, mem {budget} GB / {perWorker} GB per worker)',
   'cli.verify.suitePlan': '{suite}: {reason}',
   // The gate's last progress line: the whole process tree's resident peak, as sampled.
+  'cli.verify.peakUnmeasured':
+    'peak memory not measured: this platform has no /proc to sample the process tree from',
   'cli.verify.peak':
     'peak memory {peak} GB (this gate and every process it started, sampled every {seconds} s)',
 } as const;

@@ -55,9 +55,11 @@ export interface FirstRun {
 }
 
 /**
- * The three checks, the compile beside the tests: `tsc` reads its own sandbox copy of `files`
- * (`typecheckScaffold`), so it shares nothing with the scaffold the tests run in, and the slower of
- * the two is the wall time instead of their sum. Biome runs first, before a test can write a file.
+ * The three checks, one after another: Biome first, before a test can write a file; then `tsc` on
+ * its own sandbox copy of `files` (`typecheckScaffold`); then the app's tests. The compile and the
+ * tests ran side by side until 2026-11-29 — the wall time was the slower of the two, but one test
+ * worker then held both (1.3 GB + 1 GB), past what its run was planned at. Serial lowers the
+ * worker's peak to the larger of the two, for the sum of their times.
  */
 export async function firstRun(app: Generated, testPaths: readonly string[]): Promise<FirstRun> {
   const biome = await exec(

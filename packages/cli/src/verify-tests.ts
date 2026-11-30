@@ -39,7 +39,7 @@ import type { ChangedTestSelection, StepOutcome, VerifyContext, VerifyStep } fro
 import { fromExec, fromFindings } from './verify-step';
 import { testStepCommand } from './verify-test-command';
 import { runParallel } from './verify-test-run';
-import { suiteKey, suitePlan } from './worker-peaks';
+import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
 /**
  * The six types are `@ultimat3/testing`'s declaration, not a list restated here: `unitTest`,
@@ -220,15 +220,18 @@ const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome>
       : discoveredFiles.filter((file) => shard.files.includes(file.path));
   if (files.length === 0) return runSerial(ctx, type);
   const env = ctx.env ?? Bun.env;
-  const suite = suiteKey(type, ctx.isolate === true);
+  const suite = suiteKey(ctx.root, type, ctx.isolate === true);
   const plan = ctx.workers === undefined ? await suitePlan(env, suite) : undefined;
   const workers = ctx.workers ?? (plan as WorkerPlan).workers;
   const lease = machineLease(env, {
     cwd: ctx.root,
     label: `verify ${type}`,
     type,
-    suite,
-    ...(plan === undefined ? { exact: true } : { perWorkerBytes: plan.perWorkerBytes }),
+    // Only the whole suite's run is its measurement; a changed-files or sharded slice is not.
+    ...(selected === undefined && shard === undefined ? { suite } : {}),
+    // An explicit width still reserves what one of this suite's workers measurably costs.
+    perWorkerBytes: plan?.perWorkerBytes ?? (await suiteWorkerBytes(env, suite)),
+    ...(plan === undefined ? { exact: true } : {}),
   });
   const widthReason =
     plan === undefined

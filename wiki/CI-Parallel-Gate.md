@@ -252,11 +252,13 @@ job's runner acquisition ahead of every other job, a few seconds.
 
 Each job sizes its own test width the same way the laptop does (`x verify` prints it before its
 first step, e.g. `unit: 4 workers = min(cpu 4, mem 7.3 GB / 1.3 GB per worker)`; `ran 2 at once
-(peak), planned 3` when the machine held it narrower): `min(cpu, memory)`, `As of 2026-11-29` —
-every core on CI, and 50% of the runner's memory limit (cgroup `memory.max`, else RAM) less 704 MiB
-over 1.25 GiB a worker, 1.75 GiB isolated (a CI runner keeps no measured peaks: the ledger is off
-there). On a 16 GB `ubuntu-latest` that is 4 workers. `ULTIMATE_TEST_MEMORY_BUDGET=6g` or `ULTIMATE_TEST_MAX_WORKERS=4` override it; `--workers`
-wins over both. The [machine ledger](Many-Agents) has nothing to share on a one-job VM and is off under `CI`.
+(peak), planned 3` when the machine held it narrower): `min(cpu, memory)`, `As of 2026-11-29`. On
+a CI runner (its provider's own variable, such as `GITHUB_ACTIONS`; `mode=ci`) that is every core,
+and the runner's WHOLE memory limit (cgroup `memory.max`, else RAM) less 704 MiB over 1.25 GiB a
+worker, 1.75 GiB isolated (a runner keeps no measured peaks: the ledger is off there). On a 16 GB
+`ubuntu-latest` that is 4 workers. This repository's `ci.yml` also sets
+`ULTIMATE_TEST_MEMORY_BUDGET=7g`, its own override rather than the default. That variable or
+`ULTIMATE_TEST_MAX_WORKERS=4` overrides the default; `--workers` wins over both. The [machine ledger](Many-Agents) has nothing to share on a one-job VM and is off under `CI`.
 
 ## Skipping the build's duplicate preflight
 

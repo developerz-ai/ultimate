@@ -3,8 +3,15 @@
 // healthy gate go quiet. No test here sleeps.
 
 import { expect, test } from 'bun:test';
+// why: a scratch root of this test's own; Bun ships no mkdtemp.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun ships no tmpdir primitive.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
 import { frozenClock } from '@ultimat3/core';
 import { msg } from './messages';
+import { gateMemoryPlan } from './verify-memory';
 import type { Every } from './verify-progress';
 import {
   elapsedLabel,
@@ -282,4 +289,57 @@ test('the memory plan prints before the first step and the peak after the last',
     { step: 'lint', ok: true, ms: 1 },
   ]);
   expect(json).toContain('peak memory 3.2 GB');
+});
+
+// A test budget that does not parse is the parallel steps' refusal, not the gate's: the real memory
+// hook says it and every step still runs.
+test('a budget override that does not parse never stops the gate before its steps', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'x-verify-memory-'));
+  try {
+    const env = { ULTIMATE_TEST_MEMORY_BUDGET: 'lots' };
+    const lintOnly = async (only: readonly string[]): Promise<string[]> => {
+      const written: string[] = [];
+      await withVerifyProgress(
+        (line) => written.push(line),
+        async ({ onStep }) => {
+          onStep({ name: 'lint', ok: true, durationMs: 1, findings: [] });
+        },
+        {
+          every: fakeEvery().every,
+          render: 'human',
+          memory: { plan: () => gateMemoryPlan({ root, env, only }), watch: () => () => 'peak' },
+        },
+      );
+      return written;
+    };
+    // No parallel suite selected: no test budget is read at all.
+    const lint = await lintOnly(['lint']);
+    expect(lint).toContain('✓ lint 0.0s');
+    expect(lint.join('\n')).not.toContain('X_TEST_BUDGET_INVALID');
+    // A parallel suite selected: the refusal is said, and lint still runs.
+    const both = await lintOnly(['unit', 'lint']);
+    expect(both.some((line) => line.startsWith('X_TEST_BUDGET_INVALID'))).toBe(true);
+    expect(both).toContain('✓ lint 0.0s');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// An explicit `--workers` is the width: a test budget or cap override the steps never read must not
+// be reported against them.
+test('an explicit width previews no plan, so a cap it never reads is not refused', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'x-verify-memory-'));
+  try {
+    const plan = await gateMemoryPlan({
+      root,
+      env: { ULTIMATE_TEST_MAX_WORKERS: '0' },
+      only: ['unit'],
+      workers: 2,
+    });
+    expect(plan.lines.at(-1)).toBe(
+      `unit: ${msg('cli.verify.workers', { workers: 2 })} (--workers)`,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -466,11 +466,12 @@ jobs:
     # 43903381662, unit-1, round-robin shards), ~260 s predicted on the weighted four.
     timeout-minutes: 10
     # One test worker per core. Until 2026-11-29 the default budget was a QUARTER of the machine,
-    # which planned 3 workers here and left a core idle; the default is now half the runner less the
-    # parent (`test-workers.ts`), and CI keeps no core for the parent. The runner is the part's
-    # alone. 7 GiB is 4 x `ISOLATED_WORKER_BYTES` (1.75 GiB; `x.verify.json` isolates, and the
-    # ledger that keeps measured peaks is off under CI), stated so the cores bound the width and
-    # never the memory. `packages (1/3)` has run `cli` — the heaviest files in the corpus — at 4
+    # which planned 3 workers here and left a core idle. On a runner (`GITHUB_ACTIONS`) the
+    # framework's default is now the WHOLE memory limit less 704 MiB (`test-workers.ts`, mode=ci),
+    # and no core is kept for the parent: the runner is the part's alone. The 7 GiB below is this
+    # workflow's own override, not the default: 4 x `ISOLATED_WORKER_BYTES` (1.75 GiB;
+    # `x.verify.json` isolates, and the ledger that keeps measured peaks is off on a runner), stated
+    # so the cores bound the width and never the memory. `packages (1/3)` has run `cli` — the heaviest files in the corpus — at 4
     # isolated workers on this runner since 2026-11-05. Only the parallel suites read it: `live` and `e2e` are one process whatever it says.
     # `scripts/ci-workflow-shape-unit-speed.test.ts` holds the plan it gives to one worker per core.
     env:

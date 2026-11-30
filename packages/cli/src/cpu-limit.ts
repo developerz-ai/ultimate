@@ -15,7 +15,7 @@ const cores = (quota: number | undefined, period: number | undefined): number | 
 /** v2 `cpu.max` is `<quota> <period>`, or `max <period>` for none. */
 const v2Quota = (lines: readonly string[], read: ReadFile): number | undefined =>
   smallest(
-    (v2Chain(lines) ?? []).map((dir) => {
+    (v2Chain(lines, read) ?? []).map((dir) => {
       const [quota, period] = (read(`${dir}/cpu.max`) ?? '').trim().split(/\s+/);
       return cores(numeric(quota), numeric(period));
     }),
@@ -24,7 +24,7 @@ const v2Quota = (lines: readonly string[], read: ReadFile): number | undefined =
 /** v1: `cpu.cfs_quota_us` is `-1` for none, which `numeric` already refuses. */
 const v1Quota = (lines: readonly string[], read: ReadFile): number | undefined =>
   smallest(
-    (v1Chain(lines, 'cpu', 'cpu') ?? []).map((dir) =>
+    (v1Chain(lines, 'cpu', read) ?? []).map((dir) =>
       cores(numeric(read(`${dir}/cpu.cfs_quota_us`)), numeric(read(`${dir}/cpu.cfs_period_us`))),
     ),
   );
@@ -47,10 +47,12 @@ export interface CpuLimit {
   readonly source: 'cgroup' | 'machine';
 }
 
-export const cpuLimit = (
-  machine: number = machineCpus(),
-  quota: number | undefined = cgroupCpuQuota(),
-): CpuLimit =>
+/** The cores from the two readings: no default, so `undefined` always means "no quota". */
+export const cpuLimit = (machine: number, quota: number | undefined): CpuLimit =>
   quota !== undefined && quota <= machine
     ? { cpus: quota, source: 'cgroup' }
     : { cpus: Math.max(1, Math.trunc(machine)), source: 'machine' };
+
+/** This process's own cores: the machine's and the cgroup's quota, read now. */
+export const detectCpuLimit = (read: ReadFile = readOrNothing): CpuLimit =>
+  cpuLimit(machineCpus(), cgroupCpuQuota(read));

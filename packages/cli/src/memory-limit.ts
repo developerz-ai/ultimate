@@ -15,12 +15,12 @@ const V1_UNLIMITED_FLOOR = 2 ** 62;
 
 /** v2: the smallest numeric `memory.max` from the mount root down to this process's cgroup. */
 const v2Limit = (lines: readonly string[], read: ReadFile): number | undefined =>
-  smallest((v2Chain(lines) ?? []).map((dir) => numeric(read(`${dir}/memory.max`))));
+  smallest((v2Chain(lines, read) ?? []).map((dir) => numeric(read(`${dir}/memory.max`))));
 
 /** v1: `memory.limit_in_bytes` along the memory controller's own hierarchy, the sentinel dropped. */
 const v1Limit = (lines: readonly string[], read: ReadFile): number | undefined =>
   smallest(
-    (v1Chain(lines, 'memory', 'memory') ?? []).map((dir) => {
+    (v1Chain(lines, 'memory', read) ?? []).map((dir) => {
       const limit = numeric(read(`${dir}/memory.limit_in_bytes`));
       return limit !== undefined && limit < V1_UNLIMITED_FLOOR ? limit : undefined;
     }),
@@ -38,19 +38,15 @@ export interface MemoryLimit {
   readonly source: 'cgroup' | 'machine';
 }
 
-export const memoryLimit = (
-  host: number = totalmem(),
-  limit: number | undefined = cgroupLimitBytes(),
-): MemoryLimit =>
+/** The limit from the two readings: no default, so `undefined` always means "no cgroup cap". */
+export const memoryLimit = (host: number, limit: number | undefined): MemoryLimit =>
   limit !== undefined && limit <= host
     ? { bytes: limit, source: 'cgroup' }
     : { bytes: host, source: 'machine' };
 
-/** The machine as this process may use it, bytes. */
-export const usableMemoryBytes = (
-  host: number = totalmem(),
-  limit: number | undefined = cgroupLimitBytes(),
-): number => memoryLimit(host, limit).bytes;
+/** This process's own limit: the host's RAM and the cgroup's cap, read now. */
+export const detectMemoryLimit = (read: ReadFile = readOrNothing): MemoryLimit =>
+  memoryLimit(totalmem(), cgroupLimitBytes(read));
 
 /** `MemAvailable` where Linux reports it: reclaimable cache counted as available, as the kernel does. */
 const memAvailable = (read: ReadFile): number | undefined => {
@@ -62,25 +58,64 @@ const memAvailable = (read: ReadFile): number | undefined => {
 export const availableMemoryBytes = (read: ReadFile = readOrNothing): number =>
   memAvailable(read) ?? freemem();
 
-/** What a v2 cgroup dir still grants: its limit less what it holds, page cache (`file`) excluded. */
-const headroom = (dir: string, read: ReadFile): number | undefined => {
-  const limit = numeric(read(`${dir}/memory.max`));
-  const current = numeric(read(`${dir}/memory.current`));
-  if (limit === undefined || current === undefined) return undefined;
-  const file = Number(/^file (\d+)$/m.exec(read(`${dir}/memory.stat`) ?? '')?.[1] ?? 0);
-  return Math.max(0, limit - (current - file));
+/** A `memory.stat` counter, bytes; 0 when absent. */
+const stat = (text: string, key: string): number =>
+  Number(new RegExp(`^${key} (\\d+)$`, 'm').exec(text)?.[1] ?? 0);
+
+/**
+ * What a cgroup dir still grants: its limit less what it holds, the reclaimable page cache excluded.
+ * Shared memory (tmpfs, `shmem`) is counted in the cache figure but never reclaimed without swap,
+ * so it stays charged: a 10 GiB cap holding 6 GiB of tmpfs has 4 GiB left, not 10.
+ */
+const headroom = (
+  limit: number | undefined,
+  usage: number | undefined,
+  cache: number,
+  shmem: number,
+): number | undefined =>
+  limit === undefined || usage === undefined
+    ? undefined
+    : Math.max(0, limit - (usage - Math.max(0, cache - shmem)));
+
+/** v2: `memory.max` less `memory.current`, `file` the cache and `shmem` its unreclaimable part. */
+const v2Headroom = (dir: string, read: ReadFile): number | undefined => {
+  const text = read(`${dir}/memory.stat`) ?? '';
+  return headroom(
+    numeric(read(`${dir}/memory.max`)),
+    numeric(read(`${dir}/memory.current`)),
+    stat(text, 'file'),
+    stat(text, 'shmem'),
+  );
+};
+
+/** v1: `memory.limit_in_bytes` less `memory.usage_in_bytes`; the hierarchical cache counters. */
+const v1Headroom = (dir: string, read: ReadFile): number | undefined => {
+  const limit = numeric(read(`${dir}/memory.limit_in_bytes`));
+  const text = read(`${dir}/memory.stat`) ?? '';
+  return headroom(
+    limit !== undefined && limit < V1_UNLIMITED_FLOOR ? limit : undefined,
+    numeric(read(`${dir}/memory.usage_in_bytes`)),
+    stat(text, 'total_cache'),
+    stat(text, 'total_shmem'),
+  );
 };
 
 /**
  * Memory a new worker could get NOW: the least of the machine's `MemAvailable` and every capped
- * cgroup's headroom along this process's chain. Read before each batch, so a run beside a step
- * that grew narrows instead of pushing its cage into the OOM killer. Infinite when nothing reports.
+ * cgroup's headroom along this process's chain, v2 and v1. Read when a batch is admitted, so a
+ * run beside a step that grew narrows instead of pushing its cage into the OOM killer. Infinite
+ * when nothing reports.
  */
-export const liveAvailableBytes = (read: ReadFile = readOrNothing): number =>
-  smallest([
-    memAvailable(read),
-    ...(v2Chain(cgroupLines(read)) ?? []).map((dir) => headroom(dir, read)),
-  ]) ?? Number.POSITIVE_INFINITY;
+export const liveAvailableBytes = (read: ReadFile = readOrNothing): number => {
+  const lines = cgroupLines(read);
+  return (
+    smallest([
+      memAvailable(read),
+      ...(v2Chain(lines, read) ?? []).map((dir) => v2Headroom(dir, read)),
+      ...(v1Chain(lines, 'memory', read) ?? []).map((dir) => v1Headroom(dir, read)),
+    ]) ?? Number.POSITIVE_INFINITY
+  );
+};
 
 const UNITS: Readonly<Record<string, number>> = {
   '': 1,
