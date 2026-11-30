@@ -38,15 +38,10 @@ import {
 import { runShards } from './test-shards';
 import { machineLease } from './test-slots';
 import type { WorkerPlan } from './test-workers';
-import {
-  availableCpus,
-  SERIAL_TYPES,
-  totalMemory,
-  WORKER_CEILING,
-  workerPlan,
-} from './test-workers';
+import { SERIAL_TYPES, WORKER_CEILING } from './test-workers';
 import { readVerifyFloor } from './verify-floor';
 import type { TestType } from './verify-tests';
+import { suiteKey, suitePlan } from './worker-peaks';
 
 /**
  * `--workers`. `Number.parseInt` alone accepted `4abc` and `4.9` as four, while `cmd-verify.ts`'s
@@ -229,11 +224,11 @@ export const testCommand: CliCommand = {
     }
     const files = sample === undefined ? selected : sampleFiles(selected, sample);
     const explicit = readWorkers(ctx.args);
-    const plan =
-      explicit === undefined ? workerPlan(availableCpus(), totalMemory(), ctx.env) : undefined;
-    const requested = explicit ?? (plan as WorkerPlan).workers;
     const floor = await readVerifyFloor(ctx.cwd);
     const isolate = flagBool(ctx.args, 'isolate') || floor?.isolate === true;
+    const suite = suiteKey(type, isolate);
+    const plan = explicit === undefined ? await suitePlan(ctx.env, suite) : undefined;
+    const requested = explicit ?? (plan as WorkerPlan).workers;
     // A serial type is one worker whatever `--workers` says. `test-passes.ts` makes the same call
     // off the FILES, which is what decides which files really run one at a time; this keeps the
     // width the run reports and reproduces with the one it ran at.
@@ -256,7 +251,8 @@ export const testCommand: CliCommand = {
               cwd: ctx.cwd,
               label: type === undefined ? 'x test' : `x test ${type}`,
               ...(type === undefined ? {} : { type }),
-              ...(plan === undefined ? { exact: true } : {}),
+              suite,
+              ...(plan === undefined ? { exact: true } : { perWorkerBytes: plan.perWorkerBytes }),
             }),
           )),
       ...(filter === undefined ? {} : { filter }),

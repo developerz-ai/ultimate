@@ -1,4 +1,5 @@
-// The inputs admission is computed from: the cgroup bound, the capacity, the core cap.
+// The inputs admission is computed from: the capacity, the core cap. The cgroup bound is
+// `memory-limit.test.ts`'s.
 
 import { describe, expect, test } from 'bun:test';
 import { defaultLedgerDir, describeEntry } from './heavy';
@@ -9,38 +10,29 @@ import {
   nativeToolEnv,
   parseRunnable,
 } from './heavy-cores';
-import { isCi } from './heavy-env';
+import { CI_RUNNER_ENV, ciRunner, isCi } from './heavy-env';
 import { flockBinding } from './heavy-flock';
-import {
-  availableMemoryBytes,
-  cgroupLimitBytes,
-  ledgerCapacityMb,
-  usableMemoryBytes,
-} from './heavy-memory';
+import { CGROUP_MARGIN_BYTES, ledgerCapacityMb } from './heavy-memory';
+import { availableMemoryBytes } from './memory-limit';
 import { raceDeadline } from './verify-deadline';
 
 const files = (table: Record<string, string>) => (path: string) => table[path];
 const GIB = 2 ** 30;
+const host = (gib: number) => ({ bytes: gib * GIB, source: 'machine' as const });
+const capped = (gib: number) => ({ bytes: gib * GIB, source: 'cgroup' as const });
 
 describe('memory', () => {
-  test('the smallest memory.max along the chain binds, the root included', () => {
-    const read = files({
-      '/proc/self/cgroup': '0::/a/b\n',
-      '/sys/fs/cgroup/memory.max': String(8 * GIB),
-      '/sys/fs/cgroup/a/memory.max': String(2 * GIB),
-      '/sys/fs/cgroup/a/b/memory.max': 'max\n',
-    });
-    expect(cgroupLimitBytes(read)).toBe(2 * GIB);
-    expect(usableMemoryBytes(16 * GIB, cgroupLimitBytes(read))).toBe(2 * GIB);
-  });
-  test('no cgroup v2 means the host figure', () => {
-    expect(cgroupLimitBytes(files({}))).toBeUndefined();
-    expect(usableMemoryBytes(16 * GIB, undefined)).toBe(16 * GIB);
-  });
   test('the capacity is half, an override replaces it, and 0 is off', () => {
-    expect(ledgerCapacityMb({}, 32 * GIB)).toBe(16_384);
-    expect(ledgerCapacityMb({ ULTIMATE_HEAVY_MEMORY: '8g' }, 32 * GIB)).toBe(8192);
-    expect(ledgerCapacityMb({ ULTIMATE_HEAVY_MEMORY: '0' }, 32 * GIB)).toBe(0);
+    expect(ledgerCapacityMb({}, host(32))).toBe(16_384);
+    expect(ledgerCapacityMb({ ULTIMATE_HEAVY_MEMORY: '8g' }, host(32))).toBe(8192);
+    expect(ledgerCapacityMb({ ULTIMATE_HEAVY_MEMORY: '0' }, host(32))).toBe(0);
+  });
+  // A cgroup cap is the run's own budget: the whole of it less the measured margin, never half.
+  test('under a cgroup cap the ledger admits the cap less the margin', () => {
+    expect(ledgerCapacityMb({}, capped(10))).toBe((10 * GIB - CGROUP_MARGIN_BYTES) / 2 ** 20);
+    expect(ledgerCapacityMb({}, capped(8))).toBe((8 * GIB - CGROUP_MARGIN_BYTES) / 2 ** 20);
+    // An override still wins.
+    expect(ledgerCapacityMb({ ULTIMATE_HEAVY_MEMORY: '3g' }, capped(10))).toBe(3072);
   });
   test('a bad override is coded', () => {
     expect(() => ledgerCapacityMb({ ULTIMATE_HEAVY_MEMORY: 'lots' })).toThrow(
@@ -63,9 +55,23 @@ describe('cores', () => {
     expect(coreCap({}, 8, 5)).toBe(3);
     expect(coreCap({}, 8, 85)).toBe(BUSY_CORE_FLOOR);
   });
-  test('CI has no ceiling and an override wins', () => {
-    expect(coreCap({ CI: 'true' }, 8, 85)).toBeUndefined();
+  test('a CI runner has no ceiling and an override wins', () => {
+    expect(coreCap({ GITHUB_ACTIONS: 'true' }, 8, 85)).toBeUndefined();
     expect(coreCap({ ULTIMATE_HEAVY_CORES: '6' }, 8, 85)).toBe(6);
+  });
+  // A dev shell or an agent fleet may export CI=true; only the runner's own variable means the
+  // whole machine is this run's (owner, 2026-11-30).
+  test('a plain CI=true is a shared box: it keeps the local ceiling', () => {
+    expect(coreCap({ CI: 'true' }, 8, 0)).toBe(LOCAL_CORE_CAP);
+  });
+  test("a CI runner is named by its provider's own variable", () => {
+    expect(ciRunner({ GITHUB_ACTIONS: 'true' })).toBe(true);
+    expect(ciRunner({ GITLAB_CI: 'true' })).toBe(true);
+    expect(ciRunner({ BUILDKITE: 'true' })).toBe(true);
+    expect(ciRunner({ CI: 'true' })).toBe(false);
+    expect(ciRunner({ GITHUB_ACTIONS: 'false' })).toBe(false);
+    expect(ciRunner({ GITHUB_ACTIONS: '' })).toBe(false);
+    for (const name of CI_RUNNER_ENV) expect(ciRunner({ [name]: 'true' })).toBe(true);
   });
   test('CI is off for its false spellings', () => {
     expect(isCi({ CI: 'false' })).toBe(false);

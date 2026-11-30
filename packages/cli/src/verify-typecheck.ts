@@ -8,6 +8,7 @@
 // hashes, so it cannot be fooled by a date. A root WITH references still runs `-b` and keeps
 // that exposure: after a dependency upgrade there, start over with a clean build.
 
+import { TSC_BUILDERS } from './heavy-weights';
 import type { Finding } from './output';
 import { checkRootReferences } from './tsconfig-references';
 import { incompleteReferenceFindings } from './typecheck-references';
@@ -33,7 +34,10 @@ export const usesProjectReferences = async (root: string): Promise<boolean> =>
  * (every scaffolded app) is ONE program, and `-p .` is the content-hashed check of it.
  */
 export async function typecheckArgs(root: string, bin: string): Promise<readonly string[]> {
-  const mode = (await usesProjectReferences(root)) ? ['-b'] : ['-p', '.'];
+  // `-b` builds projects concurrently, a whole program each: bounded to `TSC_BUILDERS`, its peak.
+  const mode = (await usesProjectReferences(root))
+    ? ['-b', '--builders', String(TSC_BUILDERS)]
+    : ['-p', '.'];
   return [bin, ...mode, '--pretty', 'false'];
 }
 

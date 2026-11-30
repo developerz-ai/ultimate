@@ -3,7 +3,13 @@
 
 import { DEFAULT_BASE_HELP } from './affected-base';
 import type { CommandSpec } from './parse';
-import { BUDGET_RULE, WORKER_BYTES, WORKER_CEILING, WORKER_FLOOR } from './test-workers';
+import {
+  BUDGET_RULE,
+  ISOLATED_WORKER_BYTES,
+  WORKER_BYTES,
+  WORKER_CEILING,
+  WORKER_FLOOR,
+} from './test-workers';
 
 /**
  * `run` is the gate (and what a bare `x verify` means); `merge` folds CI parts into its verdict;
@@ -30,7 +36,7 @@ export const verifySpec: CommandSpec = {
       name: 'workers',
       type: 'string',
       subcommands: ['run'],
-      summary: `test processes per parallel step (default: one per ${WORKER_BYTES / 2 ** 30} GiB of a ${BUDGET_RULE} budget, at most one per core; ULTIMATE_TEST_MEMORY_BUDGET and ULTIMATE_TEST_MAX_WORKERS override; min ${WORKER_FLOOR}, max ${WORKER_CEILING})`,
+      summary: `test processes per parallel step (default: min(cores, less one for the parent off CI; ${BUDGET_RULE}, over each worker's measured p95 peak, ${WORKER_BYTES / 2 ** 30} GiB, ${ISOLATED_WORKER_BYTES / 2 ** 30} GiB isolated, until measured); ULTIMATE_TEST_MEMORY_BUDGET and ULTIMATE_TEST_MAX_WORKERS override; min ${WORKER_FLOOR}, max ${WORKER_CEILING})`,
     },
     {
       name: 'only',

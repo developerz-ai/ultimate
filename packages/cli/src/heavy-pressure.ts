@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { runnableTasks } from './heavy-cores';
 import type { HeavyEnv } from './heavy-env';
-import { HEAVY_CPU_ENV, isCi } from './heavy-env';
+import { ciRunner, HEAVY_CPU_ENV } from './heavy-env';
 import { msg } from './messages';
 
 /**
@@ -92,7 +92,7 @@ export function cpuAdmission(input: {
  * on; `ambient` is this process's own env), and off with `ULTIMATE_HEAVY_CPU=0`.
  */
 export function cpuGateOn(env: HeavyEnv, ambient: HeavyEnv = Bun.env): boolean {
-  if (isCi(env) || env[HEAVY_CPU_ENV] === '0') return false;
+  if (ciRunner(env) || env[HEAVY_CPU_ENV] === '0') return false;
   return env['NODE_ENV'] !== 'test' && ambient['NODE_ENV'] !== 'test';
 }
 

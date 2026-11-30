@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { exec } from './exec';
+import { TSC_BUILDERS } from './heavy-weights';
 import { typecheckArgs, usesProjectReferences } from './verify-typecheck';
 
 const TSC = join(import.meta.dir, '../../../node_modules/.bin/tsc');
@@ -37,7 +38,15 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
       await Bun.write(join(root, 'tsconfig.json'), '{ "include": ["src"] }');
       expect(await usesProjectReferences(root)).toBe(false);
       await Bun.write(join(root, 'tsconfig.json'), '// solution\n{ "references": [] }');
-      expect(await typecheckArgs(root, 'tsc')).toEqual(['tsc', '-b', '--pretty', 'false']);
+      // `-b` is bounded to TSC_BUILDERS concurrent projects: each holds a whole program.
+      expect(await typecheckArgs(root, 'tsc')).toEqual([
+        'tsc',
+        '-b',
+        '--builders',
+        String(TSC_BUILDERS),
+        '--pretty',
+        'false',
+      ]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

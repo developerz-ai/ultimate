@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { TSC_BUILDERS } from '../packages/cli/src/heavy-weights';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { referenceRefusal, tee, typecheckArgv } from './typecheck-locked';
 
@@ -25,7 +26,26 @@ describe('unit · bun run typecheck', () => {
   });
 
   test('flags reach the compiler after its own', () => {
-    expect(typecheckArgv('tsc', ['--force'])).toEqual(['tsc', '-b', '--pretty', '--force']);
+    expect(typecheckArgv('tsc', ['--force'])).toEqual([
+      'tsc',
+      '-b',
+      '--builders',
+      String(TSC_BUILDERS),
+      '--pretty',
+      '--force',
+    ]);
+  });
+
+  // A whole-repo `tsc -b` holds one program per concurrent builder: at the default width it peaked
+  // at 8.2 GB cold, at TSC_BUILDERS 3.4 GB (`heavy-weights.ts`). A caller's own width still wins.
+  test('the build width is bounded, unless the caller names one', () => {
+    expect(typecheckArgv('tsc', ['--builders', '6'])).toEqual([
+      'tsc',
+      '-b',
+      '--pretty',
+      '--builders',
+      '6',
+    ]);
   });
 
   // #1408: `tsc -b` blamed `b` with TS6305 for a declaration of `a`'s that is gone. The root script

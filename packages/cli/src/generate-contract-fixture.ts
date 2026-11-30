@@ -64,16 +64,15 @@ export async function firstRun(app: Generated, testPaths: readonly string[]): Pr
     [join(workspaceRoot(), 'node_modules/.bin/biome'), 'check', 'apps/web', 'app.config.ts'],
     { cwd: app.root },
   );
-  const [report, tests] = await Promise.all([
-    typecheckScaffold({ files: app.files, app: APP }),
-    // Running needs the packages by name: `tsc` resolves through its overlay, Bun through these.
-    linkWorkspace(app.root).then(() =>
-      exec([process.execPath, 'test', ...testPaths], {
-        cwd: app.root,
-        env: { NODE_ENV: 'test' },
-      }),
-    ),
-  ]);
+  // One after the other: a `tsc` of the scaffold (1.3 GB) beside the app's own `bun test` (1 GB)
+  // doubled what one test worker holds, past the per-worker figure its run was planned at.
+  const report = await typecheckScaffold({ files: app.files, app: APP });
+  // Running needs the packages by name: `tsc` resolves through its overlay, Bun through these.
+  await linkWorkspace(app.root);
+  const tests = await exec([process.execPath, 'test', ...testPaths], {
+    cwd: app.root,
+    env: { NODE_ENV: 'test' },
+  });
   return {
     diagnostics: formatDiagnostics(report.diagnostics),
     lint: `${biome.stdout}${biome.stderr}`,
