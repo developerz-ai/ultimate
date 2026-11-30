@@ -29,6 +29,7 @@ import {
 } from './data-table-view';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
+import { bindLongPress } from './long-press';
 import { Pagination } from './Pagination';
 import { Skeleton } from './Skeleton';
 import { type ListSelection, selectionControls } from './selection-control';
@@ -106,6 +107,12 @@ export interface DataTableCallbackProps<Row> extends DataTableBaseProps<Row> {
    * the table. Set for the table's life: a table does not grow a column mid-render.
    */
   selection?: ListSelection<Row> | undefined;
+  /**
+   * A finger held still on a row (`LONG_PRESS_MS`), bound as a `Board` card's long press is: touch
+   * only, never a short tap, a drag or a mouse; the lift's own click is swallowed, a keyboard click
+   * never is. Read when the press fires, with the row as it is then. Set for the table's life.
+   */
+  onRowLongPress?: ((row: Row) => void) | undefined;
   hrefFor?: undefined;
   sortHrefFor?: undefined;
   firstHref?: undefined;
@@ -127,6 +134,7 @@ export interface DataTableLinkProps<Row> extends DataTableBaseProps<Row> {
   onCursor?: undefined;
   onSortChange?: undefined;
   onFirst?: undefined;
+  onRowLongPress?: undefined;
 }
 
 export type DataTableProps<Row> = DataTableCallbackProps<Row> | DataTableLinkProps<Row>;
@@ -215,11 +223,24 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
     </td>
   );
 
+  /** Read once, like the selection column: a row binds its press when it is built. */
+  const pressable = props.onRowLongPress !== undefined;
+  /** A row that leaves while the finger is still down takes its pending press with it. */
+  const bindPress =
+    (row: Accessor<Row>) =>
+    (el: HTMLTableRowElement): void =>
+      rt.onCleanup(bindLongPress(el, () => props.onRowLongPress?.(row())));
+
   /** One `<tr>` per key, built once; only what reads `row()` redraws when its object changes. */
   const rowNode = (row: Accessor<Row>, key: string): JSX.Element => {
     const more = moreColumn(props.columns);
     return (
-      <tr role={TABLE_ROLES.row} class={styles['row']} data-row={key}>
+      <tr
+        role={TABLE_ROLES.row}
+        class={styles['row']}
+        data-row={key}
+        ref={pressable ? bindPress(row) : undefined}
+      >
         {selectable ? selectCell(select.box(row, key)) : null}
         {props.columns.map((column) => (
           <td
