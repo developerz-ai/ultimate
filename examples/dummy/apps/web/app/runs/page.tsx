@@ -233,7 +233,11 @@ export const config = defineRoute({
   // measured: 253549 B (2026-11-30; x build --target static) — why: the client router +210 B
   // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
   // and the island's `Input` / `Textarea` take `autofocus`. Raised 247.4kb → 248kb.
-  budget: { js: '248kb' },
+  // measured: 253990 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 248kb → 248.5kb.
+  budget: { js: '248.5kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await memberQueries.runConnections({ orgId: useActor().orgId }),
