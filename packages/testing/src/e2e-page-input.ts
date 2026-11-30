@@ -1,10 +1,10 @@
-// Key presses and the console, for the page an e2e test holds. Free functions over `PageLike`
-// rather than members of it, so no implementation of that interface has to grow: each reaches the
-// browser port `e2ePage()` was built over, and refuses by name when that port cannot.
+// Key presses, the window and the console, for the page an e2e test holds. Free functions over
+// `PageLike` rather than members of it, so no implementation of that interface has to grow: each
+// reaches the browser port `e2ePage()` was built over, and refuses by name when that port cannot.
 
 import type { E2eConsoleMessage } from './e2e-console';
 import { E2eConsoleErrorsError } from './e2e-errors';
-import type { E2eBrowserPage } from './e2e-page';
+import type { E2eBrowserPage, TabViewport } from './e2e-page';
 import { FixtureUnavailableError } from './errors';
 import type { PageLike } from './test-types';
 
@@ -32,12 +32,23 @@ const portOf = (page: PageLike, call: string, member: string): E2eBrowserPage =>
 
 /**
  * A REAL key press at whatever has focus, so its default action runs (Tab moves focus, Enter
- * submits): a key name (`Tab`, `Enter`, `Escape`, the arrows …), one letter or digit, or a chord
- * with modifiers held (`Shift+Tab`, `Control+k`, `Meta+Shift+Enter`).
+ * submits): a key name (`Tab`, `Enter`, `Escape`, the arrows …), one printable ASCII character
+ * (`?` presses Slash with Shift held, as a US keyboard does), or a chord with modifiers held
+ * (`Shift+Tab`, `Control+k`, `Meta+Shift+Enter`).
  */
 export async function pressKey(page: PageLike, key: string): Promise<void> {
   const port = portOf(page, 'pressKey', 'press');
   await port.press?.(key);
+}
+
+/**
+ * The page's window, from the next layout: `{ width, height }` in screen px, and `zoom` as a
+ * person's browser zoom — `{ width: 1280, height: 800, zoom: 2 }` is the 200% check, a 640 CSS px
+ * layout at twice the pixels. Not a phone: no touch, no mobile viewport.
+ */
+export async function setViewport(page: PageLike, size: TabViewport): Promise<void> {
+  const port = portOf(page, 'setViewport', 'viewport');
+  await port.viewport?.(size);
 }
 
 /**

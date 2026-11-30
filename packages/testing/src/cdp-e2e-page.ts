@@ -14,7 +14,7 @@ import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { keyEvents } from './cdp-key-press';
 import { registerTabPort } from './cdp-ports';
-import type { AxTreeRequest, E2eBrowserPage } from './e2e-page';
+import type { AxTreeRequest, E2eBrowserPage, TabViewport } from './e2e-page';
 
 /** What the page threw, when `Runtime.evaluate` answered with an exception rather than a value. */
 const thrownIn = (result: Record<string, unknown> | undefined): string | undefined => {
@@ -67,6 +67,13 @@ export interface E2eTab extends E2eBrowserPage {
    */
   scripting(enabled: boolean): Promise<void>;
   /**
+   * THIS tab's window (`Emulation.setDeviceMetricsOverride`), from the next layout: `width` and
+   * `height` in screen px, and `zoom` as a person's browser zoom — 2 lays a 1280 px window out at
+   * 640 CSS px with twice the pixels, which is what a 200% check is. Not a phone: no touch, no
+   * mobile viewport meta. Width, height and zoom outside a real window refuse by name.
+   */
+  viewport(size: TabViewport): Promise<void>;
+  /**
    * A REAL click: the pointer moved to the element's centre, pressed and released through
    * `Input.dispatchMouseEvent`, so the browser hit-tests it as it would a person's — and anything
    * painted over the element (a view transition's overlay, a modal) receives it instead. `click()`
@@ -83,9 +90,10 @@ export interface E2eTab extends E2eBrowserPage {
   /**
    * A REAL key press (`Input.dispatchKeyEvent`, down then up) at whatever has focus, so its default
    * action runs: Tab moves focus, which a dispatched `KeyboardEvent` never does. A name in
-   * `PRESS_KEYS` or one ASCII letter or digit, optionally after modifiers held for it:
+   * `PRESS_KEYS` or one printable ASCII character but `+`, optionally after modifiers held for it:
    * `Shift+Tab`, `Control+k`, `Meta+Shift+Enter` (`Alt`, `Control`, `Meta`, `Shift`). Shift makes
-   * the key a US keyboard would (`Shift+a` is `A`, `Shift+1` is `!`).
+   * the key a US keyboard would (`Shift+a` is `A`, `Shift+1` is `!`, `Shift+/` is `?`), and a
+   * shifted character presses its key with Shift held (`?` is `Shift+/`).
    */
   press(key: string): Promise<void>;
   /** Required on a tab: the audit of every `e2eTest` reads it (`e2e-a11y-run.ts`). */
@@ -98,6 +106,10 @@ export interface E2eTab extends E2eBrowserPage {
   indexedDbNames(): Promise<readonly string[]>;
   close(): Promise<void>;
 }
+
+/** Each dimension a whole number of px a window can have; zoom one a browser offers. */
+const VIEWPORT_MAX_PX = 10_000;
+const ZOOM_RANGE = [0.25, 5] as const;
 
 /** A viewport point in CSS px, as `getBoundingClientRect()` answers it. */
 export interface TouchPoint {
@@ -381,6 +393,30 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         out.push({ ...node, ...described });
       }
       return out;
+    },
+    async viewport(size: TabViewport): Promise<void> {
+      const zoom = size.zoom ?? 1;
+      const px = (n: number): boolean => Number.isInteger(n) && n > 0 && n <= VIEWPORT_MAX_PX;
+      if (
+        !px(size.width) ||
+        !px(size.height) ||
+        !(zoom >= ZOOM_RANGE[0] && zoom <= ZOOM_RANGE[1])
+      ) {
+        throw new CdpCallFailedError({
+          method: `viewport(${JSON.stringify(size)})`,
+          detail: `width and height are whole px from 1 to ${String(VIEWPORT_MAX_PX)}, zoom from ${String(ZOOM_RANGE[0])} to ${String(ZOOM_RANGE[1])}`,
+        });
+      }
+      await send(
+        'Emulation.setDeviceMetricsOverride',
+        {
+          width: Math.round(size.width / zoom),
+          height: Math.round(size.height / zoom),
+          deviceScaleFactor: zoom,
+          mobile: false,
+        },
+        sessionId,
+      );
     },
     async scripting(enabled: boolean): Promise<void> {
       await send('Emulation.setScriptExecutionDisabled', { value: !enabled }, sessionId);
