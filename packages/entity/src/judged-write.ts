@@ -1,8 +1,7 @@
-// Single responsibility: a write whose RESULT the app still has to judge. A rule with no CHECK
-// (`kind: 'assert'`) is asserted on the rows a statement returned — after it was sent — so outside
-// a transaction the violating row was committed and the refusal arrived too late to matter. A
-// FILTERED write judges only the rules its patch can move: an app-only rule reading no column the
-// patch sets keeps the stored row's verdict, given when that row was written.
+// Single responsibility: a write whose RESULT the app still has to judge, and which rules it judges.
+// A rule with no CHECK is asserted on the rows a statement returned, so the write runs in a
+// transaction the refusal rolls back. A filtered write judges only the rules its patch can move: an
+// app-only rule reading no column the patch sets keeps the stored row's verdict.
 
 import { type DbClient, withTransaction } from '@ultimat3/db';
 import { columnFor, columnName, moneyColumns } from './column';

@@ -1,8 +1,7 @@
-// Entity conformance · which app-only rules a FILTERED write judges: only the ones reading a column
-// its patch sets. A rule the patch leaves alone keeps the stored row's verdict, so a stored row that
-// rule would now refuse still takes a patch elsewhere; a patch naming the rule's column is refused,
-// and no row moves. `rejecting` turns the rule against every row, the way a tightened rule meets
-// rows written under the old one.
+// Entity conformance · which app-only rules a FILTERED write judges: only those reading a column its
+// patch sets. A stored row the rule would now refuse still takes a patch elsewhere; a patch naming
+// the rule's column is refused and no row moves. `rejecting` turns the rule against every row, the
+// way a tightened rule meets rows written under the old one.
 
 import { expect } from 'bun:test';
 import { entity, integer, invariant, text, timestamp, uuid } from '@ultimat3/entity';
