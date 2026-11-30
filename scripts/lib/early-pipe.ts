@@ -4,8 +4,8 @@
 // continue on the next line after its `|` or a trailing `\`.
 
 /**
- * A single-quoted span: text, never a pipeline. A double-quoted one is read as code, since a
- * command substitution inside it (`"$(a | head -1)"`) may hold quotes of its own.
+ * A single-quoted span, blanked to a space: text, never a pipeline. A double-quoted one is read as
+ * code, since a command substitution inside it (`"$(a | head -1)"`) may hold quotes of its own.
  */
 const SINGLE_QUOTED = /'[^']*'/g;
 /** A comment, at a line's start or after whitespace (`$#` and `a#b` are not comments). */
@@ -17,7 +17,7 @@ const INTO_HEAD = /(?<!\|)\|(?!\|)\s*head\b/;
 export function pipesIntoHead(script: string): boolean {
   const code = script
     .split('\n')
-    .map((line) => line.replace(SINGLE_QUOTED, "''").replace(COMMENT, '$1'))
+    .map((line) => line.replace(SINGLE_QUOTED, ' ').replace(COMMENT, '$1'))
     .join('\n')
     .replace(/\\\n/g, ' ')
     .replace(/\|[ \t]*\n/g, '| ');
