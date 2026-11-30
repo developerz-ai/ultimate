@@ -1,14 +1,29 @@
-// The refusal a hand-written `Repo` answers `lock` and `lockKey` with. They are optional on the
-// contract so such a driver still compiles, which is exactly why the typed handle has to say so.
+// The refusals the typed handle's locks answer with: a hand-written `Repo` without `lock`, `lockKey`,
+// `lockKeys`, `holdKey` or `holdKeys` (optional on the contract so such a driver still compiles,
+// which is exactly why the handle has to say so), and a `holdKey` with no transaction to hold to.
 
 import { EntityError } from './entity-error';
 
 export const lockUnsupported = (
   entityName: string,
-  method: 'lock' | 'lockKey' | 'lockKeys',
+  method: 'lock' | 'lockKey' | 'lockKeys' | 'holdKey' | 'holdKeys',
 ): EntityError =>
   new EntityError({
     code: 'X_LOCK_UNSUPPORTED',
-    cause: `${entityName}.${method}() reached a repository that does not implement it: a hand-written driver, which the contract lets omit both`,
-    fix: 'database(entities, { driver: postgresDriver() })   # the shipped driver has both; a hand-written Repo implements lock, lockKey and lockKeys',
+    cause: `${entityName}.${method}() reached a repository that does not implement it: a hand-written driver, which the contract lets omit`,
+    fix: 'database(entities, { driver: postgresDriver() })   # the shipped driver has every one; a hand-written Repo implements lock, lockKey, lockKeys, holdKey and holdKeys',
+  });
+
+/**
+ * `holdKey`/`holdKeys` outside a transaction: a transaction-scoped lock taken in autocommit is
+ * released by the same statement's implicit COMMIT, so it would read as a lock and hold nothing.
+ */
+export const lockHeldOutsideTx = (
+  entityName: string,
+  method: 'holdKey' | 'holdKeys',
+): EntityError =>
+  new EntityError({
+    code: 'X_LOCK_HOLD_OUTSIDE_TX',
+    cause: `${entityName}.${method}() was called with no open transaction, so its transaction-scoped lock would be released the moment it was taken`,
+    fix: `withTransaction(async () => { await db.${entityName}.${method}(${method === 'holdKey' ? "'k'" : "['k']"}); … })   # or db.${entityName}.${method === 'holdKey' ? 'lockKey' : 'lockKeys'}(…, fn), which opens its own`,
   });

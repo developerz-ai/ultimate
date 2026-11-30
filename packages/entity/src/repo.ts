@@ -267,6 +267,14 @@ export interface Repo<T = unknown> {
     fn: (tx: Tx) => Promise<R> | R,
     options?: RepoOptions,
   ): Promise<R>;
+  /**
+   * `lockKey`'s lock (same table, tenant and hashing) taken in the caller's OPEN transaction and
+   * held to its root's end, with no callback and no savepoint of its own: one statement on
+   * Postgres. Outside a transaction it is `X_LOCK_HOLD_OUTSIDE_TX`. Optional, like `lockKey`.
+   */
+  holdKey?(key: string, options?: RepoOptions): Promise<void>;
+  /** `holdKey` over several keys, in `lockKeys`' sorted order, in one statement on Postgres. */
+  holdKeys?(keys: readonly string[], options?: RepoOptions): Promise<void>;
 }
 
 /**

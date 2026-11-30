@@ -1,5 +1,6 @@
-// Single responsibility: `lock`, `lockKey` and `lockKeys` on the typed handle. The refusal lives here because
-// the repository contract lets a hand-written driver omit both, so only this layer can say so.
+// Single responsibility: `lock`, `lockKey`, `lockKeys`, `holdKey` and `holdKeys` on the typed handle. The
+// refusal lives here because the repository contract lets a hand-written driver omit them, so only
+// this layer can say so.
 
 import { lockUnsupported } from './lock-unsupported';
 import type { Repo, RepoOptions, Tx } from './repo';
@@ -34,6 +35,29 @@ export interface TableLocks<Row> {
     fn: (tx: Tx) => Promise<R> | R,
     options?: RepoOptions,
   ): Promise<R>;
+  /**
+   * `lockKey`'s lock (same table, tenant and hashing) taken in the transaction the caller already
+   * holds, and held to its root's COMMIT or ROLLBACK: no callback, no savepoint, one statement.
+   *
+   * One way for each case: inside `withTransaction`, where the caller owns the rollback and a throw
+   * undoes the whole unit, `holdKey`. A callback whose writes must roll back on their own when its
+   * throw is caught and the outer transaction commits anyway, `lockKey` — that savepoint is what
+   * it costs. Outside a transaction it is `X_LOCK_HOLD_OUTSIDE_TX`: an autocommit lock would be
+   * released at once.
+   *
+   * ```ts
+   * await withTransaction(async () => {
+   *   await db.members.holdKey('owners');   // select pg_advisory_xact_lock(…)
+   *   await db.members.update(id, { role });
+   * });                                     // BEGIN, lock, update, COMMIT
+   * ```
+   */
+  holdKey(key: string, options?: RepoOptions): Promise<void>;
+  /**
+   * `holdKey` over several keys, taken in `lockKeys`' sorted order in one statement so two callers
+   * naming them in any order never deadlock. An empty list and more than 64 keys are refused.
+   */
+  holdKeys(keys: readonly string[], options?: RepoOptions): Promise<void>;
 }
 
 /** Called as methods and refused in an `async` body, so a class-shaped driver keeps its `this`. */
@@ -52,5 +76,13 @@ export const tableLocks = <Row>(
   lockKeys: async (keys, fn, options) => {
     if (repo.lockKeys === undefined) throw lockUnsupported(entity.$name, 'lockKeys');
     return repo.lockKeys(keys, fn, options);
+  },
+  holdKey: async (key, options) => {
+    if (repo.holdKey === undefined) throw lockUnsupported(entity.$name, 'holdKey');
+    return repo.holdKey(key, options);
+  },
+  holdKeys: async (keys, options) => {
+    if (repo.holdKeys === undefined) throw lockUnsupported(entity.$name, 'holdKeys');
+    return repo.holdKeys(keys, options);
   },
 });

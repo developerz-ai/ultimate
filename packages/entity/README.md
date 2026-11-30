@@ -941,6 +941,7 @@ await db.accounts.lockKeys(['acct:' + from, 'acct:' + to], async (tx) => { /* �
 | `andWhere(col, 'contains', term)` on `text()`/`char()` | case-insensitive substring (`ilike`, the term bound and escaped). Served by a trigram index only — declare `indexes: [{ on: ['<col>'], using: 'gin', operatorClass: 'gin_trgm_ops' }]` (`trigramDeclaration(col)`); the plan sweep reports one without it |
 | `indexes:` key parts | four optional fields beside `on`, each absent by default so no existing index name or schema hash moves (`declared-index-keys.ts`, refused at `entity()` with `X_INVARIANT_VIOLATED`): `expression: 'lower(email)'` — the ONE key is that SQL over physical columns, `on` names the columns it reads (a concurrent `refreshView` refuses it as its unique key); `orders: ['desc', null]` — a direction per key, btree only, never beside `order`; `include: ['title']` — INCLUDE payload, btree only; `operatorClass: 'gin_trgm_ops'` — needs `using: 'gin'`. A foreign-key index another index already leads with is still emitted — dropping it would make an existing app's next `x db gen` remove an index the database holds — and is listed on `RegistryEntry.coveredIndexes` (`CoveredIndex`: the index and the one that covers it; `coveredImplicitIndexes`, `tenant-index.ts`) |
 | `lockKeys(keys, fn)` | `lockKey`'s tenancy and hashing per key, deduped, sorted, at most `MAX_LOCK_KEYS` (64), one transaction; `X_LOCK_UNSUPPORTED` for a repository without it |
+| `holdKey(key)` · `holdKeys(keys)` | `lockKey`'s / `lockKeys`' lock taken in the caller's open transaction, held to its root's end: no callback, no savepoint, one statement. Outside a transaction `X_LOCK_HOLD_OUTSIDE_TX`; `X_LOCK_UNSUPPORTED` for a repository without them |
 | `entity({ version: 'lockVersion' })` | an optimistic lock on an `integer().default(0)` column: `update(id, { …patch, lockVersion: row.lockVersion })` conditions on it and increments it — moved since the read is `X_ENTITY_STALE` (409), omitted is `X_ENTITY_VERSION_INVALID`. `updateMany` checks every row (one stale row refuses the batch). `updateWhere`/`updateAll`/`transition`/soft delete increment it and may not set it (compare-and-set goes in the filter: `where({ id, lockVersion: 3 })`). `upsertAll` with `onMatch: 'update'` is refused, `'nothing'` allowed. A mutator carries the version as input |
 | `.all()` | one page; when a next page existed and the chain named no `limit()`, dev and test log `ALL_TRUNCATED` (`'entity.all.truncated'`) with the fix (`inBatches()` or `.limit(n)`) |
 | a `countedIn` child write | reports each parent whose count moved as an `entity.row` `update` (read back in the write's transaction, only while subscribed; `before` = the count moved back; a filter-pinned bulk write reports `before: null`, an unpinned one `entity.bulk` for the parent) — `counter-observed.ts` |
@@ -1711,7 +1712,9 @@ opts out; blank is `X_INVARIANT_VIOLATED`. A hand-written statement that must sc
 **A read-modify-write takes a lock.** `db.posts.lock(id, (row, tx) => …)` holds the row for the
 callback and `db.posts.lockKey(key, (tx) => …)` holds a key of this table and tenant. A transaction
 each, a savepoint inside an open one, and the lock lasts to the root COMMIT. `fn` writes with
-`{ tx }`. A hand-written `Repo` without them answers `X_LOCK_UNSUPPORTED`.
+`{ tx }`. Inside `withTransaction`, where the caller owns the rollback, `db.posts.holdKey(key)`
+takes the same key lock with no savepoint: one statement, held to the root's end. A hand-written
+`Repo` without them answers `X_LOCK_UNSUPPORTED`.
 [The wiki](../../wiki/Entities-And-Migrations.md#locking-a-row-or-a-key).
 
 | Situation | Answer |

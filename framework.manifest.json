@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "55effa7f761af57da33dafcfabefa324928dfb22acb90e96955d7c0f49163760",
+  "buildId": "62e41967238d4624d806f77a56ae003e99153c93dc0d5ae0480387497ff5665b",
   "tiers": {
     "0": [
       "core",
@@ -3425,6 +3425,11 @@
       "code": "X_LOCALE_UNSUPPORTED",
       "owner": "i18n",
       "at": "packages/i18n/src/errors.ts"
+    },
+    {
+      "code": "X_LOCK_HOLD_OUTSIDE_TX",
+      "owner": "entity",
+      "at": "packages/entity/src/entity-error.ts"
     },
     {
       "code": "X_LOCK_LOST",

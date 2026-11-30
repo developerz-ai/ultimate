@@ -48,7 +48,7 @@ const OPERATIONS = {
 type Operation = keyof typeof OPERATIONS;
 
 /** Taken before the body runs, as Postgres answers the lock before the body it guards. */
-const LOCKS = ['lock', 'lockKey', 'lockKeys'] as const;
+const LOCKS = ['lock', 'lockKey', 'lockKeys', 'holdKey', 'holdKeys'] as const;
 
 const report = (
   entity: string,

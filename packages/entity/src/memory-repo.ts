@@ -27,6 +27,7 @@ import {
 } from './invariants';
 import { judgedRules } from './judged-write';
 import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
+import { lockHeldOutsideTx } from './lock-unsupported';
 import { memoryAggregates } from './memory-aggregates';
 import { undoingBatch } from './memory-batch';
 import { memoryJournal } from './memory-journal';
@@ -472,6 +473,23 @@ export const memoryRepo = <Row>(
     lockKey: (key, fn, options) =>
       writing(async () =>
         locks.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn),
+      )(),
+
+    // The same queue's keys, held to the open transaction's end instead of for a callback.
+    holdKey: (key, options) =>
+      writing(async () =>
+        locks.hold([`key:${lockKeyInput(entity, key, options)}`], options?.tx, () =>
+          lockHeldOutsideTx(entity.$name, 'holdKey'),
+        ),
+      )(),
+
+    holdKeys: (keys, options) =>
+      writing(async () =>
+        locks.hold(
+          lockKeysInput(entity, keys, options).map((input) => `key:${input}`),
+          options?.tx,
+          () => lockHeldOutsideTx(entity.$name, 'holdKeys'),
+        ),
       )(),
 
     reset() {

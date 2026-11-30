@@ -43,7 +43,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
 | `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 42 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
-| `@ultimat3/entity` | [Error-Codes-entity](Error-Codes-entity) | 44 |
+| `@ultimat3/entity` | [Error-Codes-entity](Error-Codes-entity) | 45 |
 | `@ultimat3/flags` | [Error-Codes-flags](Error-Codes-flags) | 6 |
 | `@ultimat3/http` | [Error-Codes-http](Error-Codes-http) | 34 |
 | `@ultimat3/i18n` | [Error-Codes-i18n](Error-Codes-i18n) | 7 |
@@ -709,6 +709,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_LOCALE_UNSUPPORTED | [i18n](Error-Codes-i18n) |
 | X_LOCAL_STORE_UNAVAILABLE | [realtime](Error-Codes-realtime) |
 | X_LOCKFILE_STALE | [scripts](Error-Codes-scripts) |
+| X_LOCK_HOLD_OUTSIDE_TX | [entity](Error-Codes-entity) |
 | X_LOCK_LOST | [jobs](Error-Codes-jobs) |
 | X_LOCK_NOT_ACQUIRED | [jobs](Error-Codes-jobs) |
 | X_LOCK_STORE_MISSING | [jobs](Error-Codes-jobs) |

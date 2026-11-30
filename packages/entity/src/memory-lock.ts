@@ -34,6 +34,13 @@ export interface MemoryLocks {
     outer: Tx | undefined,
     work: (tx: Tx) => Promise<R> | R,
   ): Promise<R>;
+  /**
+   * Every key, in the order given (`lockKeysInput` sorts them), taken in the OPEN transaction
+   * (`outer`, this chain's lock, or the ambient one) and held to its root's end: `holdKey`, which
+   * Postgres sends as one statement with no savepoint. No transaction that can say when it ends,
+   * or one already ended, and `outside()` is the refusal: there is nothing to hold the keys to.
+   */
+  hold(keys: readonly string[], outer: Tx | undefined, outside: () => Error): Promise<void>;
 }
 
 /** What this async chain holds, and the transaction its innermost lock runs in. */
@@ -106,6 +113,28 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     }
   };
 
+  /**
+   * Filed under the root, so any scope of it finds the key; released by `outer`'s end, which for a
+   * savepoint that commits is the root's, and for one that rolls back is its own.
+   */
+  const holdToEnd = (
+    outer: Tx,
+    onCommit: (effect: () => void) => void,
+    name: string,
+    release: () => void,
+  ): void => {
+    const root = memoryRoot(outer);
+    const held = heldByTx.get(root) ?? new Set<string>();
+    held.add(name);
+    heldByTx.set(root, held);
+    const once = (): void => {
+      held.delete(name);
+      release();
+    };
+    onCommit.call(outer, once);
+    outer.onRollback(once);
+  };
+
   const holds = (name: string, chain: Chain | undefined, outer: Tx | undefined): boolean =>
     chain?.names.has(name) === true ||
     (outer !== undefined && heldByTx.get(memoryRoot(outer))?.has(name)) === true;
@@ -130,18 +159,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       // Held to the root's end when there is one that can say so. A hand-written `Tx` with no
       // `onCommit` cannot, and the scope's own end is the only moment left.
       if (outer?.onCommit !== undefined) {
-        // Filed under the root, so any scope of it finds the key; released by `outer`'s end, which
-        // for a savepoint that commits is the root's, and for one that rolls back is its own.
-        const root = memoryRoot(outer);
-        const held = heldByTx.get(root) ?? new Set<string>();
-        held.add(name);
-        heldByTx.set(root, held);
-        const once = (): void => {
-          held.delete(name);
-          release();
-        };
-        outer.onCommit(once);
-        outer.onRollback(once);
+        holdToEnd(outer, outer.onCommit, name, release);
         return inTx(outer, body(work));
       }
       try {
@@ -160,6 +178,20 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
         return work();
       } finally {
         release();
+      }
+    },
+
+    async hold(keys, given, outside) {
+      const chain = heldByChain.get();
+      const outer = given ?? chain?.tx ?? memoryJournal();
+      if (outer?.onCommit === undefined) throw outside();
+      refuseIfMemoryTxClosed(outer);
+      const { onCommit } = outer;
+      // In order and one at a time: the sorted order is what keeps two holders from deadlocking.
+      for (const key of keys) {
+        const name = `${instance}:${key}`;
+        if (holds(name, chain, outer)) continue;
+        holdToEnd(outer, onCommit, name, await acquire(name));
       }
     },
 
