@@ -340,5 +340,7 @@
  * raised 1797 → 1799, measured 1799 (2026-11-28, x design research): the one on `SERVING_ROLE_CEILING`,
  * `cli/src/messages-design.ts`, and `mcp/src/dev-agent-tools-research.ts`, the `ui.research` tool's
  * declaration the app's MCP endpoint loads beside the other agent tools.
+ * raised 1799 → 1800, measured 1800 (2026-11-30, rooted islands): `cli/src/island-file.ts`, the one
+ * rule the web role's island resolver and realtime hold read an island `src` by.
  */
-export const WEB_ROLE_CEILING = 1799;
+export const WEB_ROLE_CEILING = 1800;
