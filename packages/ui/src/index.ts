@@ -193,6 +193,8 @@ export { MotionToggle } from './components/MotionToggle';
 export type { MoneyInput } from './components/money-view';
 // --- formatting cores (pure, renderer-free) ----------------------------------
 export { moneyText } from './components/money-view';
+export type { NativePopoverProps } from './components/NativePopover';
+export { NativePopover } from './components/NativePopover';
 export type { NavListProps } from './components/NavList';
 export { NavList } from './components/NavList';
 export { currentOf } from './components/nav-list-view';
