@@ -1,7 +1,6 @@
 // The placement half of the pure-TypeScript QR encoder: function patterns, data placement,
-// masking and format information over the codewords `qr-encode.ts` builds. Versions 1-3 only
-// (see that file's header for why): at most one alignment pattern, no version-information
-// block, one Reed-Solomon block — the three simplifications that keep this file a page long.
+// masking, format information and (from version 7) version information over the codewords
+// `qr-encode.ts` builds. Versions 1-10 (see that file's header for why the range stops there).
 
 import {
   ALIGNMENT_POSITIONS,
@@ -119,11 +118,40 @@ function drawFunctionPatterns(matrix: Matrix, version: number): void {
     if (!matrix.isSet(size - 1 - i, 8)) matrix.set(size - 1 - i, 8, false);
   }
   if (!matrix.isSet(8, 8)) matrix.set(8, 8, false);
+
+  if (version >= 7) drawVersionInfo(matrix, version);
+}
+
+/** BCH(18,6) over the 6-bit version number, generator 0x1F25 (ISO 18004 §8.10, Annex D): the
+ *  18-bit string a symbol from version 7 up carries twice — 0x07C94 for version 7. Not masked:
+ *  unlike the format string, the version string never XORs a fixed pattern. */
+export function versionInfoBits(version: number): number {
+  const GENERATOR = 0x1f25;
+  let remainder = version << 12;
+  for (let shift = 5; shift >= 0; shift--) {
+    if ((remainder & (1 << (shift + 12))) !== 0) remainder ^= GENERATOR << shift;
+  }
+  return (version << 12) | remainder;
+}
+
+/** The two 6x3 version-information areas: above the bottom-left finder (6 columns by 3 rows)
+ *  and left of the top-right one (its transpose). Bit `i` sits `i % 3` rows into the band and
+ *  `floor(i / 3)` columns along it. Drawn with the function patterns, before the data, so the
+ *  placement pass skips these cells like any other reserved module. */
+function drawVersionInfo(matrix: Matrix, version: number): void {
+  const bits = versionInfoBits(version);
+  for (let i = 0; i < 18; i++) {
+    const dark = ((bits >>> i) & 1) === 1;
+    const band = matrix.size - 11 + (i % 3);
+    const along = Math.floor(i / 3);
+    matrix.set(band, along, dark);
+    matrix.set(along, band, dark);
+  }
 }
 
 /** BCH(15,5) error-correction over the 5-bit format-info value (2-bit EC level + 3-bit mask
  *  pattern), XORed with the fixed mask 0b101010000010010 — the exact construction ISO 18004
- *  §8.9 specifies for the 15-bit format string every QR symbol below version 7 carries twice. */
+ *  §8.9 specifies for the 15-bit format string every QR symbol carries twice. */
 export function formatInfoBits(maskPattern: number): number {
   const GENERATOR = 0b10100110111;
   const data = (EC_LEVEL_M_INDICATOR << 3) | maskPattern;
@@ -282,7 +310,7 @@ export function quietZoneOf(requested: number | undefined): number {
 }
 
 export interface QrMatrix {
-  /** Modules per side — 21, 25 or 29 for versions 1, 2 and 3. */
+  /** Modules per side — 21 at version 1 through 57 at version 10. */
   readonly size: number;
   /** `modules[row][col]` — `true` is a dark (foreground) module. */
   readonly modules: readonly (readonly boolean[])[];
@@ -297,7 +325,7 @@ interface MaskCandidate {
 
 /**
  * Encodes `text` as a QR symbol, byte mode, error-correction level M, choosing the smallest of
- * versions 1-3 that fits. Throws `X_UI_QR_CAPACITY` past version 3's 42-byte ceiling. Pure: the
+ * versions 1-10 that fits. Throws `X_UI_QR_CAPACITY` past version 10's 213-byte ceiling. Pure: the
  * same text always yields the same modules, so a server render and a hydrated one agree.
  */
 export function encodeQr(text: string): QrMatrix {

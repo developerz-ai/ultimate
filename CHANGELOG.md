@@ -19,6 +19,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ### Changed
 
+- `QrCode` (`@ultimat3/ui`) draws QR versions 1 through 10 (byte mode, error-correction level M), so a value holds up to 213 UTF-8 bytes instead of 42: an authenticator setup URI (`otpauth://totp/…`, 110–130 bytes) now fits. From version 4 the encoder splits the data into several Reed-Solomon blocks and interleaves them, draws up to six alignment patterns, and from version 7 writes the two 18-bit version-information areas. A value that still fits in 42 bytes draws the same symbol as before. Past 213 bytes is `X_UI_QR_CAPACITY`, whose cause and fix now name that ceiling. See [Error codes: ui](https://github.com/developerz-ai/ultimate/wiki/Error-Codes-ui).
 - `X_BUDGET_EXCEEDED` on a page that loads two or more islands built apart ends its fix with `; or islands: { sharedChunks: true } in app.config.ts`, naming the islands: each carries its own copy of what they share, and one split build fetches it once. Not offered under `sharedChunks`, or for one island. See [Client data](https://github.com/developerz-ai/ultimate/wiki/Client-Data#shared-island-chunks).
 
 ### Fixed

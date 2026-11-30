@@ -1,7 +1,7 @@
-// A QR code of one short value — a link's short URL, a join code — as static SVG from the
-// pure-TypeScript encoder in `qr-encode.ts` / `qr-matrix.ts`. No QR library: a route's JS budget
-// counts raw minified bytes, and one `<rect>` per dark module costs nothing to hydrate, so the
-// server-rendered shell IS the code. Versions 1-3 only (42 bytes); longer is `X_UI_QR_CAPACITY`.
+// A QR code of one short value — a short URL, a join code, an authenticator setup URI — as static
+// SVG from the pure-TypeScript encoder in `qr-encode.ts` / `qr-matrix.ts`. No QR library: one
+// `<rect>` per dark module costs nothing to hydrate, so the server-rendered shell IS the code.
+// Versions 1-10 only (213 bytes); longer is `X_UI_QR_CAPACITY`.
 
 import type { JSX } from 'solid-js';
 import { cx } from '../cx';
@@ -9,7 +9,7 @@ import styles from './QrCode.module.scss';
 import { encodeQr, quietZoneOf } from './qr-matrix';
 
 export interface QrCodeProps {
-  /** What the code encodes — a short URL, at most 42 UTF-8 bytes. Longer throws. */
+  /** What the code encodes — a short URL or a setup URI, at most 213 UTF-8 bytes. Longer throws. */
   value: string;
   /** The accessible name, already translated — say what scanning it does, not "QR code". */
   label: string;
