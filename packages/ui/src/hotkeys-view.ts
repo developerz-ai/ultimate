@@ -115,9 +115,11 @@ export function hotkeyAction(
   state: HotkeyState,
   table: CompiledHotkeys,
 ): HotkeyAnswer {
+  // Before the IME rule, which keeps the chord in flight: under a modal no chord survives, or a
+  // `g` pressed before it opened would complete with an `r` pressed after it closed.
+  if (event.modal === true) return { row: undefined, state: idle(state) };
   // An IME is mid-word: every key belongs to the composition, not the page.
   if (isComposingKey(event)) return { row: undefined, state };
-  if (event.modal === true) return { row: undefined, state: idle(state) };
   const mod = state.mac ? event.metaKey : event.ctrlKey;
   const otherMod = state.mac ? event.ctrlKey : event.metaKey;
   if (mod && !otherMod && !event.altKey) {

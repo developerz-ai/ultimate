@@ -10,7 +10,7 @@ import { attachRef, byTag, fire, one, renderNodes, withAttr } from '@ultimat3/co
 import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import type { SolidContext, SolidRuntime } from '../theme/solid-adapter';
-import { type HotkeyHost, hotkeyRowsOn, MODAL_SELECTOR, registerHotkeys } from '../use-hotkeys';
+import { type HotkeyHost, hotkeyRowsOn, modalOpen, registerHotkeys } from '../use-hotkeys';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ShortcutSheet } from './ShortcutSheet';
 
@@ -231,30 +231,48 @@ describe('the page hotkey slot', () => {
 });
 
 describe('a modal owns its keys', () => {
-  test('under an open modal no row fires and the key is left to the dialog', () => {
+  /** `querySelector` per selector, as a browser answers it, `:modal` optional. */
+  const answering = (open: { route: boolean; modal: boolean }, knowsModal = true) => ({
+    querySelector: (selector: string) => {
+      if (selector === 'dialog[open][aria-modal="true"]') return open.route ? {} : null;
+      if (selector === ':modal') {
+        if (!knowsModal) throw new SyntaxError(`'${selector}' is not a valid selector`);
+        return open.modal ? {} : null;
+      }
+      if (selector === 'dialog[open]') return open.route || open.modal ? {} : null;
+      return null;
+    },
+  });
+
+  test('under a modal route or a showModal() dialog no row fires; after each closes they do', () => {
     const dom = installFakeDom(new FakeElement('div'));
     try {
       const ran: string[] = [];
-      let modal: object | null = {};
-      const asked: string[] = [];
-      const withModal = Object.assign(host(dom), {
-        querySelector: (selector: string) => {
-          asked.push(selector);
-          return modal;
-        },
-      });
-      registerHotkeys(withModal, [{ keys: ['?'], label: 'Help', run: () => ran.push('?') }], false);
-      const under = keyEvent('?');
-      dom.document.dispatch('keydown', under);
-      expect(under.prevented).toBe(false);
-      expect(ran).toEqual([]);
-      expect(asked).toEqual([MODAL_SELECTOR]);
-      modal = null;
-      dom.document.dispatch('keydown', keyEvent('?'));
-      expect(ran).toEqual(['?']);
+      const open = { route: false, modal: false };
+      registerHotkeys(
+        Object.assign(host(dom), answering(open)),
+        [{ keys: ['?'], label: 'Help', run: () => ran.push('?') }],
+        false,
+      );
+      for (const which of ['route', 'modal'] as const) {
+        open[which] = true;
+        const under = keyEvent('?');
+        dom.document.dispatch('keydown', under);
+        expect(under.prevented).toBe(false);
+        open[which] = false;
+        dom.document.dispatch('keydown', keyEvent('?'));
+      }
+      expect(ran).toEqual(['?', '?']);
     } finally {
       dom.restore();
     }
+  });
+
+  // Safari before 15.4 throws on `:modal`. A list naming it threw on every key, open dialog or not.
+  test('an engine without :modal still fires with no dialog open, and holds back under one', () => {
+    expect(modalOpen(answering({ route: false, modal: false }, false))).toBe(false);
+    expect(modalOpen(answering({ route: false, modal: true }, false))).toBe(true);
+    expect(modalOpen({})).toBe(false);
   });
 });
 

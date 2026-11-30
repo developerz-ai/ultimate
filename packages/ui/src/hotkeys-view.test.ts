@@ -59,6 +59,21 @@ describe('hotkeyAction', () => {
     expect(label(hotkeyAction(key('?', { modal: false }), other, table))).toBe('sheet');
   });
 
+  // A `g` before the modal opened, any key under it (an IME's included), then `r` after it closed,
+  // inside the chord window: the chord died with the modal.
+  test('a chord begun before a modal opened does not complete after it closes', () => {
+    const started = hotkeyAction(key('g', { at: 0 }), other, table).state;
+    expect(started.pending).toBe('g');
+    for (const under of [
+      key('x', { modal: true, at: 10 }),
+      key('x', { modal: true, isComposing: true, at: 10 }),
+    ]) {
+      const after = hotkeyAction(under, started, table).state;
+      expect(after.pending).toBeNull();
+      expect(label(hotkeyAction(key('r', { at: 20 }), after, table))).toBeUndefined();
+    }
+  });
+
   test('a bare key never fires with a modifier held', () => {
     expect(label(hotkeyAction(key('?', { ctrlKey: true }), other, table))).toBeUndefined();
     expect(label(hotkeyAction(key('?', { metaKey: true }), other, table))).toBeUndefined();
