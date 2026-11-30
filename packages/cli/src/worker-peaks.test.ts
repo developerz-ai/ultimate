@@ -1,9 +1,9 @@
 // The per-worker figure a plan divides by: the p95 of the worker peaks earlier runs measured, per
 // suite, and the documented default until enough of them exist.
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-dir primitive.
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 // why: Bun ships no temp-dir primitive.
 import { tmpdir } from 'node:os';
 import { ISOLATED_WORKER_BYTES, WORKER_BYTES } from './test-workers';
@@ -18,6 +18,17 @@ import {
 } from './worker-peaks';
 
 const MiB = 2 ** 20;
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+/** A store directory of this test's own, removed after it. */
+const scratch = (): string => {
+  const dir = mkdtempSync(`${tmpdir()}/worker-peaks-`);
+  dirs.push(dir);
+  return dir;
+};
 
 describe('unit · the measured per-worker peak', () => {
   test('p95 is the nearest-rank 95th percentile', () => {
@@ -39,7 +50,7 @@ describe('unit · the measured per-worker peak', () => {
     expect(perWorkerBytes('contract', { unit })).toBe(WORKER_BYTES);
   });
   test('recorded peaks persist, newest kept, per suite', async () => {
-    const dir = mkdtempSync(`${tmpdir()}/worker-peaks-`);
+    const dir = scratch();
     await recordWorkerPeaks(dir, 'unit', [1 * MiB, 2 * MiB]);
     await recordWorkerPeaks(
       dir,
@@ -53,7 +64,7 @@ describe('unit · the measured per-worker peak', () => {
     expect(store['contract']).toEqual([5 * MiB]);
   });
   test('a missing or corrupt store is an empty one: the default plans', async () => {
-    const dir = mkdtempSync(`${tmpdir()}/worker-peaks-`);
+    const dir = scratch();
     expect(await readWorkerPeaks(dir)).toEqual({});
     await Bun.write(`${dir}/worker-peaks.json`, '{not json');
     expect(await readWorkerPeaks(dir)).toEqual({});
@@ -61,7 +72,7 @@ describe('unit · the measured per-worker peak', () => {
     expect(await readWorkerPeaks(dir)).toEqual({ unit: [5] });
   });
   test('no samples recorded writes nothing', async () => {
-    const dir = mkdtempSync(`${tmpdir()}/worker-peaks-`);
+    const dir = scratch();
     await recordWorkerPeaks(dir, 'unit', []);
     expect(await Bun.file(`${dir}/worker-peaks.json`).exists()).toBe(false);
   });

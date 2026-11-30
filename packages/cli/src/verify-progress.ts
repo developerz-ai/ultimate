@@ -97,10 +97,12 @@ export interface VerifyProgressOptions {
   /**
    * The memory story (`verify-memory.ts`): `plan` is written before the first step — the limit read
    * and each suite's worker plan — and `watch` samples the tree, its peak written after the last.
+   * Plain lines in either render, as the heartbeat is: under `--json` a JSON line on stderr is a
+   * finished step and nothing else, which is what a reader parsing stderr counts on.
    */
   readonly memory?: {
     readonly plan: () => Promise<GateMemoryPlan>;
-    readonly watch: () => () => { readonly line: string; readonly bytes: number };
+    readonly watch: () => () => string;
   };
 }
 
@@ -116,7 +118,6 @@ export async function withVerifyProgress<T>(
 ): Promise<T> {
   const clock = options.clock ?? systemClock;
   const running = new Map<string, number>();
-  const human = options.render === 'human';
   const say = (line: string): void => {
     try {
       write(line);
@@ -125,9 +126,7 @@ export async function withVerifyProgress<T>(
     }
   };
   if (options.memory !== undefined) {
-    const plan = await options.memory.plan();
-    if (human) for (const line of plan.lines) say(line);
-    else say(JSON.stringify({ plan: plan.json }));
+    for (const line of (await options.memory.plan()).lines) say(line);
   }
   const peak = options.memory?.watch();
   const stop = (options.every ?? unrefInterval)(() => {
@@ -152,9 +151,6 @@ export async function withVerifyProgress<T>(
     });
   } finally {
     stop();
-    if (peak !== undefined) {
-      const { line, bytes } = peak();
-      say(human ? line : JSON.stringify({ peakBytes: bytes }));
-    }
+    if (peak !== undefined) say(peak());
   }
 }

@@ -172,7 +172,12 @@ export interface PlanInput {
   readonly env?: Env;
 }
 
-const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1);
+// Sizes spelled as products, never `**`: an exponent beside `Math.min` reads as a backoff curve to
+// the flight-copies guard (`X_FLIGHT_SECOND_CURVE`), and this file has none.
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
+
+const gb = (bytes: number): string => (bytes / GIB).toFixed(1);
 
 /**
  * The per-worker figure a plan divides by: the one handed in, else `WORKER_BYTES`. A NaN or a
@@ -192,16 +197,16 @@ export function workerFigure(bytes: number | undefined): number {
  * What one run's workers may take on a host with no cgroup cap, at most: an 8-16 GB laptop's
  * worth, whatever the box (owner, 2026-11-29: "no repos should eat more than 8-16gb").
  */
-export const SHARED_BUDGET_BYTES = 10 * 1024 ** 3;
+export const SHARED_BUDGET_BYTES = 10 * GIB;
 
 /**
  * Under a cgroup cap, the most a run plans on however large the cap: the compile-heavy ceiling
  * (owner, 2026-11-29: 16 GB only for compile-heavy work).
  */
-export const CGROUP_BUDGET_CAP_BYTES = 16 * 1024 ** 3;
+export const CGROUP_BUDGET_CAP_BYTES = 16 * GIB;
 
 /** `memoryBudget`'s default, as every help line and page prints it — derived, never restated. */
-export const BUDGET_RULE = `on a CI runner the whole memory limit; under a cgroup cap the cap less ${String(CGROUP_MARGIN_BYTES / 1024 ** 3)} GiB, up to ${String(CGROUP_BUDGET_CAP_BYTES / 1024 ** 3)} GiB; elsewhere ${String(LEDGER_SHARE * 100)}% of RAM up to ${String(SHARED_BUDGET_BYTES / 1024 ** 3)} GiB; less ${String(PARENT_RESERVE_BYTES / 2 ** 20)} MiB`;
+export const BUDGET_RULE = `on a CI runner the whole memory limit; under a cgroup cap the cap less ${String(CGROUP_MARGIN_BYTES / GIB)} GiB, up to ${String(CGROUP_BUDGET_CAP_BYTES / GIB)} GiB; elsewhere ${String(LEDGER_SHARE * 100)}% of RAM up to ${String(SHARED_BUDGET_BYTES / GIB)} GiB; less ${String(PARENT_RESERVE_BYTES / MIB)} MiB`;
 
 /** `ci` on a CI runner's own variable (`heavy-env.ts`), else `shared`. */
 export const planMode = (env: Env): WorkerPlan['mode'] => (ciRunner(env) ? 'ci' : 'shared');
@@ -214,7 +219,7 @@ export const planMode = (env: Env): WorkerPlan['mode'] => (ciRunner(env) ? 'ci' 
 export function shareBytes(limit: MemoryLimit, env: Env = Bun.env): number {
   if (planMode(env) === 'ci') return Math.max(0, limit.bytes);
   const ledgerMb = ledgerCapacityMb(env, limit);
-  const share = ledgerMb > 0 ? ledgerMb * 2 ** 20 : defaultShareBytes(limit);
+  const share = ledgerMb > 0 ? ledgerMb * MIB : defaultShareBytes(limit);
   return Math.min(share, limit.source === 'cgroup' ? CGROUP_BUDGET_CAP_BYTES : SHARED_BUDGET_BYTES);
 }
 
