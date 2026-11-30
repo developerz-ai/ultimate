@@ -10,7 +10,13 @@ import { attachRef, byTag, fire, one, renderNodes, withAttr } from '@ultimat3/co
 import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import type { SolidContext, SolidRuntime } from '../theme/solid-adapter';
-import { type HotkeyHost, hotkeyRowsOn, registerHotkeys } from '../use-hotkeys';
+import {
+  type HotkeyHost,
+  hotkeyRowsOn,
+  modalOnPath,
+  modalOpen,
+  registerHotkeys,
+} from '../use-hotkeys';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ShortcutSheet } from './ShortcutSheet';
 
@@ -227,6 +233,82 @@ describe('the page hotkey slot', () => {
     } finally {
       dom.restore();
     }
+  });
+});
+
+describe('a modal owns its keys', () => {
+  /** `querySelector` per selector, as a browser answers it, `:modal` optional. */
+  const answering = (open: { route: boolean; modal: boolean }, knowsModal = true) => ({
+    querySelector: (selector: string) => {
+      if (selector === 'dialog[open][aria-modal="true"]') return open.route ? {} : null;
+      if (selector === 'dialog:modal') {
+        if (!knowsModal)
+          throw new DOMException(`'${selector}' is not a valid selector`, 'SyntaxError');
+        return open.modal ? {} : null;
+      }
+      if (selector === 'dialog[open]') return open.route || open.modal ? {} : null;
+      return null;
+    },
+  });
+
+  test('under a modal route or a showModal() dialog no row fires; after each closes they do', () => {
+    const dom = installFakeDom(new FakeElement('div'));
+    try {
+      const ran: string[] = [];
+      const open = { route: false, modal: false };
+      registerHotkeys(
+        Object.assign(host(dom), answering(open)),
+        [{ keys: ['?'], label: 'Help', run: () => ran.push('?') }],
+        false,
+      );
+      for (const which of ['route', 'modal'] as const) {
+        open[which] = true;
+        const under = keyEvent('?');
+        dom.document.dispatch('keydown', under);
+        expect(under.prevented).toBe(false);
+        open[which] = false;
+        dom.document.dispatch('keydown', keyEvent('?'));
+      }
+      expect(ran).toEqual(['?', '?']);
+    } finally {
+      dom.restore();
+    }
+  });
+
+  // A fullscreen element matches `:modal` too: only a dialog counts.
+  test('a fullscreen element is no modal; only dialog:modal is asked', () => {
+    const asked: string[] = [];
+    expect(
+      modalOpen({
+        querySelector: (selector: string) => {
+          asked.push(selector);
+          return selector === ':modal' ? {} : null;
+        },
+      }),
+    ).toBe(false);
+    expect(asked).not.toContain(':modal');
+  });
+
+  test("a modal dialog inside a shadow root is found on the key event's path", () => {
+    const dialog = (open: boolean) => ({
+      tagName: 'DIALOG',
+      matches: (s: string) => s === ':modal' && open,
+    });
+    const button = { tagName: 'BUTTON', matches: () => false };
+    expect(
+      modalOnPath({ composedPath: () => [button, dialog(true)] as unknown as EventTarget[] }),
+    ).toBe(true);
+    expect(
+      modalOnPath({ composedPath: () => [button, dialog(false)] as unknown as EventTarget[] }),
+    ).toBe(false);
+    expect(modalOnPath({} as Pick<Event, 'composedPath'>)).toBe(false);
+  });
+
+  // Safari before 15.4 throws on `:modal`. A list naming it threw on every key, open dialog or not.
+  test('an engine without :modal still fires with no dialog open, and holds back under one', () => {
+    expect(modalOpen(answering({ route: false, modal: false }, false))).toBe(false);
+    expect(modalOpen(answering({ route: false, modal: true }, false))).toBe(true);
+    expect(modalOpen({})).toBe(false);
   });
 });
 

@@ -5,8 +5,9 @@
 
 import { describe, expect, test } from 'bun:test';
 import { UI_ERROR_CODES } from '../errors';
-import { payloadCapacityBytes } from './qr-encode';
-import { encodeQr, type QrMatrix, quietZoneOf } from './qr-matrix';
+import { blocksOf } from './qr-blocks';
+import { buildCodewords, payloadCapacityBytes } from './qr-encode';
+import { encodeQr, type QrMatrix, quietZoneOf, versionInfoBits } from './qr-matrix';
 
 /** Every module in a finder pattern's core 3x3, at every one of the three corners, plus the
  *  single fixed dark module — the fastest structural check that placement ran at all. */
@@ -47,25 +48,60 @@ describe('encodeQr', () => {
     expect(matrix.modules).toHaveLength(matrix.size);
   });
 
-  test("a payload past version 3's ceiling is refused, not truncated", () => {
-    const tooLong = `https://developerz.ai/${'a'.repeat(40)}`;
+  test("a payload past version 10's ceiling is refused, not truncated", () => {
+    const tooLong = 'a'.repeat(214);
     expect(() => encodeQr(tooLong)).toThrow();
     try {
       encodeQr(tooLong);
     } catch (error) {
       expect(error).toBeUltimateError(UI_ERROR_CODES.qrCapacity);
       expect((error as { code: string }).code).toBe('X_UI_QR_CAPACITY');
-      expect((error as { cause: string }).cause).toContain('62 bytes');
-      expect((error as { cause: string }).cause).toContain('42-byte ceiling');
+      expect((error as { cause: string }).cause).toContain('214 bytes');
+      expect((error as { cause: string }).cause).toContain('213-byte ceiling');
     }
   });
 
-  test('the ceilings are 14, 26 and 42 bytes, and a value exactly at one still fits', () => {
-    expect([1, 2, 3].map(payloadCapacityBytes)).toEqual([14, 26, 42]);
-    expect(encodeQr('a'.repeat(14)).version).toBe(1);
-    expect(encodeQr('a'.repeat(15)).version).toBe(2);
-    expect(encodeQr('a'.repeat(42)).version).toBe(3);
-    expect(() => encodeQr('a'.repeat(43))).toThrow();
+  test('the ceilings are ISO 18004 level M byte mode, and a value exactly at one still fits', () => {
+    const ceilings = [14, 26, 42, 62, 84, 106, 122, 152, 180, 213];
+    expect(ceilings.map((_, i) => payloadCapacityBytes(i + 1))).toEqual(ceilings);
+    ceilings.forEach((ceiling, i) => {
+      expect(encodeQr('a'.repeat(ceiling)).version).toBe(i + 1);
+      if (i + 2 <= ceilings.length) expect(encodeQr('a'.repeat(ceiling + 1)).version).toBe(i + 2);
+    });
+    expect(() => encodeQr('a'.repeat(214))).toThrow();
+  });
+
+  test('a payload splits into the level M blocks of ISO 18004 Table 9', () => {
+    // Version 10: four blocks of 43 data codewords, then one of 44, each with 26 EC codewords.
+    expect(blocksOf(10).map((b) => b.data)).toEqual([43, 43, 43, 43, 44]);
+    expect(blocksOf(10).every((b) => b.ecc === 26)).toBe(true);
+    const totals = [26, 44, 70, 100, 134, 172, 196, 242, 292, 346];
+    totals.forEach((total, i) => {
+      expect(buildCodewords(new Uint8Array(1), i + 1)).toHaveLength(total);
+    });
+  });
+
+  test('version information is BCH(18,6) over the version number (ISO 18004 Table D.1)', () => {
+    expect(versionInfoBits(7)).toBe(0x07c94);
+    expect(versionInfoBits(8)).toBe(0x085bc);
+    expect(versionInfoBits(9)).toBe(0x09a99);
+    expect(versionInfoBits(10)).toBe(0x0a4d3);
+  });
+
+  test('a version 7 symbol carries 0x07C94 in both of its version information areas', () => {
+    const matrix = encodeQr('a'.repeat(110));
+    expect(matrix.version).toBe(7);
+    const size = matrix.size;
+    let bottomLeft = 0;
+    let topRight = 0;
+    for (let bit = 0; bit < 18; bit++) {
+      const near = size - 11 + (bit % 3);
+      const far = Math.floor(bit / 3);
+      if (matrix.modules[near]?.[far] === true) bottomLeft |= 1 << bit;
+      if (matrix.modules[far]?.[near] === true) topRight |= 1 << bit;
+    }
+    expect(bottomLeft).toBe(0x07c94);
+    expect(topRight).toBe(0x07c94);
   });
 
   test('the same text encodes identically every time — no clock, no randomness', () => {

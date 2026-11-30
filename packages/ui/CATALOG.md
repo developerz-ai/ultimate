@@ -772,6 +772,7 @@ Single-line text control. No `type="number"` convenience wrapper: numeric input 
 | `size` | `Size` | — |  |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |
+| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `autocomplete` | `string` | — |  |
 | `inputmode` | `'text' \| 'numeric' \| 'decimal' \| 'tel' \| 'email' \| 'url' \| 'search'` | — |  |
@@ -1050,11 +1051,11 @@ Pull down at the top of a list to refresh it — the gesture an installed app ha
 
 ### QrCode
 
-A QR code of one short value — a link's short URL, a join code — as static SVG from the pure-TypeScript encoder in `qr-encode.ts` / `qr-matrix.ts`. No QR library: a route's JS budget counts raw minified bytes, and one `<rect>` per dark module costs nothing to hydrate, so the server-rendered shell IS the code. Versions 1-3 only (42 bytes); longer is `X_UI_QR_CAPACITY`.
+A QR code of one short value — a short URL, a join code, an authenticator setup URI — as static SVG from the pure-TypeScript encoder in `qr-encode.ts` / `qr-matrix.ts`. No QR library: one `<rect>` per dark module costs nothing to hydrate, so the server-rendered shell IS the code. Versions 1-10 only (213 bytes); longer is `X_UI_QR_CAPACITY`.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
-| `value` | `string` | yes | What the code encodes — a short URL, at most 42 UTF-8 bytes. Longer throws. |
+| `value` | `string` | yes | What the code encodes — a short URL or a setup URI, at most 213 UTF-8 bytes. Longer throws. |
 | `label` | `string` | yes | The accessible name, already translated — say what scanning it does, not "QR code". |
 | `quietZone` | `number` | — | Light modules on every side. Default 4, the minimum a scanner needs to find the finders. |
 | `class` | `string` | — |  |
@@ -1181,7 +1182,7 @@ Native <select>. Deliberately not a custom listbox: the platform control wins on
 
 ### ShortcutSheet
 
-The page's keyboard legend: a `Dialog` listing every row every island registered, opened by `?` — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with scripting off (a shortcut needs a listener) and never offered where nothing hovers: a phone.
+The page's keyboard legend: a `Dialog` listing every row every island registered, opened by `?` — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with scripting off (a shortcut needs a listener) and never offered where the primary pointer is a finger: a phone.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
@@ -1405,6 +1406,7 @@ Multi-line text control. `field-sizing: content` grows the box natively where su
 | `rows` | `number` | — |  |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |
+| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `maxlength` | `number` | — |  |
 | `autoGrow` | `boolean` | — |  |

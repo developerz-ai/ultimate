@@ -1,5 +1,6 @@
-// `press()` and the console in a REAL browser: a key that types runs its default action, the way a
-// keyboard does, a chord holds its modifiers, and the page's console errors are kept.
+// `press()`, the tab's window and the console in a REAL browser: a key that types runs its default
+// action, the way a keyboard does, a chord holds its modifiers, a punctuation key holds Shift where
+// a US keyboard does, zoom is what the page lays out at, and the page's console errors are kept.
 // Enter on a focused submit button submits its form; Tab moves focus. A `rawKeyDown` with no text
 // raises no character event, so Enter submitted nothing — this file is that pin.
 //
@@ -20,6 +21,7 @@ window.__submits = 0;
 window.__shortcut = 0;
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey && event.key === 'k') window.__shortcut += 1;
+  window.__last = [event.key, event.code, event.shiftKey].join(' ');
 });
 document.getElementById('f').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -95,6 +97,44 @@ describe.skipIf(noBrowser)('press() runs the default action of a real key', () =
       expect(await page().evaluate('document.activeElement.id')).toBe('go');
       await page().press('Control+k');
       expect(await page().evaluate('window.__shortcut')).toBe(1);
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
+    'a `?` reaches the page as a shortcut sheet reads it: key ?, code Slash, Shift held',
+    async () => {
+      await page().goto(baseUrl);
+      await page().evaluate(`document.getElementById('next').focus()`);
+      await page().press('?');
+      expect(await page().evaluate('window.__last')).toBe('? Slash true');
+      await page().press('Escape');
+      expect(await page().evaluate('window.__last')).toBe('Escape Escape false');
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
+    'reload() keeps the hash a script set, and loads a new document',
+    async () => {
+      await page().goto(baseUrl);
+      await page().evaluate(`location.hash = '#/projects/new'; window.__old = true`);
+      await page().reload();
+      expect(await page().evaluate('[location.hash, window.__old === undefined].join(" ")')).toBe(
+        '#/projects/new true',
+      );
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
+    'viewport() zoom lays the page out at fewer CSS px, and a plain viewport undoes it',
+    async () => {
+      await page().goto(baseUrl);
+      await page().viewport?.({ width: 1280, height: 800, zoom: 2 });
+      expect(await page().evaluate('[innerWidth, devicePixelRatio].join(" ")')).toBe('640 2');
+      await page().viewport?.({ width: 1280, height: 800 });
+      expect(await page().evaluate('innerWidth')).toBe(1280);
     },
     E2E_BROWSER_OPEN_MS,
   );

@@ -265,7 +265,13 @@ export const config = defineRoute({
   // into view (`inView`) and the rows that arrive together start one beat apart (`stagger`), both
   // over `animate` on the motion tokens, so a stilled page shows every row at rest. Raised
   // 214.7kb → 220.5kb.
-  budget: { js: '220.5kb' },
+  // measured: 226471 B (2026-11-30; x build --target static) — why: the client router +210 B
+  // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
+  // and the island's `Input` / `Textarea` take `autofocus`; the feed island +~400 B for
+  // `useHotkeys`' modal rule (`modalOpen`: no shortcut fires under a dialog) and the shortcut
+  // sheet's primary-pointer query, and `modalOnPath` (a modal dialog inside a shadow root).
+  // Raised 220.5kb → 221.5kb.
+  budget: { js: '221.5kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

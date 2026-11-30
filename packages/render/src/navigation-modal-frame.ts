@@ -100,18 +100,41 @@ export function lowerModal(dialog: HTMLDialogElement): void {
   if (dialog.open) dialog.close();
 }
 
+/**
+ * Rendered: an element under `display: none` (its own or an ancestor's) has no box and takes no
+ * focus, so `focus()` on it silently left focus where it was. `checkVisibility()` asks the browser;
+ * an engine without it is asked for a box. A host with neither (a test's fake DOM) counts it.
+ */
+const rendered = (el: Element): boolean => {
+  // An image map's `<area>` has no box of its own; it is reached through its image.
+  if (el.tagName === 'AREA') return true;
+  const probe = el as Partial<Pick<HTMLElement, 'checkVisibility' | 'getClientRects'>>;
+  // `visibilityProperty`: a `visibility: hidden` element has a box and still refuses focus.
+  if (typeof probe.checkVisibility === 'function') {
+    return probe.checkVisibility({ visibilityProperty: true });
+  }
+  if (typeof probe.getClientRects === 'function') return probe.getClientRects().length > 0;
+  return true;
+};
+
 const focusable = (dialog: HTMLDialogElement): HTMLElement[] =>
   [...dialog.querySelectorAll(FOCUSABLE)].filter(
     (el) =>
       !el.hasAttribute('disabled') &&
       el.getAttribute('tabindex') !== '-1' &&
-      el.getAttribute('type') !== 'hidden',
+      el.getAttribute('type') !== 'hidden' &&
+      rendered(el),
   ) as HTMLElement[];
 
 /** As `showModal()` focuses: `[autofocus]`, else the first focusable thing, else the dialog. */
 export function focusInto(dialog: HTMLDialogElement): void {
+  const named = dialog.querySelector('[autofocus]');
   const target =
-    (dialog.querySelector('[autofocus]') as HTMLElement | null) ?? focusable(dialog)[0] ?? dialog;
+    (named !== null && !named.hasAttribute('disabled') && rendered(named)
+      ? (named as HTMLElement)
+      : undefined) ??
+    focusable(dialog)[0] ??
+    dialog;
   target.focus?.({ preventScroll: true });
 }
 

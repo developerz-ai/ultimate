@@ -93,6 +93,32 @@ describe('cdpE2eTab · key chords', () => {
     ]);
   });
 
+  test('punctuation is a US key: `?` presses Slash with Shift held, as Shift+/ does', async () => {
+    const { connection, calls } = fakeConnection();
+    const tab = tabOn(connection);
+    await tab.press('?');
+    await tab.press('Shift+/');
+    await tab.press('/');
+    await tab.press('Control+.');
+    await tab.press('!');
+    const downs = calls
+      .filter((call) => call.method === 'Input.dispatchKeyEvent' && call.params['type'] !== 'keyUp')
+      .map((call) => [
+        call.params['key'],
+        call.params['code'],
+        call.params['windowsVirtualKeyCode'],
+        call.params['modifiers'],
+        call.params['text'],
+      ]);
+    expect(downs).toEqual([
+      ['?', 'Slash', 191, 8, '?'],
+      ['?', 'Slash', 191, 8, '?'],
+      ['/', 'Slash', 191, undefined, '/'],
+      ['.', 'Period', 190, 2, undefined],
+      ['!', 'Digit1', 49, 8, '!'],
+    ]);
+  });
+
   test('a key with no modifier sends none, as before', async () => {
     const { connection, calls } = fakeConnection();
     await tabOn(connection).press('Escape');

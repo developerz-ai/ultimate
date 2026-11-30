@@ -42,6 +42,17 @@ describe('safeUrl', () => {
     }
   });
 
+  // `enrolTotp`'s `uri`: the one-tap setup on a phone was an anchor with no href.
+  test('an otpauth: setup link is kept in href, and nowhere else', () => {
+    const uri = 'otpauth://totp/Example:ada%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example';
+    expect(safeUrl(uri, 'href')).toBe(uri);
+    expect(safeUrl(` OTPAUTH://totp/x`, 'href')).toBe(' OTPAUTH://totp/x');
+    for (const attribute of ['src', 'action', 'formaction']) {
+      expect(safeUrl(uri, attribute)).toBeNull();
+    }
+    expect(safeUrl('javascript:alert(1)', 'href')).toBeNull();
+  });
+
   test('data:image is kept for src only — bytes rendered, never navigated to', () => {
     const blur = 'data:image/webp;base64,AAA';
     expect(safeUrl(blur, 'src')).toBe(blur);
@@ -92,6 +103,7 @@ describe('safeUrl · the fast path changes no answer', () => {
     const matched = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.exec(stripped);
     if (matched === null) return value;
     if (SAFE.includes(matched[0].toLowerCase())) return value;
+    if (attribute === 'href' && matched[0].toLowerCase() === 'otpauth:') return value;
     if (attribute === 'src' && stripped.slice(0, 11).toLowerCase() === 'data:image/') {
       return stripped.slice(11).toLowerCase().startsWith('svg') ? null : value;
     }
