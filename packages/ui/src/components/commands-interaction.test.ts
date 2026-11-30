@@ -236,7 +236,8 @@ describe('a modal owns its keys', () => {
     querySelector: (selector: string) => {
       if (selector === 'dialog[open][aria-modal="true"]') return open.route ? {} : null;
       if (selector === ':modal') {
-        if (!knowsModal) throw new SyntaxError(`'${selector}' is not a valid selector`);
+        if (!knowsModal)
+          throw new DOMException(`'${selector}' is not a valid selector`, 'SyntaxError');
         return open.modal ? {} : null;
       }
       if (selector === 'dialog[open]') return open.route || open.modal ? {} : null;
