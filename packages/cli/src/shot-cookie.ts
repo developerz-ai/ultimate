@@ -40,6 +40,18 @@ export function readCookieFlag(raw: string | undefined): readonly ShotCookiePair
     });
 }
 
+/**
+ * The attributes a cookie-name prefix requires (RFC 6265bis §4.1.3): without them the browser
+ * refuses the cookie ("Sanitizing cookie failed"), so a signed-in app's `__Host-` session could
+ * not be set. Chrome counts http://localhost and loopback addresses as secure, so `Secure` holds
+ * on the dev server too.
+ */
+const prefixAttributes = (name: string): Pick<ShotCookie, 'secure' | 'path'> => {
+  if (name.startsWith('__Host-')) return { secure: true, path: '/' };
+  if (name.startsWith('__Secure-')) return { secure: true };
+  return {};
+};
+
 /** Each pair for the app under test: the server's own URL, so no cookie reaches another host. */
 export const shotCookies = (pairs: readonly ShotCookiePair[], url: string): readonly ShotCookie[] =>
-  pairs.map((pair) => ({ ...pair, url }));
+  pairs.map((pair) => ({ ...pair, url, ...prefixAttributes(pair.name) }));
