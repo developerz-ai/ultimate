@@ -408,8 +408,9 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       await send(
         'Emulation.setDeviceMetricsOverride',
         {
-          width: Math.round(size.width / zoom),
-          height: Math.round(size.height / zoom),
+          // At least one CSS px: a 0 would turn the override off, not narrow the window.
+          width: Math.max(1, Math.round(size.width / zoom)),
+          height: Math.max(1, Math.round(size.height / zoom)),
           deviceScaleFactor: zoom,
           mobile: false,
         },

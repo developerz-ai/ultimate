@@ -381,7 +381,7 @@ fixture that silently no-opped would make the assertion after it read as proof.
 sends trusted input the page cannot forge: `tab.touchDrag(from, to, steps)` is a finger
 (`Input.dispatchTouchEvent`, touch emulation on once per tab) and `tab.press(key)` a key
 (`Input.dispatchKeyEvent`, so Tab really moves focus) — a key from `PRESS_KEYS` or one printable
-ASCII character (`?` is Slash with Shift held, as on a US keyboard), optionally a chord with `Alt`,
+ASCII character but `+`, the chord separator (`Shift+=` types it; `?` is Slash with Shift held, as on a US keyboard), optionally a chord with `Alt`,
 `Control`, `Meta` or `Shift` held (`Shift+Tab`, `Control+k`). `tab.viewport({ width, height, zoom })`
 sets the window (`Emulation.setDeviceMetricsOverride`): `zoom: 2` lays a 1280 px window out at 640
 CSS px with twice the pixels, the 200% check, `As of 2026-11-29`. The tab
