@@ -165,6 +165,17 @@ describe('cdpE2eTab', () => {
     expect(recorded).toEqual([true, false]);
   });
 
+  test('reload() is the page reloading its own address, never a navigate to the last goto', async () => {
+    const { connection, calls } = fakeConnection();
+    const page = tabOn(connection);
+
+    await page.reload();
+
+    const methods = calls.map((call) => call.method);
+    expect(methods).toContain('Page.reload');
+    expect(methods).not.toContain('Page.navigate');
+  });
+
   test('viewport() is THIS tab’s window, and zoom lays it out at fewer CSS px', async () => {
     const { connection, calls } = fakeConnection();
     const page = tabOn(connection);

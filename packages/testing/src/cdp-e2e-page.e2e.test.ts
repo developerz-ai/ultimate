@@ -115,6 +115,19 @@ describe.skipIf(noBrowser)('press() runs the default action of a real key', () =
   );
 
   test(
+    'reload() keeps the hash a script set, and loads a new document',
+    async () => {
+      await page().goto(baseUrl);
+      await page().evaluate(`location.hash = '#/projects/new'; window.__old = true`);
+      await page().reload();
+      expect(await page().evaluate('[location.hash, window.__old === undefined].join(" ")')).toBe(
+        '#/projects/new true',
+      );
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
     'viewport() zoom lays the page out at fewer CSS px, and a plain viewport undoes it',
     async () => {
       await page().goto(baseUrl);

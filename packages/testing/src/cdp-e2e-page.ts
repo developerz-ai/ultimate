@@ -98,7 +98,7 @@ export interface E2eTab extends E2eBrowserPage {
   press(key: string): Promise<void>;
   /** Required on a tab: the audit of every `e2eTest` reads it (`e2e-a11y-run.ts`). */
   accessibilityTree(request: AxTreeRequest): Promise<readonly AxTreeNode[]>;
-  /** Reload and wait for the load, at the url the tab already had. */
+  /** Reload the page at its own address, hash included (`Page.reload`), and wait for the load. */
   reload(): Promise<void>;
   /** Poll `expression` in the page until it is truthy, or refuse naming `what`. */
   waitFor(expression: string, what: string, timeoutMs?: number): Promise<void>;
@@ -260,6 +260,28 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
     }
   };
 
+  /** After a load: the document complete (or half the budget spent), the url re-read, audited. */
+  const settle = async (): Promise<void> => {
+    // The load event may already have fired before the waiter was registered on a same-process
+    // navigation, and `answered` can win the race on one too. So the document is asked directly:
+    // a `readyState` that is already `complete` resolves at once, and the deadline resolves
+    // rather than throwing — a slow page is the app's business, and the assertion after this is
+    // what should fail. HALF the budget, because the budget is also the connection's per-call
+    // deadline: a page timer of the full budget raced that deadline and lost, reporting a page
+    // that never fired `load` as "Runtime.evaluate did not answer" instead.
+    await evaluate(`(() => new Promise((resolve) => {
+      if (document.readyState === 'complete') { resolve(true); return; }
+      const done = () => resolve(true);
+      addEventListener('load', done, { once: true });
+      setTimeout(done, ${String(Math.floor(options.loadTimeoutMs / 2))});
+    }))()`);
+    // The app may have redirected, so the committed url is re-read rather than assumed.
+    const settled = await evaluate('location.href');
+    if (typeof settled === 'string' && settled !== '') current = settled;
+    // The document as it settled, before anything replaces it: what a person would land on.
+    await options.audit?.navigated();
+  };
+
   const tab: E2eTab = {
     targetId: options.targetId,
     url: () => current,
@@ -291,24 +313,7 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: failed });
       }
       current = url;
-      // The load event may already have fired before the waiter was registered on a same-process
-      // navigation, and `answered` can win the race on one too. So the document is asked directly:
-      // a `readyState` that is already `complete` resolves at once, and the deadline resolves
-      // rather than throwing — a slow page is the app's business, and the assertion after this is
-      // what should fail. HALF the budget, because the budget is also the connection's per-call
-      // deadline: a page timer of the full budget raced that deadline and lost, reporting a page
-      // that never fired `load` as "Runtime.evaluate did not answer" instead.
-      await evaluate(`(() => new Promise((resolve) => {
-        if (document.readyState === 'complete') { resolve(true); return; }
-        const done = () => resolve(true);
-        addEventListener('load', done, { once: true });
-        setTimeout(done, ${String(Math.floor(options.loadTimeoutMs / 2))});
-      }))()`);
-      // The app may have redirected, so the committed url is re-read rather than assumed.
-      const settled = await evaluate('location.href');
-      if (typeof settled === 'string' && settled !== '') current = settled;
-      // The document as it settled, before anything replaces it: what a person would land on.
-      await options.audit?.navigated();
+      await settle();
       return undefined;
     },
     evaluate,
@@ -422,9 +427,17 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       await send('Emulation.setScriptExecutionDisabled', { value: !enabled }, sessionId);
     },
     async reload(): Promise<void> {
-      const at = current;
-      // Reload is a navigation to the url the tab already has — the one wait the port proves.
-      await tab.goto(at);
+      // `Page.reload`, never a `goto` of the last url: the page's own address is what reloads, its
+      // hash included, which a client router may have changed since (a modal route's `#/…`). A
+      // `goto` there either dropped the hash or, keeping it, was a same-document jump with no load.
+      const loaded = options.connection.once(
+        'Page.loadEventFired',
+        sessionId,
+        options.loadTimeoutMs,
+      );
+      await send('Page.reload', {}, sessionId);
+      await loaded;
+      await settle();
     },
     waitFor,
     async indexedDbNames(): Promise<readonly string[]> {
