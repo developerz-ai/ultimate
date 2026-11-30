@@ -54,6 +54,22 @@ describe('unit · cgroup mounts', () => {
     ]);
   });
 
+  // With `/` and `/jobs/build` both mounted, the widest is walked: `/jobs`, where a tighter cap can
+  // sit, stays in the chain.
+  test('of two covering mounts, the widest is walked so every ancestor stays in the chain', () => {
+    const read = files({
+      '/proc/self/mountinfo': [
+        '51 24 0:26 /jobs/build /mnt/build rw - cgroup2 cgroup2 rw',
+        '30 24 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw',
+      ].join('\n'),
+    });
+    expect(v2Chain(['0::/jobs/build'], read)).toEqual([
+      '/sys/fs/cgroup',
+      '/sys/fs/cgroup/jobs',
+      '/sys/fs/cgroup/jobs/build',
+    ]);
+  });
+
   test('no mount for the hierarchy is no chain', () => {
     expect(v2Chain(['0::/a'], files({}))).toBeUndefined();
     expect(

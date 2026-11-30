@@ -110,6 +110,19 @@ describe('unit · the measured per-worker peak', () => {
     expect(readSuitePeaks(dir, 'here:unit')).toEqual([2]);
   });
 
+  // A prune removes the stale records it saw, never the directory under a writer's fresh record.
+  test("a stale suite's prune keeps a staging file that arrived meanwhile", () => {
+    const dir = scratch();
+    recordWorkerPeaks(dir, 'old:unit', [1]);
+    const old = suiteDir(dir, 'old:unit');
+    for (const name of readdirSync(old)) rmSync(`${old}/${name}`);
+    writeFileSync(`${old}/000000000000000001-1-old.json`, '[1]');
+    writeFileSync(`${old}/.000000000000000002-2-pending.json`, '[2]');
+    recordWorkerPeaks(dir, 'here:unit', [3]);
+    expect(existsSync(`${old}/000000000000000001-1-old.json`)).toBe(false);
+    expect(existsSync(`${old}/.000000000000000002-2-pending.json`)).toBe(true);
+  });
+
   test('a missing or corrupt record is skipped: the default plans', () => {
     const dir = scratch();
     expect(readSuitePeaks(dir, 'p:unit')).toEqual([]);

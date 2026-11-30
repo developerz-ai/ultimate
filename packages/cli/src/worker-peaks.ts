@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -92,7 +93,11 @@ export const STALE_SUITE_DAYS = 60;
 /** The stamp a record name opens with, microseconds; 0 for a name that has none. */
 const stampOf = (name: string): number => Number(/^(\d{18})-/.exec(name)?.[1] ?? 0);
 
-/** Every suite directory whose newest record is past `STALE_SUITE_DAYS`, removed. */
+/**
+ * Every suite whose newest record is past `STALE_SUITE_DAYS` loses the records this scan saw, never
+ * the directory wholesale: a writer publishing a fresh record into it meanwhile keeps that record.
+ * The directory goes only once empty.
+ */
 const pruneStaleSuites = (dir: string, nowMicros: number): void => {
   const root = `${dir}/${WORKER_PEAKS_DIR}`;
   let suites: readonly string[] = [];
@@ -103,9 +108,14 @@ const pruneStaleSuites = (dir: string, nowMicros: number): void => {
   }
   const horizon = nowMicros - STALE_SUITE_DAYS * 86_400_000_000;
   for (const suite of suites) {
-    const newest = records(`${root}/${suite}`)[0];
-    if (newest !== undefined && stampOf(newest) < horizon) {
-      rmSync(`${root}/${suite}`, { recursive: true, force: true });
+    const at = `${root}/${suite}`;
+    const seen = records(at);
+    if (seen[0] === undefined || stampOf(seen[0]) >= horizon) continue;
+    for (const name of seen) rmSync(`${at}/${name}`, { force: true });
+    try {
+      rmdirSync(at);
+    } catch {
+      // Not empty: a fresh record or a writer's staging file arrived meanwhile, and stays.
     }
   }
 };

@@ -66,14 +66,15 @@ const covers = (mount: CgroupMount, path: string): boolean =>
 
 /**
  * The directories from the mount down to `path`, the mount first: a container's limit sits on it.
- * Of the hierarchy's mounts, the one whose root covers `path` most closely is read — a bind of an
- * unrelated subtree listed first is skipped — and the part its root covers is not repeated. With
- * no mount covering `path`, the first mount alone, as a container's namespaced view shows it.
+ * Of the hierarchy's mounts that cover `path`, the WIDEST (shortest root) is walked, so every
+ * ancestor it can see — where a tighter cap may sit — stays in the chain; a bind of an unrelated
+ * subtree is skipped, and the part the root covers is not repeated. With no mount covering `path`,
+ * the first mount alone, as a container's namespaced view shows it.
  */
 const chainUnder = (mounts: readonly CgroupMount[], path: string): string[] | undefined => {
   const covering = mounts
     .filter((mount) => covers(mount, path))
-    .sort((a, b) => b.root.length - a.root.length)[0];
+    .sort((a, b) => a.root.length - b.root.length)[0];
   if (covering === undefined) return mounts[0] === undefined ? undefined : [mounts[0].point];
   const root = covering.root === '/' ? '' : covering.root;
   return cgroupChain(covering.point, path.slice(root.length));
