@@ -1,0 +1,55 @@
+@use '../tokens' as t;
+
+.anchor {
+  display: inline-flex;
+  min-inline-size: 0;
+}
+
+.trigger {
+  @include t.focus-ring;
+  @include t.touch-target;
+  display: inline-flex;
+  align-items: center;
+  gap: t.space(2);
+  min-inline-size: 0;
+  padding: t.space(1) t.space(2);
+  border: 0;
+  border-radius: t.radius(md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    background: t.role('bg-soft');
+  }
+}
+
+// The browser draws an open popover in the top layer, centred: what an engine without anchor
+// positioning shows, and it still reads and still closes. Where it can, the panel sits under the
+// button that opened it (the implicit anchor `popovertarget` sets) and flips to stay on screen.
+.panel {
+  @include t.surface('surface-raised', 'lg');
+  min-inline-size: 12rem;
+  max-inline-size: min(22rem, 90vw);
+  padding: t.space(2);
+  color: t.role('fg');
+
+  @supports (position-area: block-end) {
+    inset: auto;
+    margin: t.space(1) 0 0;
+    position-try-fallbacks: flip-inline, flip-block;
+  }
+}
+
+.align-start {
+  @supports (position-area: block-end) {
+    position-area: block-end span-inline-end;
+  }
+}
+
+.align-end {
+  @supports (position-area: block-end) {
+    position-area: block-end span-inline-start;
+  }
+}

@@ -1,6 +1,7 @@
-// Non-modal anchored panel. Positioning is CSS-only (a relatively positioned
-// anchor plus logical insets and auto-margin centring), so there is no measure/reflow
-// loop and the panel mirrors under `dir="rtl"` — `rtl-sheets.test.ts` holds that.
+// Non-modal anchored panel, controlled: it needs a hydrated island. `NativePopover` is the
+// scriptless one, for a panel whose content is no client state. Positioning is CSS-only (a
+// relatively positioned anchor plus logical insets and auto-margin centring), so there is no
+// measure/reflow loop and the panel mirrors under `dir="rtl"` — `rtl-sheets.test.ts` holds that.
 
 import type { JSX } from 'solid-js';
 import { focusTrap, useId } from '../a11y';

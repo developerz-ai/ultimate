@@ -4,7 +4,7 @@
 
 Every component and every token, projected from source. Import all of it from `@ultimat3/ui`.
 
-101 components: `Accordion` · `Alert` · `AppShell` · `AsyncRegion` · `Avatar` · `Badge` · `BarChart` · `Board` · `BottomNav` · `Breadcrumb` · `BulkBar` · `Button` · `Calendar` · `Card` · `ChartFrame` · `Checkbox` · `CodeBlock` · `Combobox` · `CommandPalette` · `ConfirmDialog` · `Container` · `CopyButton` · `DataTable` · `DatePicker` · `DateRangePicker` · `DateTime` · `DescriptionList` · `Dialog` · `DiffView` · `Divider` · `DonutChart` · `Drawer` · `Dropzone` · `EmptyState` · `ErrorState` · `Field` · `FileInput` · `Form` · `Gauge` · `Grid` · `HeatStrip` · `Icon` · `IconButton` · `Image` · `InfiniteScroll` · `InlineBar` · `Input` · `JsonView` · `Kbd` · `LineChart` · `AreaChart` · `Link` · `LiveIndicator` · `LocaleSwitcher` · `LogViewer` · `Markdown` · `Menu` · `Meter` · `Money` · `MotionToggle` · `NavList` · `PageHeader` · `Pagination` · `Popover` · `PullToRefresh` · `QrCode` · `Radio` · `RelativeTime` · `SearchableSelect` · `SearchableSelectChips` · `SearchableSelectNative` · `Section` · `Select` · `ShortcutSheet` · `Skeleton` · `Slider` · `SortableList` · `Sparkline` · `Spinner` · `SplitPane` · `Stack` · `StatTile` · `Stepper` · `Switch` · `Table` · `Tabs` · `TerminalView` · `Text` · `Textarea` · `ThemeToggle` · `TimeRangePicker` · `Timeline` · `ToastRegion` · `Toast` · `Toaster` · `Toolbar` · `Tooltip` · `Tree` · `VirtualList` · `TreeLinkNode` · `TreeSelectNode`
+102 components: `Accordion` · `Alert` · `AppShell` · `AsyncRegion` · `Avatar` · `Badge` · `BarChart` · `Board` · `BottomNav` · `Breadcrumb` · `BulkBar` · `Button` · `Calendar` · `Card` · `ChartFrame` · `Checkbox` · `CodeBlock` · `Combobox` · `CommandPalette` · `ConfirmDialog` · `Container` · `CopyButton` · `DataTable` · `DatePicker` · `DateRangePicker` · `DateTime` · `DescriptionList` · `Dialog` · `DiffView` · `Divider` · `DonutChart` · `Drawer` · `Dropzone` · `EmptyState` · `ErrorState` · `Field` · `FileInput` · `Form` · `Gauge` · `Grid` · `HeatStrip` · `Icon` · `IconButton` · `Image` · `InfiniteScroll` · `InlineBar` · `Input` · `JsonView` · `Kbd` · `LineChart` · `AreaChart` · `Link` · `LiveIndicator` · `LocaleSwitcher` · `LogViewer` · `Markdown` · `Menu` · `Meter` · `Money` · `MotionToggle` · `NativePopover` · `NavList` · `PageHeader` · `Pagination` · `Popover` · `PullToRefresh` · `QrCode` · `Radio` · `RelativeTime` · `SearchableSelect` · `SearchableSelectChips` · `SearchableSelectNative` · `Section` · `Select` · `ShortcutSheet` · `Skeleton` · `Slider` · `SortableList` · `Sparkline` · `Spinner` · `SplitPane` · `Stack` · `StatTile` · `Stepper` · `Switch` · `Table` · `Tabs` · `TerminalView` · `Text` · `Textarea` · `ThemeToggle` · `TimeRangePicker` · `Timeline` · `ToastRegion` · `Toast` · `Toaster` · `Toolbar` · `Tooltip` · `Tree` · `VirtualList` · `TreeLinkNode` · `TreeSelectNode`
 
 ## Vocabulary
 
@@ -964,6 +964,20 @@ The page-wide motion pause, WCAG 2.2.2: one control that stops every animation o
 |---|---|---|---|
 | `class` | `string` | — |  |
 
+### NativePopover
+
+A panel under a button, with no script: the platform `popover`. The button names the panel with `popovertarget`; the browser holds the open state, the top layer, Esc and light dismiss, so it costs a page no island and works with scripting off. For chrome every page carries (a switcher, an account menu). `Popover` is the controlled one: use it when the panel's content is client state.
+
+| Prop | Type | Required | Notes |
+|---|---|---|---|
+| `trigger` | `JSX.Element` | yes | What the button shows. Text in it is the button's name. |
+| `triggerLabel` | `string` | — | Already-translated button name, for a trigger with no text of its own (an avatar, a glyph). |
+| `label` | `string` | yes | Already-translated accessible name for the open panel. |
+| `children` | `JSX.Element` | yes |  |
+| `id` | `string` | — | The panel's id, unique in the document. Generated when left out. |
+| `align` | `'start' \| 'end'` | — | Which inline edge of the button the panel lines up with, where the engine can anchor it. |
+| `class` | `string` | — |  |
+
 ### NavList
 
 The ways around an app: links only (a command is `Menu`'s), in groups, one marked current by `currentOf` — the longest href covering the page. Server-rendered and scriptless; a collapsible group is a `<details>`, open when it holds the current page.  Renders lists, not a `<nav>`: it sits in `AppShell`'s sidebar, which is already the navigation landmark, and a second one inside it would announce the same region twice.
@@ -1010,7 +1024,7 @@ Cursor-first pagination — the only shape a Postgres-backed list should use; nu
 
 ### Popover
 
-Non-modal anchored panel. Positioning is CSS-only (a relatively positioned anchor plus logical insets and auto-margin centring), so there is no measure/reflow loop and the panel mirrors under `dir="rtl"` — `rtl-sheets.test.ts` holds that.
+Non-modal anchored panel, controlled: it needs a hydrated island. `NativePopover` is the scriptless one, for a panel whose content is no client state. Positioning is CSS-only (a relatively positioned anchor plus logical insets and auto-margin centring), so there is no measure/reflow loop and the panel mirrors under `dir="rtl"` — `rtl-sheets.test.ts` holds that.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
