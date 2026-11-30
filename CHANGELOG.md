@@ -10,7 +10,9 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- `x shot --cookie` sets a `__Host-` name `Secure` with `Path=/` and a `__Secure-` name `Secure`, as their prefixes require (matched in any case, as Chrome does), so a signed-in page can be photographed on the dev server's plain http. Chrome refused such a cookie with "Sanitizing cookie failed" (`X_CDP_CALL_FAILED`) before the first navigation; it counts localhost and loopback addresses as secure.
 
 ## Releases
 
