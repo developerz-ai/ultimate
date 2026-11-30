@@ -15,7 +15,7 @@ import { dbCommand } from './cmd-db';
 import type { CommandContext } from './command';
 import { exec } from './exec';
 import { withCheckoutLock } from './heavy';
-import { HEAVY_DIR_ENV } from './heavy-env';
+import { CI_RUNNER_ENV, HEAVY_DIR_ENV } from './heavy-env';
 import { msg } from './messages';
 import { MIGRATIONS_DIR, readMigrations } from './migrations';
 import { flagBool, parseArgs } from './parse';
@@ -212,7 +212,11 @@ describe.skipIf(process.platform === 'win32')('x db gen in one checkout', () => 
       const root = await appRoot();
       const ledger = mkdtempSync(join(tmpdir(), 'x-db-fork-ledger-'));
       // `CI` cleared and a ledger of its own: this lock is the machine ledger's, off under CI.
-      const env = { CI: '', [HEAVY_DIR_ENV]: ledger };
+      const env = {
+        CI: '',
+        ...Object.fromEntries(CI_RUNNER_ENV.map((name) => [name, ''])),
+        [HEAVY_DIR_ENV]: ledger,
+      };
       const childEnv = { ...Bun.env, ...env } as Record<string, string>;
       try {
         declare('fork_one', 'fork_two');

@@ -109,6 +109,14 @@ describe('the form controls', () => {
       expect(node.props['disabled']).toBe(false);
     });
 
+    test('autofocus is absent until asked, then present', () => {
+      const autofocus = (extra: Record<string, unknown>) =>
+        byTag(renderNodes(Input, extra), 'input')[0]?.props['autofocus'];
+      expect(autofocus({})).toBeUndefined();
+      expect(autofocus({ autofocus: false })).toBeUndefined();
+      expect(autofocus({ autofocus: true })).toBe(true);
+    });
+
     test('aria-invalid is absent until asked, then the literal string form', () => {
       // Absent, "false" and "true" are three different states in the accessibility tree.
       expect(byTag(renderNodes(Input, {}), 'input')[0]?.props['aria-invalid']).toBeUndefined();

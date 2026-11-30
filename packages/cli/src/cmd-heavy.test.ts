@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { CI_RUNNER_ENV } from './heavy-env';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -23,6 +24,8 @@ function ledgerEnv(memory = '100m') {
   const dir = mkdtempSync(join(tmpdir(), 'heavy-cmd-'));
   dirs.push(dir);
   const { CI: _ci, ULTIMATE_HEAVY_HOLD: _hold, ...rest } = Bun.env;
+  // This suite runs on a CI runner too: the runner's own variables would turn the ledger off.
+  for (const name of CI_RUNNER_ENV) delete rest[name];
   return { ...rest, ULTIMATE_HEAVY_DIR: dir, ULTIMATE_HEAVY_MEMORY: memory };
 }
 
@@ -228,8 +231,10 @@ describe.skipIf(NO_FLOCK)('x heavy status', () => {
     expect(((await statusOf(ledgerEnv())) as unknown as { cpuGate: boolean }).cpuGate).toBe(false);
   }, 30_000);
 
-  test('says why admission is off under CI', async () => {
-    const { out } = await finished(x(['heavy', '--json'], { ...ledgerEnv(), CI: 'true' }));
+  test('says why admission is off on a CI runner', async () => {
+    const { out } = await finished(
+      x(['heavy', '--json'], { ...ledgerEnv(), GITHUB_ACTIONS: 'true' }),
+    );
     expect(JSON.parse(out).data).toMatchObject({ enabled: false, off: 'ci' });
   }, 30_000);
 

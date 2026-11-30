@@ -380,10 +380,13 @@ fixture that silently no-opped would make the assertion after it read as proof.
 **Real input, `As of 2026-11`.** A raw-CDP tab (`cdpE2eTab`, the `E2eTab` the framework implements)
 sends trusted input the page cannot forge: `tab.touchDrag(from, to, steps)` is a finger
 (`Input.dispatchTouchEvent`, touch emulation on once per tab) and `tab.press(key)` a key
-(`Input.dispatchKeyEvent`, so Tab really moves focus) — a key from `PRESS_KEYS`, a letter or a digit,
-optionally a chord with `Alt`, `Control`, `Meta` or `Shift` held (`Shift+Tab`, `Control+k`). The tab
+(`Input.dispatchKeyEvent`, so Tab really moves focus) — a key from `PRESS_KEYS` or one printable
+ASCII character but `+`, the chord separator (`Shift+=` types it; `?` is Slash with Shift held, as on a US keyboard), optionally a chord with `Alt`,
+`Control`, `Meta` or `Shift` held (`Shift+Tab`, `Control+k`). `tab.viewport({ width, height, zoom })`
+sets the window (`Emulation.setDeviceMetricsOverride`): `zoom: 2` lays a 1280 px window out at 640
+CSS px with twice the pixels, the 200% check, `As of 2026-11-29`. The tab
 also keeps its console (`tab.consoleMessages()`, `tab.clearConsole()`: every `console.*` call and uncaught exception, cross-site iframes included; 1,000 lines of 2,000 characters at most, oldest non-error dropped first).
-An app's e2e test reaches both through its `page`: `pressKey(page, key)`, `consoleMessages(page)`
+An app's e2e test reaches them through its `page`: `pressKey(page, key)`, `setViewport(page, size)`, `consoleMessages(page)`
 (since the running test began) and `expectNoConsoleErrors(page)` (`X_E2E_CONSOLE_ERRORS`).
 A touch `PointerEvent` dispatched from page script is refused by `setPointerCapture`, so a drag
 proven that way proves nothing; `TouchPoint` is the `{ x, y }` both ends take.

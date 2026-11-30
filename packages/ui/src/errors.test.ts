@@ -76,10 +76,11 @@ describe('invalidThemeError', () => {
 
 describe('qrCapacityError', () => {
   test('names the byte count and the ceiling, and points at a shorter value', () => {
-    const err = qrCapacityError(62, 42);
+    const err = qrCapacityError(214, 213);
     expect(err).toBeUltimateError(UI_ERROR_CODES.qrCapacity);
-    expect(err.cause).toContain('62 bytes');
-    expect(err.cause).toContain('42-byte ceiling');
+    expect(err.cause).toContain('214 bytes');
+    expect(err.cause).toContain('213-byte ceiling');
+    expect(err.cause).toContain('version 10');
     expect(err.fix).toStartWith('<QrCode value=');
   });
 });

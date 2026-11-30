@@ -105,3 +105,35 @@ describe('unit · running batches', () => {
     expect(run.code).toBe(0);
   });
 });
+
+describe('unit · a batch measured and re-planned by its lease', () => {
+  test("the lease's width runs, its sampler hears the pid, and the caller's onSpawn still does", async () => {
+    const spawnedTo: string[] = [];
+    const widths: string[] = [];
+    const runner: Runner = async (command, options) => {
+      options.onSpawn?.(4242);
+      widths.push(command.join(' '));
+      return result(command, 0, '');
+    };
+    let released = 0;
+    const run = await runBatches({
+      runner,
+      batches: [filesOf(6)],
+      workers: 6,
+      lease: async (want) => ({
+        // A lease that re-planned against live memory hands back fewer than were asked for.
+        count: Math.min(want, 2),
+        watch: (pid) => spawnedTo.push(`watch ${String(pid)}`),
+        release: () => {
+          released += 1;
+        },
+      }),
+      argsFor: (_files, width) => [`--parallel=${String(width)}`],
+      options: { cwd: '/', onSpawn: (pid) => spawnedTo.push(`caller ${String(pid)}`) },
+    });
+    expect(run.widths).toEqual([2]);
+    expect(widths).toEqual(['--parallel=2']);
+    expect(spawnedTo).toEqual(['caller 4242', 'watch 4242']);
+    expect(released).toBe(1);
+  });
+});

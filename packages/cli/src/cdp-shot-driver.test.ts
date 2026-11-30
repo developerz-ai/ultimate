@@ -77,6 +77,21 @@ describe('unit · a session is one page, configured before it loads anything', (
     );
   });
 
+  test('a prefixed cookie reaches the browser with its Secure and Path', async () => {
+    const url = 'http://localhost:4321/';
+    const { wire } = await opened(attach, {
+      cookies: [{ name: '__Host-session', value: 's', url, secure: true, path: '/' }],
+    });
+    const cookie = wire.calls.find((call) => call.method === 'Network.setCookie');
+    expect(cookie?.params).toEqual({
+      name: '__Host-session',
+      value: 's',
+      url,
+      secure: true,
+      path: '/',
+    });
+  });
+
   test('a session asks for its own viewport and headers before the first navigation', async () => {
     const { wire } = await opened(attach, {
       viewport: { width: 390, height: 844 },

@@ -49,7 +49,7 @@ export const TIER_4_ERROR_STATUS = {
   // blanks the cause of an unclassified failure outside dev, which would hide the one thing that
   // makes this error actionable: the role and the measured ratio.
   X_UI_CONTRAST_INSUFFICIENT: 500,
-  // @ultimat3/ui — `<QrCode>` was handed a value past the encoder's version-3 ceiling. The value
+  // @ultimat3/ui — `<QrCode>` was handed a value past the encoder's version-10 ceiling. The value
   // is the app's own (a short URL it minted), never the caller's, so 500 is the honest class —
   // and a declared 500 for the contrast code's reason: `toProblem` blanks an unclassified
   // failure's cause outside dev, and the cause is where the byte count and the ceiling are.

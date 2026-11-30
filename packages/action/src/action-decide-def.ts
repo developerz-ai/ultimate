@@ -1,5 +1,5 @@
 // The declaration `action()` types a handler by: `ActionDef` whose `handle` is handed
-// `decide(rows)`. A pair beside `ActionDef`, never an edit of it: `ActionDef.handle` is also what
+// `decide(rows)` and the caller's `idempotencyKey`. A pair beside `ActionDef`, never an edit of it: `ActionDef.handle` is also what
 // app code CALLS on a declaration it holds, and a required `decide` there refuses a call written
 // before it existed. `action()` reads these first; `ActionDef` stays assignable to them.
 
@@ -18,6 +18,16 @@ export interface ActionDecideArgs<TInput extends StandardSchemaV1, TRow = unknow
    * assignable to the erased declaration every projection reads.
    */
   decide(rows: readonly TRow[]): ActionDecision<TRow>;
+  /**
+   * The `Idempotency-Key` the caller sent, as sent — never the namespaced store key. `null` when
+   * none was sent or the action is not `idempotent: true`. A handler whose answer must not rest
+   * under a key (a dry run a later real call would replay) refuses on it. Here, not on `Ctx`:
+   * `Ctx` is core's, shared by every primitive, and only an action call carries the key.
+   * Optional in the TYPE only, so code that builds these arguments by hand (a test calling
+   * `def.handle({ input, ctx, decide })`) still compiles on a minor; every call hands it in, so
+   * read it as `idempotencyKey != null`.
+   */
+  readonly idempotencyKey?: string | null;
 }
 
 /** What `action({ … })` takes: `ActionDef`, its `handle` handed `decide`. */

@@ -10,7 +10,7 @@
 //   bun run typecheck [<tsc -b flag>…]
 
 import { withCheckoutLock, withHeavy } from '../packages/cli/src/heavy';
-import { TYPECHECK_BUILD_PEAK_MB } from '../packages/cli/src/heavy-weights';
+import { TSC_BUILDERS, TYPECHECK_BUILD_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { handOff } from '../packages/cli/src/local-cli-handoff';
 import { incompleteReferenceFindings } from '../packages/cli/src/typecheck-references';
 import { writeErrorLine } from '../packages/cli/src/write-line';
@@ -25,6 +25,8 @@ const TSC_TIMEOUT_MS = 30 * 60_000;
 export const typecheckArgv = (tsc: string, passed: readonly string[]): readonly string[] => [
   tsc,
   '-b',
+  // A whole program per concurrent builder: bounded to its measured peak unless the caller names one.
+  ...(passed.includes('--builders') ? [] : ['--builders', String(TSC_BUILDERS)]),
   '--pretty',
   ...passed,
 ];

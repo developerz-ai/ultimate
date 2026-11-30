@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 // why: Bun exposes no available-parallelism primitive.
 import { availableParallelism } from 'node:os';
 import type { HeavyEnv } from './heavy-env';
-import { HEAVY_CORES_ENV, isCi } from './heavy-env';
+import { ciRunner, HEAVY_CORES_ENV } from './heavy-env';
 
 export const LOCAL_CORE_CAP = 4;
 /** A busy machine still gets this much, or one run behind a burst never makes progress. */
@@ -36,7 +36,7 @@ export function coreCap(
 ): number | undefined {
   const raw = Number(env[HEAVY_CORES_ENV]);
   if (Number.isInteger(raw) && raw > 0) return raw;
-  if (isCi(env)) return undefined;
+  if (ciRunner(env)) return undefined;
   const ceiling = Math.min(LOCAL_CORE_CAP, Math.max(1, cores));
   return Math.min(ceiling, Math.max(BUSY_CORE_FLOOR, cores - runnable));
 }

@@ -3,61 +3,58 @@
 // cautionary example (see `BarChart.tsx`), and a QR library would be the same mistake for a
 // component that draws one short URL. `qr-matrix.ts` is the placement half.
 //
-// SUPPORTED VERSION RANGE: 1 through 3 ONLY (21x21 through 29x29 modules), byte mode, EC level M.
-// That is not a shortcut that happens to work for `HELLO WORLD` and nothing else: version 3's
-// byte-mode capacity at level M is 42 bytes, and a short URL (`origin + '/' + 6-char slug`) runs
-// roughly 25-30 bytes — comfortably inside version 3, and past version 1's 14-byte and version 2's
-// 26-byte ceilings for anything but the shortest local origin. Encoding a longer payload (a longer
-// domain, a full page URL) throws `X_UI_QR_CAPACITY` naming the byte count and the version-3
-// ceiling, rather than silently truncating a link nobody could then scan.
+// SUPPORTED VERSION RANGE: 1 through 10 (21x21 through 57x57 modules), byte mode, EC level M.
+// Version 10's byte-mode capacity at level M is 213 bytes: a short URL (25-30 bytes) still lands
+// in versions 2-3, and an authenticator setup URI (`otpauth://totp/...`, roughly 110-130 bytes)
+// fits in version 7 or 8. A longer payload throws `X_UI_QR_CAPACITY` naming the byte count and
+// the version-10 ceiling, rather than silently truncating a value nobody could then scan.
 //
-// Versions 1-3 are the ones with AT MOST ONE alignment pattern (version 1 has none) and no
-// version-information block (that only starts at version 7) — the two things that make the
-// placement algorithm tractable without the full 1-40 table set a general-purpose encoder needs.
-// Versions 1-3 at level M also always split into exactly ONE Reed-Solomon block, so no
-// interleaving is needed either.
+// Stopping at 10 is what keeps the tables short and one field fixed: version 10 is the first to
+// widen byte mode's character count to 16 bits and the last whose level M rows fit a page. The
+// parts versions 4-10 add over 1-3 each live in one place: several Reed-Solomon blocks and their
+// interleave (`qr-blocks.ts`), up to six alignment patterns (`ALIGNMENT_POSITIONS` below) and,
+// from version 7, the two 18-bit version-information areas (`qr-matrix.ts`).
 
 import { qrCapacityError } from '../errors';
+import { blocksOf, dataCodewords, interleave, MAX_VERSION } from './qr-blocks';
 
 /** The one error correction level this module implements — the format-info field for level M. */
 export const EC_LEVEL_M_INDICATOR = 0b00;
 
-/** The largest version this encoder draws. */
-export const MAX_VERSION = 3;
-
-/** Per-version constants, indexed by `version - 1`. Hardcoded because only versions 1-3 exist
- *  here — a general encoder would read these from the ISO 18004 tables for all 40 versions. */
-const TOTAL_CODEWORDS: readonly number[] = [26, 44, 70];
-const ECC_CODEWORDS_PER_BLOCK: readonly number[] = [10, 16, 26];
-
-/** Alignment pattern center coordinates along one axis; the full set of centers is every pair
- *  from this list, MINUS the corner that overlaps the top-left finder pattern. Version 1 has no
- *  alignment pattern at all. */
-export const ALIGNMENT_POSITIONS: readonly (readonly number[])[] = [[], [6, 18], [6, 22]];
+/** Alignment pattern center coordinates along one axis, indexed by `version - 1` (ISO 18004
+ *  Table E.1); the full set of centers is every pair from this list, MINUS the three corners
+ *  that overlap a finder pattern. Version 1 has no alignment pattern at all. */
+export const ALIGNMENT_POSITIONS: readonly (readonly number[])[] = [
+  [],
+  [6, 18],
+  [6, 22],
+  [6, 26],
+  [6, 30],
+  [6, 34],
+  [6, 22, 38],
+  [6, 24, 42],
+  [6, 26, 46],
+  [6, 28, 50],
+];
 
 const MODE_BYTE = 0b0100;
-/** Versions 1-9 use an 8-bit character-count field for byte mode. */
-const CHAR_COUNT_BITS = 8;
 
-/** Data codewords at `version`: the total minus the error-correction block. */
-export function dataCapacityBytes(version: number): number {
-  return (TOTAL_CODEWORDS[version - 1] ?? 0) - (ECC_CODEWORDS_PER_BLOCK[version - 1] ?? 0);
+/** Byte mode's character-count field: 8 bits for versions 1-9, 16 from version 10 (Table 3). */
+function charCountBits(version: number): number {
+  return version <= 9 ? 8 : 16;
 }
 
-/** Mode indicator (4 bits) + character count (8 bits) precede the payload in the data stream. */
-const HEADER_BITS = 4 + CHAR_COUNT_BITS;
-
-/** The most payload bytes `version` holds: the data codewords minus the header's 12 bits, which
- *  cost two whole bytes once the stream is byte-aligned — 14, 26 and 42 for versions 1-3. NOT
- *  `dataCapacityBytes`: that is 44 at version 3, and an error naming 44 as the ceiling would
- *  tell the reader a 43-byte value fits when it does not. */
+/** The most payload bytes `version` holds: the data codewords minus the mode indicator and the
+ *  character count (12 bits, 20 from version 10), rounded down to whole bytes — 14, 26, 42, 62,
+ *  84, 106, 122, 152, 180, 213 for versions 1-10. NOT `dataCodewords`: that is 44 at version
+ *  3, and an error naming 44 as the ceiling would tell the reader a 43-byte value fits. */
 export function payloadCapacityBytes(version: number): number {
-  return Math.floor((dataCapacityBytes(version) * 8 - HEADER_BITS) / 8);
+  return Math.floor((dataCodewords(version) * 8 - 4 - charCountBits(version)) / 8);
 }
 
-/** The smallest of versions 1-3 whose data capacity holds `byteLength` bytes of byte-mode
- *  payload, accounting for the header's own 12 bits (1.5 bytes) and a 4-bit terminator that can
- *  share the last byte. Throws past version 3's ceiling. */
+/** The smallest of versions 1-10 whose data capacity holds `byteLength` bytes of byte-mode
+ *  payload after its header, with a 4-bit terminator that can share the last byte. Throws past
+ *  version 10's ceiling. */
 export function pickVersion(byteLength: number): number {
   for (let version = 1; version <= MAX_VERSION; version++) {
     if (byteLength <= payloadCapacityBytes(version)) return version;
@@ -65,7 +62,7 @@ export function pickVersion(byteLength: number): number {
   throw qrCapacityError(byteLength, payloadCapacityBytes(MAX_VERSION));
 }
 
-/** Modules per side: 21, 25, 29 for versions 1, 2, 3. */
+/** Modules per side: 21 for version 1, four more per version, 57 at version 10. */
 export function sizeForVersion(version: number): number {
   return 4 * version + 17;
 }
@@ -159,13 +156,14 @@ export class BitBuffer {
 const PAD = [0xec, 0x11] as const;
 
 /** The full codeword sequence for one QR symbol at `version`: data codewords (byte-mode payload,
- *  terminated and padded to capacity) followed by the Reed-Solomon error-correction codewords.
- *  Versions 1-3 at level M are always exactly one block, so no interleaving is needed. */
+ *  terminated and padded to capacity) split into the version's blocks, each block's Reed-Solomon
+ *  codewords computed on its own, then the data halves interleaved, then the EC halves. With one
+ *  block (versions 1-3) that is simply data followed by EC. */
 export function buildCodewords(payload: Uint8Array, version: number): number[] {
-  const capacity = dataCapacityBytes(version);
+  const capacity = dataCodewords(version);
   const buffer = new BitBuffer();
   buffer.appendBits(MODE_BYTE, 4);
-  buffer.appendBits(payload.length, CHAR_COUNT_BITS);
+  buffer.appendBits(payload.length, charCountBits(version));
   for (const byte of payload) buffer.appendBits(byte, 8);
 
   // Terminator: up to 4 zero bits, but never past the data capacity — a payload that exactly
@@ -181,7 +179,15 @@ export function buildCodewords(payload: Uint8Array, version: number): number[] {
     padIndex++;
   }
 
-  const eccLength = ECC_CODEWORDS_PER_BLOCK[version - 1] ?? 0;
-  const ecc = rsRemainder(dataBytes, rsGeneratorPolynomial(eccLength));
-  return [...dataBytes, ...Array.from(ecc)];
+  const blocks = blocksOf(version);
+  const dataBlocks: number[][] = [];
+  const eccBlocks: number[][] = [];
+  let offset = 0;
+  for (const block of blocks) {
+    const data = dataBytes.slice(offset, offset + block.data);
+    offset += block.data;
+    dataBlocks.push(data);
+    eccBlocks.push(Array.from(rsRemainder(data, rsGeneratorPolynomial(block.ecc))));
+  }
+  return [...interleave(dataBlocks), ...interleave(eccBlocks)];
 }

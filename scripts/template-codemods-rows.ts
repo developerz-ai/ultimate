@@ -440,12 +440,12 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   },
   {
     template: 'docker/docker-compose.dev.yml',
-    since: '31.56.0',
+    since: '31.57.0',
     none: 'new dev stacks use Versity Gateway v1.11.0; the app still speaks the same S3 API to existing v1.10.0 stacks, so their Compose files keep their pins',
   },
   {
     template: 'docker/docker-compose.test.yml',
-    since: '31.56.0',
+    since: '31.57.0',
     none: 'new test stacks use Versity Gateway v1.11.0; existing v1.10.0 stacks still serve the same S3 test API with the same bucket bootstrap, so no image rewrite is required',
   },
 ];

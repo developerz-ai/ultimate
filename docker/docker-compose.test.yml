@@ -85,7 +85,7 @@ services:
   # just wrote and the real server reads it on its first start: `samenet`, the compose network only.
   postgres:
     <<: *postgres
-    image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     entrypoint:
       - sh
       - -c
@@ -104,7 +104,7 @@ services:
   # standby that may be gone. The cluster is a subdirectory, which `pg_basebackup` creates 0700.
   postgres-standby:
     <<: *silent
-    image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     depends_on:
       postgres:
         condition: service_healthy
@@ -259,7 +259,7 @@ services:
   # tmpfs; `-l /dev/null` is the only quiet a nats-server has.
   nats:
     <<: *silent
-    image: nats:2.15-alpine@sha256:ac8f88a6494bffc2c2a5289a0ca61cb28a9145c11ba5677cf24265d07f46d8d4
+    image: nats:2.15-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     command: ['-js', '-sd', '/data', '-m', '8222', '-l', '/dev/null']
     tmpfs: [/data]
     ports: ['127.0.0.1:4222:4222']

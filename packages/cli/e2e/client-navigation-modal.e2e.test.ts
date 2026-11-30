@@ -83,6 +83,8 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
       expect(await read(`${DIALOG}.matches(':modal')`)).toBe(false);
       expect(await read(`${DIALOG}.getAttribute('aria-modal')`)).toBe('true');
       expect(await read(`${DIALOG}.contains(document.activeElement)`)).toBe(true);
+      // The first thing a person can reach, past a link the modal does not display.
+      expect(await read('document.activeElement?.id')).toBe('name');
       expect(await read('document.title')).toBe('New run');
       // Links and the action-less form resolve against the MODAL's URL, as on its own page.
       expect(await read('document.getElementById("create").action')).toBe(`${base}/runs/new`);

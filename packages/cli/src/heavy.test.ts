@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { run } from '../../../scripts/lib/run';
 import { exec } from './exec';
 import { heavyState, withChild, withHeavy } from './heavy';
-import { HEAVY_HOLD_ENV } from './heavy-env';
+import { CI_RUNNER_ENV, HEAVY_HOLD_ENV } from './heavy-env';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -35,8 +35,8 @@ const request = (env: Record<string, string | undefined>) => ({
 });
 
 describe.skipIf(NO_FLOCK)('heavyState', () => {
-  test('is off in CI and inside a test run, and an explicit ledger opts a test back in', async () => {
-    expect(await heavyState({ CI: 'true' })).toMatchObject({ on: false, off: 'ci' });
+  test('is off on a CI runner and inside a test run, and an explicit ledger opts a test back in', async () => {
+    expect(await heavyState({ GITHUB_ACTIONS: 'true' })).toMatchObject({ on: false, off: 'ci' });
     expect(await heavyState({ NODE_ENV: 'test' })).toMatchObject({ on: false, off: 'test-run' });
     const on = await heavyState({ NODE_ENV: 'test', ...envFor(scratch()) });
     expect(on.on).toBe(true);
@@ -135,11 +135,13 @@ describe.skipIf(NO_FLOCK)('withCheckoutLock', () => {
           appendFileSync(${JSON.stringify(log)}, '-${name}\\n');
         },
       );`;
-    // `CI` cleared: a CI runner has no ledger, so there the lock under test would not be taken.
+    // `CI` and the runner's own variables cleared: a CI runner has no ledger, so there the lock
+    // under test would not be taken.
     const env = {
       ...Bun.env,
       ...envFor(dir),
       CI: '',
+      ...Object.fromEntries(CI_RUNNER_ENV.map((name) => [name, ''])),
       [HEAVY_HOLD_ENV]: join(dir, 'holds', 'parent'),
     };
     const runs = ['a', 'b', 'c', 'd'].map((name) =>

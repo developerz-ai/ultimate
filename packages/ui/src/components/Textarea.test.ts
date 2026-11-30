@@ -24,3 +24,8 @@ describe('Textarea rows', () => {
     });
   }
 });
+
+test('autofocus is absent until asked, then present', () => {
+  expect(textarea().props['autofocus']).toBeUndefined();
+  expect(textarea({ autofocus: true }).props['autofocus']).toBe(true);
+});

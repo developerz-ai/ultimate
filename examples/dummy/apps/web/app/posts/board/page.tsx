@@ -125,7 +125,14 @@ export const config = defineRoute({
   // `Presence` (a card moved into another column fades in, the first paint does not), and a move
   // runs through `layout()` so the cards that shift slide into the gap instead of jumping. Raised
   // 121.5kb → 129.5kb.
-  budget: { js: '129.5kb' },
+  // measured: 132817 B (2026-11-30; x build --target static) — why: the client router +210 B
+  // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
+  // and the island's `Input` / `Textarea` take `autofocus`. Raised 129.5kb → 130kb.
+  // measured: 133258 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 130kb → 130.5kb.
+  budget: { js: '130.5kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });

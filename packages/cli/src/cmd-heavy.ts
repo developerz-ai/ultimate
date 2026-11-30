@@ -14,15 +14,17 @@ import { HeavyCommandNotFoundError, HeavyWaitExpiredError } from './heavy-errors
 import { holderPids, isProcessRunning } from './heavy-holders';
 import type { LedgerEntry, LedgerHold } from './heavy-ledger';
 import { readLedger } from './heavy-ledger';
-import { availableMemoryBytes, usableMemoryBytes } from './heavy-memory';
 import { cpuGateOn, cpuText, readCpuPressure } from './heavy-pressure';
 import { DEFAULT_RUN_MB } from './heavy-weights';
 import type { HandOffChild } from './local-cli-handoff';
 import { handOff } from './local-cli-handoff';
+import { availableMemoryBytes, liveAvailableBytes, usableMemoryBytes } from './memory-limit';
 import { msg } from './messages';
 import type { CommandResult, JsonValue } from './output';
 import { findingFrom } from './output';
 import { flagString } from './parse';
+import { limitsLine } from './test-workers';
+import { suiteKey, suitePlan } from './worker-peaks';
 
 /** Read through `readIntFlag`, which refuses `5m`, `NaN` and a fraction with the flag's name. */
 const MAX_WAIT_FLAG = 'max-wait';
@@ -70,9 +72,12 @@ async function status(ctx: CommandContext): Promise<CommandResult> {
     runnable: runnableTasks(),
     load: { one, five, fifteen },
     totalBytes: usableMemoryBytes(totalmem()),
-    availableBytes: availableMemoryBytes(),
+    // The cgroup's headroom when it is the tighter figure; finite even off Linux.
+    availableBytes: Math.min(liveAvailableBytes(), availableMemoryBytes()),
     cpu: { ...cpu },
   };
+  // What a default test run here would plan, from the same limits the ledger sizes from.
+  const plan = await suitePlan(ctx.env, suiteKey('unit', false));
   const processes = await Promise.all(view.holds.map((hold) => holdProcesses(hold, ctx)));
   const processesOf = (at: number): HoldProcesses =>
     processes[at] ?? { wrapperAlive: false, childPids: [] };
@@ -103,6 +108,8 @@ async function status(ctx: CommandContext): Promise<CommandResult> {
         free: gb(machine.availableBytes),
         total: gb(machine.totalBytes),
       }),
+      limitsLine(plan),
+      msg('cli.verify.suitePlan', { suite: 'unit', reason: plan.reason }),
       cpuGate
         ? msg('cli.heavy.status.cpu', { cpu: cpuText(cpu) })
         : msg('cli.heavy.status.cpuOff', {
@@ -127,6 +134,14 @@ async function status(ctx: CommandContext): Promise<CommandResult> {
       coreCap: cores ?? null,
       cpuGate,
       machine,
+      plan: {
+        mode: plan.mode,
+        memorySource: plan.memory.source,
+        cpuSource: plan.cpu.source,
+        workers: plan.workers,
+        budgetBytes: plan.budgetBytes,
+        perWorkerBytes: plan.perWorkerBytes,
+      },
       holds: view.holds.map((entry, at): JsonValue => {
         const { wrapperAlive, childPids } = processesOf(at);
         return {

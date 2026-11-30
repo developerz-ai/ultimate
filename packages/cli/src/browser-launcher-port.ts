@@ -160,6 +160,10 @@ export interface ShotCookie {
   readonly name: string;
   readonly value: string;
   readonly url: string;
+  /** Set for a `__Host-` or `__Secure-` name: the prefix is refused without it. */
+  readonly secure?: true | undefined;
+  /** `/` for a `__Host-` name, which the prefix requires. */
+  readonly path?: '/' | undefined;
 }
 
 export interface ShotSession {
