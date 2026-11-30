@@ -204,4 +204,28 @@ describe('signInWithLink over a purpose keyed per link', () => {
     expect(error?.code).toBe('X_UNAUTHENTICATED');
     expect(await w.adapter.findUserByEmail('someone-else@corp.test')).toBeNull();
   });
+
+  // Mailed, bound and signed in are one spelling: a mixed-case answer is normalised before any of
+  // them, so it never mails `Ada@…` and signs in the account keyed `ada@…` as another inbox.
+  test('a mixed-case addressOf mails, binds and signs in the normalised address', async () => {
+    const w = world();
+    const sent: string[] = [];
+    const runtime = {
+      ...w.runtime,
+      mail: { send: async (_t: string, to: string) => void sent.push(to) },
+    };
+    const userId = await verifiedUser(w);
+    const mixed = defineVerificationPurpose({
+      name: freshName('link-login-test-mixed'),
+      template: 'auth.sign-in-link',
+      ttlMs: TTL_MS,
+      signIn: true,
+      identifier: (raw) => raw,
+      addressOf: () => ' Ada@Corp.TEST ',
+    });
+    const { token } = await mixed.issue(runtime, { identifier: 'l1', locale: 'en' });
+    expect(sent).toEqual([EMAIL]);
+    const result = await signInWithLink(w.auth, { purpose: mixed.name, identifier: 'l1', token });
+    expect(result.session.userId).toBe(userId);
+  });
 });

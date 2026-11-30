@@ -107,7 +107,7 @@ export async function issueVerification(
   if (!explicit && input.to !== undefined) throw recipientRefused(purpose.name, 'undeclared');
   // `addressOf` asked ONCE: the inbox mailed and the address bound into the digest are one value,
   // so a mapping that answers differently between two calls cannot split them.
-  const bound = explicit ? undefined : purpose.addressOf?.(identifier);
+  const bound = explicit ? undefined : addressOfKey(purpose.addressOf, identifier);
   const to = explicit ? (input.to ?? '') : (bound ?? identifier);
   if (to.trim() === '') throw recipientRefused(purpose.name, 'blank');
   await runtime.store.putVerification({
@@ -190,6 +190,18 @@ const BOUND_DIGEST_TAG = 'addr1:';
  * before the purpose's mapping changed (or under `recipient: 'explicit'`, to another `to`) digests
  * differently and is refused, never read as proof of whatever address the new mapping names.
  */
+/**
+ * The address inside a key, in the one spelling an account is looked up by (`normaliseEmail`): the
+ * inbox mailed, the digest's binding and the sign-in are that same string, so a mixed-case answer
+ * cannot mail one mailbox and sign in another account.
+ */
+function addressOfKey(
+  addressOf: ((key: string) => string) | undefined,
+  key: string,
+): string | undefined {
+  return addressOf === undefined ? undefined : normaliseEmail(addressOf(key));
+}
+
 function tokenDigest(token: string, bound: string | undefined): string {
   if (bound === undefined) return sha256Hex(token);
   // Tagged, so the two formats never meet: a plain digest is 64 hex characters and can never equal
@@ -221,7 +233,7 @@ export async function consumeBound(
   // a form that posted `Ada@X.test` — one door, one key.
   const identifier = purpose.identifier(input.identifier);
   // Asked once, and handed back: the account a sign-in looks up is the address this digest proved.
-  const address = purpose.addressOf?.(identifier);
+  const address = addressOfKey(purpose.addressOf, identifier);
   const tokenHash = tokenDigest(input.token, address);
   const record = await runtime.store.takeVerification(purpose.name, identifier, tokenHash);
   if (record === null) throw verificationInvalid(input.purpose);
