@@ -38,7 +38,7 @@ function dialogOver(nodes: readonly Node[], autofocus?: Node | readonly Node[]) 
       : {
           matches: (selector: string) =>
             selector === ':disabled' &&
-            (node.fieldsetDisabled === true || node.attrs?.disabled !== undefined),
+            (node.fieldsetDisabled === true || node.attrs?.['disabled'] !== undefined),
         }),
     ...(node.nested === undefined && node.map === undefined
       ? {}
