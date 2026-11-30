@@ -3,12 +3,14 @@
 // detection for a cycle, and this driver has neither, so a wait that lasts is the refusal instead.
 
 import { asyncContext } from '@ultimat3/core';
-import { driverError } from '@ultimat3/db';
-import { holdInOrder } from './lock-key';
+import { driverError, refuseAbandoned } from '@ultimat3/db';
+import type { EntityCore } from './entity';
+import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
+import { lockHeldOutsideTx } from './lock-unsupported';
 import { undoingBatch } from './memory-batch';
 import { memoryJournal, memoryRoot, refuseIfMemoryTxClosed } from './memory-journal';
 import { memoryTransactor } from './memory-transactor';
-import type { Tx } from './repo';
+import type { Repo, Tx } from './repo';
 
 /** Past this a waiter gives up. Generous for a test, and a cycle reaches it every time. */
 export const MEMORY_LOCK_WAIT_MS = 5_000;
@@ -200,3 +202,45 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   };
   return locks;
 };
+
+/**
+ * A memory repository's key locks over one `memoryLocks()` queue: `lockKey`, `lockKeys`, `holdKey`
+ * and `holdKeys`, with `lock-key.ts`'s inputs, the ones Postgres hashes.
+ */
+export const memoryKeyLocks = <Row>(
+  entity: EntityCore<Row>,
+  locks: MemoryLocks,
+): Required<Pick<Repo<Row>, 'lockKey' | 'lockKeys' | 'holdKey' | 'holdKeys'>> => ({
+  // Every key through the one-key queue, sorted, each inside the last: `lockKey`'s spelling.
+  lockKeys: async (keys, fn, options) => {
+    refuseAbandoned();
+    return holdInOrder(
+      lockKeysInput(entity, keys, options),
+      (input, outer, body) => locks.run(`key:${input}`, outer, body),
+      fn,
+      options?.tx,
+    );
+  },
+
+  lockKey: async (key, fn, options) => {
+    refuseAbandoned();
+    return locks.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn);
+  },
+
+  // The same queue's keys, held to the open transaction's end instead of for a callback.
+  holdKey: async (key, options) => {
+    refuseAbandoned();
+    return locks.hold([`key:${lockKeyInput(entity, key, options)}`], options?.tx, () =>
+      lockHeldOutsideTx(entity.$name, 'holdKey'),
+    );
+  },
+
+  holdKeys: async (keys, options) => {
+    refuseAbandoned();
+    return locks.hold(
+      lockKeysInput(entity, keys, options).map((input) => `key:${input}`),
+      options?.tx,
+      () => lockHeldOutsideTx(entity.$name, 'holdKeys'),
+    );
+  },
+});

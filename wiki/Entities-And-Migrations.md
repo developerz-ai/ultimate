@@ -363,11 +363,21 @@ outer transaction commits anyway. A caller that already owns the rollback does n
 `holdKey(key)` takes the same lock in the open transaction and sends nothing else:
 
 ```ts
-await withTransaction(async () => {
-  await db.members.holdKey('owners');          // select pg_advisory_xact_lock(…)
-  await db.members.update(id, { role });
+import { withTransaction } from '@ultimat3/db';
+import { database, entity, text, uuid } from '@ultimat3/entity';
+
+const members = entity('members', {
+  columns: { id: uuid().primaryKey(), role: text({ max: 20 }) },
 });
-// sent: BEGIN, lock, update, COMMIT — lockKey nested here sends BEGIN, SAVEPOINT, lock, update, RELEASE, COMMIT
+const db = database({ members });
+
+export async function promote(id: string, role: string): Promise<void> {
+  await withTransaction(async () => {
+    await db.members.holdKey('owners'); // select pg_advisory_xact_lock(…)
+    await db.members.update(id, { role });
+  });
+  // sent: BEGIN, lock, update, COMMIT — lockKey nested here sends BEGIN, SAVEPOINT, lock, update, RELEASE, COMMIT
+}
 ```
 
 | | `holdKey(key, options?)` | `holdKeys(keys, options?)` |
