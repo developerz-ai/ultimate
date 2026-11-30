@@ -1,0 +1,109 @@
+// A sign-in purpose keyed by more than the address — a link id and the address — so a second
+// link for one inbox never ends a live one. `addressOf` names the address inside the key: the
+// inbox the mail goes to and the account the link signs in, one function for both.
+
+import { describe, expect, test } from 'bun:test';
+import { isUltimateError } from '@ultimat3/core';
+import { caught } from './auth-fixture';
+import { normaliseEmail } from './email';
+import { signInWithLink } from './link-login';
+import { EMAIL, freshName, SECRET, TTL_MS, verifiedUser, world } from './link-login-fixture';
+import { saveTotpSecret } from './mfa-secret';
+import { sha256Hex } from './tokens';
+import { defineVerificationPurpose } from './verify';
+
+const addressIn = (key: string): string => key.slice(key.indexOf('|') + 1);
+
+const perLink = defineVerificationPurpose({
+  name: freshName('link-login-test-per-link'),
+  template: 'auth.sign-in-link',
+  ttlMs: TTL_MS,
+  signIn: true,
+  identifier: (raw) => `${raw.slice(0, raw.indexOf('|'))}|${normaliseEmail(addressIn(raw))}`,
+  addressOf: addressIn,
+});
+
+describe('signInWithLink over a purpose keyed per link', () => {
+  test('two live links for one address: each signs in, and the mail went to the address', async () => {
+    const w = world();
+    const sent: string[] = [];
+    const runtime = {
+      ...w.runtime,
+      mail: { send: async (_t: string, to: string) => void sent.push(to) },
+    };
+    const userId = await verifiedUser(w);
+    const first = await perLink.issue(runtime, { identifier: `l1|${EMAIL}`, locale: 'en' });
+    const second = await perLink.issue(runtime, { identifier: `l2|Ada@Corp.test`, locale: 'en' });
+    expect(sent).toEqual([EMAIL, EMAIL]);
+
+    const a = await signInWithLink(w.auth, {
+      purpose: perLink.name,
+      identifier: `l1|${EMAIL}`,
+      token: first.token,
+    });
+    const b = await signInWithLink(w.auth, {
+      purpose: perLink.name,
+      identifier: `l2|${EMAIL}`,
+      token: second.token,
+    });
+    expect([a.session.userId, b.session.userId]).toEqual([userId, userId]);
+  });
+
+  test('with TOTP on, the same link answers the challenge and writes no session', async () => {
+    const w = world();
+    const userId = await verifiedUser(w);
+    await saveTotpSecret(w.auth, userId, SECRET);
+    const { token } = await perLink.issue(w.runtime, { identifier: `l1|${EMAIL}`, locale: 'en' });
+    const error = await caught(() =>
+      signInWithLink(w.auth, { purpose: perLink.name, identifier: `l1|${EMAIL}`, token }),
+    );
+    expect(error?.code).toBe('X_MFA_REQUIRED');
+    expect(await w.adapter.listSessions(userId)).toHaveLength(0);
+  });
+
+  test('an addressOf that answers no address is X_CONFIG_INVALID, and no account is made', async () => {
+    const w = world();
+    const blank = defineVerificationPurpose({
+      name: freshName('link-login-test-blank'),
+      template: 'auth.sign-in-link',
+      ttlMs: TTL_MS,
+      signIn: true,
+      identifier: (raw) => raw,
+      addressOf: () => '',
+    });
+    // Issue refuses a blank inbox before it writes, so the row is written as issue would.
+    const token = 'keyed-link-token';
+    await w.adapter.putVerification({
+      id: 'v1',
+      purpose: blank.name,
+      identifier: 'k',
+      tokenHash: sha256Hex(token),
+      expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
+      consumedAt: null,
+      createdAt: w.clock.now(),
+    });
+    let thrown: unknown;
+    try {
+      await signInWithLink(w.auth, { purpose: blank.name, identifier: 'k', token, signUp: {} });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(isUltimateError(thrown) ? thrown.code : undefined).toBe('X_CONFIG_INVALID');
+    expect(isUltimateError(thrown) ? thrown.fix : '').toContain('addressOf');
+    expect(await w.adapter.findUserByEmail('')).toBeNull();
+  });
+
+  test('addressOf beside recipient: explicit is refused at declaration', () => {
+    expect(() =>
+      defineVerificationPurpose({
+        name: freshName('link-login-test-both'),
+        template: 'auth.sign-in-link',
+        ttlMs: TTL_MS,
+        signIn: true,
+        identifier: (raw) => raw,
+        addressOf: addressIn,
+        recipient: 'explicit',
+      }),
+    ).toThrow(/addressOf and recipient/);
+  });
+});

@@ -105,7 +105,7 @@ export async function issueVerification(
   // link must reach the inbox the account is keyed by, even when an app spreads a request body in.
   const explicit = purpose.recipient === 'explicit';
   if (!explicit && input.to !== undefined) throw recipientRefused(purpose.name, 'undeclared');
-  const to = explicit ? (input.to ?? '') : identifier;
+  const to = explicit ? (input.to ?? '') : (purpose.addressOf?.(identifier) ?? identifier);
   if (to.trim() === '') throw recipientRefused(purpose.name, 'blank');
   await runtime.store.putVerification({
     id: randomToken(12),
@@ -224,6 +224,13 @@ export interface DefineVerificationPurposeInput {
    * Absent: `issue` refuses a `to`, so a reset link cannot be redirected by a caller's input.
    */
   readonly recipient?: 'explicit' | undefined;
+  /**
+   * Where `identifier` keys more than the address — `` `${linkId}|${email}` ``, so a second link
+   * never ends a live one — the address inside that key: the inbox the mail goes to and, with
+   * `signIn`, the account `signInWithLink` signs in. One function for both, so a link proves the
+   * inbox it reached. Not with `recipient: 'explicit'`. Absent, the key is the address.
+   */
+  readonly addressOf?: ((key: string) => string) | undefined;
 }
 
 export interface VerificationPurposeHandle {
@@ -259,6 +266,7 @@ export function defineVerificationPurpose(
     identifier: input.identifier ?? normaliseEmail,
     signIn: input.signIn === true,
     ...(input.recipient === 'explicit' ? { recipient: 'explicit' as const } : {}),
+    ...(input.addressOf === undefined ? {} : { addressOf: input.addressOf }),
   });
   const name = input.name;
   return {
