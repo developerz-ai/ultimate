@@ -38,10 +38,23 @@ describe('the split-build hint', () => {
   });
 
   test('already one split build, or one island: no hint, the fix is as before', () => {
-    expect(fixOf(apart, true)).not.toContain('sharedChunks');
+    const plain = fixOf({ ...apart, charged: apart.charged?.slice(0, 1) ?? [] });
+    expect(plain).toEndWith("move the heavy import behind hydrate: 'interaction'");
+    // The overage is still found, and its fix is the plain one: only the hint is withheld.
+    expect(fixOf(apart, true)).toBe(plain.replace('65kb', '132kb').replace('65325', '134588'));
     const one: RouteStats = { ...apart, charged: apart.charged?.slice(0, 1) ?? [] };
     expect(fixOf(one)).not.toContain('sharedChunks');
     expect(fixOf(one)).toEndWith("move the heavy import behind hydrate: 'interaction'");
+  });
+
+  // Two islands on exactly the same routes are one split build: their shared chunk says so.
+  test('islands of one group, by route: no hint', () => {
+    const grouped: RouteStats = {
+      ...apart,
+      charged: [...(apart.charged ?? []), { url: '/islands/chunk-09364c75.js', bytes: 34_539 }],
+    };
+    expect(fixOf(grouped)).not.toContain('sharedChunks');
+    expect(fixOf(grouped)).toContain("set budget: { js: '132kb' }");
   });
 
   test('a shared chunk and the Solid vendor are no island; a row with no breakdown has none', () => {

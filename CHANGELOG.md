@@ -23,6 +23,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Fixed
 
+- `X_BUDGET_EXCEEDED`'s `sharedChunks` hint is withheld on a page that loads a shared island chunk: its islands are one split build already, and the hint said otherwise.
 - `E2eTab.reload()` (`@ultimat3/testing`) reloads the page's own address with `Page.reload`, its hash included. It navigated to the last `goto` url instead, so a hash a client router set since (a modal route's `#/â€¦`) was dropped and the reload landed on the page without it.
 - A modal route's focus (`@ultimat3/render`, client navigation) passes over an element the dialog does not display: `[autofocus]` and the first focusable element count only with a box (`checkVisibility()`, else `getClientRects()`). A full page's way back hidden inside the modal took focus's place, and `focus()` on it did nothing, so focus stayed on the dialog instead of its first field.
 - `x shot --cookie` sets a `__Host-` name `Secure` with `Path=/` and a `__Secure-` name `Secure`, as their prefixes require (matched in any case, as Chrome does), so a signed-in page can be photographed on the dev server's plain http. Chrome refused such a cookie with "Sanitizing cookie failed" (`X_CDP_CALL_FAILED`) before the first navigation; it counts localhost and loopback addresses as secure.
