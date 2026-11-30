@@ -247,7 +247,7 @@ table — and every series has a dash and a marker as well as a colour (`chart-1
 | `LiveIndicator` | a static dot whose shape is the state, the word beside it: live, reconnecting, paused, offline; a change is announced once | a live view's connection |
 | `ChartFrame` | the figure, caption, legend and data table every chart stands in | a custom chart |
 | `niceTicks` · `chartTable` | axis ticks, the fallback table | building a custom chart |
-| `DataTable` | sort, cursor paging (link mode with `listUrl` needs no island), states; `narrow: 'cards'` (default) collapses rows to labelled cards below `sm`; `Column.priority` hides a column behind a per-row disclosure, never losing its value; `stickyFirstColumn`; `selection` ticks rows for a bulk action | any list of records |
+| `DataTable` | sort, cursor paging (link mode with `listUrl` needs no island), states; `narrow: 'cards'` (default) collapses rows to labelled cards below `sm`; `Column.priority` hides a column behind a per-row disclosure, never losing its value; `stickyFirstColumn`; `selection` ticks rows for a bulk action; `onRowLongPress(row)` (callback mode) answers a finger held on a row | any list of records |
 | `BulkBar` | the selection's sticky bar: a live count, the caller's actions, an "all matching" box posting the filter | under a `DataTable` or `Board` `selection`, which render it; alone over a list of your own |
 | `Table` | a captioned table with a sticky header; `stickyFirstColumn` | static tabular data |
 | `InlineBar` | a caller-formatted figure with a decorative proportional bar | a number in a table cell |
@@ -410,6 +410,11 @@ drag events, which fire on no touch screen and have no keyboard form) under thre
   A refused column is skipped by the arrows, never landed in, and left out of the no-script `select`.
 - **Touch scrolls the page from a row's body**: only the handle has `touch-action: none`.
 - **Every step is said** through `announce()`: lift, each move, the drop, a cancel.
+- **A long press is one binder**, `bindLongPress(el, fire)`: a touch held still `LONG_PRESS_MS`
+  (500 ms) fires once; a tap, travel past the drag threshold, a mouse or a pen never do. The lift's
+  own click is swallowed, a keyboard click (`detail` 0) never is; it answers the cancel for the
+  owner's cleanup. A `Board` card ticks its box with it, a `DataTable` row calls
+  `onRowLongPress(row)`. `longPress(fire, timer, ms?)` is the pure state machine under it.
 - Two items under one key, in any group, `min` over `max`, or a `value` outside them, is
   `X_UI_INVALID_VALUE` naming it. Storage of a split is the caller's (`onResize` + `value`).
 

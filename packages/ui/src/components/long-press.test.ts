@@ -1,9 +1,11 @@
 // A held finger ticks a card: the press fires once the timer runs, never after travel or a lift,
-// and the click the lift sends is the one the binder swallows. The timer is a plain queue here.
+// and the click the lift sends is the one the binder swallows. The timer is a plain queue here, and
+// the barrel hands out the same functions.
 
 import { describe, expect, test } from 'bun:test';
 import { DRAG_THRESHOLD_PX } from '../drag/pointer-drag';
-import { LONG_PRESS_MS, longPress } from './long-press';
+import * as barrel from '../index';
+import { bindLongPress, LONG_PRESS_MS, longPress } from './long-press';
 
 function harness() {
   const pending: { fn: () => void; ms: number; live: boolean }[] = [];
@@ -60,5 +62,13 @@ describe('longPress', () => {
     h.elapse();
     h.press.reset();
     expect(h.press.fired()).toBe(false);
+  });
+});
+
+describe('the barrel', () => {
+  test('exports the press, its binder and its delay, as themselves', () => {
+    expect(barrel.longPress).toBe(longPress);
+    expect(barrel.bindLongPress).toBe(bindLongPress);
+    expect(barrel.LONG_PRESS_MS).toBe(LONG_PRESS_MS);
   });
 });

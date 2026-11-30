@@ -180,6 +180,8 @@ export { LocaleSwitcher, localeLabel } from './components/LocaleSwitcher';
 export type { LogViewerProps } from './components/LogViewer';
 export { LogViewer } from './components/LogViewer';
 export type { LogLine } from './components/log-viewer-view';
+export type { LongPress, LongPressTimer } from './components/long-press';
+export { bindLongPress, LONG_PRESS_MS, longPress } from './components/long-press';
 export type { MarkdownProps } from './components/Markdown';
 export { Markdown } from './components/Markdown';
 export type { MenuItem, MenuProps } from './components/Menu';
