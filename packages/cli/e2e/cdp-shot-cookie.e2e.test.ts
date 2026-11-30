@@ -45,7 +45,9 @@ describe.skipIf(chrome === undefined && !required)('x shot --cookie, in a real C
       async () => {
         if (chrome === undefined) expect.unreachable('E2E_BROWSER_REQUIRED=1 and no Chrome');
         const url = `http://${host}:${String(server.port)}/`;
-        const pairs = readCookieFlag('__Host-session=s1,__Secure-pref=p2,consent=granted');
+        const pairs = readCookieFlag(
+          '__Host-session=s1,__Secure-pref=p2,__host-mixed=m3,consent=granted',
+        );
         const driver = cdpShotDriver({
           executablePath: chrome,
           viewport: { width: 320, height: 240 },
@@ -63,6 +65,7 @@ describe.skipIf(chrome === undefined && !required)('x shot --cookie, in a real C
         expect(seen[0]?.split('; ').sort()).toEqual([
           '__Host-session=s1',
           '__Secure-pref=p2',
+          '__host-mixed=m3',
           'consent=granted',
         ]);
       },

@@ -47,7 +47,7 @@ describe('unit · readCookieFlag', () => {
 
   // Chrome refused a `__Host-` session cookie with "Sanitizing cookie failed": the prefix demands
   // Secure (and, for __Host-, Path=/), which a bare name=value never carried.
-  test('a prefixed name carries the attributes its prefix requires, and only it does', () => {
+  test('a prefixed name, in any case, carries the attributes its prefix requires', () => {
     const url = 'http://localhost:4321/';
     expect(
       shotCookies(
@@ -55,13 +55,15 @@ describe('unit · readCookieFlag', () => {
           { name: '__Host-session', value: 's' },
           { name: '__Secure-pref', value: 'p' },
           { name: '__host-lower', value: 'l' },
+          { name: 'session', value: 'x' },
         ],
         url,
       ),
     ).toEqual([
       { name: '__Host-session', value: 's', url, secure: true, path: '/' },
       { name: '__Secure-pref', value: 'p', url, secure: true },
-      { name: '__host-lower', value: 'l', url },
+      { name: '__host-lower', value: 'l', url, secure: true, path: '/' },
+      { name: 'session', value: 'x', url },
     ]);
   });
 });
