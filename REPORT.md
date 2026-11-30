@@ -26,4 +26,4 @@ No code change, no changelog edit, no bump and no pull request. This session lea
 
 ## Verify
 
-Run `bun run scripts/release-due.ts --json` again on the same HEAD. A fixed (correct) system prints `"ok":true`, `"due":false`, `"reason":"nothing_ships"`, `"shipping":[]` and `"inert":4`; `git diff --stat v31.55.0..HEAD` continues to list only the four Docker/test files above.
+Run `bun run scripts/release-due.ts --json` with the audited commit `0c02b992e3f6b65c73dad221f1c6418bd120080b` checked out. A fixed (correct) system prints `"ok":true`, `"due":false`, `"reason":"nothing_ships"`, `"shipping":[]` and `"inert":4`. Run `git diff --stat v31.55.0..0c02b992e3f6b65c73dad221f1c6418bd120080b` to list only the four Docker/test files above.
