@@ -63,7 +63,7 @@ Declared one per file in a feature's `actions/` (`actions/publish-post.ts`, what
 | `http.method` | `'POST'` · `'PUT'` · `'PATCH'` · `'DELETE'` | no — `'POST'` | the verb the pin answers; needs `http.path`. `X_ACTION_PATH_DUPLICATE` keys on method and path, so `PUT /orders/:id` and `DELETE /orders/:id` are two actions. `action.client()` sends it and fills the URL from the input (each value one encoded segment, the key left out of the body); `rpc()` by name cannot see a pin. In `openapi.json`: `{id}`, an `in: path` required parameter, the key gone from the request body, the operation under the declared verb. `x.manifest.json` writes `http: { path, method }` for a pin only; moving it is breaking. `As of 2026-11` |
 | `errors` | `readonly string[]` | no — `x g action` writes `errors: []` | the refusals a caller may branch on, each a registered 4xx code listed once (`X_ACTION_ERRORS_INVALID` otherwise, at `action()`). Declared, the list is CLOSED — see [Declared refusals](#declared-refusals-errors). Absent: today's open contract, bytes unchanged. `As of 2026-11` |
 | `native` | `{ success: (output) => path; refusal?: (refusal) => path }` | no — expected on an action a `page.tsx` `<form method="post">` posts to: `X_NATIVE_FORM_UNANSWERED` is a warning on `main`, a refusal planned for `next` | the answer a browser's own form submission gets: `303` to a path, the outcome in a one-read flash. A fetch or MCP caller is answered exactly as before — see [Native forms](#native-forms-native). `As of 2026-11` |
-| `handle({ input, ctx })` | `(args) => Promise<Output>` | yes | the body. Parsed `input`, ambient `ctx`. Returns `output`-shaped data |
+| `handle({ input, ctx, decide, idempotencyKey })` | `(args) => Promise<Output>` | yes | the body. Parsed `input`, ambient `ctx`, [`decide(rows)`](Policies-And-Authz#many-rows-in-one-action--deciderows), and the caller's [`idempotencyKey`](#a-dry-run-and-the-idempotency-key). Returns `output`-shaped data |
 
 **`.sensitive()` on an input field** — `cardPan: t.string.sensitive()` — means sent in, never
 written down by the framework, never sent back (JSON Schema `writeOnly`). Reach, exactly: the
@@ -86,6 +86,47 @@ A refusal's issue carries `rule` (`string.min`, `enum`, … — `SCHEMA_RULES`) 
 | `ctx.logger` | `Logger` | structured, role-tagged, correlated to the span |
 | `ctx.signal` | `AbortSignal` | client disconnect / drain / the request deadline; pass it to long calls. A write past the deadline rethrows `X_TIMEOUT` and rolls back; an `idempotent` action called with a key runs to its end instead, on a fresh signal with no deadline, so the retry replays success (`runToCompletion`), under a hard ceiling: twice `requestTimeoutMs` by default (60 s), `configureIdempotency({ scope, ceilingMs })` to change it. Past it the handler is aborted and the key replays `X_IDEMPOTENCY_RUN_CEILING` |
 | `ctx.role` / `ctx.buildId` | `Role` / `string` | which runtime role is executing, and which build |
+
+### A dry run and the `Idempotency-Key`
+
+`handle` gets `idempotencyKey`: the `Idempotency-Key` the caller sent, as sent (over MCP, the
+tool's `idempotencyKey` argument). `null` when none was sent, and always `null` on an action that
+is not `idempotent: true`, which ignores a key. `As of 2026-11`.
+
+Under a key, the first answer is the key's answer: a dry run (an input flag the app defines) sent
+with a key rests under it, and the real call sent later with the same key replays the dry run.
+Send a dry run with no key. To make that a rule, refuse a keyed dry run with a declared error:
+
+```ts
+import { action, t } from '@ultimat3/action';
+import { defineError } from '@ultimat3/core/page';
+import { allow } from '@ultimat3/policy';
+
+export const DryRunKeyed = defineError({
+  code: 'X_DRY_RUN_KEYED',
+  title: 'a dry run is sent without an Idempotency-Key',
+  status: 400,
+  cause: 'a dry run answered under a key is what the real call with that key would replay',
+  fix: 'send the dry run with no Idempotency-Key, then the real call with a fresh one',
+});
+
+export const refundOrder = action({
+  input: t.object({ orderId: t.string, dryRun: t.boolean.optional() }),
+  output: t.object({ refunded: t.boolean }),
+  policy: allow(),
+  idempotent: true,
+  errors: [DryRunKeyed.code],
+  handle: ({ input, idempotencyKey }) => {
+    if (input.dryRun !== true) return { refunded: true }; // in an app: the write
+    if (idempotencyKey !== null) throw new DryRunKeyed();
+    return { refunded: false };
+  },
+});
+```
+
+It is on the handler's arguments, not on `ctx`: `Ctx` is shared by every primitive, and only an
+action call carries a key. The store keys on the namespaced key (action + actor + this value), so a
+handler never sees or builds that one.
 
 ## Usage meters: `meter:`
 
