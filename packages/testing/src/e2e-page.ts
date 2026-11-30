@@ -48,6 +48,13 @@ export interface E2eBrowserPage {
    */
   press?(key: string): Promise<void>;
   /**
+   * The window (`Emulation.setDeviceMetricsOverride` on a CDP tab), from the next layout: `width`
+   * and `height` in screen px, `zoom` as a person's browser zoom — 2 lays a 1280 px window out at
+   * 640 CSS px with twice the pixels, the 200% check. Not a phone: no touch, no mobile viewport.
+   * What `setViewport(page, size)` forwards to. OPTIONAL as `offline` is; absent, it refuses.
+   */
+  viewport?(size: TabViewport): Promise<void>;
+  /**
    * Every console line and uncaught exception the page has printed since `clearConsole()` (or since
    * this port was built), in order: what `consoleMessages(page)` reads. OPTIONAL as `offline` is;
    * absent, it refuses by name.
@@ -55,6 +62,13 @@ export interface E2eBrowserPage {
   consoleMessages?(): readonly E2eConsoleMessage[];
   /** Forget the console held so far: the e2e driver calls it as each test starts. */
   clearConsole?(): void;
+}
+
+/** A tab's window: screen px, and the browser zoom it is read at (1 when left out). */
+export interface TabViewport {
+  readonly width: number;
+  readonly height: number;
+  readonly zoom?: number | undefined;
 }
 
 /** What the audit asks of one tree read: which nodes to describe, and the selectors to test. */

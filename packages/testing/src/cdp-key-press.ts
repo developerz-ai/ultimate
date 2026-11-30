@@ -23,9 +23,30 @@ export const PRESS_KEYS: Readonly<Record<string, number>> = {
   Delete: 46,
 };
 
+/**
+ * The US layout's punctuation keys: the character each types unshifted, its `code`, its Windows
+ * virtual key code, and what Shift makes of it. So `press('?')` and `press('Shift+/')` are one
+ * press of Slash with Shift held, as a person types a shortcut sheet's `?`.
+ */
+const PUNCTUATION: ReadonlyMap<string, { code: string; vk: number; shifted: string }> = new Map([
+  ['`', { code: 'Backquote', vk: 192, shifted: '~' }],
+  ['-', { code: 'Minus', vk: 189, shifted: '_' }],
+  ['=', { code: 'Equal', vk: 187, shifted: '+' }],
+  ['[', { code: 'BracketLeft', vk: 219, shifted: '{' }],
+  [']', { code: 'BracketRight', vk: 221, shifted: '}' }],
+  ['\\', { code: 'Backslash', vk: 220, shifted: '|' }],
+  [';', { code: 'Semicolon', vk: 186, shifted: ':' }],
+  ["'", { code: 'Quote', vk: 222, shifted: '"' }],
+  [',', { code: 'Comma', vk: 188, shifted: '<' }],
+  ['.', { code: 'Period', vk: 190, shifted: '>' }],
+  ['/', { code: 'Slash', vk: 191, shifted: '?' }],
+]);
+
 /** The key code of a printable character: its upper-case code point for a letter or digit. */
 const charCode = (key: string): number | undefined =>
-  key.length === 1 && /[a-z0-9]/i.test(key) ? key.toUpperCase().charCodeAt(0) : undefined;
+  key.length === 1 && /[a-z0-9]/i.test(key)
+    ? key.toUpperCase().charCodeAt(0)
+    : PUNCTUATION.get(key)?.vk;
 
 /**
  * The text a key TYPES, as puppeteer's key table has it. A key with text goes down as `keyDown`
@@ -43,7 +64,7 @@ const keyCodeName = (key: string): string =>
       ? `Key${key.toUpperCase()}`
       : /^[0-9]$/.test(key)
         ? `Digit${key}`
-        : key;
+        : (PUNCTUATION.get(key)?.code ?? key);
 
 /** CDP's `modifiers` bits (`Input.dispatchKeyEvent`). */
 const MODIFIER_BITS: ReadonlyMap<KeyModifier, number> = new Map([
@@ -56,13 +77,19 @@ const MODIFIER_BITS: ReadonlyMap<KeyModifier, number> = new Map([
 /** What Shift turns a digit into on a US layout; its `code` and key code stay the digit's. */
 const SHIFTED_DIGITS = ')!@#$%^&*(';
 
-/** The key Shift makes of `base`: an upper-case letter, a digit's symbol, else `base` itself. */
+/** The key Shift makes of `base`: an upper-case letter, a digit's or a punctuation key's symbol. */
 const shifted = (base: string): string =>
   /^[a-z]$/.test(base)
     ? base.toUpperCase()
     : /^[0-9]$/.test(base)
       ? (SHIFTED_DIGITS[Number(base)] ?? base)
-      : base;
+      : (PUNCTUATION.get(base)?.shifted ?? base);
+
+/** A shifted character (`?`, `!`, `{`) → the unshifted key a US keyboard types it with. */
+const UNSHIFTED: ReadonlyMap<string, string> = new Map([
+  ...[...PUNCTUATION].map(([base, entry]) => [entry.shifted, base] as const),
+  ...[...SHIFTED_DIGITS].map((symbol, digit) => [symbol, String(digit)] as const),
+]);
 
 export interface KeyEvents {
   readonly down: Record<string, unknown>;
@@ -71,16 +98,27 @@ export interface KeyEvents {
 
 /**
  * The two events one press sends. A chord's grammar is refused as `X_SCRAPE_KEY_INVALID`; a key
- * outside `PRESS_KEYS`, an ASCII letter or a digit as `X_CDP_CALL_FAILED`.
+ * outside `PRESS_KEYS` and printable ASCII as `X_CDP_CALL_FAILED`.
  */
 export function keyEvents(chord: string): KeyEvents {
-  const parsed = parseKeyChord(chord);
+  const written = parseKeyChord(chord);
+  // A shifted character names its key and Shift: `?` is `Shift+/`, `!` is `Shift+1`.
+  const unshifted = UNSHIFTED.get(written.key);
+  const parsed =
+    unshifted === undefined
+      ? written
+      : {
+          key: unshifted,
+          modifiers: written.modifiers.includes('Shift')
+            ? written.modifiers
+            : [...written.modifiers, 'Shift' as const],
+        };
   const base = parsed.key;
   const code = (Object.hasOwn(PRESS_KEYS, base) ? PRESS_KEYS[base] : undefined) ?? charCode(base);
   if (code === undefined) {
     throw new CdpCallFailedError({
       method: `press(${chord})`,
-      detail: `not a key press() knows: one of ${Object.keys(PRESS_KEYS).join(', ')}, or one ASCII letter or digit, optionally after Alt, Control, Meta or Shift joined by +`,
+      detail: `not a key press() knows: one of ${Object.keys(PRESS_KEYS).join(', ')}, or one printable ASCII character but +, optionally after Alt, Control, Meta or Shift joined by +`,
     });
   }
   const modifiers = parsed.modifiers.reduce(

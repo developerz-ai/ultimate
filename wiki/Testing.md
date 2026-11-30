@@ -678,16 +678,18 @@ What the rendered result is then held to: [Interface rules](Interface-Rules).
 | `subscribe` | one subscriber's `rows()` `patches()` `settled()` `lsn()` | a replicator |
 | `seed`, and anything else | the app's own graph | the app's `scripts/test-setup.ts` |
 
-**Keys and the console: `pressKey(page, key)`, `consoleMessages(page)`, `expectNoConsoleErrors(page)`** (`@ultimat3/testing`). Free functions over the `page` an `e2eTest` or the `{ page }` fixture hands you, so `PageLike` itself does not grow:
+**Keys, the window and the console: `pressKey(page, key)`, `setViewport(page, size)`, `consoleMessages(page)`, `expectNoConsoleErrors(page)`** (`@ultimat3/testing`). Free functions over the `page` an `e2eTest` or the `{ page }` fixture hands you, so `PageLike` itself does not grow:
 
 ```ts
-import { e2eTest, expect, expectNoConsoleErrors, pressKey } from '@ultimat3/testing';
+import { e2eTest, expect, expectNoConsoleErrors, pressKey, setViewport } from '@ultimat3/testing';
 
 e2eTest('the dialog is keyboard-reachable and the page logs no error', async ({ page }) => {
   await page.goto('/settings');
   await pressKey(page, 'Tab');                // a real key: focus moves, Enter submits
   await pressKey(page, 'Control+k');          // a chord: Alt, Control, Meta, Shift held
   await pressKey(page, 'Escape');
+  await pressKey(page, '?');                  // Slash with Shift held, as a US keyboard types it
+  await setViewport(page, { width: 1280, height: 800, zoom: 2 }); // 200%: a 640 CSS px layout
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('search');
   await expectNoConsoleErrors(page);          // X_E2E_CONSOLE_ERRORS, quoting each
 });
@@ -695,7 +697,8 @@ e2eTest('the dialog is keyboard-reachable and the page logs no error', async ({ 
 
 | Call | Answers |
 |---|---|
-| `pressKey(page, key)` | a trusted key press at the focused element: a name in `PRESS_KEYS` (`Tab` `Enter` `Escape` `Backspace` `Delete` `Home` `End` `PageUp` `PageDown` the arrows, `' '`), one ASCII letter or digit, or a chord `Mod+…+key` (`Shift+Tab`, `Control+k`) — Shift makes the key a US keyboard makes (`Shift+1` is `!`), Control/Meta/Alt type nothing. A chord the grammar refuses is `X_SCRAPE_KEY_INVALID` (the one chord grammar, `@ultimat3/scraping`'s); a key it does not know, `X_CDP_CALL_FAILED` |
+| `pressKey(page, key)` | a trusted key press at the focused element: a name in `PRESS_KEYS` (`Tab` `Enter` `Escape` `Backspace` `Delete` `Home` `End` `PageUp` `PageDown` the arrows, `' '`), one printable ASCII character but `+`, or a chord `Mod+…+key` (`Shift+Tab`, `Control+k`) — Shift makes the key a US keyboard makes (`Shift+1` is `!`, `Shift+/` is `?`), a shifted character presses its key with Shift held (`?` is `Shift+/`), Control/Meta/Alt type nothing. `As of 2026-11-29`. A chord the grammar refuses is `X_SCRAPE_KEY_INVALID` (the one chord grammar, `@ultimat3/scraping`'s); a key it does not know, `X_CDP_CALL_FAILED` |
+| `setViewport(page, { width, height, zoom? })` | the tab's window, from the next layout, in screen px; `zoom` is a person's browser zoom, so `zoom: 2` on 1280 × 800 lays the page out at 640 × 400 CSS px with `devicePixelRatio` 2, the 200% check. No touch and no mobile viewport: a phone is not a narrow window. A size no window has (not whole px from 1 to 10,000, zoom outside 0.25 to 5) is `X_CDP_CALL_FAILED` before anything is sent; a port with no `viewport()`, `X_TEST_FIXTURE_UNAVAILABLE` |
 | `consoleMessages(page)` | `readonly E2eConsoleMessage[]`, `{ level: 'debug' \| 'log' \| 'info' \| 'warning' \| 'error', text, source: 'console' \| 'exception' }`, since the running test began — each `e2eTest` and each test that takes the `{ page }` fixture starts it, after flushing the previous test's lines in flight — and after one round trip, so a line printed just before is in it. A cross-site iframe's console counts. `text` is the raw arguments joined by a space (no `%d` substitution). The tab keeps 1,000 lines of 2,000 characters at most, dropping the oldest non-error first, so an error survives a noisy page |
 | `expectNoConsoleErrors(page)` | resolves when no `error` arrived since the test began (`console.error`, a failed `console.assert`, an uncaught throw); else `X_E2E_CONSOLE_ERRORS` listing them all. Warnings pass; filter `consoleMessages` for another rule |
 
