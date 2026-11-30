@@ -77,7 +77,8 @@ describe('signInWithLink over a purpose keyed per link', () => {
       id: 'v1',
       purpose: blank.name,
       identifier: 'k',
-      tokenHash: sha256Hex(token),
+      // The digest a keyed purpose writes: the token bound to the inbox (`addressOf`), here none.
+      tokenHash: sha256Hex(`${token}\n`),
       expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
       consumedAt: null,
       createdAt: w.clock.now(),
@@ -105,5 +106,27 @@ describe('signInWithLink over a purpose keyed per link', () => {
         recipient: 'explicit',
       }),
     ).toThrow(/addressOf and recipient/);
+  });
+
+  // A live link from before the purpose took `addressOf` (mailed to an explicit `to`, or keyed
+  // differently): its digest is the bare token's, so it proves no address under the new mapping.
+  test('a record written without the address binding is refused, and signs nobody in', async () => {
+    const w = world();
+    const userId = await verifiedUser(w);
+    const token = 'link-from-before';
+    await w.adapter.putVerification({
+      id: 'v-old',
+      purpose: perLink.name,
+      identifier: `l9|${EMAIL}`,
+      tokenHash: sha256Hex(token),
+      expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
+      consumedAt: null,
+      createdAt: w.clock.now(),
+    });
+    const error = await caught(() =>
+      signInWithLink(w.auth, { purpose: perLink.name, identifier: `l9|${EMAIL}`, token }),
+    );
+    expect(error?.code).toBe('X_UNAUTHENTICATED');
+    expect(await w.adapter.listSessions(userId)).toHaveLength(0);
   });
 });

@@ -10,7 +10,11 @@ import { normaliseEmail } from './email';
 import { AuthError } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
 import { randomToken, sha256Hex } from './tokens';
-import { registerVerificationPurpose, verificationPurpose } from './verification-purposes';
+import {
+  registerVerificationPurpose,
+  type VerificationPurposeDef,
+  verificationPurpose,
+} from './verification-purposes';
 
 /**
  * `locale` is required, not optional: an inferred locale is how a user gets a security email
@@ -111,7 +115,7 @@ export async function issueVerification(
     id: randomToken(12),
     purpose: purpose.name,
     identifier,
-    tokenHash: sha256Hex(token),
+    tokenHash: tokenDigest(purpose, identifier, token),
     expiresAt,
     consumedAt: null,
     createdAt: now,
@@ -178,19 +182,27 @@ export async function consumeVerification(
  * `consumeVerification` without the mailer: consuming sends nothing, so a caller with no mailer in
  * hand (`signInWithLink`) needs none. Internal, so the exported signature stays as it shipped.
  */
+/**
+ * The digest a record holds. A purpose with `addressOf` binds the inbox the link was mailed to into
+ * it, so a record redeems only while `addressOf(key)` still names that inbox: a live link issued
+ * before the purpose's mapping changed (or under `recipient: 'explicit'`, to another `to`) digests
+ * differently and is refused, never read as proof of whatever address the new mapping names.
+ */
+function tokenDigest(purpose: VerificationPurposeDef, identifier: string, token: string): string {
+  if (purpose.addressOf === undefined) return sha256Hex(token);
+  return sha256Hex(`${token}\n${purpose.addressOf(identifier)}`);
+}
+
 export async function consumeWith(
   runtime: Pick<VerificationRuntime, 'store' | 'clock'>,
   input: ConsumeVerificationInput,
 ): Promise<AuthVerification> {
   const purpose = verificationPurpose(input.purpose);
-  const tokenHash = sha256Hex(input.token);
   // Normalised on the way OUT as well as in, or a link issued for `ada@x.test` is unredeemable by
   // a form that posted `Ada@X.test` — one door, one key.
-  const record = await runtime.store.takeVerification(
-    purpose.name,
-    purpose.identifier(input.identifier),
-    tokenHash,
-  );
+  const identifier = purpose.identifier(input.identifier);
+  const tokenHash = tokenDigest(purpose, identifier, input.token);
+  const record = await runtime.store.takeVerification(purpose.name, identifier, tokenHash);
   if (record === null) throw verificationInvalid(input.purpose);
   // Kept for the seam, not for the blessed adapters: `VerificationStore` is implementable by an
   // app, and one that ignores the third argument would otherwise redeem any token. Constant-time
