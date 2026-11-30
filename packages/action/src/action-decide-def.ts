@@ -23,8 +23,11 @@ export interface ActionDecideArgs<TInput extends StandardSchemaV1, TRow = unknow
    * none was sent or the action is not `idempotent: true`. A handler whose answer must not rest
    * under a key (a dry run a later real call would replay) refuses on it. Here, not on `Ctx`:
    * `Ctx` is core's, shared by every primitive, and only an action call carries the key.
+   * Optional in the TYPE only, so code that builds these arguments by hand (a test calling
+   * `def.handle({ input, ctx, decide })`) still compiles on a minor; every call hands it in, so
+   * read it as `idempotencyKey != null`.
    */
-  readonly idempotencyKey: string | null;
+  readonly idempotencyKey?: string | null;
 }
 
 /** What `action({ … })` takes: `ActionDef`, its `handle` handed `decide`. */

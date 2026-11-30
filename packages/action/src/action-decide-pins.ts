@@ -59,7 +59,10 @@ export type _DecideArgsAreTheRecordedOnesPlusDecideAndKey = Assert<
     'decide' | 'idempotencyKey'
   >
 >;
-/** The caller's key as sent, or `null`: never optional, so a handler reads it with no guard. */
+/**
+ * The caller's key as sent, or `null`. Optional in the type, so a hand-built argument object from
+ * before it existed still compiles: added on a minor, the stable line's promise (wiki/Stability).
+ */
 export type _HandlerKeyIsStringOrNull = Assert<
-  Identical<ActionDecideArgs<In, Post>['idempotencyKey'], string | null>
+  Identical<ActionDecideArgs<In, Post>['idempotencyKey'], string | null | undefined>
 >;

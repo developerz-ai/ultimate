@@ -27,6 +27,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Fixed
 
+- `@ultimat3/action`: the handler's `idempotencyKey` is optional in `ActionDecideArgs`' type, so arguments built by hand (a test calling `def.handle({ input, ctx, decide })`) still compile; every call hands it in. Read it as `idempotencyKey != null`.
 - A modal route's focus (`@ultimat3/render`, client navigation) passes over a field under a disabled `<fieldset>`, an `[autofocus]` inside a nested dialog (that dialog's own), and an image map `<area>` whose image is not displayed; an area whose image is displayed still takes focus.
 - `x shot --island` waits, inside `--settle`, for the island to paint: an island that mounted with a 0x0 box or an empty one is polled again, not refused at once. A toast region whose notes arrive 200 ms after the mount was refused as `0x0 bounding box`.
 - An `otpauth:` link (`enrolTotp`'s `uri`, `@ultimat3/auth`) renders with its `href`: the attribute writer (`safeUrl`, `@ultimat3/core`) refused every scheme but http, https, mailto, tel and sms, so the one-tap authenticator setup was an anchor with no link. Kept in `href` only, never in `src` or a form target.
