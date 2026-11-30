@@ -3,7 +3,8 @@
 // how a repository with no Ultimate in it shares the same queue.
 
 // why: Bun exposes no load average, core count or total-memory primitive.
-import { availableParallelism, loadavg, totalmem } from 'node:os';
+import { availableParallelism, loadavg } from 'node:os';
+import { isUltimateError } from '@ultimat3/core';
 import { heavySpec } from './cmd-heavy-spec';
 import type { CliCommand, CommandContext } from './command';
 import { MissingPositionalError } from './errors';
@@ -18,12 +19,14 @@ import { cpuGateOn, cpuText, readCpuPressure } from './heavy-pressure';
 import { DEFAULT_RUN_MB } from './heavy-weights';
 import type { HandOffChild } from './local-cli-handoff';
 import { handOff } from './local-cli-handoff';
-import { availableMemoryBytes, liveAvailableBytes, usableMemoryBytes } from './memory-limit';
+import { availableMemoryBytes, detectMemoryLimit, liveAvailableBytes } from './memory-limit';
 import { msg } from './messages';
 import type { CommandResult, JsonValue } from './output';
 import { findingFrom } from './output';
 import { flagString } from './parse';
+import type { WorkerPlan } from './test-workers';
 import { limitsLine } from './test-workers';
+import { readVerifyFloor } from './verify-floor';
 import { suiteKey, suitePlan } from './worker-peaks';
 
 /** Read through `readIntFlag`, which refuses `5m`, `NaN` and a fraction with the flag's name. */
@@ -56,6 +59,19 @@ const pidsText = (hold: LedgerHold, processes: HoldProcesses): string =>
       : [msg('cli.heavy.status.command', { pids: processes.childPids.join(', ') })]),
   ].join(', ');
 
+/** The plan, or the coded refusal that stopped it: status reports either, and never fails on it. */
+async function planOrRefusal(
+  env: CommandContext['env'],
+  suite: string,
+): Promise<WorkerPlan | { readonly code: string; readonly cause: string }> {
+  try {
+    return await suitePlan(env, suite);
+  } catch (error) {
+    if (!isUltimateError(error)) throw error;
+    return { code: error.code, cause: error.cause };
+  }
+}
+
 async function status(ctx: CommandContext): Promise<CommandResult> {
   const state = await heavyState({ ...ctx.env, ULTIMATE_HEAVY_HOLD: undefined });
   const now = Date.now();
@@ -71,13 +87,15 @@ async function status(ctx: CommandContext): Promise<CommandResult> {
     cores: availableParallelism(),
     runnable: runnableTasks(),
     load: { one, five, fifteen },
-    totalBytes: usableMemoryBytes(totalmem()),
+    totalBytes: detectMemoryLimit().bytes,
     // The cgroup's headroom when it is the tighter figure; finite even off Linux.
     availableBytes: Math.min(liveAvailableBytes(), availableMemoryBytes()),
     cpu: { ...cpu },
   };
-  // What a default test run here would plan, from the same limits the ledger sizes from.
-  const plan = await suitePlan(ctx.env, suiteKey('unit', false));
+  // What a default test run here would plan, from the same limits the ledger sizes from. A budget
+  // override that does not parse is reported in its place: the holds and the queue still are.
+  const isolate = (await readVerifyFloor(ctx.cwd))?.isolate === true;
+  const plan = await planOrRefusal(ctx.env, suiteKey(ctx.cwd, 'unit', isolate));
   const processes = await Promise.all(view.holds.map((hold) => holdProcesses(hold, ctx)));
   const processesOf = (at: number): HoldProcesses =>
     processes[at] ?? { wrapperAlive: false, childPids: [] };
@@ -108,8 +126,9 @@ async function status(ctx: CommandContext): Promise<CommandResult> {
         free: gb(machine.availableBytes),
         total: gb(machine.totalBytes),
       }),
-      limitsLine(plan),
-      msg('cli.verify.suitePlan', { suite: 'unit', reason: plan.reason }),
+      ...('code' in plan
+        ? [`${plan.code}: ${plan.cause}`]
+        : [limitsLine(plan), msg('cli.verify.suitePlan', { suite: 'unit', reason: plan.reason })]),
       cpuGate
         ? msg('cli.heavy.status.cpu', { cpu: cpuText(cpu) })
         : msg('cli.heavy.status.cpuOff', {
@@ -134,14 +153,17 @@ async function status(ctx: CommandContext): Promise<CommandResult> {
       coreCap: cores ?? null,
       cpuGate,
       machine,
-      plan: {
-        mode: plan.mode,
-        memorySource: plan.memory.source,
-        cpuSource: plan.cpu.source,
-        workers: plan.workers,
-        budgetBytes: plan.budgetBytes,
-        perWorkerBytes: plan.perWorkerBytes,
-      },
+      plan:
+        'code' in plan
+          ? { refused: plan.code }
+          : {
+              mode: plan.mode,
+              memorySource: plan.memory.source,
+              cpuSource: plan.cpu.source,
+              workers: plan.workers,
+              budgetBytes: plan.budgetBytes,
+              perWorkerBytes: plan.perWorkerBytes,
+            },
       holds: view.holds.map((entry, at): JsonValue => {
         const { wrapperAlive, childPids } = processesOf(at);
         return {

@@ -73,8 +73,9 @@ describe('unit · x verify · typecheckBin', () => {
 
       await Bun.write(join(root, 'tsconfig.json'), '{ "references": [{ "path": "./a" }], }');
       await step?.run({ ...ctx, root, runner });
-      // `-b` is bounded to two concurrent builders (`TSC_BUILDERS`): each holds a whole program.
-      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-b', '--builders', '2', '--pretty', 'false']);
+      // A `typecheckBin` is the app's own compiler and runs unchanged: TypeScript 5's `tsc -b`
+      // refuses `--builders`. Only the framework's `tsc` is bounded (below).
+      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-b', '--pretty', 'false']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -91,6 +92,8 @@ describe('unit · x verify · typecheckBin', () => {
         '{ "files": [], "references": [{ "path": "b" }] }',
       );
       await Bun.write(join(root, 'b/tsconfig.json'), '{ "references": [{ "path": "../a" }] }');
+      // The root's own TypeScript 7: the one `tsc` whose `-b` takes `--builders`.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"7.0.2"}');
       await Bun.write(
         join(root, 'a/tsconfig.json'),
         '{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }',

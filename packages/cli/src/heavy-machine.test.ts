@@ -31,6 +31,10 @@ describe('memory', () => {
   test('under a cgroup cap the ledger admits the cap less the margin', () => {
     expect(ledgerCapacityMb({}, capped(10))).toBe((10 * GIB - CGROUP_MARGIN_BYTES) / 2 ** 20);
     expect(ledgerCapacityMb({}, capped(8))).toBe((8 * GIB - CGROUP_MARGIN_BYTES) / 2 ** 20);
+    // A cap at or under the margin still admits: zero would mean "off", and an off ledger takes
+    // no checkout lock, so two compilers would race one `dist/`.
+    expect(ledgerCapacityMb({}, capped(2.5))).toBe(1);
+    expect(ledgerCapacityMb({}, capped(1))).toBe(1);
     // An override still wins.
     expect(ledgerCapacityMb({ ULTIMATE_HEAVY_MEMORY: '3g' }, capped(10))).toBe(3072);
   });

@@ -3,18 +3,20 @@
 // starts its slowest files first (the timings cache, merged across parts by `verify`). Split from
 // `ci-workflow-shape.test.ts`; the merge step is RUN here, as the plan step is there.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 import { join } from 'node:path'; // why: Bun ships no path API.
 import { TEST_TIMINGS_FILE } from '../packages/cli/src/test-shards';
-import {
-  ISOLATED_WORKER_BYTES,
-  MEMORY_BUDGET_ENV,
-  workerPlan,
-} from '../packages/cli/src/test-workers';
+import { ISOLATED_WORKER_BYTES, MEMORY_BUDGET_ENV } from '../packages/cli/src/test-workers';
+import { readVerifyFloor } from '../packages/cli/src/verify-floor';
+import { suiteKey, suitePlan } from '../packages/cli/src/worker-peaks';
 import { expr, type Job, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+
+// The suite planner reads `x.verify.json` from the real tree.
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const ci = await readWorkflow('ci.yml');
 const gate = jobOf(ci, 'gate');
@@ -30,26 +32,36 @@ const gateRun = indexOf(gate, (step) => text(step.run).includes('scripts/verify.
 describe('unit · ci.yml · a unit part works every core of its runner', () => {
   const env = { [MEMORY_BUDGET_ENV]: text(gate.env?.[MEMORY_BUDGET_ENV]) };
 
-  // A runner has no local core ceiling (CI), so no core is kept for the parent, and no measured
-  // peaks (the ledger is off): an isolated suite plans at `ISOLATED_WORKER_BYTES`.
-  const plan = (input: { env: Record<string, string> }) =>
-    workerPlan({
-      // The runner's own variable: mode=ci, the whole runner.
-      env: { GITHUB_ACTIONS: 'true', ...input.env },
-      cpu: { cpus: RUNNER.cpus, source: 'machine' },
-      memory: { bytes: RUNNER.totalBytes, source: 'machine' },
-      coreCap: undefined,
-      perWorkerBytes: ISOLATED_WORKER_BYTES,
-    });
+  // The suite planner itself, as a runner runs it: its own variable (mode=ci, so no local core
+  // ceiling and no core kept for the parent), the isolation `x.verify.json` declares, and no
+  // measured peaks (the ledger is off on a runner) — so the isolated default per worker.
+  const plan = async (input: { env: Record<string, string>; memoryBytes?: number }) => {
+    const floor = await readVerifyFloor(repoRoot());
+    return suitePlan(
+      { GITHUB_ACTIONS: 'true', ...input.env },
+      suiteKey(repoRoot(), 'unit', floor?.isolate === true),
+      {
+        cpu: { cpus: RUNNER.cpus, source: 'machine' },
+        memory: { bytes: input.memoryBytes ?? RUNNER.totalBytes, source: 'machine' },
+      },
+    );
+  };
 
-  test('the gate plans one worker per core', () => {
-    expect(plan({ env: {} }).mode).toBe('ci');
-    expect(plan({ env: {} }).workers).toBe(RUNNER.cpus);
-    expect(plan({ env }).workers).toBe(RUNNER.cpus);
+  test('the gate plans one worker per core', async () => {
+    expect((await plan({ env: {} })).mode).toBe('ci');
+    expect((await plan({ env: {} })).workers).toBe(RUNNER.cpus);
+    expect((await plan({ env })).workers).toBe(RUNNER.cpus);
   });
 
-  test('the budget stays under half the runner: room for Postgres and the coordinator', () => {
-    expect(plan({ env }).budgetBytes).toBeLessThanOrEqual(RUNNER.totalBytes / 2);
+  test('the repo isolates, so a runner plans at the isolated per-worker figure', async () => {
+    expect((await plan({ env: {} })).perWorkerBytes).toBe(ISOLATED_WORKER_BYTES);
+    // Memory-bound: a 4 GB runner fits one isolated worker (3.3 GB / 1.75), where the shared
+    // 1.25 GiB figure would have planned two.
+    expect((await plan({ env: {}, memoryBytes: 4 * GIB })).workers).toBe(1);
+  });
+
+  test('the budget stays under half the runner: room for Postgres and the coordinator', async () => {
+    expect((await plan({ env })).budgetBytes).toBeLessThanOrEqual(RUNNER.totalBytes / 2);
   });
 });
 

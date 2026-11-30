@@ -137,3 +137,65 @@ describe('unit · a batch measured and re-planned by its lease', () => {
     expect(released).toBe(1);
   });
 });
+
+describe('unit · a batch the lease narrowed', () => {
+  // Four workers' worth of files handed to the one worker live memory allowed would run past the
+  // recycle point the batch size exists to hold.
+  test('is re-cut to the files per worker at the width it got, under the one lease', async () => {
+    const ranFiles: string[][] = [];
+    const watched: number[] = [];
+    let leases = 0;
+    let released = 0;
+    let pid = 100;
+    const run = await runBatches({
+      runner: async (command, options) => {
+        pid += 1;
+        options.onSpawn?.(pid);
+        ranFiles.push(command.slice(1));
+        return result(command, 0, ' 2 pass\n 0 fail\nRan 2 tests across 2 files.');
+      },
+      batches: [filesOf(8)],
+      workers: 4,
+      filesPerWorker: 2,
+      lease: async () => {
+        leases += 1;
+        return {
+          count: 1,
+          watch: (spawned) => watched.push(spawned),
+          release: () => {
+            released += 1;
+          },
+        };
+      },
+      argsFor: (files, width) => [`--parallel=${String(width)}`, ...files],
+      options: { cwd: '/' },
+    });
+    // Four processes of two files each, every original file exactly once, each one sampled.
+    expect(ranFiles.map((files) => files.length)).toEqual([2, 2, 2, 2]);
+    expect(ranFiles.flat().sort()).toEqual(filesOf(8));
+    expect(watched).toEqual([101, 102, 103, 104]);
+    expect(run.widths).toEqual([1, 1, 1, 1]);
+    expect(run.processes).toBe(4);
+    expect([leases, released]).toEqual([1, 1]);
+    // Each process's output is labelled with the files it really ran, not the planned batch.
+    expect(run.output.match(/2 file\(s\)|2 files/g)?.length ?? 0).toBeGreaterThan(0);
+    expect(run.output).not.toContain('8 file');
+  });
+
+  test('a batch that got its full width runs whole', async () => {
+    const commands: string[] = [];
+    await runBatches({
+      runner: async (command) => {
+        commands.push(command.join(' '));
+        return result(command, 0, '');
+      },
+      batches: [filesOf(8)],
+      workers: 4,
+      filesPerWorker: 2,
+      lease: async (want) => ({ count: want, release: () => undefined }),
+      argsFor: (files, width) => [`--parallel=${String(width)}`, String(files.length)],
+      options: { cwd: '/' },
+    });
+    expect(commands).toEqual(['--parallel=4 8']);
+  });
+});

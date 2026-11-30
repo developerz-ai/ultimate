@@ -45,11 +45,13 @@ describe('unit · the process tree', () => {
     );
     expect(procs.size).toBe(0);
   });
-  test("each direct child's own resident peak, kept across samples", () => {
+  test("each direct child's peak, kept across samples, counts what that child spawned", () => {
     const peaks = new Map<number, number>();
+    // 11 is a worker whose test runs a compiler (13, its child); 12 is a worker on its own.
     const first = table({
       10: { ppid: 1, kb: 1 },
       11: { ppid: 10, kb: 500 },
+      13: { ppid: 11, kb: 1_000 },
       12: { ppid: 10, kb: 100 },
     });
     childPeaks(10, readProcessTable(first.read, first.list), peaks);
@@ -59,11 +61,24 @@ describe('unit · the process tree', () => {
       12: { ppid: 10, kb: 700 },
     });
     childPeaks(10, readProcessTable(later.read, later.list), peaks);
-    expect([...peaks.values()].sort()).toEqual([500 * 1024, 700 * 1024]);
+    expect(peaks.get(11)).toBe(1_500 * 1024);
+    expect(peaks.get(12)).toBe(700 * 1024);
+    // The compiler is counted under its worker, never as a worker of its own.
+    expect(peaks.has(13)).toBe(false);
   });
 });
 
 describe('unit · the gate peak', () => {
+  test('no reading of the root is no measurement, never a peak of zero', () => {
+    const stop = watchTree(
+      10,
+      1000,
+      () => new Map(),
+      () => () => undefined,
+    );
+    expect(stop()).toBeUndefined();
+  });
+
   test('the highest whole-tree total seen across samples', () => {
     const tables = [
       table({ 10: { ppid: 1, kb: 100 }, 11: { ppid: 10, kb: 100 } }),

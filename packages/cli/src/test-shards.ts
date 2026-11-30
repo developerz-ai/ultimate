@@ -334,13 +334,10 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     const files = pass.files.map((file) => file.path);
     // `-- --watch` is never split: it never exits, so a second batch would never start. Every
     // other pass is spent in `test-batches.ts`' batches, one `bun test` after another.
-    const batches = !watching
-      ? testBatches(
-          files,
-          pass.workers,
-          isolatedRun(options) ? BATCH_FILES_PER_WORKER : SHARED_BATCH_FILES_PER_WORKER,
-        )
-      : [files];
+    const filesPerWorker = isolatedRun(options)
+      ? BATCH_FILES_PER_WORKER
+      : SHARED_BATCH_FILES_PER_WORKER;
+    const batches = !watching ? testBatches(files, pass.workers, filesPerWorker) : [files];
     // The e2e pass runs as the gate's `e2e` step does: in an app with a browser, under the e2e
     // preload that spawns the app (`verify-e2e.ts`). Elsewhere its browser cases skip, as there.
     const launch =
@@ -355,6 +352,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       batches,
       stopOnFailure: bailing,
       workers: pass.workers,
+      ...(watching ? {} : { filesPerWorker }),
       ...(options.lease === undefined ? {} : { lease: options.lease }),
       argsFor: (batch, width) =>
         passRun(
@@ -371,7 +369,8 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
         ...(Object.keys(passEnv).length === 0 ? {} : { env: passEnv }),
       },
     });
-    batchCount += batches.length;
+    // Processes that ran, not batches planned: a batch the lease narrowed ran as several.
+    batchCount += result.processes;
     const plan = planOf(options, pass);
     // What ran, not what was asked: the machine lease may hold every batch below the plan.
     const reached = Math.max(1, ...result.widths);
@@ -382,7 +381,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       : `${pass.workers} worker(s)`;
     steps.push({
       name: `${pass.type === undefined ? label : `${pass.type} · ${label}`} · ${files.length} files${
-        batches.length > 1 ? msg('cli.test.batches', { batches: batches.length }) : ''
+        result.processes > 1 ? msg('cli.test.batches', { batches: result.processes }) : ''
       }`,
       ok: result.ok,
       durationMs: result.durationMs,
@@ -399,7 +398,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       files: files.length,
       workers: pass.workers,
       ...(narrowed ? { peakWorkers: reached } : {}),
-      ...(batches.length > 1 ? { batches: batches.length } : {}),
+      ...(result.processes > 1 ? { batches: result.processes } : {}),
       ok: result.ok,
       exitCode: result.code,
       reproduce: reproduceFor(plan),

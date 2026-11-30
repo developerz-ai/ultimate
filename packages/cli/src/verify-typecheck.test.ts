@@ -38,7 +38,10 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
       await Bun.write(join(root, 'tsconfig.json'), '{ "include": ["src"] }');
       expect(await usesProjectReferences(root)).toBe(false);
       await Bun.write(join(root, 'tsconfig.json'), '// solution\n{ "references": [] }');
-      // `-b` is bounded to TSC_BUILDERS concurrent projects: each holds a whole program.
+      // No TypeScript installed: the flag is not known to exist, so `-b` runs plain.
+      expect(await typecheckArgs(root, 'tsc')).toEqual(['tsc', '-b', '--pretty', 'false']);
+      // TypeScript 7 installed: `-b` is bounded to TSC_BUILDERS concurrent projects.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"7.0.2"}');
       expect(await typecheckArgs(root, 'tsc')).toEqual([
         'tsc',
         '-b',
@@ -47,6 +50,12 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
         '--pretty',
         'false',
       ]);
+      // An explicit `typecheckBin: "tsc"` backed by TypeScript 5, which refuses `--builders`.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"5.9.3"}');
+      expect(await typecheckArgs(root, 'tsc')).toEqual(['tsc', '-b', '--pretty', 'false']);
+      // A `typecheckBin` of another name runs as written, whatever is installed.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"7.0.2"}');
+      expect(await typecheckArgs(root, 'tsc5')).toEqual(['tsc5', '-b', '--pretty', 'false']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

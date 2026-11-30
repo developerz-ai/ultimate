@@ -43,9 +43,10 @@ config, a catalog) runs every test.
 | `root-config` · `deleted` · `unknown` · `outside` | a root file, any `app.config.ts`, a vanished module, another directory, a path outside the app | every step |
 
 **`As of 2026-11-29`** — the width is `min(cpu, memory)` read from the cgroup (CPU quota,
-`memory.max`; the machine's figures only when unlimited): cores less one for the parent off CI, and
-the cgroup cap less 2.5 GiB (no cap: 50% of RAM up to 10 GiB) less 704 MiB over each suite's MEASURED p95 worker peak (1.25 GiB, 1.75 isolated, until
-measured), re-planned per batch against live free memory, printed up front with the limit it read
+`memory.max`; the machine's figures only when unlimited). On a CI runner (`mode=ci`): every core
+and the whole memory limit less 704 MiB. Elsewhere: cores less one for the parent, and the cgroup
+cap less 2.5 GiB up to 16 GiB (no cap: 50% of RAM up to 10 GiB) less 704 MiB. Either way over each
+suite's MEASURED p95 worker peak (1.25 GiB, 1.75 isolated, until measured), re-planned per batch against live free memory, printed up front with the limit it read
 and the gate's peak at the end; `ULTIMATE_TEST_MEMORY_BUDGET` /
 `ULTIMATE_TEST_MAX_WORKERS` override, `--workers` wins), shared machine-wide across concurrent runs,
 and test files are NOT isolated unless `--isolate` or `x.verify.json` `"isolate": true` says so →
@@ -467,7 +468,7 @@ x test [unit|contract|live|job|e2e|eval] [--filter path[,path…]] [--allow-empt
 | `--filter` | string | — | only files whose path contains this substring — or ANY of several, comma-separated (`--filter apps/web/app/billing/,apps/web/app/case/`), in one run. An empty item (`a,,b`) is refused: `''` matches every path |
 | `--allow-empty` | boolean | off | a selection that matches no test file exits **0**, spawns nothing, and says so (`no test file matches … — 0 test file(s) ran`, `data.files: 0`, `data.empty: true`) instead of `X_TEST_NO_FILES`. For a runner that computes the selection; a hand-typed typo stays red without it |
 | `--sample` | string | — | run at most N files of the selection, deterministically. A fast signal for the eval loop — **never a gate** |
-| `--workers` | string | `min(cpu, memory)`: cores less one off CI; the cgroup cap less 2.5 GiB (no cap: half of RAM up to 10 GiB), less 704 MiB, over the measured worker peak (the gate's width) | worker count, 1 to 64; each worker gets its own template-cloned database |
+| `--workers` | string | `min(cpu, memory)` over the measured worker peak: on a CI runner every core and the whole memory limit less 704 MiB; elsewhere cores less one, and the cgroup cap less 2.5 GiB (no cap: half of RAM up to 10 GiB) less 704 MiB (the gate's width) | worker count, 1 to 64; each worker gets its own template-cloned database |
 | `--affected` | boolean | off | narrow the selection to the tests the diff can break: in an app root, by import closure (the files `x affected` reports as `data.tests`); elsewhere, the workspaces the diff touches and everything that depends on them. `--base`/`--dirty` without it are refused, not ignored |
 | `--base` | string | `origin/HEAD`'s branch | the ref to diff against, merge-base (`<base>...HEAD`). Unset: `origin/HEAD`'s target, else `origin/main`, else local `main` — `x affected`'s default. Needs `--affected` |
 | `--dirty` | boolean | off | union the working tree in — uncommitted and untracked. Needs `--affected` |

@@ -4,7 +4,7 @@
 // The line is JSON for a `--json` reader and a mark, step and seconds for a person (`render`).
 
 import type { Clock } from '@ultimat3/core';
-import { systemClock } from '@ultimat3/core';
+import { isUltimateError, systemClock } from '@ultimat3/core';
 import { TEST_TYPES } from '@ultimat3/testing';
 import { msg } from './messages';
 import type { StepResult } from './output';
@@ -126,7 +126,14 @@ export async function withVerifyProgress<T>(
     }
   };
   if (options.memory !== undefined) {
-    for (const line of (await options.memory.plan()).lines) say(line);
+    // The plan is a report, never a gate: a coded refusal (a budget override that does not parse)
+    // is said here and refused again by the step that reads it, and every other step still runs.
+    try {
+      for (const line of (await options.memory.plan()).lines) say(line);
+    } catch (error) {
+      if (!isUltimateError(error)) throw error;
+      say(`${error.code}: ${error.cause}`);
+    }
   }
   const peak = options.memory?.watch();
   const stop = (options.every ?? unrefInterval)(() => {

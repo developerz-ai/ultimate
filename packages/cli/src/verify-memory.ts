@@ -3,9 +3,11 @@
 // process tree reached. Printed on stderr beside the progress lines (`verify-progress.ts`).
 
 import { TEST_TYPES } from '@ultimat3/testing';
+import { detectCpuLimit } from './cpu-limit';
+import { detectMemoryLimit } from './memory-limit';
 import { msg } from './messages';
 import { watchTree } from './process-tree';
-import { limitsLine, SERIAL_TYPES } from './test-workers';
+import { limitsLine, planMode, SERIAL_TYPES, shareBytes } from './test-workers';
 import { readVerifyFloor } from './verify-floor';
 import { suiteKey, suitePlan } from './worker-peaks';
 
@@ -34,22 +36,28 @@ export async function gateMemoryPlan(input: {
 }): Promise<GateMemoryPlan> {
   const isolate = input.isolate ?? (await readVerifyFloor(input.root))?.isolate === true;
   const suites = parallelSuites(input.only);
-  const plans = await Promise.all(
-    suites.map(async (type) => ({
-      type,
-      plan: await suitePlan(input.env, suiteKey(type, isolate)),
-    })),
+  // An explicit `--workers` is the width: the steps never plan, so neither does the preview — a
+  // budget or cap override they never read must not be reported against them.
+  const reasons = await Promise.all(
+    suites.map(async (type) =>
+      input.workers === undefined
+        ? (await suitePlan(input.env, suiteKey(input.root, type, isolate))).reason
+        : `${msg('cli.verify.workers', { workers: input.workers })} (--workers)`,
+    ),
   );
-  const first = plans[0]?.plan ?? (await suitePlan(input.env, suiteKey('unit', isolate)));
-  const reasonOf = (reason: string): string =>
-    input.workers === undefined
-      ? reason
-      : `${msg('cli.verify.workers', { workers: input.workers })} (--workers)`;
+  // The limits line needs no test budget: a gate selecting no parallel suite never reads one.
+  const memory = detectMemoryLimit();
+  const first = {
+    memory,
+    cpu: detectCpuLimit(),
+    mode: planMode(input.env),
+    shareBytes: shareBytes(memory, input.env),
+  };
   return {
     lines: [
       limitsLine(first),
-      ...plans.map(({ type, plan }) =>
-        msg('cli.verify.suitePlan', { suite: type, reason: reasonOf(plan.reason) }),
+      ...suites.map((type, at) =>
+        msg('cli.verify.suitePlan', { suite: type, reason: reasons[at] ?? '' }),
       ),
     ],
   };
@@ -58,5 +66,10 @@ export async function gateMemoryPlan(input: {
 /** Starts sampling this process's tree; the returned stop gives the peak line. */
 export function watchGatePeak(every: number = TREE_SAMPLE_MS): () => string {
   const stop = watchTree(process.pid, every);
-  return () => msg('cli.verify.peak', { peak: gb(stop()), seconds: every / 1000 });
+  return () => {
+    const peak = stop();
+    return peak === undefined
+      ? msg('cli.verify.peakUnmeasured')
+      : msg('cli.verify.peak', { peak: gb(peak), seconds: every / 1000 });
+  };
 }
