@@ -10,11 +10,7 @@ import { normaliseEmail } from './email';
 import { AuthError } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
 import { randomToken, sha256Hex } from './tokens';
-import {
-  registerVerificationPurpose,
-  type VerificationPurposeDef,
-  verificationPurpose,
-} from './verification-purposes';
+import { registerVerificationPurpose, verificationPurpose } from './verification-purposes';
 
 /**
  * `locale` is required, not optional: an inferred locale is how a user gets a security email
@@ -109,13 +105,16 @@ export async function issueVerification(
   // link must reach the inbox the account is keyed by, even when an app spreads a request body in.
   const explicit = purpose.recipient === 'explicit';
   if (!explicit && input.to !== undefined) throw recipientRefused(purpose.name, 'undeclared');
-  const to = explicit ? (input.to ?? '') : (purpose.addressOf?.(identifier) ?? identifier);
+  // `addressOf` asked ONCE: the inbox mailed and the address bound into the digest are one value,
+  // so a mapping that answers differently between two calls cannot split them.
+  const bound = explicit ? undefined : purpose.addressOf?.(identifier);
+  const to = explicit ? (input.to ?? '') : (bound ?? identifier);
   if (to.trim() === '') throw recipientRefused(purpose.name, 'blank');
   await runtime.store.putVerification({
     id: randomToken(12),
     purpose: purpose.name,
     identifier,
-    tokenHash: tokenDigest(purpose, identifier, token),
+    tokenHash: tokenDigest(token, bound),
     expiresAt,
     consumedAt: null,
     createdAt: now,
@@ -191,22 +190,39 @@ const BOUND_DIGEST_TAG = 'addr1:';
  * before the purpose's mapping changed (or under `recipient: 'explicit'`, to another `to`) digests
  * differently and is refused, never read as proof of whatever address the new mapping names.
  */
-function tokenDigest(purpose: VerificationPurposeDef, identifier: string, token: string): string {
-  if (purpose.addressOf === undefined) return sha256Hex(token);
+function tokenDigest(token: string, bound: string | undefined): string {
+  if (bound === undefined) return sha256Hex(token);
   // Tagged, so the two formats never meet: a plain digest is 64 hex characters and can never equal
   // a bound one, whichever way a purpose's `addressOf` was added or removed with links still live.
-  return `${BOUND_DIGEST_TAG}${sha256Hex(`${token}\n${purpose.addressOf(identifier)}`)}`;
+  return `${BOUND_DIGEST_TAG}${sha256Hex(`${token}\n${bound}`)}`;
+}
+
+/** A consumed record and, for a purpose with `addressOf`, the address its digest proved. */
+export interface ConsumedVerification {
+  readonly record: AuthVerification;
+  /** The exact address the digest was checked against; a sign-in reads this, never `addressOf` again. */
+  readonly address: string | undefined;
 }
 
 export async function consumeWith(
   runtime: Pick<VerificationRuntime, 'store' | 'clock'>,
   input: ConsumeVerificationInput,
 ): Promise<AuthVerification> {
+  return (await consumeBound(runtime, input)).record;
+}
+
+/** `consumeWith`, answering the address it proved beside the record (`signInWithLink`). */
+export async function consumeBound(
+  runtime: Pick<VerificationRuntime, 'store' | 'clock'>,
+  input: ConsumeVerificationInput,
+): Promise<ConsumedVerification> {
   const purpose = verificationPurpose(input.purpose);
   // Normalised on the way OUT as well as in, or a link issued for `ada@x.test` is unredeemable by
   // a form that posted `Ada@X.test` — one door, one key.
   const identifier = purpose.identifier(input.identifier);
-  const tokenHash = tokenDigest(purpose, identifier, input.token);
+  // Asked once, and handed back: the account a sign-in looks up is the address this digest proved.
+  const address = purpose.addressOf?.(identifier);
+  const tokenHash = tokenDigest(input.token, address);
   const record = await runtime.store.takeVerification(purpose.name, identifier, tokenHash);
   if (record === null) throw verificationInvalid(input.purpose);
   // Kept for the seam, not for the blessed adapters: `VerificationStore` is implementable by an
@@ -218,7 +234,7 @@ export async function consumeWith(
   if (runtime.clock.now().getTime() >= record.expiresAt.getTime()) {
     throw verificationInvalid(input.purpose);
   }
-  return record;
+  return { record, address };
 }
 
 export interface DefineVerificationPurposeInput {

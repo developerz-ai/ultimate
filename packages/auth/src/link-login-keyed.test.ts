@@ -158,4 +158,50 @@ describe('signInWithLink over a purpose keyed per link', () => {
       expect(error?.code).toBe('X_UNAUTHENTICATED');
     }
   });
+
+  // A mapping that answers differently per call (a lookup, a clock) must not split the inbox mailed,
+  // the digest and the account: each side asks `addressOf` once and uses that one answer.
+  test('addressOf is asked once to issue and once to sign in, and a changed answer refuses the link', async () => {
+    const w = world();
+    const sent: string[] = [];
+    const runtime = {
+      ...w.runtime,
+      mail: { send: async (_t: string, to: string) => void sent.push(to) },
+    };
+    const userId = await verifiedUser(w);
+    let answer = EMAIL;
+    let calls = 0;
+    const shifting = defineVerificationPurpose({
+      name: freshName('link-login-test-shifting'),
+      template: 'auth.sign-in-link',
+      ttlMs: TTL_MS,
+      signIn: true,
+      identifier: (raw) => raw,
+      addressOf: () => {
+        calls += 1;
+        return answer;
+      },
+    });
+    const first = await shifting.issue(runtime, { identifier: 'l1', locale: 'en' });
+    expect([calls, sent]).toEqual([1, [EMAIL]]);
+    const signedIn = await signInWithLink(w.auth, {
+      purpose: shifting.name,
+      identifier: 'l1',
+      token: first.token,
+    });
+    expect([calls, signedIn.session.userId]).toEqual([2, userId]);
+
+    const second = await shifting.issue(runtime, { identifier: 'l2', locale: 'en' });
+    answer = 'someone-else@corp.test';
+    const error = await caught(() =>
+      signInWithLink(w.auth, {
+        purpose: shifting.name,
+        identifier: 'l2',
+        token: second.token,
+        signUp: {},
+      }),
+    );
+    expect(error?.code).toBe('X_UNAUTHENTICATED');
+    expect(await w.adapter.findUserByEmail('someone-else@corp.test')).toBeNull();
+  });
 });
