@@ -24,6 +24,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Fixed
 
+- `x shot --island` waits, inside `--settle`, for the island to paint: an island that mounted with a 0x0 box or an empty one is polled again, not refused at once. A toast region whose notes arrive 200 ms after the mount was refused as `0x0 bounding box`.
 - An `otpauth:` link (`enrolTotp`'s `uri`, `@ultimat3/auth`) renders with its `href`: the attribute writer (`safeUrl`, `@ultimat3/core`) refused every scheme but http, https, mailto, tel and sms, so the one-tap authenticator setup was an anchor with no link. Kept in `href` only, never in `src` or a form target.
 - `X_BUDGET_EXCEEDED`'s `sharedChunks` hint is withheld on a page that loads a shared island chunk: its islands are one split build already, and the hint said otherwise.
 - `E2eTab.reload()` (`@ultimat3/testing`) reloads the page's own address with `Page.reload`, its hash included. It navigated to the last `goto` url instead, so a hash a client router set since (a modal route's `#/â€¦`) was dropped and the reload landed on the page without it.
