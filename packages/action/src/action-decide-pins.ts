@@ -53,6 +53,16 @@ export type _StreamDefIsADecidingDef = Assert<
 type Decide = Parameters<DecidingActionDef<In, Out, Post>['handle']>[0]['decide'];
 export type _DecideTakesRowsAlone = Assert<Identical<Parameters<Decide>, [rows: readonly Post[]]>>;
 export type _DecideAnswersTheRows = Assert<Identical<ReturnType<Decide>, ActionDecision<Post>>>;
-export type _DecideArgsAreTheRecordedOnesPlusDecide = Assert<
-  Identical<Exclude<keyof ActionDecideArgs<In, Post>, keyof RecordedArgs>, 'decide'>
+export type _DecideArgsAreTheRecordedOnesPlusDecideAndKey = Assert<
+  Identical<
+    Exclude<keyof ActionDecideArgs<In, Post>, keyof RecordedArgs>,
+    'decide' | 'idempotencyKey'
+  >
+>;
+/**
+ * The caller's key as sent, or `null`. Optional in the type, so a hand-built argument object from
+ * before it existed still compiles: added on a minor, the stable line's promise (wiki/Stability).
+ */
+export type _HandlerKeyIsStringOrNull = Assert<
+  Identical<ActionDecideArgs<In, Post>['idempotencyKey'], string | null | undefined>
 >;

@@ -32,6 +32,22 @@ describe('readQr refuses what is not a valid symbol', () => {
     expect(reading.layoutFaults).toContain(`alignment@${centre},${centre}`);
   });
 
+  test('a damaged middle alignment pattern and version information are named (version 7)', () => {
+    const text = 'a'.repeat(110);
+    const size = encodeQr(text).size;
+    expect(size).toBe(45);
+    const reading = readQr(
+      flipped(text, [
+        [22, 22],
+        [size - 11, 0],
+        [0, size - 11],
+      ]),
+    );
+    expect(reading.layoutFaults).toContain('alignment@22,22');
+    expect(reading.layoutFaults).toContain('version-info@bottom-left');
+    expect(reading.layoutFaults).toContain('version-info@top-right');
+  });
+
   test('a cleared dark module is named', () => {
     const size = encodeQr('A').size;
     expect(readQr(flipped('A', [[size - 8, 8]])).layoutFaults).toContain(
@@ -102,7 +118,7 @@ function remasked(text: string, to: number): boolean[][] {
 }
 
 describe('readQr reads every one of the eight masks', () => {
-  for (const text of ['hello world', 'https://developerz.ai/a1b2c3']) {
+  for (const text of ['hello world', 'https://developerz.ai/a1b2c3', 'b'.repeat(120)]) {
     for (let mask = 0; mask < 8; mask++) {
       test(`${JSON.stringify(text)} under mask ${mask}`, () => {
         const reading = readQr(remasked(text, mask));

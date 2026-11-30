@@ -18,9 +18,8 @@
 // `@ultimat3/realtime` (`island-realtime.ts`); the page runtime it awaits is ONE more output,
 // `page-runtime.<identity>.js` beside the entries (`island-runtime.ts`), never inlined into one (#505).
 
-// why: Bun ships no path API. `posix` does the specifier arithmetic (an app-relative route file is
-// POSIX by construction), `join`/`basename` the filesystem side.
-import { join, posix } from 'node:path';
+// why: Bun ships no path API; `join` is the filesystem side (`island-file.ts` does the specifiers).
+import { join } from 'node:path';
 import type { IslandsConfig } from '@ultimat3/core';
 import { logger, renderThrowable } from '@ultimat3/core';
 import { ISLAND_EXTENSION } from '@ultimat3/render';
@@ -39,6 +38,7 @@ import { refuseDuplicatedModules } from './island-duplicate-refusal';
 import type { ModuleIdentityIo } from './island-duplicates';
 import { hostIo, memoizedIo } from './island-duplicates';
 import { entryMissing, onlyMissing } from './island-entry-missing';
+import { islandFileOf } from './island-file';
 import type { GroupOutput } from './island-group-cache';
 import { groupKey, readGroup, sweepOnce, writeGroup } from './island-group-cache';
 import { islandGroups } from './island-groups';
@@ -442,9 +442,8 @@ export function islandBundle(
     shared,
     realtime,
     resolverFor(routeFile: string): IslandResolve {
-      const dir = posix.dirname(routeFile);
       const resolve = (src: string): string => {
-        const target = posix.normalize(posix.join(dir, src));
+        const target = islandFileOf(routeFile, src);
         const chunk = byFile.get(target);
         if (chunk === undefined) throw entryMissing(routeFile, src, target, chunks);
         return chunk.url;

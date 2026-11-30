@@ -15,6 +15,13 @@ export const URL_ATTRIBUTES: readonly string[] = ['href', 'src', 'action', 'form
  */
 const SAFE_SCHEMES: readonly string[] = ['http:', 'https:', 'mailto:', 'tel:', 'sms:'];
 
+/**
+ * An authenticator setup link, as `enrolTotp` (`@ultimat3/auth`) answers it: following one opens
+ * an authenticator app with the account filled in, the one-tap setup on a phone. Nothing runs, and
+ * it is a link, so `href` only — never a `src` or a form target.
+ */
+const LINK_ONLY_SCHEMES: readonly string[] = ['otpauth:'];
+
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 /** The prefix the `src` exemption is written against — see `safeUrl`'s last branch. */
@@ -47,6 +54,7 @@ export function safeUrl(value: string, attribute: string): string | null {
   if (matched === null) return value;
   const scheme = matched[0].toLowerCase();
   if (SAFE_SCHEMES.includes(scheme)) return value;
+  if (attribute === 'href' && LINK_ONLY_SCHEMES.includes(scheme)) return value;
   // The one data URL kept, and only where the bytes are RENDERED rather than navigated to: the
   // framework's own blur placeholder is a `data:image/webp`. In an `href` a data URL is a document
   // that runs on nothing but is still a phishing surface, so it is refused there.

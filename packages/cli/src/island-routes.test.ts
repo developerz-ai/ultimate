@@ -56,6 +56,40 @@ afterEach(async () => {
   await rm(ROOT, { recursive: true, force: true });
 });
 
+/** A shared frame's island, declared once from the app root: no page declares it. */
+const Palette = island({ src: '~/apps/web/shared/palette.island.tsx' });
+const frame = (page: string) => () => [Palette({ children: 'palette' }), page];
+
+describe('a shared frame declares one island for every page', () => {
+  test('two routes in two directories carry the same chunk, and this process serves it', async () => {
+    await Bun.write(join(ROOT, 'apps/web/shared/palette.island.tsx'), COUNTER);
+    for (const [file, title] of [
+      ['apps/web/site/page.tsx', 'Home'],
+      ['apps/web/app/runs/new/page.tsx', 'New run'],
+    ] as const) {
+      registerRoute({
+        file,
+        config: defineRoute({
+          ...config,
+          hydrate: 'idle',
+          meta: () => ({ title, description: title }),
+        }),
+        component: frame(title),
+      });
+    }
+    const server = serve(await buildIslands(ROOT));
+    const entries: string[] = [];
+    for (const path of ['/', '/runs/new']) {
+      const html = await (await server.fetch(new Request(`http://dev.test${path}`))).text();
+      entries.push(/data-x-entry="(?<url>[^"]+)"/.exec(html)?.groups?.['url'] ?? '');
+      expect(html).toContain('data-x-hydrate="idle"');
+    }
+    expect(entries[0]).toMatch(/^\/islands\/palette-[0-9a-f]{8}\.js$/);
+    expect(entries[1]).toBe(entries[0]);
+    expect((await server.fetch(new Request(`http://dev.test${entries[0]}`))).status).toBe(200);
+  });
+});
+
 describe('islands over HTTP', () => {
   test('the document names a chunk this process answers, with the runtime that boots it', async () => {
     registerRoute({

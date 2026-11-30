@@ -384,7 +384,7 @@ async function perform(
     const override = drainsItsHandler(def) ? undefined : handlerOverrideOf(def);
     const handle = override ?? def.handle.bind(def);
     const produced = await judgedHandler(def, name, () =>
-      handle({ input, ctx: useContext(), decide }),
+      handle({ input, ctx: useContext(), decide, idempotencyKey: key }),
     );
     return validateOutput(def.output, produced, name);
   };

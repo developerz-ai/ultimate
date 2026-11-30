@@ -269,6 +269,7 @@ export interface AnyActionDef {
     readonly input: unknown;
     readonly ctx: Ctx;
     decide(rows: readonly unknown[]): ActionDecision<unknown>;
+    readonly idempotencyKey: string | null;
   }): unknown;
 }
 

@@ -100,18 +100,62 @@ export function lowerModal(dialog: HTMLDialogElement): void {
   if (dialog.open) dialog.close();
 }
 
+/**
+ * Rendered: an element under `display: none` (its own or an ancestor's) has no box and takes no
+ * focus, so `focus()` on it silently left focus where it was. `checkVisibility()` asks the browser;
+ * an engine without it is asked for a box. A host with neither (a test's fake DOM) counts it.
+ */
+const rendered = (el: Element): boolean => {
+  // An image map's `<area>` has no box of its own: it is reached through the image using its map.
+  if (el.tagName === 'AREA') return mapImageRendered(el);
+  const probe = el as Partial<Pick<HTMLElement, 'checkVisibility' | 'getClientRects'>>;
+  // `visibilityProperty`: a `visibility: hidden` element has a box and still refuses focus.
+  if (typeof probe.checkVisibility === 'function') {
+    return probe.checkVisibility({ visibilityProperty: true });
+  }
+  if (typeof probe.getClientRects === 'function') return probe.getClientRects().length > 0;
+  return true;
+};
+
+/** The image an `<area>` is reached through, rendered; none found, none reachable. */
+function mapImageRendered(area: Element): boolean {
+  const name = area.closest?.('map')?.getAttribute('name');
+  const doc = area.ownerDocument as Document | undefined;
+  if (name === undefined || doc === undefined) return true;
+  if (name === null) return false;
+  const image = doc.querySelector(`img[usemap="#${name.replace(/["\\]/g, '\\$&')}"]`);
+  return image !== null && rendered(image);
+}
+
+/**
+ * Disabled by its own attribute or by a disabled `<fieldset>` around it: `:disabled` answers both.
+ * A host with no selector engine is asked for the attribute.
+ */
+const disabled = (el: Element): boolean =>
+  typeof el.matches === 'function' ? el.matches(':disabled') : el.hasAttribute('disabled');
+
+/** In `dialog`'s own focus scope: not inside a dialog nested in it, which has its own. */
+const ownScope = (dialog: HTMLDialogElement, el: Element): boolean =>
+  typeof el.closest !== 'function' || el.closest('dialog') === dialog;
+
 const focusable = (dialog: HTMLDialogElement): HTMLElement[] =>
   [...dialog.querySelectorAll(FOCUSABLE)].filter(
     (el) =>
-      !el.hasAttribute('disabled') &&
+      !disabled(el) &&
+      ownScope(dialog, el) &&
       el.getAttribute('tabindex') !== '-1' &&
-      el.getAttribute('type') !== 'hidden',
+      el.getAttribute('type') !== 'hidden' &&
+      rendered(el),
   ) as HTMLElement[];
 
 /** As `showModal()` focuses: `[autofocus]`, else the first focusable thing, else the dialog. */
 export function focusInto(dialog: HTMLDialogElement): void {
-  const target =
-    (dialog.querySelector('[autofocus]') as HTMLElement | null) ?? focusable(dialog)[0] ?? dialog;
+  // The first `[autofocus]` that can take focus, in this dialog's own scope: one inside a closed
+  // nested dialog, disabled or not displayed is passed over, not taken for the dialog's.
+  const named = [...dialog.querySelectorAll('[autofocus]')].find(
+    (el) => ownScope(dialog, el) && !disabled(el) && rendered(el),
+  ) as HTMLElement | undefined;
+  const target = named ?? focusable(dialog)[0] ?? dialog;
   target.focus?.({ preventScroll: true });
 }
 
