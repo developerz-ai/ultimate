@@ -26,6 +26,7 @@ import { findingFrom } from './output';
 import { flagString } from './parse';
 import type { WorkerPlan } from './test-workers';
 import { limitsLine } from './test-workers';
+import { readVerifyFloor } from './verify-floor';
 import { suiteKey, suitePlan } from './worker-peaks';
 
 /** Read through `readIntFlag`, which refuses `5m`, `NaN` and a fraction with the flag's name. */
@@ -93,7 +94,8 @@ async function status(ctx: CommandContext): Promise<CommandResult> {
   };
   // What a default test run here would plan, from the same limits the ledger sizes from. A budget
   // override that does not parse is reported in its place: the holds and the queue still are.
-  const plan = await planOrRefusal(ctx.env, suiteKey(ctx.cwd, 'unit', false));
+  const isolate = (await readVerifyFloor(ctx.cwd))?.isolate === true;
+  const plan = await planOrRefusal(ctx.env, suiteKey(ctx.cwd, 'unit', isolate));
   const processes = await Promise.all(view.holds.map((hold) => holdProcesses(hold, ctx)));
   const processesOf = (at: number): HoldProcesses =>
     processes[at] ?? { wrapperAlive: false, childPids: [] };

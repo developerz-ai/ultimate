@@ -71,15 +71,42 @@ export const suiteDir = (dir: string, suite: string): string =>
 const stamp = (): string =>
   String(Math.floor((performance.timeOrigin + performance.now()) * 1000)).padStart(18, '0');
 
-/** Record files, newest first: each name opens with its stamp. */
+/**
+ * Published record files, newest first: each name opens with its stamp. A dot-prefixed name is a
+ * writer's staging file, not yet renamed in: never read, and never another writer's to prune.
+ */
 const records = (dir: string): readonly string[] => {
   try {
     return readdirSync(dir)
-      .filter((name) => name.endsWith('.json'))
+      .filter((name) => name.endsWith('.json') && !name.startsWith('.'))
       .sort()
       .reverse();
   } catch {
     return [];
+  }
+};
+
+/** A suite whose newest record is older than this is a checkout that is gone: its records go. */
+export const STALE_SUITE_DAYS = 60;
+
+/** The stamp a record name opens with, microseconds; 0 for a name that has none. */
+const stampOf = (name: string): number => Number(/^(\d{18})-/.exec(name)?.[1] ?? 0);
+
+/** Every suite directory whose newest record is past `STALE_SUITE_DAYS`, removed. */
+const pruneStaleSuites = (dir: string, nowMicros: number): void => {
+  const root = `${dir}/${WORKER_PEAKS_DIR}`;
+  let suites: readonly string[] = [];
+  try {
+    suites = readdirSync(root);
+  } catch {
+    return;
+  }
+  const horizon = nowMicros - STALE_SUITE_DAYS * 86_400_000_000;
+  for (const suite of suites) {
+    const newest = records(`${root}/${suite}`)[0];
+    if (newest !== undefined && stampOf(newest) < horizon) {
+      rmSync(`${root}/${suite}`, { recursive: true, force: true });
+    }
   }
 };
 
@@ -123,6 +150,8 @@ export function recordWorkerPeaks(dir: string, suite: string, peaks: readonly nu
   writeFileSync(`${at}/.${name}`, JSON.stringify(peaks));
   renameSync(`${at}/.${name}`, `${at}/${name}`);
   for (const stale of records(at).slice(KEPT_PEAKS)) rmSync(`${at}/${stale}`, { force: true });
+  // The ledger outlives checkouts: a project not run for `STALE_SUITE_DAYS` keeps nothing here.
+  pruneStaleSuites(dir, Number(stamp()));
 }
 
 /**

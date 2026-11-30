@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-dir primitive.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun ships no temp-dir primitive.
 import { tmpdir } from 'node:os';
 import { ISOLATED_WORKER_BYTES, WORKER_BYTES } from './test-workers';
@@ -80,6 +80,34 @@ describe('unit · the measured per-worker peak', () => {
     ]);
     expect([...readSuitePeaks(dir, 'p:unit')].sort()).toEqual([1 * MiB, 2 * MiB]);
     expect(readSuitePeaks(dir, 'p:contract')).toEqual([3 * MiB]);
+  });
+
+  // With the store full, one writer's prune must not unlink another writer's staging file before
+  // that writer renames it in: staging names are never read or pruned.
+  test("a full store's prune leaves another writer's staging file alone", () => {
+    const dir = scratch();
+    for (let batch = 0; batch < KEPT_PEAKS; batch += 1) recordWorkerPeaks(dir, 'p:unit', [1]);
+    const staging = `${suiteDir(dir, 'p:unit')}/.000000000000000000-1-pending.json`;
+    writeFileSync(staging, '[2]');
+    recordWorkerPeaks(dir, 'p:unit', [3]);
+    expect(existsSync(staging)).toBe(true);
+    expect(readSuitePeaks(dir, 'p:unit')).toHaveLength(KEPT_PEAKS);
+  });
+
+  // The ledger outlives checkouts: a suite nobody recorded for 60 days is removed on the next write.
+  test('a stale suite directory is pruned when another suite records', () => {
+    const dir = scratch();
+    recordWorkerPeaks(dir, 'gone:unit', [1]);
+    const gone = suiteDir(dir, 'gone:unit');
+    writeFileSync(`${gone}/000000000000000001-1-old.json`, '[1]');
+    rmSync(
+      `${gone}/${readdirSync(gone)
+        .filter((name) => !name.startsWith('000000000000000001'))
+        .at(0)}`,
+    );
+    recordWorkerPeaks(dir, 'here:unit', [2]);
+    expect(existsSync(gone)).toBe(false);
+    expect(readSuitePeaks(dir, 'here:unit')).toEqual([2]);
   });
 
   test('a missing or corrupt record is skipped: the default plans', () => {

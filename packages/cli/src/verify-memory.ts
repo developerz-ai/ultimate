@@ -36,11 +36,14 @@ export async function gateMemoryPlan(input: {
 }): Promise<GateMemoryPlan> {
   const isolate = input.isolate ?? (await readVerifyFloor(input.root))?.isolate === true;
   const suites = parallelSuites(input.only);
-  const plans = await Promise.all(
-    suites.map(async (type) => ({
-      type,
-      plan: await suitePlan(input.env, suiteKey(input.root, type, isolate)),
-    })),
+  // An explicit `--workers` is the width: the steps never plan, so neither does the preview — a
+  // budget or cap override they never read must not be reported against them.
+  const reasons = await Promise.all(
+    suites.map(async (type) =>
+      input.workers === undefined
+        ? (await suitePlan(input.env, suiteKey(input.root, type, isolate))).reason
+        : `${msg('cli.verify.workers', { workers: input.workers })} (--workers)`,
+    ),
   );
   // The limits line needs no test budget: a gate selecting no parallel suite never reads one.
   const memory = detectMemoryLimit();
@@ -50,15 +53,11 @@ export async function gateMemoryPlan(input: {
     mode: planMode(input.env),
     shareBytes: shareBytes(memory, input.env),
   };
-  const reasonOf = (reason: string): string =>
-    input.workers === undefined
-      ? reason
-      : `${msg('cli.verify.workers', { workers: input.workers })} (--workers)`;
   return {
     lines: [
       limitsLine(first),
-      ...plans.map(({ type, plan }) =>
-        msg('cli.verify.suitePlan', { suite: type, reason: reasonOf(plan.reason) }),
+      ...suites.map((type, at) =>
+        msg('cli.verify.suitePlan', { suite: type, reason: reasons[at] ?? '' }),
       ),
     ],
   };

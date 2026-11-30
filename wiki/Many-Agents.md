@@ -85,7 +85,7 @@ First come, first served still holds: only the head is judged. With nothing admi
 
 ## Cores
 
-Locally a run takes **at most 4 cores**, fewer when other sessions' runnable tasks already fill the machine, and never below 2 — that floor is the CPU-pressure cap's. The test planner keeps one core for its parent first and plans at least one worker, so a 2-core cgroup quota plans one. Test workers are capped per batch, so a run narrows and widens as the machine changes; `tsc` and `biome` get the cap as `GOMAXPROCS` and `RAYON_NUM_THREADS`. `--workers N` is taken as written. A CI runner takes every core. A run held below its plan says `ran 2 at once (peak), planned 4`; `x test --json` carries it as `data.peakWorkers`.
+Locally a run takes **at most 4 cores**, fewer when other sessions' runnable tasks already fill the machine, and never below 2 on a box with 2 or more cores (a 1-core box gets its one core) — that floor is the CPU-pressure cap's. The test planner keeps one core for its parent first and plans at least one worker, so a 2-core cgroup quota plans one. Test workers are capped per batch, so a run narrows and widens as the machine changes; `tsc` and `biome` get the cap as `GOMAXPROCS` and `RAYON_NUM_THREADS`. `--workers N` is taken as written. A CI runner takes every core. A run held below its plan says `ran 2 at once (peak), planned 4`; `x test --json` carries it as `data.peakWorkers`.
 
 ## Neighbouring dev servers
 

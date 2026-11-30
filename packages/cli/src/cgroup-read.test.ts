@@ -39,6 +39,21 @@ describe('unit · cgroup mounts', () => {
     ]);
   });
 
+  // A bind of an unrelated subtree listed before the full mount must not be read for `/jobs/build`.
+  test('of several mounts, the one whose root covers the process is read', () => {
+    const read = files({
+      '/proc/self/mountinfo': [
+        '50 24 0:26 /other /mnt/other rw - cgroup2 cgroup2 rw',
+        '30 24 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw',
+      ].join('\n'),
+    });
+    expect(v2Chain(['0::/jobs/build'], read)).toEqual([
+      '/sys/fs/cgroup',
+      '/sys/fs/cgroup/jobs',
+      '/sys/fs/cgroup/jobs/build',
+    ]);
+  });
+
   test('no mount for the hierarchy is no chain', () => {
     expect(v2Chain(['0::/a'], files({}))).toBeUndefined();
     expect(

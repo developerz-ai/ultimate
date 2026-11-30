@@ -70,16 +70,19 @@ export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | u
         const { dir } = lease;
         const suite = input.suite;
         if (dir === undefined || suite === undefined) return { ...lease, count };
-        // A narrowed batch may run as several processes under this one lease: each is sampled.
-        const stops: (() => readonly number[])[] = [];
+        // A narrowed batch may run as several processes under this one lease, one after another:
+        // each is sampled, and a finished one's sampler stops when the next process spawns.
+        const peaks: number[] = [];
+        let stop: (() => readonly number[]) | undefined;
         return {
           ...lease,
           count,
           watch: (pid: number) => {
-            stops.push(watchWorkers(pid));
+            peaks.push(...(stop?.() ?? []));
+            stop = watchWorkers(pid);
           },
           release: () => {
-            const peaks = stops.flatMap((stop) => stop());
+            peaks.push(...(stop?.() ?? []));
             lease.release();
             try {
               recordWorkerPeaks(dir, suite, peaks);

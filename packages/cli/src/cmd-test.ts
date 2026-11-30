@@ -226,9 +226,19 @@ export const testCommand: CliCommand = {
     const explicit = readWorkers(ctx.args);
     const floor = await readVerifyFloor(ctx.cwd);
     const isolate = flagBool(ctx.args, 'isolate') || floor?.isolate === true;
-    const suite = suiteKey(ctx.cwd, type, isolate);
-    // Only the whole suite's run is its measurement: a filtered, affected or sampled run is not.
-    const whole = filters === undefined && narrowed === undefined && sample === undefined;
+    const passthrough = ctx.args.passthrough;
+    // The mode the workers really run in: a forwarded `-- --isolate` / `-- --no-isolate` wins, as
+    // it does when `test-shards.ts` launches them.
+    const isolated =
+      passthrough.includes('--isolate') || (isolate && !passthrough.includes('--no-isolate'));
+    const suite = suiteKey(ctx.cwd, type, isolated);
+    // Only the whole suite's run is its measurement: a filtered, affected or sampled run is not,
+    // nor one with forwarded flags (`-- --test-name-pattern`, `-- --bail`) that narrow or stop it.
+    const whole =
+      filters === undefined &&
+      narrowed === undefined &&
+      sample === undefined &&
+      passthrough.length === 0;
     const plan = explicit === undefined ? await suitePlan(ctx.env, suite) : undefined;
     const requested = explicit ?? (plan as WorkerPlan).workers;
     // A serial type is one worker whatever `--workers` says. `test-passes.ts` makes the same call

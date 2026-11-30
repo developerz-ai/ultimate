@@ -188,7 +188,7 @@ export function workerFigure(bytes: number | undefined): number {
   assert(
     Number.isFinite(bytes) && bytes > 0,
     `a per-worker figure of ${String(bytes)} bytes is not a positive finite size`,
-    'bunx x heavy status   # then delete worker-peaks.json in the ledger directory it names',
+    'bunx x heavy status   # then delete worker-peaks/ in the ledger directory it names',
   );
   return bytes;
 }

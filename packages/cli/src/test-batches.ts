@@ -60,6 +60,8 @@ export interface BatchedRun {
   readonly results: readonly ExecResult[];
   /** The width each batch really ran at, after the machine lease. */
   readonly widths: readonly number[];
+  /** How many `bun test` processes ran: more than the batches when the lease narrowed one. */
+  readonly processes: number;
   readonly ok: boolean;
   /** The first non-zero exit, or 0. */
   readonly code: number;
@@ -137,6 +139,8 @@ export async function runBatches(input: {
 }): Promise<BatchedRun> {
   const results: ExecResult[] = [];
   const widths: number[] = [];
+  /** The files each process really ran: a batch the lease narrowed ran as several. */
+  const ran: (readonly string[])[] = [];
   let stopped = false;
   for (const files of input.batches) {
     if (stopped) break;
@@ -153,6 +157,7 @@ export async function runBatches(input: {
         );
         results.push(result);
         widths.push(width);
+        ran.push(piece);
         if (!result.ok && input.stopOnFailure === true) {
           stopped = true;
           break;
@@ -172,7 +177,7 @@ export async function runBatches(input: {
               msg('cli.test.batch', {
                 batch: index + 1,
                 batches: results.length,
-                files: input.batches[index]?.length ?? 0,
+                files: ran[index]?.length ?? 0,
               }),
               execOutput(result),
             ].join('\n'),
@@ -181,6 +186,7 @@ export async function runBatches(input: {
   return {
     results,
     widths,
+    processes: results.length,
     ok: first === undefined,
     code: first?.code ?? 0,
     durationMs: results.reduce((sum, result) => sum + result.durationMs, 0),

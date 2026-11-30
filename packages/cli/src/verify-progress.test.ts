@@ -324,3 +324,22 @@ test('a budget override that does not parse never stops the gate before its step
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// An explicit `--workers` is the width: a test budget or cap override the steps never read must not
+// be reported against them.
+test('an explicit width previews no plan, so a cap it never reads is not refused', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'x-verify-memory-'));
+  try {
+    const plan = await gateMemoryPlan({
+      root,
+      env: { ULTIMATE_TEST_MAX_WORKERS: '0' },
+      only: ['unit'],
+      workers: 2,
+    });
+    expect(plan.lines.at(-1)).toBe(
+      `unit: ${msg('cli.verify.workers', { workers: 2 })} (--workers)`,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

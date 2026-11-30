@@ -8,6 +8,10 @@
 // hashes, so it cannot be fooled by a date. A root WITH references still runs `-b` and keeps
 // that exposure: after a dependency upgrade there, start over with a clean build.
 
+// why: Bun ships no synchronous file read; a package.json is read once per gate.
+import { readFileSync } from 'node:fs';
+// why: Bun ships no path primitive.
+import { dirname, join, resolve } from 'node:path';
 import { TSC_BUILDERS } from './heavy-weights';
 import type { Finding } from './output';
 import { checkRootReferences } from './tsconfig-references';
@@ -33,14 +37,41 @@ export const usesProjectReferences = async (root: string): Promise<boolean> =>
  * reachable that way, and `tsc -b` rebuilds a project whose own sources moved. A root without them
  * (every scaffolded app) is ONE program, and `-p .` is the content-hashed check of it.
  */
-/** The compiler `typecheckBin` defaults to: the framework's own TypeScript. */
+/** The compiler `typecheckBin` defaults to: the TypeScript the root has installed. */
 export const FRAMEWORK_TSC = 'tsc';
+
+/** The first TypeScript release whose `tsc -b` takes `--builders`. */
+export const BUILDERS_SINCE_MAJOR = 7;
+
+/**
+ * The major version of the TypeScript `root` resolves, read from the nearest
+ * `node_modules/typescript/package.json` at or above it; `undefined` when there is none.
+ */
+export function typescriptMajor(root: string): number | undefined {
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    try {
+      const { version } = JSON.parse(
+        readFileSync(join(dir, 'node_modules/typescript/package.json'), 'utf8'),
+      ) as { version?: unknown };
+      const major = typeof version === 'string' ? Number.parseInt(version, 10) : Number.NaN;
+      return Number.isInteger(major) ? major : undefined;
+    } catch {
+      // Not installed here: one directory up, as Node's resolution walks.
+    }
+    if (dirname(dir) === dir) return undefined;
+  }
+}
 
 export async function typecheckArgs(root: string, bin: string): Promise<readonly string[]> {
   // `-b` builds projects concurrently, a whole program each: bounded to `TSC_BUILDERS`, its peak.
-  // Only for the framework's own `tsc` (TypeScript 7, which has the flag): a `typecheckBin` is the
-  // app's compiler, run unchanged — TypeScript 5's `tsc -b` refuses `--builders` before it checks.
-  const builders = bin === FRAMEWORK_TSC ? ['--builders', String(TSC_BUILDERS)] : [];
+  // Only where the flag is known to exist — `tsc` from an installed TypeScript 7 or later. A
+  // `typecheckBin` of another name, or a TypeScript 5 `tsc` (which refuses `--builders` before it
+  // checks anything), runs exactly as written.
+  const major = bin === FRAMEWORK_TSC ? typescriptMajor(root) : undefined;
+  const builders =
+    major !== undefined && major >= BUILDERS_SINCE_MAJOR
+      ? ['--builders', String(TSC_BUILDERS)]
+      : [];
   const mode = (await usesProjectReferences(root)) ? ['-b', ...builders] : ['-p', '.'];
   return [bin, ...mode, '--pretty', 'false'];
 }

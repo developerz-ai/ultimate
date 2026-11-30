@@ -92,6 +92,8 @@ describe('unit · x verify · typecheckBin', () => {
         '{ "files": [], "references": [{ "path": "b" }] }',
       );
       await Bun.write(join(root, 'b/tsconfig.json'), '{ "references": [{ "path": "../a" }] }');
+      // The root's own TypeScript 7: the one `tsc` whose `-b` takes `--builders`.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"7.0.2"}');
       await Bun.write(
         join(root, 'a/tsconfig.json'),
         '{ "compilerOptions": { "outDir": "dist", "rootDir": "src" } }',

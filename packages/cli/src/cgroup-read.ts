@@ -60,24 +60,33 @@ const cgroupMounts = (read: ReadFile): readonly CgroupMount[] =>
     ];
   });
 
+/** Whether `mount`'s root covers `path`: the process's cgroup is at or under what it mounts. */
+const covers = (mount: CgroupMount, path: string): boolean =>
+  mount.root === '/' || path === mount.root || path.startsWith(`${mount.root}/`);
+
 /**
- * The directories from `mount` down to `path`, the mount first: a container's limit sits on it.
- * `path` is the hierarchy path `/proc/self/cgroup` names; the part the mount's root already covers
- * is not repeated, and a path outside that root reaches no deeper than the mount.
+ * The directories from the mount down to `path`, the mount first: a container's limit sits on it.
+ * Of the hierarchy's mounts, the one whose root covers `path` most closely is read — a bind of an
+ * unrelated subtree listed first is skipped — and the part its root covers is not repeated. With
+ * no mount covering `path`, the first mount alone, as a container's namespaced view shows it.
  */
-const chainUnder = (mount: CgroupMount, path: string): string[] => {
-  const root = mount.root === '/' ? '' : mount.root;
-  if (root !== '' && path !== root && !path.startsWith(`${root}/`)) return [mount.point];
-  return cgroupChain(mount.point, path.slice(root.length));
+const chainUnder = (mounts: readonly CgroupMount[], path: string): string[] | undefined => {
+  const covering = mounts
+    .filter((mount) => covers(mount, path))
+    .sort((a, b) => b.root.length - a.root.length)[0];
+  if (covering === undefined) return mounts[0] === undefined ? undefined : [mounts[0].point];
+  const root = covering.root === '/' ? '' : covering.root;
+  return cgroupChain(covering.point, path.slice(root.length));
 };
 
-/** v2's one line (`0::/a/b`): its chain under the cgroup2 mount, or nothing without one. */
+/** v2's one line (`0::/a/b`): its chain under the cgroup2 mounts, or nothing without one. */
 export const v2Chain = (lines: readonly string[], read: ReadFile): string[] | undefined => {
   const line = lines.find((candidate) => candidate.startsWith('0::'));
-  const mount = cgroupMounts(read).find((candidate) => candidate.fstype === 'cgroup2');
-  return line === undefined || mount === undefined
-    ? undefined
-    : chainUnder(mount, line.slice(3).trim());
+  if (line === undefined) return undefined;
+  return chainUnder(
+    cgroupMounts(read).filter((candidate) => candidate.fstype === 'cgroup2'),
+    line.slice(3).trim(),
+  );
 };
 
 /**
@@ -90,12 +99,13 @@ export const v1Chain = (
   read: ReadFile,
 ): string[] | undefined => {
   const line = lines.find((candidate) => candidate.split(':')[1]?.split(',').includes(controller));
-  const mount = cgroupMounts(read).find(
-    (candidate) => candidate.fstype === 'cgroup' && candidate.options.includes(controller),
+  if (line === undefined) return undefined;
+  return chainUnder(
+    cgroupMounts(read).filter(
+      (candidate) => candidate.fstype === 'cgroup' && candidate.options.includes(controller),
+    ),
+    line.split(':').slice(2).join(':').trim(),
   );
-  return line === undefined || mount === undefined
-    ? undefined
-    : chainUnder(mount, line.split(':').slice(2).join(':').trim());
 };
 
 export const numeric = (raw: string | undefined): number | undefined => {
