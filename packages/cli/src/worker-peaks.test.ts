@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-dir primitive.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun ships no temp-dir primitive.
 import { tmpdir } from 'node:os';
 import { ISOLATED_WORKER_BYTES, WORKER_BYTES } from './test-workers';
@@ -12,8 +12,9 @@ import {
   MIN_PEAKS,
   p95,
   perWorkerBytes,
-  readWorkerPeaks,
+  readSuitePeaks,
   recordWorkerPeaks,
+  suiteDir,
   suiteKey,
 } from './worker-peaks';
 
@@ -37,43 +38,62 @@ describe('unit · the measured per-worker peak', () => {
     expect(p95([3 * MiB])).toBe(3 * MiB);
   });
   test('too few samples plan on the documented default, never on one lucky worker', () => {
-    expect(perWorkerBytes('unit', {})).toBe(WORKER_BYTES);
-    expect(perWorkerBytes('unit', { unit: [200 * MiB] })).toBe(WORKER_BYTES);
+    const unit = suiteKey('/app', 'unit', false);
+    expect(perWorkerBytes(unit, [])).toBe(WORKER_BYTES);
+    expect(perWorkerBytes(unit, [200 * MiB])).toBe(WORKER_BYTES);
     // An isolated suite's default is its own measured figure.
-    expect(perWorkerBytes(suiteKey('contract', true), {})).toBe(ISOLATED_WORKER_BYTES);
-    expect(suiteKey('contract', true)).toBe('contract:isolate');
-    expect(suiteKey(undefined, false)).toBe('all');
+    expect(perWorkerBytes(suiteKey('/app', 'contract', true), [])).toBe(ISOLATED_WORKER_BYTES);
   });
-  test('enough samples plan on their p95, per suite', () => {
-    const unit = Array.from({ length: MIN_PEAKS }, () => 600 * MiB);
-    expect(perWorkerBytes('unit', { unit })).toBe(600 * MiB);
-    expect(perWorkerBytes('contract', { unit })).toBe(WORKER_BYTES);
+  test('enough samples plan on their p95', () => {
+    const peaks = Array.from({ length: MIN_PEAKS }, () => 600 * MiB);
+    expect(perWorkerBytes(suiteKey('/app', 'unit', false), peaks)).toBe(600 * MiB);
   });
-  test('recorded peaks persist, newest kept, per suite', async () => {
+
+  // Two checkouts on one machine share the ledger's directory: a light suite in one must never
+  // stand in for a heavy one in the other.
+  test('a suite is keyed by its project as well as its type and mode', () => {
+    expect(suiteKey('/a', 'unit', true)).not.toBe(suiteKey('/b', 'unit', true));
+    expect(suiteKey('/a', 'unit', true)).not.toBe(suiteKey('/a', 'unit', false));
+    expect(suiteKey('/a', undefined, false)).toEndWith(':all');
+    expect(suiteKey('/a', 'unit', true)).toEndWith(':unit:isolate');
+  });
+
+  test('recorded peaks persist, newest kept, per suite', () => {
     const dir = scratch();
-    await recordWorkerPeaks(dir, 'unit', [1 * MiB, 2 * MiB]);
-    await recordWorkerPeaks(
-      dir,
-      'unit',
-      Array.from({ length: KEPT_PEAKS }, () => 9 * MiB),
-    );
-    await recordWorkerPeaks(dir, 'contract', [5 * MiB]);
-    const store = await readWorkerPeaks(dir);
-    expect(store['unit']).toHaveLength(KEPT_PEAKS);
-    expect(store['unit']?.every((peak) => peak === 9 * MiB)).toBe(true);
-    expect(store['contract']).toEqual([5 * MiB]);
+    recordWorkerPeaks(dir, 'p:unit', [1 * MiB, 2 * MiB]);
+    for (let batch = 0; batch < KEPT_PEAKS; batch += 1) recordWorkerPeaks(dir, 'p:unit', [9 * MiB]);
+    recordWorkerPeaks(dir, 'p:contract', [5 * MiB]);
+    const unit = readSuitePeaks(dir, 'p:unit');
+    expect(unit).toHaveLength(KEPT_PEAKS);
+    expect(unit.every((peak) => peak === 9 * MiB)).toBe(true);
+    expect(readSuitePeaks(dir, 'p:contract')).toEqual([5 * MiB]);
   });
-  test('a missing or corrupt store is an empty one: the default plans', async () => {
+
+  // Two batches releasing at once (`test-slots.ts`) each write a record of their own: neither can
+  // read the other's snapshot and rename over it.
+  test('overlapping writes from two batches both survive', async () => {
     const dir = scratch();
-    expect(await readWorkerPeaks(dir)).toEqual({});
-    await Bun.write(`${dir}/worker-peaks.json`, '{not json');
-    expect(await readWorkerPeaks(dir)).toEqual({});
-    await Bun.write(`${dir}/worker-peaks.json`, '{"unit":["x",-1,5]}');
-    expect(await readWorkerPeaks(dir)).toEqual({ unit: [5] });
+    await Promise.all([
+      Promise.resolve().then(() => recordWorkerPeaks(dir, 'p:unit', [1 * MiB])),
+      Promise.resolve().then(() => recordWorkerPeaks(dir, 'p:unit', [2 * MiB])),
+      Promise.resolve().then(() => recordWorkerPeaks(dir, 'p:contract', [3 * MiB])),
+    ]);
+    expect([...readSuitePeaks(dir, 'p:unit')].sort()).toEqual([1 * MiB, 2 * MiB]);
+    expect(readSuitePeaks(dir, 'p:contract')).toEqual([3 * MiB]);
   });
-  test('no samples recorded writes nothing', async () => {
+
+  test('a missing or corrupt record is skipped: the default plans', () => {
     const dir = scratch();
-    await recordWorkerPeaks(dir, 'unit', []);
-    expect(await Bun.file(`${dir}/worker-peaks.json`).exists()).toBe(false);
+    expect(readSuitePeaks(dir, 'p:unit')).toEqual([]);
+    recordWorkerPeaks(dir, 'p:unit', [5]);
+    writeFileSync(`${suiteDir(dir, 'p:unit')}/0-corrupt.json`, '{not json');
+    writeFileSync(`${suiteDir(dir, 'p:unit')}/1-bad.json`, '["x",-1]');
+    expect(readSuitePeaks(dir, 'p:unit')).toEqual([5]);
+  });
+
+  test('no samples recorded writes nothing', () => {
+    const dir = scratch();
+    recordWorkerPeaks(dir, 'p:unit', []);
+    expect(existsSync(suiteDir(dir, 'p:unit'))).toBe(false);
   });
 });

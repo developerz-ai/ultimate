@@ -70,17 +70,16 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
   };
   // Batched exactly as `x test` batches the same selection at the same width, so the gate's
   // `fix:` line — `x test <type> --workers N` — reruns the very processes that failed.
-  const batches = testBatches(
-    files,
-    workers,
-    options.isolate === true ? BATCH_FILES_PER_WORKER : SHARED_BATCH_FILES_PER_WORKER,
-  );
+  const filesPerWorker =
+    options.isolate === true ? BATCH_FILES_PER_WORKER : SHARED_BATCH_FILES_PER_WORKER;
+  const batches = testBatches(files, workers, filesPerWorker);
   // What earlier runs left behind, swept before this one adds to it (#738).
   await tidyBeforeTestRun(options.root, options.env ?? Bun.env);
   const result = await runBatches({
     runner: options.runner,
     batches,
     workers,
+    filesPerWorker,
     ...(options.lease === undefined ? {} : { lease: options.lease }),
     argsFor: (batch, width) =>
       testArgs({

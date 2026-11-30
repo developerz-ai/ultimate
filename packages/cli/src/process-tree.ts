@@ -65,8 +65,25 @@ export function readProcessTable(
   return table;
 }
 
-const childrenOf = (root: number, table: ProcessTable): number[] =>
-  [...table].filter(([, entry]) => entry.ppid === root).map(([pid]) => pid);
+/**
+ * Parent → children, built once per sampled table and reused by every walk over it: the gate's
+ * tree and each worker's subtree would otherwise rescan the whole process table per node.
+ */
+const childIndex = new WeakMap<ProcessTable, ReadonlyMap<number, readonly number[]>>();
+const childrenOf = (root: number, table: ProcessTable): readonly number[] => {
+  let index = childIndex.get(table);
+  if (index === undefined) {
+    const built = new Map<number, number[]>();
+    for (const [pid, entry] of table) {
+      const siblings = built.get(entry.ppid);
+      if (siblings === undefined) built.set(entry.ppid, [pid]);
+      else siblings.push(pid);
+    }
+    index = built;
+    childIndex.set(table, index);
+  }
+  return index.get(root) ?? [];
+};
 
 /** Resident bytes of `root` and everything under it. */
 export function treeRssBytes(root: number, table: ProcessTable): number {
@@ -98,16 +115,19 @@ export function childPeaks(root: number, table: ProcessTable, peaks: Map<number,
  * Samples the resident set of `root` and its whole tree every `every` ms until `stop`, which
  * returns the highest total seen. A sum of RSS counts a page two processes share twice, so it can
  * read above the cgroup's own figure; it never reads below what was resident at a sample.
+ * `undefined` when no sample read the root: a platform with no `/proc` measured nothing.
  */
 export function watchTree(
   root: number = process.pid,
   every: number = 1000,
   read: () => ProcessTable = () => readProcessTable(),
   repeat: Repeat = unrefRepeat,
-): () => number {
-  let peak = 0;
+): () => number | undefined {
+  let peak: number | undefined;
   const sample = (): void => {
-    peak = Math.max(peak, treeRssBytes(root, read()));
+    const table = read();
+    // No row for the root is no reading (no `/proc`: macOS, Windows), never a measured zero.
+    if (table.has(root)) peak = Math.max(peak ?? 0, treeRssBytes(root, table));
   };
   sample();
   const stop = repeat(sample, every);

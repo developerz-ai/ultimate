@@ -47,6 +47,8 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
         '--pretty',
         'false',
       ]);
+      // An app's own `typecheckBin` runs as written: it may be a compiler with no `--builders`.
+      expect(await typecheckArgs(root, 'tsc5')).toEqual(['tsc5', '-b', '--pretty', 'false']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

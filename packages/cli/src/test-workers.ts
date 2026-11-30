@@ -6,7 +6,7 @@
 import { assert, UltimateError } from '@ultimat3/core';
 import type { TestType } from '@ultimat3/testing';
 import type { CpuLimit } from './cpu-limit';
-import { cpuLimit } from './cpu-limit';
+import { detectCpuLimit } from './cpu-limit';
 import { coreCap } from './heavy-cores';
 import { ciRunner } from './heavy-env';
 import {
@@ -16,7 +16,7 @@ import {
   ledgerCapacityMb,
 } from './heavy-memory';
 import type { MemoryLimit } from './memory-limit';
-import { memoryLimit, parseBytes } from './memory-limit';
+import { detectMemoryLimit, parseBytes } from './memory-limit';
 import { msg } from './messages';
 
 /**
@@ -42,7 +42,7 @@ export class TestBudgetInvalidError extends UltimateError {
 }
 
 /** The cores a plan may use: the cgroup CPU quota when one binds, else the machine's (`cpu-limit.ts`). */
-export const availableCpus = (): number => cpuLimit().cpus;
+export const availableCpus = (): number => detectCpuLimit().cpus;
 
 /**
  * The width of a default run is `min(cpu-derived, memory-derived)`, both read from what THIS
@@ -167,7 +167,7 @@ export interface PlanInput {
   readonly cpu?: CpuLimit;
   readonly memory?: MemoryLimit;
   readonly perWorkerBytes?: number;
-  /** The local core ceiling (`heavy-cores.ts`); passed as `undefined` it is none, as in CI. */
+  /** The local core ceiling (`heavy-cores.ts`) with no load counted; `undefined` is none, as in CI. */
   readonly coreCap?: number | undefined;
   readonly env?: Env;
 }
@@ -224,7 +224,7 @@ export function shareBytes(limit: MemoryLimit, env: Env = Bun.env): number {
 }
 
 /** The memory a default run's workers plan on: the env override, or `BUDGET_RULE` of `limit`. */
-export function memoryBudget(limit: MemoryLimit = memoryLimit(), env: Env = Bun.env): number {
+export function memoryBudget(limit: MemoryLimit = detectMemoryLimit(), env: Env = Bun.env): number {
   const raw = env[MEMORY_BUDGET_ENV];
   if (raw !== undefined && raw.trim() !== '') {
     const bytes = parseBytes(raw);
@@ -249,10 +249,12 @@ const maxWorkersOf = (env: Env): number | undefined => {
  */
 export function workerPlan(input: PlanInput = {}): WorkerPlan {
   const env = input.env ?? Bun.env;
-  const cpu = input.cpu ?? cpuLimit();
-  const memory = input.memory ?? memoryLimit();
+  const cpu = input.cpu ?? detectCpuLimit();
+  const memory = input.memory ?? detectMemoryLimit();
   const perWorkerBytes = workerFigure(input.perWorkerBytes);
-  const ceiling = 'coreCap' in input ? input.coreCap : coreCap(env);
+  // The plan's ceiling is the box's, not this instant's load: a burst of runnable tasks at startup
+  // would otherwise cap the whole run. Each batch's lease applies the live cap (`heavy.ts`).
+  const ceiling = 'coreCap' in input ? input.coreCap : coreCap(env, undefined, 0);
   const budgetBytes = memoryBudget(memory, env);
   // A CI runner (no local ceiling) is the run's alone and its parent idles while workers run.
   const parent = ceiling === undefined ? 0 : PARENT_CPUS;
@@ -341,14 +343,12 @@ export const reachedWidth = (peak: number, planned: number, reason: string): str
  * shape `@ultimat3/cli` has exported since before the planner read the cgroup, kept as it was.
  * Its defaults are what this process may use (`cpu-limit.ts`, `memory-limit.ts`).
  */
-export const defaultWorkers = (
-  cpus: number = availableCpus(),
-  total: number = memoryLimit().bytes,
-  env: Env = Bun.env,
-): number =>
+export const defaultWorkers = (cpus?: number, total?: number, env: Env = Bun.env): number =>
   workerPlan({
-    cpu: { cpus, source: 'machine' },
-    memory: { bytes: total, source: 'machine' },
+    // An omitted reading is this process's own, its source kept: a 10 GiB cgroup cap stays a cap
+    // (budgeted as one), never relabelled as a 10 GiB host's RAM and halved.
+    cpu: cpus === undefined ? detectCpuLimit() : { cpus, source: 'machine' },
+    memory: total === undefined ? detectMemoryLimit() : { bytes: total, source: 'machine' },
     coreCap: undefined,
     env,
   }).workers;
@@ -358,11 +358,8 @@ export const defaultWorkers = (
  * `live`, `job`, `e2e` and `eval` (`verify-run.ts`). The default is already one worker per core at
  * most, so this is the same plan; it stays a name of its own so the overlap window has one reader.
  */
-export const sharedWorkers = (
-  cpus: number = availableCpus(),
-  total: number = memoryLimit().bytes,
-  env: Env = Bun.env,
-): number => defaultWorkers(cpus, total, env);
+export const sharedWorkers = (cpus?: number, total?: number, env: Env = Bun.env): number =>
+  defaultWorkers(cpus, total, env);
 
 /**
  * Which types run across worker processes, and why the other two cannot.

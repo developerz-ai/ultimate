@@ -73,8 +73,9 @@ describe('unit · x verify · typecheckBin', () => {
 
       await Bun.write(join(root, 'tsconfig.json'), '{ "references": [{ "path": "./a" }], }');
       await step?.run({ ...ctx, root, runner });
-      // `-b` is bounded to two concurrent builders (`TSC_BUILDERS`): each holds a whole program.
-      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-b', '--builders', '2', '--pretty', 'false']);
+      // A `typecheckBin` is the app's own compiler and runs unchanged: TypeScript 5's `tsc -b`
+      // refuses `--builders`. Only the framework's `tsc` is bounded (below).
+      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-b', '--pretty', 'false']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

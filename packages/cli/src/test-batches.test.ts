@@ -137,3 +137,58 @@ describe('unit · a batch measured and re-planned by its lease', () => {
     expect(released).toBe(1);
   });
 });
+
+describe('unit · a batch the lease narrowed', () => {
+  // Four workers' worth of files handed to the one worker live memory allowed would run past the
+  // recycle point the batch size exists to hold.
+  test('is re-cut to the files per worker at the width it got, under the one lease', async () => {
+    const commands: string[] = [];
+    let leases = 0;
+    let released = 0;
+    const run = await runBatches({
+      runner: async (command) => {
+        commands.push(command.join(' '));
+        return result(command, 0, '');
+      },
+      batches: [filesOf(8)],
+      workers: 4,
+      filesPerWorker: 2,
+      lease: async () => {
+        leases += 1;
+        return {
+          count: 1,
+          release: () => {
+            released += 1;
+          },
+        };
+      },
+      argsFor: (files, width) => [`--parallel=${String(width)}`, String(files.length)],
+      options: { cwd: '/' },
+    });
+    expect(commands).toEqual([
+      '--parallel=1 2',
+      '--parallel=1 2',
+      '--parallel=1 2',
+      '--parallel=1 2',
+    ]);
+    expect(run.widths).toEqual([1, 1, 1, 1]);
+    expect([leases, released]).toEqual([1, 1]);
+  });
+
+  test('a batch that got its full width runs whole', async () => {
+    const commands: string[] = [];
+    await runBatches({
+      runner: async (command) => {
+        commands.push(command.join(' '));
+        return result(command, 0, '');
+      },
+      batches: [filesOf(8)],
+      workers: 4,
+      filesPerWorker: 2,
+      lease: async (want) => ({ count: want, release: () => undefined }),
+      argsFor: (files, width) => [`--parallel=${String(width)}`, String(files.length)],
+      options: { cwd: '/' },
+    });
+    expect(commands).toEqual(['--parallel=4 8']);
+  });
+});

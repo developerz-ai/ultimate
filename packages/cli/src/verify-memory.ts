@@ -3,9 +3,11 @@
 // process tree reached. Printed on stderr beside the progress lines (`verify-progress.ts`).
 
 import { TEST_TYPES } from '@ultimat3/testing';
+import { detectCpuLimit } from './cpu-limit';
+import { detectMemoryLimit } from './memory-limit';
 import { msg } from './messages';
 import { watchTree } from './process-tree';
-import { limitsLine, SERIAL_TYPES } from './test-workers';
+import { limitsLine, planMode, SERIAL_TYPES, shareBytes } from './test-workers';
 import { readVerifyFloor } from './verify-floor';
 import { suiteKey, suitePlan } from './worker-peaks';
 
@@ -37,10 +39,17 @@ export async function gateMemoryPlan(input: {
   const plans = await Promise.all(
     suites.map(async (type) => ({
       type,
-      plan: await suitePlan(input.env, suiteKey(type, isolate)),
+      plan: await suitePlan(input.env, suiteKey(input.root, type, isolate)),
     })),
   );
-  const first = plans[0]?.plan ?? (await suitePlan(input.env, suiteKey('unit', isolate)));
+  // The limits line needs no test budget: a gate selecting no parallel suite never reads one.
+  const memory = detectMemoryLimit();
+  const first = {
+    memory,
+    cpu: detectCpuLimit(),
+    mode: planMode(input.env),
+    shareBytes: shareBytes(memory, input.env),
+  };
   const reasonOf = (reason: string): string =>
     input.workers === undefined
       ? reason
@@ -58,5 +67,10 @@ export async function gateMemoryPlan(input: {
 /** Starts sampling this process's tree; the returned stop gives the peak line. */
 export function watchGatePeak(every: number = TREE_SAMPLE_MS): () => string {
   const stop = watchTree(process.pid, every);
-  return () => msg('cli.verify.peak', { peak: gb(stop()), seconds: every / 1000 });
+  return () => {
+    const peak = stop();
+    return peak === undefined
+      ? msg('cli.verify.peakUnmeasured')
+      : msg('cli.verify.peak', { peak: gb(peak), seconds: every / 1000 });
+  };
 }

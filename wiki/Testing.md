@@ -1503,9 +1503,11 @@ gates at once — and it is held to a **memory budget**, not to whatever looks f
   RAM only when unlimited. **Mode**: `ci` on a CI runner (its provider's own variable, e.g.
   `GITHUB_ACTIONS=true` — a plain `CI=true` does not count, a shared box may export it) takes the
   whole runner; `shared` everywhere else keeps a budget. **cpu**: every core on a runner; elsewhere
-  the cores less one for the parent, at most 4. **memory** (the machine ledger's capacity): on a
-  runner the whole limit; under a cgroup cap the cap less a measured 2.5 GiB margin, up to 16 GiB;
-  on a host with no cap 50% of its RAM, up to 10 GiB; less 704 MiB for the parent, divided by the suite's MEASURED per-worker peak — the p95 of the workers earlier runs
+  the cores less one for the parent, at most 4 (the plan's floor is one worker). **memory**, one
+  run's budget: on a runner the whole limit; under a cgroup cap the cap less a measured 2.5 GiB
+  margin, up to 16 GiB; on a host with no cap 50% of its RAM, up to 10 GiB; less 704 MiB for the
+  parent. The machine ledger admits more in total: under a cap the same cap less the margin, on a
+  host with no cap half its RAM, shared by every run on the box. The budget is divided by the suite's MEASURED per-worker peak — the p95 of the workers earlier runs
   sampled, kept beside the ledger (1.25 GiB, 1.75 GiB isolated, until a suite has four). The gate prints it before its
   first step — `memory limit 10.0 GB (cgroup), 12 cores (machine), mode=shared (budget 7.5 GB of the cgroup cap)` then
   `unit: 4 workers = min(cpu 4, mem 4.3 GB / 1.0 GB per worker)` — and its process tree's peak

@@ -41,7 +41,7 @@ import type { WorkerPlan } from './test-workers';
 import { SERIAL_TYPES, WORKER_CEILING } from './test-workers';
 import { readVerifyFloor } from './verify-floor';
 import type { TestType } from './verify-tests';
-import { suiteKey, suitePlan } from './worker-peaks';
+import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
 /**
  * `--workers`. `Number.parseInt` alone accepted `4abc` and `4.9` as four, while `cmd-verify.ts`'s
@@ -226,7 +226,9 @@ export const testCommand: CliCommand = {
     const explicit = readWorkers(ctx.args);
     const floor = await readVerifyFloor(ctx.cwd);
     const isolate = flagBool(ctx.args, 'isolate') || floor?.isolate === true;
-    const suite = suiteKey(type, isolate);
+    const suite = suiteKey(ctx.cwd, type, isolate);
+    // Only the whole suite's run is its measurement: a filtered, affected or sampled run is not.
+    const whole = filters === undefined && narrowed === undefined && sample === undefined;
     const plan = explicit === undefined ? await suitePlan(ctx.env, suite) : undefined;
     const requested = explicit ?? (plan as WorkerPlan).workers;
     // A serial type is one worker whatever `--workers` says. `test-passes.ts` makes the same call
@@ -251,8 +253,10 @@ export const testCommand: CliCommand = {
               cwd: ctx.cwd,
               label: type === undefined ? 'x test' : `x test ${type}`,
               ...(type === undefined ? {} : { type }),
-              suite,
-              ...(plan === undefined ? { exact: true } : { perWorkerBytes: plan.perWorkerBytes }),
+              ...(whole ? { suite } : {}),
+              // An explicit width still reserves what one of this suite's workers costs.
+              perWorkerBytes: plan?.perWorkerBytes ?? (await suiteWorkerBytes(ctx.env, suite)),
+              ...(plan === undefined ? { exact: true } : {}),
             }),
           )),
       ...(filter === undefined ? {} : { filter }),

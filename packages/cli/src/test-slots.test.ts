@@ -11,7 +11,7 @@ import { HEAVY_HOLD_ENV } from './heavy-env';
 import { E2E_LANE_PEAK_MB, TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from './heavy-weights';
 import { machineLease, suiteWeight } from './test-slots';
 import { PARENT_RESERVE_BYTES } from './test-workers';
-import { readWorkerPeaks } from './worker-peaks';
+import { readSuitePeaks } from './worker-peaks';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -110,6 +110,31 @@ describe.skipIf(NO_FLOCK)('machineLease', () => {
     one?.release();
   });
 
+  // A queued lease is narrowed by what is free once it is ADMITTED: the memory the holder ahead of
+  // it held is free by then, and a reading taken before the wait would keep the batch narrow.
+  test('live memory is read when the lease is granted, not before it queued', async () => {
+    const GiB = 2 ** 30;
+    // Room for the holder's four workers and no fifth: the second batch must wait for it.
+    const env = ledger(3);
+    let free = 0;
+    const take = machineLease(env, {
+      cwd: '/app',
+      label: 't',
+      perWorkerBytes: GiB,
+      available: () => free,
+    });
+    // A holder takes the whole ledger: the next batch queues behind it while memory is short.
+    const holder = await take?.(4);
+    const queued = take?.(4);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // The holder exits and its memory is free again, before the queued batch is admitted.
+    free = 4 * GiB + PARENT_RESERVE_BYTES;
+    holder?.release();
+    const held = await queued;
+    expect(held?.count).toBe(4);
+    held?.release();
+  });
+
   test('an explicit width is not narrowed by live memory either', async () => {
     const take = machineLease(ledger(8), {
       cwd: '/app',
@@ -134,14 +159,10 @@ describe.skipIf(NO_FLOCK)('machineLease', () => {
       held?.release();
       for (const worker of workers) worker.kill();
       await Promise.all(workers.map((worker) => worker.exited));
-      // The store is written after release, off the caller's path: wait for the write, not a time.
-      let peaks: readonly number[] | undefined;
-      for (let turn = 0; turn < 1000 && peaks === undefined; turn += 1) {
-        peaks = (await readWorkerPeaks(env.ULTIMATE_HEAVY_DIR))['unit:isolate'];
-        if (peaks === undefined) await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      expect(peaks?.length).toBeGreaterThanOrEqual(2);
-      for (const peak of peaks ?? []) expect(peak).toBeGreaterThan(0);
+      // Written before release returns: nothing to wait for.
+      const peaks = readSuitePeaks(env.ULTIMATE_HEAVY_DIR, 'unit:isolate');
+      expect(peaks.length).toBeGreaterThanOrEqual(2);
+      for (const peak of peaks) expect(peak).toBeGreaterThan(0);
     },
   );
 });

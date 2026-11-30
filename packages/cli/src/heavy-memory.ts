@@ -5,7 +5,7 @@ import type { HeavyEnv } from './heavy-env';
 import { HEAVY_MEMORY_ENV } from './heavy-env';
 import { HeavyMemoryInvalidError } from './heavy-errors';
 import type { MemoryLimit } from './memory-limit';
-import { memoryLimit, parseBytes } from './memory-limit';
+import { detectMemoryLimit, parseBytes } from './memory-limit';
 
 /** With no cgroup cap, RAM's other half stays for the sessions, editors and servers no ledger sees. */
 export const LEDGER_SHARE = 0.5;
@@ -21,10 +21,16 @@ export const CGROUP_MARGIN_BYTES = 2.5 * 2 ** 30;
 
 const MIB = 2 ** 20;
 
-/** MB the ledger admits; 0 means it is off. Throws `X_HEAVY_MEMORY_INVALID` on a bad override. */
-export function ledgerCapacityMb(env: HeavyEnv, limit: MemoryLimit = memoryLimit()): number {
+/**
+ * MB the ledger admits; 0 means it is off, and only `ULTIMATE_HEAVY_MEMORY=0` says that. A cap at or
+ * under the margin admits 1 MB, not 0: every heavy run then runs alone, and the checkout locks
+ * (which only an on ledger takes) still keep two compilers apart. Throws `X_HEAVY_MEMORY_INVALID`
+ * on a bad override.
+ */
+export function ledgerCapacityMb(env: HeavyEnv, limit: MemoryLimit = detectMemoryLimit()): number {
   const raw = env[HEAVY_MEMORY_ENV]?.trim();
-  if (raw === undefined || raw === '') return Math.floor(defaultShareBytes(limit) / MIB);
+  if (raw === undefined || raw === '')
+    return Math.max(1, Math.floor(defaultShareBytes(limit) / MIB));
   if (raw === '0') return 0;
   const bytes = parseBytes(raw);
   if (bytes === undefined) throw new HeavyMemoryInvalidError(raw);

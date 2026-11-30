@@ -72,6 +72,31 @@ export interface BatchedRun {
   readonly output: string;
 }
 
+/** `files` as run at `width`: whole, or re-cut when the lease narrowed it below `want`. */
+const narrowedPieces = (
+  files: readonly string[],
+  width: number,
+  want: number,
+  filesPerWorker: number | undefined,
+): readonly (readonly string[])[] =>
+  filesPerWorker === undefined || width >= want
+    ? [files]
+    : testBatches(files, width, filesPerWorker);
+
+/** The runner options a leased batch spawns with: the lease's env, locks and sampler. */
+const leasedOptions = (
+  options: Parameters<Runner>[1],
+  lease: Awaited<ReturnType<MachineLease>> | undefined,
+): Parameters<Runner>[1] =>
+  lease === undefined
+    ? options
+    : {
+        ...options,
+        env: { ...options.env, ...lease.env },
+        ...(lease.fds === undefined || lease.fds.length === 0 ? {} : { inheritFds: lease.fds }),
+        ...(lease.watch === undefined ? {} : { onSpawn: spawned(options, lease.watch) }),
+      };
+
 /** The caller's own `onSpawn` (a step deadline's pid record) and the lease's sampler, both told. */
 const spawned =
   (options: Parameters<Runner>[1], watch: (pid: number) => void) =>
@@ -100,6 +125,11 @@ export async function runBatches(input: {
   readonly lease?: MachineLease;
   readonly options: Parameters<Runner>[1];
   /**
+   * The recycle point the batches were cut at (`testBatches`' `perWorker`). With it, a batch the
+   * lease narrowed below its ask is split to that many files a worker at the width it got.
+   */
+  readonly filesPerWorker?: number;
+  /**
    * Launch no further batch once one is red. Set for a caller-forwarded `--bail`: Bun stops a
    * process at its threshold, and without this the next batch would start over from zero.
    */
@@ -107,33 +137,30 @@ export async function runBatches(input: {
 }): Promise<BatchedRun> {
   const results: ExecResult[] = [];
   const widths: number[] = [];
+  let stopped = false;
   for (const files of input.batches) {
+    if (stopped) break;
     const want = Math.max(1, Math.min(input.workers ?? files.length, files.length));
     const lease = input.lease === undefined ? undefined : await input.lease(want);
     const width = Math.min(want, lease?.count ?? want);
-    let result: ExecResult;
     try {
-      result = await input.runner(
-        input.argsFor(files, width),
-        lease === undefined
-          ? input.options
-          : {
-              ...input.options,
-              env: { ...input.options.env, ...lease.env },
-              ...(lease.fds === undefined || lease.fds.length === 0
-                ? {}
-                : { inheritFds: lease.fds }),
-              ...(lease.watch === undefined
-                ? {}
-                : { onSpawn: spawned(input.options, lease.watch) }),
-            },
-      );
+      // A batch the lease narrowed is re-cut at the width it got: one worker handed four workers'
+      // files would run past the recycle point its batch size exists to hold.
+      for (const piece of narrowedPieces(files, width, want, input.filesPerWorker)) {
+        const result = await input.runner(
+          input.argsFor(piece, width),
+          leasedOptions(input.options, lease),
+        );
+        results.push(result);
+        widths.push(width);
+        if (!result.ok && input.stopOnFailure === true) {
+          stopped = true;
+          break;
+        }
+      }
     } finally {
       lease?.release();
     }
-    results.push(result);
-    widths.push(width);
-    if (!result.ok && input.stopOnFailure === true) break;
   }
   const first = results.find((result) => !result.ok);
   const output =

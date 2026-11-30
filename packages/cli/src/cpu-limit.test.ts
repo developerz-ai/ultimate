@@ -4,7 +4,15 @@
 import { describe, expect, test } from 'bun:test';
 import { cgroupCpuQuota, cpuLimit } from './cpu-limit';
 
-const files = (table: Record<string, string>) => (path: string) => table[path];
+const MOUNTS = [
+  '30 24 0:26 / /sys/fs/cgroup rw,nosuid shared:4 - cgroup2 cgroup2 rw',
+  '36 25 0:31 / /sys/fs/cgroup/cpu,cpuacct rw,nosuid shared:15 - cgroup cgroup rw,cpu,cpuacct',
+].join('\n');
+/** A fake `/proc` and `/sys`; the mounts are present unless the table says otherwise. */
+const files =
+  (table: Record<string, string>) =>
+  (path: string): string | undefined =>
+    path === '/proc/self/mountinfo' && !Object.hasOwn(table, path) ? MOUNTS : table[path];
 
 describe('unit · the cgroup CPU quota', () => {
   test('v2: quota over period, rounded up, the smallest along the chain', () => {
@@ -25,19 +33,19 @@ describe('unit · the cgroup CPU quota', () => {
   test('v1: cfs_quota_us over cfs_period_us; -1 is no quota', () => {
     const quota = files({
       '/proc/self/cgroup': '3:cpu,cpuacct:/docker/x\n',
-      '/sys/fs/cgroup/cpu/docker/x/cpu.cfs_quota_us': '200000\n',
-      '/sys/fs/cgroup/cpu/docker/x/cpu.cfs_period_us': '100000\n',
+      '/sys/fs/cgroup/cpu,cpuacct/docker/x/cpu.cfs_quota_us': '200000\n',
+      '/sys/fs/cgroup/cpu,cpuacct/docker/x/cpu.cfs_period_us': '100000\n',
     });
     expect(cgroupCpuQuota(quota)).toBe(2);
     const unlimited = files({
       '/proc/self/cgroup': '3:cpu,cpuacct:/\n',
-      '/sys/fs/cgroup/cpu/cpu.cfs_quota_us': '-1\n',
-      '/sys/fs/cgroup/cpu/cpu.cfs_period_us': '100000\n',
+      '/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us': '-1\n',
+      '/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us': '100000\n',
     });
     expect(cgroupCpuQuota(unlimited)).toBeUndefined();
   });
   test('no cgroup is no quota', () => {
-    expect(cgroupCpuQuota(files({}))).toBeUndefined();
+    expect(cgroupCpuQuota(files({ '/proc/self/mountinfo': '' }))).toBeUndefined();
   });
 });
 

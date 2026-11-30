@@ -19,7 +19,7 @@ One ledger per machine and user, at `/tmp/ultimate-heavy-<uid>`, shared by every
 | `tsc -b` of a monorepo (`x verify`'s `typecheck`, `bun run typecheck` at this repository's root) | 4,160 MB at `--builders 2` (`TSC_BUILDERS`; 8,167 MB at the default width), plus this checkout's one-compiler lock |
 | `tsc -p .` of an app (`x verify --only typecheck`) | 768 MB, plus the same lock |
 | `biome check .` (`x verify --only lint`) | 2,112 MB |
-| every batch of `bun test` workers (`x test`, `x verify`'s suites) | 704 MB + the suite's measured p95 worker peak per worker (1,280 MB, 1,792 MB isolated, until measured; `worker-peaks.json` in the ledger's directory) |
+| every batch of `bun test` workers (`x test`, `x verify`'s suites) | 704 MB + the suite's measured p95 worker peak per worker, at any width — automatic or `--workers N` (1,280 MB, 1,792 MB isolated, until measured; one record per batch under `worker-peaks/` in the ledger's directory, per project and suite) |
 | an e2e lane (`x test e2e`, `x verify --only e2e`) | 3,072 MB |
 | one coverage unit (`bun run coverage`), one heavy `bun run preflight` step | 704 MB + 1,280 MB per worker |
 | anything under `x heavy run` | `--mb`, default a monorepo typecheck |
@@ -85,7 +85,7 @@ First come, first served still holds: only the head is judged. With nothing admi
 
 ## Cores
 
-Locally a run takes **at most 4 cores**, fewer when other sessions' runnable tasks already fill the machine, and never below 2. Test workers are capped per batch, so a run narrows and widens as the machine changes; `tsc` and `biome` get the cap as `GOMAXPROCS` and `RAYON_NUM_THREADS`. `--workers N` is taken as written. A CI runner takes every core. A run held below its plan says `ran 2 at once (peak), planned 4`; `x test --json` carries it as `data.peakWorkers`.
+Locally a run takes **at most 4 cores**, fewer when other sessions' runnable tasks already fill the machine, and never below 2 — that floor is the CPU-pressure cap's. The test planner keeps one core for its parent first and plans at least one worker, so a 2-core cgroup quota plans one. Test workers are capped per batch, so a run narrows and widens as the machine changes; `tsc` and `biome` get the cap as `GOMAXPROCS` and `RAYON_NUM_THREADS`. `--workers N` is taken as written. A CI runner takes every core. A run held below its plan says `ran 2 at once (peak), planned 4`; `x test --json` carries it as `data.peakWorkers`.
 
 ## Neighbouring dev servers
 

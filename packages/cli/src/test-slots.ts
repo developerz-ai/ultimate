@@ -39,7 +39,10 @@ export interface LeaseInput {
   readonly exact?: boolean;
   /** The plan's per-worker figure (`worker-peaks.ts`); the ledger reserves this much a worker. */
   readonly perWorkerBytes?: number;
-  /** Where this run's worker peaks are recorded: `suiteKey(type, isolate)`. Unset records nothing. */
+  /**
+   * Where this run's worker peaks are recorded (`suiteKey`). Set only for a run over the WHOLE
+   * suite: a filtered, sampled, affected or sharded run's few files are not the suite's cost.
+   */
   readonly suite?: string;
   /** Memory a new worker could get now; injected for a test. */
   readonly available?: () => number;
@@ -51,31 +54,38 @@ export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | u
     ? undefined
     : async (want) => {
         const perWorker = workerFigure(input.perWorkerBytes);
-        const width =
-          input.exact === true
-            ? want
-            : liveWidth(want, (input.available ?? liveAvailableBytes)(), perWorker);
-        const lease = await leaseWorkers(width, {
+        const lease = await leaseWorkers(want, {
           label: input.label,
           cwd: input.cwd,
           env,
           ...suiteWeight(input.type, input.perWorkerBytes),
           ...(input.exact === true ? { exact: true } : {}),
         });
+        // Live memory is read once admission is GRANTED, not before the queue: a batch narrowed
+        // by a holder that has since exited would otherwise run narrow on a machine now free.
+        const count =
+          input.exact === true
+            ? lease.count
+            : liveWidth(lease.count, (input.available ?? liveAvailableBytes)(), perWorker);
         const { dir } = lease;
         const suite = input.suite;
-        if (dir === undefined || suite === undefined) return lease;
-        let stop: (() => readonly number[]) | undefined;
+        if (dir === undefined || suite === undefined) return { ...lease, count };
+        // A narrowed batch may run as several processes under this one lease: each is sampled.
+        const stops: (() => readonly number[])[] = [];
         return {
           ...lease,
+          count,
           watch: (pid: number) => {
-            stop = watchWorkers(pid);
+            stops.push(watchWorkers(pid));
           },
           release: () => {
-            const peaks = stop?.() ?? [];
+            const peaks = stops.flatMap((stop) => stop());
             lease.release();
-            // A store that cannot be written costs the next plan its measurement, never this run.
-            recordWorkerPeaks(dir, suite, peaks).catch(() => undefined);
+            try {
+              recordWorkerPeaks(dir, suite, peaks);
+            } catch {
+              // A store that cannot be written costs the next plan its measurement, never this run.
+            }
           },
         };
       };

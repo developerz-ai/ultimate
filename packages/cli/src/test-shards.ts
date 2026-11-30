@@ -334,13 +334,10 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     const files = pass.files.map((file) => file.path);
     // `-- --watch` is never split: it never exits, so a second batch would never start. Every
     // other pass is spent in `test-batches.ts`' batches, one `bun test` after another.
-    const batches = !watching
-      ? testBatches(
-          files,
-          pass.workers,
-          isolatedRun(options) ? BATCH_FILES_PER_WORKER : SHARED_BATCH_FILES_PER_WORKER,
-        )
-      : [files];
+    const filesPerWorker = isolatedRun(options)
+      ? BATCH_FILES_PER_WORKER
+      : SHARED_BATCH_FILES_PER_WORKER;
+    const batches = !watching ? testBatches(files, pass.workers, filesPerWorker) : [files];
     // The e2e pass runs as the gate's `e2e` step does: in an app with a browser, under the e2e
     // preload that spawns the app (`verify-e2e.ts`). Elsewhere its browser cases skip, as there.
     const launch =
@@ -355,6 +352,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       batches,
       stopOnFailure: bailing,
       workers: pass.workers,
+      ...(watching ? {} : { filesPerWorker }),
       ...(options.lease === undefined ? {} : { lease: options.lease }),
       argsFor: (batch, width) =>
         passRun(

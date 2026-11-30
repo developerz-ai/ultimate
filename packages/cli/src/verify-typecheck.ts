@@ -33,11 +33,15 @@ export const usesProjectReferences = async (root: string): Promise<boolean> =>
  * reachable that way, and `tsc -b` rebuilds a project whose own sources moved. A root without them
  * (every scaffolded app) is ONE program, and `-p .` is the content-hashed check of it.
  */
+/** The compiler `typecheckBin` defaults to: the framework's own TypeScript. */
+export const FRAMEWORK_TSC = 'tsc';
+
 export async function typecheckArgs(root: string, bin: string): Promise<readonly string[]> {
   // `-b` builds projects concurrently, a whole program each: bounded to `TSC_BUILDERS`, its peak.
-  const mode = (await usesProjectReferences(root))
-    ? ['-b', '--builders', String(TSC_BUILDERS)]
-    : ['-p', '.'];
+  // Only for the framework's own `tsc` (TypeScript 7, which has the flag): a `typecheckBin` is the
+  // app's compiler, run unchanged — TypeScript 5's `tsc -b` refuses `--builders` before it checks.
+  const builders = bin === FRAMEWORK_TSC ? ['--builders', String(TSC_BUILDERS)] : [];
+  const mode = (await usesProjectReferences(root)) ? ['-b', ...builders] : ['-p', '.'];
   return [bin, ...mode, '--pretty', 'false'];
 }
 
@@ -82,7 +86,7 @@ export function typecheckFinding(output: string, explained = false): Omit<Findin
  */
 export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
   const floor = await readVerifyFloor(ctx.root);
-  const argv = await typecheckArgs(ctx.root, floor?.typecheckBin ?? 'tsc');
+  const argv = await typecheckArgs(ctx.root, floor?.typecheckBin ?? FRAMEWORK_TSC);
   return runTypecheck(ctx, argv, async (tsc) => {
     const result = await tsc();
     const incomplete = result.ok
