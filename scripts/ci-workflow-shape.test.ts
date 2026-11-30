@@ -14,6 +14,7 @@ import type { GatePart } from './lib/ci-parts';
 import { partGaps, scriptCalls, shardSetGaps } from './lib/ci-parts';
 import { expr, type Job, jobOf, planRows, readWorkflow, text } from './lib/ci-workflow-read';
 import { PARTS_DIR } from './lib/coverage-parts';
+import { pipesIntoHead, runScripts } from './lib/early-pipe';
 import { GATED_APPS } from './lib/gated-apps';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import * as verifyArgs from './lib/verify-args';
@@ -398,17 +399,12 @@ describe('unit · ci.yml · what a red part prints', () => {
 });
 
 describe('unit · .github · no step pipes into a reader that stops early', () => {
-  // Under `pipefail` a `head` that exits after its first line kills a writer still writing with
-  // SIGPIPE, and the step fails with 141 on whichever run the timing lands. A step reads in full.
-  test('no workflow or action runs `| head`', async () => {
+  // `pipesIntoHead` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines.
+  test('no workflow or action step runs `| head`', async () => {
     const piped: string[] = [];
     for await (const path of new Bun.Glob('.github/**/*.{yml,yaml}').scan({ cwd: repoRoot() })) {
-      const lines = (await Bun.file(`${repoRoot()}/${path}`).text()).split('\n');
-      lines.forEach((line, index) => {
-        if (/\|\s*head\b/.test(line) && !line.trimStart().startsWith('#')) {
-          piped.push(`${path}:${index + 1}`);
-        }
-      });
+      const parsed: unknown = Bun.YAML.parse(await Bun.file(`${repoRoot()}/${path}`).text());
+      if (runScripts(parsed).some(pipesIntoHead)) piped.push(path);
     }
     expect(piped).toEqual([]);
   });
