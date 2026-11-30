@@ -10,7 +10,11 @@ import { normaliseEmail } from './email';
 import { AuthError } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
 import { randomToken, sha256Hex } from './tokens';
-import { registerVerificationPurpose, verificationPurpose } from './verification-purposes';
+import {
+  registerVerificationPurpose,
+  type VerificationPurposeDef,
+  verificationPurpose,
+} from './verification-purposes';
 
 /**
  * `locale` is required, not optional: an inferred locale is how a user gets a security email
@@ -107,7 +111,7 @@ export async function issueVerification(
   if (!explicit && input.to !== undefined) throw recipientRefused(purpose.name, 'undeclared');
   // `addressOf` asked ONCE: the inbox mailed and the address bound into the digest are one value,
   // so a mapping that answers differently between two calls cannot split them.
-  const bound = explicit ? undefined : addressOfKey(purpose.addressOf, identifier);
+  const bound = explicit ? undefined : addressOfKey(purpose, identifier);
   const to = explicit ? (input.to ?? '') : (bound ?? identifier);
   if (to.trim() === '') throw recipientRefused(purpose.name, 'blank');
   await runtime.store.putVerification({
@@ -191,15 +195,18 @@ const BOUND_DIGEST_TAG = 'addr1:';
  * differently and is refused, never read as proof of whatever address the new mapping names.
  */
 /**
- * The address inside a key, in the one spelling an account is looked up by (`normaliseEmail`): the
- * inbox mailed, the digest's binding and the sign-in are that same string, so a mixed-case answer
- * cannot mail one mailbox and sign in another account.
+ * The address inside a key: the inbox mailed and the digest's binding, one string. A sign-in
+ * purpose takes the spelling an account is looked up by (`normaliseEmail`), so a mixed-case answer
+ * cannot mail one mailbox and sign in another account; any other purpose keeps `addressOf`'s answer
+ * exactly, the mailbox it names, since nothing looks an account up by it.
  */
 function addressOfKey(
-  addressOf: ((key: string) => string) | undefined,
+  purpose: Pick<VerificationPurposeDef, 'addressOf' | 'signIn'>,
   key: string,
 ): string | undefined {
-  return addressOf === undefined ? undefined : normaliseEmail(addressOf(key));
+  if (purpose.addressOf === undefined) return undefined;
+  const address = purpose.addressOf(key);
+  return purpose.signIn === true ? normaliseEmail(address) : address;
 }
 
 function tokenDigest(token: string, bound: string | undefined): string {
@@ -233,7 +240,7 @@ export async function consumeBound(
   // a form that posted `Ada@X.test` — one door, one key.
   const identifier = purpose.identifier(input.identifier);
   // Asked once, and handed back: the account a sign-in looks up is the address this digest proved.
-  const address = addressOfKey(purpose.addressOf, identifier);
+  const address = addressOfKey(purpose, identifier);
   const tokenHash = tokenDigest(input.token, address);
   const record = await runtime.store.takeVerification(purpose.name, identifier, tokenHash);
   if (record === null) throw verificationInvalid(input.purpose);

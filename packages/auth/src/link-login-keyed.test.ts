@@ -228,4 +228,25 @@ describe('signInWithLink over a purpose keyed per link', () => {
     const result = await signInWithLink(w.auth, { purpose: mixed.name, identifier: 'l1', token });
     expect(result.session.userId).toBe(userId);
   });
+
+  // Only a sign-in looks an account up by the address; any other purpose mails the exact mailbox
+  // `addressOf` names, and its record is bound to that spelling.
+  test('a purpose that is not a sign-in mails and binds the exact address addressOf answers', async () => {
+    const w = world();
+    const sent: string[] = [];
+    const runtime = {
+      ...w.runtime,
+      mail: { send: async (_t: string, to: string) => void sent.push(to) },
+    };
+    const exact = defineVerificationPurpose({
+      name: freshName('link-login-test-exact'),
+      template: 'auth.change-address',
+      ttlMs: TTL_MS,
+      identifier: (raw) => raw,
+      addressOf: () => 'Ada@Corp.test',
+    });
+    const { token } = await exact.issue(runtime, { identifier: 'k1', locale: 'en' });
+    expect(sent).toEqual(['Ada@Corp.test']);
+    expect((await exact.consume(runtime, { identifier: 'k1', token })).identifier).toBe('k1');
+  });
 });
