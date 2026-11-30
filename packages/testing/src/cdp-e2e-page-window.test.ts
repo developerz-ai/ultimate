@@ -68,6 +68,17 @@ describe('cdpE2eTab · window and reload', () => {
     ]);
   });
 
+  test('a tiny window at a high zoom is still one CSS px wide, never an override turned off', async () => {
+    const { connection, calls } = fakeConnection();
+    await tabOn(connection).viewport?.({ width: 1, height: 800, zoom: 5 });
+    expect(calls[0]?.params).toEqual({
+      width: 1,
+      height: 160,
+      deviceScaleFactor: 5,
+      mobile: false,
+    });
+  });
+
   test('a viewport no window has refuses by name, before anything is sent', async () => {
     const { connection, calls } = fakeConnection();
     const page = tabOn(connection);

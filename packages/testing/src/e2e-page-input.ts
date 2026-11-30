@@ -33,7 +33,7 @@ const portOf = (page: PageLike, call: string, member: string): E2eBrowserPage =>
 /**
  * A REAL key press at whatever has focus, so its default action runs (Tab moves focus, Enter
  * submits): a key name (`Tab`, `Enter`, `Escape`, the arrows …), one printable ASCII character
- * (`?` presses Slash with Shift held, as a US keyboard does), or a chord with modifiers held
+ * (`?` presses Slash with Shift held, as a US keyboard does; `+` is the chord separator, so `Shift+=`), or a chord with modifiers held
  * (`Shift+Tab`, `Control+k`, `Meta+Shift+Enter`).
  */
 export async function pressKey(page: PageLike, key: string): Promise<void> {
