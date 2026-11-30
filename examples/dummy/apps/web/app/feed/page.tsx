@@ -271,7 +271,10 @@ export const config = defineRoute({
   // `useHotkeys`' modal rule (`modalOpen`: no shortcut fires under a dialog) and the shortcut
   // sheet's primary-pointer query, and `modalOnPath` (a modal dialog inside a shadow root).
   // Raised 220.5kb → 221.5kb.
-  budget: { js: '221.5kb' },
+  // measured: 226829 B (2026-11-30; x build --target static) — why: the client router +358 B for a
+  // modal route's focus past a disabled fieldset, a nested dialog's [autofocus] and a hidden image
+  // map area. Raised 221.5kb → 222kb.
+  budget: { js: '222kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 
