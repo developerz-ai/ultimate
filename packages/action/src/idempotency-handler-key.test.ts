@@ -12,6 +12,12 @@ import { invoke } from './invoke';
 
 const actor = userActor({ id: 'u1' });
 
+/**
+ * A key no earlier run used: a call without its own `store` records into the process-wide one, so
+ * a fixed key replays the first run's answer under `--rerun-each` and the handler never runs.
+ */
+const freshKey = (label: string): string => `${label}-${crypto.randomUUID()}`;
+
 function recorder(idempotent: boolean) {
   const seen: (string | null)[] = [];
   const target = action({
@@ -30,8 +36,9 @@ function recorder(idempotent: boolean) {
 describe("the handler's idempotencyKey", () => {
   test("an idempotent action called with a key hands the handler the caller's key", async () => {
     const { seen, target } = recorder(true);
-    await invoke(target, { id: 'd1' }, { ctx: ctxOf({ actor }), idempotencyKey: 'K-1' });
-    expect(seen).toEqual(['K-1']);
+    const key = freshKey('K');
+    await invoke(target, { id: 'd1' }, { ctx: ctxOf({ actor }), idempotencyKey: key });
+    expect(seen).toEqual([key]);
   });
 
   test('an idempotent action called with no key hands the handler null', async () => {
@@ -42,7 +49,7 @@ describe("the handler's idempotencyKey", () => {
 
   test('an action that is not idempotent hands the handler null, a key sent or not', async () => {
     const { seen, target } = recorder(false);
-    await target.as(actor, { id: 'd1' }, { idempotencyKey: 'K-1' });
+    await target.as(actor, { id: 'd1' }, { idempotencyKey: freshKey('K') });
     expect(seen).toEqual([null]);
   });
 
@@ -68,7 +75,8 @@ describe("the handler's idempotencyKey", () => {
         return { id: input.id };
       },
     }).named('streamedDoc');
-    await target.as(actor, { id: 'd1' }, { idempotencyKey: 'S-1' });
-    expect(seen).toEqual(['S-1']);
+    const key = freshKey('S');
+    await target.as(actor, { id: 'd1' }, { idempotencyKey: key });
+    expect(seen).toEqual([key]);
   });
 });
