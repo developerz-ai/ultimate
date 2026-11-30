@@ -144,9 +144,9 @@ export {
 } from './e2e-errors';
 export type { LocatablePage } from './e2e-locator';
 export { e2eLocator } from './e2e-locator';
-export type { AxTreeRequest, E2eBrowserPage, E2ePageOptions } from './e2e-page';
+export type { AxTreeRequest, E2eBrowserPage, E2ePageOptions, TabViewport } from './e2e-page';
 export { DEFAULT_E2E_TIMEOUT_MS, DEFAULT_SERVICE_WORKER_TIMEOUT_MS, e2ePage } from './e2e-page';
-export { consoleMessages, expectNoConsoleErrors, pressKey } from './e2e-page-input';
+export { consoleMessages, expectNoConsoleErrors, pressKey, setViewport } from './e2e-page-input';
 export type { E2eSelection } from './e2e-selection';
 export type { TestingErrorCode } from './errors';
 export {

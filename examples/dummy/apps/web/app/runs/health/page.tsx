@@ -96,7 +96,11 @@ export const config = defineRoute({
   // (`X_UI_INVALID_VALUE`) instead of observing at a bound nobody asked for; `CountUp` reaches
   // `inView` through its effect host, so the screen and its fix text ride in the island.
   // Raised 85.5kb → 86.5kb.
-  budget: { js: '86.5kb' },
+  // measured: 88871 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 86.5kb → 87kb.
+  budget: { js: '87kb' },
   load: async ({ url }): Promise<RunHealthData> => {
     // The kill switch first: switched off, the page does not exist and neither read is sent.
     assertCoded(

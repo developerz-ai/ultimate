@@ -180,6 +180,8 @@ export { LocaleSwitcher, localeLabel } from './components/LocaleSwitcher';
 export type { LogViewerProps } from './components/LogViewer';
 export { LogViewer } from './components/LogViewer';
 export type { LogLine } from './components/log-viewer-view';
+export type { LongPress, LongPressTimer } from './components/long-press';
+export { bindLongPress, LONG_PRESS_MS, longPress } from './components/long-press';
 export type { MarkdownProps } from './components/Markdown';
 export { Markdown } from './components/Markdown';
 export type { MenuItem, MenuProps } from './components/Menu';
@@ -193,6 +195,8 @@ export { MotionToggle } from './components/MotionToggle';
 export type { MoneyInput } from './components/money-view';
 // --- formatting cores (pure, renderer-free) ----------------------------------
 export { moneyText } from './components/money-view';
+export type { NativePopoverProps } from './components/NativePopover';
+export { NativePopover } from './components/NativePopover';
 export type { NavListProps } from './components/NavList';
 export { NavList } from './components/NavList';
 export { currentOf } from './components/nav-list-view';
@@ -398,4 +402,4 @@ export {
   THEME_ROLES,
 } from './tokens/tokens';
 export { uiCatalog } from './ui-catalog';
-export { registerHotkeys, useHotkeys } from './use-hotkeys';
+export { modalOnPath, modalOpen, registerHotkeys, useHotkeys } from './use-hotkeys';

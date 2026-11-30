@@ -189,6 +189,17 @@ default, by measurement (`packages/core/src/config-islands.ts`): tree shaking ac
 keeps what any importer uses, so an island that takes one helper from a module the others use
 heavily pays for all of it — the reference app's plain-DOM update banner went 712 → 16,288 B.
 
+**What "by route" costs a page with several islands.** A group is the EXACT set of routes, so one
+more page naming one island of a group moves that island out: it is built under its new route
+set, alone unless another island shares that set, with its own copy of Solid and `@ultimat3/ui`.
+The islands left keep their group. A page loading islands from three builds carries three copies. Measured
+`As of 2026-11-30` on one app's frame pages (a palette, a toast region, a theme toggle, a push
+button): by route, `/dashboard` 143.8 kB and a settings page 152.6 kB; with `sharedChunks`, 115.1 kB
+and 122.6 kB; a page with two islands that already shared a group, 108.2 → 111.0 kB.
+`X_BUDGET_EXCEEDED` says so where it applies: on a page loading two or more islands built apart,
+its fix ends `; or islands: { sharedChunks: true } in app.config.ts`, naming the islands. It is
+withheld on a page that loads a shared chunk: some of its islands are one build already.
+
 | Turn it on when | Leave it off when |
 |---|---|
 | shared code cached across pages is worth more than each page's first-visit bytes | an island is small and plain-DOM, or the islands share little |

@@ -200,7 +200,14 @@ export const config = defineRoute({
   // (31,904 → 32,738): a streamed soft visit scrolls to a fragment its hole brings, holds its
   // recovery while the next visit is on its way, reloads a fragment URL it must load for real,
   // and drops keep-alive frames as they arrive. Raised 109.7kb → 110.5kb.
-  budget: { js: '110.5kb' },
+  // measured: 113360 B (2026-11-30; x build --target static) — why: the client router +210 B
+  // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
+  // and the island's `Input` / `Textarea` take `autofocus`. Raised 110.5kb → 111kb.
+  // measured: 113801 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 111kb → 111.5kb.
+  budget: { js: '111.5kb' },
   meta: ({ t }) => ({ title: t('app.settings.metaTitle'), robots: { index: false } }),
 });
 

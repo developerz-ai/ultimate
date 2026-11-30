@@ -78,6 +78,8 @@ export {
   isIslandNode,
   island,
   islandModuleId,
+  isRootedIslandSrc,
+  ROOTED_PREFIX,
 } from './island';
 export type { IslandCollector, IslandCollectorInput } from './island-collector';
 export { islandCollector, islandModuleIds } from './island-collector';

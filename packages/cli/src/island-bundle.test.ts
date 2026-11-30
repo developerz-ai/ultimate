@@ -201,6 +201,16 @@ describe('resolverFor', () => {
     expect(resolve('../../shared/modal.island.tsx')).toMatch(/^\/islands\/modal-/);
   });
 
+  test('a rooted src is the same chunk from every route: one declaration in a shared frame', async () => {
+    await write('apps/web/shared/frame/palette.island.tsx', MODULE('palette'));
+    const bundle = await buildIslands(ROOT);
+    const urls = ['apps/web/site/pricing/page.tsx', 'apps/web/app/runs/new/page.tsx'].map((route) =>
+      bundle.resolverFor(route)('~/apps/web/shared/frame/palette.island.tsx'),
+    );
+    expect(urls[0]).toMatch(/^\/islands\/palette-/);
+    expect(urls[1]).toBe(urls[0]);
+  });
+
   test('a src naming a file the build never bundled is X_ISLAND_INVALID, with the resolved path', async () => {
     const resolve = islandBundle([]).resolverFor('apps/web/site/page.tsx');
     let thrown: unknown;

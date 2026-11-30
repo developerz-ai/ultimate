@@ -1,22 +1,24 @@
-// `pressKey`, `consoleMessages` and `expectNoConsoleErrors` over the page an e2e test holds: each
-// forwards to the browser port behind it, refuses by name when that port cannot, and the console
+// `pressKey`, `setViewport`, `consoleMessages` and `expectNoConsoleErrors` over an e2e test's page:
+// each forwards to the browser port behind it, refuses by name when that port cannot, and the console
 // reads only what arrived since the running test began.
 
 import { describe, expect, test } from 'bun:test';
 import type { E2eConsoleMessage } from './e2e-console';
-import type { E2eBrowserPage } from './e2e-page';
+import type { E2eBrowserPage, TabViewport } from './e2e-page';
 import { e2ePage } from './e2e-page';
 import {
   consoleMessages,
   expectNoConsoleErrors,
   markConsoleStart,
   pressKey,
+  setViewport,
 } from './e2e-page-input';
 import type { PageLike } from './test-types';
 
 /** A port with both members, or without the one `missing` names, as a hand-rolled port may be. */
-const portWith = (missing?: 'press' | 'consoleMessages' | 'clearConsole') => {
+const portWith = (missing?: 'press' | 'viewport' | 'consoleMessages' | 'clearConsole') => {
   const pressed: string[] = [];
+  const sized: TabViewport[] = [];
   const evaluated: string[] = [];
   const messages: E2eConsoleMessage[] = [];
   // What the browser sends before it answers the NEXT evaluate: in flight until that round trip.
@@ -35,6 +37,10 @@ const portWith = (missing?: 'press' | 'consoleMessages' | 'clearConsole') => {
       pressed.push(key);
       return Promise.resolve();
     },
+    viewport: (size) => {
+      sized.push(size);
+      return Promise.resolve();
+    },
     consoleMessages: () => [...messages],
     clearConsole: () => {
       messages.length = 0;
@@ -42,7 +48,7 @@ const portWith = (missing?: 'press' | 'consoleMessages' | 'clearConsole') => {
   };
   if (missing !== undefined) delete port[missing];
   const page = e2ePage({ page: port, baseUrl: 'http://127.0.0.1:3000' });
-  return { page, pressed, evaluated, messages, inFlight };
+  return { page, pressed, sized, evaluated, messages, inFlight };
 };
 
 const codeOf = async (work: () => Promise<unknown>): Promise<string | undefined> => {
@@ -67,6 +73,21 @@ describe('pressKey', () => {
     expect(await codeOf(() => pressKey(page, 'Tab'))).toBe('X_TEST_FIXTURE_UNAVAILABLE');
     const stranger = { url: () => '/' } as unknown as PageLike;
     expect(await codeOf(() => pressKey(stranger, 'Tab'))).toBe('X_TEST_FIXTURE_UNAVAILABLE');
+  });
+});
+
+describe('setViewport', () => {
+  test('forwards the window and its zoom to the port', async () => {
+    const { page, sized } = portWith();
+    await setViewport(page, { width: 1280, height: 800, zoom: 2 });
+    expect(sized).toEqual([{ width: 1280, height: 800, zoom: 2 }]);
+  });
+
+  test('a port with no viewport() refuses by name', async () => {
+    const { page } = portWith('viewport');
+    expect(await codeOf(() => setViewport(page, { width: 1, height: 1 }))).toBe(
+      'X_TEST_FIXTURE_UNAVAILABLE',
+    );
   });
 });
 
