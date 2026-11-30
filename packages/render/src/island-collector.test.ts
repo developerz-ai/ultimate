@@ -181,11 +181,11 @@ describe("islandCollector · hydrate: 'never'", () => {
   });
 
   test('a rooted declaration is no route’s, so the fix is the route stating its hydrate', () => {
-    const Palette = island({ src: '/apps/web/shared/palette.island.tsx' });
+    const Palette = island({ src: '~/apps/web/shared/palette.island.tsx' });
     const collector = islandCollector({ file: FILE, hydrate: 'never' });
     const error = thrownBy(() => collector.record(Palette({}).spec, {}));
     expect(error.code).toBe('X_ISLAND_NOT_HYDRATED');
-    expect(error.cause).toContain('/apps/web/shared/palette.island.tsx');
+    expect(error.cause).toContain('~/apps/web/shared/palette.island.tsx');
     expect(error.fix).toContain("defineRoute({ hydrate: 'idle'");
   });
 

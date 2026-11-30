@@ -15,9 +15,16 @@ describe('islandFileOf', () => {
 
   test('a rooted src is the same file from every route', () => {
     for (const route of ['apps/web/app/feed/page.tsx', 'apps/web/site/page.tsx']) {
-      expect(islandFileOf(route, '/apps/web/shared/palette.island.tsx')).toBe(
+      expect(islandFileOf(route, '~/apps/web/shared/palette.island.tsx')).toBe(
         'apps/web/shared/palette.island.tsx',
       );
     }
+  });
+
+  // A leading `/` kept its meaning: the route's own directory, as a POSIX join reads it.
+  test('a src with a leading slash is still the route file’s neighbour', () => {
+    expect(islandFileOf('apps/web/site/page.tsx', '/counter.island.tsx')).toBe(
+      'apps/web/site/counter.island.tsx',
+    );
   });
 });

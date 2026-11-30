@@ -57,7 +57,7 @@ afterEach(async () => {
 });
 
 /** A shared frame's island, declared once from the app root: no page declares it. */
-const Palette = island({ src: '/apps/web/shared/palette.island.tsx' });
+const Palette = island({ src: '~/apps/web/shared/palette.island.tsx' });
 const frame = (page: string) => () => [Palette({ children: 'palette' }), page];
 
 describe('a shared frame declares one island for every page', () => {

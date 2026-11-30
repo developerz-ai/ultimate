@@ -73,7 +73,7 @@ export function bootScript(
     // Or spelled from the app root, as a shared frame declares one (`isRootedIslandSrc`).
     return (
       rendered.has(islandModuleId(src.startsWith('.') ? src : `./${src}`)) ||
-      rendered.has(islandModuleId(`/${file}`))
+      rendered.has(islandModuleId(`~/${file}`))
     );
   });
   return reaches ? renderHead(clientBootTags(options.sync)) : '';

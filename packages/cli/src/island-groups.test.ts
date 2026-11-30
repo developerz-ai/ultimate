@@ -119,11 +119,11 @@ export default function Page() { return <main><Like /><Badge n={1} /><Summary />
     const TOASTS = 'apps/web/shared/toasts.island.tsx';
     await write(
       'apps/web/shared/frame.tsx',
-      `island({ src: '/apps/web/shared/palette.island.tsx' });\nisland({ src: '/apps/web/shared/toasts.island.tsx' });\n`,
+      `island({ src: '~/apps/web/shared/palette.island.tsx' });\nisland({ src: '~/apps/web/shared/toasts.island.tsx' });\n`,
     );
     await write(
       'apps/web/shared/frame.test.tsx',
-      `island({ src: '/apps/web/shared/ghost.island.tsx' });\n`,
+      `island({ src: '~/apps/web/shared/ghost.island.tsx' });\n`,
     );
     await write(FEED_PAGE, `island({ src: './feed.island.tsx' });\n`);
     const references = await routeIslandReferences(ROOT, new Set([PALETTE, TOASTS, FEED]));

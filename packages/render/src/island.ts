@@ -30,7 +30,7 @@ export function isEmittableSpecifier(value: string): boolean {
 export interface IslandDeclaration<TKeys extends readonly string[] = readonly string[]> {
   /**
    * The client entry. Relative to the route file, `./contact-modal.island.tsx`, when a page
-   * declares it; from the app root, `/apps/web/shared/palette.island.tsx`, when a module every
+   * declares it; from the app root, `~/apps/web/shared/palette.island.tsx`, when a module every
    * page shares (a frame, a layout) does (`isRootedIslandSrc`).
    */
   readonly src: string;
@@ -104,12 +104,19 @@ export function islandModuleId(src: string): string {
 }
 
 /**
- * A `src` from the app root: `/apps/web/shared/…`. Resolved against the root on every route that
+ * A `src` from the app root: `~/apps/web/shared/…`. Resolved against the root on every route that
  * renders it, so a shared frame declares it once. Never drained into a route (a shared module is
  * evaluated once, and would be billed to whichever route imported it first): a route that renders
  * one states its `hydrate`, and its budget counts it from the document, as every island is.
  */
-export const isRootedIslandSrc = (src: string): boolean => src.startsWith('/');
+export const isRootedIslandSrc = (src: string): boolean => src.startsWith(ROOTED_PREFIX);
+
+/**
+ * `~/`, never `/`: a leading `/` already meant the route's own directory (a POSIX join keeps it,
+ * so `'/counter.island.tsx'` on `apps/web/site/page.tsx` is `apps/web/site/counter.island.tsx`),
+ * and apps declare islands that way.
+ */
+export const ROOTED_PREFIX = '~/';
 
 /**
  * Islands declared since the last `defineRoute` drained this list — the seam that lets a page
@@ -201,11 +208,11 @@ function normalizeIsland(declaration: IslandDeclaration): IslandSpec {
       `island({ src: './<name>${ISLAND_EXTENSION}' })   // the module renamed to a plain path`,
     );
   }
-  if (isRootedIslandSrc(src) && (src.startsWith('//') || /\/\.\.?(\/|$)/.test(src))) {
+  if (isRootedIslandSrc(src) && (src.startsWith('~//') || /\/\.\.?(\/|$)/.test(src))) {
     throw new IslandInvalidError(
       `island src ${JSON.stringify(src)} starts at the app root but is not a plain path in it: ` +
-        "a rooted src names the file from the root down, with no '//', './' or '../'",
-      `island({ src: '/apps/web/shared/<name>${ISLAND_EXTENSION}' })   // the file's path from the app root`,
+        "a rooted src names the file from the root down, with no '~//', './' or '../'",
+      `island({ src: '~/apps/web/shared/<name>${ISLAND_EXTENSION}' })   // the file's path from the app root`,
     );
   }
   if (!src.endsWith(ISLAND_EXTENSION)) {

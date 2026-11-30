@@ -370,9 +370,11 @@ A page declares its own islands, `island({ src: './x.island.tsx' })` above `defi
 ```tsx
 // apps/web/shared/frame.tsx — rendered by every page in the frame
 import { island } from '@ultimat3/render';
-const Palette = island({ src: '/apps/web/shared/palette/palette.island.tsx', props: ['label'] });
+const Palette = island({ src: '~/apps/web/shared/palette/palette.island.tsx', props: ['label'] });
 export const Frame = (props: { children: unknown }) => [Palette({ label: 'Search' }), props.children];
 ```
+
+`~/` and not `/`: a `src` with a leading `/` has always meant the route file's own directory (`'/counter.island.tsx'` on `apps/web/site/page.tsx` is `apps/web/site/counter.island.tsx`), and still does.
 
 | Rooted `src` | Rule |
 |---|---|

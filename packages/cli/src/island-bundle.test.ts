@@ -205,7 +205,7 @@ describe('resolverFor', () => {
     await write('apps/web/shared/frame/palette.island.tsx', MODULE('palette'));
     const bundle = await buildIslands(ROOT);
     const urls = ['apps/web/site/pricing/page.tsx', 'apps/web/app/runs/new/page.tsx'].map((route) =>
-      bundle.resolverFor(route)('/apps/web/shared/frame/palette.island.tsx'),
+      bundle.resolverFor(route)('~/apps/web/shared/frame/palette.island.tsx'),
     );
     expect(urls[0]).toMatch(/^\/islands\/palette-/);
     expect(urls[1]).toBe(urls[0]);
