@@ -1182,7 +1182,7 @@ Native <select>. Deliberately not a custom listbox: the platform control wins on
 
 ### ShortcutSheet
 
-The page's keyboard legend: a `Dialog` listing every row every island registered, opened by `?` — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with scripting off (a shortcut needs a listener) and never offered where nothing hovers: a phone.
+The page's keyboard legend: a `Dialog` listing every row every island registered, opened by `?` — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with scripting off (a shortcut needs a listener) and never offered where the primary pointer is a finger: a phone.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
