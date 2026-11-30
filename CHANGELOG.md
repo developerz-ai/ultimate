@@ -15,6 +15,11 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 - `NativePopover` (`@ultimat3/ui`): a panel under a button on the platform `popover` attribute, opened by `popovertarget` and closed by the browser on Esc or a press outside, so it ships no script and needs no island. Opening it moves focus into the panel. Anchored, the panel stays clear of its button and inside the viewport: it takes the side with more room, flips both ways in a corner, and a long panel scrolls within its side. Anchored under its button (`align: 'start' | 'end'`) where the engine has `position-area`, centred in the top layer where it has popovers but no anchoring; an engine with no popovers shows the panel in flow, always open. `Popover` stays the controlled one, for a panel whose content is client state. See [UI components](https://github.com/developerz-ai/ultimate/wiki/UI-Components#rules-an-agent-must-not-break).
 - `@ultimat3/testing`: an e2e test sets its tab's window, `setViewport(page, { width, height, zoom })` (`E2eTab.viewport()`, `Emulation.setDeviceMetricsOverride`). `zoom` is a person's browser zoom: `{ width: 1280, height: 800, zoom: 2 }` lays the page out at 640 CSS px with twice the pixels, the 200% check. A size no window has refuses with `X_CDP_CALL_FAILED` before anything is sent; a port with no `viewport()` is `X_TEST_FIXTURE_UNAVAILABLE`.
 - `@ultimat3/testing`: `press()` and `pressKey()` type every printable ASCII character but `+` on a US layout. A shifted symbol presses its key with Shift held (a capital letter is typed as itself: write `Shift+a` for Shift), so `press('?')` and `press('Shift+/')` both reach the page as `key: '?'`, `code: 'Slash'`, `shiftKey: true`, as a shortcut sheet's `?` does from a person.
+- `Input` and `Textarea` (`@ultimat3/ui`) take `autofocus`: the field focused when the page loads or a dialog opens, a modal route included. Absent unless asked.
+
+### Changed
+
+- `X_BUDGET_EXCEEDED` on a page that loads two or more islands built apart ends its fix with `; or islands: { sharedChunks: true } in app.config.ts`, naming the islands: each carries its own copy of what they share, and one split build fetches it once. Not offered under `sharedChunks`, or for one island. See [Client data](https://github.com/developerz-ai/ultimate/wiki/Client-Data#shared-island-chunks).
 
 ### Fixed
 
