@@ -106,8 +106,13 @@ export function lowerModal(dialog: HTMLDialogElement): void {
  * an engine without it is asked for a box. A host with neither (a test's fake DOM) counts it.
  */
 const rendered = (el: Element): boolean => {
+  // An image map's `<area>` has no box of its own; it is reached through its image.
+  if (el.tagName === 'AREA') return true;
   const probe = el as Partial<Pick<HTMLElement, 'checkVisibility' | 'getClientRects'>>;
-  if (typeof probe.checkVisibility === 'function') return probe.checkVisibility();
+  // `visibilityProperty`: a `visibility: hidden` element has a box and still refuses focus.
+  if (typeof probe.checkVisibility === 'function') {
+    return probe.checkVisibility({ visibilityProperty: true });
+  }
   if (typeof probe.getClientRects === 'function') return probe.getClientRects().length > 0;
   return true;
 };
@@ -125,7 +130,9 @@ const focusable = (dialog: HTMLDialogElement): HTMLElement[] =>
 export function focusInto(dialog: HTMLDialogElement): void {
   const named = dialog.querySelector('[autofocus]');
   const target =
-    (named !== null && rendered(named) ? (named as HTMLElement) : undefined) ??
+    (named !== null && !named.hasAttribute('disabled') && rendered(named)
+      ? (named as HTMLElement)
+      : undefined) ??
     focusable(dialog)[0] ??
     dialog;
   target.focus?.({ preventScroll: true });

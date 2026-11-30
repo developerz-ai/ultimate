@@ -29,7 +29,8 @@ export interface InputProps {
   disabled?: boolean | undefined;
   /**
    * Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first
-   * field of a form whose first focusable thing is not where typing starts. One per document.
+   * field of a form whose first focusable thing is not where typing starts. At most one per scope:
+   * the document, a dialog or a popover.
    */
   autofocus?: boolean | undefined;
   readonly?: boolean | undefined;

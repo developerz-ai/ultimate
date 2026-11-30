@@ -772,7 +772,7 @@ Single-line text control. No `type="number"` convenience wrapper: numeric input 
 | `size` | `Size` | — |  |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |
-| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. One per document. |
+| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `autocomplete` | `string` | — |  |
 | `inputmode` | `'text' \| 'numeric' \| 'decimal' \| 'tel' \| 'email' \| 'url' \| 'search'` | — |  |
@@ -1406,7 +1406,7 @@ Multi-line text control. `field-sizing: content` grows the box natively where su
 | `rows` | `number` | — |  |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |
-| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. One per document. |
+| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `maxlength` | `number` | — |  |
 | `autoGrow` | `boolean` | — |  |

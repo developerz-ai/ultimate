@@ -8,6 +8,8 @@ import { focusInto } from './navigation-modal-frame';
 interface Node {
   readonly id: string;
   readonly attrs?: Record<string, string>;
+  /** `tagName`, upper case as the DOM answers it; `A` when left out. */
+  readonly tag?: string;
   /** `checkVisibility()`'s answer; absent, the engine has none. */
   readonly visible?: boolean;
   /** How many boxes `getClientRects()` answers; absent, it has none either. */
@@ -18,6 +20,7 @@ interface Node {
 function dialogOver(nodes: readonly Node[], autofocus?: Node) {
   const focused: string[] = [];
   const element = (node: Node) => ({
+    tagName: node.tag ?? 'A',
     hasAttribute: (name: string) => node.attrs?.[name] !== undefined,
     getAttribute: (name: string) => node.attrs?.[name] ?? null,
     ...(node.visible === undefined ? {} : { checkVisibility: () => node.visible }),
@@ -71,6 +74,17 @@ describe('focusInto', () => {
     expect(dialogOver([{ id: 'name', visible: true }], { id: 'pick', visible: false })).toEqual([
       'name',
     ]);
+  });
+
+  test('a disabled [autofocus] is passed over, and an image map area counts without a box', () => {
+    expect(
+      dialogOver([{ id: 'name', visible: true }], {
+        id: 'off',
+        visible: true,
+        attrs: { disabled: '' },
+      }),
+    ).toEqual(['name']);
+    expect(dialogOver([{ id: 'hotspot', tag: 'AREA', visible: false }])).toEqual(['hotspot']);
   });
 
   test('nothing displayed to focus: the dialog itself', () => {
