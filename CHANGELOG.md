@@ -16,6 +16,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 - `@ultimat3/testing`: an e2e test sets its tab's window, `setViewport(page, { width, height, zoom })` (`E2eTab.viewport()`, `Emulation.setDeviceMetricsOverride`). `zoom` is a person's browser zoom: `{ width: 1280, height: 800, zoom: 2 }` lays the page out at 640 CSS px with twice the pixels, the 200% check. A size no window has refuses with `X_CDP_CALL_FAILED` before anything is sent; a port with no `viewport()` is `X_TEST_FIXTURE_UNAVAILABLE`.
 - `@ultimat3/testing`: `press()` and `pressKey()` type every printable ASCII character but `+` on a US layout. A shifted character presses its key with Shift held, so `press('?')` and `press('Shift+/')` both reach the page as `key: '?'`, `code: 'Slash'`, `shiftKey: true`, as a shortcut sheet's `?` does from a person.
 
+### Changed
+
+- `X_BUDGET_EXCEEDED` on a page that loads two or more islands built apart ends its fix with `; or islands: { sharedChunks: true } in app.config.ts`, naming the islands: each carries its own copy of what they share, and one split build fetches it once. Not offered under `sharedChunks`, or for one island. See [Client data](https://github.com/developerz-ai/ultimate/wiki/Client-Data#shared-island-chunks).
+
 ### Fixed
 
 - `E2eTab.reload()` (`@ultimat3/testing`) reloads the page's own address with `Page.reload`, its hash included. It navigated to the last `goto` url instead, so a hash a client router set since (a modal route's `#/â€¦`) was dropped and the reload landed on the page without it.

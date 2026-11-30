@@ -10,6 +10,7 @@ import type { MetaIssue } from '@ultimat3/seo';
 import { llmsDescriptionIssues, validateMeta } from '@ultimat3/seo';
 import { checkAgentsMd } from './app-agents-md';
 import { readAppSources } from './app-boundaries';
+import { loadAppConfig } from './app-config-load';
 import { devImportWarnings } from './app-dev-imports';
 import { envExampleFindings } from './app-env';
 import { kitVerdict } from './app-kit-disk';
@@ -307,7 +308,9 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
         ...asyncPageFindings(),
         ...(measured.findings.length > 0
           ? measured.findings
-          : checkBudgets(manifest, stats, report?.unmeasured)),
+          : checkBudgets(manifest, stats, report?.unmeasured, undefined, {
+              sharedChunks: (await loadAppConfig(ctx.root))?.islands?.sharedChunks,
+            })),
       ]);
       // What no build can weigh, said out loud rather than dropped (`measure-paths.ts`).
       const notes = (report?.unmeasured ?? [])
