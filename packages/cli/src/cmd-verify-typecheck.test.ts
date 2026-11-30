@@ -73,7 +73,8 @@ describe('unit · x verify · typecheckBin', () => {
 
       await Bun.write(join(root, 'tsconfig.json'), '{ "references": [{ "path": "./a" }], }');
       await step?.run({ ...ctx, root, runner });
-      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-b', '--pretty', 'false']);
+      // `-b` is bounded to two concurrent builders (`TSC_BUILDERS`): each holds a whole program.
+      expect(ran.at(-1)).toEqual(['bunx', 'tsgo', '-b', '--builders', '2', '--pretty', 'false']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -106,7 +107,7 @@ describe('unit · x verify · typecheckBin', () => {
         };
 
       const alone = await step?.run({ ...ctx, root, runner: answering(ts6305) });
-      expect(ran).toEqual([['bunx', 'tsc', '-b', '--pretty', 'false']]);
+      expect(ran).toEqual([['bunx', 'tsc', '-b', '--builders', '2', '--pretty', 'false']]);
       expect(alone?.ok).toBe(false);
       expect(alone?.findings.map((finding) => finding.code)).toEqual([
         'X_TYPECHECK_REFERENCE_INCOMPLETE',
