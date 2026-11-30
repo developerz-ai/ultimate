@@ -1,6 +1,6 @@
 // The page's keyboard legend: a `Dialog` listing every row every island registered, opened by `?`
 // — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with
-// scripting off (a shortcut needs a listener) and never offered where nothing hovers: a phone.
+// scripting off (a shortcut needs a listener) and never offered on a touch-only device: a phone.
 
 import type { JSX } from 'solid-js';
 import { cx } from '../cx';
@@ -19,9 +19,14 @@ export interface ShortcutSheetProps {
   class?: string | undefined;
 }
 
-/** A touch-only device has no keyboard to read the legend for. */
+/**
+ * A touch-only device has no keyboard to read the legend for: no hover AND a coarse pointer. Not
+ * `(hover: none)` alone, which a device with no pointer at all also answers — headless Chrome, a
+ * keyboard-only kiosk — and there the keyboard is all there is.
+ */
+export const TOUCH_ONLY_QUERY = '(hover: none) and (pointer: coarse)';
 const offered = (): boolean =>
-  typeof matchMedia !== 'function' || !matchMedia('(hover: none)').matches;
+  typeof matchMedia !== 'function' || !matchMedia(TOUCH_ONLY_QUERY).matches;
 
 export function ShortcutSheet(props: ShortcutSheetProps): JSX.Element {
   const ui = useUi();

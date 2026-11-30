@@ -10,7 +10,7 @@ import { attachRef, byTag, fire, one, renderNodes, withAttr } from '@ultimat3/co
 import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import type { SolidContext, SolidRuntime } from '../theme/solid-adapter';
-import { type HotkeyHost, hotkeyRowsOn, registerHotkeys } from '../use-hotkeys';
+import { type HotkeyHost, hotkeyRowsOn, MODAL_SELECTOR, registerHotkeys } from '../use-hotkeys';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ShortcutSheet } from './ShortcutSheet';
 
@@ -224,6 +224,34 @@ describe('the page hotkey slot', () => {
       dom.document.dispatch('keydown', palette);
       expect(palette.prevented).toBe(true);
       expect(ran).toEqual(['k']);
+    } finally {
+      dom.restore();
+    }
+  });
+});
+
+describe('a modal owns its keys', () => {
+  test('under an open modal no row fires and the key is left to the dialog', () => {
+    const dom = installFakeDom(new FakeElement('div'));
+    try {
+      const ran: string[] = [];
+      let modal: object | null = {};
+      const asked: string[] = [];
+      const withModal = Object.assign(host(dom), {
+        querySelector: (selector: string) => {
+          asked.push(selector);
+          return modal;
+        },
+      });
+      registerHotkeys(withModal, [{ keys: ['?'], label: 'Help', run: () => ran.push('?') }], false);
+      const under = keyEvent('?');
+      dom.document.dispatch('keydown', under);
+      expect(under.prevented).toBe(false);
+      expect(ran).toEqual([]);
+      expect(asked).toEqual([MODAL_SELECTOR]);
+      modal = null;
+      dom.document.dispatch('keydown', keyEvent('?'));
+      expect(ran).toEqual(['?']);
     } finally {
       dom.restore();
     }

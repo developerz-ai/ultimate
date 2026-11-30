@@ -19,9 +19,17 @@ const SLOT: unique symbol = Symbol.for('ultimate.hotkeys');
 export const EDITABLE_SELECTOR =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
+/**
+ * An open modal: a `showModal()` dialog (`Dialog`, `ConfirmDialog`, `Drawer`), or the client
+ * router's modal route, which opens with `show()` and marks itself `aria-modal`.
+ */
+export const MODAL_SELECTOR = 'dialog:modal, dialog[open][aria-modal="true"]';
+
 /** What the slot needs of a document; the tests hand in a fake one. */
 export interface HotkeyHost {
   addEventListener(type: 'keydown', fn: (event: KeyboardEvent) => void): void;
+  /** Absent on a host that can hold no modal; asked `MODAL_SELECTOR` on every key. */
+  querySelector?(selector: string): unknown;
 }
 
 interface HotkeySlot {
@@ -63,6 +71,8 @@ function slotOf(host: HotkeyHost, mac: boolean): HotkeySlot {
         isComposing: event.isComposing === true,
         keyCode: event.keyCode,
         editable: editableTarget(event.target),
+        modal:
+          typeof host.querySelector === 'function' && host.querySelector(MODAL_SELECTOR) !== null,
         at: event.timeStamp,
       },
       slot.state,

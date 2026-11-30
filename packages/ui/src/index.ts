@@ -400,4 +400,4 @@ export {
   THEME_ROLES,
 } from './tokens/tokens';
 export { uiCatalog } from './ui-catalog';
-export { registerHotkeys, useHotkeys } from './use-hotkeys';
+export { MODAL_SELECTOR, registerHotkeys, useHotkeys } from './use-hotkeys';

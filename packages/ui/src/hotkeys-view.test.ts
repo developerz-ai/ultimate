@@ -50,6 +50,15 @@ describe('hotkeyAction', () => {
     expect(label(hotkeyAction(key('?', { editable: true }), other, table))).toBeUndefined();
   });
 
+  test('nothing fires under an open modal: not a bare key, not mod, not Escape', () => {
+    for (const event of [key('?'), key('k', { ctrlKey: true }), key('Escape'), key('g')]) {
+      const answer = hotkeyAction({ ...event, modal: true }, other, table);
+      expect(label(answer)).toBeUndefined();
+      expect(answer.state.pending).toBeNull();
+    }
+    expect(label(hotkeyAction(key('?', { modal: false }), other, table))).toBe('sheet');
+  });
+
   test('a bare key never fires with a modifier held', () => {
     expect(label(hotkeyAction(key('?', { ctrlKey: true }), other, table))).toBeUndefined();
     expect(label(hotkeyAction(key('?', { metaKey: true }), other, table))).toBeUndefined();

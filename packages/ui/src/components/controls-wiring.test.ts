@@ -81,11 +81,33 @@ describe('ShortcutSheet', () => {
 
   test('a touch-only device never opens it', () => {
     dom = installFakeDom(new FakeElement('div'));
-    restore = installGlobals({ matchMedia: fakeMatchMedia(new Map([['(hover: none)', true]])) });
+    restore = installGlobals({
+      matchMedia: fakeMatchMedia(new Map([['(hover: none) and (pointer: coarse)', true]])),
+    });
     const rt = runtime();
     renderNodes(ShortcutSheet, { title: 'Keys' });
     dom.document.dispatch('keydown', question());
     expect(rt.signals[0]?.()).toBe(false);
+  });
+
+  // Headless Chrome answers `(hover: none)` with no pointer at all: the sheet was never offered
+  // there, though a keyboard is the only input it has.
+  test('no hover and no pointer still offers it: the keyboard is all there is', () => {
+    dom = installFakeDom(new FakeElement('div'));
+    restore = installGlobals({
+      matchMedia: fakeMatchMedia(
+        new Map([
+          ['(hover: none)', true],
+          ['(pointer: none)', true],
+          // What that browser answers the sheet's own query: no coarse pointer, so not a phone.
+          ['(hover: none) and (pointer: coarse)', false],
+        ]),
+      ),
+    });
+    const rt = runtime();
+    renderNodes(ShortcutSheet, { title: 'Keys' });
+    dom.document.dispatch('keydown', question());
+    expect(rt.signals[0]?.()).toBe(true);
   });
 });
 
