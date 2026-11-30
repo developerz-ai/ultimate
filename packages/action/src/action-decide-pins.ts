@@ -53,6 +53,13 @@ export type _StreamDefIsADecidingDef = Assert<
 type Decide = Parameters<DecidingActionDef<In, Out, Post>['handle']>[0]['decide'];
 export type _DecideTakesRowsAlone = Assert<Identical<Parameters<Decide>, [rows: readonly Post[]]>>;
 export type _DecideAnswersTheRows = Assert<Identical<ReturnType<Decide>, ActionDecision<Post>>>;
-export type _DecideArgsAreTheRecordedOnesPlusDecide = Assert<
-  Identical<Exclude<keyof ActionDecideArgs<In, Post>, keyof RecordedArgs>, 'decide'>
+export type _DecideArgsAreTheRecordedOnesPlusDecideAndKey = Assert<
+  Identical<
+    Exclude<keyof ActionDecideArgs<In, Post>, keyof RecordedArgs>,
+    'decide' | 'idempotencyKey'
+  >
+>;
+/** The caller's key as sent, or `null`: never optional, so a handler reads it with no guard. */
+export type _HandlerKeyIsStringOrNull = Assert<
+  Identical<ActionDecideArgs<In, Post>['idempotencyKey'], string | null>
 >;
