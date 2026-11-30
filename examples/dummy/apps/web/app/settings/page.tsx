@@ -203,7 +203,11 @@ export const config = defineRoute({
   // measured: 113360 B (2026-11-30; x build --target static) — why: the client router +210 B
   // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
   // and the island's `Input` / `Textarea` take `autofocus`. Raised 110.5kb → 111kb.
-  budget: { js: '111kb' },
+  // measured: 113801 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 111kb → 111.5kb.
+  budget: { js: '111.5kb' },
   meta: ({ t }) => ({ title: t('app.settings.metaTitle'), robots: { index: false } }),
 });
 

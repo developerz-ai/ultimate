@@ -14,25 +14,59 @@ interface Node {
   readonly visible?: boolean;
   /** How many boxes `getClientRects()` answers; absent, it has none either. */
   readonly boxes?: number;
+  /** `:disabled` by an ancestor `<fieldset>`; set, the host answers `matches()`. */
+  readonly fieldsetDisabled?: boolean;
+  /** Inside a dialog nested in this one; set, the host answers `closest()`. */
+  readonly nested?: boolean;
+  /** For an `<area>`: its map's name, and whether the image using that map is displayed. */
+  readonly map?: { readonly name: string; readonly imageVisible: boolean };
 }
 
 /** A dialog over `nodes`, recording which one took focus. */
-function dialogOver(nodes: readonly Node[], autofocus?: Node) {
+function dialogOver(nodes: readonly Node[], autofocus?: Node | readonly Node[]) {
   const focused: string[] = [];
-  const element = (node: Node) => ({
+  const named = autofocus === undefined ? [] : Array.isArray(autofocus) ? autofocus : [autofocus];
+  const dialog: Record<string, unknown> = {};
+  const element = (node: Node): Record<string, unknown> => ({
     tagName: node.tag ?? 'A',
     hasAttribute: (name: string) => node.attrs?.[name] !== undefined,
     getAttribute: (name: string) => node.attrs?.[name] ?? null,
     ...(node.visible === undefined ? {} : { checkVisibility: () => node.visible }),
     ...(node.boxes === undefined ? {} : { getClientRects: () => ({ length: node.boxes }) }),
+    ...(node.fieldsetDisabled === undefined
+      ? {}
+      : {
+          matches: (selector: string) =>
+            selector === ':disabled' &&
+            (node.fieldsetDisabled === true || node.attrs?.disabled !== undefined),
+        }),
+    ...(node.nested === undefined && node.map === undefined
+      ? {}
+      : {
+          closest: (selector: string) => {
+            if (selector === 'map' && node.map !== undefined) {
+              return { getAttribute: () => node.map?.name ?? null };
+            }
+            return selector === 'dialog' ? (node.nested === true ? {} : dialog) : null;
+          },
+        }),
+    ...(node.map === undefined
+      ? {}
+      : {
+          ownerDocument: {
+            querySelector: (selector: string) =>
+              selector === `img[usemap="#${node.map?.name ?? ''}"]`
+                ? { tagName: 'IMG', checkVisibility: () => node.map?.imageVisible }
+                : null,
+          },
+        }),
     focus: () => focused.push(node.id),
   });
-  const dialog = {
-    querySelector: (selector: string) =>
-      selector === '[autofocus]' && autofocus !== undefined ? element(autofocus) : null,
-    querySelectorAll: () => nodes.map(element),
+  Object.assign(dialog, {
+    querySelectorAll: (selector: string) =>
+      (selector === '[autofocus]' ? named : nodes).map(element),
     focus: () => focused.push('dialog'),
-  };
+  });
   focusInto(dialog as unknown as HTMLDialogElement);
   return focused;
 }
@@ -85,6 +119,29 @@ describe('focusInto', () => {
       }),
     ).toEqual(['name']);
     expect(dialogOver([{ id: 'hotspot', tag: 'AREA', visible: false }])).toEqual(['hotspot']);
+  });
+
+  test('a field under a disabled fieldset is passed over, as [autofocus] and in order', () => {
+    const locked = { id: 'locked', fieldsetDisabled: true, visible: true };
+    const name = { id: 'name', fieldsetDisabled: false, visible: true };
+    expect(dialogOver([locked, name], locked)).toEqual(['name']);
+  });
+
+  test("an [autofocus] inside a nested dialog is that dialog's; the outer one's own wins", () => {
+    const inner = { id: 'inner', nested: true, visible: true };
+    const link = { id: 'link', nested: false, visible: true };
+    const field = { id: 'field', nested: false, visible: true };
+    expect(dialogOver([inner, link, field], [inner, field])).toEqual(['field']);
+  });
+
+  test('an image map area counts only while its image is displayed', () => {
+    const area = (imageVisible: boolean) => ({
+      id: 'hotspot',
+      tag: 'AREA',
+      map: { name: 'plan', imageVisible },
+    });
+    expect(dialogOver([area(true), { id: 'name', visible: true }])).toEqual(['hotspot']);
+    expect(dialogOver([area(false), { id: 'name', visible: true }])).toEqual(['name']);
   });
 
   test('nothing displayed to focus: the dialog itself', () => {
