@@ -43,7 +43,8 @@ export function modalOpen(host: Pick<HotkeyHost, 'querySelector'>): boolean {
 
 /**
  * A `showModal()` dialog the key passed through on its way out of a shadow root: the document's
- * query cannot see inside one, and a `?` on a button in it reached the page's shortcut.
+ * query cannot see inside one, and a `?` on a button in it reached the page's shortcut. A CLOSED
+ * root hides its nodes from the path too: such a component stops its own keys inside its dialog.
  */
 export function modalOnPath(event: Pick<Event, 'composedPath'>): boolean {
   if (typeof event.composedPath !== 'function') return false;
