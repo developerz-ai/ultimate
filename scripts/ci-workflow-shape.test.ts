@@ -240,7 +240,8 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     }
     const action = await Bun.file(`${repoRoot()}/.github/actions/fetch-base/action.yml`).text();
     expect(action).toContain('if [ "$GITHUB_EVENT_NAME" = pull_request ]; then');
-    expect(action).toContain(`base="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"`);
+    expect(action).toContain(`base="$(git cat-file -p HEAD | sed -n 's/^parent //p')"`);
+    expect(action).toContain(`base="\${base%%$'\\n'*}"`);
     expect(action).toContain(
       'git fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
     );
@@ -393,5 +394,22 @@ describe('unit · ci.yml · what a red part prints', () => {
     );
     const raw = await Bun.file(`${repoRoot()}/.github/workflows/ci.yml`).text();
     expect(raw).not.toContain('# NEEDS `--shard');
+  });
+});
+
+describe('unit · .github · no step pipes into a reader that stops early', () => {
+  // Under `pipefail` a `head` that exits after its first line kills a writer still writing with
+  // SIGPIPE, and the step fails with 141 on whichever run the timing lands. A step reads in full.
+  test('no workflow or action runs `| head`', async () => {
+    const piped: string[] = [];
+    for await (const path of new Bun.Glob('.github/**/*.{yml,yaml}').scan({ cwd: repoRoot() })) {
+      const lines = (await Bun.file(`${repoRoot()}/${path}`).text()).split('\n');
+      lines.forEach((line, index) => {
+        if (/\|\s*head\b/.test(line) && !line.trimStart().startsWith('#')) {
+          piped.push(`${path}:${index + 1}`);
+        }
+      });
+    }
+    expect(piped).toEqual([]);
   });
 });
