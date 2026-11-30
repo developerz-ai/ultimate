@@ -201,7 +201,7 @@ export function conflictingFieldNameError(name: string, at: string): UiError {
 }
 
 /**
- * `<QrCode>` was handed more bytes than version 3 holds. Its own code rather than
+ * `<QrCode>` was handed more bytes than version 10 holds. Its own code rather than
  * X_UI_INVALID_VALUE: the value is not malformed, it is too long for THIS encoder, and the fix is
  * a shorter value or a full-range library — neither of which "parse it in the loader" describes.
  * Refused rather than truncated, because a truncated link scans and then leads nowhere.
@@ -209,7 +209,7 @@ export function conflictingFieldNameError(name: string, at: string): UiError {
 export function qrCapacityError(byteLength: number, ceiling: number): UiError {
   return new UiError({
     code: UI_ERROR_CODES.qrCapacity,
-    cause: `<QrCode> value is ${byteLength} bytes in UTF-8; @ultimat3/ui encodes byte mode up to version 3 at error-correction level M, a ${ceiling}-byte ceiling`,
-    fix: '<QrCode value="https://ex.test/p/1" />   // a short URL, not a full page URL — or draw it with a full-range QR library outside @ultimat3/ui',
+    cause: `<QrCode> value is ${byteLength} bytes in UTF-8; @ultimat3/ui encodes byte mode up to version 10 at error-correction level M, a ${ceiling}-byte ceiling`,
+    fix: `<QrCode value="https://ex.test/p/1" />   // at most ${ceiling} bytes: a short URL rather than a full page URL — or draw it with a full-range QR library outside @ultimat3/ui`,
   });
 }
