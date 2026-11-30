@@ -400,4 +400,4 @@ export {
   THEME_ROLES,
 } from './tokens/tokens';
 export { uiCatalog } from './ui-catalog';
-export { modalOpen, registerHotkeys, useHotkeys } from './use-hotkeys';
+export { modalOnPath, modalOpen, registerHotkeys, useHotkeys } from './use-hotkeys';

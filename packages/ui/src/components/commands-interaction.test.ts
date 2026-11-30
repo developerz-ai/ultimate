@@ -10,7 +10,13 @@ import { attachRef, byTag, fire, one, renderNodes, withAttr } from '@ultimat3/co
 import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import type { SolidContext, SolidRuntime } from '../theme/solid-adapter';
-import { type HotkeyHost, hotkeyRowsOn, modalOpen, registerHotkeys } from '../use-hotkeys';
+import {
+  type HotkeyHost,
+  hotkeyRowsOn,
+  modalOnPath,
+  modalOpen,
+  registerHotkeys,
+} from '../use-hotkeys';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ShortcutSheet } from './ShortcutSheet';
 
@@ -235,7 +241,7 @@ describe('a modal owns its keys', () => {
   const answering = (open: { route: boolean; modal: boolean }, knowsModal = true) => ({
     querySelector: (selector: string) => {
       if (selector === 'dialog[open][aria-modal="true"]') return open.route ? {} : null;
-      if (selector === ':modal') {
+      if (selector === 'dialog:modal') {
         if (!knowsModal)
           throw new DOMException(`'${selector}' is not a valid selector`, 'SyntaxError');
         return open.modal ? {} : null;
@@ -267,6 +273,35 @@ describe('a modal owns its keys', () => {
     } finally {
       dom.restore();
     }
+  });
+
+  // A fullscreen element matches `:modal` too: only a dialog counts.
+  test('a fullscreen element is no modal; only dialog:modal is asked', () => {
+    const asked: string[] = [];
+    expect(
+      modalOpen({
+        querySelector: (selector: string) => {
+          asked.push(selector);
+          return selector === ':modal' ? {} : null;
+        },
+      }),
+    ).toBe(false);
+    expect(asked).not.toContain(':modal');
+  });
+
+  test("a modal dialog inside a shadow root is found on the key event's path", () => {
+    const dialog = (open: boolean) => ({
+      tagName: 'DIALOG',
+      matches: (s: string) => s === ':modal' && open,
+    });
+    const button = { tagName: 'BUTTON', matches: () => false };
+    expect(
+      modalOnPath({ composedPath: () => [button, dialog(true)] as unknown as EventTarget[] }),
+    ).toBe(true);
+    expect(
+      modalOnPath({ composedPath: () => [button, dialog(false)] as unknown as EventTarget[] }),
+    ).toBe(false);
+    expect(modalOnPath({} as Pick<Event, 'composedPath'>)).toBe(false);
   });
 
   // Safari before 15.4 throws on `:modal`. A list naming it threw on every key, open dialog or not.

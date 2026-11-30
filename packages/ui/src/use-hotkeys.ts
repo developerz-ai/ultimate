@@ -32,11 +32,30 @@ export function modalOpen(host: Pick<HotkeyHost, 'querySelector'>): boolean {
   const query = host.querySelector;
   if (typeof query !== 'function') return false;
   if (query.call(host, ROUTE_MODAL) !== null) return true;
+  // `dialog:modal`, never `:modal` alone: an element in fullscreen (a video's container) matches
+  // `:modal` too, and silenced every shortcut with no dialog open.
   try {
-    return query.call(host, ':modal') !== null;
+    return query.call(host, 'dialog:modal') !== null;
   } catch {
     return query.call(host, 'dialog[open]') !== null;
   }
+}
+
+/**
+ * A `showModal()` dialog the key passed through on its way out of a shadow root: the document's
+ * query cannot see inside one, and a `?` on a button in it reached the page's shortcut.
+ */
+export function modalOnPath(event: Pick<Event, 'composedPath'>): boolean {
+  if (typeof event.composedPath !== 'function') return false;
+  return event.composedPath().some((node) => {
+    const el = node as Partial<Pick<Element, 'tagName' | 'matches'>>;
+    if (el.tagName !== 'DIALOG' || typeof el.matches !== 'function') return false;
+    try {
+      return el.matches(':modal');
+    } catch {
+      return el.matches('[open]');
+    }
+  });
 }
 
 /** What the slot needs of a document; the tests hand in a fake one. */
@@ -85,7 +104,7 @@ function slotOf(host: HotkeyHost, mac: boolean): HotkeySlot {
         isComposing: event.isComposing === true,
         keyCode: event.keyCode,
         editable: editableTarget(event.target),
-        modal: modalOpen(host),
+        modal: modalOpen(host) || modalOnPath(event),
         at: event.timeStamp,
       },
       slot.state,
