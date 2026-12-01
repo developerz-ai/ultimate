@@ -363,6 +363,48 @@ describe.skipIf(!ready)('live · the replicator ensures its publication', () => 
     },
   );
 
+  // A line break in a name would end the `--` comment of the fix line, and the rest of the name
+  // would run as SQL when the fix is pasted as written.
+  test.skipIf(!fileFdw)(
+    'a foreign partition whose name holds a line break stays inside the fix line’s comment',
+    async () => {
+      await sql.query('CREATE EXTENSION IF NOT EXISTS file_fdw');
+      await sql.query('DROP SERVER IF EXISTS x_pub_live_fdw CASCADE');
+      await sql.query('CREATE SERVER x_pub_live_fdw FOREIGN DATA WRAPPER file_fdw');
+      try {
+        await partitioned([]);
+        await sql.query(
+          `CREATE UNLOGGED TABLE ${PARTED}_2026 PARTITION OF ${PARTED} ` +
+            "FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        );
+        await sql.query(
+          `CREATE FOREIGN TABLE "${PARTED}_2027\nSELECT pg_sleep(0);--" PARTITION OF ${PARTED} ` +
+            "FOR VALUES FROM ('2027-01-01') TO ('2028-01-01') SERVER x_pub_live_fdw " +
+            "OPTIONS (filename '/dev/null', format 'csv')",
+        );
+        await sql.query(`CREATE PUBLICATION ${PUBLICATION} FOR TABLE ${POSTS}, ${PARTED}`);
+        const failure = await boot([POSTS, PARTED]).then(
+          () => expect.unreachable('an entity with an unpublishable partition read as published'),
+          (error: unknown) => error as { code?: string; fix?: string; cause?: string },
+        );
+        expect(failure.code).toBe('X_REPLICATION_FAILED');
+        const comment = (failure.fix ?? '').slice((failure.fix ?? '').indexOf(' -- '));
+        // The comment is one line: the name's break is shown as an escape, never emitted.
+        expect(comment).not.toContain('\n');
+        expect(comment).toContain('\\u000a');
+        // Run as written, the fix makes the UNLOGGED partition logged and nothing else.
+        await sql.query(failure.fix ?? '');
+        const [persistence] = await sql.query(
+          `SELECT relpersistence FROM pg_class WHERE relname = '${PARTED}_2026'`,
+        );
+        expect(persistence?.[0]).toBe('p');
+      } finally {
+        await sql.query(`DROP TABLE IF EXISTS ${PARTED}`);
+        await sql.query('DROP SERVER IF EXISTS x_pub_live_fdw CASCADE');
+      }
+    },
+  );
+
   test.skipIf(!schemaPublications)(
     'a partitioned child under a table only its schema publishes is covered: no ALTER',
     async () => {
