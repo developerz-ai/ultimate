@@ -3,6 +3,7 @@
 // `sql`, a report, a repository read — is wrapped in one: BEGIN with the tenant's `set_config`, the
 // statement, COMMIT. One `reachesRowSecurity` proves reads nothing guarded goes as it came.
 
+import { statementAttribution } from './attribution';
 import type { DbClient } from './client';
 import { isPlainRead } from './replica-route';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
@@ -72,8 +73,11 @@ export function rowSecureClientWithReach<C extends DbClient>(
     const settings = transactionSettings();
     if (settings === undefined) return send(inner);
     if (CONTROL.has(statementVerb(text))) return send(inner);
+    // Only a statement the typed repository compiled (it carries the entity and operation, see
+    // `attribution.ts`) may skip: raw `sql` is framed always, whatever it reads or calls.
+    const generated = statementAttribution() !== undefined;
     const onlyRowSecurity = Object.keys(settings).every((name) => ROW_SECURITY_SETTINGS.has(name));
-    const judged = onlyRowSecurity && !temporary ? reach() : undefined;
+    const judged = generated && onlyRowSecurity && !temporary ? reach() : undefined;
     if (!reachesRowSecurity(text, judged)) return send(inner);
     // `client: inner`, never this proxy: the BEGIN must pin a connection of the real pool. A plain
     // read is `READ ONLY`, so it does not mark a `withReplicaReads` scope as having written.

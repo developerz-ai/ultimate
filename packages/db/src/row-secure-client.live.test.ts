@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { DbStatementEvent } from '@ultimat3/core';
 import { probeDatabaseName, subscribe } from '@ultimat3/core';
+import { withStatementAttribution } from './attribution';
 import { db, type PostgresClient, postgresClient, setDbClient } from './client';
 import { beginWith } from './local-settings';
 import { migrate, rollback } from './migrate';
@@ -74,6 +75,10 @@ async function sent<T>(run: () => Promise<T>): Promise<Sent<T>> {
 const BOUND_READ_ONLY = 'BEGIN READ ONLY; select set_config($1, $2, true)';
 const BOUND = 'BEGIN; select set_config($1, $2, true)';
 
+/** A read as the typed repository sends it: attributed to its entity and operation. */
+const repositoryRead = <T>(run: () => Promise<T>): Promise<T> =>
+  withStatementAttribution('x_rsc_open', 'findMany', run);
+
 const guardedCount = async (): Promise<number> =>
   (await db().one<{ n: number }>(sql`select count(*)::int as n from x_rsc_guarded`))?.n ?? -1;
 const guardedIds = async (): Promise<readonly number[]> =>
@@ -138,16 +143,29 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
   test('a bare read of an open table under a tenant is one statement', async () => {
     settings = { 'x.tenant': A };
     const { texts, value } = await sent(() =>
-      db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
+      repositoryRead(() =>
+        db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
+      ),
     );
     expect(texts).toEqual(['select name from x_rsc_open where id = $1']);
+    expect(value).toEqual([{ name: 'one' }]);
+  });
+
+  test('a raw read of an open table is framed: only a repository statement may skip', async () => {
+    settings = { 'x.tenant': A };
+    const { texts, value } = await sent(() =>
+      db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
+    );
+    expect(texts).toEqual([BOUND_READ_ONLY, 'select name from x_rsc_open where id = $1', 'COMMIT']);
     expect(value).toEqual([{ name: 'one' }]);
   });
 
   test('a provider setting beyond row security its own frames even an open read: it may change the answer', async () => {
     settings = { 'x.tenant': A, 'app.region': 'eu' };
     const { texts, values, value } = await sent(() =>
-      db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
+      repositoryRead(() =>
+        db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
+      ),
     );
     expect(texts[0]).toBe('BEGIN READ ONLY');
     expect(texts).toContain('select name from x_rsc_open where id = $1');
@@ -389,7 +407,9 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     setDbClient(rowSecureClientWithReach(own, ownWatch.current));
     try {
       const before = await sent(() =>
-        db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
+        repositoryRead(() =>
+          db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
+        ),
       );
       expect(before.texts).toEqual(['select id from x_rsc_open order by id']);
       // The one pooled session (`max: 1`) now resolves `x_rsc_open` to a view over the guarded
@@ -402,7 +422,9 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       );
       expect((await rowSecurityReachOf(own)).guarded.has('x_rsc_open')).toBe(true);
       const { texts, value } = await sent(() =>
-        db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
+        repositoryRead(() =>
+          db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
+        ),
       );
       expect(texts[0]).toBe(BOUND_READ_ONLY);
       // A's row through the view, the tenant set: never the policy's empty answer.
