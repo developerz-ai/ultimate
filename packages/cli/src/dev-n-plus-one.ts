@@ -21,25 +21,114 @@ import { loopFacts, warnLoop } from './statement-loop';
  */
 const CONTROL = /^\s*(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release)\b/i;
 
-/** One `set_config(…)` call whose arguments hold no parenthesis, then an optional comma. Sticky. */
-const SET_CONFIG_CALL = /set_config\s*\([^()]*\)\s*(,\s*)?/iy;
+const SELECT = /^\s*select\s+/i;
+const SET_CONFIG = 'set_config';
 
-/** Whether `text` is transaction framing, which no loop is made of. Linear: no backtracking regex. */
+/** What judging one event's text cost: `steps` counts characters visited, at most twice each. */
+export interface FramingScan {
+  readonly framing: boolean;
+  readonly steps: number;
+}
+
+/**
+ * Whether `text` is transaction framing, which no loop is made of. A batch is framing only when
+ * every statement in it is: `BEGIN; SELECT id FROM posts; COMMIT` is a read. One forward pass to
+ * split on `;` outside quotes, one to judge each statement — no backtracking regex (#1463).
+ */
 export function isFraming(text: string): boolean {
-  if (CONTROL.test(text)) return true;
-  const select = /^\s*select\s+/i.exec(text);
+  return scanFraming(text).framing;
+}
+
+/** `isFraming` with the work it did, so a test bounds the work rather than the wall clock. */
+export function scanFraming(text: string): FramingScan {
+  const scan = { steps: 0 };
+  let statements = 0;
+  let start = 0;
+  while (start < text.length) {
+    const end = statementEnd(text, start, scan);
+    const one = text.slice(start, end);
+    start = end + 1;
+    if (one.trim() === '') continue;
+    statements += 1;
+    if (!framingStatement(one, scan)) return { framing: false, steps: scan.steps };
+  }
+  return { framing: statements > 0, steps: scan.steps };
+}
+
+/** Index of the `;` ending the statement at `from`, outside quoted literals and identifiers. */
+function statementEnd(text: string, from: number, scan: { steps: number }): number {
+  let at = from;
+  while (at < text.length) {
+    scan.steps += 1;
+    const char = text[at];
+    if (char === ';') return at;
+    at = char === "'" || char === '"' ? quotedEnd(text, at, scan) : at + 1;
+  }
+  return at;
+}
+
+/** Index just past the quoted run opening at `from`; a doubled quote is an escape. */
+function quotedEnd(text: string, from: number, scan: { steps: number }): number {
+  const quote = text[from];
+  let at = from + 1;
+  while (at < text.length) {
+    scan.steps += 1;
+    if (text[at] === quote) {
+      if (text[at + 1] !== quote) return at + 1;
+      at += 2;
+    } else {
+      at += 1;
+    }
+  }
+  return at;
+}
+
+/** Transaction control, or a `select` of only `set_config(…)` calls whose arguments may hold quotes. */
+function framingStatement(statement: string, scan: { steps: number }): boolean {
+  if (CONTROL.test(statement)) return true;
+  const select = SELECT.exec(statement);
   if (select === null) return false;
   let at = select[0].length;
-  let calls = 0;
   for (;;) {
-    SET_CONFIG_CALL.lastIndex = at;
-    const call = SET_CONFIG_CALL.exec(text);
-    if (call === null) break;
-    calls += 1;
-    at = SET_CONFIG_CALL.lastIndex;
-    if (call[1] === undefined) break;
+    if (statement.slice(at, at + SET_CONFIG.length).toLowerCase() !== SET_CONFIG) return false;
+    at = skipSpace(statement, at + SET_CONFIG.length, scan);
+    if (statement[at] !== '(') return false;
+    at = argumentsEnd(statement, at, scan);
+    if (at < 0) return false;
+    at = skipSpace(statement, at, scan);
+    if (statement[at] !== ',') return at === statement.length;
+    at = skipSpace(statement, at + 1, scan);
   }
-  return calls > 0 && /^\s*;?\s*$/.test(text.slice(at));
+}
+
+/** Index just past the `)` closing the `(` at `from`, or -1 when it never closes. */
+function argumentsEnd(text: string, from: number, scan: { steps: number }): number {
+  let depth = 0;
+  let at = from;
+  while (at < text.length) {
+    scan.steps += 1;
+    const char = text[at];
+    if (char === "'" || char === '"') {
+      at = quotedEnd(text, at, scan);
+      continue;
+    }
+    if (char === '(') depth += 1;
+    if (char === ')') {
+      depth -= 1;
+      if (depth === 0) return at + 1;
+    }
+    at += 1;
+  }
+  return -1;
+}
+
+function skipSpace(text: string, from: number, scan: { steps: number }): number {
+  let at = from;
+  while (at < text.length && /\s/.test(text[at] as string)) {
+    scan.steps += 1;
+    at += 1;
+  }
+  return at;
 }
 
 /** Verdicts retained. A dev diagnostic shows the recent loops; it does not page through history. */
