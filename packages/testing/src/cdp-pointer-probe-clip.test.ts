@@ -347,4 +347,30 @@ describe('pointerProbe ancestor clipping', () => {
     );
     expect(answer).toEqual({ at: [50, 50] });
   });
+
+  test.each([['size'], ['inline-size'], ['style'], ['layout style'], ['strict']])(
+    'html { contain: %s } keeps the body clipping, as any containment does',
+    async (contain) => {
+      const root = node('html', 'root');
+      Object.assign(root, { style: { overflowX: 'visible', overflowY: 'visible', contain } });
+      const body = pane(
+        'body',
+        { left: 0, top: 0, width: 800, height: 100 },
+        { x: 'clip', y: 'clip' },
+      );
+      const page = node('div', 'page');
+      const tall: Box = { left: 0, top: 0, width: 100, height: 600 };
+      const { answer } = await run(
+        (frameOf) => {
+          const el = targetWith(frameOf, () => tall);
+          el.parentElement = body;
+          return { target: () => el, body, root, hit: (_f, t, _x, y) => (y < 100 ? t : page) };
+        },
+        200,
+        '#go',
+        WINDOW,
+      );
+      expect(answer).toEqual({ at: [50, 50] });
+    },
+  );
 });
