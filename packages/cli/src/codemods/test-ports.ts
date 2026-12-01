@@ -61,7 +61,10 @@ const isMovable = ({ path, file, today, old }: PortFile): boolean =>
   (file.text === today ||
     file.text === old ||
     (path === TEST_COMPOSE_PATH &&
-      file.text === old.replace(`image: ${S3_GATEWAY_IMAGE}`, `image: ${FIXED_PORTS_IMAGE}`)));
+      [today, old].some(
+        (text) =>
+          file.text === text.replace(`image: ${S3_GATEWAY_IMAGE}`, `image: ${FIXED_PORTS_IMAGE}`),
+      )));
 
 /** Every file still short of today's, each with why it stays and the change to make by hand. */
 function heldBack(files: readonly PortFile[]): CodemodResult {
