@@ -80,6 +80,41 @@ describe('roll-before-migrate verdict', () => {
     ]);
   });
 
+  test('an unready role names its failing checks, else its status, and its last coded line', () => {
+    const log = 'started\n{"code":"X_REPLICATION_PROTOCOL"}\nretrying\n';
+    const verdict = judged([
+      {
+        ...waited('replicator'),
+        ready: false,
+        logTail: log,
+        readyz: { status: 503, body: '{"checks":{"db":"ok","replicator":"down"}}' },
+      },
+      { ...waited('web'), ready: false, readyz: { status: 503, body: '{"checks":{}}' } },
+      { ...waited('worker'), ready: false, readyz: { status: null, body: '' } },
+      { ...waited('sync'), ready: false, readyz: { status: 503, body: '{"checks":null}' } },
+      { ...waited('scheduler'), ready: false, readyz: { status: 503, body: '[1]' } },
+      {
+        ...waited('replicator'),
+        ready: false,
+        readyz: { status: 503, body: '{"checks":{"db":{"toString":null}}}' },
+      },
+    ]);
+    const WAIT = waited('web').logTail;
+    const observed = verdict.failures.find(
+      (failure) => failure.property === 'serves-after-migrate',
+    )?.observed;
+    expect(observed).toBe(
+      [
+        'never ready: ROLE=replicator (/readyz 503 replicator=down; last: {"code":"X_REPLICATION_PROTOCOL"})',
+        `ROLE=web (/readyz 503 every check ok; last: ${WAIT})`,
+        `ROLE=worker (/readyz null; last: ${WAIT})`,
+        `ROLE=sync (/readyz 503; last: ${WAIT})`,
+        `ROLE=scheduler (/readyz 503; last: ${WAIT})`,
+        `ROLE=replicator (/readyz 503; last: ${WAIT})`,
+      ].join(', '),
+    );
+  });
+
   test('no rollout measured, or no role in it, is no evidence — never a pass', () => {
     expect(properties(undefined)).toEqual([...HOLDS]);
     expect(properties([])).toEqual([...HOLDS]);
