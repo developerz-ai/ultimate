@@ -1,8 +1,7 @@
-// What a step was doing when its deadline passed, as the `X_VERIFY_STEP_TIMEOUT` finding. A hung
-// test file used to cost eight minutes and report "2 process(es) were killed" — nothing a reader
-// could run. The finding names the file bun says a killed worker held, and its `fix:` runs it —
-// unless the step was still making progress: then the stop interrupted those files, and none is
-// blamed. Tests that failed on their own before the stop stay a finding of their own.
+// What a step was doing when its deadline passed, as the `X_VERIFY_STEP_TIMEOUT` finding: the file
+// bun says a killed worker held, and a `fix:` that runs it — unless the step was still making
+// progress, when the stop only interrupted those files and none is blamed. Tests that failed on
+// their own before the stop stay a finding of their own.
 
 import { ERROR_DOCS_URL } from '@ultimat3/core';
 import type { Finding } from './output';
