@@ -11,9 +11,11 @@ export type PointerProbe =
 
 /** Frames wait on `requestAnimationFrame`, and on a timer too: a hidden tab paints no frames. */
 const SOURCE = `(async (selector, timeoutMs) => {
-  const el = document.querySelector(selector);
+  const find = () => document.querySelector(selector);
+  let el = find();
   if (!el) return { missing: true };
-  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const reveal = (node) => node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  reveal(el);
   const frame = () => new Promise((done) => {
     const timer = setTimeout(done, 50);
     requestAnimationFrame(() => { clearTimeout(timer); done(undefined); });
@@ -29,16 +31,30 @@ const SOURCE = `(async (selector, timeoutMs) => {
   let last = '';
   let why = 'its rect never held still for two frames';
   for (;;) {
-    const r = el.getBoundingClientRect();
-    const now = [r.left, r.top, r.width, r.height].join();
-    const still = now === last;
-    last = now;
-    if (still) {
-      const x = r.left + r.width / 2;
-      const y = r.top + r.height / 2;
-      const top = document.elementFromPoint(x, y);
-      if (top && (top === el || el.contains(top))) return { at: [x, y] };
-      why = 'covered by ' + describe(top);
+    // The selector is resolved again every sample: a render that replaced the node leaves the old
+    // one detached and still, and measuring it would time out beside a visible, stable target.
+    const now = find();
+    if (!now) {
+      el = null;
+      last = '';
+      why = 'it left the page';
+    } else {
+      if (now !== el) {
+        el = now;
+        last = '';
+        reveal(el);
+      }
+      const r = el.getBoundingClientRect();
+      const rect = [r.left, r.top, r.width, r.height].join();
+      const still = rect === last;
+      last = rect;
+      if (still) {
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        const top = document.elementFromPoint(x, y);
+        if (top && (top === el || el.contains(top))) return { at: [x, y] };
+        why = 'covered by ' + describe(top);
+      }
     }
     if (performance.now() >= deadline) return { blocked: why };
     await frame();

@@ -9,7 +9,7 @@ import type { E2eApp } from './e2e-app';
 import { e2eApp, e2eBaseUrl, e2eBrowser } from './e2e-browser-handle';
 import type { E2eDriverOptions } from './e2e-driver';
 import { e2ePage } from './e2e-page';
-import { consoleMessages, pressKey, setViewport } from './e2e-page-input';
+import { consoleMessages, markConsoleStart, pressKey, setViewport } from './e2e-page-input';
 import { startE2eRun } from './e2e-run';
 import { E2E_APP_STOP_MS } from './e2e-spawn';
 import { withFailureContext } from './failure-context';
@@ -184,6 +184,26 @@ describe('unit · one e2e run', () => {
     await run.hooks.before?.();
     await pressKey(page, 'Tab');
     expect(second.log).toEqual(['press Tab']);
+  });
+
+  test('markConsoleStart reaches the current browser: only what was printed after it is read', async () => {
+    const lines: { level: string; text: string }[] = [{ level: 'error', text: 'stale' }];
+    const run = harness([
+      fakeBrowser('first', async () => 1, {
+        consoleMessages: () => [...lines],
+        clearConsole: () => {
+          lines.length = 0;
+        },
+      }),
+    ]);
+    await startE2eRun(run.deps);
+    const port = run.installedOptions()?.page;
+    if (port === undefined) expect.unreachable('nothing was installed');
+    const page = e2ePage({ page: port, baseUrl: 'http://localhost:4000' });
+    expect((await consoleMessages(page)).map((m) => m.text)).toEqual(['stale']);
+    await markConsoleStart(page);
+    lines.push({ level: 'error', text: 'fresh' });
+    expect((await consoleMessages(page)).map((m) => m.text)).toEqual(['fresh']);
   });
 
   test('a member the current browser lacks stays absent, so the fixture refuses by name', async () => {

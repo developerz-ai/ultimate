@@ -205,6 +205,75 @@ describe('cdpE2eTab', () => {
     expect((thrown as { code?: string }).code).toBe('X_CDP_CALL_FAILED');
   });
 
+  test('the pointer probe is evaluated with awaitPromise, or CDP would answer the promise itself', async () => {
+    const { connection, calls } = fakeConnection({
+      [`Runtime.evaluate:${pointerProbe('#go', 100)}`]: value({ at: [40, 12] }),
+    });
+    await tabOn(connection).pointerClick('#go');
+    const probe = calls.find(
+      (call) =>
+        call.method === 'Runtime.evaluate' &&
+        call.params['expression'] === pointerProbe('#go', 100),
+    );
+    expect(probe?.params['awaitPromise']).toBe(true);
+    expect(probe?.params['returnByValue']).toBe(true);
+  });
+
+  /** A tab whose probe answers come from `answers`, in order, the last one repeating. */
+  const scriptedProbe = (answers: readonly unknown[]) => {
+    const { calls, connection: base } = fakeConnection();
+    let asked = 0;
+    const connection: CdpConnection = {
+      ...base,
+      send(method, params = {}, sessionId) {
+        if (method === 'Runtime.evaluate' && params['expression'] === pointerProbe('#go', 100)) {
+          calls.push({ method, params, sessionId });
+          const answer = answers[Math.min(asked, answers.length - 1)];
+          asked += 1;
+          return Promise.resolve({ result: { result: { value: answer } } });
+        }
+        return base.send(method, params, sessionId);
+      },
+    };
+    const moves = () =>
+      calls
+        .filter((call) => call.method === 'Input.dispatchMouseEvent')
+        .map((call) => [call.params['type'], call.params['x'], call.params['y']]);
+    return { page: tabOn(connection), moves };
+  };
+
+  test('a menu that opens when the pointer arrives moves the press to where the target now is', async () => {
+    // The first aim is covered by a menu the move itself opens; the page then offers a new point.
+    const { page, moves } = scriptedProbe([{ at: [40, 12] }, { at: [40, 80] }, { at: [40, 80] }]);
+    await page.pointerClick('#go');
+    expect(moves()).toEqual([
+      ['mouseMoved', 40, 12],
+      ['mouseMoved', 40, 80],
+      ['mousePressed', 40, 80],
+      ['mouseReleased', 40, 80],
+    ]);
+  });
+
+  test('a menu that covers the target after the move refuses, and nothing is pressed', async () => {
+    const { page, moves } = scriptedProbe([{ at: [40, 12] }, { blocked: 'covered by <ul#menu>' }]);
+    const thrown = await page.pointerClick('#go').catch((error: unknown) => error);
+    expect((thrown as { code?: string }).code).toBe('X_CDP_TIMEOUT');
+    expect(String(thrown)).toContain('covered by <ul#menu>');
+    expect(moves().map((move) => move[0])).toEqual(['mouseMoved']);
+  });
+
+  test('a position that keeps changing as the pointer reaches it is refused, not pressed', async () => {
+    const { page, moves } = scriptedProbe([
+      { at: [1, 1] },
+      { at: [2, 2] },
+      { at: [3, 3] },
+      { at: [4, 4] },
+    ]);
+    const thrown = await page.pointerClick('#go').catch((error: unknown) => error);
+    expect((thrown as { code?: string }).code).toBe('X_CDP_TIMEOUT');
+    expect(moves().some((move) => move[0] === 'mousePressed')).toBe(false);
+  });
+
   test('pointerClick presses nothing for a target that never clears, and names what covers it', async () => {
     const { connection, calls } = fakeConnection({
       [`Runtime.evaluate:${pointerProbe('#go', 100)}`]: value({

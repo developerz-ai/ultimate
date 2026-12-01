@@ -1,6 +1,7 @@
-// The in-page actionability wait, run against a scripted document: a rect that moves, an element
-// painted over the target, a missing one. The browser's own layout is the e2e suite's; what is
-// proved here is the rule — two equal frames, then a hit test that lands on the target.
+// The in-page actionability wait, run against a scripted document and a fake clock: a rect that
+// moves, an element painted over the target for a while or for good, a node replaced by a render,
+// a missing one. The browser's own layout is the e2e suite's; what is proved here is the rule —
+// two equal samples, then a hit test that lands on the target — and that it ends by the clock.
 
 import { describe, expect, test } from 'bun:test';
 import { type PointerProbe, pointerProbe } from './cdp-pointer-probe';
@@ -19,6 +20,11 @@ interface FakeNode {
   contains: (other: unknown) => boolean;
 }
 
+interface FakeTarget extends FakeNode {
+  getBoundingClientRect: () => Box;
+  scrollIntoView: () => void;
+}
+
 const node = (localName: string, id = '', className = ''): FakeNode => {
   const self: FakeNode = { localName, id, className, contains: (other) => other === self };
   return self;
@@ -26,72 +32,176 @@ const node = (localName: string, id = '', className = ''): FakeNode => {
 
 const BOX: Box = { left: 10, top: 20, width: 100, height: 40 };
 
+/** What the page does as frames pass. `frame` counts the frames the probe has waited for. */
+interface Scene {
+  /** The element the selector matches at this frame (`null`: none). */
+  readonly target: (frame: number) => FakeTarget | null;
+  /** What `elementFromPoint` answers at this frame for that target. */
+  readonly hit?: (frame: number, target: FakeTarget) => FakeNode | null;
+}
+
+/** A target whose rect at each frame is `rectAt(frame)`; every read is counted in `reads`. */
+const targetWith = (
+  frameOf: () => number,
+  rectAt: (frame: number) => Box,
+  id = 'go',
+): FakeTarget & { reads: number; scrolls: number } => {
+  const base = node('button', id) as FakeTarget & { reads: number; scrolls: number };
+  base.reads = 0;
+  base.scrolls = 0;
+  base.getBoundingClientRect = () => {
+    base.reads += 1;
+    return rectAt(frameOf());
+  };
+  base.scrollIntoView = () => {
+    base.scrolls += 1;
+  };
+  return base;
+};
+
+/**
+ * Runs the probe. Each animation frame advances a fake clock by 16 ms, so a timeout is the clock's
+ * and a probe that spun without waiting for frames would be caught by `frames`.
+ */
+async function run(
+  scene: (frameOf: () => number) => Scene,
+  timeoutMs = 200,
+  selector = '#go',
+): Promise<{ answer: PointerProbe; frames: number }> {
+  let frames = 0;
+  let clock = 0;
+  const { target, hit } = scene(() => frames);
+  const document = {
+    querySelector: () => target(frames),
+    elementFromPoint: () => {
+      const current = target(frames);
+      if (current === null) return null;
+      return hit === undefined ? current : hit(frames, current);
+    },
+  };
+  const perf = { now: () => clock };
+  const requestAnimationFrame = (cb: () => void): number => {
+    frames += 1;
+    clock += 16;
+    queueMicrotask(cb);
+    return 0;
+  };
+  const probe = new Function(
+    'document',
+    'requestAnimationFrame',
+    'performance',
+    `return ${pointerProbe(selector, timeoutMs)}`,
+  );
+  const answer = (await probe(document, requestAnimationFrame, perf)) as PointerProbe;
+  return { answer, frames };
+}
+
 describe('pointerProbe', () => {
-  test('a still, uncovered target is answered at its centre, after one scroll', async () => {
-    const { answer, scrolled } = await probeWithTarget([BOX], (target) => target);
+  test('a still, uncovered target is answered at its centre after one scroll and two samples', async () => {
+    let el: ReturnType<typeof targetWith> | undefined;
+    const { answer } = await run((frameOf) => {
+      el = targetWith(frameOf, () => BOX);
+      return { target: () => el ?? null };
+    });
     expect(answer).toEqual({ at: [60, 40] });
-    expect(scrolled()).toBe(1);
+    expect(el?.scrolls).toBe(1);
+    expect(el?.reads).toBe(2);
   });
 
-  test('a rect that moves is not pressed until it holds, and the point is the settled one', async () => {
+  test('a rect that moves is not accepted until it holds for two samples at the final position', async () => {
     const moved: Box = { left: 10, top: 220, width: 100, height: 40 };
-    const { answer } = await probeWithTarget([BOX, { ...BOX, top: 120 }, moved], (t) => t);
+    const path = [BOX, { ...BOX, top: 120 }, moved];
+    let el: ReturnType<typeof targetWith> | undefined;
+    const { answer } = await run((frameOf) => {
+      el = targetWith(frameOf, (frame) => path[Math.min(frame, path.length - 1)] as Box);
+      return { target: () => el ?? null };
+    });
     expect(answer).toEqual({ at: [60, 240] });
+    // Three positions, then the final one a second time: one sample at it would have resolved early.
+    expect(el?.reads).toBe(4);
   });
 
-  test('an element painted over the target never clears, and is named', async () => {
+  test('an overlay that clears on a later frame does not fail the click', async () => {
     const veil = node('div', 'overlay', 'veil');
-    const { answer } = await probeWithTarget([BOX], () => veil, 60);
-    expect(answer).toEqual({ blocked: 'covered by <div#overlay.veil>' });
+    const { answer, frames } = await run((frameOf) => {
+      const el = targetWith(frameOf, () => BOX);
+      return { target: () => el, hit: (frame, target) => (frame < 4 ? veil : target) };
+    });
+    expect(answer).toEqual({ at: [60, 40] });
+    expect(frames).toBe(4);
   });
 
-  test('a point outside the viewport is named as nothing', async () => {
-    const { answer } = await probeWithTarget([BOX], () => null, 60);
+  test('an overlay that never clears ends by the clock, names it, and does not spin', async () => {
+    const veil = node('div', 'overlay', 'veil');
+    const { answer, frames } = await run((frameOf) => {
+      const el = targetWith(frameOf, () => BOX);
+      return { target: () => el, hit: () => veil };
+    }, 100);
+    expect(answer).toEqual({ blocked: 'covered by <div#overlay.veil>' });
+    // 100 ms at 16 ms a frame: a handful of frames, never the thousands a busy loop would take.
+    expect(frames).toBeLessThanOrEqual(8);
+    expect(frames).toBeGreaterThan(2);
+  });
+
+  test('a point outside the viewport is named as nothing, by the clock', async () => {
+    const { answer, frames } = await run((frameOf) => {
+      const el = targetWith(frameOf, () => BOX);
+      return { target: () => el, hit: () => null };
+    }, 100);
     expect('blocked' in answer && answer.blocked).toContain('nothing');
+    expect(frames).toBeLessThanOrEqual(8);
+  });
+
+  test('a node replaced by a render is measured anew, not the detached one', async () => {
+    const detached = targetWith(
+      () => 0,
+      () => BOX,
+      'go',
+    );
+    let current: FakeTarget = detached;
+    const replacement: Box = { left: 0, top: 300, width: 50, height: 50 };
+    const { answer } = await run((frameOf) => {
+      const fresh = targetWith(frameOf, () => replacement);
+      return {
+        target: (frame) => {
+          // The render swaps the node in after the first sample.
+          if (frame >= 1) current = fresh;
+          return current;
+        },
+      };
+    });
+    expect(answer).toEqual({ at: [25, 325] });
+  });
+
+  test('a node that leaves the page for good is reported as gone, by the clock', async () => {
+    let first = true;
+    const { answer } = await run((frameOf) => {
+      const el = targetWith(frameOf, () => BOX);
+      return {
+        target: () => {
+          if (first) {
+            first = false;
+            return el;
+          }
+          return null;
+        },
+      };
+    }, 100);
+    expect(answer).toEqual({ blocked: 'it left the page' });
   });
 
   test('a child of the target counts as the target', async () => {
-    const { answer } = await probeWithTarget([BOX], (t) => {
-      const child = node('span');
-      t.contains = (other) => other === child || other === t;
-      return child;
+    const child = node('span');
+    const { answer } = await run((frameOf) => {
+      const el = targetWith(frameOf, () => BOX);
+      el.contains = (other) => other === child || other === el;
+      return { target: () => el, hit: () => child };
     });
     expect(answer).toEqual({ at: [60, 40] });
   });
 
-  test('a selector nothing matches is missing', async () => {
-    const run = new Function('document', `return ${pointerProbe('#none', 50)}`);
-    expect(await run({ querySelector: () => null })).toEqual({ missing: true });
+  test('a selector nothing matches is missing, at once', async () => {
+    const probe = new Function('document', `return ${pointerProbe('#none', 50)}`);
+    expect(await probe({ querySelector: () => null })).toEqual({ missing: true });
   });
 });
-
-/** Like `probe`, but the hit test is handed the target node itself. */
-async function probeWithTarget(
-  rects: readonly Box[],
-  hit: (target: FakeNode) => FakeNode | null,
-  timeoutMs = 200,
-): Promise<{ answer: PointerProbe; scrolled: () => number }> {
-  const target = node('button', 'go');
-  let reads = 0;
-  let scrolled = 0;
-  const el = Object.assign(target, {
-    getBoundingClientRect: () => rects[Math.min(reads++, rects.length - 1)],
-    scrollIntoView: () => {
-      scrolled += 1;
-    },
-  });
-  const document = {
-    querySelector: () => el,
-    elementFromPoint: () => hit(target),
-  };
-  const run = new Function(
-    'document',
-    'requestAnimationFrame',
-    `return ${pointerProbe('#go', timeoutMs)}`,
-  );
-  const answer = (await run(document, (cb: () => void) => {
-    queueMicrotask(cb);
-    return 0;
-  })) as PointerProbe;
-  return { answer, scrolled: () => scrolled };
-}
