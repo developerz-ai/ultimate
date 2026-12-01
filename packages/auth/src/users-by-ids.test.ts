@@ -157,6 +157,14 @@ describe('findUsersByIds on PostgresAuthAdapter', () => {
 });
 
 describe('findUsersByIds on an adapter without the member', () => {
+  test('two spellings of one stored id that findUserById both reads answer once', async () => {
+    const postgres = postgresAuthAdapter(counted, frozenClock(NOW.getTime()));
+    const [stored = '', other = ''] = await seeded(postgres, 2);
+    const legacy = { findUserById: (id: string) => postgres.findUserById(id) };
+    const users = await findUsersByIds(legacy, [stored, other, stored.toUpperCase()]);
+    expect(users.map((user) => user.id)).toEqual([stored, other]);
+  });
+
   test('one findUserById per distinct id, never more than 8 in flight', async () => {
     const base = memoryAuthAdapter(frozenClock(NOW.getTime()));
     const ids = await seeded(base, 12);

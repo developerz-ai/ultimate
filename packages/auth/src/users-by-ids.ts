@@ -59,5 +59,9 @@ export const findUsersByIds = async (
   const found = await mapBounded(distinctUserIds(ids), (id) => adapter.findUserById(id), {
     width: FALLBACK_READ_WIDTH,
   });
-  return found.flatMap((user) => user ?? []);
+  // Two distinct strings can name one row (`findUserById` on Postgres reads `ADA…` as `ada…`):
+  // the first match answers, as the adapters' own batch answers each row once.
+  const byId = new Map<string, AuthUser>();
+  for (const user of found) if (user !== null && !byId.has(user.id)) byId.set(user.id, user);
+  return [...byId.values()];
 };
