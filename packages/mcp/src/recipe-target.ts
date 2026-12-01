@@ -52,7 +52,6 @@ export class RecipeTarget {
   readonly #dynamic: boolean;
   /** Every door some caller is served, by name. */
   readonly #doors: ReadonlyMap<string, ToolListEntry>;
-  readonly #servesFlat: boolean;
 
   constructor(input: RecipeTargetInput) {
     this.#tools = new Map(input.tools.map((tool) => [tool.name, tool]));
@@ -60,7 +59,6 @@ export class RecipeTarget {
     this.#tenantArg = input.tenantArg;
     this.#dynamic = input.dynamic === true;
     const surfaces = input.meta?.servable() ?? ['flat'];
-    this.#servesFlat = surfaces.includes('flat');
     const doors = new Map<string, ToolListEntry>();
     for (const surface of surfaces) {
       if (surface === 'flat') continue;
