@@ -1,0 +1,89 @@
+// What a gate step's red runs printed before its deadline, kept as they settle and bounded: a tail
+// of their output, and the `(fail)` lines of the `bun test` runs among them — counted whole, named
+// by file, the lines themselves capped. A coverage step with hundreds of red slices holds no more
+// than that, and another program's `(fail)` is never read as a failing test.
+
+/** Bun's per-file header — `::group::`-prefixed on GitHub Actions. A serial run prints it at START. */
+export const FILE_LINE = /^(?:::group::)?(\S.*\.test\.[cm]?[jt]sx?):$/;
+
+/** How much of the step's output a timed-out step keeps: what a reader of a red step looks at first. */
+export const OUTPUT_TAIL_CHARS = 4_000;
+
+/** How many `(fail)` lines are kept; the count stays whole. */
+export const FAILED_LINES = 50;
+
+/** `text`'s last `chars` characters, marked when anything was cut. */
+export const clipTail = (text: string, chars: number): string =>
+  text.length > chars ? `…${text.slice(-chars)}` : text;
+
+/** Only `bun test` prints the `(fail)` lines read here; any other program's are its own text. */
+export const isBunTest = (command: readonly string[]): boolean =>
+  command[0] === 'bun' && command[1] === 'test';
+
+/** The failing tests read out of `bun test` output. A `type`: it rides in a finding's `meta`. */
+export type FailedTests = {
+  readonly count: number;
+  /** The first `FAILED_LINES` of them, trimmed. */
+  readonly lines: readonly string[];
+  /** Each file a failure was printed under, first seen first. */
+  readonly files: readonly string[];
+};
+
+/** The red runs that settled before the deadline. */
+export type FailedRuns = FailedTests & {
+  /** The tail of what they printed, together, at most `OUTPUT_TAIL_CHARS` (plus the `…` mark). */
+  readonly output: string;
+};
+
+export interface TestFailures {
+  /** Reads one `bun test` run's output. */
+  scan(text: string): void;
+  read(): FailedTests;
+}
+
+/** A tally of failing tests, started from `from` when one is given. */
+export function testFailures(from?: FailedTests): TestFailures {
+  let count = from?.count ?? 0;
+  const lines = [...(from?.lines ?? [])];
+  // Insertion-ordered: the first file is the one a `fix:` runs, and a repeat costs nothing.
+  const files = new Set(from?.files ?? []);
+  return {
+    scan(text) {
+      let file: string | undefined;
+      for (const raw of text.split('\n')) {
+        const line = Bun.stripANSI(raw).trimEnd();
+        const header = FILE_LINE.exec(line)?.[1];
+        if (header !== undefined) file = header;
+        else if (/^\s*\(fail\)/.test(line)) {
+          count += 1;
+          if (lines.length < FAILED_LINES) lines.push(line.trim());
+          if (file !== undefined) files.add(file);
+        }
+      }
+    },
+    read: () => ({ count, lines: [...lines], files: [...files] }),
+  };
+}
+
+export interface FailedRunsTally {
+  /** One run that settled red: `command` is its argv, `text` everything it printed. */
+  add(command: readonly string[], text: string): void;
+  /** Absent until a red run was added. */
+  read(): FailedRuns | undefined;
+}
+
+export function failedRunsTally(): FailedRunsTally {
+  let runs = 0;
+  let output = '';
+  const tests = testFailures();
+  return {
+    add(command, text) {
+      runs += 1;
+      if (isBunTest(command)) tests.scan(text);
+      if (text !== '') {
+        output = clipTail(output === '' ? text : `${output}\n${text}`, OUTPUT_TAIL_CHARS);
+      }
+    },
+    read: () => (runs === 0 ? undefined : { ...tests.read(), output }),
+  };
+}

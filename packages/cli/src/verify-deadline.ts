@@ -1,89 +1,12 @@
-// A gate step's deadline: the declared number per step class, the `x.verify.json` override, the
-// tag every process a step starts carries, and the kill that leaves none of them behind. A hung
-// step used to eat the whole CI job timeout and report nothing (#589); now it fails by name.
+// A gate step's deadline enforced: the tag every process a step starts carries, and the kill that
+// leaves none of them behind. A hung step used to eat the whole CI job timeout and report nothing
+// (#589); now it fails by name. The number itself is `verify-step-deadline.ts`'s.
 
-import { TEST_TYPES } from '@ultimat3/testing';
 import type { ExecResult, Runner } from './exec';
 import { execOutput } from './exec';
 import { heavyWaitClock } from './heavy';
-import type { VerifyStepName } from './verify-step';
-
-/** The `x.verify.json` key: `{ "stepTimeoutMs": { "unit": 900000 } }`. */
-export const STEP_TIMEOUT_FIELD = 'stepTimeoutMs';
-
-/**
- * A check step — the compiler, biome, an in-process scan. Five minutes at a 4-core CI runner's
- * pace; a slower machine runs it under this times its own (`stepDeadline`, `verify-pace.ts`).
- */
-export const CHECK_STEP_TIMEOUT_MS = 300_000;
-
-/**
- * A test suite. Eight minutes: under the ten a CI job is commonly given, so the step names itself
- * before the runner cancels the job — the framework's own `unit` step is ~3 on a 4-core runner.
- * Stretched on a slower machine the same way as the check number.
- */
-export const SUITE_STEP_TIMEOUT_MS = 480_000;
-
-const SUITE_STEPS: readonly string[] = TEST_TYPES;
-
-export const defaultStepTimeoutMs = (step: string): number =>
-  SUITE_STEPS.includes(step) ? SUITE_STEP_TIMEOUT_MS : CHECK_STEP_TIMEOUT_MS;
-
-export type StepTimeouts = Readonly<Partial<Record<VerifyStepName, number>>>;
-
-/**
- * The deadline a step runs under. `pace` is set when it is the step class's declared number
- * stretched to this machine (`verify-pace.ts`), so the finding past it can say so.
- */
-export type StepDeadline = { readonly ms: number; readonly pace?: number };
-
-/**
- * The caller's override, then the floor file's — each a number someone wrote down for this repo,
- * taken as written — then the step class's declared number at this machine's pace `factor`.
- */
-export const stepDeadline = (
-  step: VerifyStepName,
-  overrides: readonly (StepTimeouts | undefined)[],
-  factor: number,
-): StepDeadline => {
-  for (const table of overrides) {
-    const ms = table !== undefined && Object.hasOwn(table, step) ? table[step] : undefined;
-    if (ms !== undefined) return { ms };
-  }
-  const declared = defaultStepTimeoutMs(step);
-  return factor === 1 ? { ms: declared } : { ms: Math.round(declared * factor), pace: factor };
-};
-
-/**
- * `stepTimeoutMs` out of `x.verify.json`, or the reasons it is not one. A value that is not a
- * positive whole number is refused, never read as "no deadline": a typo that removed the deadline
- * is the hang this file exists to end.
- */
-export function readStepTimeouts(
-  payload: Record<string, unknown> | undefined,
-  declared: readonly string[],
-): { timeouts?: StepTimeouts; problems: readonly string[] } {
-  const raw = payload?.[STEP_TIMEOUT_FIELD];
-  if (raw === undefined) return { problems: [] };
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return { problems: [`"${STEP_TIMEOUT_FIELD}" is not an object of { "<step>": milliseconds }`] };
-  }
-  const problems: string[] = [];
-  const timeouts = new Map<string, number>();
-  for (const [step, ms] of Object.entries(raw)) {
-    if (!declared.includes(step)) {
-      problems.push(`"${STEP_TIMEOUT_FIELD}" names ${step}, which x verify does not run`);
-    } else if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms <= 0) {
-      problems.push(
-        `"${STEP_TIMEOUT_FIELD}" gives ${step} ${JSON.stringify(ms)}, which is not a positive whole number of milliseconds`,
-      );
-    } else timeouts.set(step, ms);
-  }
-  return {
-    ...(timeouts.size === 0 ? {} : { timeouts: Object.fromEntries(timeouts) as StepTimeouts }),
-    problems,
-  };
-}
+import type { FailedRuns } from './verify-failed-runs';
+import { failedRunsTally } from './verify-failed-runs';
 
 /** Carried by every process a step starts, and inherited by everything those start in turn. */
 export const STEP_TAG_ENV = 'ULTIMATE_VERIFY_STEP';
@@ -125,6 +48,11 @@ export interface StepExpiry {
   readonly inFlight: readonly InFlightRun[];
   /** Absent is none: a step that never started a child, or a fixture that does not say. */
   readonly finished?: StepProgress;
+  /**
+   * The runs that settled red BEFORE the deadline: their own failures, which the step's verdict
+   * replaced by the timeout would otherwise drop — bounded, however many there were. Absent is none.
+   */
+  readonly failed?: FailedRuns;
 }
 
 /** A killed child's pipes close with it; this is only the bound on a runner that is not `exec`. */
@@ -174,6 +102,7 @@ export function guardStep(
   // Settled runs, counted only before the deadline: a kill settles the rest, and those are not
   // progress.
   let finished = { runs: 0, slowestMs: 0 };
+  const failed = failedRunsTally();
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
   // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
@@ -212,6 +141,7 @@ export function guardStep(
             runs: finished.runs + 1,
             slowestMs: Math.max(finished.slowestMs, result.durationMs),
           };
+          if (!result.ok) failed.add(command, execOutput(result));
         }
         return result;
       } finally {
@@ -221,7 +151,11 @@ export function guardStep(
     },
     async expire(): Promise<StepExpiry> {
       expired = true;
-      const progress = finished.runs === 0 ? {} : { finished };
+      const red = failed.read();
+      const progress = {
+        ...(finished.runs === 0 ? {} : { finished }),
+        ...(red === undefined ? {} : { failed: red }),
+      };
       // Before the kill: a killed child settles its runner call, which takes it off the map.
       const at = performance.now();
       const waiting = [...inFlight].map(

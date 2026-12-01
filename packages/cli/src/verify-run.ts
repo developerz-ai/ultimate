@@ -7,8 +7,8 @@ import type { CoverageMap } from './coverage-lcov';
 import { encodeCoverage } from './coverage-lcov';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue, StepResult } from './output';
-import type { StepDeadline, StepGuard } from './verify-deadline';
-import { guardStep, raceDeadline, stepDeadline } from './verify-deadline';
+import type { StepGuard } from './verify-deadline';
+import { guardStep, raceDeadline } from './verify-deadline';
 import { besideLive, e2eBesideLive } from './verify-e2e-lane';
 import {
   floorRequires,
@@ -19,7 +19,7 @@ import {
 import { leftOutLines, leftOutOfCi, leftOutSteps } from './verify-local-only';
 import { inCi, judgeSkips } from './verify-skip-ceiling';
 import { appliesReason, ranNothingReason, skipLines } from './verify-skip-reason';
-import { stalledOutput, stepTimeoutFinding } from './verify-stalled';
+import { failedBeforeDeadline, stalledOutput, stepTimeoutFinding } from './verify-stalled';
 import type {
   CoverageNumbers,
   StepOutcome,
@@ -28,6 +28,8 @@ import type {
   VerifyStepName,
 } from './verify-step';
 import { GATE_COMMAND } from './verify-step';
+import type { StepDeadline } from './verify-step-deadline';
+import { stepDeadline } from './verify-step-deadline';
 import { judgeUnrun, skipWhy } from './verify-strict';
 import { resetTestDiscovery } from './verify-tests';
 
@@ -400,9 +402,13 @@ async function expired(
 ): Promise<StepOutcome> {
   const expiry = await guard.expire();
   const output = stalledOutput(expiry);
+  const failed = failedBeforeDeadline(step, expiry, command);
   return {
     ok: false,
-    findings: [stepTimeoutFinding(step, deadline, expiry, command)],
+    findings: [
+      stepTimeoutFinding(step, deadline, expiry, command),
+      ...(failed === undefined ? [] : [failed]),
+    ],
     ...(output === undefined ? {} : { output }),
   };
 }
