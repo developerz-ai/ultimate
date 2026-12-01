@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { git as gitIn } from './lib/release-due-git';
 import { REPO_SCAN_TIMEOUT_MS } from './lib/run';
 import type { TagProbe } from './registry-audit';
-import { decideAt, lastReleaseTag } from './release-due';
+import { decideAt, lastReleaseTag, refreshTags } from './release-due';
 
 // Each test spawns a dozen git processes.
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -193,5 +193,26 @@ describe('unit · release-due · the remote has the last word on a tag', () => {
     expect(typeof tag === 'object' && tag.code).toBe('X_RELEASE_TAG_UNREACHABLE');
     // v0.9.0 is never reached: the no-answer on the higher candidate ends the question.
     expect(asked).toEqual(['v2.0.0', 'v1.0.0']);
+  });
+});
+
+// #1448: `git fetch --tags origin` applies the remote's configured `+refs/heads/*` refspec too, so
+// refreshing tags moved CI's `origin/main` — the pull request's base — to main's tip mid-run, and
+// changelog-check then read other merges as this change. A clone made by `git remote add` carries
+// that refspec, exactly as actions/checkout's does.
+describe('unit · release-due · refreshing tags moves no branch', () => {
+  test('a new tag arrives and origin/main stays the base this checkout was given', async () => {
+    const { git, land } = await released();
+    const base = (await git(['rev-parse', 'refs/remotes/origin/main'])).trim();
+    await git(['checkout', '--quiet', '-b', 'later']);
+    await land({ 'packages/core/src/b.ts': 'export const b = 2;\n' }, 'feat: b (#2)');
+    await git(['tag', '-a', 'v1.1.0', '-m', 'v1.1.0']);
+    await git(['push', '--quiet', 'origin', 'later:refs/heads/main', 'v1.1.0']);
+    await git(['tag', '-d', 'v1.1.0']);
+    await git(['update-ref', 'refs/remotes/origin/main', base]);
+
+    expect(await refreshTags((await git(['rev-parse', '--show-toplevel'])).trim())).toBeUndefined();
+    expect((await git(['rev-parse', 'refs/remotes/origin/main'])).trim()).toBe(base);
+    expect((await git(['tag', '--list', 'v1.1.0'])).trim()).toBe('v1.1.0');
   });
 });
