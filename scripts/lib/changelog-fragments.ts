@@ -161,7 +161,7 @@ export function fragmentFindings(fragments: readonly Fragment[]): readonly Findi
       {
         code: 'X_CHANGELOG_FRAGMENT_INVALID',
         cause: `${fragment.path} is not a changelog fragment: ${one.problem}, so it would never reach ${CHANGELOG_PATH}'s [Unreleased]`,
-        fix: `cat ${fragment.path}   # then write it as one heading and its bullets: "### Fixed", a blank line, "- what a user sees"`,
+        fix: 'bun run changelog-check --json   # then rewrite the fragment `at` names as one heading and its bullets: "### Fixed", a blank line, "- what a user sees"',
         at: `${fragment.path}:1`,
       },
     ];
