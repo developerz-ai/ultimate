@@ -154,7 +154,7 @@ export { retainInvalid } from './lifecycle-errors';
 export type { DbSubscription, ListeningClient } from './listen';
 export { canListen } from './listen';
 export type { LocalSettings } from './local-settings';
-export { setLocal } from './local-settings';
+export { beginBatch, beginWith, setLocal } from './local-settings';
 export type {
   AppliedMigration,
   LedgerRow,
@@ -266,13 +266,19 @@ export {
   unretiredColumnsIn,
 } from './rolling';
 export { migrationRollingUnsafe } from './rolling-errors';
-export { rowSecureClient } from './row-secure-client';
+export { rowSecureClient, rowSecureClientWithReach } from './row-secure-client';
 export { CROSS_TENANT_SETTING, enableRowSecuritySql } from './row-security';
 export { holdMigratorRole } from './row-security-migrator';
+export type { RowSecurityReach } from './row-security-reach';
+export { reachesRowSecurity } from './row-security-reach';
+export { rowSecurityReachOf } from './row-security-reach-catalog';
+export type { RowSecurityReachWatch } from './row-security-reach-live';
+export { watchRowSecurityReach } from './row-security-reach-live';
 export type { RowSecurityRole } from './row-security-role';
 export { assertRowSecurityBinds } from './row-security-role';
 export { APP_ROLE, MIGRATOR_ROLE, rowSecurityRolesSql, serveAsAppRole } from './row-security-roles';
 export { sameTenantKeyName } from './same-tenant';
+export { announceSchemaChange, SCHEMA_CHANGED_CHANNEL } from './schema-changed';
 export { SIBLING_SCOPE_WAIT_MS } from './sibling-turn';
 export type { SlowStatementLogOptions } from './slow-statement-log';
 export {
@@ -284,8 +290,9 @@ export { snapshotJson } from './snapshot-json';
 export { parseSnapshot } from './snapshot-parse';
 export type { SqlFragment } from './sql';
 export { identifier, join, literal, raw, shellInertIdentifier, sql } from './sql';
-export { stripSqlNoise } from './sql-noise';
+export { stripSqlNoise, stripSqlNoiseKeepingIdentifiers } from './sql-noise';
 export { dollarTagAt, endOfBlockComment } from './sql-scan';
+export { statementTables } from './sql-tables';
 export type { DbSqlStateCode } from './sqlstate';
 export { DB_SQLSTATE_CODES, isRetryableState, SQLSTATE, sqlState } from './sqlstate';
 export type { StatementBoundOptions } from './statement-bound';

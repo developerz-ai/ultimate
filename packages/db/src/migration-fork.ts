@@ -6,7 +6,15 @@
 // sidecar is wrong. Taking it at its word made `drift` ask for a second `create table`.
 
 import type { SchemaDescription } from './introspect';
-import { apply, byName, type Fold, key, overlay, partsOf } from './migration-fork-fold';
+import {
+  apply,
+  byName,
+  type Fold,
+  indexDroppedBy,
+  key,
+  overlay,
+  partsOf,
+} from './migration-fork-fold';
 import { forkEventsOf } from './migration-fork-sql';
 import type { Migration } from './migration-ledger';
 
@@ -28,6 +36,20 @@ export interface ForkStale {
   readonly droppedBy: string;
 }
 
+/** An index the chain dropped and no later `create index` rebuilt, still in the newest sidecar. */
+export interface ForkStaleIndex {
+  readonly table: string;
+  readonly name: string;
+  readonly droppedBy: string;
+}
+
+/** A bare-name `drop index` or `alter index` that more than one schema's index could answer. */
+export interface ForkUnresolvedIndex {
+  readonly name: string;
+  /** The migration whose `up` names it. */
+  readonly by: string;
+}
+
 /** Created twice with no guard: `again` fails on any database that ran `first`. */
 export interface ForkCollision {
   readonly kind: 'table' | 'column';
@@ -43,6 +65,10 @@ export interface MigrationFork {
   readonly merged: SchemaDescription;
   readonly lost: readonly ForkLoss[];
   readonly stale: readonly ForkStale[];
+  /** Always set by `migrationFork`; optional so a `MigrationFork` built before it still types. */
+  readonly staleIndexes?: readonly ForkStaleIndex[];
+  /** Set by `migrationFork` when non-empty: a merge cannot tell which index these statements drop. */
+  readonly unresolvedIndexes?: readonly ForkUnresolvedIndex[];
   readonly collisions: readonly ForkCollision[];
 }
 
@@ -95,6 +121,22 @@ function staleFrom(fold: Fold, newest: SchemaDescription): readonly ForkStale[] 
   return stale;
 }
 
+/** The dropping migration's own sidecar may record its index: its concurrent follow-up rebuilds it. */
+function staleIndexesFrom(
+  fold: Fold,
+  newest: SchemaDescription,
+  newestId: string,
+): readonly ForkStaleIndex[] {
+  return newest.tables.flatMap((table) =>
+    table.indexes.flatMap((index) => {
+      const droppedBy = indexDroppedBy(fold, table.schema, index.name);
+      return droppedBy === undefined || droppedBy === newestId
+        ? []
+        : [{ table: table.name, name: index.name, droppedBy }];
+    }),
+  );
+}
+
 /**
  * The fork in `migrations`, or `undefined` for a chain that agrees with itself.
  *
@@ -111,24 +153,32 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
   const fold: Fold = {
     tables: new Map(),
     views: new Map(),
+    viewSchemas: new Map(),
+    built: new Map(),
     recordedBy: new Map(),
     gone: new Map(),
     collisions: [],
+    unresolved: [],
   };
   for (const migration of ordered) {
     if (migration.snapshot === undefined) {
       fold.tables.clear();
       fold.views.clear();
+      fold.viewSchemas.clear();
+      fold.built.clear();
       fold.gone.clear();
       fold.recordedBy.clear();
       continue;
     }
-    for (const event of forkEventsOf(migration.up)) apply(fold, event, migration.id);
-    overlay(fold, migration.snapshot, migration.id);
+    const { snapshot } = migration;
+    for (const event of forkEventsOf(migration.up)) apply(fold, event, migration.id, snapshot);
+    overlay(fold, snapshot, migration.id);
   }
   const lost = lostFrom(fold, newest.snapshot, newest.id);
   const stale = staleFrom(fold, newest.snapshot);
-  if (lost.length === 0 && stale.length === 0 && fold.collisions.length === 0) return undefined;
+  const staleIndexes = staleIndexesFrom(fold, newest.snapshot, newest.id);
+  const clean = lost.length === 0 && stale.length === 0 && staleIndexes.length === 0;
+  if (clean && fold.collisions.length === 0) return undefined;
   const views = [...fold.views.values()].sort(byName);
   return {
     newest: newest.id,
@@ -138,6 +188,8 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     },
     lost,
     stale,
+    staleIndexes,
+    ...(fold.unresolved.length === 0 ? {} : { unresolvedIndexes: fold.unresolved }),
     collisions: fold.collisions,
   };
 }

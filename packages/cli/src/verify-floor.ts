@@ -13,8 +13,6 @@ import type { ExerciseFloor } from './exercise-floor';
 import { EXERCISE_FIELD, readExerciseFloor } from './exercise-floor';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
-import type { StepTimeouts } from './verify-deadline';
-import { readStepTimeouts, STEP_TIMEOUT_FIELD } from './verify-deadline';
 import type { GuardBaseline } from './verify-guard-baseline';
 import { GUARD_BASELINE_FIELD, readGuardBaseline } from './verify-guard-baseline';
 import type { LocalOnlyReasons } from './verify-local-only';
@@ -22,6 +20,8 @@ import { LOCAL_ONLY_FIELD, readLocalOnly } from './verify-local-only';
 import type { SkipCeiling } from './verify-skip-ceiling';
 import { readSkipCeiling, SKIP_CEILING_FIELD } from './verify-skip-ceiling';
 import { GATE_COMMAND, VERIFY_STEP_NAMES } from './verify-step';
+import type { StepTimeouts } from './verify-step-deadline';
+import { readStepTimeouts, STEP_TIMEOUT_FIELD } from './verify-step-deadline';
 import type { SkipReasons } from './verify-strict';
 import { readStrict, SKIP_FIELD, STRICT_FIELD } from './verify-strict';
 
@@ -63,7 +63,7 @@ export interface VerifyFloor {
   readonly isolate?: boolean;
   /**
    * A step's own deadline in milliseconds, beating its class's declared number
-   * (`verify-deadline.ts`). A step past it is `X_VERIFY_STEP_TIMEOUT`, by name.
+   * (`verify-step-deadline.ts`). A step past it is `X_VERIFY_STEP_TIMEOUT`, by name.
    */
   readonly stepTimeoutMs?: StepTimeouts;
   /**

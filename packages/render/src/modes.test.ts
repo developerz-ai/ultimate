@@ -4,7 +4,7 @@ import type { RenderMode } from '@ultimat3/core';
 import { RENDER_MODES } from '@ultimat3/core';
 import { RouteModeInvalidError } from './errors';
 import { assertModeInvariants, defaultHydrate, MODE_SPECS } from './modes';
-import { clearRoutes, registerRoute } from './registry';
+import { clearRoutes, describePages, registerRoute, routeEntries } from './registry';
 import type { RouteConfig, RouteGuard, RouteMetaFn } from './route';
 import { defineRoute } from './route';
 import { SURFACE_SPECS } from './surfaces';
@@ -226,6 +226,80 @@ describe('surface-level mode rules', () => {
       expect(fixOf(thrown)).toBe("budget: { js: '10kb' }");
     },
   );
+
+  describe('budget.params: the values a route with path params is weighed at', () => {
+    const register = (file: string, budget: unknown, extra: Partial<RouteConfig> = {}): unknown => {
+      clearRoutes();
+      const config = defineRoute({
+        render: 'ssr',
+        offline: 'network-only',
+        hydrate: 'never',
+        budget: budget as { js: string },
+        meta,
+        ...extra,
+      });
+      try {
+        registerRoute({ file, config });
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    };
+    const POST = 'apps/web/app/posts/[slug]/page.tsx';
+
+    test('one string per param of the path registers, on an ssr route that cannot prerender', () => {
+      expect(register(POST, { js: '10kb', params: { slug: 'x' } })).toBeUndefined();
+    });
+
+    test('registration keeps its own frozen copy: a later edit to the caller`s object changes nothing', () => {
+      const params: Record<string, string> = { slug: 'x' };
+      register(POST, { js: '10kb', params });
+      delete params['slug'];
+      params['other'] = 'y';
+      expect(routeEntries()[0]?.config.budget.params).toEqual({ slug: 'x' });
+      expect(Object.isFrozen(routeEntries()[0]?.config.budget.params)).toBe(true);
+      expect(describePages()[0]?.budgetParams).toEqual({ slug: 'x' });
+    });
+
+    test('the descriptor carries the values when declared and omits the key otherwise', () => {
+      register(POST, { js: '10kb', params: { slug: 'x' } });
+      expect(describePages()[0]?.budgetParams).toEqual({ slug: 'x' });
+      register(POST, { js: '10kb' });
+      expect(describePages()[0]).not.toHaveProperty('budgetParams');
+    });
+
+    test.each([
+      ['a missing param', { slug: 'x' }, 'apps/web/app/posts/[slug]/[part]/page.tsx'],
+      ['a stranger', { slug: 'x', other: 'y' }, POST],
+      ['an empty value', { slug: '' }, POST],
+      ['a non-string value', { slug: 1 }, POST],
+      ['an array', ['x'], POST],
+    ])('%s is refused with the edit that fixes it', (_label, params, file) => {
+      const thrown = register(file, { js: '10kb', params });
+      expect(thrown).toBeInstanceOf(RouteModeInvalidError);
+      expect(fixOf(thrown)).toContain("params: { slug: 'a-real-slug'");
+    });
+
+    test('a path with no params has nothing to give a value to', () => {
+      const thrown = register('apps/web/app/posts/page.tsx', { js: '60kb', params: { a: 'b' } });
+      expect(thrown).toBeInstanceOf(RouteModeInvalidError);
+      expect(String((thrown as { cause?: unknown }).cause)).toContain('no path params');
+      // The fix removes params and nothing else: the declared ceiling stays.
+      expect(fixOf(thrown)).toStartWith("budget: { js: '60kb' }");
+    });
+
+    test('beside prerender it is refused: the build weighs what prerender lists', () => {
+      const thrown = register(
+        'apps/web/site/posts/[slug]/page.tsx',
+        { js: '10kb', params: { slug: 'x' } },
+        { render: 'static', offline: 'precache', prerender: () => [{ slug: 'a' }] },
+      );
+      expect(thrown).toBeInstanceOf(RouteModeInvalidError);
+      expect(String((thrown as { cause?: unknown }).cause)).toContain(
+        'both prerender and budget.params',
+      );
+    });
+  });
 });
 
 /**

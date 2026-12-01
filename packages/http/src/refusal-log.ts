@@ -12,12 +12,32 @@ export type RefusalLogLevel = 'error' | 'warn' | 'info' | 'debug';
 export const ROUTINE_REFUSAL_WINDOW_MS = 60_000;
 
 /**
- * route + code → when its last `info` line was written (`performance.now()`). Bounded by the route
- * table times the code registry; the ceiling below is the belt for a table nobody expected, never a
- * tuning knob. Keyed by the code too, so a 401 on a route never hides the first 404 on it.
+ * route + code → when its last `info` line was written (`performance.now()`), held in the order those
+ * lines were written. Bounded by the route table times the code registry; the ceiling is the belt
+ * for a table nobody expected, never a tuning knob. Keyed by the code too, so a 401 on a route never
+ * hides the first 404 on it.
  */
 const lastInfo = new Map<string, number>();
-const MAX_ROUTES = 4_096;
+
+/**
+ * The most route + code windows held at once. A pair past it first drops every window that has
+ * already expired; only when all of them are live does it drop the OLDEST one, which may then log
+ * at `info` again inside its minute. The promise holds for up to this many pairs a minute.
+ */
+export const REFUSAL_WINDOW_KEYS = 4_096;
+
+/** Make room for one more window: the expired ones first, else the oldest live one. */
+const makeRoom = (nowMs: number): void => {
+  let dropped = false;
+  for (const [key, at] of lastInfo) {
+    if (nowMs - at < ROUTINE_REFUSAL_WINDOW_MS) break;
+    lastInfo.delete(key);
+    dropped = true;
+  }
+  if (dropped) return;
+  const oldest = lastInfo.keys().next();
+  if (oldest.done !== true) lastInfo.delete(oldest.value);
+};
 
 const refusals = () =>
   counter('http_refusals_total', {
@@ -49,7 +69,9 @@ export const refusalLogLevel = (line: RefusalLine): RefusalLogLevel => {
   const key = `${line.route}\u0000${line.code}`;
   const last = lastInfo.get(key);
   if (last !== undefined && line.nowMs - last < ROUTINE_REFUSAL_WINDOW_MS) return 'debug';
-  if (lastInfo.size >= MAX_ROUTES) lastInfo.clear();
+  // Re-inserted at the back, so the map stays in the order its `info` lines were written.
+  lastInfo.delete(key);
+  if (lastInfo.size >= REFUSAL_WINDOW_KEYS) makeRoom(line.nowMs);
   lastInfo.set(key, line.nowMs);
   return 'info';
 };

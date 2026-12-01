@@ -116,6 +116,8 @@ describe('unit · exercise findings', () => {
     expect(report.seed).toBe(7);
     expect(report.counts.unreached).toBe(1);
     expect(report.records).toHaveLength(4);
+    // A reader comparing `statements` with a budget is told it is a floor under row security.
+    expect(report.statementsCounted).toContain("without row security's framing");
   });
 
   test('the table has one row per record, unreached first', () => {

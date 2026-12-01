@@ -3,6 +3,7 @@
 // when the connecting role may not do either. Driven by a scripted connection; the real-server
 // half is `pg-replication.live.test.ts`.
 import { describe, expect, test } from 'bun:test';
+import { singleLine } from '@ultimat3/core';
 import { ReplicationFailedError } from './errors';
 import type { PgRows } from './pg-connection';
 import { ensurePublication } from './pg-publication';
@@ -13,6 +14,8 @@ interface Script {
   readonly members?: readonly string[];
   /** A statement starting with this prefix answers a server error. */
   readonly refuse?: string;
+  /** Partitions below an entity that reach no WAL: `[name, 'u']` UNLOGGED, `[name, 'x']` foreign. */
+  readonly unpublishable?: readonly (readonly [string, 'u' | 'x'])[];
 }
 
 const scripted = (script: Script) => {
@@ -31,7 +34,14 @@ const scripted = (script: Script) => {
         );
       }
       if (sql.includes('pg_publication_tables')) {
-        return Promise.resolve((script.members ?? []).map((name) => [name]));
+        return Promise.resolve([
+          ...(script.members ?? []).map((name) => [name]),
+          ...(script.unpublishable ?? []).map(([name, kind]) => [name, kind]),
+        ]);
+      }
+      // The create path's own question, asked before there is a members query to carry it.
+      if (sql.includes('pg_partition_tree') && sql.includes("'u'")) {
+        return Promise.resolve((script.unpublishable ?? []).map(([name, kind]) => [name, kind]));
       }
       if (sql.includes('pg_publication')) {
         return Promise.resolve(script.members === undefined ? [] : [['1']]);
@@ -120,5 +130,77 @@ describe('ensurePublication', () => {
     );
     expect((error as { code?: string }).code).toBe('X_REPLICATION_FAILED');
     expect(connection.sent).toEqual([]);
+  });
+
+  // A partition whose writes reach no WAL is refused whatever the publication carries; the fix line
+  // makes an UNLOGGED one logged, asks for a reviewed replacement of a foreign one, and shows a
+  // control character in a name as an escape, so a line break never ends its `--` comment early.
+  test.each([
+    ['LF', '\n', '\\u000a'],
+    ['CR', '\r', '\\u000d'],
+    ['NEL', '\u0085', '\\u0085'],
+    ['LINE SEPARATOR', '\u2028', '\\u2028'],
+    ['PARAGRAPH SEPARATOR', '\u2029', '\\u2029'],
+  ])(
+    'an UNLOGGED and a foreign partition named with %s are refused, the fix runnable and one line of comment',
+    async (_name, raw, escaped) => {
+      const unlogged = `"p_2026${raw}x"`;
+      const foreign = `"p_2027${raw}SELECT 1;--"`;
+      const error = (await failure(
+        ensurePublication(
+          scripted({
+            members: ['posts'],
+            unpublishable: [
+              [unlogged, 'u'],
+              [foreign, 'x'],
+            ],
+          }),
+          'x_changes',
+          new Set(['posts']),
+        ),
+      )) as ReplicationFailedError;
+      // The statement keeps the quoted identifier as Postgres spelled it, under only the one
+      // single-line escape every error's fix carries: it is the table's name, not a display of it.
+      expect(error.fix.startsWith(`ALTER TABLE ${singleLine(unlogged)} SET LOGGED; -- `)).toBe(
+        true,
+      );
+      expect(error.fix).not.toContain('DROP FOREIGN');
+      const comment = error.fix.slice(error.fix.indexOf(' -- '));
+      expect(comment).not.toContain(raw);
+      expect(comment).toContain(`"p_2027${escaped}SELECT 1;--"`);
+      const text = (error as { cause?: string }).cause ?? '';
+      expect(text).toContain(`UNLOGGED partitions ("p_2026${escaped}x")`);
+      expect(text).toContain(`foreign-table partitions ("p_2027${escaped}SELECT 1;--")`);
+      expect(text).not.toContain(raw);
+    },
+  );
+
+  // A name holding a line break and one spelled with the six characters `\u000a` are two tables:
+  // the operator must be able to tell which one to replace.
+  test('a literal backslash in a name is shown escaped, never as a line break would be', async () => {
+    const error = (await failure(
+      ensurePublication(
+        scripted({
+          members: ['posts'],
+          unpublishable: [
+            ['"p_\n"', 'x'],
+            ['"p_\\u000a"', 'x'],
+          ],
+        }),
+        'x_changes',
+        new Set(['posts']),
+      ),
+    )) as ReplicationFailedError;
+    const text = (error as { cause?: string }).cause ?? '';
+    expect(text).toContain('foreign-table partitions ("p_\\u000a", "p_\\\\u000a")');
+  });
+
+  test('a publication that does not exist yet is refused before the CREATE', async () => {
+    const connection = scripted({ unpublishable: [['p_2026', 'u']] });
+    const error = (await failure(
+      ensurePublication(connection, 'x_changes', new Set(['posts'])),
+    )) as ReplicationFailedError;
+    expect(error.fix).toContain('ALTER TABLE p_2026 SET LOGGED;');
+    expect(connection.sent.some((sql) => sql.startsWith('CREATE PUBLICATION'))).toBe(false);
   });
 });

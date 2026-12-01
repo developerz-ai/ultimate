@@ -1688,7 +1688,7 @@ Verbatim from [`packages/cli/CLAUDE.md`](../../packages/cli/CLAUDE.md), which ke
 
 | | |
 |---|---|
-| `verify-deadline.ts` / `verify-stalled.ts` / `verify-progress.ts` | a step past its deadline is `X_VERIFY_STEP_TIMEOUT`: its children carry `ULTIMATE_VERIFY_STEP` and are killed by that tag; the finding names the test file `bun test` had not finished (`at`, `meta.inFlight`) and its `fix:` runs that file; any render streams step lines + a heartbeat to stderr. A `fix:` names `ctx.command` — `bun run verify` at the framework root |
+| `verify-step-deadline.ts` / `verify-deadline.ts` / `verify-failed-runs.ts` / `verify-stalled.ts` / `verify-progress.ts` | a step past its deadline is `X_VERIFY_STEP_TIMEOUT`: its children carry `ULTIMATE_VERIFY_STEP` and are killed by that tag. A step that made no progress names the test file `bun test` had not finished (`at`, `meta.inFlight[].stuck`) and its `fix:` runs that file, as `./<path>`; a step that outgrew its deadline (runs still finishing) names none — `at` and `stuck` are empty, the files the stop cut are `meta.inFlight[].interrupted`, and its `fix:` runs the step wider or raises `stepTimeoutMs` above the declared number (`meta.declaredMs`; `deadlineMs` is it paced, `capped` past the longest timer). Tests a `bun test` run failed before the stop are `X_TEST_FAILED` beside it; the step's output is one 4,000-character tail, at least half of it the red runs' when the stopped ones printed too. Any render streams step lines + a heartbeat to stderr. A `fix:` names `ctx.command` — `bun run verify` at the framework root |
 
 ### Gate steps (`x verify`)
 
