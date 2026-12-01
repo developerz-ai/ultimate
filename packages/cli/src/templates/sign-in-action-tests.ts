@@ -55,7 +55,8 @@ const formPost = async ${signature} => {
   // The redirect carries the submission's id (\`?x_answer=\`), which names its flash cookie: where it lands is the rest.
   // Only a path on this site is read that way; anything else is compared as written.
   const to = response.headers.get('location');
-  const where = to?.startsWith('/') === true && !to.startsWith('//') ? new URL(to, 'https://app.test') : null;
+  const local = to !== null && to.startsWith('/') && !to.startsWith('//');
+  const where = local ? new URL(to, 'https://app.test') : null;
   where?.searchParams.delete('x_answer');
   const landed = {
     status: response.status,
