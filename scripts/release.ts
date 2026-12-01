@@ -8,13 +8,14 @@
 //   bun run scripts/release.ts --bump minor --rehearse   (CI: the bump minus the changelog, uncommitted)
 
 // why: Bun ships no path joiner.
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { SEMVER } from '@ultimat3/cli';
 import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
-import { fragmentRefusals, removeFragments } from './lib/changelog-fragment-release';
+import { fragmentRefusals } from './lib/changelog-fragment-preflight';
+import { removeFragments } from './lib/changelog-fragment-release';
 import { foldFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
@@ -29,6 +30,7 @@ import { releaseInvocation, repinFrameworkDeps, setOwnVersion } from './lib/rele
 import { badFlagFinding, isBump, RELEASE_FLAGS, readReleaseVersion } from './lib/release-version';
 import {
   performReleaseWrites,
+  type ReleaseWrite,
   releaseCheckFindings,
   stampReleaseFiles,
 } from './lib/release-writes';
@@ -288,6 +290,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   }
 
   let kept: readonly Finding[] = [];
+  let cleanup: readonly ReleaseWrite[] = [];
   if (!dryRun) {
     // Own version for the published manifests, pins for all; then the Helm chart, which is not a
     // workspace — `appVersion` is the default `image.tag`, so a chart left behind names an image tag
@@ -346,7 +349,19 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     // Promoted into the release file above, so no fragment may stay to be promoted twice. A
     // rehearsal promotes nothing, so it removes nothing.
     // A fragment edited while the release ran is kept, and said: the run goes on, not ok.
-    if (!rehearse) kept = await removeFragments(root, read.fragments);
+    // Moved, never deleted: an editor's late save through an open note lands in the kept copy.
+    if (!rehearse) {
+      const removed = await removeFragments(
+        root,
+        read.fragments,
+        await fragmentCopies(root, run, version),
+      );
+      kept = removed.findings;
+      if (removed.keptIn !== undefined) {
+        const detail = `${String(removed.moved)} promoted fragment(s) moved to ${removed.keptIn}, recoverable from there`;
+        cleanup = [{ kind: 'fragments', at: removed.keptIn, facts: removed.moved, detail }];
+      }
+    }
   }
 
   // AFTER the manifests, never before: all three of these are derived from what the loop above
@@ -354,7 +369,10 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   const written = dryRun
     ? { writes: [], findings: [] }
     : await (deps.performWrites ?? performReleaseWrites)(root, version, date);
-  const performed = { ...written, findings: [...written.findings, ...kept] };
+  const performed = {
+    writes: [...written.writes, ...cleanup],
+    findings: [...written.findings, ...kept],
+  };
   // Last of the derived files: the public API lock, the surface read above at this version, so the
   // next release's breaks are judged against this one.
   const apiLock = dryRun
@@ -380,6 +398,20 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     security,
   };
   return releaseDoneResult(done, rehearse ? undefined : (argv) => run(argv, { cwd: root }));
+}
+
+/**
+ * Where this release keeps the fragments it promoted: a fresh directory under the git dir (a
+ * worktree's own), so the copies sit outside the tree and no status lists them.
+ */
+async function fragmentCopies(
+  root: string,
+  run: ReleaseDeps['run'],
+  version: string,
+): Promise<string> {
+  const path = await run(['git', 'rev-parse', '--git-path', 'changes-released'], { cwd: root });
+  const base = path.ok ? path.output.trim() : '.git/changes-released';
+  return `${isAbsolute(base) ? base : join(root, base)}/v${version}-`;
 }
 
 /** A flag this script does not declare: refused before anything is decided, `--check` included. */

@@ -1,14 +1,14 @@
-// The release's two acts on `.changes/`: before any file moves, what refuses a fragment (unread,
-// untracked, or not the blob git holds) and the committed text each verified one folds as; after
-// the bump, the removal of what it promoted, which never deletes through a link, never clobbers a
-// note written meanwhile, and never throws.
+// The release's last act on `.changes/`, after the bump: what it promoted leaves the tree into a
+// recoverable copy, never deleted, never moved through a link or a directory swapped since it was
+// checked, never over a note written meanwhile, and never with a throw. The checks before any file
+// moves are `changelog-fragment-preflight.ts`.
 
-// why: Bun has no atomic rename, no link calls (the no-clobber move), no access check, no delete.
+// why: Bun has no atomic rename, no link calls (the no-clobber move), no chmod, no temp directory.
 import {
-  accessSync,
-  constants,
+  chmodSync,
   linkSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readlinkSync,
   renameSync,
@@ -16,14 +16,8 @@ import {
   rmSync,
   symlinkSync,
 } from 'node:fs';
-import {
-  CHANGES_DIR,
-  errorCode,
-  type Fragment,
-  fragmentFindings,
-  lstatSafe,
-  refusalOf,
-} from './changelog-fragments';
+import { dirname } from 'node:path';
+import { CHANGES_DIR, errorCode, type Fragment, lstatSafe, refusalOf } from './changelog-fragments';
 import type { Finding } from './log';
 
 /** Where the release holds `.changes/` while it removes what it promoted: beside it, by this pid. */
@@ -32,109 +26,209 @@ const claimOf = (root: string): string => `${root}/${CHANGES_DIR}.releasing-${St
 export interface RemoveOptions {
   /** Runs once `.changes/` is claimed: where a test stands to act as an editor would, mid-cleanup. */
   readonly afterClaim?: () => void | Promise<void>;
+  /** Runs before each move, ahead of its re-check: where a test swaps a directory for a link. */
+  readonly beforeMove?: (from: string) => void | Promise<void>;
+}
+
+export interface FragmentCleanup {
+  readonly findings: readonly Finding[];
+  /** The directory the promoted fragments were moved into; none when nothing was moved. */
+  readonly keptIn: string | undefined;
+  readonly moved: number;
 }
 
 /**
- * The release's last changelog act: the fragments it promoted are gone with it. `.changes/` is
- * first CLAIMED — renamed, one atomic step, to a name only this run uses — so nothing resolves the
- * path again between a check and a delete: a `.changes` swapped for a link is moved as the link
- * and restored untouched, and an editor saving a note mid-cleanup writes into a fresh `.changes/`
- * this run never deletes from. In the claim, a fragment whose text is still the text read is
- * removed; what is left goes back without overwriting anything (`restoreClaim`). Nothing here
- * throws: a step the filesystem refuses is a finding too.
+ * A real directory as first seen. Node has no `openat`, so no handle can be held: each step inside
+ * one re-reads the path and goes on only while it is this same directory, never a link.
+ */
+interface Pin {
+  readonly path: string;
+  readonly dev: number;
+  readonly ino: number;
+  readonly mode: number;
+}
+
+const pinOf = (path: string): Pin | undefined => {
+  const entry = lstatSafe(path);
+  if (entry === undefined || refusalOf(entry) !== undefined) return undefined;
+  return { path, dev: entry.dev, ino: entry.ino, mode: entry.mode };
+};
+
+const stillPinned = (...pins: readonly Pin[]): boolean =>
+  pins.every((pin) => {
+    const now = pinOf(pin.path);
+    return now !== undefined && now.dev === pin.dev && now.ino === pin.ino;
+  });
+
+const textOf = async (path: string): Promise<string | undefined> => {
+  try {
+    return await Bun.file(path).text();
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The release's last changelog act: the fragments it promoted leave `.changes/` for a fresh
+ * directory `<keepUnder>XXXXXX` (the release names one under the git dir). Moved, not deleted: an
+ * editor that opened a note before the claim and saves through its descriptor writes into that copy,
+ * which survives. `.changes/` is first CLAIMED — renamed, one atomic step, to a name only this run
+ * uses — so an editor saving a note mid-cleanup writes into a fresh `.changes/` this run never takes
+ * from, and a `.changes` swapped for a link is moved as the link and restored untouched. In the
+ * claim, a fragment whose text is still the text read is moved out; what is left goes back without
+ * overwriting anything (`restoreClaim`). Nothing here throws: a refused step is a finding too.
  */
 export async function removeFragments(
   root: string,
   fragments: readonly Fragment[],
+  keepUnder: string,
   options: RemoveOptions = {},
-): Promise<readonly Finding[]> {
+): Promise<FragmentCleanup> {
   const promoted = fragments.filter((one) => one.unreadable === undefined);
-  if (promoted.length === 0) return [];
+  if (promoted.length === 0) return { findings: [], keptIn: undefined, moved: 0 };
+  let keep: Pin | undefined;
+  let made = 'it is not a directory';
+  try {
+    mkdirSync(dirname(keepUnder), { recursive: true });
+    keep = pinOf(mkdtempSync(keepUnder));
+  } catch (error) {
+    made = errorCode(error);
+  }
+  if (keep === undefined) {
+    const why = `could not be moved out: ${keepUnder}* was not made (${made})`;
+    return { findings: [keptFinding(CHANGES_DIR, why)], keptIn: undefined, moved: 0 };
+  }
+  const copies = keep;
+  const done = (findings: readonly Finding[], moved: number): FragmentCleanup => {
+    // An empty copy directory is no record: taken when nothing went in, and left when anything did.
+    if (moved === 0) removeEmpty(copies);
+    return { findings, keptIn: moved > 0 ? copies.path : undefined, moved };
+  };
   const claim = claimOf(root);
   try {
     renameSync(`${root}/${CHANGES_DIR}`, claim);
   } catch (error) {
-    return [keptFinding(CHANGES_DIR, `could not be claimed for cleanup (${errorCode(error)})`)];
+    return done([keptFinding(CHANGES_DIR, `could not be claimed (${errorCode(error)})`)], 0);
+  }
+  const pin = pinOf(claim);
+  if (pin === undefined) {
+    if (lstatSafe(claim) === undefined) return done([], 0);
+    const back = moveNoClobber(claim, `${root}/${CHANGES_DIR}`, claim, CHANGES_DIR);
+    return done(
+      [keptFinding(CHANGES_DIR, 'is no longer the directory the release read'), ...back],
+      0,
+    );
   }
   await options.afterClaim?.();
-  const claimed = lstatSafe(claim);
-  if (claimed === undefined) return [];
-  if (refusalOf(claimed) !== undefined) {
-    const back = moveNoClobber(claim, `${root}/${CHANGES_DIR}`, claim, CHANGES_DIR);
-    return [keptFinding(CHANGES_DIR, 'is no longer the directory the release read'), ...back];
-  }
   const kept: Finding[] = [];
+  let moved = 0;
   for (const fragment of promoted) {
-    const at = `${claim}/${fragment.path.slice(CHANGES_DIR.length + 1)}`;
+    const name = fragment.path.slice(CHANGES_DIR.length + 1);
+    const at = `${claim}/${name}`;
+    if (!stillPinned(pin)) return done([...kept, replacedFinding(claim)], moved);
     const entry = lstatSafe(at);
     if (entry === undefined) continue;
-    let same = false;
-    try {
-      same =
-        refusalOf(entry, 'file') === undefined && (await Bun.file(at).text()) === fragment.text;
-      if (same) rmSync(at);
-    } catch (error) {
-      kept.push(keptFinding(fragment.path, `could not be removed (${errorCode(error)})`));
+    const same = refusalOf(entry, 'file') === undefined && (await textOf(at)) === fragment.text;
+    if (!same) {
+      kept.push(keptFinding(fragment.path, 'changed while the release ran'));
       continue;
     }
-    if (!same) kept.push(keptFinding(fragment.path, 'changed while the release ran'));
+    await options.beforeMove?.(at);
+    if (!stillPinned(pin, copies)) return done([...kept, replacedFinding(claim)], moved);
+    const copy = `${copies.path}/${name}`;
+    try {
+      // Into a directory this run made: no name there to overwrite.
+      renameSync(at, copy);
+      moved += 1;
+    } catch (error) {
+      kept.push(keptFinding(fragment.path, `could not be moved out (${errorCode(error)})`));
+      continue;
+    }
+    // A save that landed between the read and the move is in the copy: it goes back, and is said.
+    if ((await textOf(copy)) !== fragment.text) {
+      moved -= 1;
+      kept.push(keptFinding(fragment.path, 'changed while the release ran'));
+      kept.push(
+        ...(stillPinned(pin)
+          ? moveNoClobber(copy, at, copies.path, fragment.path)
+          : [strandedFinding(fragment.path, copies.path, 'the claim was replaced')]),
+      );
+    }
   }
-  return [...kept, ...restoreClaim(root, claim)];
+  return done([...kept, ...(await restoreClaim(root, pin, options))], moved);
 }
 
 /**
  * What is left in the claim goes back under `.changes/`, beside anything written there meanwhile:
  * each entry moved without overwriting, so a note saved since the claim always survives, and a
- * name both hold leaves the release's copy in the claim, named. Never throws.
+ * name both hold leaves the release's copy in the claim, named. A `.changes/` this run recreates
+ * takes the claim's mode, so a private directory stays private. Never throws.
  */
-function restoreClaim(root: string, claim: string): readonly Finding[] {
+async function restoreClaim(
+  root: string,
+  claim: Pin,
+  options: RemoveOptions,
+): Promise<readonly Finding[]> {
   let left: string[];
   try {
-    left = readdirSync(claim);
+    if (!stillPinned(claim)) return [replacedFinding(claim.path)];
+    left = readdirSync(claim.path);
   } catch (error) {
-    return [
-      strandedFinding(CHANGES_DIR, claim, `the claim could not be listed (${errorCode(error)})`),
-    ];
+    const why = `the claim could not be listed (${errorCode(error)})`;
+    return [strandedFinding(CHANGES_DIR, claim.path, why)];
   }
+  if (left.length === 0) return removeEmpty(claim);
   const dir = `${root}/${CHANGES_DIR}`;
-  if (left.length > 0) {
-    try {
-      mkdirSync(dir);
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST') {
-        return [
-          strandedFinding(CHANGES_DIR, claim, `it could not be recreated (${errorCode(error)})`),
-        ];
-      }
+  try {
+    // Owner-only until it is ours and checked, then the claim's own mode.
+    mkdirSync(dir, { mode: 0o700 });
+    if (pinOf(dir) !== undefined) chmodSync(dir, claim.mode & 0o7777);
+  } catch (error) {
+    if (errorCode(error) !== 'EEXIST') {
+      const why = `it could not be recreated (${errorCode(error)})`;
+      return [strandedFinding(CHANGES_DIR, claim.path, why)];
     }
+  }
+  const dest = pinOf(dir);
+  if (dest === undefined) {
     const now = lstatSafe(dir);
     const refused = now === undefined ? 'it is gone' : refusalOf(now);
-    if (refused !== undefined) {
-      return [
-        strandedFinding(CHANGES_DIR, claim, `it was replaced during the release: ${refused}`),
-      ];
-    }
+    const why = `it was replaced during the release: ${refused ?? 'it is gone'}`;
+    return [strandedFinding(CHANGES_DIR, claim.path, why)];
   }
-  const stranded = left.flatMap((name) =>
-    moveNoClobber(`${claim}/${name}`, `${dir}/${name}`, claim, `${CHANGES_DIR}/${name}`),
-  );
-  if (stranded.length > 0) return stranded;
+  const stranded: Finding[] = [];
+  for (const name of left) {
+    const from = `${claim.path}/${name}`;
+    await options.beforeMove?.(from);
+    if (!stillPinned(claim)) return [...stranded, replacedFinding(claim.path)];
+    if (!stillPinned(dest)) {
+      const why = 'it was replaced during the release';
+      return [...stranded, strandedFinding(CHANGES_DIR, claim.path, why)];
+    }
+    stranded.push(...moveNoClobber(from, `${dir}/${name}`, claim.path, `${CHANGES_DIR}/${name}`));
+  }
+  return stranded.length > 0 ? stranded : removeEmpty(claim);
+}
+
+/** rmdir, never a recursive remove: it can only take the claim when nothing is left in it. */
+function removeEmpty(claim: Pin): readonly Finding[] {
   try {
-    // rmdir, never a recursive remove: it can only take the claim when nothing is left in it.
-    rmdirSync(claim);
+    if (!stillPinned(claim)) return [replacedFinding(claim.path)];
+    rmdirSync(claim.path);
     return [];
   } catch (error) {
-    return [strandedFinding(CHANGES_DIR, claim, `the empty claim stayed (${errorCode(error)})`)];
+    const why = `the empty claim stayed (${errorCode(error)})`;
+    return [strandedFinding(CHANGES_DIR, claim.path, why)];
   }
 }
 
 /**
  * `from` to `to`, never over what is there, each kind in one step that fails when `to` exists: a
  * file is hard-linked then unlinked, a symbolic link recreated (never followed) then unlinked, a
- * directory renamed (which replaces only an empty directory). A refusal leaves `from` in the claim
- * and names it as `at`.
+ * directory renamed (which replaces only an empty directory). A refusal leaves `from` where it was
+ * (`holder`) and names it as `at`.
  */
-function moveNoClobber(from: string, to: string, claim: string, at: string): readonly Finding[] {
+function moveNoClobber(from: string, to: string, holder: string, at: string): readonly Finding[] {
   try {
     const entry = lstatSafe(from);
     if (entry?.isDirectory() === true) renameSync(from, to);
@@ -149,7 +243,7 @@ function moveNoClobber(from: string, to: string, claim: string, at: string): rea
     const why = ['EEXIST', 'ENOTEMPTY', 'ENOTDIR'].includes(code)
       ? 'it was written again during the release'
       : `it could not be restored (${code})`;
-    return [strandedFinding(at, claim, why)];
+    return [strandedFinding(at, holder, why)];
   }
 }
 
@@ -160,136 +254,16 @@ const keptFinding = (path: string, why: string): Finding => ({
   at: path,
 });
 
-const strandedFinding = (path: string, claim: string, why: string): Finding => ({
+const strandedFinding = (path: string, holder: string, why: string): Finding => ({
   code: 'X_CHANGELOG_FRAGMENT_INVALID',
-  cause: `${path} was not put back: ${why}, so the release's copy stays in ${claim}`,
+  cause: `${path} was not put back: ${why}, so the release's copy stays in ${holder}`,
   fix: 'ls -la .changes .changes.releasing-*   # keep the note you meant in .changes/, then delete the claim the cause names',
   at: path,
 });
 
-/** How a git command is run: `run`'s shape, so the release's scripted runner answers it. */
-type Git = (
-  command: readonly string[],
-  options: { readonly cwd: string },
-) => Promise<{ readonly ok: boolean; readonly output: string }>;
-
-/** Git's object id for `text`'s bytes as a blob: what `ls-files -s` names for its committed copy. */
-export function blobId(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  const hasher = new Bun.CryptoHasher('sha1');
-  hasher.update(`blob ${String(bytes.length)}\0`);
-  hasher.update(bytes);
-  return hasher.digest('hex');
-}
-
-/**
- * `ls-files -z -s` records, `<mode> <id> <stage>\t<path>`: each path's indexed blob id. Dot-all:
- * a path may hold a line break, and only the NUL ends a record.
- */
-const indexedIds = (output: string): ReadonlyMap<string, string> =>
-  new Map(
-    output.split('\0').flatMap((record) => {
-      const match = /^\d+ ([0-9a-f]+) \d+\t(.+)$/s.exec(record);
-      return match === null ? [] : [[match[2] ?? '', match[1] ?? ''] as const];
-    }),
-  );
-
-/**
- * The committed text of `fragment`, when its file on disk is the blob git indexed for it: by its
- * bytes, or else by git's clean conversion of the file (a `text eol=crlf` checkout holds CRLF over
- * an LF blob), whose indexed text is then read back from git. None when they differ.
- */
-async function committedText(
-  root: string,
-  fragment: Fragment,
-  id: string,
-  git: Git,
-): Promise<string | undefined> {
-  if (blobId(fragment.text) === id) return fragment.text;
-  const hashed = await git(['git', 'hash-object', '--', fragment.path], { cwd: root });
-  if (!hashed.ok || hashed.output.trim() !== id) return undefined;
-  const blob = await git(['git', 'cat-file', 'blob', id], { cwd: root });
-  return blob.ok ? blob.output : undefined;
-}
-
-export interface FragmentCheck {
-  readonly findings: readonly Finding[];
-  /** Each fragment with git's committed text: what the release folds, never the bytes on disk. */
-  readonly verified: readonly Fragment[];
-}
-
-const refusalFinding = (path: string, cause: string, fix: string): Finding => ({
+const replacedFinding = (claim: string): Finding => ({
   code: 'X_CHANGELOG_FRAGMENT_INVALID',
-  cause,
-  fix,
-  at: path,
+  cause: `${claim} is no longer the directory the release claimed (replaced, or a link now), so cleanup stopped and moved nothing more`,
+  fix: 'ls -la . .changes .changes.releasing-*   # find what replaced the claim; the fragments not yet moved are where the cause names',
+  at: CHANGES_DIR,
 });
-
-/**
- * What stops a release from promoting `fragments`, all before a file moves: each one the fold
- * cannot read; each one git does not track, or whose file is not its indexed blob (an ignored
- * note, or a local edit `assume-unchanged` hides from a clean status, would be published from this
- * machine alone); and a `.changes/` this user could not clean up after the bump. No git is asked,
- * and nothing checked, when there is no fragment.
- */
-export async function fragmentRefusals(
-  root: string,
-  fragments: readonly Fragment[],
-  git: Git,
-): Promise<FragmentCheck> {
-  const invalid = fragmentFindings(fragments);
-  if (fragments.length === 0) return { findings: invalid, verified: [] };
-  // NUL-delimited and untrimmed: git quotes a path with a non-ASCII byte in its line output.
-  const listed = await git(['git', 'ls-files', '-z', '-s', '--', CHANGES_DIR], { cwd: root });
-  const indexed = listed.ok ? indexedIds(listed.output) : new Map<string, string>();
-  const untracked: Fragment[] = [];
-  const edited: Fragment[] = [];
-  const verified: Fragment[] = [];
-  for (const one of fragments) {
-    const id = indexed.get(one.path);
-    if (one.unreadable !== undefined) continue;
-    if (id === undefined) {
-      untracked.push(one);
-      continue;
-    }
-    // One fragment at a time: a CRLF checkout asks git twice per note, and a release has a few.
-    const text = await committedText(root, one, id, git);
-    if (text === undefined) edited.push(one);
-    else verified.push({ path: one.path, text });
-  }
-  const writable = [root, `${root}/${CHANGES_DIR}`].every((dir) => {
-    try {
-      accessSync(dir, constants.W_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-  const findings = [
-    ...invalid,
-    ...untracked.map((one) =>
-      refusalFinding(
-        one.path,
-        `${one.path} is not tracked by git, so the release would publish a note no commit holds and then delete it`,
-        'git status --ignored -- .changes   # commit the fragment the cause names, or delete it, then run the release again',
-      ),
-    ),
-    ...edited.map((one) =>
-      refusalFinding(
-        one.path,
-        `${one.path} on disk is not the blob git holds for it (a local edit, perhaps hidden by assume-unchanged), so the release would publish text no commit holds`,
-        'git ls-files -v -- .changes   # lowercase h marks assume-unchanged; commit the edit or restore the file, then run the release again',
-      ),
-    ),
-    ...(writable
-      ? []
-      : [
-          refusalFinding(
-            CHANGES_DIR,
-            '.changes/ or the directory holding it is not writable by this user, so the release could not remove the fragments it promotes',
-            'ls -ld . .changes   # make both writable for the user running the release, then run it again',
-          ),
-        ]),
-  ];
-  return { findings, verified };
-}

@@ -1,16 +1,22 @@
-// The release's acts on `.changes/`: what refuses a fragment before any file moves, the committed
-// text it folds, and a cleanup that never deletes through a link, never clobbers a note written
-// meanwhile and never throws.
+// The release's cleanup of `.changes/` after the bump: promoted notes move to a recoverable copy,
+// never through a link or a directory swapped since it was checked, never over a note written
+// meanwhile, never with a throw; a recreated `.changes/` keeps the claimed one's mode.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun has no symlink or chmod API.
-import { chmodSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
-import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
-import { blobId, fragmentRefusals, removeFragments } from './changelog-fragment-release';
-import { type Fragment, readFragments } from './changelog-fragments';
-import { run } from './run';
-
-const fragment = (name: string, text: string): Fragment => ({ path: `.changes/${name}`, text });
+// why: Bun has no symlink, chmod, rename, mode read or descriptor write API.
+import {
+  chmodSync,
+  closeSync,
+  openSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeSync,
+} from 'node:fs';
+import { tempTrees } from '../../packages/testing/src/temp-tree';
+import { removeFragments } from './changelog-fragment-release';
+import { readFragments } from './changelog-fragments';
 
 const trees = tempTrees();
 afterAll(() => trees.dispose());
@@ -18,11 +24,10 @@ afterAll(() => trees.dispose());
 /** Where `removeFragments` holds `.changes/` in `root` while it works. */
 const claimIn = (root: string): string => `${root}/.changes.releasing-${String(process.pid)}`;
 
-/** `ls-files -z -s` as git prints it, for fragments committed with exactly `text`. */
-const indexedAs = (entries: readonly (readonly [string, string])[]): string =>
-  entries.map(([path, text]) => `100644 ${blobId(text)} 0\t${path}\0`).join('');
+/** Where a test's release keeps the notes it promoted. */
+const copiesIn = (root: string): string => `${root}/.git/changes-released/v1.0.0-`;
 
-/** Root reads past a mode, and Windows has no POSIX modes: chmod there sets only read-only. */
+/** Root reads past a mode, and Windows has no POSIX modes. */
 const noModes = process.getuid?.() === 0 || process.platform === 'win32';
 
 describe('removeFragments', () => {
@@ -32,11 +37,15 @@ describe('removeFragments', () => {
     await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix\n');
     const read = await readFragments(root);
     await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix, edited\n');
-    const kept = await removeFragments(root, read);
+    const { findings: kept, keptIn, moved } = await removeFragments(root, read, copiesIn(root));
     expect(kept.map((one) => one.at)).toEqual(['.changes/2-b.md']);
     expect(await Bun.file(`${root}/.changes/1-a.md`).exists()).toBe(false);
     expect(await Bun.file(`${root}/.changes/2-b.md`).text()).toContain('edited');
     expect(await Bun.file(claimIn(root)).exists()).toBe(false);
+    // Moved, not deleted: the promoted note is recoverable from the copy the release names.
+    expect(moved).toBe(1);
+    expect(keptIn?.startsWith(copiesIn(root))).toBe(true);
+    expect(await Bun.file(`${keptIn}/1-a.md`).text()).toBe('### Fixed\n\n- a fix\n');
   });
 
   test('.changes/ swapped for a link after the read: nothing is removed through it', async () => {
@@ -47,7 +56,8 @@ describe('removeFragments', () => {
     await Bun.write(`${outside}/1-a.md`, '### Fixed\n\n- a fix\n');
     rmSync(`${root}/.changes`, { recursive: true });
     symlinkSync(outside, `${root}/.changes`);
-    expect((await removeFragments(root, read)).map((one) => one.at)).toEqual(['.changes']);
+    const { findings } = await removeFragments(root, read, copiesIn(root));
+    expect(findings.map((one) => one.at)).toEqual(['.changes']);
     expect(await Bun.file(`${outside}/1-a.md`).exists()).toBe(true);
   });
 
@@ -59,7 +69,7 @@ describe('removeFragments', () => {
     await Bun.write(`${root}/.changes/README.txt`, 'not a fragment\n');
     const read = await readFragments(root);
     const claim = claimIn(root);
-    const found = await removeFragments(root, read, {
+    const { findings: found } = await removeFragments(root, read, copiesIn(root), {
       // An editor, mid-cleanup: two notes changed in the claim, and a fresh .changes/ with a new
       // note and one under a name the claim still holds.
       afterClaim: async () => {
@@ -88,7 +98,7 @@ describe('removeFragments', () => {
     await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
     const read = await readFragments(root);
     const claim = claimIn(root);
-    const found = await removeFragments(root, read, {
+    const { findings: found } = await removeFragments(root, read, copiesIn(root), {
       afterClaim: async () => {
         await Bun.write(`${claim}/1-a.md`, '### Fixed\n\n- a fix, edited\n');
         await Bun.write(`${root}/.changes`, 'a file now\n');
@@ -102,127 +112,87 @@ describe('removeFragments', () => {
     expect(await Bun.file(`${root}/.changes`).text()).toBe('a file now\n');
     expect(await Bun.file(`${claim}/1-a.md`).text()).toContain('edited');
   });
-});
 
-describe('fragmentRefusals', () => {
-  test('a release refuses a fragment git does not track, and asks git nothing over none', async () => {
-    const root = trees.make('changelog-fragments-tracked-');
-    mkdirSync(`${root}/.changes`);
-    const asked: string[] = [];
-    const tracked = '### Fixed\n\n- tracked\n';
-    const accented = '### Fixed\n\n- tracked, non-ASCII\n';
-    const broken = '### Fixed\n\n- tracked, a line break in its name\n';
-    const git = async (command: readonly string[]) => {
-      asked.push(command.join(' '));
-      return {
-        ok: true,
-        output: indexedAs([
-          ['.changes/1-tracked.md', tracked],
-          ['.changes/2-café.md', accented],
-          ['.changes/3-new\nline.md', broken],
-        ]),
-      };
-    };
-    expect(await fragmentRefusals(root, [], git)).toEqual({ findings: [], verified: [] });
-    expect(asked).toEqual([]);
-    const checked = await fragmentRefusals(
-      root,
-      [
-        fragment('1-tracked.md', tracked),
-        // Git's line output would quote this name; the NUL-delimited listing names it as written.
-        fragment('2-café.md', accented),
-        // Only the NUL ends a record: a line break inside the path is part of it.
-        fragment('3-new\nline.md', broken),
-        fragment('2-ignored.md', '### Fixed\n\n- only on this machine\n'),
-      ],
-      git,
-    );
-    expect(checked.findings.map((one) => one.at)).toEqual(['.changes/2-ignored.md']);
-    expect(asked).toEqual(['git ls-files -z -s -- .changes']);
-    expect(checked.findings[0]?.cause).toContain('not tracked by git');
-  });
-
-  test('a tracked fragment whose bytes are not its committed blob is refused (assume-unchanged)', async () => {
-    const root = trees.make('changelog-fragments-blob-');
-    mkdirSync(`${root}/.changes`);
-    const git = async (command: readonly string[]) => ({
-      ok: true,
-      output:
-        command[1] === 'hash-object'
-          ? blobId('### Fixed\n\n- edited locally, hidden from status\n')
-          : indexedAs([['.changes/1-a.md', '### Fixed\n\n- as committed\n']]),
-    });
-    const { findings, verified } = await fragmentRefusals(
-      root,
-      [fragment('1-a.md', '### Fixed\n\n- edited locally, hidden from status\n')],
-      git,
-    );
-    expect(findings.map((one) => one.cause)).toEqual([
-      expect.stringContaining('is not the blob git holds'),
-    ]);
-    expect(verified).toEqual([]);
-  });
-
-  test('a text eol=crlf checkout is the blob git holds, and folds the committed text', async () => {
-    const root = trees.make('changelog-fragments-crlf-');
-    const git = (command: readonly string[], options: { readonly cwd: string }) =>
-      run(command, { cwd: options.cwd, env: TEMP_TREE_GIT_ENV });
-    const must = async (...args: string[]) => {
-      const out = await git(
-        ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args],
-        {
-          cwd: root,
-        },
-      );
-      expect({ args, ok: out.ok }).toEqual({ args, ok: true });
-    };
-    await must('init', '--quiet', '-b', 'main');
-    await Bun.write(`${root}/.gitattributes`, '*.md text eol=crlf\n');
+  test('the claim swapped for a link before a move: nothing is moved through it, and it says so', async () => {
+    const root = trees.make('changelog-fragments-claimswap-');
     await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
-    await must('add', '-A');
-    await must('commit', '--quiet', '-m', 'base');
-    // A fresh checkout of the note: CRLF on disk over the LF blob.
-    rmSync(`${root}/.changes/1-a.md`);
-    await must('checkout', '--', '.changes');
-    expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toBe('### Fixed\r\n\r\n- a fix\r\n');
-    const { findings, verified } = await fragmentRefusals(root, await readFragments(root), git);
-    expect(findings).toEqual([]);
-    expect(verified.map((one) => [one.path, one.text.includes('\r')])).toEqual([
-      ['.changes/1-a.md', false],
+    const read = await readFragments(root);
+    const outside = trees.make('changelog-fragments-claimswap-target-');
+    await Bun.write(`${outside}/1-a.md`, '### Fixed\n\n- a fix\n');
+    const claim = claimIn(root);
+    const { findings, keptIn } = await removeFragments(root, read, copiesIn(root), {
+      // After the note was read and matched, before it moves: the claim becomes a link outside.
+      beforeMove: () => {
+        renameSync(claim, `${root}/moved-claim`);
+        symlinkSync(outside, claim);
+      },
+    });
+    expect(findings.map((one) => [one.at, one.cause])).toEqual([
+      ['.changes', expect.stringContaining('is no longer the directory the release claimed')],
     ]);
+    expect(await Bun.file(`${outside}/1-a.md`).exists()).toBe(true);
+    expect(await Bun.file(`${root}/moved-claim/1-a.md`).exists()).toBe(true);
+    expect(keptIn).toBeUndefined();
   });
 
-  test("blobId is git's own id for the bytes", async () => {
-    const dir = trees.make('changelog-fragments-hash-');
-    const text = '### Fixed\n\n- café, über\n';
-    await Bun.write(`${dir}/a.md`, text);
-    const hashed = await run(['git', 'hash-object', `${dir}/a.md`], { cwd: dir });
-    expect(hashed.output.trim()).toBe(blobId(text));
+  test('.changes/ swapped for a link before a leftover returns: it stays in the claim, named', async () => {
+    const root = trees.make('changelog-fragments-destswap-');
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+    await Bun.write(`${root}/.changes/README.txt`, 'not a fragment\n');
+    const read = await readFragments(root);
+    const outside = trees.make('changelog-fragments-destswap-target-');
+    const { findings } = await removeFragments(root, read, copiesIn(root), {
+      beforeMove: (from) => {
+        if (!from.endsWith('README.txt')) return;
+        rmSync(`${root}/.changes`, { recursive: true });
+        symlinkSync(outside, `${root}/.changes`);
+      },
+    });
+    expect(findings.map((one) => [one.at, one.cause])).toEqual([
+      ['.changes', expect.stringContaining('it was replaced during the release')],
+    ]);
+    expect(await Bun.file(`${outside}/README.txt`).exists()).toBe(false);
+    expect(await Bun.file(`${claimIn(root)}/README.txt`).text()).toBe('not a fragment\n');
   });
 
-  test.skipIf(noModes)(
-    'a .changes/ this user cannot write, or a root it cannot rename in, is refused',
-    async () => {
-      const git = async () => ({
-        ok: true,
-        output: indexedAs([['.changes/1-a.md', '### Fixed\n\n- a fix\n']]),
-      });
-      const notes = [fragment('1-a.md', '### Fixed\n\n- a fix\n')];
-      for (const locked of ['.changes', '.'] as const) {
-        const root = trees.make('changelog-fragments-perm-');
-        await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
-        // Searchable, not writable: the other of the two stays writable.
-        chmodSync(`${root}/${locked}`, 0o500);
-        try {
-          const { findings } = await fragmentRefusals(root, notes, git);
-          expect({ locked, causes: findings.map((one) => one.cause) }).toEqual({
-            locked,
-            causes: [expect.stringContaining('not writable')],
-          });
-        } finally {
-          chmodSync(`${root}/${locked}`, 0o700);
-        }
-      }
-    },
-  );
+  test('a save through a descriptor opened before the cleanup is never lost', async () => {
+    const root = trees.make('changelog-fragments-descriptor-');
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+    await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix\n');
+    const read = await readFragments(root);
+    const opened: Record<string, number> = {};
+    const { findings, keptIn } = await removeFragments(root, read, copiesIn(root), {
+      // An editor holds both notes open; it saves 2-b between the release's read and its move.
+      beforeMove: (from) => {
+        const name = from.slice(from.lastIndexOf('/') + 1);
+        opened[name] = openSync(from, 'r+');
+        if (name === '2-b.md') writeSync(opened[name], '### Fixed\n\n- b fix, saved late\n', 0);
+      },
+    });
+    // 1-a is saved after the cleanup: the write lands in the kept copy, which still exists.
+    writeSync(opened['1-a.md'] ?? -1, '### Fixed\n\n- a fix, saved later\n', 0);
+    for (const fd of Object.values(opened)) closeSync(fd);
+    expect(findings.map((one) => [one.at, one.cause])).toEqual([
+      ['.changes/2-b.md', expect.stringContaining('changed while the release ran')],
+    ]);
+    expect(await Bun.file(`${keptIn}/1-a.md`).text()).toContain('saved later');
+    expect(await Bun.file(`${root}/.changes/2-b.md`).text()).toContain('saved late');
+    expect(await Bun.file(`${keptIn}/2-b.md`).exists()).toBe(false);
+  });
+
+  test.skipIf(noModes)("a recreated .changes/ keeps the claimed one's mode", async () => {
+    const root = trees.make('changelog-fragments-mode-');
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+    await Bun.write(`${root}/.changes/README.txt`, 'kept, and private\n');
+    chmodSync(`${root}/.changes`, 0o700);
+    const read = await readFragments(root);
+    const before = process.umask(0o022);
+    try {
+      expect((await removeFragments(root, read, copiesIn(root))).findings).toEqual([]);
+    } finally {
+      process.umask(before);
+    }
+    expect(statSync(`${root}/.changes`).mode & 0o7777).toBe(0o700);
+    expect(await Bun.file(`${root}/.changes/README.txt`).text()).toBe('kept, and private\n');
+  });
 });

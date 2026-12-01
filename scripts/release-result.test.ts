@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { tempTree } from '../packages/testing/src/temp-tree';
 import { parseScriptArgs } from './lib/args';
-import { blobId } from './lib/changelog-fragment-release';
+import { blobId } from './lib/changelog-fragment-preflight';
 import type { RunResult } from './lib/run';
 import { type ReleaseDeps, releaseResult } from './release';
 
@@ -289,6 +289,9 @@ describe('releaseResult · the bump', () => {
     expect(notes).toContain('a thing.');
     expect(notes).toContain('### Fixed\n\n- a fragment fix.');
     expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
+    // Moved, not deleted: the run names the copy under the git dir (no git here, so `.git/`).
+    const copied = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
+    expect(copied).toContain(`${tree.path}/.git/changes-released/v1.3.0-`);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
   });

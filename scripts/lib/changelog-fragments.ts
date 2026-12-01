@@ -2,8 +2,8 @@
 // `[Unreleased]`: two open PRs each adding a line there conflicted, and every merge sent the rest
 // back to rebase (#1484). A fragment is the block it would have been — `### Fixed` and its bullets —
 // and `foldFragments` puts each under its heading in `[Unreleased]`, so every rule and the release
-// read one `[Unreleased]` exactly as before. What the release checks and removes is
-// `changelog-fragment-release.ts`.
+// read one `[Unreleased]` exactly as before. What the release checks is
+// `changelog-fragment-preflight.ts`, and what it removes `changelog-fragment-release.ts`.
 
 // why: Bun has no lstat (a symbolic link cannot be told from what it points at) and no listing.
 import { lstatSync, readdirSync, type Stats } from 'node:fs';

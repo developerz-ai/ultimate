@@ -118,7 +118,7 @@ describe('on disk', () => {
     expect(read.raw).toBe(INDEX('Nothing yet.'));
     expect(read.index).toBe(INDEX('### Fixed\n\n- a fix'));
     expect(read.fragments.map((one) => one.path)).toEqual(['.changes/1-a.md']);
-    await removeFragments(tree.path, read.fragments);
+    await removeFragments(tree.path, read.fragments, `${tree.path}/.git/changes-released/v-`);
     expect(await readFragments(tree.path)).toEqual([]);
   });
 
@@ -163,7 +163,7 @@ describe('on disk', () => {
         unreadable: 'it is a symbolic link, which the release would read and delete through',
       },
     ]);
-    await removeFragments(linkedFile, fileRead);
+    await removeFragments(linkedFile, fileRead, `${linkedFile}/.git/changes-released/v-`);
     expect(await Bun.file(`${outside}/victim.md`).exists()).toBe(true);
     expect(fragmentFindings(fileRead).map((one) => one.code)).toEqual([
       'X_CHANGELOG_FRAGMENT_INVALID',
