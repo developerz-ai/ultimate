@@ -42,6 +42,15 @@ export interface JsonSchema {
    * `description` is for a reader.
    */
   readonly 'x-ultimate-pattern-flags'?: string;
+  /**
+   * What a parser does with a key no property declares. `#1281`: the object parser strips
+   * undeclared keys, so a document that only says `additionalProperties: false` reads to a caller
+   * as "forbidden" while the boundary accepts and drops them. `strip` publishes that contract and
+   * `preserve` its opposite — an `object` and a `money` strip, a `record` preserves, because a
+   * key the caller chose is a declared key there. `reject` names the third a consumer may meet.
+   * The prose copy in `description` is for a reader that sees only that field.
+   */
+  readonly 'x-ultimate-unknown-keys'?: 'strip' | 'preserve' | 'reject';
   readonly minimum?: number;
   readonly maximum?: number;
   readonly enum?: readonly (string | number)[];
@@ -209,6 +218,34 @@ function convert(node: SchemaNode): JsonSchema {
   };
 
   /**
+   * The parser builds an object's output from its declared keys alone (`validators.ts`), so an
+   * undeclared key is accepted and dropped, not refused and not forwarded. `additionalProperties:
+   * false` is published for declared-key validation and stays byte-identical; this extension is
+   * the honest answer to "what happens to the key I sent that is not declared" (#1281). On a
+   * record the value is a schema instead of `false`: a key the caller chose is a declared key, so
+   * the record PRESERVES every key and only the ones its `propertyNames` refuses are dropped.
+   * Hence the value is a parameter: a hardcoded `strip` published a contract `recordSchema`
+   * disproves (`t.record(t.number).safeParse({ a: 1, b: 2 })` returns both keys).
+   */
+  const unknownKeys = (
+    schema: JsonSchema,
+    undeclared: 'strip' | 'preserve',
+    prose: string,
+  ): JsonSchema =>
+    schema.type === 'object' && schema['x-ultimate-unknown-keys'] === undefined
+      ? {
+          ...schema,
+          'x-ultimate-unknown-keys': undeclared,
+          ...(schema.description === undefined
+            ? {}
+            : { description: `${schema.description}; ${prose}` }),
+        }
+      : schema;
+
+  /** The `strip` sentence, byte for byte: every generated document and every check reads it. */
+  const STRIPPED = 'undeclared keys are accepted and silently stripped, not preserved';
+
+  /**
    * `null` is a VALUE the field holds, so it joins the type union rather than the annotations —
    * `{ anyOf: [<converted>, { type: 'null' }] }`, which is how OpenAPI 3.1 / JSON Schema 2020-12
    * spell it (3.0's `nullable: true` keyword is gone). Dropping it published a contract every
@@ -262,45 +299,53 @@ function convert(node: SchemaNode): JsonSchema {
           : { discriminator: { propertyName: node.discriminant } }),
       });
     case 'record':
-      return annotate({
-        type: 'object',
-        additionalProperties: node.valueNode === undefined ? true : convert(node.valueNode),
-        // The key rule, published rather than left implicit: `recordSchema` refuses
-        // `__proto__` / `constructor` / `prototype` by name, and without this the document
-        // advertised them — an OpenAPI body, a generated client and an MCP tool all sending a key
-        // the boundary answers with a 422. `propertyNames` is draft-06 and later, so the one
-        // emission is valid in both dialects this file publishes; the names come from
-        // `prototype-keys.ts`, which the parser reads too, so the two views cannot drift.
-        propertyNames: { not: { enum: PROTOTYPE_KEYS } },
-      });
+      return unknownKeys(
+        annotate({
+          type: 'object',
+          additionalProperties: node.valueNode === undefined ? true : convert(node.valueNode),
+          // The key rule, published rather than left implicit: `recordSchema` refuses
+          // `__proto__` / `constructor` / `prototype` by name, and without this the document
+          // advertised them — an OpenAPI body, a generated client and an MCP tool all sending a key
+          // the boundary answers with a 422. `propertyNames` is draft-06 and later, so the one
+          // emission is valid in both dialects this file publishes; the names come from
+          // `prototype-keys.ts`, which the parser reads too, so the two views cannot drift.
+          propertyNames: { not: { enum: PROTOTYPE_KEYS } },
+        }),
+        'preserve',
+        'caller-chosen keys are kept, and only a key `propertyNames` refuses is dropped',
+      );
     case 'money':
-      return annotate({
-        type: 'object',
-        properties: {
-          minor: {
-            type: 'integer',
-            description: 'amount in minor units, never a float',
-            // The safe-integer range the validator enforces, so a generated client refuses the
-            // same value the boundary does instead of learning about it from a 500.
-            minimum: -Number.MAX_SAFE_INTEGER,
-            maximum: Number.MAX_SAFE_INTEGER,
+      return unknownKeys(
+        annotate({
+          type: 'object',
+          properties: {
+            minor: {
+              type: 'integer',
+              description: 'amount in minor units, never a float',
+              // The safe-integer range the validator enforces, so a generated client refuses the
+              // same value the boundary does instead of learning about it from a 500.
+              minimum: -Number.MAX_SAFE_INTEGER,
+              maximum: Number.MAX_SAFE_INTEGER,
+            },
+            // The pattern the validator applies, not a copy of it: this object IS the contract a
+            // generated client checks against, so a widened predicate here would be a client
+            // refusing a code the boundary accepts.
+            currency: { type: 'string', pattern: CURRENCY_CODE_PATTERN },
+            // Optional, never required: `additionalProperties: false` alone would make a generated
+            // client refuse a scaled amount the framework's own validator accepts.
+            scale: {
+              type: 'integer',
+              description: 'decimal places `minor` counts; absent means the currency’s own',
+              minimum: 0,
+              maximum: MAX_MONEY_SCALE,
+            },
           },
-          // The pattern the validator applies, not a copy of it: this object IS the contract a
-          // generated client checks against, so a widened predicate here would be a client
-          // refusing a code the boundary accepts.
-          currency: { type: 'string', pattern: CURRENCY_CODE_PATTERN },
-          // Optional, never required: `additionalProperties: false` alone would make a generated
-          // client refuse a scaled amount the framework's own validator accepts.
-          scale: {
-            type: 'integer',
-            description: 'decimal places `minor` counts; absent means the currency’s own',
-            minimum: 0,
-            maximum: MAX_MONEY_SCALE,
-          },
-        },
-        required: ['minor', 'currency'],
-        additionalProperties: false,
-      });
+          required: ['minor', 'currency'],
+          additionalProperties: false,
+        }),
+        'strip',
+        STRIPPED,
+      );
     case 'object': {
       // `Object.create(null)`, the same rule `validators.ts` applies to the IR this reads: a
       // `__proto__` property assigned into a `{}` literal reaches the setter and is published
@@ -312,12 +357,16 @@ function convert(node: SchemaNode): JsonSchema {
       for (const [key, child] of Object.entries(node.properties ?? {})) {
         properties[key] = convert(child);
       }
-      return annotate({
-        type: 'object',
-        properties,
-        required: requiredKeys(node),
-        additionalProperties: false,
-      });
+      return unknownKeys(
+        annotate({
+          type: 'object',
+          properties,
+          required: requiredKeys(node),
+          additionalProperties: false,
+        }),
+        'strip',
+        STRIPPED,
+      );
     }
     // No `type`: an empty schema is JSON Schema's own spelling of "any JSON value", and every
     // instance it validates is JSON already. The depth bound rides in `description` (`jsonNote`).

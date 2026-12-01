@@ -95,6 +95,45 @@ describe('validateArgs: object', () => {
   });
 });
 
+/**
+ * `additionalProperties: false` is not the whole contract: a projected schema publishes
+ * `x-ultimate-unknown-keys` beside it to say what the parser DOES with the key the caller sent
+ * anyway. Fixing only the projection left this door answering `unknown property` to the reported
+ * typo (`{ orgId, limt: 5 }`) — a refusal quoting a rule the caller was never given.
+ */
+describe('validateArgs: the undeclared-key annotation', () => {
+  const closed = (annotation?: 'strip' | 'preserve' | 'reject'): JsonSchema => ({
+    type: 'object',
+    properties: { orgId: { type: 'string' } },
+    required: ['orgId'],
+    additionalProperties: false,
+    ...(annotation === undefined ? {} : { 'x-ultimate-unknown-keys': annotation }),
+  });
+  const sent = { orgId: 'a', limt: 5 };
+
+  test("'strip' accepts and drops the key, which is what the parser does", () => {
+    expect(validateArgs(closed('strip'), sent)).toEqual({ ok: true, value: { orgId: 'a' } });
+  });
+
+  test("'preserve' accepts and carries the key through", () => {
+    expect(validateArgs(closed('preserve'), sent)).toEqual({ ok: true, value: sent });
+  });
+
+  test("'reject' is the `false` refusal, said out loud", () => {
+    expect(validateArgs(closed('reject'), sent)).toEqual({
+      ok: false,
+      issues: [{ path: 'limt', message: 'unknown property' }],
+    });
+  });
+
+  test('an absent annotation is unchanged: `additionalProperties: false` still refuses', () => {
+    expect(validateArgs(closed(), sent)).toEqual({
+      ok: false,
+      issues: [{ path: 'limt', message: 'unknown property' }],
+    });
+  });
+});
+
 describe('validateArgs: array', () => {
   const schema: JsonSchema = {
     type: 'object',

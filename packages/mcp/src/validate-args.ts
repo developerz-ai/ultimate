@@ -84,7 +84,18 @@ function object(
     // argument named after one was accepted past an `additionalProperties: false` that forbids it,
     // then silently dropped. Same discriminator as the loop below, which always had it right.
     if (!Object.hasOwn(properties, key)) {
-      if (schema.additionalProperties === false) {
+      // A projected `t.object` publishes `additionalProperties: false` AND says what the parser
+      // actually does with the key the caller sent anyway: it strips it. Enforcing `false` against
+      // a document that promises `strip` refused a call the tool would have served, quoting a rule
+      // the agent never saw, so the annotation decides — and only where there is one. No
+      // annotation (every hand-written tool) keeps the `false` refusal byte for byte.
+      const undeclared = schema['x-ultimate-unknown-keys'];
+      if (undeclared === 'strip') continue;
+      if (undeclared === 'preserve') {
+        put(out, key, source[key]);
+        continue;
+      }
+      if (undeclared === 'reject' || schema.additionalProperties === false) {
         issues.push({ path: join(path, key), message: 'unknown property' });
         continue;
       }

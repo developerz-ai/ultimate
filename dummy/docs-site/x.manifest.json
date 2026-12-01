@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "e264b329d8e97c27",
+  "buildId": "57ddfda2b408250a",
   "app": {
     "name": "docs-site",
     "version": "0.1.0"
@@ -221,7 +221,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -239,7 +240,8 @@
           "ok",
           "role"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "public",
       "permissions": [],
@@ -806,7 +808,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -919,7 +922,8 @@
           "locale",
           "tz"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {

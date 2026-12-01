@@ -131,7 +131,16 @@ describe('toJsonSchema', () => {
       properties: { id: { type: 'string', format: 'uuid' } },
       required: ['id'],
       additionalProperties: false,
+      // #1281: the parser accepts and drops undeclared keys; the published contract says so.
+      'x-ultimate-unknown-keys': 'strip',
     });
+  });
+
+  test('a record publishes the other half of the contract: it preserves the caller keys', () => {
+    // #1281: the same annotation, the opposite value. An object rebuilds its value from declared
+    // keys; a record keeps every key it is sent, so `preserve` is what it must publish.
+    expect(toMcpInputSchema(t.record(t.number))['x-ultimate-unknown-keys']).toBe('preserve');
+    expect(t.record(t.number).safeParse({ a: 1, b: 2 }).value).toEqual({ a: 1, b: 2 });
   });
 
   test('a refinement reaches the projection twice: as prose and as an extension', () => {
@@ -149,7 +158,9 @@ describe('toJsonSchema', () => {
       })
       .describe('a closed date range');
     const json = toJsonSchema(range, { includeDialect: false });
-    expect(json.description).toBe('a closed date range — endDate must be after startDate');
+    expect(json.description).toBe(
+      'a closed date range — endDate must be after startDate; undeclared keys are accepted and silently stripped, not preserved',
+    );
     expect(json['x-ultimate-refinements']).toEqual([
       { name: 'end-after-start', message: 'endDate must be after startDate', path: ['endDate'] },
     ]);

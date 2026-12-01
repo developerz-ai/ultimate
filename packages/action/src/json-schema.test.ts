@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { SchemaUnsupportedError, t } from '@ultimat3/schema';
 import { jsonSchemaOf, normalizeJsonSchema, sortSchema } from './json-schema';
+import { parseActionInput } from './validate';
 
 const Schema = t.object({ postId: t.uuid, title: t.string });
 
@@ -32,6 +33,48 @@ describe('jsonSchemaOf', () => {
       title: { type: 'string' },
     });
     expect(result['required']).toEqual(['postId', 'title']);
+  });
+
+  // #1281: the published contract must say what the parser does with an undeclared key. The
+  // object parser strips, so the typo and extra keys are accepted and dropped, never refused or
+  // forwarded; `jsonSchemaOf` publishes that as `x-ultimate-unknown-keys: 'strip'` while keeping
+  // `additionalProperties: false` for declared-key validation.
+  test('the published contract agrees with parsing of the typo and extra-key cases', async () => {
+    const published = jsonSchemaOf(Schema);
+    expect(published['x-ultimate-unknown-keys']).toBe('strip');
+    expect(published['additionalProperties']).toBe(false);
+
+    const clean = { postId: '00000000-0000-4000-8000-000000000001', title: 'hello' };
+    const withUnknown = {
+      ...clean,
+      limt: 5,
+      offset: 10,
+      bogus: true,
+      status: 'draft',
+    };
+    expect(await parseActionInput(Schema, withUnknown, 'test.read')).toEqual(clean);
+    expect(await parseActionInput(Schema, clean, 'test.read')).toEqual(clean);
+  });
+
+  // The record half of the same contract: every key there is a declared key, so the parser keeps
+  // what it is sent and the projection must say `preserve` rather than claim a strip it never does.
+  test('a record publishes `preserve`, and its parse keeps the caller key', async () => {
+    const counters = t.record(t.number);
+
+    expect(jsonSchemaOf(counters)['x-ultimate-unknown-keys']).toBe('preserve');
+    expect(await parseActionInput(counters, { reads: 1, writes: 2 }, 'test.read')).toEqual({
+      reads: 1,
+      writes: 2,
+    });
+  });
+
+  test('a declared key with an invalid value still fails parseActionInput', async () => {
+    const invalid = { postId: 'not-a-uuid', title: 'hello' };
+    const failure = await parseActionInput(Schema, invalid, 'test.read').catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error & { code?: string }).code).toBe('X_INPUT_INVALID');
   });
 
   // `additionalProperties: true` was published for a schema the runtime rejects EVERYTHING from,

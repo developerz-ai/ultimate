@@ -15,6 +15,11 @@ import type { JsonSchema } from './wire';
 /**
  * Every keyword the wire subset may carry: each one is either ENFORCED by `validate-args.ts` or is
  * pure annotation that claims nothing about a value. A keyword that is neither is a silent pass.
+ *
+ * `x-ultimate-unknown-keys` is ENFORCED, not annotation: it decides whether an undeclared key is
+ * dropped, kept, or refused, so it claims something about the value the handler receives. Listing
+ * it as annotation while `validate-args.ts` read only `additionalProperties` is how a projected
+ * `t.object` came to promise `strip` and answer `unknown property`.
  */
 const ENFORCED = new Set([
   'type',
@@ -33,6 +38,7 @@ const ENFORCED = new Set([
   'maxItems',
   'pattern',
   'anyOf',
+  'x-ultimate-unknown-keys',
 ]);
 const ANNOTATION = new Set(['title', 'description']);
 
@@ -128,6 +134,17 @@ describe('toWireSchema publishes only what this server enforces', () => {
     expect(validateArgs(wire, { picks: ['a', 'b', 'c'] }).ok).toBe(true);
   });
 
+  test('the undeclared key is dropped, not refused: the annotation decides the call', () => {
+    // The reported typo, end to end: a closed projected object carries `strip`, and the key the
+    // caller invented is dropped rather than refused.
+    const wire = toWireSchema(t.object({ orgId: t.string }));
+    expect(wire['x-ultimate-unknown-keys']).toBe('strip');
+    expect(validateArgs(wire, { orgId: 'a', limt: 5 })).toEqual({
+      ok: true,
+      value: { orgId: 'a' },
+    });
+  });
+
   test('the shape itself is unchanged: properties, required and nesting survive', () => {
     const wire = toWireSchema(t.object({ postId: t.uuid, nested: t.object({ n: t.number }) }));
     expect(wire.type).toBe('object');
@@ -213,7 +230,10 @@ describe('descriptions travel', () => {
         })
         .describe('one prompt for one session'),
     );
-    expect(wire.description).toBe('one prompt for one session');
+    expect(wire.description).toBe(
+      'one prompt for one session; undeclared keys are accepted and silently stripped, ' +
+        'not preserved',
+    );
     expect(wire.properties?.['sessionId']?.description).toBe(
       'the session to prompt, from sessionList',
     );

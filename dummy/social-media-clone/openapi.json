@@ -14,7 +14,8 @@
         "required": [
           "request"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ApproveConnectionOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -28,7 +29,8 @@
         "required": [
           "next"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "BlockUserInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -42,7 +44,8 @@
         "required": [
           "userId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "BlockUserOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -66,7 +69,8 @@
           "blockedId",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreateAccountInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -108,7 +112,8 @@
           "email",
           "password"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreateAccountOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -131,7 +136,8 @@
           "next",
           "handle"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreateSessionInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -162,7 +168,8 @@
           "handle",
           "password"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreateSessionOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -185,7 +192,8 @@
           "next",
           "handle"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "DenyConnectionInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -200,7 +208,8 @@
         "required": [
           "request"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "DenyConnectionOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -214,7 +223,8 @@
         "required": [
           "next"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "DestroySessionInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -227,7 +237,8 @@
         "required": [
           "confirm"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "DestroySessionOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -249,14 +260,16 @@
           "next",
           "revoked"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "HealthInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {},
         "required": [],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "HealthOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -274,7 +287,8 @@
           "ok",
           "role"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "MarkNotificationsReadInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -291,7 +305,8 @@
         "required": [
           "ids"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "MarkNotificationsReadOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -304,7 +319,8 @@
         "required": [
           "marked"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "Problem": {
         "properties": {
@@ -409,7 +425,8 @@
         "required": [
           "userId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestFriendOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -454,7 +471,8 @@
           "respondedAt",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RespondFriendInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -476,7 +494,8 @@
           "requesterId",
           "decision"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RespondFriendOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -521,7 +540,8 @@
           "respondedAt",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SendMessageInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -541,7 +561,8 @@
           "conversationId",
           "body"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SendMessageOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -575,7 +596,8 @@
           "body",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UnblockUserInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -589,7 +611,8 @@
         "required": [
           "userId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UnblockUserOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -608,7 +631,8 @@
           "blockerId",
           "blockedId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       }
     }
   },

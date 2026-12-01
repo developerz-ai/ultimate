@@ -63,6 +63,9 @@ describe('inProcessTool()', () => {
           properties: { id: { type: 'string', minLength: 1 } },
           required: ['id'],
           additionalProperties: false,
+          // The projection says what happens to an undeclared argument: the action's own parse
+          // strips it. Asserted member by member — `toEqual` here is the contract, not a snapshot.
+          'x-ultimate-unknown-keys': 'strip',
         },
         strict: true,
       },

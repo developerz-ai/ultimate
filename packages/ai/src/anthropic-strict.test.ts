@@ -1,6 +1,7 @@
 // `strict: true` on the Anthropic wire is a promise the server checks: a schema outside the
 // documented subset, or a request past one of the three caps, is a 400. Each rule is one case.
 import { describe, expect, test } from 'bun:test';
+import { t, toWireSchema } from '@ultimat3/schema';
 import {
   anthropicTools,
   MAX_STRICT_OPTIONAL,
@@ -57,6 +58,33 @@ describe('strictSubset()', () => {
     expect(strictSubset(object({ list: { type: 'array', items: child } }))).toBeUndefined();
   });
 
+  test('a projected schema keeps its weight: the x- extension is not an unknown keyword', () => {
+    // `toWireSchema` annotates every object with `x-ultimate-unknown-keys`. Reading that as a
+    // keyword outside the allow-list returned `undefined` for EVERY real action, so `strict` was
+    // dropped from every tool and no test noticed. Same document, with and without the annotation,
+    // must weigh the same — and at every depth, `properties` included.
+    const plain = object({
+      orgId: { type: 'string' },
+      nested: object({ seatId: { type: 'string' } }),
+    });
+    const annotated: JsonSchema = {
+      ...plain,
+      'x-ultimate-unknown-keys': 'strip',
+      properties: {
+        orgId: { type: 'string' },
+        nested: { ...object({ seatId: { type: 'string' } }), 'x-ultimate-unknown-keys': 'strip' },
+      },
+    };
+    expect(strictSubset(annotated)).toEqual(strictSubset(plain));
+    expect(strictSubset(annotated)).toEqual({ optional: 0, unions: 0 });
+    // Only the `x-` namespace is skipped: a real keyword the provider may not accept still
+    // disqualifies the document, or the allow-list would have stopped being one.
+    expect(strictSubset({ ...plain, minProperties: 1 })).toBeUndefined();
+    // And the real projection publishes exactly that annotation (`t` imported for the shape it
+    // must AGREE with, so the two cannot drift apart in silence).
+    expect(toWireSchema(t.object({ orgId: t.string }))['x-ultimate-unknown-keys']).toBe('strip');
+  });
+
   test('optional keys and unions are counted through the whole document', () => {
     const schema = object(
       {
@@ -82,6 +110,23 @@ describe('anthropicTools()', () => {
       description: 'bounded',
       input_schema: bounded.input_schema,
     });
+  });
+
+  test('a projected action keeps strict: true, and no x- keyword is sent to the provider', () => {
+    // `t.uuid` and `t.boolean` project to plain types, so the only thing between this schema and
+    // the strict subset is the annotation under test (`t.string`'s `minLength` is outside it by
+    // design, per this file's own list).
+    const projected = toWireSchema(
+      t.object({ orgId: t.uuid, nested: t.object({ seatId: t.uuid }), live: t.boolean }),
+    );
+    const [sent] = anthropicTools([tool('seatReport', projected)]);
+
+    expect(sent?.strict).toBe(true);
+    // Nothing outside the provider's own vocabulary travels: a key it does not know is a 400.
+    expect(JSON.stringify(sent?.input_schema)).not.toContain('x-');
+    // The rest of the document is untouched — the flag is not bought by weakening the schema.
+    expect(sent?.input_schema.properties?.['nested']?.properties?.['seatId']?.type).toBe('string');
+    expect(sent?.input_schema.additionalProperties).toBe(false);
   });
 
   test(`at most ${MAX_STRICT_TOOLS} tools of one request are strict`, () => {

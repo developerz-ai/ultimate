@@ -44,7 +44,14 @@ export interface StrictWeight {
  * `additionalProperties: false`, or `anyOf` beside `type` / `properties`.
  */
 export function strictSubset(schema: JsonSchema): StrictWeight | undefined {
-  for (const key of Object.keys(schema)) if (!ACCEPTED.has(key)) return undefined;
+  // A vocabulary EXTENSION is not a keyword this wire has to accept: the provider ignores a key it
+  // does not know only if we never send it (`providerSchema`), so it must not disqualify a schema.
+  // `@ultimat3/schema` publishes `x-ultimate-unknown-keys` on every projected object, and reading
+  // it as an unknown keyword silently dropped `strict: true` from EVERY real action's tool.
+  for (const key of Object.keys(schema)) {
+    if (key.startsWith('x-') || ACCEPTED.has(key)) continue;
+    return undefined;
+  }
   if (schema.minItems !== undefined && schema.minItems !== 0 && schema.minItems !== 1) {
     return undefined;
   }
@@ -78,8 +85,9 @@ export function strictSubset(schema: JsonSchema): StrictWeight | undefined {
  * The request's tools as this wire takes them: `strict` kept where the tool asked for it, its
  * schema is inside the subset, and the request stays under all three caps — granted in request
  * order, so the same tools always get the same flags (the tools are a cached prefix). A tool
- * without the flag is sent whole and validated by its own schema on the way back, as every tool
- * call already is.
+ * without the flag travels anyway and is validated by its own schema on the way back, as every
+ * tool call already is. Every schema sent loses its `x-` extension keys either way: they are
+ * Ultimate's own vocabulary and this provider was never given them.
  */
 export function anthropicTools(tools: readonly LlmTool[]): readonly LlmTool[] {
   let strict = 0;
@@ -87,6 +95,9 @@ export function anthropicTools(tools: readonly LlmTool[]): readonly LlmTool[] {
   let unions = 0;
   return tools.map((tool) => {
     const { strict: asked, ...rest } = tool;
+    // Every tool travels as the document this provider may be sent — extension keys taken off,
+    // flagged or not: `x-` is Ultimate's vocabulary and an unrecognised keyword is a 400.
+    const sent: LlmTool = { ...rest, input_schema: providerSchema(tool.input_schema) };
     const weight = asked === true ? strictSubset(tool.input_schema) : undefined;
     if (
       weight === undefined ||
@@ -94,11 +105,56 @@ export function anthropicTools(tools: readonly LlmTool[]): readonly LlmTool[] {
       optional + weight.optional > MAX_STRICT_OPTIONAL ||
       unions + weight.unions > MAX_STRICT_UNIONS
     ) {
-      return rest;
+      return sent;
     }
     strict += 1;
     optional += weight.optional;
     unions += weight.unions;
-    return tool;
+    return { ...sent, strict: true };
   });
+}
+
+/**
+ * The schema this wire is sent — the extension keys taken back off. They are Ultimate's own
+ * vocabulary (`x-ultimate-unknown-keys`, `x-ultimate-refinements`); a provider that meets a key it
+ * does not know is entitled to refuse the request, and `strictSubset` has just read them.
+ */
+function providerSchema(schema: JsonSchema): JsonSchema {
+  const out: Record<string, unknown> = {};
+  let changed = false;
+  for (const [key, value] of Object.entries(schema)) {
+    if (key.startsWith('x-')) {
+      changed = true;
+      continue;
+    }
+    out[key] = value;
+  }
+  // Every depth, not just the nodes that carry the annotation themselves: a hand-written schema may
+  // annotate only a nested object, and a root with nothing to strip must not stop the walk. Each
+  // child is visited ONCE — `providerSchema` returns its input unchanged when it strips nothing, so
+  // an identity check is the whole "did anything change" answer without a second pass.
+  if (schema.properties !== undefined) {
+    const stripped = Object.entries(schema.properties).map(
+      ([name, child]) => [name, providerSchema(child)] as const,
+    );
+    if (stripped.some(([name, child]) => child !== schema.properties?.[name])) {
+      out['properties'] = Object.fromEntries(stripped);
+      changed = true;
+    }
+  }
+  if (schema.items !== undefined) {
+    const items = providerSchema(schema.items);
+    if (items !== schema.items) {
+      out['items'] = items;
+      changed = true;
+    }
+  }
+  if (schema.anyOf !== undefined) {
+    const branches = schema.anyOf.map(providerSchema);
+    if (branches.some((branch, at) => branch !== schema.anyOf?.[at])) {
+      out['anyOf'] = branches;
+      changed = true;
+    }
+  }
+  return changed ? (out as JsonSchema) : schema;
 }

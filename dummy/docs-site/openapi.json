@@ -6,7 +6,8 @@
         "additionalProperties": false,
         "properties": {},
         "required": [],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "HealthOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -24,7 +25,8 @@
           "ok",
           "role"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "Problem": {
         "properties": {

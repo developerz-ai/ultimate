@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "6827284937c1833d",
+  "buildId": "5e5ee2b575a9f0b4",
   "app": {
     "name": "@postly/root",
     "version": "0.0.1"
@@ -1658,7 +1658,8 @@
           "key",
           "uploadId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1671,7 +1672,8 @@
         "required": [
           "aborted"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -1701,7 +1703,8 @@
           "orgId",
           "url"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1725,7 +1728,8 @@
           "url",
           "secret"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "org:administer",
       "permissions": [
@@ -1767,7 +1771,8 @@
           "prompt",
           "answer"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1787,7 +1792,8 @@
           "runId",
           "prompt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:write",
       "permissions": [
@@ -1814,7 +1820,8 @@
         "required": [
           "key"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1834,7 +1841,8 @@
           "key",
           "size"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -1864,7 +1872,8 @@
           "orgId",
           "jobId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1892,7 +1901,8 @@
           "jobId",
           "state"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -1926,7 +1936,8 @@
           "orgId",
           "runId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1940,7 +1951,8 @@
         "required": [
           "runId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:write",
       "permissions": [
@@ -1990,7 +2002,8 @@
               "required": [
                 "partNumber"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "x-ultimate-unknown-keys": "strip"
             },
             "minItems": 1,
             "maxItems": 10000
@@ -2003,7 +2016,7 @@
           "parts"
         ],
         "additionalProperties": false,
-        "description": "key must be one grantPostsImport minted: org/<orgId>/pending/<importId>.csv",
+        "description": "key must be one grantPostsImport minted: org/<orgId>/pending/<importId>.csv; undeclared keys are accepted and silently stripped, not preserved",
         "x-ultimate-refinements": [
           {
             "name": "key-is-a-posts-import",
@@ -2012,7 +2025,8 @@
               "key"
             ]
           }
-        ]
+        ],
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2037,7 +2051,8 @@
           "key",
           "size"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -2079,7 +2094,8 @@
                   "prototype"
                 ]
               }
-            }
+            },
+            "x-ultimate-unknown-keys": "preserve"
           },
           "signature": {
             "type": "string",
@@ -2091,7 +2107,8 @@
           "id",
           "decision"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2141,7 +2158,8 @@
                   "prototype"
                 ]
               }
-            }
+            },
+            "x-ultimate-unknown-keys": "preserve"
           },
           "quorum": {
             "type": "number"
@@ -2169,7 +2187,8 @@
           "approvedBy",
           "signingPayload"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -2200,7 +2219,8 @@
         "required": [
           "key"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2225,7 +2245,8 @@
           "contentType",
           "size"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -2268,7 +2289,8 @@
           "label",
           "credential"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2292,7 +2314,8 @@
           "label",
           "createdAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:write",
       "permissions": [
@@ -2353,7 +2376,8 @@
           "message",
           "locale"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2366,7 +2390,8 @@
         "required": [
           "received"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "contact:submit",
       "permissions": [],
@@ -2404,7 +2429,8 @@
           "orgId",
           "body"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2438,7 +2464,8 @@
           "body",
           "createdAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -2487,7 +2514,8 @@
           "body",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2578,7 +2606,8 @@
           "authorId",
           "authorName"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:create",
       "permissions": [
@@ -2612,7 +2641,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2630,7 +2660,8 @@
           "ok",
           "next"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "end-session",
       "permissions": [],
@@ -2658,7 +2689,8 @@
           "orgId",
           "memberId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2703,7 +2735,8 @@
           "contentType",
           "size"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2746,7 +2779,8 @@
           "maxBytes",
           "expiresAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -2789,7 +2823,8 @@
           "contentType",
           "size"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2842,7 +2877,8 @@
           "size",
           "expiresAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -2902,7 +2938,8 @@
           "email",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2976,7 +3013,8 @@
           "theme",
           "digestOptIn"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "org:invite",
       "permissions": [
@@ -3005,7 +3043,8 @@
         "required": [
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3029,7 +3068,8 @@
           "prefix",
           "key"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:key",
       "permissions": [
@@ -3064,7 +3104,8 @@
           "orgId",
           "memberId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3106,7 +3147,8 @@
           "reviewedBy",
           "reviewedAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -3139,7 +3181,8 @@
           "postId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3230,7 +3273,8 @@
           "authorId",
           "authorName"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:like",
       "permissions": [
@@ -3279,7 +3323,8 @@
           "key",
           "uploadId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3307,7 +3352,8 @@
             "etag",
             "size"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "x-ultimate-unknown-keys": "strip"
         }
       },
       "policy": "post:export",
@@ -3326,7 +3372,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3347,7 +3394,8 @@
         "required": [
           "url"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -3388,7 +3436,8 @@
           "from",
           "to"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3421,7 +3470,8 @@
           "status",
           "updatedAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -3440,7 +3490,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3471,7 +3522,8 @@
         "required": [
           "response"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3485,7 +3537,8 @@
         "required": [
           "userId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "passkey-sign-in",
       "permissions": [],
@@ -3505,7 +3558,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3538,7 +3592,8 @@
           "orgId",
           "slug"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3561,7 +3616,8 @@
           "bytes",
           "contentType"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -3595,7 +3651,8 @@
           "postId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3686,7 +3743,8 @@
           "authorId",
           "authorName"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -3750,7 +3808,7 @@
           "timeZone"
         ],
         "additionalProperties": false,
-        "description": "an ios token is 64 to 200 hex characters, and an android token is an FCM registration token",
+        "description": "an ios token is 64 to 200 hex characters, and an android token is an FCM registration token; undeclared keys are accepted and silently stripped, not preserved",
         "x-ultimate-refinements": [
           {
             "name": "platform-token",
@@ -3759,7 +3817,8 @@
               "token"
             ]
           }
-        ]
+        ],
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3778,7 +3837,8 @@
           "platform",
           "token"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -3802,7 +3862,8 @@
         "required": [
           "response"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3816,7 +3877,8 @@
         "required": [
           "credentialId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -3850,7 +3912,8 @@
           "orgId",
           "endpointId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3864,7 +3927,8 @@
         "required": [
           "endpointId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "org:administer",
       "permissions": [
@@ -3894,7 +3958,8 @@
           "postId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3908,7 +3973,8 @@
         "required": [
           "jobId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -3945,7 +4011,8 @@
           "memberId",
           "approval"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3959,7 +4026,8 @@
         "required": [
           "jobId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "org:administer",
       "permissions": [
@@ -3994,7 +4062,8 @@
           "orgId",
           "memberId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4013,7 +4082,8 @@
           "exportId",
           "prefix"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "org:administer",
       "permissions": [
@@ -4057,7 +4127,8 @@
           "contentType",
           "size"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4100,7 +4171,8 @@
           "maxBytes",
           "expiresAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -4125,7 +4197,8 @@
         "required": [
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4149,7 +4222,8 @@
           "prefix",
           "jobId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -4181,7 +4255,8 @@
           "postId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4204,7 +4279,8 @@
           "verdict",
           "notes"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -4235,7 +4311,8 @@
           "orgId",
           "keyId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4248,7 +4325,8 @@
         "required": [
           "revoked"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:key",
       "permissions": [
@@ -4315,7 +4393,8 @@
           "tz",
           "theme"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4411,7 +4490,8 @@
           "phone",
           "createdAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -4448,7 +4528,8 @@
           "memberId",
           "theme"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4544,7 +4625,8 @@
           "phone",
           "createdAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -4597,7 +4679,8 @@
           "partNumber",
           "size"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4611,7 +4694,8 @@
         "required": [
           "url"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -4641,7 +4725,8 @@
           "orgId",
           "connectionId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4660,7 +4745,8 @@
           "runId",
           "jobId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:write",
       "permissions": [
@@ -4711,7 +4797,8 @@
               "p256dh",
               "auth"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-ultimate-unknown-keys": "strip"
           },
           "locale": {
             "type": "string",
@@ -4729,7 +4816,8 @@
           "locale",
           "timeZone"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4743,7 +4831,8 @@
         "required": [
           "endpoint"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -4773,7 +4862,8 @@
           "postId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4795,7 +4885,8 @@
           "summary",
           "tags"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -4831,7 +4922,8 @@
           "orgId",
           "postIds"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4871,7 +4963,8 @@
                         "summary",
                         "tags"
                       ],
-                      "additionalProperties": false
+                      "additionalProperties": false,
+                      "x-ultimate-unknown-keys": "strip"
                     }
                   },
                   "required": [
@@ -4879,7 +4972,8 @@
                     "index",
                     "value"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "x-ultimate-unknown-keys": "strip"
                 },
                 {
                   "type": "object",
@@ -4907,7 +5001,8 @@
                     "code",
                     "reason"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "x-ultimate-unknown-keys": "strip"
                 },
                 {
                   "type": "object",
@@ -4930,7 +5025,8 @@
                     "index",
                     "reason"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "x-ultimate-unknown-keys": "strip"
                 }
               ],
               "discriminator": {
@@ -4983,7 +5079,8 @@
               "currency"
             ],
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code"
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
+            "x-ultimate-unknown-keys": "strip"
           }
         },
         "required": [
@@ -4994,7 +5091,8 @@
           "tokens",
           "cost"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -5024,7 +5122,8 @@
           "memberId",
           "digestOptIn"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5120,7 +5219,8 @@
           "phone",
           "createdAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -5159,7 +5259,8 @@
           "platform",
           "token"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5172,7 +5273,8 @@
         "required": [
           "removed"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -5198,7 +5300,8 @@
         "required": [
           "endpoint"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5211,7 +5314,8 @@
         "required": [
           "removed"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "member:self",
       "permissions": [
@@ -5245,7 +5349,8 @@
           "orgId",
           "plan"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5301,7 +5406,8 @@
               "seats",
               "seatsUsed"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-ultimate-unknown-keys": "strip"
           },
           "charge": {
             "type": "object",
@@ -5328,7 +5434,8 @@
               "currency"
             ],
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code"
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
+            "x-ultimate-unknown-keys": "strip"
           },
           "credit": {
             "type": "object",
@@ -5355,7 +5462,8 @@
               "currency"
             ],
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code"
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
+            "x-ultimate-unknown-keys": "strip"
           },
           "nextPeriod": {
             "type": "object",
@@ -5382,7 +5490,8 @@
               "currency"
             ],
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code"
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
+            "x-ultimate-unknown-keys": "strip"
           }
         },
         "required": [
@@ -5391,7 +5500,8 @@
           "credit",
           "nextPeriod"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "org:administer",
       "permissions": [
@@ -5425,7 +5535,8 @@
           "postId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "output": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5516,7 +5627,8 @@
           "authorId",
           "authorName"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:publish",
       "permissions": [
@@ -5550,7 +5662,8 @@
         "required": [
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "feed:read",
       "permissions": [
@@ -5581,7 +5694,8 @@
         "required": [
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "feed:read",
       "permissions": [
@@ -5618,7 +5732,8 @@
           "orgId",
           "runId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:read",
       "permissions": [
@@ -5708,7 +5823,8 @@
         "required": [
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "feed:read",
       "permissions": [
@@ -5814,7 +5930,8 @@
           "orgId",
           "postId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -5845,7 +5962,8 @@
           "orgId",
           "slug"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "feed:read",
       "permissions": [
@@ -5889,7 +6007,8 @@
           "postId",
           "timeZone"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -5917,7 +6036,8 @@
           "orgId",
           "postId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -6023,7 +6143,8 @@
           "orgId",
           "postId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -6051,7 +6172,8 @@
           "orgId",
           "postId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read",
       "permissions": [
@@ -6149,7 +6271,8 @@
           "orgId",
           "jobId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:export",
       "permissions": [
@@ -6172,7 +6295,8 @@
         "required": [
           "slug"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read-public",
       "permissions": [],
@@ -6188,7 +6312,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read-public",
       "permissions": [],
@@ -6211,7 +6336,8 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "post:read-public",
       "permissions": [],
@@ -6234,7 +6360,8 @@
         "required": [
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:read",
       "permissions": [
@@ -6267,7 +6394,8 @@
           "since",
           "until"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "policy": "run:read",
       "permissions": [
@@ -7705,7 +7833,8 @@
           "eventId",
           "payload"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -7725,7 +7854,8 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -7748,7 +7878,8 @@
         "required": [
           "key"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -7769,7 +7900,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -7822,14 +7954,16 @@
                     "currency"
                   ],
                   "additionalProperties": false,
-                  "description": "integer minor units plus an ISO 4217 currency code"
+                  "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
+                  "x-ultimate-unknown-keys": "strip"
                 }
               },
               "required": [
                 "account",
                 "amount"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "x-ultimate-unknown-keys": "strip"
             },
             "minItems": 2
           },
@@ -7842,7 +7976,8 @@
           "key",
           "entries"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -7878,7 +8013,8 @@
           "eventId",
           "payload"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -7926,7 +8062,8 @@
           "localDate",
           "slotAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "mail",
       "retry": {
@@ -8044,7 +8181,8 @@
           "locale",
           "tz"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8072,7 +8210,8 @@
           "orgId",
           "memberId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8105,7 +8244,8 @@
           "memberId",
           "exportId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8133,7 +8273,8 @@
           "postId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "mail",
       "retry": {
@@ -8171,7 +8312,8 @@
           "to",
           "locale"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8226,7 +8368,8 @@
           "message",
           "firstSeen"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8247,7 +8390,8 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8267,7 +8411,8 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8318,7 +8463,8 @@
               "title",
               "commenter"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-ultimate-unknown-keys": "strip"
           },
           "recipients": {
             "type": "array",
@@ -8345,14 +8491,16 @@
               "required": [
                 "id"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "x-ultimate-unknown-keys": "strip"
             }
           }
         },
         "required": [
           "params"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8368,7 +8516,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8384,7 +8533,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8405,7 +8555,8 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8433,7 +8584,8 @@
           "orgId",
           "exportId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8472,7 +8624,7 @@
           "key"
         ],
         "additionalProperties": false,
-        "description": "key must sit under org/<orgId>/imports/ for the orgId this import names",
+        "description": "key must sit under org/<orgId>/imports/ for the orgId this import names; undeclared keys are accepted and silently stripped, not preserved",
         "x-ultimate-refinements": [
           {
             "name": "key-in-own-org",
@@ -8481,7 +8633,8 @@
               "key"
             ]
           }
-        ]
+        ],
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8497,7 +8650,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8513,7 +8667,8 @@
         "type": "object",
         "properties": {},
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8545,7 +8700,8 @@
           "endpointId",
           "eventId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8578,7 +8734,8 @@
           "orgId",
           "memberId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8652,7 +8809,8 @@
           "periodStart",
           "resetsAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8700,7 +8858,8 @@
               "limit",
               "periodStart"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-ultimate-unknown-keys": "strip"
           },
           "recipients": {
             "type": "array",
@@ -8727,14 +8886,16 @@
               "required": [
                 "id"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "x-ultimate-unknown-keys": "strip"
             }
           }
         },
         "required": [
           "params"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8785,7 +8946,8 @@
           "periodStart",
           "resetsAt"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8805,7 +8967,8 @@
           }
         },
         "required": [],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8833,7 +8996,8 @@
           "orgId",
           "requestId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8866,7 +9030,8 @@
           "orgId",
           "requestId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -8895,7 +9060,8 @@
         "required": [
           "runDate"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "digest",
       "retry": {
@@ -8923,7 +9089,8 @@
           "memberId",
           "orgId"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "mail",
       "retry": {
@@ -9001,7 +9168,8 @@
           "locale",
           "budget"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "mail",
       "retry": {
@@ -9033,7 +9201,8 @@
           "orgId",
           "plan"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {
@@ -9061,7 +9230,8 @@
           "orgId",
           "key"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "x-ultimate-unknown-keys": "strip"
       },
       "queue": "default",
       "retry": {

@@ -25,7 +25,8 @@
           "key",
           "uploadId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "AbortPostsImportOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -38,7 +39,8 @@
         "required": [
           "aborted"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "AddWebhookEndpointInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -57,7 +59,8 @@
           "orgId",
           "url"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "AddWebhookEndpointOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -81,7 +84,8 @@
           "url",
           "secret"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "AnswerPromptInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -112,7 +116,8 @@
           "prompt",
           "answer"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "AnswerPromptOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -132,7 +137,8 @@
           "runId",
           "prompt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "AttachAvatarInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -147,7 +153,8 @@
         "required": [
           "key"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "AttachAvatarOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -167,7 +174,8 @@
           "key",
           "size"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CancelPostsExportInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -186,7 +194,8 @@
           "orgId",
           "jobId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CancelPostsExportOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -214,7 +223,8 @@
           "jobId",
           "state"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CancelRunInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -233,7 +243,8 @@
           "orgId",
           "runId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CancelRunOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -247,12 +258,13 @@
         "required": [
           "runId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CompletePostsImportInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "key must be one grantPostsImport minted: org/<orgId>/pending/<importId>.csv",
+        "description": "key must be one grantPostsImport minted: org/<orgId>/pending/<importId>.csv; undeclared keys are accepted and silently stripped, not preserved",
         "properties": {
           "key": {
             "maxLength": 512,
@@ -280,7 +292,8 @@
               "required": [
                 "partNumber"
               ],
-              "type": "object"
+              "type": "object",
+              "x-ultimate-unknown-keys": "strip"
             },
             "maxItems": 10000,
             "minItems": 1,
@@ -307,7 +320,8 @@
               "key"
             ]
           }
-        ]
+        ],
+        "x-ultimate-unknown-keys": "strip"
       },
       "CompletePostsImportOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -332,7 +346,8 @@
           "key",
           "size"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ConfirmAgentPublishInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -351,7 +366,8 @@
                 ]
               }
             },
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "preserve"
           },
           "decision": {
             "enum": [
@@ -375,7 +391,8 @@
           "id",
           "decision"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ConfirmAgentPublishOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -401,7 +418,8 @@
                 ]
               }
             },
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "preserve"
           },
           "decidedAt": {
             "anyOf": [
@@ -453,7 +471,8 @@
           "approvedBy",
           "signingPayload"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ConfirmPostAttachmentInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -473,7 +492,8 @@
         "required": [
           "key"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ConfirmPostAttachmentOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -498,7 +518,8 @@
           "contentType",
           "size"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ConnectSiteInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -530,7 +551,8 @@
           "label",
           "credential"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ConnectSiteOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -554,7 +576,8 @@
           "label",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ContactSalesInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -604,7 +627,8 @@
           "message",
           "locale"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ContactSalesOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -617,7 +641,8 @@
         "required": [
           "received"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreateCommentInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -642,7 +667,8 @@
           "orgId",
           "body"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreateCommentOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -676,7 +702,8 @@
           "body",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreatePostInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -706,7 +733,8 @@
           "body",
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "CreatePostOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -797,14 +825,16 @@
           "authorId",
           "authorName"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "EndSessionInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {},
         "required": [],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "EndSessionOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -822,7 +852,8 @@
           "ok",
           "next"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ErasureApprovalOptionsInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -841,7 +872,8 @@
           "orgId",
           "memberId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ErasureApprovalOptionsOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -872,7 +904,8 @@
           "contentType",
           "size"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "GrantAvatarUploadOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -915,7 +948,8 @@
           "maxBytes",
           "expiresAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "GrantPostsImportInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -947,7 +981,8 @@
           "contentType",
           "size"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "GrantPostsImportOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1000,7 +1035,8 @@
           "size",
           "expiresAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "InviteMemberInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1049,7 +1085,8 @@
           "email",
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "InviteMemberOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1123,7 +1160,8 @@
           "theme",
           "digestOptIn"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "IssueRunKeyInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1137,7 +1175,8 @@
         "required": [
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "IssueRunKeyOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1161,7 +1200,8 @@
           "prefix",
           "key"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "KeepDraftReviewInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1185,7 +1225,8 @@
           "orgId",
           "memberId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "KeepDraftReviewOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1227,7 +1268,8 @@
           "reviewedBy",
           "reviewedAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "LikePostInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1246,7 +1288,8 @@
           "postId",
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "LikePostOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1337,7 +1380,8 @@
           "authorId",
           "authorName"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ListPostsImportPartsInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1363,7 +1407,8 @@
           "key",
           "uploadId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ListPostsImportPartsOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1390,7 +1435,8 @@
             "etag",
             "size"
           ],
-          "type": "object"
+          "type": "object",
+          "x-ultimate-unknown-keys": "strip"
         },
         "type": "array"
       },
@@ -1399,7 +1445,8 @@
         "additionalProperties": false,
         "properties": {},
         "required": [],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "MemberAvatarOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1420,7 +1467,8 @@
         "required": [
           "url"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "MovePostStatusInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1450,7 +1498,8 @@
           "from",
           "to"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "MovePostStatusOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1483,14 +1532,16 @@
           "status",
           "updatedAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "PasskeyRegisterOptionsInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {},
         "required": [],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "PasskeyRegisterOptionsOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1507,14 +1558,16 @@
         "required": [
           "response"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "PasskeySignInOptionsInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {},
         "required": [],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "PasskeySignInOptionsOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1532,7 +1585,8 @@
         "required": [
           "userId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "PrintPostInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1552,7 +1606,8 @@
           "orgId",
           "slug"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "PrintPostOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1575,7 +1630,8 @@
           "bytes",
           "contentType"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "Problem": {
         "properties": {
@@ -1684,7 +1740,8 @@
         "required": [
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "PublishPostOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1775,12 +1832,13 @@
           "authorId",
           "authorName"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RegisterDeviceInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "an ios token is 64 to 200 hex characters, and an android token is an FCM registration token",
+        "description": "an ios token is 64 to 200 hex characters, and an android token is an FCM registration token; undeclared keys are accepted and silently stripped, not preserved",
         "properties": {
           "locale": {
             "format": "bcp47-locale",
@@ -1825,7 +1883,8 @@
               "token"
             ]
           }
-        ]
+        ],
+        "x-ultimate-unknown-keys": "strip"
       },
       "RegisterDeviceOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1844,7 +1903,8 @@
           "platform",
           "token"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RegisterPasskeyInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1857,7 +1917,8 @@
         "required": [
           "response"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RegisterPasskeyOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1871,7 +1932,8 @@
         "required": [
           "credentialId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RemoveWebhookEndpointInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1890,7 +1952,8 @@
           "orgId",
           "endpointId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RemoveWebhookEndpointOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1904,7 +1967,8 @@
         "required": [
           "endpointId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestDraftReviewInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1923,7 +1987,8 @@
           "postId",
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestDraftReviewOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1937,7 +2002,8 @@
         "required": [
           "jobId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestMemberErasureInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1960,7 +2026,8 @@
           "memberId",
           "approval"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestMemberErasureOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1974,7 +2041,8 @@
         "required": [
           "jobId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestMemberExportInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1993,7 +2061,8 @@
           "orgId",
           "memberId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestMemberExportOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2012,7 +2081,8 @@
           "exportId",
           "prefix"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestPostAttachmentInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2044,7 +2114,8 @@
           "contentType",
           "size"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestPostAttachmentOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2087,7 +2158,8 @@
           "maxBytes",
           "expiresAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestPostsExportInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2101,7 +2173,8 @@
         "required": [
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RequestPostsExportOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2125,7 +2198,8 @@
           "prefix",
           "jobId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ReviewDraftInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2144,7 +2218,8 @@
           "postId",
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ReviewDraftOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2167,7 +2242,8 @@
           "verdict",
           "notes"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RevokeRunKeyInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2186,7 +2262,8 @@
           "orgId",
           "keyId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "RevokeRunKeyOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2199,7 +2276,8 @@
         "required": [
           "revoked"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SavePreferencesInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2255,7 +2333,8 @@
           "tz",
           "theme"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SavePreferencesOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2351,7 +2430,8 @@
           "phone",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SetThemeInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2374,7 +2454,8 @@
           "memberId",
           "theme"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SetThemeOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2470,7 +2551,8 @@
           "phone",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SignPostsImportPartInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2508,7 +2590,8 @@
           "partNumber",
           "size"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SignPostsImportPartOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2522,7 +2605,8 @@
         "required": [
           "url"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "StartRunInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2541,7 +2625,8 @@
           "orgId",
           "connectionId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "StartRunOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2560,7 +2645,8 @@
           "runId",
           "jobId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SubscribePushInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2599,7 +2685,8 @@
               "p256dh",
               "auth"
             ],
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "strip"
           },
           "locale": {
             "format": "bcp47-locale",
@@ -2617,7 +2704,8 @@
           "locale",
           "timeZone"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SubscribePushOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2631,7 +2719,8 @@
         "required": [
           "endpoint"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SummarizeInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2650,7 +2739,8 @@
           "postId",
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SummarizeOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2672,7 +2762,8 @@
           "summary",
           "tags"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SummarizePostsInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2696,7 +2787,8 @@
           "orgId",
           "postIds"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "SummarizePostsOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2704,7 +2796,7 @@
         "properties": {
           "cost": {
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code",
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
             "properties": {
               "currency": {
                 "pattern": "^[A-Z]{3}$",
@@ -2727,7 +2819,8 @@
               "minor",
               "currency"
             ],
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "strip"
           },
           "failed": {
             "maximum": 9007199254740991,
@@ -2767,7 +2860,8 @@
                         "summary",
                         "tags"
                       ],
-                      "type": "object"
+                      "type": "object",
+                      "x-ultimate-unknown-keys": "strip"
                     }
                   },
                   "required": [
@@ -2775,7 +2869,8 @@
                     "index",
                     "value"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-ultimate-unknown-keys": "strip"
                 },
                 {
                   "additionalProperties": false,
@@ -2803,7 +2898,8 @@
                     "code",
                     "reason"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-ultimate-unknown-keys": "strip"
                 },
                 {
                   "additionalProperties": false,
@@ -2826,7 +2922,8 @@
                     "index",
                     "reason"
                   ],
-                  "type": "object"
+                  "type": "object",
+                  "x-ultimate-unknown-keys": "strip"
                 }
               ],
               "discriminator": {
@@ -2859,7 +2956,8 @@
           "tokens",
           "cost"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ToggleDigestOptInInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2877,7 +2975,8 @@
           "memberId",
           "digestOptIn"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "ToggleDigestOptInOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2973,7 +3072,8 @@
           "phone",
           "createdAt"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UnregisterDeviceInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2997,7 +3097,8 @@
           "platform",
           "token"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UnregisterDeviceOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3010,7 +3111,8 @@
         "required": [
           "removed"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UnsubscribePushInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3025,7 +3127,8 @@
         "required": [
           "endpoint"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UnsubscribePushOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3038,7 +3141,8 @@
         "required": [
           "removed"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UpgradePlanInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3061,7 +3165,8 @@
           "orgId",
           "plan"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "UpgradePlanOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3069,7 +3174,7 @@
         "properties": {
           "charge": {
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code",
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
             "properties": {
               "currency": {
                 "pattern": "^[A-Z]{3}$",
@@ -3092,11 +3197,12 @@
               "minor",
               "currency"
             ],
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "strip"
           },
           "credit": {
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code",
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
             "properties": {
               "currency": {
                 "pattern": "^[A-Z]{3}$",
@@ -3119,11 +3225,12 @@
               "minor",
               "currency"
             ],
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "strip"
           },
           "nextPeriod": {
             "additionalProperties": false,
-            "description": "integer minor units plus an ISO 4217 currency code",
+            "description": "integer minor units plus an ISO 4217 currency code; undeclared keys are accepted and silently stripped, not preserved",
             "properties": {
               "currency": {
                 "pattern": "^[A-Z]{3}$",
@@ -3146,7 +3253,8 @@
               "minor",
               "currency"
             ],
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "strip"
           },
           "org": {
             "additionalProperties": false,
@@ -3198,7 +3306,8 @@
               "seats",
               "seatsUsed"
             ],
-            "type": "object"
+            "type": "object",
+            "x-ultimate-unknown-keys": "strip"
           }
         },
         "required": [
@@ -3207,7 +3316,8 @@
           "credit",
           "nextPeriod"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "WithdrawPostInput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3226,7 +3336,8 @@
           "postId",
           "orgId"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       },
       "WithdrawPostOutput": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3317,7 +3428,8 @@
           "authorId",
           "authorName"
         ],
-        "type": "object"
+        "type": "object",
+        "x-ultimate-unknown-keys": "strip"
       }
     }
   },

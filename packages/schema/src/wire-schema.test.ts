@@ -24,6 +24,7 @@ const INPUT_KEYWORDS = new Set([
   'maxLength',
   'pattern',
   'x-ultimate-pattern-flags',
+  'x-ultimate-unknown-keys',
   'anyOf',
 ]);
 
@@ -83,6 +84,22 @@ describe('toWireSchema', () => {
   test('a record schema says "extra keys allowed", never a value schema the subset cannot hold', () => {
     expect(toWireSchema(Everything).properties?.['meta']?.additionalProperties).toBe(true);
     expect(toWireSchema(Everything).additionalProperties).toBe(false);
+  });
+
+  test('publish the key contract at root, nested objects and records (#1281)', () => {
+    const wire = toWireSchema(Everything);
+    expect(wire['x-ultimate-unknown-keys']).toBe('strip');
+    expect(wire.properties?.['nested']?.['x-ultimate-unknown-keys']).toBe('strip');
+    // A record preserves the caller's keys (only a `propertyNames` refusal drops one), so its
+    // annotation is the opposite of an object's; `t.record(t.number)` keeps every key it is sent.
+    expect(wire.properties?.['meta']?.['x-ultimate-unknown-keys']).toBe('preserve');
+    // The wire subset keeps its boolean projection for records: the annotation is a claim about
+    // undeclared keys, not a validation keyword, so the published extra-keys answer is unchanged.
+    expect(wire.properties?.['meta']?.additionalProperties).toBe(true);
+    // `false` is unchanged, so validateArgs still rejects an undeclared key on a hand-written tool.
+    expect(wire.additionalProperties).toBe(false);
+    // The strict input-subset guard above must actually see this member.
+    expect(INPUT_KEYWORDS.has('x-ultimate-unknown-keys')).toBe(true);
   });
 
   test('the shape survives: required, nesting, defaults, descriptions, nullable branches', () => {

@@ -38,6 +38,11 @@ export interface WireJsonSchema {
   readonly pattern?: string;
   /** The flags `pattern` compiles with — JSON Schema's `pattern` carries none. */
   readonly 'x-ultimate-pattern-flags'?: string;
+  /**
+   * What an undeclared input key does at the boundary (`strip` / `preserve` / `reject`). Carried
+   * so a tool's `inputSchema` says "accepted but dropped" rather than implying refusal (#1281).
+   */
+  readonly 'x-ultimate-unknown-keys'?: 'strip' | 'preserve' | 'reject';
   readonly anyOf?: readonly WireJsonSchema[];
 }
 
@@ -91,6 +96,9 @@ function narrow(source: JsonSchema): WireJsonSchema {
     ...(source['x-ultimate-pattern-flags'] === undefined
       ? {}
       : { 'x-ultimate-pattern-flags': source['x-ultimate-pattern-flags'] }),
+    ...(source['x-ultimate-unknown-keys'] === undefined
+      ? {}
+      : { 'x-ultimate-unknown-keys': source['x-ultimate-unknown-keys'] }),
     ...(source.anyOf === undefined ? {} : { anyOf: source.anyOf.map(narrow) }),
   };
 }

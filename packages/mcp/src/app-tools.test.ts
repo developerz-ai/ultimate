@@ -97,6 +97,7 @@ describe('tools as a named record', () => {
       properties: { orgId: { type: 'string', minLength: 1 } },
       required: ['orgId'],
       additionalProperties: false,
+      'x-ultimate-unknown-keys': 'strip',
     });
     // Policy is the only gate; a scope would be a second one and the two would drift.
     expect(tool.scope).toBeUndefined();
@@ -273,6 +274,7 @@ describe("include: 'exposed'", () => {
       properties: { postId: { type: 'string', minLength: 1 } },
       required: ['postId'],
       additionalProperties: false,
+      'x-ultimate-unknown-keys': 'strip',
     });
   });
 

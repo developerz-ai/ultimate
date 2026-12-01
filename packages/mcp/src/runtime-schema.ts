@@ -29,6 +29,7 @@ const KEYWORDS: ReadonlySet<string> = new Set([
   'maxLength',
   'pattern',
   'x-ultimate-pattern-flags',
+  'x-ultimate-unknown-keys',
   'anyOf',
 ]);
 
@@ -102,6 +103,11 @@ function keyword(tool: string, key: string, value: unknown, at: string, depth: n
     case 'pattern':
     case 'x-ultimate-pattern-flags':
       if (typeof value !== 'string') refuse(tool, at, 'is not a string');
+      return value;
+    case 'x-ultimate-unknown-keys':
+      if (value !== 'strip' && value !== 'preserve' && value !== 'reject') {
+        refuse(tool, at, 'is not a strip/preserve/reject value');
+      }
       return value;
     case 'default':
       return value;
