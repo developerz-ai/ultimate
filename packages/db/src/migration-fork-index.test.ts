@@ -86,6 +86,51 @@ describe('migrationFork: an index belongs to its schema', () => {
     ]);
   });
 
+  // `base_id_idx` stays, so Postgres names the build `base_id_idx1`: the one `2_drop` removed.
+  test('an unnamed build takes the first free suffix of its generated name', () => {
+    expect(
+      migrationFork([
+        step(
+          '1_a',
+          'create table base (id text);',
+          schema(table('base', ['base_id_idx', 'base_id_idx1'])),
+        ),
+        step('2_drop', 'drop index base_id_idx1;', schema(table('base', ['base_id_idx']))),
+        step(
+          '3_on',
+          'create index on base (id);',
+          schema(table('base', ['base_id_idx', 'base_id_idx1'])),
+        ),
+      ]),
+    ).toBeUndefined();
+  });
+
+  // Postgres refuses a qualified index name: the build is in the schema of the table after `on`.
+  test('a named build takes its schema from its table', () => {
+    expect(
+      migrationFork([
+        step('1_a', 'create table base (id text);', schema(table('base', ['idx']))),
+        step(
+          '2_again',
+          'drop index public.idx; create index idx on public.base (id);',
+          schema(table('base', ['idx'])),
+        ),
+        step('3_c', 'create table c (id text);', schema(table('base', ['idx']), table('c'))),
+      ]),
+    ).toBeUndefined();
+  });
+
+  test("a rename builds its new name in the old one's schema", () => {
+    expect(
+      migrationFork([
+        step('1_a', 'create table base (id text);', schema(table('base', ['a', 'b']))),
+        step('2_drop', 'drop index b;', schema(table('base', ['a']))),
+        step('3_rename', 'alter index if exists a rename to b;', schema(table('base', ['b']))),
+        step('4_c', 'create table c (id text);', schema(table('base', ['b']), table('c'))),
+      ]),
+    ).toBeUndefined();
+  });
+
   test.each([
     ['create index on base using btree (lower(id), (id || id));', 'base_lower_expr_idx'],
     ['create unique index concurrently on only public.base ("id" desc);', 'base_id_idx'],
@@ -95,6 +140,50 @@ describe('migrationFork: an index belongs to its schema', () => {
         step('1_a', 'create table base (id text);', schema(table('base', [name]))),
         step('2_drop', `drop index "${name}";`, schema(table('base'))),
         step('3_on', up, schema(table('base', [name]))),
+      ]),
+    ).toBeUndefined();
+  });
+});
+
+describe('migrationFork: an unqualified drop reaches one schema', () => {
+  // The default `search_path` reads `public` first, so `drop index idx` dropped `public.idx` only.
+  test('a name public holds is dropped from public', () => {
+    const fork = migrationFork([
+      step(
+        '1_a',
+        'create table a (id text);',
+        schema(table('a', ['idx']), table('b', ['idx'], 'audit')),
+      ),
+      step('2_left', 'drop index idx;', schema(table('a'), table('b', ['idx'], 'audit'))),
+      step(
+        '3_right',
+        'create table c (id text);',
+        schema(table('a', ['idx']), table('b', ['idx'], 'audit'), table('c')),
+      ),
+    ]);
+    expect(fork?.staleIndexes).toEqual([{ table: 'a', name: 'idx', droppedBy: '2_left' }]);
+    expect(indexesOf(fork?.merged, 'b')).toEqual(['idx']);
+  });
+
+  // Two schemas besides public hold `idx`: which one the drop reached is unknown, so none is stale.
+  test('a name two other schemas hold is ambiguous and marks neither', () => {
+    expect(
+      migrationFork([
+        step(
+          '1_a',
+          'create table b (id text);',
+          schema(table('b', ['idx'], 'audit'), table('d', ['idx'], 'billing')),
+        ),
+        step(
+          '2_left',
+          'drop index idx;',
+          schema(table('b', [], 'audit'), table('d', ['idx'], 'billing')),
+        ),
+        step(
+          '3_right',
+          'create table c (id text);',
+          schema(table('b', ['idx'], 'audit'), table('d', ['idx'], 'billing'), table('c')),
+        ),
       ]),
     ).toBeUndefined();
   });

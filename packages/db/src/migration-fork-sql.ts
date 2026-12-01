@@ -21,11 +21,19 @@ export type ForkEvent =
   | {
       readonly op: 'create-index';
       readonly name: string;
+      /** The table after `on`: an index lives in its table's schema, and its name is never qualified. */
+      readonly table: string;
       readonly schema: string | undefined;
       /** Named by Postgres, which picks another name when this one is taken. */
       readonly generated: boolean;
     }
   | { readonly op: 'drop-index'; readonly name: string; readonly schema: string | undefined }
+  | {
+      readonly op: 'rename-index';
+      readonly name: string;
+      readonly schema: string | undefined;
+      readonly to: string;
+    }
   | { readonly op: 'drop-view'; readonly name: string };
 
 /** `add <this>` opens a table constraint, never a column. */
@@ -152,19 +160,24 @@ function keyParts(tokens: readonly string[], open: number): readonly string[][] 
   return undefined;
 }
 
+/** `[only] [schema.]table` after `on`. */
+const indexedTableAt = (tokens: readonly string[], at: number) =>
+  schemaNameAt(tokens, isWord(tokens[at], 'only') ? at + 1 : at);
+
 /**
  * The name Postgres gives `create index on [schema.]t (keys)`: `t_<key>_<key>_idx` while that name
- * is free (`ChooseIndexName`). `undefined` past the identifier limit, where Postgres truncates.
+ * is free (`ChooseIndexName`; the fold picks the free suffix). `undefined` past the identifier
+ * limit, where Postgres truncates.
  */
 function generatedIndex(tokens: readonly string[], at: number): ForkEvent | undefined {
-  const table = schemaNameAt(tokens, isWord(tokens[at], 'only') ? at + 1 : at);
+  const table = indexedTableAt(tokens, at);
   if (table === undefined) return undefined;
   const using = isWord(tokens[table.next], 'using') ? table.next + 2 : table.next;
   const parts = keyParts(tokens, using);
   if (parts === undefined || parts.some((part) => part.length === 0)) return undefined;
   const name = [table.name, ...parts.map(keyPart), 'idx'].join('_');
   if (new TextEncoder().encode(name).length > MAX_IDENTIFIER) return undefined;
-  return { op: 'create-index', name, schema: table.schema, generated: true };
+  return { op: 'create-index', name, table: table.name, schema: table.schema, generated: true };
 }
 
 /** `create [unique] index [concurrently] [if not exists] [<name>] on …`. */
@@ -179,10 +192,20 @@ function createIndexEvents(tokens: readonly string[]): readonly ForkEvent[] {
     const generated = generatedIndex(tokens, at + 1);
     return generated === undefined ? [] : [generated];
   }
-  const named = schemaNameAt(tokens, at);
-  return named === undefined
+  const named = qualifiedNameAt(tokens, at);
+  if (named === undefined || !isWord(tokens[named.next], 'on')) return [];
+  const table = indexedTableAt(tokens, named.next + 1);
+  return table === undefined
     ? []
-    : [{ op: 'create-index', name: named.name, schema: named.schema, generated: false }];
+    : [
+        {
+          op: 'create-index',
+          name: named.name,
+          table: table.name,
+          schema: table.schema,
+          generated: false,
+        },
+      ];
 }
 
 function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
@@ -198,8 +221,12 @@ function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
   }
   if (isWord(tokens[0], 'alter') && isWord(tokens[1], 'index')) {
     const named = schemaNameAt(tokens, pastGuard(tokens, 2).at);
-    return named !== undefined && isWord(tokens[named.next], 'rename')
-      ? [{ op: 'drop-index', name: named.name, schema: named.schema }]
+    const to = tokens[named === undefined ? 0 : named.next + 2];
+    return named !== undefined &&
+      isWord(tokens[named.next], 'rename') &&
+      isWord(tokens[named.next + 1], 'to') &&
+      to !== undefined
+      ? [{ op: 'rename-index', name: named.name, schema: named.schema, to: nameOf(to) }]
       : [];
   }
   const altered = alteredTable(tokens);
