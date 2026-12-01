@@ -225,10 +225,22 @@ const PAGE_MARKERS = [
  * an attribute value, so it can build a namespace out of two halves no substring scan can see.
  * A data document — a namespace of its own, no DTD, no stylesheet — stays plain text.
  */
+// Namespace identity is the WHOLE attribute value: `.../svg.evil.test` contains the SVG URI but
+// declares a different namespace. Read quoted values whole; unquoted ones end on whitespace or `>`.
+const XMLNS_VALUE = /\bxmlns(?:\s*:\s*[\w.-]+)?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+
+/** Whether an `xmlns` declaration is exactly the supported SVG namespace. */
+function declaresSvgNamespace(scanned: string): boolean {
+  for (const match of scanned.matchAll(XMLNS_VALUE)) {
+    if ((match[1] ?? match[2] ?? match[3]) === SVG_NAMESPACE) return true;
+  }
+  return false;
+}
+
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
   const scanned = decodeCharacterReferences(text).toLowerCase();
   if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
-  return scanned.includes(SVG_NAMESPACE) ? 'image/svg+xml' : undefined;
+  return declaresSvgNamespace(scanned) ? 'image/svg+xml' : undefined;
 }
 
 function sniffBytes(bytes: Uint8Array, truncated: boolean): string | undefined {
