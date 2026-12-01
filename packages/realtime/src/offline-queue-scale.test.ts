@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe('offline queue at scale', () => {
-  test('settling by key walks the same at any size: a lookup per ack, never a scan', async () => {
+  test('settling by key grows linearly with the queue, not with its square', async () => {
     const small = await walkedSettling(1_000);
     const large = await walkedSettling(16_000);
     // A lookup per ack walks nothing of the queue, so the total is the same small constant at both
