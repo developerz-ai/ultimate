@@ -10,16 +10,21 @@ import { sessionPortOf } from './cdp-ports';
 export interface GrantPermissionsOptions {
   /** The origin granted: `http://localhost:3000`. */
   readonly origin: string;
-  /** CDP permission names, as `Browser.grantPermissions` takes them: `notifications`, `geolocation`. */
+  /**
+   * CDP permission names, as `Browser.grantPermissions` takes them: `notifications`, `geolocation`.
+   * The whole set for the origin: a later call replaces it.
+   */
   readonly permissions: readonly string[];
   /** The profile granted in. Default: the session's first one. */
   readonly context?: E2eContext | undefined;
 }
 
 /**
- * Grants `permissions` to `origin` from now on, without a prompt. Chrome refuses a name it does not
- * know, and that refusal is the call's (`X_CDP_CALL_FAILED`). A session the harness did not build is
- * `X_TEST_FIXTURE_UNAVAILABLE`.
+ * Grants `permissions` to `origin` from now on, without a prompt. The list is the WHOLE set for that
+ * origin and context: Chrome replaces what an earlier call granted, so granting `notifications` and
+ * then `geolocation` leaves only `geolocation` — pass both in one call. Chrome refuses a name it does
+ * not know, and that refusal is the call's (`X_CDP_CALL_FAILED`). A session the harness did not build
+ * is `X_TEST_FIXTURE_UNAVAILABLE`.
  */
 export async function grantPermissions(
   session: E2eSession,

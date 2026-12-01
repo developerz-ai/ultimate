@@ -437,7 +437,7 @@ const shown = await page.evaluate(
 );
 ```
 
-A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself: `grantPermissions(session, { origin, permissions: ['notifications'], context? })` grants it (CDP `Browser.grantPermissions`, any CDP permission name; `context` for a `newBrowserContext(session)` profile, whose grants are its own), and without it the listener's `showNotification` rejects and `registration.getNotifications()` lists nothing. Both are free functions, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts` and `cdp-e2e-permissions.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
+A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself: `grantPermissions(session, { origin, permissions: ['notifications'], context? })` grants it (CDP `Browser.grantPermissions`, any CDP permission name; the list is the whole set for that origin, so a later call replaces it; `context` for a `newBrowserContext(session)` profile, whose grants are its own), and without it the listener's `showNotification` rejects and `registration.getNotifications()` lists nothing. Both are free functions, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts` and `cdp-e2e-permissions.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
 
 ## Matchers
 

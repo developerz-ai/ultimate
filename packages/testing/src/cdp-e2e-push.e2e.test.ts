@@ -28,17 +28,23 @@ window.__pushes = [];
 navigator.serviceWorker.addEventListener('message', (event) => window.__pushes.push(event.data));
 </script></main></body></html>`;
 
-// Claims its page, so the `message` it posts reaches the tab that registered it. It tells its pages
-// first, so a profile with no notification permission still reports the push.
+// Claims its page, so the `message` it posts reaches the tab that registered it. It reports each push
+// once its `showNotification` has SETTLED — `[data, 'shown' | 'refused']` — so a page reading the
+// list after the report reads what that push did; each notification is tagged with its data, so a
+// second push never replaces the first's.
 const WORKER = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener('push', (event) => {
-  const data = event.data ? event.data.text() : null;
+  const data = event.data ? event.data.text() : '';
   event.waitUntil(
-    self.clients
-      .matchAll()
-      .then((clients) => clients.forEach((client) => client.postMessage(data)))
-      .then(() => self.registration.showNotification('pushed', { body: data ?? '', tag: 'e2e' })),
+    self.registration
+      .showNotification('pushed', { body: data, tag: data })
+      .then(() => 'shown', () => 'refused')
+      .then((outcome) =>
+        self.clients
+          .matchAll()
+          .then((clients) => clients.forEach((client) => client.postMessage([data, outcome]))),
+      ),
   );
 });`;
 
@@ -96,8 +102,8 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
       await deliverPush(session, { origin: origin(), data });
 
       await tab.waitFor('window.__pushes.length === 1', 'the worker to report the push', 10_000);
-      expect(await tab.evaluate('window.__pushes')).toEqual([data]);
-      expect(await tab.evaluate(SHOWN)).toEqual([['pushed', data, 'e2e']]);
+      expect(await tab.evaluate('window.__pushes')).toEqual([[data, 'shown']]);
+      expect(await tab.evaluate(SHOWN)).toEqual([['pushed', data, data]]);
       await tab.close();
     },
     E2E_BROWSER_OPEN_MS,
@@ -112,8 +118,9 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
       await deliverPush(opened().session, { origin: origin(), data: 'second profile', tab });
 
       await tab.waitFor('window.__pushes.length === 1', 'the context worker to report', 10_000);
-      expect(await tab.evaluate('window.__pushes')).toEqual(['second profile']);
-      // The first profile's grant is not this one's: the listener ran, and showed nothing.
+      // The first profile's grant is not this one's: the listener ran, and its notification was
+      // refused — settled before the report, so the empty list below is that push's outcome.
+      expect(await tab.evaluate('window.__pushes')).toEqual([['second profile', 'refused']]);
       expect(await tab.evaluate(SHOWN)).toEqual([]);
 
       await grantPermissions(opened().session, {
@@ -123,7 +130,8 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
       });
       await deliverPush(opened().session, { origin: origin(), data: 'granted here', tab });
       await tab.waitFor('window.__pushes.length === 2', 'the context worker to report', 10_000);
-      expect(await tab.evaluate(SHOWN)).toEqual([['pushed', 'granted here', 'e2e']]);
+      expect(await tab.evaluate('window.__pushes[1]')).toEqual(['granted here', 'shown']);
+      expect(await tab.evaluate(SHOWN)).toEqual([['pushed', 'granted here', 'granted here']]);
       await context.close();
     },
     E2E_BROWSER_OPEN_MS,
@@ -158,7 +166,7 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
       await deliverPush(session, { origin: origin(), data: 'after close' });
 
       await tab.waitFor('window.__pushes.length === 1', 'the worker to report the push', 10_000);
-      expect(await tab.evaluate('window.__pushes')).toEqual(['after close']);
+      expect(await tab.evaluate('window.__pushes')).toEqual([['after close', 'shown']]);
     },
     E2E_BROWSER_OPEN_MS,
   );
