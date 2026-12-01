@@ -152,38 +152,52 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
     expect([...order.slice(1)].sort()).toEqual(['acct:1', 'acct:2']);
   });
 
-  test('taken in a savepoint: held while it runs, released by its rollback, root open', async () => {
-    let other: Promise<string> | undefined;
-    try {
-      await inOrg(() =>
-        withTransaction(async () => {
-          const caught = await withTransaction(async () => {
-            await db().ledgers.holdKey('undone');
-            const pid = await backendPid();
-            other = outsideTransaction(() =>
-              inOrg(() => db().ledgers.lockKey('undone', () => 'free')),
-            );
-            // Another session is blocked on the key while the savepoint holds it.
-            expect(await blockedBy(pid, 1)).toBe(1);
-            throw CALLBACK_FAILED;
-          }).catch((error: unknown) => error);
-          expect(caught).toBe(CALLBACK_FAILED);
-          // The root is still open, and the blocked session now has the key — within a bound, so a
-          // key the rollback kept fails here instead of hanging on a root that still holds it.
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const bound = new Promise<string>((resolve) => {
-            // real-clock: a session parked on a lock this root still holds has no event to wait on.
-            timer = setTimeout(() => resolve('still blocked after the rollback'), 5_000);
-          });
-          expect(await Promise.race([other ?? bound, bound])).toBe('free');
-          clearTimeout(timer);
-        }),
-      );
-    } finally {
-      // Drained once the root has ended, whatever it held.
-      await other?.catch(() => undefined);
-    }
-  });
+  // Longer than both waits inside (5 s each), so a key the rollback kept fails on its own message.
+  const SAVEPOINT_TEST_MS = 15_000;
+
+  test(
+    'taken in a savepoint: held while it runs, released by its rollback, root open',
+    async () => {
+      let other: Promise<string> | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const polling = new AbortController();
+      let poller: Promise<number> = Promise.resolve(0);
+      try {
+        await inOrg(() =>
+          withTransaction(async () => {
+            const caught = await withTransaction(async () => {
+              await db().ledgers.holdKey('undone');
+              const pid = await backendPid();
+              const contender = outsideTransaction(() =>
+                inOrg(() => db().ledgers.lockKey('undone', () => 'free')),
+              );
+              // Handled from the start: a contender that fails ends the wait with its own error.
+              other = contender;
+              poller = blockedBy(pid, 1, polling.signal);
+              // Another session is blocked on the key while the savepoint holds it.
+              const blocked = await Promise.race([poller, contender.then(() => -1)]);
+              expect(blocked).toBe(1);
+              throw CALLBACK_FAILED;
+            }).catch((error: unknown) => error);
+            expect(caught).toBe(CALLBACK_FAILED);
+            // The root is still open, and the blocked session now has the key — within a bound,
+            // so a key the rollback kept fails here instead of hanging on a root that holds it.
+            const bound = new Promise<string>((resolve) => {
+              // real-clock: a session parked on a lock this root still holds has no event to wait on.
+              timer = setTimeout(() => resolve('still blocked after the rollback'), 5_000);
+            });
+            expect(await Promise.race([other ?? bound, bound])).toBe('free');
+          }),
+        );
+      } finally {
+        clearTimeout(timer);
+        polling.abort();
+        // Drained once the root has ended, whatever it held.
+        await Promise.allSettled([poller, other ?? Promise.resolve('')]);
+      }
+    },
+    SAVEPOINT_TEST_MS,
+  );
 
   test("a nested lockKey still rolls back a caught throw's writes; the root commits the rest", async () => {
     await inOrg(() =>

@@ -440,7 +440,12 @@ describe('unit · the typed handle', () => {
     const carried = (): Promise<void> => db.things.holdKey('k', options);
     // @ts-expect-error the same for every key at once
     const carriedKeys = (): Promise<void> => db.things.holdKeys(['k'], options);
-    expect([named, carried, carriedKeys].map((call) => typeof call)).toEqual([
+    // The tenant is still an option: what is refused is `tx`, never options as such.
+    const scoped = (): Promise<void> => db.things.holdKey('k', { orgId: ORG });
+    const scopedKeys = (): Promise<void> => db.things.holdKeys(['k'], { orgId: ORG });
+    expect([named, carried, carriedKeys, scoped, scopedKeys].map((call) => typeof call)).toEqual([
+      'function',
+      'function',
       'function',
       'function',
       'function',
