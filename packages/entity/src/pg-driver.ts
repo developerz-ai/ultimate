@@ -29,12 +29,13 @@ import { notFound, repoClientPinned } from './errors';
 import { stampHistoryActor } from './history-actor';
 import {
   assertedRowsTooMany,
-  hasJsOnlyInvariant,
+  assertInvariants,
+  type Invariant,
   MAX_ASSERTED_ROWS,
   returnedBound,
 } from './invariants';
 import { forgetPreloaded, tagSiblings } from './jit-preload';
-import { judgedWrite } from './judged-write';
+import { judgedRules, judgedWrite, judgesInApp, keyedPlan } from './judged-write';
 import { assertPageBytes } from './page-bytes';
 import { postgresAggregates } from './pg-aggregates';
 import { postgresBulkWrites } from './pg-bulk-repo';
@@ -125,11 +126,11 @@ export const postgresRepo = <Row>(
    * A soft delete's SET list: the stamp, plus a searchable entity's version — advanced past the
    * stored one in the statement (`pg-write-sql.ts`), so a deletion is a newer version too.
    */
-  const softDeletion = (): ReadonlyMap<string, unknown> =>
+  const softDeletion = (
+    stamp = deletionStamp(entity as EntityCore<unknown>, SOFT_DELETE_COLUMN, entityNow()),
+  ): ReadonlyMap<string, unknown> =>
     new Map(
-      Object.entries(
-        deletionStamp(entity as EntityCore<unknown>, SOFT_DELETE_COLUMN, entityNow()),
-      ).map(([property, value]) => [physicalName(entity, property), value]),
+      Object.entries(stamp).map(([property, value]) => [physicalName(entity, property), value]),
     );
 
   const one = async (plan: QueryPlan, args: FindManyArgs): Promise<Row | null> => {
@@ -213,41 +214,52 @@ export const postgresRepo = <Row>(
   };
 
   /**
-   * Only an entity with a JS-only rule comes here: rows ARE needed, so how many is a memory bound.
-   * Counted before the write. Returning updates also cap the rows sent back and judge the cap in
-   * the transaction, because concurrent changes can invalidate the preliminary count.
+   * Only a write whose patch sets a column an app-only rule reads comes here (`judged-write.ts`):
+   * rows ARE needed, so how many is a memory bound. Counted before the write, unless the plan names
+   * the whole primary key, which matches at most one row. A non-keyed returning update also caps
+   * the rows sent back and judges the cap in the transaction, because concurrent changes can
+   * invalidate the preliminary count. `rules` are the ones the patch can move.
    */
   const judgedRows = async (
     op: string,
     plan: QueryPlan,
     values: ReadonlyMap<string, unknown>,
     shape: ReadShape,
+    rules: readonly Invariant<Row>[],
   ): Promise<Row[]> => {
-    const rows = await matching(op, plan, shape);
-    if (rows > MAX_ASSERTED_ROWS) throw assertedRowsTooMany(entity.$name, op, rows);
+    const keyed = keyedPlan(entity, plan);
+    if (!keyed) {
+      const rows = await matching(op, plan, shape);
+      if (rows > MAX_ASSERTED_ROWS) throw assertedRowsTooMany(entity.$name, op, rows);
+    }
+    const bounded = op === 'updateWhereReturning' && !keyed;
     const update = updateStatement(entity, plan, values, shape, true);
-    const statement =
-      op === 'updateWhereReturning'
-        ? sql`with updated as (${update}) select * from updated limit ${MAX_ASSERTED_ROWS + 1}`
-        : update;
+    const statement = bounded
+      ? sql`with updated as (${update}) select * from updated limit ${MAX_ASSERTED_ROWS + 1}`
+      : update;
     return judged(async (send) => {
       const written = await attributed(op, () => writing(() => send.query<PhysicalRow>(statement)));
-      if (op === 'updateWhereReturning') returnedBound(entity.$name, written.length);
+      if (bounded) returnedBound(entity.$name, written.length);
       const decoded = written.map((row) => decodeRow(entity, row));
-      for (const row of decoded) entity.$assert(row);
+      for (const row of decoded) assertInvariants(entity.$name, rules, row);
       writtenRowsSink()?.(decoded);
       return decoded;
     });
   };
 
   /**
-   * `delete` and `deleteWhere`. A soft delete is an update, so an app-only rule judges the stamped
-   * rows, as `memoryRepo`'s `write` does; everything else is one statement and a count.
+   * `delete` and `deleteWhere`. A soft delete is an update, so an app-only rule reading its stamp
+   * judges the stamped rows, as `memoryRepo`'s `write` does; everything else is one statement and
+   * a count.
    */
-  const removed = (op: string, plan: QueryPlan): Promise<number> =>
-    entity.$softDelete && hasJsOnlyInvariant(entity.$invariants)
-      ? judgedRows(op, plan, softDeletion(), shapeOf({})).then((rows) => rows.length)
+  const removed = (op: string, plan: QueryPlan): Promise<number> => {
+    const stamp = deletionStamp(entity as EntityCore<unknown>, SOFT_DELETE_COLUMN, entityNow());
+    return entity.$softDelete && judgesInApp(entity, stamp)
+      ? judgedRows(op, plan, softDeletion(stamp), shapeOf({}), judgedRules(entity, stamp)).then(
+          (rows) => rows.length,
+        )
       : counted(op, plan, removalShape(), (returning) => removal(plan, returning));
+  };
 
   /**
    * What `updateWhere` and `updateWhereReturning` share before a statement exists: the plan (filter
@@ -265,7 +277,7 @@ export const postgresRepo = <Row>(
     const plan = updateWherePlan(entity, filter, patch, options, op);
     // The same move, filtered: one statement can hand away every row it matches.
     assertRowTenant(entity.$name, entity.$tenantColumn, op, patch);
-    return { plan, values: bindValues(entity, patch), shape: shapeOf({}) };
+    return { plan, patch, values: bindValues(entity, patch), shape: shapeOf({}) };
   };
 
   const repo: Repo<Row> = {
@@ -395,20 +407,21 @@ export const postgresRepo = <Row>(
 
     async updateWhere(filter, given, options) {
       const op = 'updateWhere';
-      const { plan, values, shape } = filteredPatch(op, filter, given, options);
+      const { plan, patch, values, shape } = filteredPatch(op, filter, given, options);
       // The rows come back only when something here can still refuse them. A `check` or a `unique`
       // invariant is a constraint Postgres enforced on the statement itself, so the answer is
       // already a count; only a JS-only rule (`kind: 'assert'`, `sql: null`) has to be judged on
       // the result. Unconditional, this was `returning *` on every filtered write in the framework
       // — a GDPR sweep patching twelve million rows streamed all twelve million into the process,
       // decoded each one, asserted nothing about any of them, and answered with a number.
-      // `deleteWhere` was the tell: same predicate, same table, `execute()` and a count.
-      if (!hasJsOnlyInvariant(entity.$invariants)) {
+      // `deleteWhere` was the tell: same predicate, same table, `execute()` and a count. A JS-only
+      // rule that reads no column the patch sets keeps the stored row's verdict: a count too.
+      if (!judgesInApp(entity, patch)) {
         return counted(op, plan, shape, (returning) =>
           updateStatement(entity, plan, values, shape, returning),
         );
       }
-      return (await judgedRows(op, plan, values, shape)).length;
+      return (await judgedRows(op, plan, values, shape, judgedRules(entity, patch))).length;
     },
 
     // The same plan, patch and judging as `updateWhere`, and the rows ARE the answer: the one
@@ -417,11 +430,11 @@ export const postgresRepo = <Row>(
     // the preliminary count can drift. A primary key names at most one row.
     async updateWhereReturning(filter, given, options) {
       const op = 'updateWhereReturning';
-      const { plan, values, shape } = filteredPatch(op, filter, given, options);
-      if (hasJsOnlyInvariant(entity.$invariants)) return judgedRows(op, plan, values, shape);
-      const keyed = entity.$primaryKey.every((key) =>
-        plan.where.some(({ column, op: test }) => column === key && test === 'eq'),
-      );
+      const { plan, patch, values, shape } = filteredPatch(op, filter, given, options);
+      if (judgesInApp(entity, patch)) {
+        return judgedRows(op, plan, values, shape, judgedRules(entity, patch));
+      }
+      const keyed = keyedPlan(entity, plan);
       if (!keyed) returnedBound(entity.$name, await matching(op, plan, shape));
       const statement = updateStatement(entity, plan, values, shape, true);
       if (keyed) {
