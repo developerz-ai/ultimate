@@ -332,8 +332,8 @@ describe('stepTimeoutFinding', () => {
     // What was interrupted is still in the record, under that name, and nothing is `stuck`.
     expect((finding.meta as StepTimeoutMeta).inFlight[0]).toMatchObject({ stuck: [] });
     expect((finding.meta as StepTimeoutMeta).inFlight[0]?.interrupted).toEqual([
-      FILES[0],
-      FILES[2],
+      FILES[0] ?? '',
+      FILES[2] ?? '',
     ]);
   });
 

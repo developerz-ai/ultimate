@@ -236,18 +236,16 @@ describe('what a guard knows of its progress', () => {
 
 describe('what a guard keeps of a run that failed before the deadline', () => {
   test('what each red run printed, and nothing of a green one or of one that settled after', async () => {
-    const printed: Readonly<Record<string, ExecResult>> = {
-      red: {
-        command: [],
-        code: 1,
-        ok: false,
-        stdout: '(fail) adds [1ms]',
-        stderr: '',
-        durationMs: 1,
-      },
-      green: { command: [], code: 0, ok: true, stdout: '(pass) adds', stderr: '', durationMs: 1 },
+    const green: ExecResult = {
+      command: [],
+      code: 0,
+      ok: true,
+      stdout: '(pass) adds',
+      stderr: '',
+      durationMs: 1,
     };
-    const runner: Runner = async (command) => printed[command[0] ?? ''] ?? printed['green'];
+    const red: ExecResult = { ...green, code: 1, ok: false, stdout: '(fail) adds [1ms]' };
+    const runner: Runner = async (command) => (command[0] === 'red' ? red : green);
     const guard = guardStep(
       runner,
       'unit@failed',
