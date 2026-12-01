@@ -82,7 +82,7 @@ describe('fragmentRefusals', () => {
     expect(findings.map((one) => [one.at, one.cause])).toEqual([
       ['.changes/2-new.md', expect.stringContaining('not tracked by git')],
     ]);
-    expect(verified).toEqual([{ path: '.changes/1-a.md', text: A, id: blobId(A) }]);
+    expect(verified).toEqual([{ path: '.changes/1-a.md', text: A, id: blobId(A), raw: blobId(A) }]);
   });
 
   test('an edit assume-unchanged hides from a clean status is refused', async () => {
@@ -129,7 +129,12 @@ describe('fragmentRefusals', () => {
     expect(findings).toEqual([]);
     // The blob's text, LF as committed (`run` trims the trailing line break the fold trims too).
     expect(verified).toEqual([
-      { path: '.changes/1-a.md', text: A.trimEnd(), id: expect.any(String) },
+      {
+        path: '.changes/1-a.md',
+        text: A.trimEnd(),
+        id: expect.any(String),
+        raw: expect.any(String),
+      },
     ]);
   });
 
@@ -168,7 +173,7 @@ describe('removeFragments', () => {
     await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix, edited\n');
     const kept = await removeFragments(root, verified, git);
     expect(kept.map((one) => [one.at, one.cause])).toEqual([
-      ['.changes/2-b.md', expect.stringContaining('no longer the blob the release promoted')],
+      ['.changes/2-b.md', expect.stringContaining('no longer the bytes the release checked')],
     ]);
     expect(await Bun.file(`${root}/.changes/1-a.md`).exists()).toBe(false);
     expect(await Bun.file(`${root}/.changes/2-b.md`).text()).toContain('edited');
@@ -190,29 +195,6 @@ describe('removeFragments', () => {
     const kept = await removeFragments(root, verified, git);
     expect(kept.map((one) => one.at)).toEqual(['.changes/1-a.md']);
     expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toContain('edited');
-  });
-
-  // Another git command held the index lock: the flag stays set, and git rm would not look.
-  test('a flag that cannot be cleared removes nothing, and says so', async () => {
-    const { root, must } = await repo('fragment-release-rm-locked-', { '1-a.md': A });
-    await commit(must);
-    const { verified } = await fragmentRefusals(root, await readFragments(root), git);
-    const locked: typeof git = (command, options) =>
-      command[1] === 'update-index'
-        ? Promise.resolve({
-            command,
-            code: 128,
-            ok: false,
-            output: 'fatal: Unable to create index.lock: File exists',
-            durationMs: 0,
-            timedOut: false,
-          })
-        : git(command, options);
-    const kept = await removeFragments(root, verified, locked);
-    expect(kept.map((one) => [one.at, one.cause])).toEqual([
-      ['.changes/1-a.md', expect.stringContaining('index.lock')],
-    ]);
-    expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toBe(A);
   });
 });
 
@@ -245,6 +227,31 @@ describe('removeFragments, the blob the release read', () => {
     ]);
     expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toBe(B);
   });
+});
+
+describe('removeFragments, the bytes the release checked', () => {
+  // The filter drops draft lines, so a draft added after the check hashes to the promoted blob.
+  test.skipIf(process.platform === 'win32')(
+    'a draft a clean filter hides from the blob id is kept, never removed unpublished',
+    async () => {
+      const { root, must } = await repo(
+        'fragment-release-draft-',
+        { '1-a.md': A },
+        '*.md filter=draft\n',
+      );
+      await must('config', 'filter.draft.clean', 'grep -v DRAFT');
+      await must('config', 'filter.draft.smudge', 'cat');
+      await commit(must);
+      const { verified } = await fragmentRefusals(root, await readFragments(root), git);
+      expect(verified.map((one) => one.path)).toEqual(['.changes/1-a.md']);
+      await Bun.write(`${root}/.changes/1-a.md`, `${A}- DRAFT not yet published\n`);
+      const kept = await removeFragments(root, verified, git);
+      expect(kept.map((one) => [one.at, one.cause])).toEqual([
+        ['.changes/1-a.md', expect.stringContaining('no longer the bytes the release checked')],
+      ]);
+      expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toContain('DRAFT');
+    },
+  );
 });
 
 describe('removeFragments by a literal path', () => {

@@ -49,9 +49,8 @@ async function seed(root: string, input: { core?: string; index?: string } = {})
 
 /** The cleanup's git lines for one promoted note, committed as `text`, each answered as done. */
 const removes = (path: string, text: string): Readonly<Record<string, string>> => ({
-  [`git update-index -q --no-assume-unchanged -- ${path}`]: '',
   [`git --literal-pathspecs ls-files -z -s -- ${path}`]: indexed([path, text]),
-  [`git --literal-pathspecs rm -q -- ${path}`]: '',
+  [`git --literal-pathspecs rm -q --cached -- ${path}`]: '',
 });
 
 /** `ls-files -z -s` for fragments committed as written. */
@@ -297,7 +296,7 @@ describe('releaseResult · the bump', () => {
     expect(notes).toContain('a thing.');
     expect(notes).toContain('### Fixed\n\n- a fragment fix.');
     // Removed by git, staged for the release commit: HEAD still holds it.
-    expect(ran).toContain('git --literal-pathspecs rm -q -- .changes/7-fragment.md');
+    expect(ran).toContain('git --literal-pathspecs rm -q --cached -- .changes/7-fragment.md');
     const removed = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
     expect(removed).toContain('git --literal-pathspecs checkout HEAD -- <path>');
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
@@ -326,7 +325,7 @@ describe('releaseResult · the bump', () => {
     const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
     expect(notes).toContain('- a fix, $Id$');
     expect(notes).not.toContain('as checked out');
-    expect(ran).toContain('git --literal-pathspecs rm -q -- .changes/7-fragment.md');
+    expect(ran).toContain('git --literal-pathspecs rm -q --cached -- .changes/7-fragment.md');
   });
 
   // A malformed fragment is skipped by the fold: promoting the rest and deleting both lost a note.

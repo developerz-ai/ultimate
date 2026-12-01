@@ -4,7 +4,7 @@
 // note stays recoverable from HEAD. The fragment format and the disk read are `changelog-fragments.ts`.
 
 // why: Bun has no access check.
-import { accessSync, constants, lstatSync } from 'node:fs';
+import { accessSync, constants, linkSync, lstatSync, renameSync, unlinkSync } from 'node:fs';
 import { CHANGES_DIR, errorCode, type Fragment, fragmentFindings } from './changelog-fragments';
 import type { Finding } from './log';
 
@@ -73,6 +73,8 @@ async function cleanId(
 /** A fragment checked before the bump, with the blob id its promoted text was read from. */
 export interface VerifiedFragment extends Fragment {
   readonly id: string;
+  /** `blobId` of the exact bytes checked: a clean filter could map other bytes to the same blob. */
+  readonly raw: string;
 }
 
 export interface FragmentCheck {
@@ -128,7 +130,7 @@ export async function fragmentRefusals(
       continue;
     }
     // The text promoted is git's, so it is the text that must parse.
-    const promoted = { path: one.path, text, id };
+    const promoted = { path: one.path, text, id, raw: blobId(bytes) };
     const invalid = fragmentFindings([promoted]);
     if (invalid.length > 0) findings.push(...invalid);
     else verified.push(promoted);
@@ -200,10 +202,11 @@ const unwritable = (): Finding =>
   );
 
 /**
- * The release's last changelog act: `git rm` of each promoted note, staged for the release commit.
- * Git refuses to remove a file whose content differs from its index entry, so a note edited since
- * the check is kept and named; `assume-unchanged` is cleared first, or git would not look, and when
- * that fails nothing is removed. Every note removed stays in HEAD:
+ * The release's last changelog act, one note at a time. The note is first captured: renamed in one
+ * step to a name no reader takes for a fragment, so a save after that lands in a fresh file this
+ * run never touches. The capture is removed, and the path `git rm --cached` from the index, only
+ * when the index still holds the blob the release promoted and the captured bytes are exactly the
+ * ones checked; anything else is put back and named. Every note removed stays in HEAD:
  * `git --literal-pathspecs checkout HEAD -- <path>` brings one back, and no note that was kept.
  */
 export async function removeFragments(
@@ -211,61 +214,64 @@ export async function removeFragments(
   promoted: readonly VerifiedFragment[],
   git: Git,
 ): Promise<readonly Finding[]> {
-  if (promoted.length === 0) return [];
-  const paths = promoted.map((one) => one.path);
-  const cleared = await git(
-    ['git', 'update-index', '-q', '--no-assume-unchanged', '--', ...paths],
-    {
-      cwd: root,
-    },
-  );
-  // Uncleared, git would not look at a hidden edit before removing the note: remove nothing.
-  if (!cleared.ok) {
-    return paths.map((path) =>
-      keptFinding(path, `git update-index refused: ${firstLine(cleared.output)}`),
-    );
-  }
   const kept: Finding[] = [];
-  // One at a time: git refuses a whole `rm` over one changed file, and only that one is kept.
-  for (const { path, id } of promoted) {
-    // `git rm` trusts its stat cache, and the index may have moved (a branch switch): only the
-    // note still indexed AND on disk as the blob the release read is removed.
-    const moved = await unlike(root, path, id, git);
-    if (moved !== undefined) {
-      kept.push(keptFinding(path, moved));
-      continue;
-    }
-    // Literal: a note may be named `*.md`, which as a pathspec would take every other note too.
-    const removed = await git(['git', '--literal-pathspecs', 'rm', '-q', '--', path], {
-      cwd: root,
-    });
-    if (!removed.ok)
-      kept.push(keptFinding(path, `git rm refused it: ${firstLine(removed.output)}`));
+  for (const note of promoted) {
+    const why = await removeOne(root, note, git);
+    if (why !== undefined) kept.push(keptFinding(note.path, why));
   }
   return kept;
 }
 
-/** Why `path` is no longer the blob `id` the release promoted, in the index or on disk. */
-async function unlike(
+async function removeOne(
   root: string,
-  path: string,
-  id: string,
+  note: VerifiedFragment,
   git: Git,
 ): Promise<string | undefined> {
+  const { path, id, raw } = note;
+  // Literal: a note may be named `*.md`, which as a pathspec would take every other note too.
   const listed = await git(['git', '--literal-pathspecs', 'ls-files', '-z', '-s', '--', path], {
     cwd: root,
   });
   if (!listed.ok || indexedIds(listed.output).get(path) !== id) {
     return 'the index no longer holds the blob the release promoted';
   }
-  let bytes: Uint8Array;
+  const at = `${root}/${path}`;
+  const capture = `${at}.releasing-${String(process.pid)}`;
   try {
-    bytes = await Bun.file(`${root}/${path}`).bytes();
+    renameSync(at, capture);
   } catch (error) {
-    return unreadable(error);
+    return `it could not be set aside (${errorCode(error)})`;
   }
-  if (blobId(bytes) === id || (await cleanId(root, path, bytes, git)) === id) return undefined;
-  return 'the file on disk is no longer the blob the release promoted';
+  let bytes: Uint8Array | undefined;
+  try {
+    bytes = await Bun.file(capture).bytes();
+  } catch {
+    bytes = undefined;
+  }
+  if (bytes === undefined || blobId(bytes) !== raw) {
+    return putBack(capture, at, 'the file on disk is no longer the bytes the release checked');
+  }
+  const removed = await git(['git', '--literal-pathspecs', 'rm', '-q', '--cached', '--', path], {
+    cwd: root,
+  });
+  if (!removed.ok) return putBack(capture, at, `git rm refused it: ${firstLine(removed.output)}`);
+  try {
+    unlinkSync(capture);
+  } catch (error) {
+    return `it left the index, and its set-aside copy ${capture} stays (${errorCode(error)})`;
+  }
+  return undefined;
+}
+
+/** The capture back at its path, never over a note saved there since: then it stays, named. */
+function putBack(capture: string, at: string, why: string): string {
+  try {
+    linkSync(capture, at);
+    unlinkSync(capture);
+    return why;
+  } catch {
+    return `${why}; a note was saved at its path meanwhile, so the checked copy stays at ${capture}`;
+  }
 }
 
 const firstLine = (said: string): string => said.trim().split('\n')[0] || 'no reason given';
