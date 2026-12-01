@@ -88,6 +88,15 @@ const isStructuralRefusal = (thrown: unknown): boolean =>
   isUltimateError(thrown) && PASSED_THROUGH_CODES.has(thrown.code);
 
 /**
+ * Serialized page data as a JavaScript literal safe to embed in an `evaluate()` expression.
+ * JSON's own escaping leaves `<` and the two line separators raw; a stored key/value is the
+ * site's text, so `</script` can end the surrounding script and U+2028/U+2029 can break a line.
+ * The escapes decode back to the same characters on the page.
+ */
+const escapedLiteral = (text: string): string =>
+  text.replaceAll('<', '\\u003c').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
+
+/**
  * `ringCapacity` was declared here, exported, read three lines into `cdpTarget` — and passed by
  * NOBODY: `driver-cdp.ts` constructs without it and no `BrowserOptions` or `ScrapeDefinition`
  * field reaches it, so an app could not set it at any distance. Deleted rather than threaded, the
@@ -164,8 +173,10 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
     pendingStorage = undefined;
     // PAIRS, never an object literal: `{"__proto__": "…"}` in the page sets the literal's
     // prototype and files no key, so a token stored under that legal name was never restored.
+    // The pairs are the site's text, escaped before they become source code.
+    const pairs = escapedLiteral(JSON.stringify(Object.entries(pending.storage)));
     await init.page.evaluate(
-      `(() => { for (const [key, value] of ${JSON.stringify(Object.entries(pending.storage))}) localStorage.setItem(key, value); })()`,
+      `(() => { for (const [key, value] of ${pairs}) localStorage.setItem(key, value); })()`,
     );
   };
 
