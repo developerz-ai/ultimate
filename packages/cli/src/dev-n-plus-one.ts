@@ -13,6 +13,18 @@ import { statementFingerprint, statementKind } from '@ultimat3/db';
 import { N_PLUS_ONE_THRESHOLD } from '@ultimat3/entity';
 import { loopFacts, warnLoop } from './statement-loop';
 
+/**
+ * A transaction's own framing: `BEGIN` (with any settings riding it), `COMMIT`, a savepoint, and the
+ * transaction-local `select set_config(…)`. Row security frames a bare read in all of them, each
+ * event carrying the read's attribution, so two reads of one entity counted as five of one shape
+ * (#1463). Framing is how a statement was sent, never what the request asked for.
+ */
+const FRAMING =
+  /^\s*(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release)\b|^\s*select\s+set_config\s*\([^;]*\)(?:\s*,\s*set_config\s*\([^;]*\))*\s*;?\s*$/i;
+
+/** Whether `text` is transaction framing, which no loop is made of. */
+export const isFraming = (text: string): boolean => FRAMING.test(text);
+
 /** Verdicts retained. A dev diagnostic shows the recent loops; it does not page through history. */
 const DEFAULT_LIMIT = 50;
 
@@ -96,6 +108,9 @@ const snapshot = (group: RepeatGroup): RepeatedStatement => ({
  * A `withChildContext` scope is its own key and therefore its own tally, which is the price of
  * keying on identity rather than on `requestId` and holding the counts forever.
  *
+ * **Framing is not counted** (`isFraming`): the `BEGIN`, settings and `COMMIT` around a statement
+ * are how it was sent, and they carry its attribution.
+ *
  * **An expected statement is not counted** — `expectedQueryLoop` suppresses a verdict, and this
  * ledger *is* the verdict. The statement is still sent, still observed and still a span, so the
  * timeline keeps showing the loop while the thing that warns is told the author already answered.
@@ -143,7 +158,7 @@ export function createStatementLedger(options: StatementLedgerOptions = {}): Sta
   };
 
   const onStatement = (event: StatementEvent): void => {
-    if (event.expected !== undefined) return;
+    if (event.expected !== undefined || isFraming(event.text)) return;
     const ctx = tryUseContext();
     if (ctx === undefined) return;
     let groups = byRequest.get(ctx);
