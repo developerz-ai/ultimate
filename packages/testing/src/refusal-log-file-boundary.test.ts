@@ -22,19 +22,29 @@ const withoutIsolation = (env: NodeJS.ProcessEnv): Record<string, string | undef
 const PRELOAD = join(SRC, 'preload.ts');
 const REFUSAL_LOG = join(SRC, '..', '..', 'http', 'src', 'refusal-log.ts');
 
-/** Meets a 404 on one route — the second file to run is the witness its line is still `info`. */
+/**
+ * Meets a 404 on one route twice — the second file to run is the witness its first line is still
+ * `info`, and the repeat in the same file stays `debug`, so the reset is the file boundary's and
+ * never a per-test one.
+ */
 const REFUSES = `import { expect, test } from 'bun:test';
 import { refusalLogLevel } from ${JSON.stringify(REFUSAL_LOG)};
 
-test('the first 404 on this route in this file is logged at info', () => {
-  const level = refusalLogLevel({
+const notFound = () =>
+  refusalLogLevel({
     status: 404,
     code: 'X_NOT_FOUND',
     error: undefined,
     route: '/posts/:id',
     nowMs: performance.now(),
   });
-  expect(level).toBe('info');
+
+test('the first 404 on this route in this file is logged at info', () => {
+  expect(notFound()).toBe('info');
+});
+
+test('a repeat in the same file, within the minute, is logged at debug', () => {
+  expect(notFound()).toBe('debug');
 });
 `;
 
@@ -50,7 +60,7 @@ describe('the app preload, across files in one worker: the refusal log', () => {
         cwd: dir,
         // A shared worker, as `x test` runs an app's files: the isolated mode a parent `x verify`
         // marks its own workers with gives each file a fresh registry and registers no reset.
-        env: { ...withoutIsolation(process.env), ULTIMATE_TEST_ALLOW_NET: '1' },
+        env: { ...withoutIsolation(process.env), ULTIMATE_TEST_ALLOW_NET: '0' },
         stdout: 'pipe',
         stderr: 'pipe',
       });
@@ -60,7 +70,7 @@ describe('the app preload, across files in one worker: the refusal log', () => {
         run.exited,
       ]);
       const output = `${stdout}${stderr}`;
-      expect({ exitCode, passed: output.includes('2 pass') }, output).toEqual({
+      expect({ exitCode, passed: output.includes('4 pass') }, output).toEqual({
         exitCode: 0,
         passed: true,
       });
