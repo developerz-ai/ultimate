@@ -237,7 +237,9 @@ export const config = defineRoute({
   // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
   // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
   // Raised 248kb → 248.5kb.
-  budget: { js: '248.5kb' },
+  // measured: 254539 B (2026-11-30; x build --target static) — why: the client router reads a modal
+  // route's declared `reserve` and sizes its loading skeleton to it. Raised 248.5kb → 249kb.
+  budget: { js: '249kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await memberQueries.runConnections({ orgId: useActor().orgId }),

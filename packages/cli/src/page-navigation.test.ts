@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { clientScopeOf } from '@ultimat3/auth';
 import { CLIENT_NAVIGATION_SCOPE_HEADER, isUltimateError, userActor } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
-import type { RouteNavigationDeclaration } from '@ultimat3/render';
+import type { ModalReserve, RouteNavigationDeclaration } from '@ultimat3/render';
 import {
   clearRoutes,
   defineRoute,
@@ -34,6 +34,7 @@ import type { NavigationDocumentHead } from './page-navigation';
 import {
   assertRouteNavigation,
   loadNavigation,
+  modalReservesOf,
   modalRoutesOf,
   navigationHeadFor,
   pageNavigation,
@@ -62,6 +63,7 @@ function page(
   file: string,
   options: {
     navigation?: RouteNavigationDeclaration;
+    modalReserve?: ModalReserve;
     gated?: boolean;
     render?: 'ssr' | 'stream';
   } = {},
@@ -79,6 +81,7 @@ function page(
       },
       meta: () => ({ title: file, description: 'navigation under test' }),
       ...(options.navigation === undefined ? {} : { navigation: options.navigation }),
+      ...(options.modalReserve === undefined ? {} : { modalReserve: options.modalReserve }),
       ...(options.gated ? { policy: { permission: 'casos.read' } } : {}),
     }),
   });
@@ -309,6 +312,46 @@ describe('unit · the modal routes a document names', () => {
     expect(said?.routes).toEqual(['!/runs/new/peek', '/runs/:id/peek']);
     expect(said?.close).toBe('Close');
     expect(said?.loading).toBe('Loading…');
+  });
+
+  test('a modal that reserved a height names it in the meta, keyed by its pattern', async () => {
+    page('apps/web/app/runs/page.tsx');
+    page('apps/web/app/runs/new/page.tsx', { navigation: 'modal', modalReserve: '30rem' });
+    page('apps/web/app/runs/[id]/peek/page.tsx', { navigation: 'modal' });
+    page('apps/web/site/preview/page.tsx', { navigation: 'modal', modalReserve: '20rem' });
+    const surfaces = ['app', 'site'] as const;
+    const reserves = modalReservesOf(surfaces, routeEntries());
+    expect(reserves.get('app')).toEqual({ '/runs/new': '30rem' });
+    expect(reserves.get('site')).toEqual({ '/preview': '20rem' });
+    const { head } = await pageNavigation(
+      `${process.cwd()}/packages/cli`,
+      { app: 'web', surfaces },
+      BUILD_ID,
+    );
+    if (head === undefined) return expect.unreachable('navigation head');
+    const html = await (
+      await serverFor(null, head).fetch(new Request('http://dev.test/runs'))
+    ).text();
+    const content = new RegExp(`<meta name="${NAVIGATION_MODALS_META}" content="([^"]*)">`).exec(
+      html,
+    )?.[1];
+    const said = parseModalRoutes(content?.replaceAll('&quot;', '"') ?? null);
+    expect(said?.reserve).toEqual({ '/runs/new': '30rem' });
+  });
+
+  test('no modal reserved a height: the meta carries no reserve key, its bytes unchanged', async () => {
+    page('apps/web/app/runs/page.tsx');
+    page('apps/web/app/runs/[id]/peek/page.tsx', { navigation: 'modal' });
+    const head = {
+      ...HEAD,
+      modalRoutes: modalRoutesOf(['app'], routeEntries()),
+      modalReserves: modalReservesOf(['app'], routeEntries()),
+    };
+    const html = await (
+      await serverFor(null, head).fetch(new Request('http://dev.test/runs'))
+    ).text();
+    expect(html).toContain(NAVIGATION_MODALS_META);
+    expect(html).not.toContain('reserve');
   });
 
   test('a surface with no modal route names none — its documents do not grow', async () => {
