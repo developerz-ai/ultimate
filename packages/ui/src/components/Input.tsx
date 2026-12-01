@@ -37,9 +37,16 @@ export interface InputProps {
   autocomplete?: string | undefined;
   inputmode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email' | 'url' | 'search' | undefined;
   maxlength?: number | undefined;
-  /** The fewest characters the browser accepts, checked before the form posts. */
+  /**
+   * The native `minlength`: the browser stops a post whose value is shorter. Only a value a person
+   * typed is checked, and an empty one is not: pair it with `required` to refuse a blank field.
+   */
   minlength?: number | undefined;
-  /** A regular expression the whole value must match, checked by the browser before the post. */
+  /**
+   * The native `pattern`: a regular expression the whole value must match before the post. The
+   * browser applies it to `text`, `search`, `url`, `tel`, `email` and `password` only; `date`,
+   * `time` and `datetime-local` ignore it. An empty value is not checked, as with `minlength`.
+   */
   pattern?: string | undefined;
   /** Non-interactive adornments; keep them icons or units, never controls. */
   prefix?: JSX.Element | undefined;

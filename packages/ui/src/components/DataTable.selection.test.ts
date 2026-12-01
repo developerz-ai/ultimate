@@ -444,9 +444,12 @@ describe('DataTable selection: a row the reader may not act on', () => {
   test('the tick-all box and Ctrl+A tick only the rows that may be selected', () => {
     const nodes = live(NO_SELECTION);
     fire(pageBoxOf(nodes), 'onClick', { currentTarget: {} });
-    expect(seen.at(-1)).toEqual({ kind: 'keys', keys: ['r1', 'r3'] });
     fire(boxFor(nodes, 'r1'), 'onKeyDown', { ...key('a'), ctrlKey: true });
-    expect(seen.at(-1)).toEqual({ kind: 'keys', keys: ['r1', 'r3'] });
+    // Each gesture emits its own answer: the second is not the first one read again.
+    expect(seen).toEqual([
+      { kind: 'keys', keys: ['r1', 'r3'] },
+      { kind: 'keys', keys: ['r1', 'r3'] },
+    ]);
   });
 
   test('a Shift range steps over the refused row', () => {
@@ -456,10 +459,47 @@ describe('DataTable selection: a row the reader may not act on', () => {
     expect(seen.at(-1)).toEqual({ kind: 'keys', keys: ['r1', 'r3'] });
   });
 
-  test('the count excludes a refused row, and a selected key that became refused is pruned', () => {
+  test('the count excludes a refused row', () => {
     expect(statusText(live({ kind: 'keys', keys: ['r1', 'r2'] }))).toBe(
       text(UI_KEYS.selectionCount, 1),
     );
+  });
+
+  test('a key already selected when its row becomes refused is dropped through onChange', async () => {
+    const solid = await browserSolid();
+    setSolidRuntime(runtimeOf(solid));
+    const [refused, setRefused] = solid.createSignal<readonly string[]>([]);
+    const [value, setValue] = solid.createSignal<RowSelection>({
+      kind: 'keys',
+      keys: ['r1', 'r2'],
+    });
+    const dropped: RowSelection[] = [];
+    const dispose = solid.createRoot((done) => {
+      DataTable({
+        caption: 'Invoices',
+        columns: [{ key: 'name', header: 'Name', cell: (row: Row): string => row.name }],
+        rows: ROWS,
+        rowKey: (row: Row): string => row.id,
+        selection: {
+          name: 'ids',
+          label: (row: Row): string => row.name,
+          selectable: (row: Row): boolean => !refused().includes(row.id),
+          get value() {
+            return value();
+          },
+          onChange: (next: RowSelection) => {
+            dropped.push(next);
+            setValue(next);
+          },
+        },
+      });
+      return done;
+    });
+    expect(dropped).toEqual([]);
+    setRefused(['r2']);
+    expect(dropped).toEqual([{ kind: 'keys', keys: ['r1'] }]);
+    dispose();
+    clearSolidRuntime();
   });
 
   test('a table whose every row is refused has a disabled tick-all box', () => {

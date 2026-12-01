@@ -57,7 +57,9 @@ export interface ListSelection<Item> {
   /**
    * Whether the reader may act on this row. A row answering false draws an empty selection cell,
    * is left out of the tick-all box, Ctrl/Cmd+A and the Shift range, and posts nothing. Absent,
-   * every row is selectable. Read again when the row's object changes.
+   * every row is selectable. Read again when the row's object changes. It judges explicit row
+   * keys only: an "all matching" selection posts the filter and shows `matching.count` as given,
+   * so the caller restricts that filter and count to the rows the reader may act on.
    */
   readonly selectable?: ((item: Item) => boolean) | undefined;
   /** The bulk actions, in the bar. */

@@ -51,14 +51,18 @@ interface ConfirmDialogBase {
    * selected on. A control inside the dialog needs none.
    */
   formId?: string | undefined;
-  /** Post as a full document load (`data-x-reload` on the form), for a result that must reload. */
-  reload?: boolean | undefined;
   class?: string | undefined;
 }
 
 /** Without script: the form posts natively to the action's route. */
 export interface ConfirmDialogPostProps extends ConfirmDialogBase {
   action: string;
+  /**
+   * Post as a full document load (`data-x-reload` on the form), for a result that must reload.
+   * Only where the form posts natively: with `onConfirm` an island runs the act and nothing
+   * submits, so there is no load to ask for.
+   */
+  reload?: boolean | undefined;
   onConfirm?: undefined;
 }
 
@@ -69,6 +73,7 @@ export interface ConfirmDialogPostProps extends ConfirmDialogBase {
 export interface ConfirmDialogIslandProps extends ConfirmDialogBase {
   onConfirm: (data: FormData) => Promise<string | undefined>;
   action?: undefined;
+  reload?: undefined;
 }
 
 export type ConfirmDialogProps = ConfirmDialogPostProps | ConfirmDialogIslandProps;

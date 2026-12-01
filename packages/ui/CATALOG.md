@@ -342,9 +342,9 @@ A destructive confirmation, the one way: a trigger that opens a modal `<dialog>`
 | `children` | `JSX.Element` | — | Hidden inputs, and any gate on the act — a typed name, a reason — with native constraints. |
 | `id` | `string` | — |  |
 | `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. A control inside the dialog needs none. |
-| `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. |
 | `class` | `string` | — |  |
 | `action` | `string` | — |  |
+| `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. Only where the form posts natively: with `onConfirm` an island runs the act and nothing submits, so there is no load to ask for. |
 | `onConfirm` | `(data: FormData) => Promise<string \| undefined>` | — |  |
 
 ### Container
@@ -782,8 +782,8 @@ Single-line text control. No `type="number"` convenience wrapper: numeric input 
 | `autocomplete` | `string` | — |  |
 | `inputmode` | `'text' \| 'numeric' \| 'decimal' \| 'tel' \| 'email' \| 'url' \| 'search'` | — |  |
 | `maxlength` | `number` | — |  |
-| `minlength` | `number` | — | The fewest characters the browser accepts, checked before the form posts. |
-| `pattern` | `string` | — | A regular expression the whole value must match, checked by the browser before the post. |
+| `minlength` | `number` | — | The native `minlength`: the browser stops a post whose value is shorter. Only a value a person typed is checked, and an empty one is not: pair it with `required` to refuse a blank field. |
+| `pattern` | `string` | — | The native `pattern`: a regular expression the whole value must match before the post. The browser applies it to `text`, `search`, `url`, `tel`, `email` and `password` only; `date`, `time` and `datetime-local` ignore it. An empty value is not checked, as with `minlength`. |
 | `prefix` | `JSX.Element` | — | Non-interactive adornments; keep them icons or units, never controls. |
 | `suffix` | `JSX.Element` | — |  |
 | `class` | `string` | — |  |
@@ -1416,7 +1416,7 @@ Multi-line text control. `field-sizing: content` grows the box natively where su
 | `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `maxlength` | `number` | — |  |
-| `minlength` | `number` | — | The fewest characters the browser accepts, checked before the form posts. |
+| `minlength` | `number` | — | The native `minlength`: the browser stops a post whose value is shorter. Only a value a person typed is checked, and an empty one is not: pair it with `required` to refuse a blank field. |
 | `autoGrow` | `boolean` | — |  |
 | `class` | `string` | — |  |
 | `aria-label` | `string` | — |  |

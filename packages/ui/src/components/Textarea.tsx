@@ -23,7 +23,10 @@ export interface TextareaProps {
   autofocus?: boolean | undefined;
   readonly?: boolean | undefined;
   maxlength?: number | undefined;
-  /** The fewest characters the browser accepts, checked before the form posts. */
+  /**
+   * The native `minlength`: the browser stops a post whose value is shorter. Only a value a person
+   * typed is checked, and an empty one is not: pair it with `required` to refuse a blank field.
+   */
   minlength?: number | undefined;
   autoGrow?: boolean | undefined;
   class?: string | undefined;
