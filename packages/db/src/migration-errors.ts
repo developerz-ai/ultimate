@@ -154,6 +154,10 @@ function forkCauses(fork: MigrationFork): readonly string[] {
       (entry) =>
         `${fork.newest}.snapshot.json still records ${label(entry.kind, entry.table, entry.name)}, which ${entry.droppedBy} removed`,
     ),
+    ...(fork.staleIndexes ?? []).map(
+      (entry) =>
+        `${fork.newest}.snapshot.json still records ${label('index', entry.table, entry.name)}, which ${entry.droppedBy} dropped`,
+    ),
   ];
 }
 
@@ -195,7 +199,7 @@ export const migrationForked = (fork: MigrationFork): DbError => {
     meta: {
       newest: fork.newest,
       lost: fork.lost.length,
-      stale: fork.stale.length,
+      stale: fork.stale.length + (fork.staleIndexes?.length ?? 0),
       collisions: fork.collisions.length,
     },
   });

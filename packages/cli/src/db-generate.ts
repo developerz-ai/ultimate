@@ -152,7 +152,7 @@ async function settleFork(
       migration.id === fork.newest ? { ...migration, snapshot: fork.merged } : migration,
     ),
     files: [file],
-    repairs: fork.lost.length + fork.stale.length,
+    repairs: fork.lost.length + fork.stale.length + (fork.staleIndexes?.length ?? 0),
   };
 }
 

@@ -260,8 +260,9 @@ describe('migrationFork: two branches', () => {
         schema(indexOn('base_id_idx'), table('betas')),
       ),
     ]);
-    expect(fork?.stale).toEqual([
-      { kind: 'index', table: 'base', name: 'base_id_idx', droppedBy: '2_left' },
+    expect(fork?.stale).toEqual([]);
+    expect(fork?.staleIndexes).toEqual([
+      { table: 'base', name: 'base_id_idx', droppedBy: '2_left' },
     ]);
     expect(fork?.merged.tables.find((entry) => entry.name === 'base')?.indexes).toEqual([]);
   });
@@ -285,7 +286,7 @@ describe('migrationFork: two branches', () => {
       step('2_drop', 'drop index "base_id_idx";', schema(table('base'))),
       step('3_on', 'create index on "base" ("id");', schema(indexOn('base_id_idx'))),
     ]);
-    expect(fork?.stale.map((entry) => entry.name)).toEqual(['base_id_idx']);
+    expect(fork?.staleIndexes?.map((entry) => entry.name)).toEqual(['base_id_idx']);
   });
 
   test('a sidecar that records the index its own migration dropped is its rebuild, not stale', () => {

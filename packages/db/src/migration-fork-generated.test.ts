@@ -147,7 +147,7 @@ test('a fork where one branch dropped an index merges to what the chain builds, 
   const fork = migrationFork([...base, ...left, ...right]);
   if (fork === undefined) return expect.unreachable('the right branch never heard of t_a_b_idx');
   expect(fork.lost.map((entry) => [entry.kind, entry.name])).toEqual([['index', 't_a_b_idx']]);
-  expect(fork.stale.map((entry) => [entry.kind, entry.name])).toEqual([['index', 't_a_idx']]);
+  expect(fork.staleIndexes?.map((entry) => entry.name)).toEqual(['t_a_idx']);
   const merged = fork.merged.tables.find((table) => table.name === 't');
   expect(merged?.indexes.map((entry) => entry.name)).toEqual(['t_a_b_idx']);
   // The repair is the whole answer: the merged app against the merged sidecar diffs to nothing.

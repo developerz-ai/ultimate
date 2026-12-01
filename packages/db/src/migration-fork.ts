@@ -22,7 +22,14 @@ export interface ForkLoss {
 
 /** Dropped by the chain, still in the newest sidecar. */
 export interface ForkStale {
-  readonly kind: 'table' | 'column' | 'index';
+  readonly kind: 'table' | 'column';
+  readonly table: string;
+  readonly name: string;
+  readonly droppedBy: string;
+}
+
+/** An index the chain dropped and no later `create index` rebuilt, still in the newest sidecar. */
+export interface ForkStaleIndex {
   readonly table: string;
   readonly name: string;
   readonly droppedBy: string;
@@ -43,6 +50,8 @@ export interface MigrationFork {
   readonly merged: SchemaDescription;
   readonly lost: readonly ForkLoss[];
   readonly stale: readonly ForkStale[];
+  /** Always set by `migrationFork`; optional so a `MigrationFork` built before it still types. */
+  readonly staleIndexes?: readonly ForkStaleIndex[];
   readonly collisions: readonly ForkCollision[];
 }
 
@@ -77,7 +86,7 @@ function lostFrom(fold: Fold, newest: SchemaDescription, newestId: string): read
   return lost;
 }
 
-function staleFrom(fold: Fold, newest: SchemaDescription, newestId: string): readonly ForkStale[] {
+function staleFrom(fold: Fold, newest: SchemaDescription): readonly ForkStale[] {
   const stale: ForkStale[] = [];
   for (const table of newest.tables) {
     const droppedTable = fold.gone.get(key('table', table.name, table.name));
@@ -91,13 +100,24 @@ function staleFrom(fold: Fold, newest: SchemaDescription, newestId: string): rea
       if (droppedBy === undefined) continue;
       stale.push({ kind: 'column', table: table.name, name: column.name, droppedBy });
     }
-    for (const index of table.indexes) {
-      const droppedBy = fold.gone.get(indexKey(index.name));
-      if (droppedBy === undefined || droppedBy === newestId) continue;
-      stale.push({ kind: 'index', table: table.name, name: index.name, droppedBy });
-    }
   }
   return stale;
+}
+
+/** The dropping migration's own sidecar may record its index: its concurrent follow-up rebuilds it. */
+function staleIndexesFrom(
+  fold: Fold,
+  newest: SchemaDescription,
+  newestId: string,
+): readonly ForkStaleIndex[] {
+  return newest.tables.flatMap((table) =>
+    table.indexes.flatMap((index) => {
+      const droppedBy = fold.gone.get(indexKey(index.name));
+      return droppedBy === undefined || droppedBy === newestId
+        ? []
+        : [{ table: table.name, name: index.name, droppedBy }];
+    }),
+  );
 }
 
 /**
@@ -132,8 +152,10 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     overlay(fold, migration.snapshot, migration.id);
   }
   const lost = lostFrom(fold, newest.snapshot, newest.id);
-  const stale = staleFrom(fold, newest.snapshot, newest.id);
-  if (lost.length === 0 && stale.length === 0 && fold.collisions.length === 0) return undefined;
+  const stale = staleFrom(fold, newest.snapshot);
+  const staleIndexes = staleIndexesFrom(fold, newest.snapshot, newest.id);
+  const clean = lost.length === 0 && stale.length === 0 && staleIndexes.length === 0;
+  if (clean && fold.collisions.length === 0) return undefined;
   const views = [...fold.views.values()].sort(byName);
   return {
     newest: newest.id,
@@ -143,6 +165,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     },
     lost,
     stale,
+    staleIndexes,
     collisions: fold.collisions,
   };
 }
