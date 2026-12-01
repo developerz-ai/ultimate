@@ -97,10 +97,8 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
    */
   const pendingByTx = new WeakMap<Tx, Map<string, Promise<void>>>();
 
-  const inTx = <R>(outer: Tx | undefined, work: (tx: Tx) => Promise<R> | R): Promise<R> =>
-    outer === undefined
-      ? memoryTransactor().run(async (tx) => work(tx))
-      : Promise.resolve(undoingBatch(outer, work));
+  const inTx = <R>(outer: Tx, work: (tx: Tx) => Promise<R> | R): Promise<R> =>
+    Promise.resolve(undoingBatch(outer, work));
 
   const acquire = async (name: string): Promise<() => void> => {
     const previous = tails.get(name);
@@ -202,6 +200,9 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       const outer = given ?? chain?.tx ?? memoryJournal();
       // Before the wait, as a statement on a finished transaction is refused before it is sent.
       refuseIfMemoryTxClosed(outer);
+      // No transaction at all: open one and take the key in it, so the key is filed under the
+      // transaction `work` runs in and a `holdKey` inside it re-enters instead of queueing.
+      if (outer === undefined) return memoryTransactor().run((tx) => locks.run(key, tx, work));
       // `work` runs knowing its own tx, so a lock nested in it with no options joins this one.
       const body =
         <R>(step: (tx: Tx) => Promise<R> | R) =>
@@ -235,8 +236,9 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     },
 
     async hold(keys, given, outside) {
-      const chain = heldByChain.get();
-      const outer = given ?? chain?.tx ?? memoryJournal();
+      // The ambient transaction before the lock chain's: inside a lock's callback, a savepoint the
+      // callback opened is the scope a hold must end with, not the callback's own transaction.
+      const outer = given ?? memoryJournal() ?? heldByChain.get()?.tx;
       if (outer?.onCommit === undefined) throw outside();
       refuseIfMemoryTxClosed(outer);
       // In order and one at a time: the sorted order is what keeps two holders from deadlocking.

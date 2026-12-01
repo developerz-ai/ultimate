@@ -326,6 +326,50 @@ describe('unit · memory · holdKey', () => {
     expect(order).toEqual(['root ends', 'third']);
   });
 
+  test('inside a lockKey opened with no transaction, holdKey re-enters its key', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const answer = await inOrg(() =>
+      db.things.lockKey('k', async () => {
+        await db.things.holdKey('k');
+        await db.things.holdKeys(['k', 'j']);
+        return 'held';
+      }),
+    );
+    expect(answer).toBe('held');
+  });
+
+  test('a savepoint inside a lockKey callback that rolls back releases what it held', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const failed = new Error('the savepoint failed');
+    const rolledBack = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const inside = inOrg(() =>
+      db.things.lockKey('a', async () => {
+        const caught = await memoryTransactor()
+          .run(async () => {
+            await db.things.holdKey('b');
+            throw failed;
+          })
+          .catch((error: unknown) => error);
+        expect(caught).toBe(failed);
+        rolledBack.resolve();
+        await finish.promise;
+        order.push('callback ends');
+      }),
+    );
+    await rolledBack.promise;
+    // Another chain, outside the callback: `b` is free while the callback still runs.
+    await inOrg(() =>
+      db.things.lockKey('b', () => {
+        order.push('b taken');
+      }),
+    );
+    finish.resolve();
+    await inside;
+    expect(order).toEqual(['b taken', 'callback ends']);
+  });
+
   test('outside a transaction both are refused', async () => {
     const db = database({ things }, { driver: memoryDriver() });
     const refused = await inOrg(() =>
