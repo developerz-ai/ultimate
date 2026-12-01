@@ -341,8 +341,10 @@ A destructive confirmation, the one way: a trigger that opens a modal `<dialog>`
 | `error` | `string` | — | A refusal to show on open — the server's, after a native post came back refused. |
 | `children` | `JSX.Element` | — | Hidden inputs, and any gate on the act — a typed name, a reason — with native constraints. |
 | `id` | `string` | — |  |
+| `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. A control inside the dialog needs none. |
 | `class` | `string` | — |  |
 | `action` | `string` | — |  |
+| `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. Only where the form posts natively: with `onConfirm` an island runs the act and nothing submits, so there is no load to ask for. |
 | `onConfirm` | `(data: FormData) => Promise<string \| undefined>` | — |  |
 
 ### Container
@@ -638,7 +640,9 @@ Form shell. Owns the one thing every form needs and always forgets: a top-of-for
 | `invalidField` | `string` | — | The `name` of the control a failed submit should send the reader to — `form.firstInvalidField()`. Focused in preference to the summary: the summary describes the problem, the control is where it is fixed, and leaving the user on the summary strands them one Tab away from nothing. |
 | `busy` | `boolean` | — | A submit is in flight — `form.pending()`. Suppresses the submit outright, so a double submit is refused HERE and not only on whatever control happened to be clicked: Enter in a text field submits a form with no button involved at all. |
 | `gap` | `SpaceStep` | — |  |
+| `id` | `string` | — | The form's `id`: controls outside it join it with `form="<id>"`. |
 | `method` | `'get' \| 'post'` | — |  |
+| `reload` | `boolean` | — | Submit as a full document load, never through the client router: `data-x-reload`. For a post whose result must reload the page, not swap it in. |
 | `action` | `string` | — |  |
 | `novalidate` | `boolean` | — |  |
 | `class` | `string` | — |  |
@@ -778,6 +782,8 @@ Single-line text control. No `type="number"` convenience wrapper: numeric input 
 | `autocomplete` | `string` | — |  |
 | `inputmode` | `'text' \| 'numeric' \| 'decimal' \| 'tel' \| 'email' \| 'url' \| 'search'` | — |  |
 | `maxlength` | `number` | — |  |
+| `minlength` | `number` | — | The native `minlength`: the browser stops a post whose value is shorter. Only a value a person typed is checked, and an empty one is not: pair it with `required` to refuse a blank field. |
+| `pattern` | `string` | — | The native `pattern`: a regular expression the whole value must match before the post. The browser applies it to `text`, `search`, `url`, `tel`, `email` and `password` only; `date`, `time` and `datetime-local` ignore it. An empty value is not checked, as with `minlength`. |
 | `prefix` | `JSX.Element` | — | Non-interactive adornments; keep them icons or units, never controls. |
 | `suffix` | `JSX.Element` | — |  |
 | `class` | `string` | — |  |
@@ -1410,6 +1416,7 @@ Multi-line text control. `field-sizing: content` grows the box natively where su
 | `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `maxlength` | `number` | — |  |
+| `minlength` | `number` | — | The native `minlength`: the browser stops a post whose value is shorter. Only a value a person typed is checked, and an empty one is not: pair it with `required` to refuse a blank field. |
 | `autoGrow` | `boolean` | — |  |
 | `class` | `string` | — |  |
 | `aria-label` | `string` | — |  |
