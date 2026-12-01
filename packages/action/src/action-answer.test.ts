@@ -9,11 +9,14 @@ import { t } from '@ultimat3/schema';
 import { action } from './action';
 import type { ActionAnswer } from './action-answer';
 import {
+  ACTION_ANSWER_BUDGET,
   ACTION_ANSWER_COOKIE,
   answerIssues,
   fitAnswer,
   parseActionAnswer,
   useActionAnswer,
+  withSubmission,
+  writeActionAnswer,
 } from './action-answer';
 
 const config = defineHttpConfig({ rateLimit: { scope: 'process' } });
@@ -93,6 +96,56 @@ describe('fitAnswer', () => {
   });
 });
 
+describe('withSubmission', () => {
+  test("keeps every other byte of the target: a signed query's escapes are not rewritten", () => {
+    expect(withSubmission('/download?file=a%20b&sig=x+y#top', ID)).toBe(
+      `/download?file=a%20b&sig=x+y&x_answer=${ID}#top`,
+    );
+    expect(withSubmission('/posts', ID)).toBe(`/posts?x_answer=${ID}`);
+  });
+
+  test('replaces an id already on the target, however its name is escaped', () => {
+    expect(withSubmission(`/posts?x_answer=${OTHER}&a=1&x%5Fanswer=z`, ID)).toBe(
+      `/posts?a=1&x_answer=${ID}`,
+    );
+  });
+
+  test('a target off this site gets no id', () => {
+    for (const to of ['https://client.example/cb', '//evil.example', '/\\evil.example']) {
+      expect(withSubmission(to, ID)).toBeUndefined();
+    }
+  });
+});
+
+describe('writeActionAnswer', () => {
+  const big: ActionAnswer = fitAnswer({
+    ...refusal,
+    issues: Array.from({ length: 200 }, (_, i) => ({ path: `field${i}`, rule: 'required' })),
+  });
+  const THIRD = 'CCCCCCCCCCCC';
+  const written = (ctx: ReturnType<typeof after>) => ctx.headers.getSetCookie().join('\n');
+
+  test('unread flashes of other submissions are kept while all of them fit the budget', () => {
+    const ctx = after({ [OTHER]: JSON.stringify(refusal) });
+    runWithContext(asCtx(ctx), () => writeActionAnswer(refusal, ID));
+    expect(written(ctx)).not.toContain(`${ACTION_ANSWER_COOKIE}_${OTHER}=`);
+    expect(written(ctx)).toContain(`${ACTION_ANSWER_COOKIE}_${ID}=`);
+  });
+
+  test('past the budget the oldest unread flashes are cleared, so the header stays bounded', () => {
+    const ctx = after({ [OTHER]: JSON.stringify(big), [THIRD]: JSON.stringify(refusal) });
+    runWithContext(asCtx(ctx), () => writeActionAnswer(big, ID));
+    const lines = ctx.headers.getSetCookie();
+    expect(written(ctx)).toContain(`${ACTION_ANSWER_COOKIE}_${OTHER}=;`);
+    expect(written(ctx)).not.toContain(`${ACTION_ANSWER_COOKIE}_${THIRD}=`);
+    const kept = lines
+      .filter((line) => !line.includes('Max-Age=0'))
+      .map((line) => line.split(';')[0]?.length ?? 0);
+    const unread = `${ACTION_ANSWER_COOKIE}_${THIRD}=${encodeURIComponent(JSON.stringify(refusal))}`;
+    expect(kept.reduce((a, b) => a + b, unread.length)).toBeLessThanOrEqual(ACTION_ANSWER_BUDGET);
+  });
+});
+
 describe('useActionAnswer', () => {
   test('answers the flash once and clears it', () => {
     const ctx = withCookie(JSON.stringify(refusal));
@@ -133,7 +186,8 @@ describe('useActionAnswer', () => {
   test('a URL with no submission id, or one that is not an id, reads nothing', () => {
     const jar = { [ID]: JSON.stringify(refusal) };
     expect(runWithContext(asCtx(after(jar, null)), () => useActionAnswer())).toBeNull();
-    expect(runWithContext(asCtx(after(jar, 'short')), () => useActionAnswer())).toBeNull();
+    const short = { short: JSON.stringify(refusal) };
+    expect(runWithContext(asCtx(after(short, 'short')), () => useActionAnswer())).toBeNull();
     expect(runWithContext(asCtx(after(jar, OTHER)), () => useActionAnswer())).toBeNull();
   });
 

@@ -31,6 +31,9 @@ const WrongPasswordError = defineError({
   fix: 'nothing: a fixture',
 });
 
+/** The titles a `create` handler ran for: a refusal by the schema runs none. */
+const handled: string[] = [];
+
 const create = (native?: { refusal?: boolean }) =>
   action({
     input: t.object({ title: t.string.min(3) }),
@@ -45,6 +48,7 @@ const create = (native?: { refusal?: boolean }) =>
           },
         }),
     handle: ({ input }) => {
+      handled.push(input.title);
       if (input.title === 'taken') throw new TakenError();
       if (input.title === 'wrong') throw new WrongPasswordError();
       return { id: `p-${input.title}` };
@@ -89,6 +93,10 @@ function flashOf(response: Response) {
   return parseActionAnswer(decodeURIComponent(value));
 }
 
+/** Every flash cookie the response set, whatever its id: read off `Set-Cookie`, not the redirect. */
+const answerCookies = (response: Response): readonly string[] =>
+  response.headers.getSetCookie().filter((c) => c.startsWith(`${ACTION_ANSWER_COOKIE}_`));
+
 describe('native: a form POST', () => {
   test('succeeds with a 303 to success(output) and a success flash', async () => {
     const response = await post(create({}), 'title=hello', FORM);
@@ -109,7 +117,9 @@ describe('native: a form POST', () => {
   });
 
   test('a refusal by the input schema, which runs no handler, carries its submission id too', async () => {
+    handled.length = 0;
     const response = await post(create({}), 'title=no', FORM);
+    expect(handled).toEqual([]);
     expect(submissionOf(response)).toMatch(/^[A-Za-z0-9_-]{12}$/);
     expect(flashOf(response)).toMatchObject({ code: 'X_INPUT_INVALID' });
   });
@@ -155,7 +165,7 @@ describe('native: a form POST', () => {
     }).named('createPost');
     const response = await post(guarded, 'title=hello', FORM);
     expect(response.status).toBe(401);
-    expect(flashOf(response)).toBeNull();
+    expect(answerCookies(response)).toEqual([]);
   });
 
   test('a Referer on another host is never a place to send the browser', async () => {
@@ -164,7 +174,7 @@ describe('native: a form POST', () => {
       referer: 'https://evil.test/x',
     });
     expect(response.status).not.toBe(303);
-    expect(flashOf(response)).toBeNull();
+    expect(answerCookies(response)).toEqual([]);
   });
 });
 
@@ -186,7 +196,7 @@ describe('native: never a 303 off this origin', () => {
     test(`a same-host Referer whose path reads as a host is not followed: ${referer}`, async () => {
       const response = await post(create({}), 'title=no', { ...FORM, referer });
       expect(response.status).not.toBe(303);
-      expect(flashOf(response)).toBeNull();
+      expect(answerCookies(response)).toEqual([]);
     });
   }
 
@@ -213,6 +223,8 @@ describe('native: never a 303 off this origin', () => {
     const away = 'https://client.example/callback?code=1';
     const oauth = await post(landsOn('/x'), `title=${encodeURIComponent(away)}`, FORM);
     expect(locationOf(oauth)).toBe(away);
+    expect(submissionOf(oauth)).toBeNull();
+    expect(answerCookies(oauth)).toEqual([]);
   });
 
   test('a script scheme is never a landing', async () => {
@@ -232,7 +244,7 @@ describe('native: every other caller is unchanged', () => {
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ id: 'p-hello' });
-    expect(flashOf(response)).toBeNull();
+    expect(answerCookies(response)).toEqual([]);
   });
 
   test('a JSON body is never a form, even from a caller that accepts html', async () => {
@@ -251,7 +263,7 @@ describe('native: every other caller is unchanged', () => {
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ id: 'p-hello' });
-    expect(flashOf(response)).toBeNull();
+    expect(answerCookies(response)).toEqual([]);
   });
 
   test('a fetch refusal is the problem document', async () => {
@@ -265,7 +277,7 @@ describe('native: every other caller is unchanged', () => {
   test('an action with no native answers a form POST as it always did', async () => {
     const response = await post(create(), 'title=hello', FORM);
     expect(response.status).toBe(200);
-    expect(flashOf(response)).toBeNull();
+    expect(answerCookies(response)).toEqual([]);
   });
 });
 

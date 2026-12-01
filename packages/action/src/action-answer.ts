@@ -8,6 +8,7 @@ import {
   setCookie,
   useRequestContext,
   useRequestCookie,
+  useRequestHeader,
 } from '@ultimat3/http';
 import type { SchemaIssueParams } from '@ultimat3/schema';
 import { issueRuleFacts } from '@ultimat3/schema';
@@ -23,7 +24,10 @@ export const ACTION_ANSWER_COOKIE = 'x_action_answer';
 /** The query parameter a native answer's redirect carries: the submission's id. */
 export const ACTION_ANSWER_PARAM = 'x_answer';
 
-/** 12 base64url characters: 72 random bits, which a browser cannot guess for another's tab. */
+/**
+ * The shape of a submission id: 12 base64url characters. Minted from 72 random bits, so a page
+ * cannot guess another tab's; the reader checks the shape only, never that we minted it.
+ */
 const SUBMISSION_ID = /^[A-Za-z0-9_-]{12}$/;
 
 /** A new submission id, from the platform's random source. */
@@ -36,15 +40,37 @@ export function newSubmissionId(): string {
 
 const cookieOf = (id: string): string => `${ACTION_ANSWER_COOKIE}_${id}`;
 
+/** A query pair's name, decoded as `URLSearchParams` would read it; a malformed escape is kept raw. */
+const pairName = (pair: string): string => {
+  const raw = (pair.split('=', 1)[0] ?? '').replaceAll('+', ' ');
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
 /**
  * `to` with the submission's id on it, or `undefined` when `to` is not a path on this site: a
  * target on another origin cannot read this origin's cookie, so it gets neither id nor flash.
+ * Every other byte of `to` is kept as written (a signed query stays signed): only an `x_answer`
+ * pair already there is dropped, and the id's pair is appended before the fragment.
  */
 export function withSubmission(to: string, id: string): string | undefined {
   if (!to.startsWith('/') || to.startsWith('//') || to.startsWith('/\\')) return undefined;
-  const target = new URL(to, 'http://x.invalid');
-  target.searchParams.set(ACTION_ANSWER_PARAM, id);
-  return `${target.pathname}${target.search}${target.hash}`;
+  const hashAt = to.indexOf('#');
+  const hash = hashAt === -1 ? '' : to.slice(hashAt);
+  const beforeHash = hashAt === -1 ? to : to.slice(0, hashAt);
+  const queryAt = beforeHash.indexOf('?');
+  const path = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt);
+  const kept =
+    queryAt === -1
+      ? []
+      : beforeHash
+          .slice(queryAt + 1)
+          .split('&')
+          .filter((pair) => pair !== '' && pairName(pair) !== ACTION_ANSWER_PARAM);
+  return `${path}?${[...kept, `${ACTION_ANSWER_PARAM}=${id}`].join('&')}${hash}`;
 }
 
 /** Seconds the flash lives unread: long enough for a 303 to be followed, short enough to forget. */
@@ -52,6 +78,12 @@ export const ACTION_ANSWER_MAX_AGE = 60;
 
 /** The encoded flash stays well under a browser's 4 KiB per cookie; issues past it are dropped. */
 const MAX_ENCODED = 3000;
+
+/**
+ * Octets every unread flash may hold together in the `Cookie` header, the new one included: one
+ * browser cookie's worth, so unread submissions never push the header past a proxy's 8 KiB.
+ */
+export const ACTION_ANSWER_BUDGET = 4096;
 
 /** One field's refusal: where (`path`), and which rule with its numbers — never the value, never prose. */
 export interface ActionAnswerIssue {
@@ -96,12 +128,32 @@ export function fitAnswer(answer: ActionAnswer): ActionAnswer {
   return { ...answer, issues, truncated: true };
 }
 
-/** Write the submission's flash on the response to the request in scope. */
+const FLASH_PAIR = new RegExp(`^${ACTION_ANSWER_COOKIE}_([A-Za-z0-9_-]{12})=`);
+
+/** The unread flashes the browser sent, oldest first (a browser lists older cookies first), with their octets. */
+const unreadFlashes = (): readonly { readonly name: string; readonly octets: number }[] =>
+  (useRequestHeader('cookie') ?? '')
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => FLASH_PAIR.test(pair))
+    .map((pair) => ({ name: pair.slice(0, pair.indexOf('=')), octets: pair.length }));
+
+/**
+ * Write the submission's flash on the response to the request in scope. Unread flashes of earlier
+ * submissions are cleared, oldest first, until all of them together fit `ACTION_ANSWER_BUDGET`: a
+ * tab whose flash was cleared reads `null`, the header never grows without bound.
+ */
 export function writeActionAnswer(answer: ActionAnswer, id: string): void {
-  setCookie(cookieOf(id), JSON.stringify(fitAnswer(answer)), {
-    maxAge: ACTION_ANSWER_MAX_AGE,
-    sameSite: 'Lax',
-  });
+  const value = JSON.stringify(fitAnswer(answer));
+  let total = cookieOf(id).length + 1 + encodeURIComponent(value).length;
+  const unread = unreadFlashes();
+  for (const flash of unread) total += flash.octets;
+  for (const flash of unread) {
+    if (total <= ACTION_ANSWER_BUDGET) break;
+    deleteCookie(flash.name, { sameSite: 'Lax' });
+    total -= flash.octets;
+  }
+  setCookie(cookieOf(id), value, { maxAge: ACTION_ANSWER_MAX_AGE, sameSite: 'Lax' });
 }
 
 /** An untrusted cookie value back into an answer, or `null`: it arrived from the browser. */
@@ -127,7 +179,9 @@ export function parseActionAnswer(raw: string | null): ActionAnswer | null {
 }
 
 /**
- * The submission this request follows: the id its URL carries, if it is one we minted. With no
+ * The submission this request follows: the id its URL carries, if it has an id's shape. Nothing
+ * proves we minted it: a URL naming an id whose cookie holds a well-formed flash reads that flash,
+ * so a flash is a hint for the page to draw, never an authenticated fact. With no
  * request at all (the `llms.txt` pass running a `load`, a job, a task) nobody submitted a form:
  * `null`. A scope derived inside a request is still that request, so it refuses (`X_NO_REQUEST`)
  * rather than answer `null` and leave the flash set.
