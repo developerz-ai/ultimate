@@ -84,9 +84,16 @@ function signatureAt(text: string, from: number): Signature {
 function withoutTypeArguments(text: string): string {
   let depth = 0;
   let out = '';
-  for (const char of text) {
-    if (char === '<') depth += 1;
-    else if (char === '>' && depth > 0) depth -= 1;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i] ?? '';
+    if (char === '"' || char === "'" || char === '`') {
+      // A quoted literal type holds `<` and `>` as text, never as brackets.
+      const close = text.indexOf(char, i + 1);
+      const end = close === -1 ? text.length : close + 1;
+      if (depth === 0) out += text.slice(i, end);
+      i = end - 1;
+    } else if (char === '<') depth += 1;
+    else if (char === '>' && text[i - 1] !== '=' && depth > 0) depth -= 1;
     else if (depth === 0) out += char;
   }
   return out;

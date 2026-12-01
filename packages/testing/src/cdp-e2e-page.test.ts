@@ -178,6 +178,7 @@ describe('cdpE2eTab', () => {
     for (const selector of selectors) {
       expressions.length = 0;
       await page.click(selector);
+      expect(expressions).toHaveLength(1);
       const asked: string[] = [];
       const document = {
         querySelector: (given: string) => {
@@ -187,7 +188,10 @@ describe('cdpE2eTab', () => {
       };
       // Runs the exact expression the page would: the selector must arrive intact and nothing else
       // may run.
-      const ran = new Function('document', `return ${expressions.at(-1)}`)(document);
+      const ran = new Function('document', 'source', 'return eval(source)')(
+        document,
+        expressions[0],
+      );
       expect(ran).toBe(true);
       expect(asked).toEqual([selector]);
     }
