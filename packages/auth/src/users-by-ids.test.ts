@@ -1,6 +1,7 @@
 // `findUsersByIds` on both shipped adapters: one statement for a page of people on Postgres (counted
 // on PGlite), none for an empty or over-long list, and one answer from both — first-appearance
-// order, unknown ids absent, a repeated id once, `X_AUTH_USER_IDS_TOO_MANY` past the bound.
+// order, unknown ids absent, a repeated id once, `X_AUTH_USER_IDS_TOO_MANY` past the bound — and
+// the fallback for an adapter without the member: one bounded read per distinct id.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { frozenClock, isUltimateError } from '@ultimat3/core';
@@ -108,6 +109,57 @@ describe('findUsersByIds on PostgresAuthAdapter', () => {
     );
     expect(statements).toBe(0);
   });
+
+  test('an id that is not a uuid is absent, never a failed cast for the rest of the batch', async () => {
+    const adapter = postgresAuthAdapter(counted, frozenClock(NOW.getTime()));
+    const [stored = ''] = await seeded(adapter, 1);
+    const users = await findUsersByIds(adapter, ['missing', stored, '']);
+    expect(users.map((user) => user.id)).toEqual([stored]);
+    expect(statements).toBe(1);
+    statements = 0;
+    expect(await findUsersByIds(adapter, ['missing'])).toEqual([]);
+    expect(statements).toBe(0);
+  });
+
+  test('a uuid matches in either case, as findUserById does, and two spellings answer once', async () => {
+    const adapter = postgresAuthAdapter(counted, frozenClock(NOW.getTime()));
+    const [stored = ''] = await seeded(adapter, 1);
+    const upper = stored.toUpperCase();
+    expect((await adapter.findUserById(upper))?.id).toBe(stored);
+    const users = await findUsersByIds(adapter, [upper, stored]);
+    expect(users.map((user) => user.id)).toEqual([stored]);
+  });
+});
+
+describe('findUsersByIds on an adapter without the member', () => {
+  test('one findUserById per distinct id, never more than 8 in flight', async () => {
+    const base = memoryAuthAdapter(frozenClock(NOW.getTime()));
+    const ids = await seeded(base, 12);
+    const reads: string[] = [];
+    let inFlight = 0;
+    let widest = 0;
+    const releases: (() => void)[] = [];
+    const legacy = {
+      findUserById: async (id: string) => {
+        reads.push(id);
+        inFlight += 1;
+        widest = Math.max(widest, inFlight);
+        await new Promise<void>((resolve) => releases.push(resolve));
+        inFlight -= 1;
+        return base.findUserById(id);
+      },
+    };
+    const pending = findUsersByIds(legacy, [...ids, ...ids.slice(0, 3)]);
+    // Release one deferred read per turn until every distinct id has been read.
+    while (reads.length < ids.length || releases.length > 0) {
+      await Promise.resolve();
+      releases.shift()?.();
+    }
+    const users = await pending;
+    expect(widest).toBe(8);
+    expect([...reads].sort()).toEqual([...ids].sort());
+    expect(users.map((user) => user.id)).toEqual([...ids]);
+  });
 });
 
 describe.each(ADAPTERS)('findUsersByIds on %s', (_name, build) => {
@@ -129,5 +181,13 @@ describe.each(ADAPTERS)('findUsersByIds on %s', (_name, build) => {
     expect(await refusalCode(() => findUsersByIds(adapter, [...atMax, id]))).toBe(
       'X_AUTH_USER_IDS_TOO_MANY',
     );
+  });
+
+  test('1000 distinct ids are all read: a stored one at the very end is found', async () => {
+    const adapter = build();
+    const [last = ''] = await seeded(adapter, 1);
+    const others = Array.from({ length: MAX_USERS_BY_IDS - 1 }, () => crypto.randomUUID());
+    const users = await findUsersByIds(adapter, [...others, last]);
+    expect(users.map((user) => user.id)).toEqual([last]);
   });
 });

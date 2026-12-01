@@ -35,6 +35,9 @@ import { authWriteFailed } from './errors';
 import { postgresPasskeyStore } from './passkey-postgres';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
 
+/** `x_users.id` as text: a uuid in its 8-4-4-4-12 hex spelling, either case. */
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * A patch column is written as `case when <set> then <value> else <column> end` rather than
  * assembled into dynamic SQL: `null` stays a meaningful value ("clear this field") and the
@@ -97,14 +100,25 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return row === null ? null : toUser(row);
   }
 
-  /** `= any($1)`: one statement and one parameter however many ids, served by the primary key. */
+  /**
+   * `= any($1)`: one statement and one parameter however many ids, served by the primary key. An
+   * id that is not a uuid is nobody's and is left out before the bind — one in the array would
+   * fail the whole `::uuid[]` cast — and the rest are lowercased, the spelling Postgres answers
+   * with, so `ADA…` finds the row `findUserById('ADA…')` finds and keys the answer's order.
+   */
   async findUsersByIds(ids: readonly string[]): Promise<readonly AuthUser[]> {
-    const distinct = distinctUserIds(ids);
-    if (distinct.length === 0) return [];
+    const wanted = [
+      ...new Set(
+        distinctUserIds(ids)
+          .filter((id) => UUID_TEXT.test(id))
+          .map((id) => id.toLowerCase()),
+      ),
+    ];
+    if (wanted.length === 0) return [];
     const rows = await this.#db.query<Row>(
-      sql`select * from x_users where id = any(${[...distinct]}::uuid[])`,
+      sql`select * from x_users where id = any(${wanted}::uuid[])`,
     );
-    return inIdOrder(distinct, rows.map(toUser));
+    return inIdOrder(wanted, rows.map(toUser));
   }
 
   async createUser(input: CreateUserInput): Promise<AuthUser> {

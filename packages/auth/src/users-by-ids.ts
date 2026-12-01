@@ -34,9 +34,9 @@ export const distinctUserIds = (ids: readonly string[]): readonly string[] => {
 };
 
 /**
- * The rows found, in the order their ids first appear in `ids`; an id nobody holds is absent.
- * Every adapter answers in this one order, so a caller zipping the answer onto its own list of
- * ids reads the same thing from memory and from Postgres.
+ * The rows found, in the order their ids first appear in `ids`; an id nobody holds is absent, with
+ * no placeholder. Every adapter answers in this one order. A miss shifts every later row, so a
+ * caller pairs a row with its id by `user.id`, never by position in the answer.
  */
 export const inIdOrder = (
   ids: readonly string[],

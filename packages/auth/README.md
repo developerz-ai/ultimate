@@ -876,15 +876,18 @@ lowercase, nothing else. Call it before `findUserByEmail`/`createUser` in any lo
 own, and key any bucket of your own with it — `accountKey` does.
 
 Every member of the seam is required — an adapter missing one is a compile error, never a runtime
-refusal — except `getSessionWithUser(id)` (`As of 2026-11`): the session and its user in ONE read,
+refusal — except two, both `As of 2026-11`: `getSessionWithUser(id)` and `findUsersByIds(ids)`.
+`getSessionWithUser(id)` is the session and its user in ONE read,
 `{ session, user | null }` or `null`. `authenticate` uses it when present and makes the two reads
 it replaces (`getSession`, then `findUserById`) when not, so an adapter written before it still
 binds. Both shipped adapters carry it; `authAdapterConformance` holds one that does to answering
 exactly what the two reads answer.
 
-`findUsersByIds(ids)` is optional the same way (`As of 2026-11`): call `findUsersByIds(adapter, ids)`,
-which uses the member when present and one `findUserById` per distinct id (8 at once) when not —
-the same bound, order and answer. Both shipped adapters carry it; `authAdapterConformance` holds it.
+For `findUsersByIds(ids)`, call `findUsersByIds(adapter, ids)`: it uses the member when present
+and one `findUserById` per distinct id (8 at once) when not — the same bound, order and answer.
+Both shipped adapters carry it; `authAdapterConformance` holds it. Rows come back by first
+appearance with misses left out, so pair a row with its id by `user.id`, never by position. On
+Postgres an id that is not a uuid is absent, and a uuid matches in either case.
 
 `x_users` gained two columns in 1.3.0 — `scopes text[]` and `external_id text unique` — plus an
 `org_id` index.

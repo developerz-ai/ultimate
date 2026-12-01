@@ -123,7 +123,7 @@ export const AUTH_ADAPTER_USER_CHECKS: readonly AuthAdapterCheck[] = [
     },
   },
   {
-    name: 'findUsersByIds refuses more than MAX_USERS_BY_IDS ids before any read',
+    name: 'findUsersByIds refuses more than MAX_USERS_BY_IDS ids with X_AUTH_USER_IDS_TOO_MANY',
     async run({ adapter }) {
       const tooMany = Array.from({ length: MAX_USERS_BY_IDS + 1 }, () => userId());
       expect(await refusal(findUsersByIds(adapter, tooMany))).toStartWith(

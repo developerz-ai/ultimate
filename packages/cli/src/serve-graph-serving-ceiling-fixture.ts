@@ -394,6 +394,7 @@
  * the design-research and `x shot --against` rows `messages.ts` spreads into its one catalog, which
  * every role's boot lines read through.
  * raised 1595 → 1596, measured 1596 (2026-11-30, #1461, serve-graph.test.ts): `auth/src/users-by-ids.ts`,
- * `findUsersByIds` and its bound, which both shipped auth adapters import through the auth barrel.
+ * `findUsersByIds` and its bound: both shipped auth adapters import it directly, and the auth
+ * barrel re-exports it.
  */
 export const SERVING_ROLE_CEILING = 1596;
