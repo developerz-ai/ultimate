@@ -163,7 +163,7 @@ const keptFinding = (path: string, why: string): Finding => ({
 const strandedFinding = (path: string, claim: string, why: string): Finding => ({
   code: 'X_CHANGELOG_FRAGMENT_INVALID',
   cause: `${path} was not put back: ${why}, so the release's copy stays in ${claim}`,
-  fix: `ls -la ${CHANGES_DIR} ${claim}   # keep the note you meant in ${CHANGES_DIR}/, then delete the claim`,
+  fix: 'ls -la .changes .changes.releasing-*   # keep the note you meant in .changes/, then delete the claim the cause names',
   at: path,
 });
 
