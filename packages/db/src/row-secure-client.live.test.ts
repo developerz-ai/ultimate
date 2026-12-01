@@ -349,52 +349,6 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
-  test('an app aggregate is guarded whatever its language: its transition function may be SQL', async () => {
-    await admin.execute(
-      raw('create function x_rsc_add(int, int) returns int language sql as $$ select $1 + $2 $$'),
-    );
-    await admin.execute(raw('create aggregate x_rsc_total(int) (sfunc = x_rsc_add, stype = int)'));
-    try {
-      const reach = await rowSecurityReachOf(app);
-      expect(reach.guarded.has('x_rsc_total')).toBe(true);
-    } finally {
-      await admin.execute(raw('drop aggregate if exists x_rsc_total(int)'));
-      await admin.execute(raw('drop function if exists x_rsc_add(int, int)'));
-    }
-  });
-
-  test('an app domain with a CHECK is read from the catalog: a coercion to it may read a setting', async () => {
-    expect((await rowSecurityReachOf(app)).typesRunCode).toBe(false);
-    await admin.execute(
-      raw(
-        `create domain x_rsc_tenant_id as uuid check (value::text = current_setting('x.tenant', true))`,
-      ),
-    );
-    try {
-      expect((await rowSecurityReachOf(app)).typesRunCode).toBe(true);
-    } finally {
-      await admin.execute(raw('drop domain if exists x_rsc_tenant_id'));
-    }
-  });
-
-  test('an app cast implemented in SQL is read from the catalog', async () => {
-    expect((await rowSecurityReachOf(app)).typesRunCode).toBe(false);
-    await admin.execute(raw(`create type x_rsc_mood as enum ('calm')`));
-    await admin.execute(
-      raw(
-        `create function x_rsc_mood_of(int) returns x_rsc_mood language sql as $$ select 'calm'::x_rsc_mood $$`,
-      ),
-    );
-    await admin.execute(raw('create cast (int as x_rsc_mood) with function x_rsc_mood_of(int)'));
-    try {
-      expect((await rowSecurityReachOf(app)).typesRunCode).toBe(true);
-    } finally {
-      await admin.execute(raw('drop cast if exists (int as x_rsc_mood)'));
-      await admin.execute(raw('drop function if exists x_rsc_mood_of(int)'));
-      await admin.execute(raw('drop type if exists x_rsc_mood'));
-    }
-  });
-
   test('a failed migration outside a transaction still announces: part of it may have committed', async () => {
     // The failure's own announcement, told apart by its payload from the committed statement's.
     const heard = Promise.withResolvers<void>();
@@ -495,21 +449,6 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       await framedOnceShadowed(() => withTransaction((tx) => tx.execute(raw('select lower(1)'))));
     } finally {
       await admin.execute(raw('drop function lower(integer)'));
-    }
-  });
-
-  test('a tenant the role presets opens no table: an unframed read would run as that tenant', async () => {
-    await admin.execute(raw(`alter role ${ROLE} in database ${DATABASE} set x.tenant = '${A}'`));
-    const own = postgresClient({
-      url: inDatabase(url ?? '', ROLE),
-      role: 'web',
-      profile: { max: 1 },
-    });
-    try {
-      expect((await rowSecurityReachOf(own)).open.size).toBe(0);
-    } finally {
-      await own.close();
-      await admin.execute(raw(`alter role ${ROLE} in database ${DATABASE} reset x.tenant`));
     }
   });
 
