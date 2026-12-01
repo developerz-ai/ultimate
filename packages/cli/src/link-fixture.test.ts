@@ -10,8 +10,10 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { DIR_LINK, linkOnce } from './link-fixture';
+import { quoteArg } from './shell-quote';
 
-const root = mkdtempSync(join(tmpdir(), 'x-fixture-link-'));
+// A space in the root, so every refusal's `fix:` is checked as the line a reader pastes.
+const root = mkdtempSync(join(tmpdir(), 'x fixture link-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 let seq = 0;
@@ -52,11 +54,25 @@ describe('linkOnce', () => {
 
   test('a link another worker made first, to the same target, is the setup done', () => {
     const { target, path } = pair();
-    // The other worker's link, made its own way: the same target, spelled with a `..` hop.
-    symlinkSync(join(target, '..', `target-${String(seq)}`), path, DIR_LINK);
+    // The other worker's link, made its own way: through an alias, so the stored text differs.
+    const alias = join(root, `alias-${String(seq)}`);
+    symlinkSync(target, alias, DIR_LINK);
+    symlinkSync(alias, path, DIR_LINK);
     linkOnce(target, path);
     expect(realpathSync(path)).toBe(realpathSync(target));
   });
+
+  // A POSIX symlink reads a relative target from its own directory, not the working directory.
+  test.skipIf(process.platform === 'win32')(
+    'a repeat with a relative target, resolved from the link, is the setup done',
+    () => {
+      const { target, path } = pair();
+      const relative = `target-${String(seq)}`;
+      linkOnce(relative, path);
+      linkOnce(relative, path);
+      expect(realpathSync(path)).toBe(realpathSync(target));
+    },
+  );
 
   test('a link to another target is refused, naming both', () => {
     const { target, path } = pair();
@@ -66,7 +82,8 @@ describe('linkOnce', () => {
     expect(error.code).toBe('X_INVARIANT');
     expect(error.cause).toContain(path);
     expect(error.cause).toContain(`a link to ${realpathSync(other)}`);
-    expect(error.fix).toStartWith(`rm -rf ${path}`);
+    expect(path).toContain(' ');
+    expect(error.fix).toStartWith(`rm -rf ${quoteArg(path)}`);
   });
 
   test('a real directory or a file is refused, never read as the link', async () => {

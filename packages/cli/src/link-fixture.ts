@@ -5,6 +5,8 @@
 
 // why: Bun has no symlink, lstat or realpath API.
 import { lstatSync, realpathSync, symlinkSync } from 'node:fs';
+// why: Bun ships no path-resolve primitive.
+import { dirname, resolve } from 'node:path';
 import { assert, stringField } from '@ultimat3/core';
 import { quoteArg } from './shell-quote';
 
@@ -23,6 +25,14 @@ const resolved = (path: string): string | undefined => {
   }
 };
 
+/**
+ * Where `target` points once linked at `path`. A POSIX symlink stores a relative target as text and
+ * reads it from the link's own directory; Windows makes a junction absolute from the working
+ * directory before it is written.
+ */
+const pointsAt = (target: string, path: string): string =>
+  process.platform === 'win32' ? resolve(target) : resolve(dirname(path), target);
+
 /** What already sits at `path`, said for the refusal: a link elsewhere, or not a link at all. */
 const describeEntry = (path: string): string => {
   const entry = lstatSync(path);
@@ -33,7 +43,7 @@ const describeEntry = (path: string): string => {
 
 /**
  * `symlinkSync(target, path, DIR_LINK)`, made once. `EEXIST` over a link that resolves to `target`
- * is the link this call would have made; over anything else it is `X_INVARIANT`, naming both. Any
+ * is the link this call would have made (a relative `target` read as the link reads it); over anything else it is `X_INVARIANT`, naming both. Any
  * other error is thrown as it came: a missing parent or a refused write is not a link to judge.
  */
 export function linkOnce(target: string, path: string): void {
@@ -43,7 +53,7 @@ export function linkOnce(target: string, path: string): void {
     if (stringField(error, 'code') !== 'EEXIST') throw error;
     const at = lstatSync(path).isSymbolicLink() ? resolved(path) : undefined;
     assert(
-      at !== undefined && at === resolved(target),
+      at !== undefined && at === resolved(pointsAt(target, path)),
       `a fixture links ${path} to ${target}, and that path already holds ${describeEntry(path)}`,
       `rm -rf ${quoteArg(path)}   # then rerun the test that set the fixture up`,
     );
