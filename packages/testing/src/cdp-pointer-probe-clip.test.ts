@@ -322,4 +322,29 @@ describe('pointerProbe ancestor clipping', () => {
     );
     expect(answer).toEqual({ at: [50, 50] });
   });
+
+  test("a contained root (html { contain: paint }) does not hand the body's overflow to the window either", async () => {
+    const root = node('html', 'root');
+    Object.assign(root, {
+      style: { overflowX: 'visible', overflowY: 'visible', contain: 'paint' },
+    });
+    const body = pane(
+      'body',
+      { left: 0, top: 0, width: 800, height: 100 },
+      { x: 'clip', y: 'clip' },
+    );
+    const page = node('div', 'page');
+    const tall: Box = { left: 0, top: 0, width: 100, height: 600 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => tall);
+        el.parentElement = body;
+        return { target: () => el, body, root, hit: (_f, t, _x, y) => (y < 100 ? t : page) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [50, 50] });
+  });
 });

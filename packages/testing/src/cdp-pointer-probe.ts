@@ -63,11 +63,13 @@ const SOURCE = `(async (selector, timeoutMs, prefer) => {
     // With a root element whose own overflow is visible, the body's overflow belongs to the window
     // and does not clip the body's box: that ancestor is skipped, and the ones inside it still clip.
     const rootCss = document.documentElement ? getComputedStyle(document.documentElement) : null;
-    const bodyIsWindow = rootCss !== null && rootCss.overflowX === 'visible' && rootCss.overflowY === 'visible';
+    // Containment (paint, layout, strict, content) on the root or on the body stops the hand-over.
+    const contained = (css) => /paint|layout|strict|content/.test(css.contain || '');
+    const bodyIsWindow = rootCss !== null && rootCss.overflowX === 'visible'
+      && rootCss.overflowY === 'visible' && !contained(rootCss);
     for (let a = el.parentElement; a; a = a.parentElement) {
       const css = getComputedStyle(a);
-      // Containment (paint, layout, strict, content) stops the body handing its overflow on.
-      if (bodyIsWindow && a === document.body && !/paint|layout|strict|content/.test(css.contain || '')) continue;
+      if (bodyIsWindow && a === document.body && !contained(css)) continue;
       const clipX = css.overflowX !== 'visible';
       const clipY = css.overflowY !== 'visible';
       if (!clipX && !clipY) continue;
