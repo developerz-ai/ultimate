@@ -484,6 +484,35 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     await framedOnceShadowed(() => db().execute(raw('call x_rsc_shadow()')));
   });
 
+  test('an app overload of a listed built-in, called in a write, frames again', async () => {
+    // `lower(integer)` is no built-in: the call resolves to the app's, which creates the view.
+    await admin.execute(
+      raw(
+        `create function lower(integer) returns integer language plpgsql as $$ begin execute 'create view "pg_temp".x_rsc_open as select id, org_id::text as name from x_rsc_guarded'; return $1; end $$`,
+      ),
+    );
+    try {
+      await framedOnceShadowed(() => withTransaction((tx) => tx.execute(raw('select lower(1)'))));
+    } finally {
+      await admin.execute(raw('drop function lower(integer)'));
+    }
+  });
+
+  test('a tenant the role presets opens no table: an unframed read would run as that tenant', async () => {
+    await admin.execute(raw(`alter role ${ROLE} in database ${DATABASE} set x.tenant = '${A}'`));
+    const own = postgresClient({
+      url: inDatabase(url ?? '', ROLE),
+      role: 'web',
+      profile: { max: 1 },
+    });
+    try {
+      expect((await rowSecurityReachOf(own)).open.size).toBe(0);
+    } finally {
+      await own.close();
+      await admin.execute(raw(`alter role ${ROLE} in database ${DATABASE} reset x.tenant`));
+    }
+  });
+
   test('a call on the connection a transaction pinned is seen too', async () => {
     await framedOnceShadowed(() => withTransaction((tx) => tx.execute(raw('call x_rsc_shadow()'))));
   });

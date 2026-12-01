@@ -4,6 +4,7 @@
 // Postgres' own (`pg_catalog`, `information_schema`, `pg_toast*`, `pg_temp*`) are never open.
 
 import type { DbClient } from './client';
+import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
 import type { RowSecurityReach } from './row-security-reach';
 import { sql } from './sql';
 
@@ -41,6 +42,8 @@ const RUNS_SQL = sql`(p.prokind = 'a' or p.prolang not in
 
 interface DomainRow {
   readonly checked: boolean;
+  /** The role, database or connection sets `x.tenant` or `x.cross` before any transaction does. */
+  readonly preset: boolean;
 }
 
 /**
@@ -68,13 +71,19 @@ export async function rowSecurityReachOf(client: DbClient): Promise<RowSecurityR
       select 1 from pg_constraint k join pg_type t on t.oid = k.contypid
       join pg_namespace n on n.oid = t.typnamespace
       where t.typtype = 'd' and ${APP_SCHEMA}
-    ) as checked`);
+    ) as checked,
+    coalesce(current_setting(${TENANT_SETTING}, true), '') <> ''
+      or coalesce(current_setting(${CROSS_TENANT_SETTING}, true), '') <> '' as preset`);
   const guarded = new Set([
     ...relations.filter((row) => !row.open).map((row) => row.name),
     ...functions.map((row) => row.name),
   ]);
+  // A preset tenant (`alter role … set x.tenant`) is what an unframed statement would run under:
+  // a table given row security after this reading would answer that tenant's rows, so none is open.
   const open = new Set(
-    relations.filter((row) => row.open && !guarded.has(row.name)).map((row) => row.name),
+    domains?.preset === false
+      ? relations.filter((row) => row.open && !guarded.has(row.name)).map((row) => row.name)
+      : [],
   );
   return {
     open,

@@ -28,7 +28,8 @@ function catalogClient(relations: () => readonly Relation[] | Promise<readonly R
       reads += 1;
       return (await relations()) as readonly T[];
     },
-    one: async () => null,
+    // The one-row reading: no app domain with a CHECK, no tenant the role presets.
+    one: async <T>(): Promise<T | null> => ({ checked: false, preset: false }) as T,
     execute: async () => 0,
     listen: async (
       channel: string,

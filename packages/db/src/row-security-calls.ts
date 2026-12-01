@@ -50,28 +50,21 @@ const COLUMN_LIST_LEADS: ReadonlySet<string> = new Set(['into', 'copy', 'as']);
 /** One token at a time, each consumed once: a quoted identifier, a word, or one other character. */
 const TOKEN = /"(?:[^"]|"")*"?|[A-Za-z_][A-Za-z0-9_$]*|\s+|[\s\S]/y;
 
-/**
- * Whether `scanned` (literals and comments blanked) calls anything off the list: a call this does
- * not know, or any schema-qualified one (`app.lower(…)` is not `pg_catalog`'s). One pass, linear:
- * a name is judged when the next token that is not whitespace is `(`.
- */
-export function callsBeyondPure(scanned: string): boolean {
-  return callsBeyond(scanned, UNFRAMED_CALLS);
+/** One call the text makes: its name lowercased, and whether a schema qualified it. */
+export interface CallMade {
+  readonly name: string;
+  readonly qualified: boolean;
 }
 
 /**
- * Whether `scanned` calls anything that may change how its session resolves a name: off both
- * lists, or schema-qualified. `set_config`, `query_to_xml` and every app function are off them.
+ * Every call `scanned` (literals and comments blanked) makes, in order. One pass, linear: a name is
+ * a call when the next token that is not whitespace is `(` — unless `into`, `copy` or `as` came
+ * before it, where a `(` opens a column list (`insert into t (id)`, `as u(id)`).
  */
-export function callsBeyondSessionInert(scanned: string): boolean {
-  return callsBeyond(scanned, SESSION_INERT);
-}
-
-function callsBeyond(scanned: string, allowed: ReadonlySet<string>): boolean {
+export function callsIn(scanned: string): readonly CallMade[] {
+  const made: CallMade[] = [];
   let name: string | undefined;
   let qualified = false;
-  // The word before the name, or before its qualifier: after `into`, `copy` or `as`, a `(` opens
-  // a column list (`insert into t (id)`, `as u(id)`), not a call.
   let lead = '';
   let previous = '';
   TOKEN.lastIndex = 0;
@@ -79,7 +72,7 @@ function callsBeyond(scanned: string, allowed: ReadonlySet<string>): boolean {
     const token = TOKEN.exec(scanned)?.[0] ?? '';
     if (/^\s/.test(token)) continue;
     if (token === '(' && name !== undefined && !COLUMN_LIST_LEADS.has(lead)) {
-      if (qualified || !allowed.has(name)) return true;
+      made.push({ name, qualified });
     }
     const word = token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token;
     const isName = token.startsWith('"') || /^[A-Za-z_]/.test(token);
@@ -88,5 +81,22 @@ function callsBeyond(scanned: string, allowed: ReadonlySet<string>): boolean {
     if (isName && !qualified) lead = previous.toLowerCase();
     previous = token;
   }
-  return false;
+  return made;
+}
+
+/**
+ * Whether `scanned` calls anything off the list: a call this does not know, or any
+ * schema-qualified one (`app.lower(…)` is not `pg_catalog`'s).
+ */
+export function callsBeyondPure(scanned: string): boolean {
+  return callsIn(scanned).some((call) => call.qualified || !UNFRAMED_CALLS.has(call.name));
+}
+
+/**
+ * Whether a call may change how its session resolves a name: off both lists, or schema-qualified.
+ * `set_config`, `query_to_xml` and every app function are off them; an app overload of a listed
+ * name (`lower(integer)`) is the caller's to check against the catalog's reading.
+ */
+export function changesSession(call: CallMade): boolean {
+  return call.qualified || !SESSION_INERT.has(call.name);
 }

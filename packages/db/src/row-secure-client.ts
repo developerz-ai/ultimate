@@ -7,7 +7,7 @@ import { statementAttribution } from './attribution';
 import { type DbClient, type DbConnection, isReservable } from './client';
 import { isPlainRead } from './replica-route';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
-import { callsBeyondSessionInert } from './row-security-calls';
+import { callsIn, changesSession } from './row-security-calls';
 import { type RowSecurityReach, reachesRowSecurity } from './row-security-reach';
 import type { SqlFragment } from './sql';
 import { stripSqlNoiseKeepingIdentifiers } from './sql-noise';
@@ -69,18 +69,22 @@ const NOT_ASCII = /[^\t\n\r -~]/;
  * May `text` leave its session resolving a name differently (a temporary relation, a
  * `search_path`): any statement naming `temp`, `temporary` or `pg_temp`; any verb but a row read or
  * write or a `set local`; in raw `sql`, any call off the session-inert list (`row-security-calls.ts`),
- * since an app function, a `call` or a `do` block runs DDL it need not spell. A trigger a write
- * fires is not read: the one way left, deny-only (the policy answers no row). Read wide on purpose.
+ * since an app function, a `call` or a `do` block runs DDL it need not spell. A listed name it
+ * calls goes into `called`: an app overload of it (`lower(integer)`) is judged against the reading.
+ * A trigger a write fires is not read: the one way left, deny-only (the policy answers no row).
  */
-function mayChangeSession(text: string): boolean {
+function mayChangeSession(text: string, called: Set<string>): boolean {
   if (MAY_CREATE_TEMPORARY.test(text)) return true;
   const verb = statementVerb(text);
   if (CONTROL.has(verb) || OWN_STATEMENTS.has(text)) return false;
   if (!DATA_VERBS.has(verb)) return !SET_LOCAL.test(text);
+  const scanned = stripSqlNoiseKeepingIdentifiers(text);
+  if (NOT_ASCII.test(scanned)) return true;
+  const calls = callsIn(scanned);
+  for (const call of calls) called.add(call.name);
   // The repository compiles only built-ins it chose (`pg_advisory_xact_lock`, `now`, …).
   if (statementAttribution() !== undefined) return false;
-  const scanned = stripSqlNoiseKeepingIdentifiers(text);
-  return NOT_ASCII.test(scanned) || callsBeyondSessionInert(scanned);
+  return calls.some(changesSession);
 }
 
 /**
@@ -117,8 +121,24 @@ export function rowSecureClientWithReach<C extends DbClient>(
   // statement that may create one goes through this client or a connection it reserved, bare or
   // in a transaction, the catalog reading is never trusted again by it.
   let temporary = false;
+  // Every function name a statement through it called, and the reading they were last checked
+  // against: a name the app defined too (an overload) turns the skipping off as well.
+  const called = new Set<string>();
+  let checked: { reading: RowSecurityReach; size: number } | undefined;
   const observe = (text: string): void => {
-    if (!temporary && mayChangeSession(text)) temporary = true;
+    if (!temporary && mayChangeSession(text, called)) temporary = true;
+  };
+  const trusted = (reading: RowSecurityReach | undefined): RowSecurityReach | undefined => {
+    if (reading === undefined || temporary) return undefined;
+    if (checked?.reading === reading && checked.size === called.size) return reading;
+    for (const name of called) {
+      if (reading.guarded.has(name)) {
+        temporary = true;
+        return undefined;
+      }
+    }
+    checked = { reading, size: called.size };
+    return reading;
   };
   const wrapped = <T>(text: string, send: (client: DbClient) => Promise<T>): Promise<T> => {
     observe(text);
@@ -130,7 +150,7 @@ export function rowSecureClientWithReach<C extends DbClient>(
     // `attribution.ts`) may skip: raw `sql` is framed always, whatever it reads or calls.
     const generated = statementAttribution() !== undefined;
     const onlyRowSecurity = Object.keys(settings).every((name) => ROW_SECURITY_SETTINGS.has(name));
-    const judged = generated && onlyRowSecurity && !temporary ? reach() : undefined;
+    const judged = generated && onlyRowSecurity ? trusted(reach()) : undefined;
     if (!reachesRowSecurity(text, judged)) return send(inner);
     // `client: inner`, never this proxy: the BEGIN must pin a connection of the real pool. A plain
     // read is `READ ONLY`, so it does not mark a `withReplicaReads` scope as having written.

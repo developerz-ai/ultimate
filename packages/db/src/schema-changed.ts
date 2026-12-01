@@ -32,6 +32,18 @@ export async function announceSchemaChange(
 }
 
 /**
+ * The announcement after a statement that already committed on its own (`create database`, a
+ * concurrent index): logged when it cannot be sent (a full notification queue), never thrown, so
+ * the migration goes on to its ledger row, whose own announcement follows. Throwing would leave
+ * the committed statement unrecorded, and running the migration again would repeat it.
+ */
+export async function announceCommitted(client: DbClient): Promise<void> {
+  await announceSchemaChange(client).catch((unsent: unknown) => {
+    logger.warn('db.schema_change_unannounced', { error: renderThrowable(unsent) });
+  });
+}
+
+/**
  * `step`, and an announcement when it fails: a migration outside a transaction may have committed
  * part of itself (`enable row level security`, then a failing statement) with no ledger row to
  * carry the news. An announcement that cannot be sent is logged; the step's own error is thrown.

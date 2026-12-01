@@ -18,7 +18,7 @@ import {
   migrationConcurrentInTransaction,
   migrationConcurrentPartitioned,
 } from './migration-errors';
-import { announceSchemaChange } from './schema-changed';
+import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { raw, sql } from './sql';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -141,14 +141,14 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
         }
         throw error;
       });
-      await announceSchemaChange(session);
+      await announceCommitted(session);
       continue;
     }
     // Postgres refuses these inside a transaction (25001): autocommitted, as the marker promises.
     const bare = withoutLeadingComments(statement);
     if (AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare)) {
       await session.execute(raw(statement));
-      await announceSchemaChange(session);
+      await announceCommitted(session);
       continue;
     }
     // This statement and no earlier one: what already ran stays run. From the top would re-swap
