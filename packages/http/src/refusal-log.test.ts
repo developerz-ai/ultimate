@@ -62,6 +62,20 @@ describe('a routine refusal', () => {
     expect(wall(REFUSAL_WINDOW_KEYS + 3, '/r/0')).toBe('info');
   });
 
+  test('a window refreshed after its minute moves to the back: the cap drops an older window first', () => {
+    expect(wall(0, '/refreshed')).toBe('info');
+    expect(wall(1_000, '/early')).toBe('info');
+    // Its minute is over: a new info line, written after '/early', so its window is now newer.
+    expect(wall(ROUTINE_REFUSAL_WINDOW_MS, '/refreshed')).toBe('info');
+    const later = ROUTINE_REFUSAL_WINDOW_MS + 1;
+    for (let i = 0; i < REFUSAL_WINDOW_KEYS - 2; i += 1) wall(later + i, `/r/${String(i)}`);
+    // At the cap: '/early' is the one in front, expired and dropped; '/refreshed' keeps its minute.
+    const full = later + REFUSAL_WINDOW_KEYS;
+    expect(wall(full, '/one-more')).toBe('info');
+    expect(wall(full + 1, '/refreshed')).toBe('debug');
+    expect(wall(full + 2, '/r/0')).toBe('debug');
+  });
+
   test('each route has its own window', () => {
     expect(wall(0, '/settings')).toBe('info');
     expect(wall(10, '/billing')).toBe('info');

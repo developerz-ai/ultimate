@@ -170,6 +170,12 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
 
       await grantPermissions(session, { origin: origin(), permissions: ['geolocation'] });
       expect(await tab.evaluate('Notification.permission')).not.toBe('granted');
+      // The second list took effect: it granted what it named, not only revoked the first.
+      expect(
+        await tab.evaluate(
+          "navigator.permissions.query({ name: 'geolocation' }).then((status) => status.state)",
+        ),
+      ).toBe('granted');
       await deliverPush(session, { origin: origin(), data: 'replaced', tab });
       await tab.waitFor('window.__pushes.length === 1', 'the worker to report the push', 10_000);
       expect(await tab.evaluate('window.__pushes')).toEqual([['replaced', 'refused']]);
