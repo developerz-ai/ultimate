@@ -4,8 +4,10 @@
 // 0600 file or a pipe is neither. One `name=value` per line, blank lines and `#` comments skipped.
 // Read, and refused, before anything boots.
 
+// why: Bun has no synchronous mode-bits read, and this runs before anything boots.
 import { readFileSync, statSync } from 'node:fs';
 import { BadFlagError } from './errors';
+import { quoteArg } from './shell-quote';
 import { readCookieFlag, readCookiePair, type ShotCookiePair } from './shot-cookie';
 
 const FLAG = 'cookie-file';
@@ -27,12 +29,12 @@ function readOwnerOnly(path: string): string {
   try {
     mode = statSync(path).mode;
   } catch {
-    return refuse(`${path} cannot be read`, `x shot / --${FLAG} <path>   # a file that exists`);
+    return refuse(`${path} cannot be read`, 'x shot / --cookie-file <path>   # a file that exists');
   }
   if ((mode & 0o077) !== 0) {
     return refuse(
       `${path} is readable by group or other (mode ${(mode & 0o777).toString(8)})`,
-      `chmod 600 ${path}`,
+      `chmod 600 ${quoteArg([path])}`,
     );
   }
   return readFileSync(path, 'utf8');

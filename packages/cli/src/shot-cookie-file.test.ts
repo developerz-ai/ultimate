@@ -70,7 +70,7 @@ describe('unit · readCookieSources', () => {
       const path = fileWith(`open-${mode.toString(8)}.txt`, `s=${SECRET}\n`, mode);
       const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }));
       expect(error['code']).toBe('X_CLI_BAD_FLAG');
-      expect(String(error['fix'])).toBe(`chmod 600 ${path}`);
+      expect(String(error['fix'])).toBe(`chmod 600 ${path}`); // a plain path needs no quoting
       expect(JSON.stringify(error)).not.toContain(SECRET);
     }
   });
