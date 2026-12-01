@@ -5,8 +5,8 @@ import { describe, expect, test } from 'bun:test';
 import { readWorkspaceGraph } from '../packages/cli/src/workspace-graph';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import {
-  foreignTips,
   pushedFiles,
+  pushRefusal,
   pushTypecheck,
   readTsconfig,
   referencedProjects,
@@ -167,25 +167,48 @@ describe("the pushed files, from git's pre-push lines", () => {
   });
 });
 
-describe('a push of a commit that is not checked out', () => {
+describe('a push the working tree cannot speak for', () => {
   const ZERO = '0'.repeat(40);
   const HEAD = 'a'.repeat(40);
   const OTHER = 'b'.repeat(40);
+  const TAG = 'c'.repeat(40);
+  const git =
+    (status = '') =>
+    async (argv: readonly string[]) => {
+      const line = argv.join(' ');
+      if (line === 'git rev-parse HEAD') return { ok: true, output: `${HEAD}\n` };
+      if (line === `git rev-parse --verify --quiet ${HEAD}^{commit}`)
+        return { ok: true, output: HEAD };
+      if (line === `git rev-parse --verify --quiet ${TAG}^{commit}`)
+        return { ok: true, output: HEAD };
+      if (line === `git rev-parse --verify --quiet ${OTHER}^{commit}`)
+        return { ok: true, output: OTHER };
+      if (line.startsWith('git status')) return { ok: true, output: status };
+      return { ok: false, output: 'fatal' };
+    };
 
   // With main checked out, `git push origin other` would typecheck main's tree and pass.
-  test('is named, so the hook refuses it rather than check the wrong tree', () => {
-    const stdin = [
-      `refs/heads/main ${HEAD} refs/heads/main ${ZERO}`,
-      `refs/heads/other ${OTHER} refs/heads/other ${ZERO}`,
-      '',
-    ].join('\n');
-    expect(foreignTips(stdin, HEAD)).toEqual(['refs/heads/other']);
+  test('another branch is refused, named', async () => {
+    const stdin = `refs/heads/main ${HEAD} refs/heads/main ${ZERO}\nrefs/heads/other ${OTHER} refs/heads/other ${ZERO}\n`;
+    expect(await pushRefusal(stdin, git())).toStartWith('refs/heads/other is not the checked-out');
   });
 
-  test('the checked-out tip and a deletion are not', () => {
+  test('an annotated tag on the checked-out commit is peeled and passes', async () => {
+    expect(await pushRefusal(`refs/tags/v1 ${TAG} refs/tags/v1 ${ZERO}\n`, git())).toBeUndefined();
+  });
+
+  test('the checked-out tip, a deletion and no line at all pass', async () => {
     const stdin = `refs/heads/x ${HEAD} refs/heads/x ${OTHER}\n(delete) ${ZERO} refs/heads/y ${OTHER}\n`;
-    expect(foreignTips(stdin, HEAD)).toEqual([]);
-    expect(foreignTips('', HEAD)).toEqual([]);
+    expect(await pushRefusal(stdin, git())).toBeUndefined();
+    expect(await pushRefusal('', git())).toBeUndefined();
+  });
+
+  // A broken commit fixed in the working tree but not committed: tsc would read the fix.
+  test('an uncommitted source change is refused; any other file is not', async () => {
+    const stdin = `refs/heads/x ${HEAD} refs/heads/x ${OTHER}\n`;
+    const dirty = ' M packages/money/src/a.ts\0?? notes.txt\0';
+    expect(await pushRefusal(stdin, git(dirty))).toStartWith('packages/money/src/a.ts differs');
+    expect(await pushRefusal(stdin, git('?? notes.txt\0'))).toBeUndefined();
   });
 });
 

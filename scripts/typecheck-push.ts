@@ -127,17 +127,40 @@ export async function pushedFiles(stdin: string, git: Git): Promise<readonly str
   return [...files];
 }
 
+/** A source file whose uncommitted state tsc would read in place of the pushed one. */
+const TYPED_SOURCE = /\.(?:[cm]?ts|tsx|json)$/;
+
 /**
- * The pushed refs whose tip is not the checked-out commit. The typecheck reads the working tree, so
- * a push of another branch would check this checkout's code and pass on it: such a push is refused.
- * A deletion carries no tip.
+ * Why the typecheck cannot speak for this push, or `undefined` when it can. It reads the working
+ * tree, so each pushed tip — a tag peeled to its commit — must be the checked-out commit, and no
+ * source file may differ from it, staged, unstaged or untracked. A deletion carries no tip.
  */
-export function foreignTips(stdin: string, head: string): readonly string[] {
-  return stdin.split('\n').flatMap((line) => {
+export async function pushRefusal(stdin: string, git: Git): Promise<string | undefined> {
+  const lines = stdin.split('\n').flatMap((line) => {
     const [ref, local] = line.trim().split(/\s+/);
-    if (ref === undefined || local === undefined || NO_COMMIT.test(local)) return [];
-    return local === head ? [] : [ref];
+    return ref === undefined || local === undefined || NO_COMMIT.test(local)
+      ? []
+      : [{ ref, local }];
   });
+  if (lines.length === 0) return undefined;
+  const head = await git(['git', 'rev-parse', 'HEAD']);
+  const foreign: string[] = [];
+  for (const { ref, local } of lines) {
+    const peeled = await git(['git', 'rev-parse', '--verify', '--quiet', `${local}^{commit}`]);
+    if (!head.ok || !peeled.ok || peeled.output.trim() !== head.output.trim()) foreign.push(ref);
+  }
+  if (foreign.length > 0) {
+    return `${foreign.join(', ')} is not the checked-out commit, and the typecheck reads this checkout. Check it out, then push from there.`;
+  }
+  const status = await git(['git', 'status', '--porcelain', '-z', '--untracked-files=all']);
+  const dirty = status.output
+    .split('\0')
+    .map((entry) => entry.slice(3))
+    .filter((path) => TYPED_SOURCE.test(path));
+  if (!status.ok || dirty.length > 0) {
+    return `${dirty.slice(0, 3).join(', ') || 'the working tree'} differs from the pushed commit, and the typecheck reads the working tree. Commit or set the change aside, then push.`;
+  }
+  return undefined;
 }
 
 /** The project directories the root `tsconfig.json` references, `./` dropped. */
@@ -161,12 +184,9 @@ if (import.meta.main) {
   const stdin =
     named.length > 0 || process.stdin.isTTY ? '' : await new Response(Bun.stdin.stream()).text();
   const git: Git = (argv) => run(argv, { cwd: root });
-  const head = await git(['git', 'rev-parse', 'HEAD']);
-  const foreign = foreignTips(stdin, head.output.trim());
-  if (!head.ok || foreign.length > 0) {
-    writeErrorLine(
-      `typecheck-push: ${foreign.join(', ') || 'the push'} is not the checked-out commit, and the typecheck reads this checkout. Check the branch out, then push it from there.`,
-    );
+  const refused = await pushRefusal(stdin, git);
+  if (refused !== undefined) {
+    writeErrorLine(`typecheck-push: ${refused}`);
     process.exit(1);
   }
   const files = named.length > 0 ? named : await pushedFiles(stdin, git);
