@@ -40,12 +40,12 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   {
     template: 'package.json',
     since: '31.57.0',
-    none: 'the root `@biomejs/biome` pin moves to 2.6.8, what x new writes and x doctor reads; an existing app retains its installed Biome, and its own dependency range is its to set, so x upgrade leaves it alone',
+    none: 'the root `@biomejs/biome` pin moves to 2.6.8 and `solid-js` to 1.9.19, what x new writes and x doctor reads; an existing app retains its installed versions, and its own dependency ranges are its to set, so x upgrade leaves it alone',
   },
   {
     template: 'packages/cli/src/templates/scaffold-repo.ts',
     since: '31.57.0',
-    none: 'x new now writes the 2.6.8 Biome pin and schema URL; an existing app keeps its valid Biome config and its own pin, so x upgrade leaves the app files alone',
+    none: 'x new now writes the 2.6.8 Biome pin and schema URL and the solid-js 1.9.19 pin; an existing app keeps its valid Biome config and its own pins, so x upgrade leaves the app files alone',
   },
   ...['.gitignore', 'packages/cli/src/templates/scaffold-repo.ts'].map((template) => ({
     template,
