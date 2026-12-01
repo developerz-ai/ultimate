@@ -18,8 +18,8 @@
     "db:seed": "x db seed"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.6",
-    "@electric-sql/pglite": "^0.5.15",
+    "@biomejs/biome": "2.6.8",
+    "@electric-sql/pglite": "^0.5.16",
     "@types/bun": "^1.4.0",
     "@ultimat3/scraping": "31.56.0",
     "@ultimat3/testing": "31.56.0",
@@ -47,7 +47,7 @@
     "@ultimat3/schema": "31.56.0",
     "@ultimat3/seo": "31.56.0",
     "@ultimat3/ui": "31.56.0",
-    "solid-js": "1.9.18"
+    "solid-js": "1.9.19"
   },
   "engines": {
     "bun": ">=1.4.4"

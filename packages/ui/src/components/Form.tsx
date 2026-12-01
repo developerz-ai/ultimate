@@ -39,7 +39,14 @@ export interface FormProps {
    */
   busy?: boolean | undefined;
   gap?: SpaceStep | undefined;
+  /** The form's `id`: controls outside it join it with `form="<id>"`. */
+  id?: string | undefined;
   method?: 'get' | 'post' | undefined;
+  /**
+   * Submit as a full document load, never through the client router: `data-x-reload`. For a post
+   * whose result must reload the page, not swap it in.
+   */
+  reload?: boolean | undefined;
   action?: string | undefined;
   novalidate?: boolean | undefined;
   class?: string | undefined;
@@ -112,9 +119,11 @@ export function Form(props: FormProps): JSX.Element {
       ref={(el: HTMLFormElement) => {
         element = el;
       }}
+      id={props.id}
       class={cx(styles['form'], props.class)}
       style={{ '--form-gap': `var(--space-${props.gap ?? 5})` }}
       method={props.method ?? 'post'}
+      data-x-reload={props.reload === true ? '' : undefined}
       action={props.action}
       novalidate={props.novalidate === true}
       aria-label={props['aria-label']}

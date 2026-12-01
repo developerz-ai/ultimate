@@ -1,11 +1,14 @@
-// Both subscription stores answer one question one way: keyed by endpoint (a re-subscribe moves the
-// device to whoever subscribed last), listed per actor in code-point order, and an owner-scoped
-// remove that cannot delete somebody else's device.
+// Both subscription stores answer one question one way: keyed by endpoint and held by one actor (a
+// save by anyone else is refused, never a hand-over), listed per actor in code-point order, and a
+// remove scoped to an owner or to the keys a message was sent to. The shared cases are
+// `pushSubscriptionStoreConformance` (`@ultimat3/testing/conformance`), memory and live Postgres.
 
 import { describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
+import { isUltimateError } from '@ultimat3/core';
 import type { PushSubscriptionRecord } from './push';
 import { SQL_PUSH_SUBSCRIPTIONS_TABLE } from './push-schema';
+import type { PushSubscriptionStore } from './push-store';
 import { memoryPushSubscriptionStore } from './push-store';
 import { postgresPushSubscriptionStore } from './push-store-pg';
 
@@ -21,22 +24,40 @@ const record = (endpoint: string, actorId: string, locale = 'en'): PushSubscript
   expirationTime: null,
 });
 
+/** Both built-in stores implement the optional `removeExact`; a test that needs it says so. */
+const exactOf = (store: PushSubscriptionStore) =>
+  store.removeExact?.bind(store) ?? expect.unreachable('a built-in store implements removeExact');
+
+const codeOf = (promise: Promise<unknown>): Promise<string> =>
+  promise.then(
+    () => 'stored',
+    (error: unknown) => (isUltimateError(error) ? error.code : 'not an UltimateError'),
+  );
+
 describe('unit · memory push subscription store', () => {
-  test('one row per endpoint: a re-subscribe hands the device over and keeps the first createdAt', async () => {
+  test('a save naming an endpoint another actor holds is refused, and the holder keeps it', async () => {
     const store = memoryPushSubscriptionStore();
     await store.save(record('https://p/b', 'ana'));
     await store.save(record('https://p/a', 'ana'));
-    await store.save({ ...record('https://p/b', 'ben', 'de'), createdAt: AT.getTime() + 5 });
-    expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual(['https://p/a']);
-    expect(await store.listFor('ben')).toEqual([{ ...record('https://p/b', 'ben', 'de') }]);
+    expect(await codeOf(store.save(record('https://p/b', 'ben', 'de')))).toBe(
+      'X_PWA_PUSH_ENDPOINT_HELD',
+    );
+    expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([
+      'https://p/a',
+      'https://p/b',
+    ]);
+    expect(await store.listFor('ben')).toEqual([]);
   });
 
-  test('an owner-scoped remove leaves another actor’s device; an unscoped one is the 410', async () => {
+  test('an owner-scoped remove leaves another actor’s device; removeExact only the row as read', async () => {
     const store = memoryPushSubscriptionStore();
-    await store.save(record('https://p/a', 'ana'));
+    const read = record('https://p/a', 'ana');
+    await store.save(read);
     expect(await store.remove('https://p/a', 'ben')).toBe(false);
+    expect(await exactOf(store)({ ...read, keys: { p256dh: 'p-old', auth: 'a-old' } })).toBe(false);
+    expect(await exactOf(store)({ ...read, actorId: 'ben' })).toBe(false);
     expect(await store.listFor('ana')).toHaveLength(1);
-    expect(await store.remove('https://p/a')).toBe(true);
+    expect(await exactOf(store)(read)).toBe(true);
     expect(await store.remove('https://p/a')).toBe(false);
   });
 });
@@ -62,14 +83,15 @@ describe('unit · postgres push subscription store', () => {
     expect(SQL_PUSH_SUBSCRIPTIONS_TABLE).toContain('on x_push_subscriptions (actor_id)');
   });
 
-  test('save is an upsert on endpoint that moves the actor and keys, never created_at', async () => {
+  test('save is an upsert on endpoint that updates only the holder’s row, never created_at', async () => {
     const calls: Call[] = [];
-    await postgresPushSubscriptionStore({ executor: recording([], calls) }).save(
-      record('https://p/a', 'ana'),
-    );
+    await postgresPushSubscriptionStore({
+      executor: recording([{ endpoint: 'https://p/a' }], calls),
+    }).save(record('https://p/a', 'ana'));
     const [call] = calls;
     expect(call?.sql).toContain('on conflict (endpoint) do update set');
-    expect(call?.sql).toContain('actor_id = excluded.actor_id');
+    expect(call?.sql).toContain('where x_push_subscriptions.actor_id = excluded.actor_id');
+    expect(call?.sql).not.toContain('actor_id = excluded.actor_id,');
     expect(call?.sql).not.toContain('created_at = excluded');
     expect(call?.params).toEqual([
       'https://p/a',
@@ -81,6 +103,11 @@ describe('unit · postgres push subscription store', () => {
       null,
       AT,
     ]);
+  });
+
+  test('a save the conflict clause wrote nothing for is X_PWA_PUSH_ENDPOINT_HELD', async () => {
+    const store = postgresPushSubscriptionStore({ executor: recording([], []) });
+    expect(await codeOf(store.save(record('https://p/a', 'ben')))).toBe('X_PWA_PUSH_ENDPOINT_HELD');
   });
 
   test('listFor reads one actor in code-point order and maps every column back', async () => {
@@ -116,17 +143,28 @@ describe('unit · postgres push subscription store', () => {
     expect(calls[0]?.sql).toContain('where actor_id = $1 order by endpoint collate "C"');
   });
 
-  test('remove binds the owner, or null for the sender’s unconditional delete', async () => {
+  test('remove binds the owner, or null for an unconditional delete; removeExact binds the row as read', async () => {
     const calls: Call[] = [];
     const store = postgresPushSubscriptionStore({
       executor: recording([{ endpoint: 'x' }], calls),
     });
     expect(await store.remove('https://p/a', 'ana')).toBe(true);
     expect(await store.remove('https://p/a')).toBe(true);
+    expect(
+      await exactOf(store)({
+        endpoint: 'https://p/a',
+        actorId: 'ana',
+        keys: { p256dh: 'p', auth: 'a' },
+        expirationTime: null,
+      }),
+    ).toBe(true);
     expect(calls.map((call) => call.params)).toEqual([
       ['https://p/a', 'ana'],
       ['https://p/a', null],
+      ['https://p/a', 'ana', 'p', 'a', null],
     ]);
     expect(calls[0]?.sql).toContain('($2::text is null or actor_id = $2)');
+    expect(calls[2]?.sql).toContain('actor_id = $2 and p256dh = $3 and auth = $4');
+    expect(calls[2]?.sql).toContain('expiration_time is not distinct from $5');
   });
 });

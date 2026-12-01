@@ -273,6 +273,11 @@ export class FakeWalsender implements PgStream {
       this.push(joined(...rows, complete(), ready()));
       return;
     }
+    if (sql.includes('pg_partition_tree')) {
+      // The create path's question: which partitions below the entities are UNLOGGED. None.
+      this.push(joined(complete(), ready()));
+      return;
+    }
     if (sql === 'SELECT current_user') {
       this.push(joined(dataRow(['replicator']), complete(), ready()));
       return;

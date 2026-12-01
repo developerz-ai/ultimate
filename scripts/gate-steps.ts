@@ -65,6 +65,7 @@ export const skipStepPath = (path: string): boolean =>
   path.startsWith('docs/plans/') ||
   path.startsWith('docs/changelog/') ||
   path === 'CHANGELOG.md' ||
+  path.startsWith('.changes/') ||
   /\.test\.tsx?$/.test(path);
 
 /** A line pinning an OLDER release states that release's count — "1.0.0 shipped 17 steps". */

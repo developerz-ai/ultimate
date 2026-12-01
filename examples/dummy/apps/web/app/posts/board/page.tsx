@@ -132,7 +132,11 @@ export const config = defineRoute({
   // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
   // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
   // Raised 130kb → 130.5kb.
-  budget: { js: '130.5kb' },
+  // measured: 133807 B (2026-11-30; x build --target static) — why: the client router reads a modal
+  // route's declared `reserve` and sizes its loading skeleton to it. Raised 130.5kb → 131kb.
+  // measured: 134355 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
+  // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 131kb → 131.5kb.
+  budget: { js: '131.5kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });

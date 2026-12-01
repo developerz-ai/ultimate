@@ -455,6 +455,7 @@ export {
   randomToken,
   sha256Hex,
 } from './tokens';
+export { findUsersByIds, MAX_USERS_BY_IDS } from './users-by-ids';
 export type {
   ConsumeVerificationInput,
   DefineVerificationPurposeInput,

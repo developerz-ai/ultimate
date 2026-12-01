@@ -408,7 +408,7 @@ export async function startServices(
     // Before `loadApp` for the auth limiters' reason: `pushSubscribe()` is declared when the app's
     // modules import, and reads this runtime per call.
     if (push !== undefined) {
-      started.push(await installAppWebPush(push, executor, overrides?.pushSubscriptionStore));
+      started.push(await installAppWebPush(push, db, overrides?.pushSubscriptionStore));
     }
     const storage = startStorage(services, env, overrides?.storage);
     const purge = overrides?.purge ?? cdn.driver;

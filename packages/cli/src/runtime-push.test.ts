@@ -3,8 +3,8 @@
 // the web role reads its `x-push-key` and `sw.js` push handler from.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { PgExecutor } from '@ultimat3/core';
 import { defineConfig } from '@ultimat3/core';
+import type { DbClient } from '@ultimat3/db';
 import {
   DEV_VAPID_KEYS,
   generateVapidKeys,
@@ -32,7 +32,8 @@ const withPush = defineConfig({
   pwa: { ...PWA, push: true, vapid: { subject: 'mailto:ops@example.test' } },
 });
 
-const executor: PgExecutor = { query: async () => [] };
+/** Never queried: these cases install the runtime and read it back, they store nothing. */
+const client = {} as DbClient;
 
 describe('unit · web push at boot', () => {
   test('push off, or no installable app, owes no runtime and reads no key', async () => {
@@ -60,7 +61,7 @@ describe('unit · web push at boot', () => {
     expect(selection?.resolved).toEqual({ keys: DEV_VAPID_KEYS, source: 'development' });
     if (selection === undefined) return expect.unreachable('push is on');
     expect(installedVapid()).toBeUndefined();
-    const release = await installAppWebPush(selection, executor);
+    const release = await installAppWebPush(selection, client);
     expect(installedVapid()).toEqual({
       publicKey: DEV_VAPID_KEYS.publicKey,
       subject: 'mailto:ops@example.test',
@@ -83,7 +84,7 @@ describe('unit · web push at boot', () => {
     const selection = await selectWebPush(withPush, { ULTIMATE_ENV: 'development' });
     if (selection === undefined) return expect.unreachable('push is on');
     const mine = memoryPushSubscriptionStore();
-    const release = await installAppWebPush(selection, executor, mine);
+    const release = await installAppWebPush(selection, client, mine);
     expect(webPushRuntime('test').store).toBe(mine);
     release();
   });

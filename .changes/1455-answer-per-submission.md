@@ -1,0 +1,3 @@
+### Fixed
+
+- A native form's answer is one cookie per submission, not one per browser: the 303 carries `?x_answer=<id>` and the flash is `x_action_answer_<id>`, so two tabs that post a refused form before either reloads no longer overwrite each other and the second to load reads its own answer, not `null`. `useActionAnswer` clears only its own submission's cookie and reads `null` for a URL with no id; a redirect to another origin gets neither id nor cookie. `ACTION_ANSWER_COOKIE` is now the cookie name's prefix (#1455). **Behaviour change:** the `Location` of a native answer gains the `x_answer` parameter. [Actions](https://github.com/developerz-ai/ultimate/wiki/Actions#native-forms-native).

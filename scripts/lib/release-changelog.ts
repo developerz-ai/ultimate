@@ -2,6 +2,7 @@
 // row in the CHANGELOG.md index, a fresh `[Unreleased]` — and the date it is stamped with. The
 // changelog half of `scripts/release.ts`, split out so that script stays under the size ceiling.
 
+import { isUnreleasedPlaceholder, UNRELEASED_PLACEHOLDER } from './changelog-format';
 import { withReleaseTable } from './changelog-index';
 import { type Changelog, parseChangelog } from './changelog-sections';
 import { type ChangelogFile, versionFile } from './changelog-store';
@@ -9,8 +10,7 @@ import type { Finding } from './log';
 import { withSecurityException } from './major-window';
 
 export const UNRELEASED_HEADING = '## [Unreleased]';
-/** What a fresh `[Unreleased]` says once the release has taken its body. */
-export const UNRELEASED_PLACEHOLDER = 'Nothing yet.';
+export { UNRELEASED_PLACEHOLDER } from './changelog-format';
 
 /**
  * The commit subjects go INSIDE the promoted section, under a heading no hand-written section uses.
@@ -96,7 +96,7 @@ export function promoteUnreleased(input: {
   }
   const body = lines
     .slice(at + 1, end)
-    .filter((line) => line.trim() !== UNRELEASED_PLACEHOLDER)
+    .filter((line) => !isUnreleasedPlaceholder(line))
     .join('\n')
     .trim();
   const commits = commitBlock(input.subjects);

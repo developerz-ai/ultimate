@@ -47,13 +47,15 @@ export const config = defineRoute({ render: 'ssr', …, navigation: 'prefetch' }
 | `'document'` | always a real document load; the page itself carries **no router** (`As of 22.8.1`): no script, no navigation metas, none of the router's bytes charged to its budget — a `0b` page stays `0b`, and its own links and forms are plain browser navigations | a soft visit gets `204` + `x-ultimate-location`; the browser's own load runs it once |
 | `'modal'` | shown **over** the page the visitor is on, addressed by the hash (`/runs#/runs/new`) — [Modals](#modals-a-page-over-a-page). A full load of its own URL is still the whole page | as absent: a prefetch gets an empty `204` |
 | `{ modal: true, prefetch: 'intent' }` | a `'modal'` that is also fetched on hover/focus/touchstart, as `'prefetch'` is (`As of 29.1.0`) | a prefetch is answered like a visit |
+| `'modal'` with `modalReserve: '30rem'` | a `'modal'` whose loading frame holds that height until its document arrives ([Reserve the height](#reserve-the-height), `As of 2026-11-30`) | as `'modal'` |
+| `{ modal: true, prefetch: 'intent' }` with `modalReserve: '30rem'` | both | a prefetch is answered like a visit |
 
 **Use `'document'` for every GET that records something** — a recipient opening a link, a download
 logged as evidence, a one-time token. **Use `'prefetch'` — or, for a modal, `{ modal: true,
 prefetch: 'intent' }` — only for a GET that does nothing but render.** A plain `'modal'` stays
 unprefetched: a modal is often a form, and its GET may prepare one (a draft, a token, a reserved
-slot). One spelling per meaning: the object takes exactly those two keys and values, anything else
-is `X_ROUTE_NAVIGATION_INVALID`, and `{ modal: true }` alone is refused — that is `'modal'`.
+slot). One spelling per meaning: the object takes `modal: true` with `prefetch: 'intent'` — any other key or value is `X_ROUTE_NAVIGATION_INVALID`, and `{ modal: true }`
+alone is refused — that is `'modal'`.
 A `navigation` key on a page of a surface `navigation.client` does not list is refused at boot,
 since no router runs there — except `'document'`, which asks for the real load such a surface
 already gives and is honoured on every surface (`As of 2026-11`).
@@ -65,9 +67,10 @@ An opted-in document (every page of the surface except a `'document'` one) carri
 | `<meta name="ultimate-navigation" content="<app>:<surface>">` | which router may swap it in. The app's `name` is part of it, so two apps on one origin (web and admin) never swap each other's pages |
 | `<meta name="x-ultimate-build" content="…">` | the skew check |
 | `<script src="/_x/assets/navigation/<hash>.js" defer>` | the router: one classic script, content-addressed, `immutable`, `'self'` under the default CSP. `x dev`, the container and `x build --target static` all serve or write it |
-| `<meta name="ultimate-modals" content='{"routes":[…],"close":"…","loading":"…"}'>` | only on a surface with a `'modal'` route: the modal patterns, most specific first, with `!<pattern>` for a page that outranks one (`/runs/new/peek` over `/runs/:id/peek`), and the frame's two words in the document's locale (`ui.close`, `ui.loading` — override them in the app's catalog). What lets a click open the dialog before the answer ([Modals](#opening-on-the-click)) |
+| `<meta name="ultimate-modals" content='{"routes":[…],"close":"…","loading":"…"}'>` | only on a surface with a `'modal'` route: the modal patterns, most specific first, with `!<pattern>` for a page that outranks one (`/runs/new/peek` over `/runs/:id/peek`), the frame's two words in the document's locale (`ui.close`, `ui.loading` — override them in the app's catalog), and `"reserve":{"<pattern>":"30rem"}` only when a modal declared one. What lets a click open the dialog before the answer ([Modals](#opening-on-the-click)) |
 
-**Budget:** the router is 32,699 B minified (11,809 B gzip) `As of 2026-11` — 31,904 B (11,507 B
+**Budget:** the router is 33,584 B minified `As of 2026-11-30` — 33,090 B before a modal's
+reserved loading height (+494 B); 32,699 B (11,809 B gzip) earlier in 2026-11; 31,904 B (11,507 B
 gzip) before a stream's late fragment, its recovery and keep-alive frames were handled (+795 B);
 29,955 B (10,817 B gzip) before a soft visit read as it streams (+1,949 B); 27,845 B (10,094 B gzip) at 29.1.0, 24,448 B (9,028 B
 gzip) before the modal that opens on the click and its popover opening (+3,397 B), and 19,966 B
@@ -361,6 +364,32 @@ router) behaves as before: nothing on screen until the answer.
 touchstart fetches the modal's document, and the click fills the frame from that answer — often in
 the same frame it opened in. An island that opens a modal from code (`openModal`) gets no hover of
 its own; put the modal's link in the row, or let the row's own link carry the intent.
+
+### Reserve the height
+
+The skeleton is `12rem` tall (`@ultimat3/ui`'s `global.scss`). A modal whose form is taller makes
+the dialog **jump** when its document replaces the skeleton — measured: 55–73 px on a create
+dialog. Declare the height the frame holds while it loads:
+
+```ts
+import { defineRoute } from '@ultimat3/render';
+
+export const config = defineRoute({
+  render: 'ssr',
+  offline: 'network-only',
+  meta: () => ({ title: 'New run' }),
+  navigation: 'modal',
+  modalReserve: '30rem',
+});
+```
+
+| Rule | Detail |
+|---|---|
+| the value | a plain decimal in `rem`, `1rem` to `80rem` (`'30rem'`, `'27.5rem'`). `rem`, never `px`: it follows the visitor's font size, as the form does. `'30px'`, `'1e3rem'`, `'0rem'`, a number: `X_ROUTE_NAVIGATION_INVALID` at declaration |
+| where it goes | the skeleton's `min-block-size`, set inline by the router on the click; the modal's own content replaces the skeleton, so it never constrains the form |
+| which link | the modal pattern the click's URL runs — the same first match that opens the frame, so a page that outranks the pattern (`!/runs/new`) reserves nothing |
+| measuring it | the form's rendered block size, rounded up: `x shot` the open modal, or the browser's devtools. A close approximation reduces the height change; too tall shrinks and too short still grows when the form lands |
+| not declared | the skeleton's own `12rem`; the modals meta omits `reserve` only when no modal on the surface declares one |
 
 **Why not `showModal()`.** A modal `<dialog>` makes the rest of the document inert, and Chrome
 computes inertness in style: opening one restyles **every element on the page**. The router opens

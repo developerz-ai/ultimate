@@ -5,6 +5,7 @@
 
 import type { NameSet } from '../templates/naming';
 import { names } from '../templates/naming';
+import { S3_GATEWAY_IMAGE } from '../templates/pinned-images';
 import {
   TEST_COMPOSE_PATH,
   TEST_ENV_PATH,
@@ -18,6 +19,10 @@ import type { FileText } from './engine-edits';
 import { readText } from './engine-edits';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
+
+// Fixed-port scaffolds shipped this pin. Keep it independent of future scaffold image bumps.
+const FIXED_PORTS_IMAGE =
+  'versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316';
 
 /** The compose comment the old scaffold wrote, and today's. */
 const OLD_NOTE =
@@ -51,8 +56,15 @@ interface PortFile {
   readonly file: FileText | undefined;
 }
 
-const isMovable = ({ file, today, old }: PortFile): boolean =>
-  file !== undefined && (file.text === today || file.text === old);
+const isMovable = ({ path, file, today, old }: PortFile): boolean =>
+  file !== undefined &&
+  (file.text === today ||
+    file.text === old ||
+    (path === TEST_COMPOSE_PATH &&
+      [today, old].some(
+        (text) =>
+          file.text === text.replace(`image: ${S3_GATEWAY_IMAGE}`, `image: ${FIXED_PORTS_IMAGE}`),
+      )));
 
 /** Every file still short of today's, each with why it stays and the change to make by hand. */
 function heldBack(files: readonly PortFile[]): CodemodResult {

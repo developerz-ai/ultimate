@@ -32,6 +32,6 @@
   "dependencies": {
     "@ultimat3/cli": "31.56.0",
     "@ultimat3/core": "31.56.0",
-    "solid-js": "1.9.18"
+    "solid-js": "1.9.19"
   }
 }

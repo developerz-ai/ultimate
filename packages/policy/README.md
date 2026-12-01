@@ -87,6 +87,7 @@ missing row to `null`. A surface that has no row passes `{ input, actor, ctx }` 
 | Builder | Behaviour |
 |---|---|
 | `can(p, predicate?)` | permission first, then the row-level predicate |
+| `canActor(p, predicate)` | `can(p, pred)` whose predicate reads only `{ actor, ctx }`, so it is decided **before the input parse** |
 | `allow()` / `deny(reason)` | terminal; `allow()` is how "public" is said out loud |
 | `and(...)` | first denial wins, its reason is the reason; **no clauses is `X_POLICY_CLAUSE_EMPTY`** |
 | `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, which outranks a later one. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
@@ -131,6 +132,38 @@ short-circuits on the actor check before its predicate runs and `allow()`/`deny(
 arguments, so no predicate is ever consulted and the tree alone decides. `true` never means
 "unguarded" — it says only that a 401 before the handler is wrong; the surface still calls
 `enforce()`. `@ultimat3/action` and `@ultimat3/query` derive `RouteMeta.auth` from it.
+
+## `canActor` — a predicate over the actor alone
+
+`canActor(permission, ({ actor, ctx }) => …)` (`As of 2026-11`) is `can(p, pred)` whose predicate
+is TYPED to read only who is asking. Its args are `ActorPolicyArgs`: no `input`, no `row` — reading
+either is a type error, and at run time the object it gets has neither key. `actor` is `Actor`,
+never `null`: the permission check refused a null actor first.
+
+```ts
+import { type Actor } from '@ultimat3/core';
+import { canActor, denied } from '@ultimat3/policy';
+
+declare function isSession(actor: Actor): boolean;
+
+export const sessionOnly = canActor('org:read', ({ actor }) =>
+  isSession(actor) ? true : denied('needs a signed-in session', 'X_APP_SESSION_ONLY'),
+);
+```
+
+What it buys: `decideBeforeInput` runs the predicate, so its exact `denied(…)` — reason and code —
+is the before-input decision (the 403 before the 400), and a guard can prove "refused whatever the
+input is" by asking it, not by probing inputs. A `can(p, pred)` clause stays undecided before the
+input for an actor holding `p`: its predicate may read the input.
+
+| Question | Answer |
+|---|---|
+| Semantics once it passes | identical to a passing `can(p, pred)`: not an unconditional allow, every other clause still applies. `and`/`or`/`not` combine it as they combine `can()`; only the time of decision moves |
+| Null actor | `X_UNAUTHENTICATED`, before the predicate — `admitsAnonymous` answers `false`, as for `can()` |
+| Introspection | `kind: 'permission'`, `label` and `permissions` the permission's, exactly `can()`'s: manifests, `x policy list`, the `policies_list` tool and grant reports read it as the permission clause it is. No new `PolicyKind`, so no exhaustive switch over kinds breaks |
+| Async | not allowed — a predicate is synchronous; a returned Promise is neither `true` nor a decision and denies |
+| A throwing predicate | before input: undecided, so the full evaluation runs it again and its throw propagates there, only if that evaluation reaches the clause. Never a throw before the parse that the evaluation after it would not raise |
+| Rows, scopes, `evaluateEach` | ignores the row: the same answer for every row of a list. `scoped(canActor(…), scope)` projects only the scope |
 
 ## Scope — the rule's SQL projection
 
@@ -254,7 +287,7 @@ if (refused !== undefined) console.log(refused.code, refused.reason);
 | Field | Meaning |
 |---|---|
 | `kind` | `'action'` or `'query'` — picks the surface table |
-| `subject.stage` | `'actor'`: before the input parse, only `can()`/`allow()`/`deny()` decide, undecided passes · `'input'`: the full evaluation, with `input` and the loaded `row` |
+| `subject.stage` | `'actor'`: before the input parse, only `can()`/`canActor()`/`allow()`/`deny()` decide, undecided passes · `'input'`: the full evaluation, with `input` and the loaded `row` |
 | `surface` | where the primitive ran: action `server · http · mcp · job`, query `server · http · mcp · live` |
 | returns | `undefined` to proceed, or `{ kind, name, surface, code, reason, denial }` |
 

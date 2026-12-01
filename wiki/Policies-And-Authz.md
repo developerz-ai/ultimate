@@ -27,6 +27,19 @@ policy: can<{ postId: string }>('post:publish', ({ input, actor }) => ownsPost(a
 | `row` | `R \| null` | the already-loaded row a row-level rule decides about; `null` when the rule decides on input alone. Never pass a row through `input` |
 | `ctx` | `Ctx` | repos for lookups, `ctx.tz`, `ctx.logger`. Read-only use |
 
+## `canActor(permission, predicate)`
+
+`can()` whose predicate reads only `{ actor, ctx }` — no `input`, no `row`, a type error to read either; `actor` is never `null` (the permission check refused it first). It is decided **before the input parse**: its exact `denied(reason, code)` is the 403 before the 400, and `decideBeforeInput` answers it for every input — what a guard needs to prove a rule refuses a caller whatever they send. Kind, label, null actor (`X_UNAUTHENTICATED`) and combinator semantics are `can()`'s. Synchronous; a throw before input leaves the clause to the full evaluation. `As of 2026-11`
+
+```ts
+import { canActor, denied } from '@ultimat3/policy';
+
+// Refuses an agent actor only; a `service` actor holding `org:read` is still allowed.
+export const noAgents = canActor('org:read', ({ actor }) =>
+  actor.kind === 'agent' ? denied('not callable by an agent', 'X_APP_NO_AGENTS') : true,
+);
+```
+
 Policies live in `<feature>/policy.ts` and are referenced by name from the feature's `actions/` and `live/` modules. `agent` is a first-class actor kind: an MCP caller goes through this same function, with no separate path.
 
 ## Where a policy is evaluated
