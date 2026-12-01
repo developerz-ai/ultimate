@@ -65,6 +65,12 @@ export const PACKAGE_REEXPORT_EXEMPT: readonly ReexportExemption[] = [
       why: "moved down to core in 31.54.0 so a test below tier 5 can read the gate's pace; testing exported it at 31.53.0, and wiki/Stability.md lets a public name go only after a release that marked it @deprecated, so this path stays, deprecated, until `next` merges (the #1401 row of scripts/lib/next-breaks-list.ts), and no caller in this repository uses it",
     }),
   ),
+  {
+    at: 'packages/testing/src/index.ts',
+    name: 'statementTables',
+    from: '@ultimat3/db',
+    why: "moved down to db (#1473) so row security's bare-statement reader can use it; testing exported it at 31.56.0, and wiki/Stability.md lets a public name go only after a release that marked it @deprecated, so this path stays, deprecated, until `next` merges (the #1473 row of scripts/lib/next-breaks-list.ts), and no caller in this repository uses it",
+  },
 ];
 
 const EXEMPT: ReadonlySet<string> = new Set(

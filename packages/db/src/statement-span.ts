@@ -11,6 +11,7 @@ import { statementAttribution } from './attribution';
 import { expectedQueryLoopReason } from './expected-loop';
 import type { SqlFragment } from './sql';
 import { statementVerb } from './statement-shape';
+import { shownOf } from './statement-shown';
 
 /**
  * `db.select`, `db.insert`, `db.begin` — low cardinality on purpose, so the flame reads at a glance
@@ -62,7 +63,9 @@ export async function traceStatement<R>(
    */
   callerStack: string | undefined,
 ): Promise<R> {
-  if (!subscribed('db.statement')) return withStatementSpan(fragment.text, send);
+  // The bound twin of a statement sent with spliced values (`statement-shown.ts`), else itself.
+  const shown = shownOf(fragment);
+  if (!subscribed('db.statement')) return withStatementSpan(shown.text, send);
   // Read here, not by the subscriber: the scopes are gone by the time a per-request detector
   // judges what it collected, so the reason and the attribution travel with the statement.
   const expected = expectedQueryLoopReason();
@@ -70,12 +73,12 @@ export async function traceStatement<R>(
   const started = performance.now();
   let result: R;
   try {
-    result = await withStatementSpan(fragment.text, send);
+    result = await withStatementSpan(shown.text, send);
   } catch (error) {
     // A failed statement is still a statement: fifty identical timeouts are an N+1 of timeouts.
     instrument('db.statement', {
-      text: fragment.text,
-      values: fragment.values,
+      text: shown.text,
+      values: shown.values,
       durationMs: performance.now() - started,
       rows: 0,
       error,
@@ -86,8 +89,8 @@ export async function traceStatement<R>(
     throw error;
   }
   instrument('db.statement', {
-    text: fragment.text,
-    values: fragment.values,
+    text: shown.text,
+    values: shown.values,
     durationMs: performance.now() - started,
     rows: rows(result),
     attribution,

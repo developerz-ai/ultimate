@@ -12,9 +12,8 @@ import {
   resolveRole,
   stripComments,
 } from '@ultimat3/core';
-import { assertRowSecurityBinds, DbError, postgresClient } from '@ultimat3/db';
+import { assertRowSecurityBinds, DbError, postgresClient, statementTables } from '@ultimat3/db';
 import { describeTenancy } from '@ultimat3/entity';
-import { statementTables } from '@ultimat3/testing';
 import { loadAppConfig } from './app-config-load';
 import { loadApp } from './app-load';
 import type { Finding } from './output';

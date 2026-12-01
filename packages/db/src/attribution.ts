@@ -10,6 +10,8 @@
 // `node:async_hooks` is stubbed to `{}`, taking every importer of `@ultimat3/db` down with it.
 import { asyncContext, type StatementAttribution, subscribed } from '@ultimat3/core';
 
+import { transactionSettingsInstalled } from './transaction-settings';
+
 const storage = asyncContext<StatementAttribution>('the statement attribution');
 
 /**
@@ -29,9 +31,11 @@ const storage = asyncContext<StatementAttribution>('the statement attribution');
  * decline it, on the path every statement in the process takes. A subscriber added *during* `fn`
  * therefore sees the statements that follow unattributed; subscribing happens once, at boot, and
  * paying for the scope on every production statement to close that window is the wrong trade.
+ * With row security armed (`transactionSettingsInstalled`) the scope is always entered:
+ * `rowSecureClientWithReach` lets only an attributed statement skip the tenant framing.
  */
 export function withStatementAttribution<T>(entity: string, op: string, fn: () => T): T {
-  if (!subscribed('db.statement')) return fn();
+  if (!subscribed('db.statement') && !transactionSettingsInstalled()) return fn();
   return storage.run({ entity, op }, fn);
 }
 
