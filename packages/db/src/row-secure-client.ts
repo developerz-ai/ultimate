@@ -15,9 +15,10 @@ import { transactionSettings } from './transaction-settings';
 
 /**
  * A statement creating a temporary relation (`create temp view`, `create or replace temporary
- * view`, `create global temp table`), read with comments and literals blanked.
+ * view`, `create view pg_temp.x`, `select … into temp t`), read with comments and literals blanked.
  */
-const TEMPORARY = /\bcreate\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
+const TEMPORARY =
+  /\bcreate\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b|\bcreate\b[^;]*\bpg_temp\b|\binto\s+(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
 const MAY_BE_TEMPORARY = /temp/i;
 
 /**
@@ -70,8 +71,9 @@ export function rowSecureClientWithReach<C extends DbClient>(
     if (!temporary && MAY_BE_TEMPORARY.test(text) && TEMPORARY.test(stripSqlNoise(text))) {
       temporary = true;
     }
+    if (currentTx() !== undefined) return send(inner);
     const settings = transactionSettings();
-    if (currentTx() !== undefined || settings === undefined) return send(inner);
+    if (settings === undefined) return send(inner);
     if (CONTROL.has(statementVerb(text))) return send(inner);
     const onlyRowSecurity = Object.keys(settings).every((name) => ROW_SECURITY_SETTINGS.has(name));
     const judged = onlyRowSecurity && !temporary ? reach() : undefined;

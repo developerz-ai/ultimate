@@ -22,7 +22,14 @@ describe('unit · a migration outside a transaction announces each statement', (
     const enable = texts.findIndex((text) => text.includes('enable row level security'));
     const build = texts.findIndex((text) => text.includes('create index concurrently'));
     const notify = texts.findIndex((text, at) => at > enable && text.includes('pg_notify'));
-    expect([enable >= 0, notify > enable, notify < build]).toEqual([true, true, true]);
+    // Inside the ALTER's own transaction: the news commits with the change, never after it.
+    const commit = texts.findIndex((text, at) => at > enable && text === 'COMMIT');
+    expect([enable >= 0, notify > enable, notify < commit, commit < build]).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
     expect(texts.slice(build).some((text) => text.includes('pg_notify'))).toBe(true);
   });
 });
