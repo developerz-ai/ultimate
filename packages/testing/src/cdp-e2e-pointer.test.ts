@@ -49,12 +49,40 @@ const tabOn = (connection: CdpConnection): E2eTab =>
     offline: () => Promise.resolve(),
   });
 
+/** Every probe of `#go` on a 100 ms budget starts like this; its last argument is the preferred point. */
+const PROBE_HEAD = pointerProbe('#go', 100).slice(0, -'null)'.length);
+
 describe('cdpE2eTab pointerClick', () => {
+  /** A tab whose probe answers come from `answers`, in order, the last one repeating. */
+  const scriptedProbe = (answers: readonly unknown[]) => {
+    const { calls, connection: base } = fakeConnection();
+    let asked = 0;
+    const connection: CdpConnection = {
+      ...base,
+      send(method, params = {}, sessionId) {
+        if (method === 'Runtime.evaluate' && String(params['expression']).startsWith(PROBE_HEAD)) {
+          calls.push({ method, params, sessionId });
+          const answer = answers[Math.min(asked, answers.length - 1)];
+          asked += 1;
+          return Promise.resolve({ result: { result: { value: answer } } });
+        }
+        return base.send(method, params, sessionId);
+      },
+    };
+    const probes = () =>
+      calls
+        .filter((call) => call.method === 'Runtime.evaluate')
+        .map((call) => String(call.params['expression']))
+        .filter((expression) => expression.startsWith(PROBE_HEAD));
+    const moves = () =>
+      calls
+        .filter((call) => call.method === 'Input.dispatchMouseEvent')
+        .map((call) => [call.params['type'], call.params['x'], call.params['y']]);
+    return { page: tabOn(connection), moves, probes, calls };
+  };
+
   test('pointerClick moves, presses and releases at the element centre; a missing one refuses', async () => {
-    const { connection, calls } = fakeConnection({
-      [`Runtime.evaluate:${pointerProbe('#go', 100)}`]: value({ at: [40, 12] }),
-    });
-    const page = tabOn(connection);
+    const { page, calls } = scriptedProbe([{ at: [40, 12] }]);
     await page.pointerClick('#go');
     expect(
       calls
@@ -75,41 +103,25 @@ describe('cdpE2eTab pointerClick', () => {
   });
 
   test('the pointer probe is evaluated with awaitPromise, or CDP would answer the promise itself', async () => {
-    const { connection, calls } = fakeConnection({
-      [`Runtime.evaluate:${pointerProbe('#go', 100)}`]: value({ at: [40, 12] }),
-    });
-    await tabOn(connection).pointerClick('#go');
+    const { page, calls } = scriptedProbe([{ at: [40, 12] }]);
+    await page.pointerClick('#go');
     const probe = calls.find(
       (call) =>
         call.method === 'Runtime.evaluate' &&
-        call.params['expression'] === pointerProbe('#go', 100),
+        String(call.params['expression']).startsWith(PROBE_HEAD),
     );
     expect(probe?.params['awaitPromise']).toBe(true);
     expect(probe?.params['returnByValue']).toBe(true);
   });
 
-  /** A tab whose probe answers come from `answers`, in order, the last one repeating. */
-  const scriptedProbe = (answers: readonly unknown[]) => {
-    const { calls, connection: base } = fakeConnection();
-    let asked = 0;
-    const connection: CdpConnection = {
-      ...base,
-      send(method, params = {}, sessionId) {
-        if (method === 'Runtime.evaluate' && params['expression'] === pointerProbe('#go', 100)) {
-          calls.push({ method, params, sessionId });
-          const answer = answers[Math.min(asked, answers.length - 1)];
-          asked += 1;
-          return Promise.resolve({ result: { result: { value: answer } } });
-        }
-        return base.send(method, params, sessionId);
-      },
-    };
-    const moves = () =>
-      calls
-        .filter((call) => call.method === 'Input.dispatchMouseEvent')
-        .map((call) => [call.params['type'], call.params['x'], call.params['y']]);
-    return { page: tabOn(connection), moves };
-  };
+  test('after the pointer moves, the probe is told where it is, so that point is kept while it hits', async () => {
+    const { page, probes } = scriptedProbe([{ at: [40, 12] }]);
+    await page.pointerClick('#go');
+    // The first probe prefers nothing; the second prefers the point the pointer moved to.
+    expect(probes()).toHaveLength(2);
+    expect(probes()[0]).toEndWith(', null)');
+    expect(probes()[1]).toContain('[40,12])');
+  });
 
   test('a menu that opens when the pointer arrives moves the press to where the target now is', async () => {
     // The first aim is covered by a menu the move itself opens; the page then offers a new point.
@@ -155,5 +167,24 @@ describe('cdpE2eTab pointerClick', () => {
     expect((thrown as { code?: string }).code).toBe('X_CDP_TIMEOUT');
     expect(String(thrown)).toContain('covered by <div#overlay.veil>');
     expect(calls.some((call) => call.method === 'Input.dispatchMouseEvent')).toBe(false);
+  });
+
+  test('a missing selector on a page with an iframe or a shadow root says the limit', async () => {
+    const { page, moves } = scriptedProbe([
+      { missing: true, unsearched: ['an iframe', 'an open shadow root'] },
+    ]);
+    const thrown = await page.pointerClick('#go').catch((error: unknown) => error);
+    expect((thrown as { code?: string }).code).toBe('X_CDP_CALL_FAILED');
+    const text = String(thrown);
+    expect(text).toContain('an iframe and an open shadow root');
+    expect(text).toContain('top document');
+    expect(moves()).toEqual([]);
+  });
+
+  test('a missing selector on a plain page keeps the short refusal', async () => {
+    const { page } = scriptedProbe([{ missing: true }]);
+    const thrown = await page.pointerClick('#go').catch((error: unknown) => error);
+    expect(String(thrown)).toContain('no element in the document matches that selector');
+    expect(String(thrown)).not.toContain('top document');
   });
 });

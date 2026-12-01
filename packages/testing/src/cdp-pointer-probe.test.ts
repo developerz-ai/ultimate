@@ -4,106 +4,8 @@
 // two equal samples, then a hit test that lands on the target — and that it ends by the clock.
 
 import { describe, expect, test } from 'bun:test';
-import { type PointerProbe, pointerProbe } from './cdp-pointer-probe';
-
-interface Box {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-interface FakeNode {
-  localName: string;
-  id: string;
-  className: string;
-  contains: (other: unknown) => boolean;
-}
-
-interface FakeTarget extends FakeNode {
-  getBoundingClientRect: () => Box;
-  scrollIntoView: () => void;
-}
-
-const node = (localName: string, id = '', className = ''): FakeNode => {
-  const self: FakeNode = { localName, id, className, contains: (other) => other === self };
-  return self;
-};
-
-const BOX: Box = { left: 10, top: 20, width: 100, height: 40 };
-
-/** What the page does as frames pass. `frame` counts the frames the probe has waited for. */
-interface Scene {
-  /** The element the selector matches at this frame (`null`: none). */
-  readonly target: (frame: number) => FakeTarget | null;
-  /** What `elementFromPoint` answers at this frame for that target. */
-  readonly hit?: (frame: number, target: FakeTarget, x: number, y: number) => FakeNode | null;
-}
-
-/** A target whose rect at each frame is `rectAt(frame)`; every read is counted in `reads`. */
-const targetWith = (
-  frameOf: () => number,
-  rectAt: (frame: number) => Box,
-  id = 'go',
-): FakeTarget & { reads: number; scrolls: number } => {
-  const base = node('button', id) as FakeTarget & { reads: number; scrolls: number };
-  base.reads = 0;
-  base.scrolls = 0;
-  base.getBoundingClientRect = () => {
-    base.reads += 1;
-    return rectAt(frameOf());
-  };
-  base.scrollIntoView = () => {
-    base.scrolls += 1;
-  };
-  return base;
-};
-
-/**
- * Runs the probe. Each animation frame advances a fake clock by 16 ms, so a timeout is the clock's
- * and a probe that spun without waiting for frames would be caught by `frames`.
- */
-async function run(
-  scene: (frameOf: () => number) => Scene,
-  timeoutMs = 200,
-  selector = '#go',
-  viewport: { width: number; height: number } | undefined = undefined,
-): Promise<{ answer: PointerProbe; frames: number }> {
-  let frames = 0;
-  let clock = 0;
-  const { target, hit } = scene(() => frames);
-  const document = {
-    querySelector: () => target(frames),
-    elementFromPoint: (x: number, y: number) => {
-      const current = target(frames);
-      if (current === null) return null;
-      return hit === undefined ? current : hit(frames, current, x, y);
-    },
-  };
-  const perf = { now: () => clock };
-  const requestAnimationFrame = (cb: () => void): number => {
-    frames += 1;
-    clock += 16;
-    queueMicrotask(cb);
-    return 0;
-  };
-  const probe = new Function(
-    'document',
-    'requestAnimationFrame',
-    'performance',
-    'innerWidth',
-    'innerHeight',
-    `return ${pointerProbe(selector, timeoutMs)}`,
-  );
-  const answer = (await probe(
-    document,
-    requestAnimationFrame,
-    perf,
-    viewport?.width,
-    viewport?.height,
-  )) as PointerProbe;
-  return { answer, frames };
-}
+import { pointerProbe } from './cdp-pointer-probe';
+import { BOX, type Box, type FakeTarget, node, run, targetWith } from './cdp-pointer-probe-fixture';
 
 describe('pointerProbe', () => {
   test('a still, uncovered target is answered at its centre after one scroll and two samples', async () => {
@@ -180,14 +82,10 @@ describe('pointerProbe', () => {
     const blankCentre = await run((frameOf) => {
       const el = targetWith(frameOf, () => around);
       Object.assign(el, { getClientRects: () => [long, short] });
-      // Only the SECOND fragment is really the link: the first fragment's centre is covered.
-      let probed = 0;
+      // Only the SECOND fragment is really the link: the first line's points are covered.
       return {
         target: () => el,
-        hit: () => {
-          probed += 1;
-          return probed % 2 === 1 ? emptiness : el;
-        },
+        hit: (_frame, _target, x, y) => (y >= 20 && x < 40 ? el : emptiness),
       };
     });
     expect(blankCentre.answer).toEqual({ at: [20, 30] });

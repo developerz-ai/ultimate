@@ -13,7 +13,7 @@ import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { keyEvents } from './cdp-key-press';
-import { type PointerProbe, pointerProbe } from './cdp-pointer-probe';
+import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
 import type { AxTreeRequest, E2eBrowserPage, TabViewport } from './e2e-page';
 
@@ -68,13 +68,25 @@ export interface E2eTab extends E2eBrowserPage {
    */
   scripting(enabled: boolean): Promise<void>;
   /**
-   * A REAL click: the pointer moved to the element's centre, pressed and released through
-   * `Input.dispatchMouseEvent`, so the browser hit-tests it as it would a person's — and anything
-   * painted over the element (a view transition's overlay, a modal) receives it instead. `click()`
-   * dispatches straight at the element and can never see that. Before pressing it scrolls the
-   * element to the middle and waits, up to the load timeout, until its rect is the same on two
-   * consecutive frames and `elementFromPoint` at its centre is the element or inside it; a target
-   * that never clears refuses with `X_CDP_TIMEOUT` naming what covers it.
+   * A REAL click: a pointer moved onto the element, pressed and released through
+   * `Input.dispatchMouseEvent`, so the browser hit-tests the press as it would a person's.
+   * `click()` dispatches straight at the element and can never see what is over it. Two things
+   * decide where the press lands, and they are different: first the ACTIONABILITY CHECK, which
+   * scrolls the element to the middle and waits, up to the load timeout, until its rect is the same
+   * on two consecutive frames and `elementFromPoint` at a point of it is the element or inside it,
+   * and presses the first point it samples that hits it (its middle when that does, else a quarter
+   * of it); then the browser's own hit test at that point. When every sampled point is covered (an
+   * overlay, a view transition, a modal) the check refuses with `X_CDP_TIMEOUT` naming what covers
+   * it, and nothing is pressed.
+   *
+   * Handled: a target that starts hidden, is replaced by a render, is pushed out of the window
+   * again and again, wraps over lines, is taller than the window, sits in a scroll pane that clips
+   * it, or is only partly hit-testable (a clip-path, a transform's empty corner): the points of its
+   * visible part are tried in turn, and the pointer's own move is judged again before the press.
+   * Not supported, and refused by name rather than guessed at: a target inside an iframe or a shadow
+   * root (a selector searches the top document, and the refusal says the page has one), and one that
+   * never stops moving (an animation: the refusal says it kept moving, and to wait for it or turn it
+   * off in the test).
    */
   pointerClick(selector: string): Promise<void>;
   /**
@@ -139,8 +151,6 @@ export interface CdpE2eTabOptions {
 }
 
 const POLL_MS = 100;
-/** How many times `pointerClick` re-aims after the pointer's own move changed the page. */
-const POINTER_SETTLES = 3;
 
 /** The one place the framework reads a whole document's accessibility tree. */
 export const FULL_AX_TREE = 'Accessibility.getFullAXTree';
@@ -330,57 +340,12 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         });
       }
     },
-    async pointerClick(selector: string): Promise<void> {
-      const probeOf = async (): Promise<readonly [number, number]> => {
-        const probe = (await evaluate(
-          pointerProbe(selector, options.loadTimeoutMs),
-        )) as PointerProbe | null;
-        if (probe === null || typeof probe !== 'object' || 'missing' in probe) {
-          throw new CdpCallFailedError({
-            method: `pointerClick(${selector})`,
-            detail: 'no element in the page matches that selector',
-          });
-        }
-        if ('blocked' in probe) {
-          throw new CdpTimeoutError({
-            method: `pointerClick(${selector}) was not actionable: ${probe.blocked}`,
-            timeoutMs: options.loadTimeoutMs,
-          });
-        }
-        return probe.at;
-      };
-      const mouse = (type: string, x: number, y: number) =>
-        send(
-          'Input.dispatchMouseEvent',
-          {
-            type,
-            x,
-            y,
-            button: type === 'mouseMoved' ? 'none' : 'left',
-            clickCount: type === 'mouseMoved' ? 0 : 1,
-          },
-          sessionId,
-        );
-      // Moving the pointer is itself an event the page answers (a `mouseenter` that opens a menu over
-      // the target), so the target is judged again from where the pointer now is, and pressed only
-      // when that answer is the point it moved to. A few settles, then the last answer's reason.
-      let [x, y] = await probeOf();
-      for (let attempt = 0; attempt < POINTER_SETTLES; attempt += 1) {
-        await mouse('mouseMoved', x, y);
-        const [nextX, nextY] = await probeOf();
-        const held = nextX === x && nextY === y;
-        [x, y] = [nextX, nextY];
-        if (held) break;
-        if (attempt === POINTER_SETTLES - 1) {
-          throw new CdpTimeoutError({
-            method: `pointerClick(${selector}) was not actionable: its position kept changing as the pointer reached it`,
-            timeoutMs: options.loadTimeoutMs,
-          });
-        }
-      }
-      await mouse('mousePressed', x, y);
-      await mouse('mouseReleased', x, y);
-    },
+    pointerClick: (selector: string) =>
+      pointerClickOn(selector, {
+        send: (method, params) => send(method, params, sessionId),
+        evaluate,
+        timeoutMs: options.loadTimeoutMs,
+      }),
     async touchDrag(from: TouchPoint, to: TouchPoint, steps = 5): Promise<void> {
       if (!Number.isInteger(steps) || steps < 1) {
         throw new CdpCallFailedError({
