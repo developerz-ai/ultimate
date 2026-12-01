@@ -102,7 +102,7 @@ describe('unit · readCookieSources', () => {
 
   test('a FIFO is refused as not a regular file instead of blocking on a writer', async () => {
     const path = join(dir, 'pipe');
-    expect(Bun.spawnSync(['mkfifo', '-m', '600', path]).exitCode).toBe(0);
+    expect(Bun.spawnSync(['mkfifo', '-m', '600', path], { timeout: 10_000 }).exitCode).toBe(0);
     const io = countingReads();
     const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }, io));
     expect(error['code']).toBe('X_CLI_BAD_FLAG');
