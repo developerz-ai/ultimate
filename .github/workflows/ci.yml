@@ -1395,7 +1395,11 @@ jobs:
               exit 1
             }
           done
-          kind version; helm version --short; kubectl version --client | head -1
+          kind version; helm version --short
+          # Read in full, never `| head`: under pipefail a reader that exits first kills the writer
+          # with SIGPIPE and fails the step (exit 141) whenever the writer is still writing.
+          client="$(kubectl version --client)"
+          printf '%s\n' "${client%%$'\n'*}"
       - name: install, then upgrade under load — zero failed requests
         if: steps.paths.outputs.run == 'true'
         env:
