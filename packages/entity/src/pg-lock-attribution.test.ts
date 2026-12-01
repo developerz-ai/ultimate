@@ -4,7 +4,14 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, subscribe, userActor } from '@ultimat3/core';
-import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
+import {
+  generateMigration,
+  pgliteClient,
+  raw,
+  setDbClient,
+  statementsOf,
+  withTransaction,
+} from '@ultimat3/db';
 import { integer, timestamp, uuid } from './columns';
 import { database } from './database';
 import { entity } from './entity';
@@ -58,5 +65,24 @@ describe('unit · what a diagnostic reads', () => {
       offStatements();
     }
     expect(seen).toEqual(['lock', 'update', 'lockKey']);
+  });
+
+  test('holdKey and holdKeys name themselves, as the lock they send', async () => {
+    const db = database({ counters }, { driver: postgresDriver() });
+    const seen: string[] = [];
+    const offStatements = subscribe('db.statement', ({ payload: { attribution } }) => {
+      if (attribution?.entity === 'lp_counters') seen.push(attribution.op);
+    });
+    try {
+      await inOrg(ORG_A, () =>
+        withTransaction(async () => {
+          await db.counters.holdKey('k');
+          await db.counters.holdKeys(['a', 'b']);
+        }),
+      );
+    } finally {
+      offStatements();
+    }
+    expect(seen).toEqual(['holdKey', 'holdKeys']);
   });
 });
