@@ -74,6 +74,10 @@ installTabA11yAudit();
 // daily allowance left it drawn, so the next file's "the 101st draft is refused" test was red or
 // green by file order (`meter-file-boundary.test.ts`).
 //
+// And the REFUSAL LOG's window: a 4xx logged at `info` is `debug` for the same route and code for a
+// minute after, so a file asserting a refusal's `info` line was red whenever an earlier file on the
+// worker met that refusal first (`refusal-log-file-boundary.test.ts`).
+//
 // And the LIFECYCLE, which is one process' too: a drain is terminal, so a file that drained the
 // process — or that emitted a real SIGINT at it, as a signal test does — left every later file on
 // the worker answering 503 X_DRAINING for a reason nothing in that file explains. Each file starts
@@ -84,8 +88,9 @@ if (Bun.env[ISOLATED_ENV] !== '1') {
   // The meter store's reset is its port's, on the `./adapter` subpath (slice 21).
   const { resetMeterStore } = await import('@ultimat3/action/adapter');
   onFileBoundary(resetMeterStore);
-  const { resetRateLimitStore } = await import('@ultimat3/http/adapter');
+  const { resetRateLimitStore, resetRefusalLog } = await import('@ultimat3/http/adapter');
   onFileBoundary(resetRateLimitStore);
+  onFileBoundary(resetRefusalLog);
   const { resetLifecycle } = await import('@ultimat3/core');
   onFileBoundary(resetLifecycle);
 }

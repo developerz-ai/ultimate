@@ -4,11 +4,11 @@
 // by a string assertion that the import is present.
 
 // why: `node:` by necessity, and SYNC by necessity: `[Symbol.dispose]` cannot await, so the
-// teardown half has to be synchronous — and Bun ships neither a path API nor a `symlink`.
-import { mkdirSync, rmSync, symlinkSync } from 'node:fs';
+// teardown half has to be synchronous — and Bun ships no path API.
+import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { linkOnce } from '../link-fixture';
 import { processRoot } from '../process-root-fixture';
-import { DIR_LINK } from '../scaffold-typecheck-fixture';
 import type { GeneratedFile } from './naming';
 
 /** `packages/cli/src/templates` → the repo root, four hops up. */
@@ -52,14 +52,13 @@ function linkDependencies(root: string): void {
   for (const entry of new Bun.Glob('*/package.json').scanSync({ cwd: packages })) {
     const name = packageDirOf(entry);
     if (name === SELF) continue;
-    symlinkSync(join(packages, name), join(scope, name), DIR_LINK);
+    linkOnce(join(packages, name), join(scope, name));
   }
   // Resolved, never spelled as a path: the installer's layout is its own business and a hardcoded
   // `node_modules/solid-js` is a fixture that breaks on a linker change rather than on a real one.
-  symlinkSync(
+  linkOnce(
     dirname(Bun.resolveSync('solid-js/package.json', REPO_ROOT)),
     join(root, 'node_modules', 'solid-js'),
-    DIR_LINK,
   );
 }
 

@@ -1288,6 +1288,31 @@ their declarations, and refuses a literal, a missing deadline or a sum without t
 
 `As of 2026-10-05`.
 
+## A push message, and the notification it shows
+
+`As of 2026-12`. Two free functions over the e2e browser's session, never members of `E2eSession`
+(an app may implement that shape itself): `deliverPush(session, { origin, data, scope?, tab?,
+timeoutMs? })` runs the `push` listener of the page's active service worker on `origin`, and
+`grantPermissions(session, { origin, permissions, context? })` grants what a headless profile never
+grants by itself — `notifications`, without which the listener's `showNotification` rejects.
+
+```ts
+import { deliverPush, e2eBaseUrl, e2eBrowser, grantPermissions } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/`); // the app registers its worker
+await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
+const origin = new URL(page.url()).origin;
+await grantPermissions(session, { origin, permissions: ['notifications'] });
+await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
+```
+
+`permissions` is the whole set for that origin and context: a later call replaces it, so grant
+`notifications` and `geolocation` in one call. A session the harness did not build is
+`X_TEST_FIXTURE_UNAVAILABLE`; Chrome's refusal of an unknown permission name is
+`X_CDP_CALL_FAILED`. The rules, the refusals and the real-browser proof:
+the wiki's [Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#a-push-message-in-the-e2e-browser).
+
 ## The one assertion that waits
 
 ```ts
@@ -1392,6 +1417,8 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `NondeterministicError` | `X_TEST_NONDETERMINISTIC` | `src/errors.ts` |
 | `PropertyAsyncError` | `X_TEST_PROPERTY_FAILED` | `src/property.ts` |
 | `PropertyFailedError` | `X_TEST_PROPERTY_FAILED` | `src/property.ts` |
+| `PushNoActiveWorkerError` | `X_TEST_PUSH_NO_ACTIVE_WORKER` | `src/errors.ts` |
+| `PushWorkerAmbiguousError` | `X_TEST_PUSH_WORKER_AMBIGUOUS` | `src/errors.ts` |
 | `RegistryLeakError` | `X_TEST_REGISTRY_LEAK` | `src/errors.ts` |
 | `SeedGraphUnsatisfiedError` | `X_SEED_GRAPH_UNSATISFIED` | `src/seed-graph-error.ts` |
 | `SoakHeapGrowthError` | `X_TEST_SOAK_HEAP_GROWTH` | `src/soak.ts` |

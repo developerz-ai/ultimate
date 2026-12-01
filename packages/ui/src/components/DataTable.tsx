@@ -172,7 +172,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
   const selectable = props.selection !== undefined;
   const select = selectionControls<Row>(
     () => props.selection,
-    () => props.rows.map((row) => props.rowKey(row)),
+    () => props.rows.map((row) => ({ key: props.rowKey(row), item: row })),
     // A first page in flight has no rows yet, and that is not every row leaving the list.
     () => props.loading !== true && (props.error === undefined || props.error === null),
   );

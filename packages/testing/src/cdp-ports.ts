@@ -1,10 +1,11 @@
-// Single responsibility: the CDP behind a tab or a session the harness built, for the free
-// functions that drive a domain neither port names (`WebAuthn`, `Target.createBrowserContext`).
-// Kept beside the objects rather than on them: `E2eTab` and `E2eSession` are shapes an app may
-// implement, and a member added to either would be a member every hand-rolled one lacks.
+// Single responsibility: the CDP behind a harness tab or session, for the free functions that drive
+// a domain neither port names (`WebAuthn`, `Target.createBrowserContext`, `ServiceWorker`). Kept
+// beside the objects, not on them: `E2eTab` and `E2eSession` are shapes an app may implement, and a
+// member added to either would be a member every hand-rolled one lacks.
 
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import type { E2eTab } from './cdp-e2e-page';
+import type { PushDelivery } from './cdp-e2e-push';
 import type { E2eSession } from './cdp-e2e-session';
 import { FixtureUnavailableError } from './errors';
 
@@ -17,6 +18,8 @@ export interface SessionPort {
   readonly connection: CdpConnection;
   /** A tab in `browserContextId`'s profile, attached and audited as `newTab()`'s is. */
   openTab(browserContextId: string): Promise<E2eTab>;
+  /** `deliverPush(session, options)`: one per session, so the registrations it watched are kept. */
+  readonly deliverPush: PushDelivery;
 }
 
 const tabs = new WeakMap<object, TabPort>();
