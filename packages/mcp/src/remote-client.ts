@@ -335,9 +335,10 @@ export function mcpClient(options: McpClientOptions): McpClient {
         if (state.era === 'modern') throw error;
         // `-32602` is also a modern server's answer to the call's own params (a tool it lacks):
         // the mandatory `server/discover` tells the two apart before any legacy handshake.
-        if (contentRefusal(error, method) && (await speaksModern(signal))) {
-          state.era = 'modern';
-          throw error;
+        if (contentRefusal(error, method)) {
+          if (await speaksModern(signal)) state.era = 'modern';
+          // Answered, or settled modern by a sibling while the probe was out: the refusal stands.
+          if (state.era === 'modern') throw error;
         }
       }
     }

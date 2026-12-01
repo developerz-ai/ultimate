@@ -16,14 +16,19 @@ const failureOf = (promise: Promise<unknown>) =>
 type Body = { readonly id?: number; readonly method: string };
 
 /** A server whose answer to each request `answer` decides; every method asked is recorded. */
-const peer = (answer: (body: Body, init: RequestInit) => Response) => {
+const peer = (answer: (body: Body, init: RequestInit) => Response | Promise<Response>) => {
   const asked: string[] = [];
+  /** Each `tools/call`'s protocol-version header: the era it was sent in. */
+  const versions: (string | null)[] = [];
   const fetch = async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Body;
     asked.push(body.method);
+    if (body.method === 'tools/call') {
+      versions.push(new Headers(init.headers).get('mcp-protocol-version'));
+    }
     return answer(body, init);
   };
-  return { client: mcpClient({ name: 'peer', url: URL, dial: 'named', fetch }), asked };
+  return { client: mcpClient({ name: 'peer', url: URL, dial: 'named', fetch }), asked, versions };
 };
 
 const error = (id: number | undefined, code: number) =>
@@ -31,7 +36,7 @@ const error = (id: number | undefined, code: number) =>
 
 describe('a fresh client whose first call names a tool the server lacks', () => {
   test('a modern server: the refusal is rpc -32602, and no legacy handshake is tried', async () => {
-    const { client, asked } = peer((body) => {
+    const { client, asked, versions } = peer((body) => {
       if (body.method === 'server/discover') {
         return Response.json({ jsonrpc: '2.0', id: body.id, result: { supportedVersions: [] } });
       }
@@ -46,6 +51,37 @@ describe('a fresh client whose first call names a tool the server lacks', () => 
     asked.length = 0;
     await failureOf(client.callTool('search', {}));
     expect(asked).toEqual(['tools/call']);
+    // Both sent as modern: the same version header, and never the legacy era's.
+    expect(versions).toHaveLength(2);
+    expect(versions[1]).toBe(versions[0]);
+    expect(versions[0]).not.toBe('2025-06-18');
+  });
+
+  // A sibling `listTools` settles the era as modern while this call's probe is still out.
+  test('a probe that fails after a sibling settled the era modern returns the refusal, never a resend', async () => {
+    let releaseDiscover!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseDiscover = resolve;
+    });
+    const { client, asked } = peer(async (body) => {
+      if (body.method === 'server/discover') {
+        await held;
+        return error(body.id, -32603);
+      }
+      if (body.method === 'tools/list') {
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { tools: [] } });
+      }
+      return error(body.id, -32602);
+    });
+    const call = failureOf(client.callTool('search', {}));
+    await Promise.resolve();
+    await Promise.resolve();
+    await client.listTools();
+    releaseDiscover();
+    const refused = await call;
+    expect(refused.meta).toMatchObject({ failure: 'rpc', rpcCode: -32602 });
+    expect(asked.filter((method) => method === 'tools/call')).toHaveLength(1);
+    expect(asked).not.toContain('initialize');
   });
 
   test('a legacy server that answers -32602 without a session still gets the handshake', async () => {
