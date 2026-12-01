@@ -1,6 +1,6 @@
-// One status probe and a sampler over it: how a drill asks a role's `/readyz` what it says while a
-// dependency fails. Through `node:http`, never `fetch`, so the probe answers the same inside
-// `bun test` — where the preload seals `fetch` — as under `x drill`.
+// A status probe, a read of one whole answer, and a sampler over the probe: how a drill asks a
+// role's `/readyz` what it says while a dependency fails. Through `node:http`, never `fetch`, so it
+// answers the same inside `bun test` — where the preload seals `fetch` — as under `x drill`.
 
 // why: `globalThis.fetch` is sealed inside `bun test`; `node:http` is not, and loopback is all it reaches.
 import { get } from 'node:http';
@@ -18,6 +18,45 @@ export function probeStatus(url: string, boundMs: number): Promise<number | null
     request.setTimeout(bound, () => {
       request.destroy();
       resolve(null);
+    });
+  });
+}
+
+/** What one GET answered: its status and the start of its body — `/readyz` names its checks. */
+export interface ProbeAnswer {
+  readonly status: number | null;
+  readonly body: string;
+}
+
+/** How much of a body `probeAnswer` keeps: a `/readyz` report fits, a runaway page does not. */
+const ANSWER_BODY_BYTES = 2_000;
+
+/**
+ * One GET, read to its body: what a drill records when a role stays unready, so the evidence names
+ * the check that held it. `null` status and an empty body when nothing answered within `boundMs`.
+ */
+export function probeAnswer(url: string, boundMs: number): Promise<ProbeAnswer> {
+  const bound = finiteCount('probeAnswer', 'boundMs', boundMs, 1);
+  const silent: ProbeAnswer = { status: null, body: '' };
+  return new Promise((resolve) => {
+    const request = get(url, (response) => {
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      response.on('data', (chunk: Buffer) => {
+        if (bytes < ANSWER_BODY_BYTES) chunks.push(chunk);
+        bytes += chunk.length;
+      });
+      response.on('end', () =>
+        resolve({
+          status: response.statusCode ?? null,
+          body: Buffer.concat(chunks).toString('utf8').slice(0, ANSWER_BODY_BYTES),
+        }),
+      );
+    });
+    request.on('error', () => resolve(silent));
+    request.setTimeout(bound, () => {
+      request.destroy();
+      resolve(silent);
     });
   });
 }

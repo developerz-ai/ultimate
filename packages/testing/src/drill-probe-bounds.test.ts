@@ -3,7 +3,7 @@
 // the wall clock, each sample timed from its `zero`.
 
 import { describe, expect, test } from 'bun:test';
-import { probeStatus, sampleStatus } from './drill-probe';
+import { probeAnswer, probeStatus, sampleStatus } from './drill-probe';
 
 describe('probeStatus', () => {
   test('a server that accepts and never answers is null once the bound passes', async () => {
@@ -17,6 +17,59 @@ describe('probeStatus', () => {
       parked.resolve(new Response(null, { status: 200 }));
       server.stop(true);
     }
+  });
+});
+
+describe('probeAnswer', () => {
+  test('reads the status and the body, which a /readyz report names its checks in', async () => {
+    const body = JSON.stringify({ ready: false, checks: { replicator: 'down' } });
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(body, { status: 503 }),
+    });
+    try {
+      expect(await probeAnswer(`http://127.0.0.1:${String(server.port)}/readyz`, 1_000)).toEqual({
+        status: 503,
+        body,
+      });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('a runaway body is cut, never read whole', async () => {
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response('x'.repeat(200_000)),
+    });
+    try {
+      const read = await probeAnswer(`http://127.0.0.1:${String(server.port)}/`, 1_000);
+      expect(read.status).toBe(200);
+      expect(read.body.length).toBe(2_000);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('nothing listening, or nothing answering within the bound, is a null status', async () => {
+    const parked = Promise.withResolvers<Response>();
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => parked.promise });
+    const port = server.port;
+    try {
+      expect(await probeAnswer(`http://127.0.0.1:${String(port)}/readyz`, 50)).toEqual({
+        status: null,
+        body: '',
+      });
+    } finally {
+      parked.resolve(new Response(null, { status: 200 }));
+      server.stop(true);
+    }
+    expect(await probeAnswer(`http://127.0.0.1:${String(port)}/readyz`, 1_000)).toEqual({
+      status: null,
+      body: '',
+    });
   });
 });
 

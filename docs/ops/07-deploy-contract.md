@@ -137,8 +137,10 @@ first.
 Rehearse the order before it is needed: `x drill roll-before-migrate --json` starts every role on a
 scratch database before its migrate, then runs migrate, and holds `roles-wait`,
 `serves-after-migrate` and `one-wait-line`. Per role, the evidence is
-`.data.drills[].evidence.rollout.roles[]`: `{ role, exit, ready, waitLines, logTail }`; a property
-that did not hold is `X_DRILL_FAILED`.
+`.data.drills[].evidence.rollout.roles[]`: `{ role, exit, ready, readyz?, waitLines, logTail }`, where
+`readyz` (`{ status, body }`) is what a role that stayed up but unready last answered, and
+`serves-after-migrate` names its failing checks and last coded log line; a property that did not
+hold is `X_DRILL_FAILED`.
 
 | Role | Played when |
 |---|---|

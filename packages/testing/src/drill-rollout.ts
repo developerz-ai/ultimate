@@ -4,7 +4,7 @@
 
 import { finiteCount } from '@ultimat3/core';
 import type { DrillFleet } from './drill-fleet';
-import { probeStatus } from './drill-probe';
+import { type ProbeAnswer, probeAnswer, probeStatus } from './drill-probe';
 import type { DrillRolloutRole } from './drill-rollout-verdict';
 import type { DrillReport } from './drill-run';
 import type { DrillBudgets, DrillEvidence } from './drill-verdict';
@@ -20,6 +20,8 @@ export interface DrillRolloutOptions {
   /** How long every role must stay up once each has met the schema, before migrate starts. */
   readonly holdMs?: number | undefined;
   readonly probe?: ((url: string) => Promise<number | null>) | undefined;
+  /** The one whole read of an unready role's `/readyz`, after its wait: what held it, by name. */
+  readonly answer?: ((url: string) => Promise<ProbeAnswer>) | undefined;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
   /** A monotonic clock, in ms: what every wait's bound is measured on. */
   readonly now?: (() => number) | undefined;
@@ -45,6 +47,7 @@ export async function runRollout(options: DrillRolloutOptions): Promise<DrillRep
   const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
   const now = options.now ?? (() => performance.now());
   const probe = options.probe ?? ((url: string) => probeStatus(url, PROBE_BOUND_MS));
+  const answer = options.answer ?? ((url: string) => probeAnswer(url, PROBE_BOUND_MS));
   const boundMs = finiteCount('runRollout', 'readyTimeoutMs', options.readyTimeoutMs, 1);
   // Elapsed on the clock, never a count of polls: a probe may itself take `PROBE_BOUND_MS`.
   const until = async (done: () => boolean | Promise<boolean>): Promise<void> => {
@@ -78,11 +81,15 @@ export async function runRollout(options: DrillRolloutOptions): Promise<DrillRep
       ready = (await probe(role.readyz)) === 200;
       return ready;
     });
+    // Read after the wait: a role that died during migrate crash-looped all the same.
+    const exit = ready ? null : exitOf(role);
+    // A role that stayed up and unready says why on `/readyz`: its body names the failing check.
+    const readyz = ready || exit !== null ? undefined : await answer(role.readyz);
     measured.push({
       role: role.role,
-      // Read after the wait: a role that died during migrate crash-looped all the same.
-      exit: ready ? null : exitOf(role),
+      exit,
       ready,
+      ...(readyz === undefined ? {} : { readyz }),
       waitLines: rollout.watched(role.role),
       logTail: role.log().slice(-LOG_TAIL_CHARS),
     });

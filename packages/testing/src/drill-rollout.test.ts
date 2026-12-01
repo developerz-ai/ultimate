@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { drillBudgets } from './drill-budgets';
 import type { DrillFleet, DrillRoleProcess, DrillRollout } from './drill-fleet';
+import type { ProbeAnswer } from './drill-probe';
 import { runRollout } from './drill-rollout';
 import type { DrillRole } from './drills';
 import { drillNamed } from './drills';
@@ -19,6 +20,9 @@ const budgets = drillBudgets({
 });
 
 const ROLES: readonly DrillRole[] = ['web', 'worker', 'scheduler'];
+
+/** A `/readyz` body as `healthReport` writes it, with one check down. */
+const UNREADY_BODY = JSON.stringify({ ready: false, checks: { db: 'ok', replicator: 'down' } });
 
 interface Script {
   /** The role exits with this code as soon as it meets the schema. */
@@ -58,11 +62,20 @@ function standIn(script: Script) {
     order.push(`probe ${url}`);
     return migrated ? 200 : 503;
   };
-  return { fleet, order, probe };
+  const answer = async (url: string): Promise<ProbeAnswer> => {
+    order.push(`answer ${url}`);
+    return { status: 503, body: UNREADY_BODY };
+  };
+  return { fleet, order, probe, answer };
 }
 
 /** A virtual monotonic clock per run: a sleep advances it and returns, so nothing waits for real. */
-const run = (fleet: DrillFleet, probe: (url: string) => Promise<number | null>) => {
+const run = (
+  fleet: DrillFleet,
+  probe: (url: string) => Promise<number | null>,
+  answer: (url: string) => Promise<ProbeAnswer> = async () =>
+    expect.unreachable('a ready or dead role is never read for why'),
+) => {
   let clock = 0;
   return runRollout({
     drill,
@@ -71,6 +84,7 @@ const run = (fleet: DrillFleet, probe: (url: string) => Promise<number | null>) 
     readyTimeoutMs: 1_000,
     holdMs: 1,
     probe,
+    answer,
     now: () => clock,
     sleep: async (ms) => {
       clock += ms;
@@ -124,12 +138,29 @@ describe('runRollout', () => {
         clock += 1_000;
         return 503;
       },
+      answer: async () => ({ status: 503, body: UNREADY_BODY }),
     });
     expect(report.verdict.failures.map((failure) => failure.property)).toEqual([
       'serves-after-migrate',
     ]);
     // Inside 2,000 ms a 1,000 ms probe and a 250 ms poll fit twice per role, never eight times.
     expect(probes).toBeLessThanOrEqual(3 * 2);
+  });
+
+  // #1523: the drill said "never ready: ROLE=replicator" and nothing else. The role's own
+  // `/readyz` names the check that held it, so the evidence and the verdict carry that answer.
+  test('a role up but never ready is read once for why: its /readyz answer and its last words', async () => {
+    const { fleet, order, answer } = standIn({});
+    const report = await run(fleet, async () => 503, answer);
+    expect(order.filter((step) => step.startsWith('answer '))).toEqual(
+      ROLES.map((name) => `answer http://${name}/readyz`),
+    );
+    expect(report.evidence.rollout?.roles[0]?.readyz).toEqual({ status: 503, body: UNREADY_BODY });
+    expect(report.verdict.failures[0]?.observed).toBe(
+      `never ready: ${ROLES.map(
+        (name) => `ROLE=${name} (/readyz 503 replicator=down; last: log of ${name})`,
+      ).join(', ')}`,
+    );
   });
 
   test('a fleet started without the rollout handle measured nothing: red, not a pass', async () => {
