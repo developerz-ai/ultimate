@@ -204,7 +204,7 @@ export const migrationForked = (fork: MigrationFork): DbError => {
       (hidden > 0 ? `; and ${hidden} more` : ''),
     fix:
       unresolved !== undefined && collision === undefined
-        ? 'git grep -n "index" -- packages/db/migrations   # write the schema into the bare-name drop index or alter index this error names (drop index <schema>.<name>), then run x db gen --merge-fork'
+        ? "x db status --json   # on every database: if data.pending lists the migration this error names on all of them, write the schema into its bare-name drop index or alter index (drop index <schema>.<name>). If any applied it, keep its SQL (its checksum covers it) and add the index of the schema it did NOT drop to that migration's .snapshot.json, which no checksum covers. Then run x db gen --merge-fork"
         : collision === undefined
           ? 'x db gen --merge-fork   # records in the newest .snapshot.json what the merged migrations really build; no SQL changes and no migration is deleted, so it is safe after either was applied'
           : forkCollisionFix(collision.first, collision.again),

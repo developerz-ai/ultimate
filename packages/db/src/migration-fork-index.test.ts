@@ -293,3 +293,41 @@ describe('migrationFork: a bare-name drop no sidecar can place', () => {
     expect(fork?.lost.map((entry) => entry.name)).toEqual(['ledger']);
   });
 });
+
+describe('migrationFork: an applied bare-name drop, placed by its sidecar', () => {
+  // Its SQL is applied and checksummed, so the place is its sidecar: recording billing's `idx`
+  // there says the drop took audit's.
+  test('a sidecar that keeps the other schema’s index resolves the drop', () => {
+    const fork = migrationFork([
+      step('1_a', 'create table events (id text);', schema(table('events', ['idx'], 'audit'))),
+      step(
+        '2_billing',
+        'create table ledger (id text); create index idx on ledger (id);',
+        schema(table('events', ['idx'], 'audit'), table('ledger', ['idx'], 'billing')),
+      ),
+      step(
+        '3_drop',
+        'drop index idx;',
+        schema(table('events', [], 'audit'), table('ledger', ['idx'], 'billing')),
+      ),
+    ]);
+    // Placed, the chain agrees with itself: nothing is left to merge.
+    expect(fork).toBeUndefined();
+  });
+
+  test('the refusal says how to place it without touching applied SQL', () => {
+    const fork = migrationFork([
+      step('1_a', 'create table events (id text);', schema(table('events', ['idx'], 'audit'))),
+      step(
+        '2_billing',
+        'create table ledger (id text); create index idx on ledger (id);',
+        schema(table('events', ['idx'], 'audit'), table('ledger', ['idx'], 'billing')),
+      ),
+      step('3_drop', 'drop index idx;', schema(table('events', [], 'audit'))),
+    ]);
+    if (fork === undefined) return expect.unreachable('the chain forks');
+    const { fix } = migrationForked(fork);
+    expect(fix).toStartWith('x db status --json');
+    expect(fix).toContain('.snapshot.json, which no checksum covers');
+  });
+});
