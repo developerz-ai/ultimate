@@ -17,6 +17,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ### Changed
 
+- The scaffold pins `@biomejs/biome` 2.6.8, and every tracked `biome.json` `$schema` moves with it, so a new app lints with the same formatter this repository runs.
 - A filtered write (`where(…).updateAll(patch)`, `updateWhere`, `updateWhereReturning`, a soft `delete`/`deleteWhere`) of an entity with a rule only the app can judge (`c.satisfies(…)`, `sql: null`) judges that rule only when its patch sets a column the rule reads (#1471). A patch that sets none takes the write's unjudged path on Postgres, where it sent `select count(*)`, `SAVEPOINT`, `update … returning *` and `RELEASE`: for `updateWhere`, `updateAll`, a soft delete and a keyed `updateWhereReturning` that is one `update` (a non-keyed `updateWhereReturning` still counts first and bounds its rows in a transaction, and a search mirror's write still counts to bound the rows it hands over). The stored row keeps the verdict it was given when written. A patch that sets a judged column is still judged, refused with `X_INVARIANT_VIOLATED` and rolled back; a filter naming the whole primary key with `eq` skips the `count(*)`. A rule naming no column, a patch key naming none, and a declared version lock (advanced by every update) are judged. Memory and `defineDriver` stores judge the same rules; `update(id, patch)` and `updateMany` still judge every rule. [Entities](https://github.com/developerz-ai/ultimate/wiki/Entities-And-Migrations).
 
 ### Fixed
