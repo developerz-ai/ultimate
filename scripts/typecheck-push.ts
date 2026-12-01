@@ -106,21 +106,20 @@ export type Git = (
 
 /**
  * The files a push carries, from the lines git hands a pre-push hook on stdin
- * (`<local ref> <local sha> <remote ref> <remote sha>`): each pushed tip diffed against what the
- * remote holds, or against its merge base with `origin/main` for a branch the remote lacks. A
- * deletion carries nothing. `undefined` when a diff cannot be read: the caller then builds all.
+ * (`<local ref> <local sha> <remote ref> <remote sha>`): each pushed tip diffed against its merge
+ * base with `origin/main` — the branch's own change, whatever the remote held before. Diffed
+ * against the remote's old tip, a branch rebased onto main carried every file main changed since
+ * as its own. The remote tip is the base only when no merge base can be read. A deletion carries
+ * nothing. `undefined` when no diff can be read: the caller then builds all.
  */
 export async function pushedFiles(stdin: string, git: Git): Promise<readonly string[] | undefined> {
   const files = new Set<string>();
   for (const line of stdin.split('\n')) {
     const [, local, , remote] = line.trim().split(/\s+/);
     if (local === undefined || remote === undefined || NO_COMMIT.test(local)) continue;
-    let base = remote;
-    if (NO_COMMIT.test(remote)) {
-      const merge = await git(['git', 'merge-base', local, 'origin/main']);
-      if (!merge.ok) return undefined;
-      base = merge.output.trim();
-    }
+    const merge = await git(['git', 'merge-base', local, 'origin/main']);
+    const base = merge.ok ? merge.output.trim() : NO_COMMIT.test(remote) ? undefined : remote;
+    if (base === undefined) return undefined;
     const diff = await git(['git', 'diff', '--name-only', '--no-renames', base, local]);
     if (!diff.ok) return undefined;
     for (const path of diff.output.split('\n')) if (path.trim() !== '') files.add(path.trim());

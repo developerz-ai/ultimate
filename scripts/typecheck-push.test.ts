@@ -113,7 +113,20 @@ describe("the pushed files, from git's pre-push lines", () => {
       return { ok: output !== undefined, output: output ?? 'fatal' };
     };
 
-  test('an update is diffed against the remote tip', async () => {
+  // A branch rebased onto main and pushed again: against the remote's old tip it would carry every
+  // file main changed since; against its merge base, only its own.
+  test('an update is the branch’s own change, from its merge base with origin/main', async () => {
+    const C = 'c'.repeat(40);
+    const git = answering({
+      [`git merge-base ${A} origin/main`]: `${C}\n`,
+      [`git diff --name-only --no-renames ${C} ${A}`]: 'packages/db/a.ts\n',
+    });
+    expect(await pushedFiles(`refs/heads/x ${A} refs/heads/x ${B}\n`, git)).toEqual([
+      'packages/db/a.ts',
+    ]);
+  });
+
+  test('with no merge base, an update falls back to the remote tip', async () => {
     const git = answering({
       [`git diff --name-only --no-renames ${B} ${A}`]: 'packages/db/a.ts\n',
     });
