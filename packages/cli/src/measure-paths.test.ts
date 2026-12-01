@@ -64,6 +64,25 @@ describe('unit · the paths a measurement render uses', () => {
     if (!('unmeasured' in plan)) return expect.unreachable('a path was invented for an ssr route');
     expect(plan.unmeasured.weighable).toBe(false);
     expect(plan.unmeasured.code).toBeUndefined();
+    // It names the way out: the declaration that gives the build a value.
+    expect(plan.unmeasured.reason).toContain("budget: { js, params: { id: 'a-real-id' } }");
+  });
+
+  test('budget.params weighs an ssr route at that one path, and prerender() is never asked', async () => {
+    registerRoute({
+      file: 'apps/web/app/posts/[id]/page.tsx',
+      config: defineRoute({
+        render: 'ssr',
+        hydrate: 'visible',
+        offline: 'runtime',
+        budget: { js: '60kb', params: { id: 'a b' } },
+        meta: () => ({ title: 'Post', description: 'x'.repeat(60) }),
+      }),
+    });
+    const entry = routeEntries()[0];
+    if (entry === undefined) return expect.unreachable('the route did not register');
+    const plan = await measurePaths(entry, () => expect.unreachable('prerender() was asked'));
+    expect(plan).toEqual({ paths: [{ path: '/posts/a%20b', params: { id: 'a b' } }] });
   });
 
   test('an enumeration the build already holds is used, and prerender() is not asked again', async () => {

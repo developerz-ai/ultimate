@@ -85,6 +85,8 @@ export interface RouteDescriptor {
    */
   readonly islandSources: readonly string[];
   readonly budgetJs: string | null;
+  /** `budget.params`: the values the build weighs a route with path params at; see `RouteBudget`. */
+  readonly budgetParams: Readonly<Record<string, string>> | null;
   /**
    * Present on a route a package mounted: who mounted it and every permission that gates it.
    * `file` is the package — unless `mount.claimed`, when an app file serves the path in the
@@ -357,6 +359,7 @@ const descriptorOf = (
   islands: config.islands.map((spec) => spec.moduleId),
   islandSources: config.islands.map((spec) => spec.src),
   budgetJs: config.budget.js ?? null,
+  budgetParams: config.budget.params ?? null,
 });
 
 /** See `RouteDescriptor.personal`. */

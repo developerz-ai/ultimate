@@ -12,6 +12,9 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Added
 
+- `budget.params` on a route (`budget: { js: '60kb', params: { slug: 'x' } }`): the values `x build --target static` weighs a route with path params at, rendered in memory as the measurement actor and thrown away. An `app/` route with `render: 'ssr'` or `'stream'` and a param cannot declare `prerender()`, so it was never weighed and its budget never checked; the unweighable report now names this edit. Exactly one non-empty string per param, refused beside `prerender` or on a path with none (`X_ROUTE_MODE_INVALID`); projected as `budgetParams` on `RouteDescriptor` (#1452). [Routes and render modes](https://github.com/developerz-ai/ultimate/wiki/Routes-And-Render-Modes#budgets).
+### Added
+
 - `holdKey(key, options?)` and `holdKeys(keys, options?)` on every table handle (`@ultimat3/entity`): `lockKey`'s and `lockKeys`' transaction-scoped lock (same table, tenant, hashing and sorted order) taken in the caller's open transaction and held to its root's end (a rollback to a savepoint it was taken in releases it, as Postgres does), with no callback and no savepoint â€” inside `withTransaction` that is one statement where a nested `lockKey` sends three (`SAVEPOINT`, the lock, `RELEASE`). Their options are `HoldOptions`, `RepoOptions` without `tx`: a hold is taken in the transaction the call runs in. Outside a transaction both are refused with `X_LOCK_HOLD_OUTSIDE_TX` (500); the memory driver holds the key to its root transaction's end the same way. `lock`, `lockKey` and `lockKeys` are unchanged: their savepoint is what rolls back a caught callback throw. [Entities and migrations](https://github.com/developerz-ai/ultimate/wiki/Entities-And-Migrations#holding-a-key-in-your-own-transaction--holdkey-holdkeys).
 
 ### Changed

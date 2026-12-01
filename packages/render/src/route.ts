@@ -103,6 +103,15 @@ export interface RouteBudget {
    * `As of 2026-09-05`; `packages/cli/src/budgets.ts`'s `measureDocumentJs` is the one reader.
    */
   readonly js?: string;
+  /**
+   * The values `x build --target static` renders a route with path params at, only to WEIGH it:
+   * `budget: { js: '60kb', params: { slug: 'x' } }` on `app/posts/[slug]`. For a route that cannot
+   * list `prerender()` paths (`render: 'ssr'`, `'stream'`), which would otherwise never be weighed
+   * and so never checked. Rendered in memory as the measurement actor and thrown away; nothing is
+   * written, served or listed in a sitemap. One string per param the path names, no more. Refused
+   * beside `prerender` (one way to say it) and on a path with no params.
+   */
+  readonly params?: Readonly<Record<string, string>>;
 }
 
 /**

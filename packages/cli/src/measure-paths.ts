@@ -54,13 +54,14 @@ export type MeasurePlan =
   | { readonly unmeasured: UnmeasuredRoute };
 
 /**
- * A `render: 'ssr'` route with params: it may not declare `prerender()` (`X_ROUTE_MODE_INVALID`),
- * so no build can hold a value to render it at. Reported as unweighable, never as a finding — there
- * is no edit to the app that a build could then measure.
+ * A `render: 'ssr'` route with params and no `budget.params`: it may not declare `prerender()`
+ * (`X_ROUTE_MODE_INVALID`), so the build holds no value to render it at. Reported as unweighable,
+ * never as a finding — an app with many such routes would go red on upgrade — and the reason names
+ * the opt-in.
  */
 export const perRequestParams = (entry: RouteEntry): UnmeasuredRoute => ({
   path: entry.path,
-  reason: `${entry.path} renders per request with params (${entry.pattern.keys.join(', ')}) and render: 'ssr' may not declare prerender(), so no build has a value to render it at — its budget is not enforced by x verify`,
+  reason: `${entry.path} renders per request with params (${entry.pattern.keys.join(', ')}) and render: 'ssr' may not declare prerender(), so no build has a value to render it at — its budget is not enforced by x verify. To weigh it, give the build one: budget: { js, params: { ${entry.pattern.keys.map((key) => `${key}: 'a-real-${key}'`).join(', ')} } }`,
   weighable: false,
 });
 
@@ -74,6 +75,11 @@ export async function measurePaths(
   enumerate: (entry: RouteEntry) => Promise<readonly PrerenderEntry[]> = enumeratePrerenderEntries,
 ): Promise<MeasurePlan> {
   if (entry.pattern.keys.length === 0) return { paths: [{ path: entry.path, params: {} }] };
+  // The measurement-only declaration (`budget.params`): the one value a route that cannot list
+  // `prerender()` paths is weighed at. `assertModeInvariants` already checked it names every param.
+  const weighAt = entry.config.budget.params;
+  if (weighAt !== undefined)
+    return { paths: [{ path: fillPath(entry.pattern.source, weighAt), params: weighAt }] };
   if (entry.config.render === 'ssr') return { unmeasured: perRequestParams(entry) };
   if (entry.config.prerender === undefined) return { unmeasured: paramsUndeclared(entry, false) };
   const sets = (await enumerate(entry)).map((page) => page.params);
