@@ -224,6 +224,21 @@ describe('unit · codemod test-ports', () => {
     expect(await testPorts.run(app)).toEqual({ changed: [], skipped: [] });
   });
 
+  test('the fixed-port pair as v1.10.0 shipped it (old ports, historical image) migrates both files', async () => {
+    const historical =
+      'versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316';
+    const app = memoryCodemodApp({
+      [TEST_ENV_PATH]: OLD_ENV,
+      [TEST_COMPOSE_PATH]: oldCompose().replace(S3_GATEWAY_IMAGE, historical),
+    });
+    expect(await testPorts.run(app)).toEqual({
+      changed: [TEST_COMPOSE_PATH, TEST_ENV_PATH],
+      skipped: [],
+    });
+    expect(app.files[TEST_ENV_PATH]).toBe(env);
+    expect(app.files[TEST_COMPOSE_PATH]).toBe(compose);
+  });
+
   test('a CRLF pair (a Windows checkout) moves too, and keeps CRLF', async () => {
     const crlf = (text: string): string => text.replaceAll('\n', '\r\n');
     const app = memoryCodemodApp({
