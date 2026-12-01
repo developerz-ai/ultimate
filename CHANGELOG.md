@@ -12,6 +12,9 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Added
 
+- `x shot --cookie-file <path|->`: the cookies of `--cookie`, one `name=value` per line, from a file or standard input, so a session cookie never sits in the process list or shell history. A file readable by group or other is refused with `chmod 600 <path>` before anything boots; a bad line is `X_CLI_BAD_FLAG` naming its line number, never its value. `--cookie` is unchanged, and its row now points a session at the file (#1450). [CLI reference](https://github.com/developerz-ai/ultimate/wiki/CLI-Reference-Tools#x-shot).
+### Added
+
 - `holdKey(key, options?)` and `holdKeys(keys, options?)` on every table handle (`@ultimat3/entity`): `lockKey`'s and `lockKeys`' transaction-scoped lock (same table, tenant, hashing and sorted order) taken in the caller's open transaction and held to its root's end (a rollback to a savepoint it was taken in releases it, as Postgres does), with no callback and no savepoint â€” inside `withTransaction` that is one statement where a nested `lockKey` sends three (`SAVEPOINT`, the lock, `RELEASE`). Their options are `HoldOptions`, `RepoOptions` without `tx`: a hold is taken in the transaction the call runs in. Outside a transaction both are refused with `X_LOCK_HOLD_OUTSIDE_TX` (500); the memory driver holds the key to its root transaction's end the same way. `lock`, `lockKey` and `lockKeys` are unchanged: their savepoint is what rolls back a caught callback throw. [Entities and migrations](https://github.com/developerz-ai/ultimate/wiki/Entities-And-Migrations#holding-a-key-in-your-own-transaction--holdkey-holdkeys).
 
 ### Changed

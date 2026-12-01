@@ -39,7 +39,7 @@ import type { CommandResult } from './output';
 import type { ParsedArgs } from './parse';
 import { flagBool, flagString } from './parse';
 import { shotBrowserChoice } from './shot-browser';
-import { readCookieFlag } from './shot-cookie';
+import { readCookieSources } from './shot-cookie-file';
 import { localizedShotPath, readLocaleFlag } from './shot-locale';
 import { readRoute, shotSlug } from './shot-route';
 import { runShot } from './shot-run';
@@ -118,7 +118,10 @@ export const shotCommand: CliCommand = {
     const positional = ctx.args.positionals[0];
     const sweep = flagBool(ctx.args, 'all-islands');
     const matrix = flagBool(ctx.args, 'matrix');
-    const cookies = readCookieFlag(flagString(ctx.args, 'cookie'));
+    const cookies = await readCookieSources({
+      cookie: flagString(ctx.args, 'cookie'),
+      file: flagString(ctx.args, 'cookie-file'),
+    });
     const against = flagString(ctx.args, 'against');
     const viewports = parseViewports(flagString(ctx.args, 'viewport'));
     const app = await appLocaleSet(root);
