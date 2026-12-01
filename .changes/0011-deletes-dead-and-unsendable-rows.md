@@ -1,3 +1,0 @@
-### Fixed
-
-- `pushToActor` deletes dead and unsendable rows after its last send, in endpoint order, never between sends (inside a transaction a delete held its row lock across every later request), and each delete names the row as it was read through the new optional `PushSubscriptionStore.removeExact(subscription)` (actor, keys and expiry), which both built-in stores implement: a browser that re-subscribed or refreshed its expiry in between keeps its subscription. A store without `removeExact` is sent `remove(endpoint, actorId)`, which spares another person's row but not the same person's re-subscribe (#1458).

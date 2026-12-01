@@ -37,6 +37,8 @@ export type {
   ForkLoss,
   ForkObjectKind,
   ForkStale,
+  ForkStaleIndex,
+  ForkUnresolvedIndex,
   MigrationFork,
 } from './migration-fork';
 export { migrationFork } from './migration-fork';

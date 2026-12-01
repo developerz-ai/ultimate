@@ -16,6 +16,7 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
+| [31.57.0](docs/changelog/31.57.0.md) | 2026-12-01 | **Fewer statements per write:** a filtered write of an entity with an app-only rule judges that rule only when its patch sets a column the rule reads, so such a write by primary key that sets none is one statement (a non-keyed `updateWhereReturning` still counts its rows); and `holdKey` / `holdKeys` take a transaction-scoped lock in the caller's transaction with no savepoint. |
 | [31.56.0](docs/changelog/31.56.0.md) | 2026-11-30 | **A shared frame declares its island once:** `island({ src: '~/apps/web/shared/…' })` resolves from the app root on every route, and the frame's islands build together; an over-budget page whose islands were built apart now names `islands: { sharedChunks: true }` in its fix. |
 | [31.55.0](docs/changelog/31.55.0.md) | 2026-11-29 | **Scraping holds its browser under load:** `localBrowser` and `remoteBrowser` no longer ride Bun's WebSocket client, which misread intact frames and dropped live browsers — `remoteBrowser` uses the package's own validated socket, `localBrowser` a pipe (raw `cdpConnect` still uses Bun's `WebSocket`). |
 | [31.54.0](docs/changelog/31.54.0.md) | 2026-11-29 | **Tests at the machine's pace, in every tier:** `@ultimat3/core/test-pace` gives any package's tests the pace `x verify` measures, and the slow suites now declare paced deadlines instead of fixed ones. |
