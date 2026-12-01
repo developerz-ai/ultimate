@@ -1,0 +1,3 @@
+### Added
+
+- `budget.params` on a route (`budget: { js: '60kb', params: { slug: 'x' } }`): the values `x build --target static` weighs a route with path params at, rendered in memory as the measurement actor and thrown away. An `app/` route with `render: 'ssr'` or `'stream'` and a param cannot declare `prerender()`, so it was never weighed and its budget never checked; the unweighable report now names this edit. Exactly one non-empty string per param, refused beside `prerender` or on a path with none (`X_ROUTE_MODE_INVALID`); projected as `budgetParams` on `RouteDescriptor` (#1452). [Routes and render modes](https://github.com/developerz-ai/ultimate/wiki/Routes-And-Render-Modes#budgets).
