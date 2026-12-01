@@ -1,3 +1,0 @@
-### Added
-
-- `pushToActor` (`@ultimat3/pwa`) answers `removedEndpoints` beside its counts (always set; optional on `PushReport`, so a report an app built still compiles): every endpoint the call deleted from the store, in endpoint order, so an app keeping a row beside a subscription deletes it with no diff. Its length is the total deleted; `removed` counts only the 404/410 and expired rows, not a stored endpoint no send can reach. A rethrown `X_PWA_PUSH_FAILED` carries no report while the rows are still deleted, so such an app reconciles by listing, outside the transaction (#1458). [PWA](https://github.com/developerz-ai/ultimate/wiki/PWA-And-Offline#push).

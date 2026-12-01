@@ -26,6 +26,18 @@ import {
   unsealNetwork,
 } from './sealed-network';
 
+/**
+ * What every record's `statements` counts, stated in the report so a reader comparing it with a
+ * budget knows it is a floor. The pass runs on the embedded database with no tenant setting sent,
+ * so row security's framing is not in it. Served with `database.rowSecurity` and a tenant to set,
+ * a framed bare statement (one outside a transaction that may reach a table under row security,
+ * or any bare write) costs 2 more where the settings ride the `BEGIN` (Postgres, a screened value)
+ * and 2 plus one per setting where they cannot (PGlite, a value the screen refuses: `BEGIN`, a
+ * bound `set_config` each, `COMMIT`); a root transaction there costs 1 more per setting.
+ */
+export const EXERCISE_STATEMENTS_COUNTED =
+  "sent on the embedded database, without row security's framing: served with database.rowSecurity and a tenant, a framed bare statement (outside a transaction, reaching a table under row security, or any bare write) adds 2 on Postgres (BEGIN with the settings, COMMIT), or 2 plus one per setting where the settings cannot ride the BEGIN (PGlite, a value outside the screen), which also adds one per setting to each transaction";
+
 export type ExerciseEffect =
   | { readonly kind: 'row'; readonly entity: string; readonly op: string; readonly rows: number }
   | { readonly kind: 'mail'; readonly mail: string; readonly count: number }
@@ -124,6 +136,7 @@ export interface ExerciseRecord {
   readonly reason?: string;
   /** On an `unreached` one that answered a 5xx: its cause, statement and fields, values masked. */
   readonly defect?: ExerciseDefect;
+  /** As sent on the embedded database: a floor under row security (`EXERCISE_STATEMENTS_COUNTED`). */
   readonly statements: number;
   readonly effects: readonly ExerciseEffect[];
   readonly ms: number;

@@ -1,0 +1,101 @@
+// A gate step's deadline as a number: the declared one per step class, the `x.verify.json`
+// override, and both stretched to this machine's measured pace (`verify-pace.ts`). The guard that
+// enforces it — the tag, the kill, the race — is `verify-deadline.ts`.
+
+import { TEST_TYPES } from '@ultimat3/testing';
+import type { VerifyStepName } from './verify-step';
+
+/** The `x.verify.json` key: `{ "stepTimeoutMs": { "unit": 900000 } }`. */
+export const STEP_TIMEOUT_FIELD = 'stepTimeoutMs';
+
+/**
+ * A check step — the compiler, biome, an in-process scan. Five minutes at a 4-core CI runner's
+ * pace; a slower machine runs it under this times its own (`stepDeadline`, `verify-pace.ts`).
+ */
+export const CHECK_STEP_TIMEOUT_MS = 300_000;
+
+/**
+ * A test suite. Eight minutes: under the ten a CI job is commonly given, so the step names itself
+ * before the runner cancels the job — the framework's own `unit` step is ~3 on a 4-core runner.
+ * Stretched on a slower machine the same way as the check number.
+ */
+export const SUITE_STEP_TIMEOUT_MS = 480_000;
+
+const SUITE_STEPS: readonly string[] = TEST_TYPES;
+
+export const defaultStepTimeoutMs = (step: string): number =>
+  SUITE_STEPS.includes(step) ? SUITE_STEP_TIMEOUT_MS : CHECK_STEP_TIMEOUT_MS;
+
+export type StepTimeouts = Readonly<Partial<Record<VerifyStepName, number>>>;
+
+/**
+ * The deadline a step runs under, and the numbers it came from so the finding past it can say
+ * which: `declaredMs` as written (the step class's, or `x.verify.json`'s), `pace` when that was
+ * stretched to this machine (`verify-pace.ts`), `capped` when the result passed `MAX_DEADLINE_MS`.
+ */
+export type StepDeadline = {
+  readonly ms: number;
+  readonly declaredMs: number;
+  readonly pace?: number;
+  readonly capped?: true;
+};
+
+/**
+ * The longest delay a timer holds: past 2^31 - 1 ms a `setTimeout` fires at once. Whatever the
+ * pace, a deadline stays a finite timer that can fire, never one that expires the step at start.
+ */
+export const MAX_DEADLINE_MS = 2 ** 31 - 1;
+
+/**
+ * The caller's override, then the floor file's, then the step class's declared number — whichever
+ * answers, at this machine's pace `factor`. A repo's number is measured where its gate runs at pace
+ * 1, as the declared ones are: on a box twice as slow, taken as written, the same honest unit run
+ * was killed at it and its interrupted files read as the failures (#1416).
+ */
+export const stepDeadline = (
+  step: VerifyStepName,
+  overrides: readonly (StepTimeouts | undefined)[],
+  factor: number,
+): StepDeadline => {
+  const named = overrides.find((table) => table !== undefined && Object.hasOwn(table, step));
+  const declaredMs = named?.[step] ?? defaultStepTimeoutMs(step);
+  const pace = Number.isFinite(factor) && factor > 1 ? factor : 1;
+  const paced = pace === 1 ? declaredMs : Math.round(declaredMs * pace);
+  return {
+    ms: Math.min(paced, MAX_DEADLINE_MS),
+    declaredMs,
+    ...(pace === 1 ? {} : { pace }),
+    ...(paced > MAX_DEADLINE_MS ? { capped: true as const } : {}),
+  };
+};
+
+/**
+ * `stepTimeoutMs` out of `x.verify.json`, or the reasons it is not one. A value that is not a
+ * positive whole number is refused, never read as "no deadline": a typo that removed the deadline
+ * is the hang this file exists to end.
+ */
+export function readStepTimeouts(
+  payload: Record<string, unknown> | undefined,
+  declared: readonly string[],
+): { timeouts?: StepTimeouts; problems: readonly string[] } {
+  const raw = payload?.[STEP_TIMEOUT_FIELD];
+  if (raw === undefined) return { problems: [] };
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { problems: [`"${STEP_TIMEOUT_FIELD}" is not an object of { "<step>": milliseconds }`] };
+  }
+  const problems: string[] = [];
+  const timeouts = new Map<string, number>();
+  for (const [step, ms] of Object.entries(raw)) {
+    if (!declared.includes(step)) {
+      problems.push(`"${STEP_TIMEOUT_FIELD}" names ${step}, which x verify does not run`);
+    } else if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms <= 0) {
+      problems.push(
+        `"${STEP_TIMEOUT_FIELD}" gives ${step} ${JSON.stringify(ms)}, which is not a positive whole number of milliseconds`,
+      );
+    } else timeouts.set(step, ms);
+  }
+  return {
+    ...(timeouts.size === 0 ? {} : { timeouts: Object.fromEntries(timeouts) as StepTimeouts }),
+    problems,
+  };
+}

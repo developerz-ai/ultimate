@@ -12,7 +12,12 @@ import {
   renderFixShellArg,
 } from '@ultimat3/core';
 import type { ExercisePhaseMs, ExerciseRecord, ProofMs } from '@ultimat3/testing';
-import { crashEffectPlace, planSweepFindings, tenantProofFindings } from '@ultimat3/testing';
+import {
+  crashEffectPlace,
+  EXERCISE_STATEMENTS_COUNTED,
+  planSweepFindings,
+  tenantProofFindings,
+} from '@ultimat3/testing';
 import type { ExerciseFileFacts } from './exercise-findings-unreached';
 import { unreachedFinding } from './exercise-findings-unreached';
 import { msg } from './messages';
@@ -122,6 +127,8 @@ export interface ExerciseReport {
   readonly counts: ExerciseCounts;
   /** Milliseconds per phase: absent only when the pass threw before it could say. */
   readonly phases?: ExercisePhases;
+  /** What each record's `statements` counts: a floor, row security's framing left out. */
+  readonly statementsCounted: string;
   readonly records: readonly ExerciseRecord[];
 }
 
@@ -133,6 +140,7 @@ export const exerciseReport = (
   seed,
   counts: exerciseCounts(records),
   ...(phases === undefined ? {} : { phases }),
+  statementsCounted: EXERCISE_STATEMENTS_COUNTED,
   records,
 });
 

@@ -396,5 +396,7 @@
  * raised 1595 → 1596, measured 1596 (2026-11-30, #1461, serve-graph.test.ts): `auth/src/users-by-ids.ts`,
  * `findUsersByIds` and its bound: both shipped auth adapters import it directly, and the auth
  * barrel re-exports it.
+ * raised 1596 → 1603, measured 1603 (2026-11-30, row security framing, #1473): the seven db modules
+ * named on `MIGRATE_CEILING`, reached through the same barrel.
  */
-export const SERVING_ROLE_CEILING = 1596;
+export const SERVING_ROLE_CEILING = 1603;

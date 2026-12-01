@@ -12,8 +12,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
+import { buildManifest } from '@ultimat3/manifest';
 import { clearRoutes, defineRoute, island, registerRoute, themeScriptBody } from '@ultimat3/render';
-import { readBuildStats } from './budgets';
+import { checkBudgets, readBuildStats } from './budgets';
 import { isRuntimeChunk } from './island-runtime';
 import { prerenderSite } from './prerender';
 import { processRoot } from './process-root-fixture';
@@ -175,6 +176,47 @@ export function mount(el: HTMLElement): void {
       expect((charged?.bytes ?? 0) + (row?.inlineJsBytes ?? 0)).toBe(row?.jsBytes ?? -1);
     },
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// #1452: an `app/` route with a path param and `render: 'ssr'` may not list `prerender()` paths, so
+// before `budget.params` no build weighed it and its budget was never checked. End to end: the
+// build renders it at the declared value, writes its row, and the gate reads that row as over.
+// ---------------------------------------------------------------------------------------------
+describe('x build --target static · budget.params weighs a route that cannot prerender', () => {
+  const Plain = island({ src: './plain.island.tsx' });
+
+  test('the build writes its row, and an island over the ceiling is X_BUDGET_EXCEEDED', async () => {
+    const file = 'apps/web/app/posts/[slug]/page.tsx';
+    await Bun.write(
+      join(root, file.replace('page.tsx', 'plain.island.tsx')),
+      "export function mount(el: HTMLElement): void {\n  el.textContent = 'ready';\n}\n",
+    );
+    registerRoute({
+      file,
+      config: defineRoute({
+        render: 'ssr',
+        hydrate: 'idle',
+        offline: 'runtime',
+        budget: { js: '0kb', params: { slug: 'hello' } },
+        meta: () => ({ title: 'Post', description: 'one island' }),
+      }),
+      component: (): unknown => Plain({ children: '…' }),
+    });
+
+    await prerenderSite({ root, out: join(root, 'static'), origin: 'https://example.test' });
+    const stats = await readBuildStats(root);
+    const row = stats?.routes.find((one) => one.path === '/posts/:slug');
+    expect(row?.jsBytes).toBeGreaterThan(0);
+
+    const manifest = buildManifest({
+      app: { name: 'fixture', version: '1.0.0' },
+      routes: [{ url: '/posts/:slug', render: 'ssr', budget: { js: '0kb' } }],
+    });
+    const findings = checkBudgets(manifest, stats, [], () => file);
+    expect(findings.map((finding) => finding.code)).toEqual(['X_BUDGET_EXCEEDED']);
+    expect(findings[0]?.at).toBe(file);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------
