@@ -211,6 +211,44 @@ describe('pointerProbe', () => {
     expect(answer).toEqual({ at: [50, 300] });
   });
 
+  test('a target pushed below the fold by a layout shift is scrolled to again', async () => {
+    const shown: Box = { left: 10, top: 20, width: 100, height: 40 };
+    const pushed: Box = { left: 10, top: 1500, width: 100, height: 40 };
+    const back: Box = { left: 10, top: 300, width: 100, height: 40 };
+    let el: ReturnType<typeof targetWith> | undefined;
+    const { answer } = await run(
+      (frameOf) => {
+        // On screen for the first sample, then a shift pushes it out of the window; scrolling brings it back.
+        el = targetWith(frameOf, (frame) =>
+          frame < 1 ? shown : (el?.scrolls ?? 0) >= 2 ? back : pushed,
+        );
+        return { target: () => el ?? null };
+      },
+      200,
+      '#go',
+      { width: 800, height: 600 },
+    );
+    expect(answer).toEqual({ at: [60, 320] });
+    expect(el?.scrolls).toBe(2);
+  });
+
+  test('a target that cannot be scrolled into view is scrolled at once from the same place, then refused by the clock', async () => {
+    const stuck: Box = { left: 10, top: 1500, width: 100, height: 40 };
+    let el: ReturnType<typeof targetWith> | undefined;
+    const { answer } = await run(
+      (frameOf) => {
+        el = targetWith(frameOf, () => stuck);
+        return { target: () => el ?? null, hit: () => null };
+      },
+      100,
+      '#go',
+      { width: 800, height: 600 },
+    );
+    expect('blocked' in answer).toBe(true);
+    // The first aim at it, and no more from the same position: not one scroll per frame.
+    expect(el?.scrolls).toBe(2);
+  });
+
   test('an overlay that clears on a later frame does not fail the click', async () => {
     const veil = node('div', 'overlay', 'veil');
     const { answer, frames } = await run((frameOf) => {

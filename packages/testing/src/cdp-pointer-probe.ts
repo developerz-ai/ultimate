@@ -19,6 +19,12 @@ const SOURCE = `(async (selector, timeoutMs) => {
   // A scroll does nothing to a node with no layout box (display: none): it is repeated the first
   // time the node has one, unless a reveal has only just happened with it.
   let revealedBoxed = false;
+  // The position a scroll was last aimed from while the target was fully offscreen: a layout shift
+  // can push it out of view after the first sample, and one that cannot be scrolled to is not
+  // scrolled at again from the same place.
+  let offscreenAt = '';
+  const vw = typeof innerWidth === 'number' ? innerWidth : Infinity;
+  const vh = typeof innerHeight === 'number' ? innerHeight : Infinity;
   let justRevealed = true;
   const frame = () => new Promise((done) => {
     const timer = setTimeout(done, 50);
@@ -60,6 +66,14 @@ const SOURCE = `(async (selector, timeoutMs) => {
         if (!justRevealed) reveal(el);
       }
       justRevealed = false;
+      if (boxed && (r.top + r.height <= 0 || r.top >= vh || r.left + r.width <= 0 || r.left >= vw)) {
+        const where = [r.left, r.top, r.width, r.height].join();
+        if (where !== offscreenAt) {
+          offscreenAt = where;
+          reveal(el);
+          last = '';
+        }
+      }
       // A wrapped inline element is several boxes, and the centre of the box around them can be
       // empty space: each fragment's own centre is tried, the first that lands on the target wins.
       const pieces = typeof el.getClientRects === 'function'
@@ -74,8 +88,6 @@ const SOURCE = `(async (selector, timeoutMs) => {
         // The part of each fragment on screen: a target taller than the window has its centre
         // below it, and only what shows can be pressed. None on screen keeps the whole fragment,
         // so the answer still names the point as outside the viewport.
-        const vw = typeof innerWidth === 'number' ? innerWidth : Infinity;
-        const vh = typeof innerHeight === 'number' ? innerHeight : Infinity;
         const shown = fragments.map((p) => {
           const left = Math.max(p.left, 0);
           const top = Math.max(p.top, 0);
