@@ -123,6 +123,7 @@ export {
   NAVIGATION_PRESENTATION_META,
   parseModalRoutes,
   presentation,
+  reserveFor,
 } from './navigation-modal-rules';
 export type {
   CachedFacts,
@@ -202,12 +203,16 @@ export type { RouteComponent } from './route-component';
 export { pageComponentOf } from './route-component';
 export { metaContextFor, routeDataFor } from './route-data';
 export type {
+  ModalReserve,
   RouteModalPrefetch,
   RouteNavigationDeclaration,
   RouteNavigationMode,
 } from './route-navigation';
 export {
+  isModalReserve,
   isRouteNavigation,
+  MODAL_RESERVE_MAX_REM,
+  MODAL_RESERVE_MIN_REM,
   navigationModeOf,
   navigationPrefetches,
   ROUTE_NAVIGATION_MODES,

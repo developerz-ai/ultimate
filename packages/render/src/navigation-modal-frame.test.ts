@@ -166,6 +166,60 @@ describe('the frame opens on the click', () => {
     click(win, 'to-m');
     expect(dialogOf(win)).toBeNull();
   });
+
+  test('a modal that reserved a height: its skeleton holds it; one that did not, the CSS one', () => {
+    const reserved = JSON.stringify({ ...JSON.parse(MODALS), reserve: { '/m/:id': '30rem' } });
+    const doc = () =>
+      new FakeDocument(
+        routerHead('A', [h('meta', { name: 'ultimate-modals', content: reserved })]),
+        [
+          h('main', {}, [
+            h('a', { id: 'to-m2', href: '/m/2' }, 'm2'),
+            h('a', { id: 'to-m', href: '/m' }, 'm'),
+          ]),
+        ],
+      );
+    const skeleton = (win: FakeWindow) =>
+      body(win)?.querySelector('[data-x-modal-skeleton]') as FakeElement | null;
+    const first = tab({ '/m/2': held(() => htmlAnswer('modal:M', modalPage('M'))).handler }, doc());
+    click(first.win, 'to-m2');
+    expect(skeleton(first.win)?.style['minBlockSize']).toBe('30rem');
+    stopRouter();
+    const second = tab({ '/m': held(() => htmlAnswer('modal:M', modalPage('M'))).handler }, doc());
+    click(second.win, 'to-m');
+    expect(skeleton(second.win)).not.toBeNull();
+    expect(skeleton(second.win)?.style['minBlockSize']).toBeUndefined();
+  });
+
+  test('a second pending modal replaces the empty frame skeleton with its own reserve', () => {
+    const reserved = JSON.stringify({
+      ...JSON.parse(MODALS),
+      reserve: { '/m': '20rem', '/m/:id': '30rem' },
+    });
+    const doc = new FakeDocument(
+      routerHead('A', [h('meta', { name: 'ultimate-modals', content: reserved })]),
+      [],
+    );
+    const { win } = tab(
+      {
+        '/m': held(() => htmlAnswer('a', modalPage('A'))).handler,
+        '/m/2': held(() => htmlAnswer('b', modalPage('B'))).handler,
+      },
+      doc,
+    );
+    const router = (win as unknown as { __xNavigation: { openModal(p: string): Promise<void> } })
+      .__xNavigation;
+    void router.openModal('/m');
+    const frame = dialogOf(win);
+    expect(
+      (body(win)?.querySelector('[data-x-modal-skeleton]') as FakeElement)?.style['minBlockSize'],
+    ).toBe('20rem');
+    void router.openModal('/m/2');
+    expect(dialogOf(win)).toBe(frame);
+    expect(
+      (body(win)?.querySelector('[data-x-modal-skeleton]') as FakeElement)?.style['minBlockSize'],
+    ).toBe('30rem');
+  });
 });
 
 describe('closing while it loads', () => {

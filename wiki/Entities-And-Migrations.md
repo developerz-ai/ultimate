@@ -355,6 +355,46 @@ export async function renumber(a: number, b: number): Promise<void> {
 | A hand-written `Repo` | all three are optional on the contract; the handle answers `X_LOCK_UNSUPPORTED`. Memory and `defineDriver` build `lockKeys` from their one-key lock, held in the same sorted order inside one transaction (`holdInOrder`, `lock-key.ts`) |
 | `crossTenant()` with no `orgId` | holds its own `<table>:-:<key>`, no org's. Name `orgId` to take that org's key |
 
+#### Holding a key in your own transaction — `holdKey`, `holdKeys`
+
+`lockKey(key, fn)` opens a transaction, or nested in `withTransaction` a savepoint: two statements
+(`SAVEPOINT`, `RELEASE`) that exist so `fn`'s writes roll back alone when its throw is caught and the
+outer transaction commits anyway. A caller that already owns the rollback does not need them.
+`holdKey(key)` takes the same lock in the open transaction and sends nothing else:
+
+```ts
+import { withTransaction } from '@ultimat3/db';
+import { database, entity, text, uuid } from '@ultimat3/entity';
+
+const members = entity('members', {
+  columns: { id: uuid().primaryKey(), role: text({ max: 20 }) },
+});
+const db = database({ members });
+
+export async function promote(id: string, role: string): Promise<void> {
+  await withTransaction(async () => {
+    await db.members.holdKey('owners'); // select pg_advisory_xact_lock(…)
+    await db.members.update(id, { role });
+  });
+  // sent: BEGIN, lock, update, COMMIT — lockKey nested here sends BEGIN, SAVEPOINT, lock, update, RELEASE, COMMIT
+}
+```
+
+| | `holdKey(key, options?)` | `holdKeys(keys, options?)` |
+|---|---|---|
+| Postgres | `lockKey`'s statement, alone, in the caller's transaction | `lockKeys`' statement: every key, sorted, in one. Two transactions whose only overlapping keys are these never deadlock; keys held from earlier calls in the same transaction are outside that order |
+| Scope, tenancy, blank key, empty list, more than 64 | as `lockKey` | as `lockKeys` |
+| `options` | `HoldOptions`: `RepoOptions` without `tx` (the tenant, `orgId`). A hold is taken in the transaction the call runs in, never one it names | the same |
+| Held | to the ROOT transaction's COMMIT or ROLLBACK. A savepoint it was taken in keeps it when released and releases it when rolled back to, as Postgres does for every lock taken after a savepoint | the same |
+| Answers | `void` | `void` |
+| No open transaction | `X_LOCK_HOLD_OUTSIDE_TX`: an autocommit transaction-scoped lock would be released at once. Wrap the work in `withTransaction`, or use `lockKey(key, fn)`, which opens its own | the same |
+| Memory driver | the same queue as `lockKey`, held to the root memory transaction's end and released by a savepoint rolled back to, as on Postgres; calls on one key in one transaction share one wait; refused outside a transaction | the same, keys taken in sorted order |
+| A hand-written `Repo`, a `defineDriver` store | optional on the contract: `X_LOCK_UNSUPPORTED` | the same |
+
+One way for each case: inside `withTransaction`, where a throw undoes the whole unit, `holdKey`. A
+callback whose writes must roll back on their own while the outer transaction goes on, `lockKey` —
+the savepoint is what that costs.
+
 ### An optimistic lock — `version`
 
 A form open for minutes cannot hold a row lock. `entity({ version })` makes a write that read a

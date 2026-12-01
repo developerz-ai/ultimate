@@ -63,14 +63,18 @@ export function createModal(
   return dialog;
 }
 
-/** The body as "on its way": busy, a skeleton in place of content that is not there yet. */
-export function markBusy(dialog: HTMLDialogElement, empty: boolean): void {
+/**
+ * The body as "on its way": busy, a skeleton in place of content that is not there yet — as tall
+ * with a minimum of `reserve` when declared. Matching the loaded content reduces the height change.
+ */
+export function markBusy(dialog: HTMLDialogElement, empty: boolean, reserve?: string): void {
   const body = bodyOf(dialog);
   body.setAttribute('aria-busy', 'true');
   if (!empty) return;
   const skeleton = dialog.ownerDocument.createElement('div');
   skeleton.setAttribute(NAVIGATION_MODAL_SKELETON_ATTRIBUTE, '');
   skeleton.setAttribute('aria-hidden', 'true');
+  if (reserve !== undefined) skeleton.style.minBlockSize = reserve;
   body.replaceChildren(skeleton);
 }
 

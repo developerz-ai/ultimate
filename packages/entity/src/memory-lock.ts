@@ -3,12 +3,14 @@
 // detection for a cycle, and this driver has neither, so a wait that lasts is the refusal instead.
 
 import { asyncContext } from '@ultimat3/core';
-import { driverError } from '@ultimat3/db';
-import { holdInOrder } from './lock-key';
+import { driverError, refuseAbandoned } from '@ultimat3/db';
+import type { EntityCore } from './entity';
+import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
+import { lockHeldOutsideTx } from './lock-unsupported';
 import { undoingBatch } from './memory-batch';
 import { memoryJournal, memoryRoot, refuseIfMemoryTxClosed } from './memory-journal';
 import { memoryTransactor } from './memory-transactor';
-import type { Tx } from './repo';
+import type { Repo, Tx } from './repo';
 
 /** Past this a waiter gives up. Generous for a test, and a cycle reaches it every time. */
 export const MEMORY_LOCK_WAIT_MS = 5_000;
@@ -34,6 +36,21 @@ export interface MemoryLocks {
     outer: Tx | undefined,
     work: (tx: Tx) => Promise<R> | R,
   ): Promise<R>;
+  /**
+   * Every key, in the order given (`lockKeysInput` sorts them), taken in the OPEN transaction
+   * (`outer`, this chain's lock, or the ambient one) and held to its root's end, or to the end
+   * of a savepoint scope that rolls back, as on Postgres: `holdKey`, which
+   * Postgres sends as one statement with no savepoint. No transaction, or a hand-written one with
+   * no `onCommit` to say when it ends, and `outside()` is the refusal: there is nothing to hold
+   * the keys to. One already ended is `X_DB_TRANSACTION_CLOSED`, as its statement would be.
+   */
+  hold(keys: readonly string[], outer: Tx | undefined, outside: () => Error): Promise<void>;
+}
+
+/** A key a root holds: the queue's release, and how many of its scopes still rely on it. */
+interface Held {
+  readonly release: () => void;
+  scopes: number;
 }
 
 /** What this async chain holds, and the transaction its innermost lock runs in. */
@@ -68,13 +85,20 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   const instance = instances;
   /** The last holder's end, per key: a newcomer waits on it and becomes the new end. */
   const tails = new Map<string, Promise<void>>();
-  /** What a joined scope still holds once it returned, per ROOT: same root, same key, no wait. */
-  const heldByTx = new WeakMap<Tx, Set<string>>();
+  /**
+   * What a root holds, per key: the queue's release and how many of its scopes rely on it. Same
+   * root, same key, no wait; the key goes back to the queue when the last of those scopes ends.
+   */
+  const heldByTx = new WeakMap<Tx, Map<string, Held>>();
+  /**
+   * A key a root is still waiting for: a second call on it in the same root joins that wait
+   * instead of queueing behind a holder only that root's end releases, which nothing inside the
+   * root can reach.
+   */
+  const pendingByTx = new WeakMap<Tx, Map<string, Promise<void>>>();
 
-  const inTx = <R>(outer: Tx | undefined, work: (tx: Tx) => Promise<R> | R): Promise<R> =>
-    outer === undefined
-      ? memoryTransactor().run(async (tx) => work(tx))
-      : Promise.resolve(undoingBatch(outer, work));
+  const inTx = <R>(outer: Tx, work: (tx: Tx) => Promise<R> | R): Promise<R> =>
+    Promise.resolve(undoingBatch(outer, work));
 
   const acquire = async (name: string): Promise<() => void> => {
     const previous = tails.get(name);
@@ -106,6 +130,69 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     }
   };
 
+  /**
+   * One more scope of the root relies on `held`, until `outer` ends: for a savepoint that commits
+   * that is the root's end, for one that rolls back its own. The last one out releases the key.
+   */
+  const rely = (outer: Tx, onCommit: (effect: () => void) => void, name: string): void => {
+    const root = memoryRoot(outer);
+    const byName = heldByTx.get(root);
+    const held = byName?.get(name);
+    if (byName === undefined || held === undefined) return;
+    held.scopes += 1;
+    let ended = false;
+    const end = (): void => {
+      if (ended) return;
+      ended = true;
+      held.scopes -= 1;
+      if (held.scopes > 0) return;
+      byName.delete(name);
+      held.release();
+    };
+    // A scope that ended while the key was waited for refuses the registration: the reference is
+    // dropped at once, so a key no scope can release is never left held.
+    try {
+      onCommit.call(outer, end);
+      outer.onRollback(end);
+    } catch (error) {
+      end();
+      throw error;
+    }
+  };
+
+  /**
+   * `name` held by `outer` to its end: shared when its root holds it already, joined when the root
+   * is waiting for it, else queued for. Filed under the root, so any scope of it finds the key.
+   */
+  const take = async (
+    outer: Tx,
+    onCommit: (effect: () => void) => void,
+    name: string,
+  ): Promise<void> => {
+    const root = memoryRoot(outer);
+    if (heldByTx.get(root)?.has(name) !== true) {
+      const pending = pendingByTx.get(root) ?? new Map<string, Promise<void>>();
+      pendingByTx.set(root, pending);
+      const joined = pending.get(name);
+      if (joined !== undefined) {
+        await joined;
+        return take(outer, onCommit, name);
+      }
+      const taking = acquire(name).then((release) => {
+        const byName = heldByTx.get(root) ?? new Map<string, Held>();
+        byName.set(name, { release, scopes: 0 });
+        heldByTx.set(root, byName);
+      });
+      pending.set(name, taking);
+      try {
+        await taking;
+      } finally {
+        pending.delete(name);
+      }
+    }
+    rely(outer, onCommit, name);
+  };
+
   const holds = (name: string, chain: Chain | undefined, outer: Tx | undefined): boolean =>
     chain?.names.has(name) === true ||
     (outer !== undefined && heldByTx.get(memoryRoot(outer))?.has(name)) === true;
@@ -120,30 +207,22 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       const outer = given ?? chain?.tx ?? memoryJournal();
       // Before the wait, as a statement on a finished transaction is refused before it is sent.
       refuseIfMemoryTxClosed(outer);
+      // No transaction at all: open one and take the key in it, so the key is filed under the
+      // transaction `work` runs in and a `holdKey` inside it re-enters instead of queueing.
+      if (outer === undefined) return memoryTransactor().run((tx) => locks.run(key, tx, work));
       // `work` runs knowing its own tx, so a lock nested in it with no options joins this one.
       const body =
         <R>(step: (tx: Tx) => Promise<R> | R) =>
         (tx: Tx) =>
           heldByChain.run({ names: new Set([...(chain?.names ?? []), name]), tx }, () => step(tx));
-      if (holds(name, chain, outer)) return inTx(outer, body(work));
-      const release = await acquire(name);
+      if (chain?.names.has(name) === true) return inTx(outer, body(work));
       // Held to the root's end when there is one that can say so. A hand-written `Tx` with no
       // `onCommit` cannot, and the scope's own end is the only moment left.
       if (outer?.onCommit !== undefined) {
-        // Filed under the root, so any scope of it finds the key; released by `outer`'s end, which
-        // for a savepoint that commits is the root's, and for one that rolls back is its own.
-        const root = memoryRoot(outer);
-        const held = heldByTx.get(root) ?? new Set<string>();
-        held.add(name);
-        heldByTx.set(root, held);
-        const once = (): void => {
-          held.delete(name);
-          release();
-        };
-        outer.onCommit(once);
-        outer.onRollback(once);
+        await take(outer, outer.onCommit, name);
         return inTx(outer, body(work));
       }
+      const release = await acquire(name);
       try {
         return await inTx(outer, body(work));
       } finally {
@@ -163,8 +242,60 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       }
     },
 
+    async hold(keys, given, outside) {
+      // The ambient transaction before the lock chain's: inside a lock's callback, a savepoint the
+      // callback opened is the scope a hold must end with, not the callback's own transaction.
+      const outer = given ?? memoryJournal() ?? heldByChain.get()?.tx;
+      if (outer?.onCommit === undefined) throw outside();
+      refuseIfMemoryTxClosed(outer);
+      // In order and one at a time: the sorted order is what keeps two holders from deadlocking.
+      for (const key of keys) await take(outer, outer.onCommit, `${instance}:${key}`);
+    },
+
     runAll: (keys, outer, work) =>
       holdInOrder(keys, (key, tx, body) => locks.run(key, tx, body), work, outer),
   };
   return locks;
 };
+
+/**
+ * A memory repository's key locks over one `memoryLocks()` queue: `lockKey`, `lockKeys`, `holdKey`
+ * and `holdKeys`, with `lock-key.ts`'s inputs, the ones Postgres hashes.
+ */
+export const memoryKeyLocks = <Row>(
+  entity: EntityCore<Row>,
+  locks: MemoryLocks,
+): Required<Pick<Repo<Row>, 'lockKey' | 'lockKeys' | 'holdKey' | 'holdKeys'>> => ({
+  // Every key through the one-key queue, sorted, each inside the last: `lockKey`'s spelling.
+  lockKeys: async (keys, fn, options) => {
+    refuseAbandoned();
+    return holdInOrder(
+      lockKeysInput(entity, keys, options),
+      (input, outer, body) => locks.run(`key:${input}`, outer, body),
+      fn,
+      options?.tx,
+    );
+  },
+
+  lockKey: async (key, fn, options) => {
+    refuseAbandoned();
+    return locks.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn);
+  },
+
+  // The same queue's keys, held to the open transaction's end instead of for a callback.
+  holdKey: async (key, options) => {
+    refuseAbandoned();
+    return locks.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
+      lockHeldOutsideTx(entity.$name, 'holdKey'),
+    );
+  },
+
+  holdKeys: async (keys, options) => {
+    refuseAbandoned();
+    return locks.hold(
+      lockKeysInput(entity, keys, options).map((input) => `key:${input}`),
+      undefined,
+      () => lockHeldOutsideTx(entity.$name, 'holdKeys'),
+    );
+  },
+});

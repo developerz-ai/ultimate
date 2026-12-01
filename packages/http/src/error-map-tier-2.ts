@@ -163,4 +163,6 @@ export const TIER_2_ERROR_STATUS = {
   X_PASSKEY_LABEL_INVALID: 422,
   // @ultimat3/auth — the auth adapter cannot rename a passkey
   X_PASSKEY_RENAME_UNSUPPORTED: 501,
+  // @ultimat3/entity — a lock was held outside a transaction
+  X_LOCK_HOLD_OUTSIDE_TX: 500,
 } satisfies Readonly<Record<string, number>>;

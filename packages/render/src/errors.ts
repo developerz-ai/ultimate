@@ -53,8 +53,7 @@ export const RENDER_ERROR_TITLES: Readonly<Record<RenderErrorCode, string>> = {
     'a surface renders documents whose CSS defines no :root custom properties',
   X_ASSET_MISSING: 'a page names a site asset the app does not have',
   X_ROUTE_POST_INVALID: "a page route's post binding cannot be mounted",
-  X_ROUTE_NAVIGATION_INVALID:
-    "a route's navigation is not 'prefetch', 'document', 'modal' or { modal: true, prefetch: 'intent' }, or is a mode other than 'document' on a surface with no client navigation",
+  X_ROUTE_NAVIGATION_INVALID: "a route's navigation declaration cannot be honoured",
   X_NAVIGATION_MODAL_PATH_INVALID:
     'openModal was given something that is not a path of this origin',
 };
@@ -207,9 +206,8 @@ export class RoutePostInvalidError extends UltimateError {
 }
 
 /**
- * `defineRoute({ navigation })` that says nothing a process can honour: a value other than
- * `'prefetch'`, `'document'`, `'modal'` or `{ modal: true, prefetch: 'intent' }`, or — at boot — a
- * mode other than `'document'` on a page whose surface has no client navigation.
+ * A navigation declaration or modal reserve that cannot be honoured, including at boot when
+ * the page's surface has no client navigation.
  */
 export class RouteNavigationInvalidError extends UltimateError {
   static readonly code = 'X_ROUTE_NAVIGATION_INVALID' as const;
@@ -217,7 +215,7 @@ export class RouteNavigationInvalidError extends UltimateError {
     super({
       code: RouteNavigationInvalidError.code,
       cause,
-      fix: "defineRoute({ ..., navigation: 'prefetch' | 'document' | 'modal' | { modal: true, prefetch: 'intent' } }) on a page whose surface is listed in app.config.ts navigation.client — navigation: 'document' needs no router and boots on any surface — or remove the key",
+      fix: "navigation: 'modal', modalReserve: '30rem'",
     });
   }
 }
