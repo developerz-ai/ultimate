@@ -163,6 +163,21 @@ export async function pushRefusal(stdin: string, git: Git): Promise<string | und
   return undefined;
 }
 
+/**
+ * The hook's exit once tsc has finished. A source file saved while tsc ran could have been read in
+ * place of the pushed one, so the checkout is asked again: a green build over a tree that no longer
+ * matches the pushed commit is refused, never passed.
+ */
+export async function afterBuild(
+  code: number,
+  stdin: string,
+  git: Git,
+): Promise<{ readonly code: number; readonly refused?: string }> {
+  if (code !== 0) return { code };
+  const refused = await pushRefusal(stdin, git);
+  return refused === undefined ? { code } : { code: 1, refused: `after the typecheck, ${refused}` };
+}
+
 /** The project directories the root `tsconfig.json` references, `./` dropped. */
 export function referencedProjects(tsconfig: unknown): readonly string[] {
   if (typeof tsconfig !== 'object' || tsconfig === null) return [];
@@ -208,5 +223,7 @@ if (import.meta.main) {
     ['bun', 'run', 'scripts/typecheck-locked.ts', ...(plan.mode === 'full' ? [] : plan.projects)],
     { cwd: root, stdio: ['inherit', 'inherit', 'inherit'], timeout: PUSH_TYPECHECK_TIMEOUT_MS },
   );
-  process.exit(await tsc.exited);
+  const verdict = await afterBuild(await tsc.exited, stdin, git);
+  if (verdict.refused !== undefined) writeErrorLine(`typecheck-push: ${verdict.refused}`);
+  process.exit(verdict.code);
 }

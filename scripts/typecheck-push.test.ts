@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { readWorkspaceGraph } from '../packages/cli/src/workspace-graph';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import {
+  afterBuild,
   pushedFiles,
   pushRefusal,
   pushTypecheck,
@@ -209,6 +210,31 @@ describe('a push the working tree cannot speak for', () => {
     const dirty = ' M packages/money/src/a.ts\0?? notes.txt\0';
     expect(await pushRefusal(stdin, git(dirty))).toStartWith('packages/money/src/a.ts differs');
     expect(await pushRefusal(stdin, git('?? notes.txt\0'))).toBeUndefined();
+  });
+});
+
+describe('the verdict once tsc has run', () => {
+  const HEAD = 'a'.repeat(40);
+  const stdin = `refs/heads/x ${HEAD} refs/heads/x ${'b'.repeat(40)}\n`;
+  const git = (status: string) => async (argv: readonly string[]) => {
+    const line = argv.join(' ');
+    if (line === 'git rev-parse HEAD' || line === `git rev-parse --verify --quiet ${HEAD}^{commit}`)
+      return { ok: true, output: HEAD };
+    if (line.startsWith('git status')) return { ok: true, output: status };
+    return { ok: false, output: 'fatal' };
+  };
+
+  // A fix saved while tsc ran may be what it read: the green build no longer speaks for the commit.
+  test('a green build over a source saved meanwhile is refused', async () => {
+    expect(await afterBuild(0, stdin, git(' M packages/money/src/a.ts\0'))).toEqual({
+      code: 1,
+      refused: expect.stringContaining('after the typecheck, packages/money/src/a.ts differs'),
+    });
+  });
+
+  test('a green build over an unchanged tree passes; a red one stays red unasked', async () => {
+    expect(await afterBuild(0, stdin, git(''))).toEqual({ code: 0 });
+    expect(await afterBuild(2, stdin, git(' M packages/money/src/a.ts\0'))).toEqual({ code: 2 });
   });
 });
 
