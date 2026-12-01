@@ -171,7 +171,7 @@ const SOURCE = `(async (selector, timeoutMs, prefer) => {
         // shows more), so when every point of it misses, the parts clipped by the window alone are
         // tried too: the hit test, not the estimate, decides what is pressed.
         const inWindow = fragments.map((f) => clipped(f, { left: 0, top: 0, right: vw, bottom: vh })).filter(Boolean);
-        const passes = shown.length > 0 ? [shown, inWindow] : [fragments];
+        const passes = shown.length > 0 ? [shown, inWindow] : [inWindow.length > 0 ? inWindow : fragments];
         for (const parts of passes) {
           for (const part of parts) {
             for (const [x, y] of points(part)) {

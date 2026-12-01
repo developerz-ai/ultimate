@@ -447,4 +447,26 @@ describe('pointerProbe edge cases', () => {
     expect('blocked' in answer && answer.blocked).toContain('<iframe#embed>');
     expect('blocked' in answer && answer.blocked).toContain('not searched');
   });
+
+  test('a target the ancestor clip leaves nothing of is pressed on the strip the window shows', async () => {
+    // A static overflow-hidden ancestor whose box misses the target entirely (the target is fixed,
+    // so it is not really clipped by it), and a target that starts above the window.
+    const clipper = pane(
+      'clipper',
+      { left: 0, top: 300, width: 100, height: 100 },
+      { x: 'hidden', y: 'hidden' },
+    );
+    const fixed: Box = { left: 0, top: -500, width: 100, height: 600 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => fixed);
+        el.parentElement = clipper;
+        return { target: () => el, hit: (_f, t, _x, y) => (y >= 0 ? t : null) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [50, 50] });
+  });
 });
