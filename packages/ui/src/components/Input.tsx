@@ -37,6 +37,10 @@ export interface InputProps {
   autocomplete?: string | undefined;
   inputmode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email' | 'url' | 'search' | undefined;
   maxlength?: number | undefined;
+  /** The fewest characters the browser accepts, checked before the form posts. */
+  minlength?: number | undefined;
+  /** A regular expression the whole value must match, checked by the browser before the post. */
+  pattern?: string | undefined;
   /** Non-interactive adornments; keep them icons or units, never controls. */
   prefix?: JSX.Element | undefined;
   suffix?: JSX.Element | undefined;
@@ -74,6 +78,8 @@ export function Input(props: InputProps): JSX.Element {
         autocomplete={props.autocomplete}
         inputmode={props.inputmode}
         maxlength={props.maxlength}
+        minlength={props.minlength}
+        pattern={props.pattern}
         aria-label={props['aria-label']}
         aria-describedby={props['aria-describedby']}
         aria-invalid={ariaBool(props['aria-invalid'])}

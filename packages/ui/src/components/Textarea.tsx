@@ -23,6 +23,8 @@ export interface TextareaProps {
   autofocus?: boolean | undefined;
   readonly?: boolean | undefined;
   maxlength?: number | undefined;
+  /** The fewest characters the browser accepts, checked before the form posts. */
+  minlength?: number | undefined;
   autoGrow?: boolean | undefined;
   class?: string | undefined;
   'aria-label'?: string | undefined;
@@ -54,6 +56,7 @@ export function Textarea(props: TextareaProps): JSX.Element {
       autofocus={props.autofocus === true ? true : undefined}
       readonly={props.readonly === true}
       maxlength={props.maxlength}
+      minlength={props.minlength}
       aria-label={props['aria-label']}
       aria-describedby={props['aria-describedby']}
       aria-invalid={ariaBool(props['aria-invalid'])}

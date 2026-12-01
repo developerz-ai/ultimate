@@ -25,6 +25,7 @@ import {
   togglePage,
 } from './row-selection';
 import styles from './selection-control.module.scss';
+import { thunk } from './thunk';
 
 /** A list's selection: what each row's box posts, what is selected, and the bar's actions. */
 export interface ListSelection<Item> {
@@ -53,6 +54,12 @@ export interface ListSelection<Item> {
    * and ignores the row keys beside it.
    */
   readonly matching?: SelectionMatching | undefined;
+  /**
+   * Whether the reader may act on this row. A row answering false draws an empty selection cell,
+   * is left out of the tick-all box, Ctrl/Cmd+A and the Shift range, and posts nothing. Absent,
+   * every row is selectable. Read again when the row's object changes.
+   */
+  readonly selectable?: ((item: Item) => boolean) | undefined;
   /** The bulk actions, in the bar. */
   readonly actions?: JSX.Element | undefined;
 }
@@ -69,6 +76,12 @@ function sharedNameError(name: string): UiError {
   });
 }
 
+/** One row on screen: its key and the item the caller's callbacks read. */
+export interface SelectionRow<Item> {
+  readonly key: string;
+  readonly item: Item;
+}
+
 export interface SelectionControls<Item> {
   /** A row's box; `item` is read inside the label, so a new object under the key relabels it. */
   box(item: () => Item, key: string): JSX.Element;
@@ -80,12 +93,13 @@ export interface SelectionControls<Item> {
 }
 
 /**
- * Call once in the component body. `visible` is the keys on screen, in reading order; `settled`
+ * Call once in the component body. `visible` is the rows on screen, in reading order, those
+ * `selection.selectable` refuses included; the controls count only the others. `settled`
  * false (a first page in flight) holds the prune, so a load never empties the selection.
  */
 export function selectionControls<Item>(
   selection: () => ListSelection<Item> | undefined,
-  visible: () => readonly string[],
+  visible: () => readonly SelectionRow<Item>[],
   settled: () => boolean,
 ): SelectionControls<Item> {
   const ui = useUi();
@@ -100,7 +114,12 @@ export function selectionControls<Item>(
 
   const current = (): RowSelection => selection()?.value ?? NO_SELECTION;
   // Once per list, not once per row: every box and the tick-all box read the same answers.
-  const keys = rt.createMemo(visible);
+  const keys = rt.createMemo((): readonly string[] => {
+    const canSelect = selection()?.selectable;
+    return visible()
+      .filter((row) => canSelect === undefined || canSelect(row.item))
+      .map((row) => row.key);
+  });
   /** What the boxes show: never a key that left the list, never another filter's "all". */
   const shown = rt.createMemo(
     (): RowSelection => pruneSelection(current(), keys(), selection()?.matching?.filter),
@@ -179,7 +198,8 @@ export function selectionControls<Item>(
 
   const box = (item: () => Item, key: string): JSX.Element => {
     const callbacks = selection()?.onChange !== undefined;
-    return (
+    const canSelect = selection()?.selectable;
+    const control = (
       <input
         type="checkbox"
         class={styles['box']}
@@ -193,6 +213,11 @@ export function selectionControls<Item>(
         onKeyDown={callbacks ? (event: BoxKeyEvent) => onKeyDown(key, event) : undefined}
       />
     );
+    if (canSelect === undefined) return control;
+    // Built once and shown or hidden: a row whose object changes under its key can gain or lose
+    // its box without the box, or the focus on it, being rebuilt.
+    const allowed = rt.createMemo(() => canSelect(item()));
+    return thunk(() => (allowed() ? control : null));
   };
 
   /** `indeterminate` is a property with no attribute: set here, beside ARIA's "mixed". */

@@ -420,3 +420,55 @@ describe('a row that left the list leaves the selection', () => {
     dispose();
   });
 });
+
+describe('DataTable selection: a row the reader may not act on', () => {
+  const seen: RowSelection[] = [];
+  const locked = { selectable: (row: Row): boolean => row.id !== 'r2' };
+  const live = (value: RowSelection): RenderNode[] => {
+    seen.length = 0;
+    return table({ ...locked, value, onChange: (next: RowSelection) => seen.push(next) });
+  };
+
+  test('a refused row draws no box, scripting off, and the others still post', () => {
+    const nodes = table(locked);
+    expect(boxes(nodes).map((node) => node.props['value'])).toEqual(['r1', 'r3']);
+    expect(byTag(nodes, 'tr').filter((node) => node.props['data-row'] !== undefined)).toHaveLength(
+      3,
+    );
+  });
+
+  test('a refused row draws no box in callback mode either', () => {
+    expect(boxes(live(NO_SELECTION)).map((node) => node.props['value'])).toEqual(['r1', 'r3']);
+  });
+
+  test('the tick-all box and Ctrl+A tick only the rows that may be selected', () => {
+    const nodes = live(NO_SELECTION);
+    fire(pageBoxOf(nodes), 'onClick', { currentTarget: {} });
+    expect(seen.at(-1)).toEqual({ kind: 'keys', keys: ['r1', 'r3'] });
+    fire(boxFor(nodes, 'r1'), 'onKeyDown', { ...key('a'), ctrlKey: true });
+    expect(seen.at(-1)).toEqual({ kind: 'keys', keys: ['r1', 'r3'] });
+  });
+
+  test('a Shift range steps over the refused row', () => {
+    const nodes = live(NO_SELECTION);
+    fire(boxFor(nodes, 'r1'), 'onClick', { shiftKey: false, currentTarget: {} });
+    fire(boxFor(nodes, 'r3'), 'onClick', { shiftKey: true, currentTarget: {} });
+    expect(seen.at(-1)).toEqual({ kind: 'keys', keys: ['r1', 'r3'] });
+  });
+
+  test('the count excludes a refused row, and a selected key that became refused is pruned', () => {
+    expect(statusText(live({ kind: 'keys', keys: ['r1', 'r2'] }))).toBe(
+      text(UI_KEYS.selectionCount, 1),
+    );
+  });
+
+  test('a table whose every row is refused has a disabled tick-all box', () => {
+    const nodes = table({ selectable: () => false, onChange: () => {} });
+    expect(boxes(nodes)).toHaveLength(0);
+    expect(pageBoxOf(nodes).props['disabled']).toBe(true);
+  });
+
+  test('absent, every row is selectable', () => {
+    expect(boxes(table({}))).toHaveLength(3);
+  });
+});
