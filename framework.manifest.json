@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "70dfe55f2d9f79e69b6cede67760a7b8b31120a461351f09f023dcfeebbc432d",
+  "buildId": "2941a3a055459702fb0ca260b18341a815f66732d9d2fcce99e8c8783ed88230",
   "tiers": {
     "0": [
       "core",
@@ -6758,6 +6758,16 @@
     },
     {
       "code": "X_TEST_PROPERTY_FAILED",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_PUSH_NO_ACTIVE_WORKER",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_PUSH_WORKER_AMBIGUOUS",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
     },

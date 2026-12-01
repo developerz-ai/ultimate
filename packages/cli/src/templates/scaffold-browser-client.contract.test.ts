@@ -3,12 +3,13 @@
 // test` process, in a sandbox that borrows the workspace's installed packages.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun has no API for a directory, a temporary one or a symlink (`mkdirSync`, `mkdtempSync`, `symlinkSync`).
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+// why: Bun has no API for a directory or a temporary one (`mkdirSync`, `mkdtempSync`).
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path joiner; `Bun.write` and `Bun.spawn` take a path already joined.
 import { join, resolve } from 'node:path';
+import { linkOnce } from '../link-fixture';
 import { browserClientFiles } from './scaffold-browser-client';
 
 const ROOT = resolve(import.meta.dir, '../../../..');
@@ -20,7 +21,7 @@ async function runEmitted(): Promise<{ readonly exitCode: number; readonly outpu
   // `node_modules/@ultimat3`. Each resolves its own dependencies from where it really lives.
   mkdirSync(join(dir, 'node_modules', '@ultimat3'), { recursive: true });
   for (const name of ['action', 'query', 'testing']) {
-    symlinkSync(join(ROOT, 'packages', name), join(dir, 'node_modules', '@ultimat3', name), 'dir');
+    linkOnce(join(ROOT, 'packages', name), join(dir, 'node_modules', '@ultimat3', name));
   }
   for (const example of [false, true]) {
     for (const file of browserClientFiles(example)) {

@@ -33,6 +33,15 @@ export interface FakeOptions {
    * enforcing the cut after the page already reads `navigator.onLine === false`.
    */
   readonly netLag?: number;
+  /**
+   * What `ServiceWorker.enable` reports on the session it is sent to: Chrome's two events, each
+   * array in one, AFTER the enable has answered — as measured, so nothing may read the report off
+   * the answer.
+   */
+  readonly serviceWorkers?: {
+    readonly registrations: readonly unknown[];
+    readonly versions: readonly unknown[];
+  };
 }
 
 interface Page {
@@ -65,6 +74,8 @@ export function fake(options: FakeOptions = {}): {
   asked(session: string): Promise<void>;
   /** The page applies the condition last sent to it, answering every confirmation it now meets. */
   apply(session: string): void;
+  /** Resolves once `session` has reported its service workers, after `ServiceWorker.enable`. */
+  reported(session: string): Promise<void>;
 } {
   const {
     held = new Set<string>(),
@@ -124,6 +135,14 @@ export function fake(options: FakeOptions = {}): {
       }
       if (sessionId === undefined) return Promise.resolve({ result: {} });
       if (method === 'Runtime.runIfWaitingForDebugger') signal(`released:${sessionId}`).resolve();
+      const workers = options.serviceWorkers;
+      if (method === 'ServiceWorker.enable' && workers !== undefined) {
+        setTimeout(() => {
+          emit('ServiceWorker.workerRegistrationUpdated', workers, sessionId);
+          emit('ServiceWorker.workerVersionUpdated', workers, sessionId);
+          signal(`reported:${sessionId}`).resolve();
+        }, 0);
+      }
       if (method === 'Network.emulateNetworkConditions') {
         page(sessionId).next = params['offline'] !== true;
         if (lag === 'at-once') apply(sessionId);
@@ -205,5 +224,6 @@ export function fake(options: FakeOptions = {}): {
     released: (session) => signal(`released:${session}`).promise,
     asked: (session) => signal(`asked:${session}`).promise,
     apply,
+    reported: (session) => signal(`reported:${session}`).promise,
   };
 }
