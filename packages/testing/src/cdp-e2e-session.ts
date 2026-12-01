@@ -7,6 +7,7 @@ import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { E2eTab } from './cdp-e2e-page';
 import { cdpE2eTab } from './cdp-e2e-page';
+import { pushDelivery } from './cdp-e2e-push';
 import { isNetworkProbe, networkAgrees } from './cdp-network-probe';
 import { offlineScripts } from './cdp-offline-script';
 import { registerSessionPort } from './cdp-ports';
@@ -365,10 +366,16 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     sockets: () => [...sockets],
     requests: () => [...requests],
   };
-  // What `newBrowserContext(session)` drives: a tab opened into another profile, attached as these.
+  // What `newBrowserContext(session)` drives: a tab opened into another profile, attached as these;
+  // and what `deliverPush(session)` does, watching the registrations from its first call.
   registerSessionPort(handle, {
     connection,
     openTab: (browserContextId) => openTab(browserContextId),
+    deliverPush: pushDelivery({
+      connection,
+      pageSessions: () => [...pages.values()],
+      timeoutMs: options.loadTimeoutMs,
+    }),
   });
   return handle;
 }

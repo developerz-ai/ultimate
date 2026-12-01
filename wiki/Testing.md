@@ -419,6 +419,21 @@ await invitee.close();
 | `newBrowserContext(session)` | `Target.createBrowserContext`: `{ id, newTab(), close() }`. Its tabs are attached, configured (offline switch, init scripts, `Accept-Language`) and audited as `session.newTab()`'s are; `close()` disposes every tab in it |
 | a tab or session the harness did not build | `X_TEST_FIXTURE_UNAVAILABLE`, naming what it needs |
 
+## A push message in the e2e browser
+
+`As of 2026-11`. `deliverPush(session, { origin, data, timeoutMs? })` runs the `push` listener of the service worker a page registered on `origin`, with `event.data.text() === data`: no push service, no subscription, no VAPID keys. It resolves the registration from what Chrome's `ServiceWorker` domain reports (not deleted, scope on `origin`, a version `activated`) and waits up to `timeoutMs` (default: the session's load budget) for one still activating — `navigator.serviceWorker.ready` can resolve while the worker is still `activating`. None by then is `X_TEST_PUSH_NO_ACTIVE_WORKER`, naming every registration the browser reported, and nothing is sent: Chrome accepts a push for an origin or an id it does not know and delivers nothing.
+
+```ts
+import { deliverPush, e2eBaseUrl, e2eBrowser } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/`); // the app registers its worker
+await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
+await deliverPush(session, { origin: new URL(e2eBaseUrl()).origin, data: JSON.stringify({ title: 'Hi' }) });
+```
+
+A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself; without it the listener's `showNotification` rejects and no notification is listed by `registration.getNotifications()`. A free function, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
+
 ## Matchers
 
 Installed by the preload on `expect`.

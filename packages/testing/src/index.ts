@@ -47,6 +47,8 @@ export type { E2eContext } from './cdp-e2e-context';
 export { newBrowserContext } from './cdp-e2e-context';
 export type { CdpE2eTabOptions, E2eTab, TouchPoint } from './cdp-e2e-page';
 export { cdpE2eTab, PRESS_KEYS } from './cdp-e2e-page';
+export type { DeliverPushOptions } from './cdp-e2e-push';
+export { deliverPush } from './cdp-e2e-push';
 export type { CdpE2eSessionOptions, E2eSession } from './cdp-e2e-session';
 export { cdpE2eSession } from './cdp-e2e-session';
 export type {
@@ -155,6 +157,7 @@ export {
   NetworkOfflineError,
   NetworkSealedError,
   NondeterministicError,
+  PushNoActiveWorkerError,
   RegistryLeakError,
   TestDatabaseUnavailableError,
 } from './errors';

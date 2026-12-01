@@ -1,6 +1,11 @@
 // The X_* codes owned by @ultimat3/testing. A test failure has to be as actionable as a runtime
 // failure — the fix line here is the mock to add, the service to start, or the seed to freeze.
-import { registerErrorCodes, UltimateError } from '@ultimat3/core';
+import {
+  registerErrorCodes,
+  renderCauseValue,
+  renderFixLiteral,
+  UltimateError,
+} from '@ultimat3/core';
 
 // `X_TEST_REGISTRY_LEAK` is declared below, in this registry; its message lives beside it.
 export { RegistryLeakError } from './registry-leak-error';
@@ -84,6 +89,7 @@ export const TESTING_ERROR_CODES = [
   'X_TEST_ISLAND_BUILD_REUSED',
   'X_DRILL_TEARDOWN_FAILED',
   'X_QUERY_PLAN_OVER_BUDGET',
+  'X_TEST_PUSH_NO_ACTIVE_WORKER',
 ] as const;
 
 export type TestingErrorCode = (typeof TESTING_ERROR_CODES)[number];
@@ -171,6 +177,7 @@ export const TESTING_ERROR_TITLES: Readonly<Record<TestingErrorCode, string>> = 
   X_TEST_ISLAND_BUILD_REUSED: 'an island builder answered the shipped build with the coverage one',
   X_DRILL_TEARDOWN_FAILED: 'a fault drill could not drop its scratch database',
   X_QUERY_PLAN_OVER_BUDGET: 'a query plan exceeds the budget the test set',
+  X_TEST_PUSH_NO_ACTIVE_WORKER: 'deliverPush found no active service worker for the origin',
 };
 
 // Titles must be registered for `format()` to render the contract's first line. Every code above is
@@ -461,6 +468,31 @@ export class NetworkRaceError extends UltimateError {
       code: 'X_TEST_NETWORK_RACE',
       cause: 'sealed network lost its original fetch mid-request',
       fix: 'await Promise.allSettled(inFlight)   // before unsealNetwork(): no request from the same test may still be in flight',
+    });
+  }
+}
+
+/**
+ * `deliverPush(session, { origin })` found no service worker to deliver to: no registration on that
+ * origin that is not deleted and has an activated version, by its budget. Refused before
+ * `ServiceWorker.deliverPushMessage` is sent — Chrome accepts that call for an origin or an id it
+ * does not know and delivers nothing, so a silent send would read as a delivered push.
+ */
+export class PushNoActiveWorkerError extends UltimateError {
+  constructor(input: {
+    origin: string;
+    /** Every registration the browser reported: its scope, and `deleted` or its versions' states. */
+    seen: readonly { readonly scopeURL: string; readonly state: string }[];
+    budgetMs: number;
+  }) {
+    const reported =
+      input.seen.length === 0
+        ? 'no registration'
+        : input.seen.map((one) => `${renderCauseValue(one.scopeURL)} (${one.state})`).join(', ');
+    super({
+      code: 'X_TEST_PUSH_NO_ACTIVE_WORKER',
+      cause: `no active service worker on ${renderCauseValue(input.origin)} within ${String(input.budgetMs)}ms; the browser reported ${reported}`,
+      fix: `register one on that origin and await navigator.serviceWorker.ready in a tab, then: await deliverPush(session, { origin: ${renderFixLiteral(input.origin, '<the origin the cause names>')}, data })`,
     });
   }
 }
