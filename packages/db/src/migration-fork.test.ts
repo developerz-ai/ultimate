@@ -241,6 +241,63 @@ describe('migrationFork: two branches', () => {
     expect(namesIn(fork?.merged)).toEqual(['base', 'betas']);
   });
 
+  const indexOn = (name: string): TableDescription =>
+    table('base', {
+      indexes: [{ name, columns: ['id'], unique: false, primary: false, where: null, order: null }],
+    });
+
+  test('an index one branch dropped and the other still records is stale, and merged away', () => {
+    const fork = migrationFork([
+      step(
+        '1_a',
+        'create table "base" (id text); create index "base_id_idx" on "base" ("id");',
+        schema(indexOn('base_id_idx')),
+      ),
+      step('2_left', 'drop index concurrently if exists "base_id_idx";', schema(table('base'))),
+      step(
+        '3_right',
+        'create table "betas" (id text);',
+        schema(indexOn('base_id_idx'), table('betas')),
+      ),
+    ]);
+    expect(fork?.stale).toEqual([
+      { kind: 'index', table: 'base', name: 'base_id_idx', droppedBy: '2_left' },
+    ]);
+    expect(fork?.merged.tables.find((entry) => entry.name === 'base')?.indexes).toEqual([]);
+  });
+
+  test.each([
+    'create index "base_id_idx" on "base" ("id");',
+    'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS base_id_idx ON base (id);',
+  ])('an index built again after its drop is not stale: %s', (up) => {
+    expect(
+      migrationFork([
+        step('1_a', 'create table "base" (id text);', schema(indexOn('base_id_idx'))),
+        step('2_drop', 'drop index "base_id_idx";', schema(table('base'))),
+        step('3_again', up, schema(indexOn('base_id_idx'))),
+      ]),
+    ).toBeUndefined();
+  });
+
+  test('an unnamed build rebuilds nothing by name', () => {
+    const fork = migrationFork([
+      step('1_a', 'create table "base" (id text);', schema(indexOn('base_id_idx'))),
+      step('2_drop', 'drop index "base_id_idx";', schema(table('base'))),
+      step('3_on', 'create index on "base" ("id");', schema(indexOn('base_id_idx'))),
+    ]);
+    expect(fork?.stale.map((entry) => entry.name)).toEqual(['base_id_idx']);
+  });
+
+  test('a sidecar that records the index its own migration dropped is its rebuild, not stale', () => {
+    // The transactional step drops it; the `-- transaction: false` follow-up builds it again.
+    expect(
+      migrationFork([
+        step('1_a', 'create table "base" (id text);', schema(indexOn('base_id_idx'))),
+        step('2_rebuild', 'drop index "base_id_idx";', schema(indexOn('base_id_idx'))),
+      ]),
+    ).toBeUndefined();
+  });
+
   test('a table created again after a drop is not stale', () => {
     expect(
       migrationFork([

@@ -6,7 +6,7 @@
 // sidecar is wrong. Taking it at its word made `drift` ask for a second `create table`.
 
 import type { SchemaDescription } from './introspect';
-import { apply, byName, type Fold, key, overlay, partsOf } from './migration-fork-fold';
+import { apply, byName, type Fold, indexKey, key, overlay, partsOf } from './migration-fork-fold';
 import { forkEventsOf } from './migration-fork-sql';
 import type { Migration } from './migration-ledger';
 
@@ -22,7 +22,7 @@ export interface ForkLoss {
 
 /** Dropped by the chain, still in the newest sidecar. */
 export interface ForkStale {
-  readonly kind: 'table' | 'column';
+  readonly kind: 'table' | 'column' | 'index';
   readonly table: string;
   readonly name: string;
   readonly droppedBy: string;
@@ -77,7 +77,7 @@ function lostFrom(fold: Fold, newest: SchemaDescription, newestId: string): read
   return lost;
 }
 
-function staleFrom(fold: Fold, newest: SchemaDescription): readonly ForkStale[] {
+function staleFrom(fold: Fold, newest: SchemaDescription, newestId: string): readonly ForkStale[] {
   const stale: ForkStale[] = [];
   for (const table of newest.tables) {
     const droppedTable = fold.gone.get(key('table', table.name, table.name));
@@ -90,6 +90,11 @@ function staleFrom(fold: Fold, newest: SchemaDescription): readonly ForkStale[] 
       const droppedBy = fold.gone.get(key('column', table.name, column.name));
       if (droppedBy === undefined) continue;
       stale.push({ kind: 'column', table: table.name, name: column.name, droppedBy });
+    }
+    for (const index of table.indexes) {
+      const droppedBy = fold.gone.get(indexKey(index.name));
+      if (droppedBy === undefined || droppedBy === newestId) continue;
+      stale.push({ kind: 'index', table: table.name, name: index.name, droppedBy });
     }
   }
   return stale;
@@ -127,7 +132,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     overlay(fold, migration.snapshot, migration.id);
   }
   const lost = lostFrom(fold, newest.snapshot, newest.id);
-  const stale = staleFrom(fold, newest.snapshot);
+  const stale = staleFrom(fold, newest.snapshot, newest.id);
   if (lost.length === 0 && stale.length === 0 && fold.collisions.length === 0) return undefined;
   const views = [...fold.views.values()].sort(byName);
   return {

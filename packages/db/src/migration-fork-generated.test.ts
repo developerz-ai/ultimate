@@ -74,6 +74,8 @@ const LIFE: readonly (readonly EntityDescriptionLike[])[] = [
   ],
   [entity('posts', { columns: [ID, NOTE] })],
   [entity('posts', { columns: [ID, NOTE], indexes: [index('posts_note_idx', ['note'])] })],
+  // Widened: the old index dropped and a new one built, both in the concurrent follow-up.
+  [entity('posts', { columns: [ID, NOTE], indexes: [index('posts_note_id_idx', ['note', 'id'])] })],
   [entity('posts', { columns: [ID, NOTE], invariants: [NOTE_CHECK] })],
   [entity('posts', { columns: [ID, NOTE] }), entity('owners')],
   [entity('posts', { columns: [ID, NOTE, OWNER] }), entity('owners')],
@@ -109,4 +111,56 @@ test('a chain the generator wrote in a straight line is never a fork, at any poi
     current = (followUp ?? generated).snapshot;
     expect({ at, fork: migrationFork(chain) }).toEqual({ at, fork: undefined });
   });
+});
+
+/** One `generateMigration` from `current`, and its follow-up when it has one, as chain steps. */
+const generatedSteps = (
+  entities: readonly EntityDescriptionLike[],
+  current: SchemaDescription,
+  name: string,
+  first: number,
+): readonly Migration[] => {
+  const generated = generateMigration({
+    entities,
+    current,
+    name,
+    allowDestructive: true,
+    rollingUnsafe: true,
+  });
+  const steps = [asStep(generated, first)];
+  if (generated.followUp !== undefined) steps.push(asStep(generated.followUp, first + 1));
+  return steps;
+};
+
+// #1478: one branch widens an index (drops `t_a_idx`, builds `t_a_b_idx`), another adds a table
+// from the same parent. The merge must replay the drop as well as the build, or the next `x db gen`
+// drops `t_a_idx` again in a migration of its own.
+test('a fork where one branch dropped an index merges to what the chain builds, owing no migration', () => {
+  const a = column('a');
+  const b = column('b');
+  const parent = [entity('t', { columns: [ID, a, b], indexes: [index('t_a_idx', ['a'])] })];
+  const widened = [entity('t', { columns: [ID, a, b], indexes: [index('t_a_b_idx', ['a', 'b'])] })];
+  const base = generatedSteps(parent, { tables: [] }, 'parent', 0);
+  const from = base.at(-1)?.snapshot ?? expect.unreachable('the parent records a snapshot');
+  const left = generatedSteps(widened, from, 'widen index', base.length);
+  const right = generatedSteps([...parent, entity('u')], from, 'add u', base.length + left.length);
+  const fork = migrationFork([...base, ...left, ...right]);
+  if (fork === undefined) return expect.unreachable('the right branch never heard of t_a_b_idx');
+  expect(fork.lost.map((entry) => [entry.kind, entry.name])).toEqual([['index', 't_a_b_idx']]);
+  expect(fork.stale.map((entry) => [entry.kind, entry.name])).toEqual([['index', 't_a_idx']]);
+  const merged = fork.merged.tables.find((table) => table.name === 't');
+  expect(merged?.indexes.map((entry) => entry.name)).toEqual(['t_a_b_idx']);
+  // The repair is the whole answer: the merged app against the merged sidecar diffs to nothing.
+  const next = generateMigration({
+    entities: [...widened, entity('u')],
+    current: fork.merged,
+    name: 'after merge',
+    allowDestructive: true,
+    rollingUnsafe: true,
+  });
+  expect(next.up.trim()).toBe('');
+  const repaired = [...base, ...left, ...right].map((step) =>
+    step.id === fork.newest ? { ...step, snapshot: fork.merged } : step,
+  );
+  expect(migrationFork(repaired)).toBeUndefined();
 });

@@ -19,13 +19,20 @@ export interface Fold {
   readonly tables: Map<string, TableDescription>;
   readonly views: Map<string, ViewDescription>;
   readonly recordedBy: Map<string, string>;
-  /** Tables and columns only: an index's `create` may sit in a later concurrent step. */
+  /**
+   * What an `up` removed, by the migration that removed it. An index is keyed by name alone (unique
+   * per schema, and `drop index` names no table), and its own migration's sidecar may still record
+   * it — rebuilt by a `create` in a later concurrent step — so only a LATER sidecar is held to it.
+   */
   readonly gone: Map<string, string>;
   readonly collisions: ForkCollision[];
 }
 
 export const key = (kind: ForkObjectKind, table: string, name: string): string =>
   `${kind}\0${table}\0${name}`;
+
+/** An index's `gone` key: by name, since `drop index` names no table. */
+export const indexKey = (name: string): string => key('index', '', name);
 
 export const byName = <T extends { readonly name: string }>(a: T, b: T): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
@@ -134,7 +141,11 @@ export function apply(fold: Fold, event: ForkEvent, id: string): void {
     case 'drop-constraint':
       if (altered !== undefined) fold.tables.set(event.table, dropConstraint(altered, event.name));
       return;
+    case 'create-index':
+      fold.gone.delete(indexKey(event.name));
+      return;
     case 'drop-index':
+      fold.gone.set(indexKey(event.name), id);
       mapTables(fold, (table) => ({
         ...table,
         indexes: withoutNamed(table.indexes, event.name),
@@ -166,11 +177,21 @@ function mergedColumns(
     : columns.map((column, index) => ({ ...column, position: index + 1 }));
 }
 
-function overlayTable(fold: Fold, next: TableDescription): TableDescription {
+/** An index an earlier migration dropped and no `create` since rebuilt: this sidecar predates it. */
+const droppedBefore = (fold: Fold, name: string, id: string): boolean => {
+  const by = fold.gone.get(indexKey(name));
+  return by !== undefined && by !== id;
+};
+
+function overlayTable(fold: Fold, next: TableDescription, id: string): TableDescription {
   const kept = next.columns.filter(
     (column) => !fold.gone.has(key('column', next.name, column.name)),
   );
-  const stated = kept.length === next.columns.length ? next : { ...next, columns: kept };
+  const built = next.indexes.filter((index) => !droppedBefore(fold, index.name, id));
+  const stated =
+    kept.length === next.columns.length && built.length === next.indexes.length
+      ? next
+      : { ...next, columns: kept, indexes: built };
   const held = fold.tables.get(next.name);
   if (held === undefined) return stated;
   const checks: readonly CheckDescription[] = union(held.checks ?? [], stated.checks ?? []);
@@ -196,7 +217,7 @@ export const partsOf = (table: TableDescription) =>
 export function overlay(fold: Fold, snapshot: SchemaDescription, id: string): void {
   for (const next of snapshot.tables) {
     if (fold.gone.has(key('table', next.name, next.name))) continue;
-    const table = overlayTable(fold, next);
+    const table = overlayTable(fold, next, id);
     fold.tables.set(next.name, table);
     const tableKey = key('table', next.name, next.name);
     if (!fold.recordedBy.has(tableKey)) fold.recordedBy.set(tableKey, id);

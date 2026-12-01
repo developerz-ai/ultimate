@@ -18,6 +18,7 @@ export type ForkEvent =
     }
   | { readonly op: 'drop-column'; readonly table: string; readonly column: string }
   | { readonly op: 'drop-constraint'; readonly table: string; readonly name: string }
+  | { readonly op: 'create-index'; readonly name: string }
   | { readonly op: 'drop-index'; readonly name: string }
   | { readonly op: 'drop-view'; readonly name: string };
 
@@ -105,9 +106,23 @@ function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
   }));
 }
 
+/** `create [unique] index [concurrently] [if not exists] <name> on …`; an unnamed one is none. */
+function createIndexEvents(tokens: readonly string[]): readonly ForkEvent[] {
+  const indexAt = isWord(tokens[1], 'unique') ? 2 : 1;
+  if (!isWord(tokens[indexAt], 'index')) return [];
+  const { at } = pastGuard(
+    tokens,
+    isWord(tokens[indexAt + 1], 'concurrently') ? indexAt + 2 : indexAt + 1,
+  );
+  const named = isWord(tokens[at], 'on') ? undefined : qualifiedNameAt(tokens, at);
+  return named === undefined ? [] : [{ op: 'create-index', name: named.name }];
+}
+
 function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
   if (isWord(tokens[0], 'drop')) return dropEvents(tokens);
   if (isWord(tokens[0], 'create')) {
+    const index = createIndexEvents(tokens);
+    if (index.length > 0) return index;
     const tableAt = isWord(tokens[1], 'unlogged') ? 2 : 1;
     if (!isWord(tokens[tableAt], 'table')) return [];
     const { at, guarded } = pastGuard(tokens, tableAt + 1);
