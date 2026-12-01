@@ -1,0 +1,3 @@
+### Fixed
+
+- A thrown error's declared `meta` reaches the MCP caller. A tool that throws a framework error whose code declares `problemMeta` now answers its `isError` result with `structuredContent: { code, meta }` and that JSON in a second text block, after the rendered error text, which is unchanged. The keys are the ones the HTTP problem document carries for the same throw, read through `toProblem`: an undeclared key, a value JSON cannot carry, a framework code's meta and an unclassified failure's meta stay out, as they do over HTTP. Before, MCP dropped `meta` entirely, so a refusal whose value was `meta.retry_with` told the agent to retry with a call it never received.
