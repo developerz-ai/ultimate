@@ -139,6 +139,17 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     expect(value).toEqual([{ name: 'one' }]);
   });
 
+  test('a provider setting beyond row security its own frames even an open read: it may change the answer', async () => {
+    settings = { 'x.tenant': A, 'app.region': 'eu' };
+    const { texts, value } = await sent(() =>
+      db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
+    );
+    expect(texts[0]).toBe('BEGIN READ ONLY');
+    expect(texts).toContain('select name from x_rsc_open where id = $1');
+    expect(texts.at(-1)).toBe('COMMIT');
+    expect(value).toEqual([{ name: 'one' }]);
+  });
+
   test('a bare read of a guarded table is framed, the settings riding the BEGIN, bound in telemetry', async () => {
     settings = { 'x.tenant': A };
     const { texts, values, value } = await sent(guardedCount);
@@ -366,7 +377,9 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     expect(before.texts).toEqual(['select id from x_rsc_open order by id']);
     // The one pooled session (`max: 1`) now resolves `x_rsc_open` to a view over the guarded table.
     await db().execute(
-      raw('create temp view x_rsc_open as select id, org_id::text as name from x_rsc_guarded'),
+      raw(
+        'create /* shadow */ or replace temp view x_rsc_open as select id, org_id::text as name from x_rsc_guarded',
+      ),
     );
     try {
       expect((await rowSecurityReachOf(app)).guarded.has('x_rsc_open')).toBe(true);

@@ -5,14 +5,27 @@
 
 import type { DbClient } from './client';
 import { isPlainRead } from './replica-route';
+import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
 import { type RowSecurityReach, reachesRowSecurity } from './row-security-reach';
 import type { SqlFragment } from './sql';
+import { stripSqlNoise } from './sql-noise';
 import { statementVerb } from './statement-shape';
 import { currentTx, withTransaction } from './transaction';
 import { transactionSettings } from './transaction-settings';
 
-/** A statement creating a temporary relation (`create temp view`, `create temporary table`). */
-const TEMPORARY = /\bcreate\s+(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
+/**
+ * A statement creating a temporary relation (`create temp view`, `create or replace temporary
+ * view`, `create global temp table`), read with comments and literals blanked.
+ */
+const TEMPORARY = /\bcreate\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
+const MAY_BE_TEMPORARY = /temp/i;
+
+/**
+ * The only settings a skipped framing loses that it may lose: row security's own, which a read of
+ * open tables never consults. Any other setting a provider adds (`search_path`, …) can change what
+ * a bare read answers, so a statement is framed whenever the provider sets one.
+ */
+const ROW_SECURITY_SETTINGS: ReadonlySet<string> = new Set([TENANT_SETTING, CROSS_TENANT_SETTING]);
 
 const SENDS: ReadonlySet<PropertyKey> = new Set(['query', 'one', 'execute']);
 
@@ -54,10 +67,15 @@ export function rowSecureClientWithReach<C extends DbClient>(
   // created through this client, the catalog reading is never trusted again by it.
   let temporary = false;
   const wrapped = <T>(text: string, send: (client: DbClient) => Promise<T>): Promise<T> => {
-    if (!temporary && TEMPORARY.test(text)) temporary = true;
-    if (currentTx() !== undefined || transactionSettings() === undefined) return send(inner);
+    if (!temporary && MAY_BE_TEMPORARY.test(text) && TEMPORARY.test(stripSqlNoise(text))) {
+      temporary = true;
+    }
+    const settings = transactionSettings();
+    if (currentTx() !== undefined || settings === undefined) return send(inner);
     if (CONTROL.has(statementVerb(text))) return send(inner);
-    if (!reachesRowSecurity(text, temporary ? undefined : reach())) return send(inner);
+    const onlyRowSecurity = Object.keys(settings).every((name) => ROW_SECURITY_SETTINGS.has(name));
+    const judged = onlyRowSecurity && !temporary ? reach() : undefined;
+    if (!reachesRowSecurity(text, judged)) return send(inner);
     // `client: inner`, never this proxy: the BEGIN must pin a connection of the real pool. A plain
     // read is `READ ONLY`, so it does not mark a `withReplicaReads` scope as having written.
     return withTransaction((tx) => send(tx), { client: inner, readOnly: isPlainRead(text) });
