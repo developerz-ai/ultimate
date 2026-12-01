@@ -140,9 +140,24 @@ const descendantsSql = (tables: readonly string[]): string =>
   ']::text[]) added, pg_partition_tree(to_regclass(added)) tree WHERE tree.level > 0';
 
 /**
+ * A name placed in prose or in a `--` comment: a control character (a line break ends the comment,
+ * so the rest of the name would run as SQL) or a line separator is shown as `\uXXXX`, and a literal
+ * backslash as `\\`, so a name spelled `\u000a` never reads as one holding a line break. A name in
+ * a statement is not this: it is the `regclass` text, which Postgres itself quotes.
+ */
+const visible = (name: string): string =>
+  Array.from(name, (char) => {
+    const code = char.charCodeAt(0);
+    const control =
+      code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
+    if (control) return `\\u${code.toString(16).padStart(4, '0')}`;
+    return char === '\\' ? '\\\\' : char;
+  }).join('');
+
+/**
  * A partitioned entity with a partition that reaches no WAL: no publication change fixes it. An
  * UNLOGGED one can be made logged; a foreign table cannot (`SET LOGGED` is refused for it), so it
- * is dropped and replaced.
+ * is replaced in a reviewed migration.
  */
 const unpublishablePartitions = (
   rows: readonly (readonly (string | null)[])[],
@@ -150,8 +165,10 @@ const unpublishablePartitions = (
   const unlogged = rows.filter((row) => row[1] === 'u').map((row) => row[0] ?? '');
   const foreign = rows.filter((row) => row[1] === 'x').map((row) => row[0] ?? '');
   const parts = [
-    ...(unlogged.length > 0 ? [`UNLOGGED partitions (${unlogged.join(', ')})`] : []),
-    ...(foreign.length > 0 ? [`foreign-table partitions (${foreign.join(', ')})`] : []),
+    ...(unlogged.length > 0 ? [`UNLOGGED partitions (${unlogged.map(visible).join(', ')})`] : []),
+    ...(foreign.length > 0
+      ? [`foreign-table partitions (${foreign.map(visible).join(', ')})`]
+      : []),
   ];
   // An UNLOGGED partition is made logged in place. A foreign table cannot be, and dropping it
   // first would leave its range with no partition, so no statement is emitted for it: the
@@ -159,7 +176,7 @@ const unpublishablePartitions = (
   const fixes = unlogged.map((name) => `ALTER TABLE ${name} SET LOGGED;`);
   const replace =
     foreign.length > 0
-      ? `replace ${foreign.join(', ')} with a regular partition of the same bounds in a reviewed migration (a bare DROP leaves its range with no partition), then `
+      ? `replace ${foreign.map(visible).join(', ')} with a regular partition of the same bounds in a reviewed migration (a bare DROP leaves its range with no partition), then `
       : '';
   return new ReplicationFailedError({
     stage: 'preflight',
