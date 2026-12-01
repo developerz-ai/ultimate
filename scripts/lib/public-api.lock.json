@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "31.59.0",
+  "version": "31.60.0",
   "entries": {
     "@ultimat3/action": {
       "ACTION_ANSWER_COOKIE": {"hash":"0e5d26d4d453af41","shape":{"kind":"declaration","keyword":"const","head":"0e5d26d4"}},
@@ -1116,6 +1116,7 @@
       "ResolvedGrant": {"hash":"34fdbbb45ec7051a","shape":{"kind":"members","head":"82205e27","members":{"clientId":"1fb0a448","grantId":"?6c665e22","resource":"c380b02d","scopes":"47132e93","subject":"1fb0a448"}}},
       "RevokeInviteInput": {"hash":"19ceb465a57e69a1","shape":{"kind":"members","head":"66eeef1b","members":{"email":"1fb0a448","orgId":"1fb0a448","reason":"1fb0a448"}}},
       "RevokedInvite": {"hash":"f3b4d42dd117c708","shape":{"kind":"members","head":"a6cdd020","members":{"memberRemoved":"a001763a","sessionsRevoked":"4e57c805"}}},
+      "SESSION_WITH_USER_COLUMNS": {"hash":"0ebfcbd3eb5ef73c","shape":{"kind":"declaration","keyword":"const","head":"0ebfcbd3"}},
       "SIGN_OUT_CLEAR_SITE_DATA": {"hash":"9ca3e4da679217cb","shape":{"kind":"declaration","keyword":"const","head":"9ca3e4da"}},
       "SQL_AUTH_LIMIT_TABLES": {"hash":"e9715902297f1358","shape":{"kind":"declaration","keyword":"const","head":"e9715902"}},
       "SQL_AUTH_SERVER_TABLES": {"hash":"4751d0e789cbab6a","shape":{"kind":"declaration","keyword":"const","head":"4751d0e7"}},
@@ -1131,6 +1132,7 @@
       "SessionRuntime": {"hash":"c0109b205542a322","shape":{"kind":"members","head":"a0bdbc6d","members":{"clock":"5a6c9eb0","policy":"38ee8b2e","store":"5e6f8e0a"}}},
       "SessionStore": {"hash":"06f1532863bc17c0","shape":{"kind":"members","head":"a109514b","members":{"createSession":"952226f5","deleteOtherSessions":"724f68fc","deleteSession":"8242a76e","deleteSessionsCreatedBefore":"b459b92a","deleteSessionsForUser":"9f75fe38","getSession":"29f918ac","listSessions":"317965a8","updateSession":"c7ddc507"}}},
       "SessionWithUser": {"hash":"7e1741c3f2c815f7","shape":{"kind":"members","head":"0a7576f9","members":{"session":"b35bd983","user":"e56cf2d9"}}},
+      "SessionWithUserRead": {"hash":"36aa7c96af55ddbf","shape":{"kind":"function","head":"3ce49e68","params":["473287f8"],"returns":"4ffbc30a"}},
       "SignOutHeadersOptions": {"hash":"e49f754627b178e0","shape":{"kind":"members","head":"f04d9091","members":{"cookieName":"?6c665e22","session":"?0be828a0"}}},
       "StoredMfaSecret": {"hash":"769fdd2df3c53c3a","shape":{"kind":"members","head":"025eef75","members":{"mfaSecret":"1fb0a448","userId":"1fb0a448"}}},
       "StrengthOptions": {"hash":"6e2c8c40891f7b94","shape":{"kind":"members","head":"1770d5a9","members":{"extraDenyList":"?20be566f","policy":"?38b0aa58"}}},
@@ -1301,6 +1303,7 @@
       "sessionExpired": {"hash":"86c3098710b3698b","shape":{"kind":"function","head":"56976bb9","params":["2d99de0a|7d124c1a","473287f8"],"returns":"4e84b1da"}},
       "sessionExpiry": {"hash":"86e750b4b6ed7ed0","shape":{"kind":"function","head":"a437ede7","params":["240eccca","462abff3","99c40ab4"],"returns":"9f6bc11c"}},
       "sessionUnknown": {"hash":"73a462d957a33d5a","shape":{"kind":"function","head":"b08e22a7","params":[],"returns":"4e84b1da"}},
+      "sessionWithUserOf": {"hash":"d4dc9e77b36cb143","shape":{"kind":"function","head":"159893d9","params":["95110d74"],"returns":"b8d3d996"}},
       "sha256Hex": {"hash":"b2af40078a473ff9","shape":{"kind":"function","head":"7d0061e3","params":["473287f8"],"returns":"473287f8"}},
       "signInUnconfigured": {"hash":"c643ff59d794f21d","shape":{"kind":"function","head":"084f1a8d","params":["473287f8","21c248b4"],"returns":"4e84b1da"}},
       "signInWithIdentity": {"hash":"fa205cb293e79722","shape":{"kind":"function","head":"376067e6","params":["8eb3ea9b","f0d3dac7","?56b55293"],"returns":"506e8d0a"}},
@@ -1316,7 +1319,7 @@
       "verifyPasskeyEvidence": {"hash":"4ccd9b5eb6554d8a","shape":{"kind":"function","head":"181ff374","params":["e714d1bb","43150741"],"returns":"67f20f9f"}},
       "verifyPassword": {"hash":"f5ea84e2a1dacccb","shape":{"kind":"function","head":"a9c6e164","params":["f6a6e899"],"returns":"9cbef94b"}},
       "verifySession": {"hash":"10fbeeb44f109452","shape":{"kind":"function","head":"6b0a2d06","params":["944eeb20","473287f8","?{ip=?979e9397,userAgent=?c380b02d}"],"returns":"6049c65c"}},
-      "verifySessionWithUser": {"hash":"58a41d306247ea0a","shape":{"kind":"function","head":"3ea78c6a","params":["944eeb20","51767d98","473287f8"],"returns":"2bfda709"}},
+      "verifySessionWithUser": {"hash":"02426186761d6d0d","shape":{"kind":"function","head":"3ea78c6a","params":["944eeb20","51767d98","473287f8","?a3de9091"],"returns":"2bfda709"}},
       "verifyTotp": {"hash":"7fd6dae05011d6ad","shape":{"kind":"function","head":"5f918515","params":["7f6251d3"],"returns":"4bba717e"}},
       "verifyWorkloadToken": {"hash":"0ee557033b66b5a3","shape":{"kind":"function","head":"6b004438","params":["20bc23a8"],"returns":"51eeca52"}}
     },
