@@ -44,7 +44,7 @@ describe('probeAnswer', () => {
     const endless = new ReadableStream<Uint8Array>({
       pull: async (controller) => {
         controller.enqueue(new TextEncoder().encode('é'.repeat(3_000)));
-        await Bun.sleep(10);
+        await new Promise((resolve) => setImmediate(resolve));
       },
     });
     const server = Bun.serve({
@@ -69,6 +69,7 @@ describe('probeAnswer', () => {
     const trickle = new ReadableStream<Uint8Array>({
       pull: async (controller) => {
         controller.enqueue(new TextEncoder().encode('x'));
+        // real-clock: the server's pacing IS the subject — a byte every 20 ms never idles a socket
         await Bun.sleep(20);
       },
     });
