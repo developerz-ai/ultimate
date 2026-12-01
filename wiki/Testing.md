@@ -419,6 +419,21 @@ await invitee.close();
 | `newBrowserContext(session)` | `Target.createBrowserContext`: `{ id, newTab(), close() }`. Its tabs are attached, configured (offline switch, init scripts, `Accept-Language`) and audited as `session.newTab()`'s are; `close()` disposes every tab in it |
 | a tab or session the harness did not build | `X_TEST_FIXTURE_UNAVAILABLE`, naming what it needs |
 
+## A push message in the e2e browser
+
+`As of 2026-11`. `deliverPush(session, { origin, data, scope?, tab?, timeoutMs? })` runs the `push` listener of the service worker a page registered on `origin`, with `event.data.text() === data`: no push service, no subscription, no VAPID keys. It resolves the registration from what Chrome's `ServiceWorker` domain reports for the profile of `tab` (default: the first open tab, the session's first profile; a `newBrowserContext(session)` tab reaches that context's workers): not deleted, on `origin` (and `scope`, when given), a version `activated`. `timeoutMs` (default: the session's load budget) is one deadline from the call, covering the domain's enable and the wait for a worker still activating — `navigator.serviceWorker.ready` can resolve while it is still `activating`. None by then is `X_TEST_PUSH_NO_ACTIVE_WORKER`, naming that origin's registrations; two active on the origin with no `scope` is `X_TEST_PUSH_WORKER_AMBIGUOUS`. Either way nothing is sent: Chrome accepts a push for an origin or an id it does not know and delivers nothing.
+
+```ts
+import { deliverPush, e2eBaseUrl, e2eBrowser } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/`); // the app registers its worker
+await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
+await deliverPush(session, { origin: new URL(page.url()).origin, data: JSON.stringify({ title: 'Hi' }) });
+```
+
+A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself; without it the listener's `showNotification` rejects and no notification is listed by `registration.getNotifications()`. A free function, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
+
 ## Matchers
 
 Installed by the preload on `expect`.

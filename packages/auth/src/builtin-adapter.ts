@@ -109,7 +109,13 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return row === null ? null : toUser(row);
   }
 
+  /**
+   * A string the `uuid` type refuses is nobody's id: `null` with no statement, as memory answers,
+   * rather than the failed cast Postgres would raise — and so `findUsersByIds`' fallback over this
+   * method reads a mixed batch exactly as the one-statement batch does.
+   */
   async findUserById(id: string): Promise<AuthUser | null> {
+    if (canonicalUuid(id) === null) return null;
     const row = await this.#db.one<Row>(sql`select * from x_users where id = ${id}`);
     return row === null ? null : toUser(row);
   }
