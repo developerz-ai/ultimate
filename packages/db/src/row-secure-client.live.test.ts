@@ -21,7 +21,7 @@ import {
 } from './schema-changed';
 import { raw, sql } from './sql';
 import { sqlState } from './sqlstate';
-import { withTransaction } from './transaction';
+import { liveTxConnection, withTransaction } from './transaction';
 import { setTransactionSettings } from './transaction-settings';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -449,6 +449,35 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       await framedOnceShadowed(() => withTransaction((tx) => tx.execute(raw('select lower(1)'))));
     } finally {
       await admin.execute(raw('drop function lower(integer)'));
+    }
+  });
+
+  test("a transaction pins the pool's own connection, never a stand-in for it", async () => {
+    // The pool knows its transaction's statements by the pinned connection's identity (PGlite
+    // lets only its own pin past the one session's turn queue): a stand-in hangs them there.
+    const handed: unknown[] = [];
+    const spied = new Proxy(app, {
+      get(target, property, receiver) {
+        if (property !== 'reserve') return Reflect.get(target, property, receiver);
+        return async () => {
+          const connection = await target.reserve();
+          handed.push(connection);
+          return connection;
+        };
+      },
+    });
+    setDbClient(rowSecureClientWithReach(spied, watch?.current ?? (() => undefined)));
+    try {
+      settings = { 'x.tenant': A };
+      const pinned = await withTransaction(async () => {
+        const live = liveTxConnection();
+        await db().query(sql`select id from x_rsc_guarded`);
+        return live;
+      });
+      expect(handed).toHaveLength(1);
+      expect(pinned === handed[0]).toBe(true);
+    } finally {
+      setDbClient(rowSecureClientWithReach(app, watch?.current ?? (() => undefined)));
     }
   });
 
