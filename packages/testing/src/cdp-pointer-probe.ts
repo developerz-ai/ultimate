@@ -16,6 +16,10 @@ const SOURCE = `(async (selector, timeoutMs) => {
   if (!el) return { missing: true };
   const reveal = (node) => node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   reveal(el);
+  // A scroll does nothing to a node with no layout box (display: none): it is repeated the first
+  // time the node has one, unless a reveal has only just happened with it.
+  let revealedBoxed = false;
+  let justRevealed = true;
   const frame = () => new Promise((done) => {
     const timer = setTimeout(done, 50);
     requestAnimationFrame(() => { clearTimeout(timer); done(undefined); });
@@ -43,12 +47,21 @@ const SOURCE = `(async (selector, timeoutMs) => {
         el = now;
         last = '';
         reveal(el);
+        revealedBoxed = false;
+        justRevealed = true;
       }
       const r = el.getBoundingClientRect();
+      const boxed = r.width > 0 || r.height > 0;
+      if (boxed && !revealedBoxed) {
+        revealedBoxed = true;
+        if (!justRevealed) reveal(el);
+      }
+      justRevealed = false;
       const rect = [r.left, r.top, r.width, r.height].join();
       const still = rect === last;
       last = rect;
-      if (still) {
+      if (!boxed) why = 'it has no layout box (display: none, or not yet rendered)';
+      if (still && boxed) {
         const x = r.left + r.width / 2;
         const y = r.top + r.height / 2;
         const top = document.elementFromPoint(x, y);

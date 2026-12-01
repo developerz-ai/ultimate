@@ -121,6 +121,19 @@ describe('pointerProbe', () => {
     expect(el?.reads).toBe(4);
   });
 
+  test('a target that starts with no layout box is scrolled to again when it gets one', async () => {
+    const hidden: Box = { left: 0, top: 0, width: 0, height: 0 };
+    const shown: Box = { left: 10, top: 900, width: 100, height: 40 };
+    let el: ReturnType<typeof targetWith> | undefined;
+    const { answer } = await run((frameOf) => {
+      el = targetWith(frameOf, (frame) => (frame < 3 ? hidden : shown));
+      return { target: () => el ?? null };
+    });
+    expect(answer).toEqual({ at: [60, 920] });
+    // Once at the start, which did nothing to a node with no box, and once when it appeared.
+    expect(el?.scrolls).toBe(2);
+  });
+
   test('an overlay that clears on a later frame does not fail the click', async () => {
     const veil = node('div', 'overlay', 'veil');
     const { answer, frames } = await run((frameOf) => {
