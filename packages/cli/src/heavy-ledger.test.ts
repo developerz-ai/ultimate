@@ -2,14 +2,22 @@
 // would prove only the fake. Every wait is on a line a child printed, never on a guessed delay.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-// why: temp directories and an append-only event log; Bun ships neither primitive.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// why: temp directories, an append-only event log and a raw descriptor; Bun ships none of them.
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { flockBinding } from './heavy-flock';
-import { readLedger, unitsThatFit } from './heavy-ledger';
+import { readLedger, rewriteInPlace, unitsThatFit } from './heavy-ledger';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -275,5 +283,33 @@ describe('unitsThatFit', () => {
   test('a unit over the capacity is granted once the ledger is empty', () => {
     expect(unitsThatFit({ ...base, unitMb: 500, usedMb: 0 })).toBe(1);
     expect(unitsThatFit({ ...base, unitMb: 500, usedMb: 1 })).toBe(0);
+  });
+});
+
+// A shrink rewrites a live hold that `x heavy status` reads without the gate: never truncated, the
+// file always holds one whole document, the old one or the new one.
+describe('rewriteInPlace', () => {
+  const rewrite = (before: string, after: string): string => {
+    const path = join(scratch(), 'hold');
+    writeFileSync(path, before);
+    const fd = openSync(path, 'r+');
+    try {
+      rewriteInPlace(fd, after);
+    } finally {
+      closeSync(fd);
+    }
+    return readFileSync(path, 'utf8');
+  };
+
+  test('a shorter document is padded to the old length, and still parses', () => {
+    const before = JSON.stringify({ pid: 1, mb: 12_288, label: 'x' });
+    const text = rewrite(before, JSON.stringify({ pid: 1, mb: 768, label: 'x' }));
+    expect(text).toHaveLength(before.length);
+    expect(JSON.parse(text)).toEqual({ pid: 1, mb: 768, label: 'x' });
+  });
+
+  test('a longer document is written whole', () => {
+    const after = JSON.stringify({ pid: 1, mb: 12_288, label: 'x' });
+    expect(rewrite('{}', after)).toBe(after);
   });
 });

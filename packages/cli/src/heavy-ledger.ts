@@ -12,6 +12,7 @@
 // why: flock needs real descriptors, and Bun ships no descriptor-level file API.
 import {
   closeSync,
+  fstatSync,
   ftruncateSync,
   mkdirSync,
   openSync,
@@ -227,6 +228,18 @@ function createEntry(root: string, sub: string, name: string, entry: LedgerEntry
   };
 }
 
+/**
+ * Overwrite a hold's document at offset 0, padded with spaces to the old length and never
+ * truncated: a reader outside the gate (`x heavy status`) sees the old document or the new one,
+ * never an empty file. JSON allows the trailing whitespace.
+ */
+export function rewriteInPlace(fd: number, text: string): void {
+  const bytes = Buffer.from(text);
+  const out = Buffer.alloc(Math.max(fstatSync(fd).size, bytes.length), ' ');
+  bytes.copy(out);
+  writeSync(fd, out, 0, out.length, 0);
+}
+
 function sweepTemps(root: string, now: number): void {
   for (const name of readdirSync(root)) {
     if (!name.startsWith('tmp-')) continue;
@@ -374,10 +387,15 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
                     pollMs,
                   );
                   try {
+                    // Re-checked under the gate: a shrink started beside this one may already
+                    // hold fewer, and a shrink never widens.
+                    if (next >= held) return;
+                    rewriteInPlace(
+                      hold.fd,
+                      JSON.stringify({ ...entry, mb: baseMb + next * unitMb }),
+                    );
+                    // Only once written: a failed write leaves the file, and so `held`, as it was.
                     held = next;
-                    const text = JSON.stringify({ ...entry, mb: baseMb + next * unitMb });
-                    ftruncateSync(hold.fd, 0);
-                    writeSync(hold.fd, text, 0);
                   } finally {
                     gate.release();
                   }

@@ -1,8 +1,8 @@
 // A test run's lease, against a real ledger: the width it is given and what its children inherit.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-// why: a temp ledger per test; Bun ships no mkdtemp.
-import { mkdtempSync, rmSync } from 'node:fs';
+// why: a temp ledger per test, and a gate made unopenable; Bun ships no mkdtemp or mkdir.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
@@ -135,6 +135,43 @@ describe.skipIf(NO_FLOCK)('machineLease', () => {
     expect(beside?.count).toBe(3);
     beside?.release();
     narrowed?.release();
+  });
+
+  // Two shrinks started before either is awaited: each re-checks the width under the gate, so the
+  // second cannot raise the hold back above the first's.
+  test('concurrent shrinks keep the narrowest width', async () => {
+    const env = ledger(4);
+    const take = machineLease(env, { cwd: '/app', label: 't', available: () => Infinity });
+    const held = await take?.(4);
+    expect(held?.count).toBe(4);
+    await Promise.all([held?.shrink?.(1), held?.shrink?.(2)]);
+    const binding = await flockBinding();
+    if (!binding.ok) return expect.unreachable(binding.reason);
+    const view = readLedger(env.ULTIMATE_HEAVY_DIR, binding.tryLock);
+    expect(view.holds.map((one) => one.mb)).toEqual([TEST_RUN_BASE_MB + TEST_WORKER_PEAK_MB]);
+    held?.release();
+  });
+
+  // A shrink that fails after admission (here: the gate cannot be opened) must not strand the
+  // granted hold: the lease is released, then the failure surfaces.
+  test('a shrink that fails releases the lease and rethrows', async () => {
+    const env = ledger(4);
+    const gate = join(env.ULTIMATE_HEAVY_DIR, 'gate');
+    const take = machineLease(env, {
+      cwd: '/app',
+      label: 't',
+      perWorkerBytes: TEST_WORKER_PEAK_MB * 2 ** 20,
+      // Read once admission is granted, before the shrink: a directory where the gate file was.
+      available: () => {
+        rmSync(gate, { force: true });
+        mkdirSync(gate);
+        return 0;
+      },
+    });
+    await expect(take?.(4)).rejects.toThrow();
+    const binding = await flockBinding();
+    if (!binding.ok) return expect.unreachable(binding.reason);
+    expect(readLedger(env.ULTIMATE_HEAVY_DIR, binding.tryLock).holds).toEqual([]);
   });
 
   // A queued lease is narrowed by what is free once it is ADMITTED: the memory the holder ahead of

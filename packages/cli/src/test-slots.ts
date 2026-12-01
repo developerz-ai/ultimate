@@ -69,7 +69,15 @@ export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | u
             : liveWidth(lease.count, (input.available ?? liveAvailableBytes)(), perWorker);
         // Narrowed by live memory: shrink the reservation to the width it got, so a batch queued
         // behind this one is not held back by workers this one never runs (#1468).
-        if (count < lease.count) await lease.shrink?.(count);
+        if (count < lease.count) {
+          try {
+            await lease.shrink?.(count);
+          } catch (error) {
+            // Nobody else holds the locked descriptor: an unreleased lease would pin the ledger.
+            lease.release();
+            throw error;
+          }
+        }
         const { dir } = lease;
         const suite = input.suite;
         if (dir === undefined || suite === undefined) return { ...lease, count };
