@@ -2,7 +2,7 @@
 // more workers than cores. Refusals first — a budget that does not parse must never mean "default".
 
 import { describe, expect, test } from 'bun:test';
-import { coreCap } from './heavy-cores';
+import { BUSY_CORE_FLOOR, coreCap, LOCAL_CORE_CAP } from './heavy-cores';
 import { CGROUP_MARGIN_BYTES } from './heavy-memory';
 import { detectMemoryLimit, parseBytes } from './memory-limit';
 import {
@@ -224,13 +224,63 @@ describe('unit · the default width is min(cpu, memory)', () => {
     );
   });
 
+  // #1468: pinned, so it cannot pass trivially on an uncapped box. A 10 GiB cgroup cap budgets
+  // 10 GiB less the margin; relabelled as a 10 GiB host's RAM it would be halved to 5 GiB.
+  test('a detected cgroup cap keeps its source when the readings are omitted', () => {
+    const cap = { bytes: 10 * GiB, source: 'cgroup' } as const;
+    const detect = { cpu: () => ({ cpus: 64, source: 'cgroup' }) as const, memory: () => cap };
+    const asCap = workerPlan({ cpu: detect.cpu(), memory: cap, coreCap: undefined, env: NO_ENV });
+    const asHost = workerPlan({
+      cpu: cores(64),
+      memory: machine(10),
+      coreCap: undefined,
+      env: NO_ENV,
+    });
+    expect(asCap.workers).toBeGreaterThan(asHost.workers);
+    expect(defaultWorkers(undefined, undefined, NO_ENV, detect)).toBe(asCap.workers);
+  });
+
+  // The injected CPU reader is the one read, and its cores bound the width: a 3-core cgroup on a box
+  // with room in memory for many more plans three workers.
+  test('a detected cpu limit is read through the injected reader and bounds the width', () => {
+    let reads = 0;
+    const detect = {
+      cpu: () => {
+        reads += 1;
+        return { cpus: 3, source: 'cgroup' } as const;
+      },
+      memory: () => ({ bytes: 64 * GiB, source: 'cgroup' }) as const,
+    };
+    const p = workerPlan({
+      cpu: detect.cpu(),
+      memory: detect.memory(),
+      coreCap: undefined,
+      env: NO_ENV,
+    });
+    expect(p.boundBy).toBe('cpus');
+    expect(p.memoryWorkers).toBeGreaterThan(3);
+    reads = 0;
+    expect(defaultWorkers(undefined, undefined, NO_ENV, detect)).toBe(3);
+    expect(reads).toBe(1);
+  });
+
   // The plan's core ceiling is the box's, not this instant's load: a burst of runnable tasks at
   // startup would otherwise cap the whole run; each batch's lease applies the live cap.
-  test('the planned core ceiling counts no runnable load', () => {
-    const p = workerPlan({ cpu: cores(64), memory: machine(256), env: NO_ENV });
-    const ceiling = coreCap(NO_ENV, undefined, 0);
-    if (ceiling === undefined) expect.unreachable('a shared box has a core ceiling');
-    expect(p.cpuWorkers).toBe(ceiling);
+  test('the planned core ceiling counts no runnable load, on a box pinned busy', () => {
+    const load = { cores: 64, runnable: 1000 };
+    const p = workerPlan({ cpu: cores(64), memory: machine(256), env: NO_ENV, load });
+    // The lease WOULD narrow on this reading: the busy floor, below the idle ceiling.
+    expect(coreCap(NO_ENV, load.cores, load.runnable)).toBe(BUSY_CORE_FLOOR);
+    expect(p.cpuWorkers).toBe(LOCAL_CORE_CAP);
+  });
+
+  // Supplied cores below the local ceiling are the ceiling; the runnable count is still ignored.
+  test('supplied cores below the local ceiling are used, runnable load is not', () => {
+    const load = { cores: LOCAL_CORE_CAP - 1, runnable: 1000 };
+    const p = workerPlan({ cpu: cores(64), memory: machine(256), env: NO_ENV, load });
+    expect(coreCap(NO_ENV, load.cores, 0)).toBe(LOCAL_CORE_CAP - 1);
+    expect(p.cpuWorkers).toBe(LOCAL_CORE_CAP - 1);
+    expect(p.cpuWorkers).toBeGreaterThan(BUSY_CORE_FLOOR);
   });
 
   test('the real machine answers with something runnable', () => {

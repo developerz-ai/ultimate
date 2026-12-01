@@ -169,6 +169,12 @@ export interface PlanInput {
   readonly perWorkerBytes?: number;
   /** The local core ceiling (`heavy-cores.ts`) with no load counted; `undefined` is none, as in CI. */
   readonly coreCap?: number | undefined;
+  /**
+   * The box's cores and its runnable tasks now, for the ceiling when `coreCap` is not given; this
+   * machine's when absent. The plan reads the cores only: a burst of runnable tasks is the lease's
+   * to narrow for one batch, never the whole run's plan.
+   */
+  readonly load?: { readonly cores: number; readonly runnable: number };
   readonly env?: Env;
 }
 
@@ -254,7 +260,7 @@ export function workerPlan(input: PlanInput = {}): WorkerPlan {
   const perWorkerBytes = workerFigure(input.perWorkerBytes);
   // The plan's ceiling is the box's, not this instant's load: a burst of runnable tasks at startup
   // would otherwise cap the whole run. Each batch's lease applies the live cap (`heavy.ts`).
-  const ceiling = 'coreCap' in input ? input.coreCap : coreCap(env, undefined, 0);
+  const ceiling = 'coreCap' in input ? input.coreCap : coreCap(env, input.load?.cores, 0);
   const budgetBytes = memoryBudget(memory, env);
   // A CI runner (no local ceiling) is the run's alone and its parent idles while workers run.
   const parent = ceiling === undefined ? 0 : PARENT_CPUS;
@@ -343,12 +349,25 @@ export const reachedWidth = (peak: number, planned: number, reason: string): str
  * shape `@ultimat3/cli` has exported since before the planner read the cgroup, kept as it was.
  * Its defaults are what this process may use (`cpu-limit.ts`, `memory-limit.ts`).
  */
-export const defaultWorkers = (cpus?: number, total?: number, env: Env = Bun.env): number =>
+/** Where an omitted reading of `defaultWorkers` comes from: this process's own limits. */
+export interface DetectLimits {
+  readonly cpu: () => CpuLimit;
+  readonly memory: () => MemoryLimit;
+}
+
+const DETECTED: DetectLimits = { cpu: detectCpuLimit, memory: detectMemoryLimit };
+
+export const defaultWorkers = (
+  cpus?: number,
+  total?: number,
+  env: Env = Bun.env,
+  detect: DetectLimits = DETECTED,
+): number =>
   workerPlan({
     // An omitted reading is this process's own, its source kept: a 10 GiB cgroup cap stays a cap
     // (budgeted as one), never relabelled as a 10 GiB host's RAM and halved.
-    cpu: cpus === undefined ? detectCpuLimit() : { cpus, source: 'machine' },
-    memory: total === undefined ? detectMemoryLimit() : { bytes: total, source: 'machine' },
+    cpu: cpus === undefined ? detect.cpu() : { cpus, source: 'machine' },
+    memory: total === undefined ? detect.memory() : { bytes: total, source: 'machine' },
     coreCap: undefined,
     env,
   }).workers;
