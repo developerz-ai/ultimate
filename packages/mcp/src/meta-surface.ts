@@ -249,6 +249,26 @@ export class MetaSurface {
     }
   }
 
+  /** Every surface some caller may be served: a function may answer any of them. */
+  servable(): readonly McpSurface[] {
+    const option = this.#option;
+    if (typeof option !== 'function') return [option];
+    return this.#split ? ['flat', 'meta', 'meta-split'] : ['flat', 'meta'];
+  }
+
+  /**
+   * The tool `{ resource, action }` addresses for SOME caller — a boot check's question, with no
+   * caller to ask. `locate` is the per-call gate.
+   */
+  addressed(resource: string, action: string): AnyMcpTool | undefined {
+    return this.#home.get(action) === resource ? this.#tools.get(action) : undefined;
+  }
+
+  /** True when `name` is a resource of the boot catalog. */
+  hasResource(name: string): boolean {
+    return this.#groups.has(name);
+  }
+
   /** The constant `tools/list` entries of a meta surface: the catalog pair plus its dispatcher(s). */
   static entriesFor(surface: Exclude<McpSurface, 'flat'>): readonly ToolListEntry[] {
     return surface === 'meta' ? META_TOOL_ENTRIES : [...CATALOG_ENTRIES, ...SPLIT_TOOL_ENTRIES];
