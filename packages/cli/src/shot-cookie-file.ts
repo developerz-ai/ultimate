@@ -22,8 +22,11 @@ export const MAX_COOKIE_BYTES = 1024 * 1024;
 export interface CookieFileIo {
   readonly readStdin: () => Promise<string>;
   readonly readFile: (fd: number, path: string) => string;
-  /** Whether the path carries an access list, which can grant what mode bits do not. */
-  readonly hasAcl: (path: string) => boolean;
+  /**
+   * Whether the path carries an access list, which can grant what mode bits do not — or is no
+   * longer the file `ino` names, which is refused the same way.
+   */
+  readonly hasAcl: (path: string, ino: number) => boolean;
 }
 
 const refuse = (reason: string, fix: string): never => {
@@ -66,23 +69,25 @@ export function readFdCapped(fd: number, path: string): string {
 }
 
 /**
- * Whether `ls` reports an access list: a mode column ending in `+`, or, from macOS's `ls -led`,
- * an entry line under the file's own. The entries are the list itself, so a mode column that shows
- * `@` (an extended attribute) where the `+` would be still reads as a list.
+ * Whether `ls -ldi` reports an access list on the opened file: a mode column ending in `+`, or,
+ * from macOS's `ls -ledi`, an entry line under the file's own (the entries are the list itself, so
+ * a column that shows `@` where the `+` would be still reads as one). An inode other than the
+ * opened file's is a path that changed since it was opened, and answers yes: refusing leaks nothing.
  */
-export const lsShowsAcl = (output: string): boolean => {
+export const lsShowsAcl = (output: string, ino: number): boolean => {
   const lines = output.split('\n').filter((line) => line.trim() !== '');
-  return lines[0]?.split(' ')[0]?.[10] === '+' || lines.length > 1;
+  const [inode, mode] = (lines[0] ?? '').trim().split(/\s+/);
+  return inode !== String(ino) || mode?.[10] === '+' || lines.length > 1;
 };
 
 /** macOS's `-e` prints the list's entries; GNU `ls` has no `-e`, and its `+` is the only mark. */
 export const aclListing = (platform: string, path: string): readonly string[] =>
-  platform === 'darwin' ? ['ls', '-led', '--', path] : ['ls', '-ld', '--', path];
+  platform === 'darwin' ? ['ls', '-ledi', '--', path] : ['ls', '-ldi', '--', path];
 
-const lsAcl = (path: string): boolean => {
+const lsAcl = (path: string, ino: number): boolean => {
   const run = Bun.spawnSync([...aclListing(process.platform, path)], { timeout: 10_000 });
   // An unreadable answer is treated as a list: refusing is the side that leaks nothing.
-  return run.exitCode !== 0 || lsShowsAcl(run.stdout.toString());
+  return run.exitCode !== 0 || lsShowsAcl(run.stdout.toString(), ino);
 };
 
 const DEFAULT_IO: CookieFileIo = {
@@ -97,14 +102,19 @@ const aclFix = (path: string): string =>
 
 /**
  * A file group or other can read is refused: a session cookie in it is theirs too. Opened once,
- * and its mode and kind read off that descriptor, so a path swapped after the check is never the
- * one read; non-blocking, so a FIFO with no writer is refused rather than waited on forever.
+ * never through a symbolic link, and its mode and kind read off that descriptor, so a path
+ * swapped after the check is never the one read; non-blocking, so a FIFO with no writer is
+ * refused rather than waited on forever.
  */
 function readOwnerOnly(path: string, io: CookieFileIo): string {
   let fd: number;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-  } catch {
+    // O_NOFOLLOW: a symbolic link is refused, so the file opened is the file `ls` reports on.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 'ELOOP') {
+      return refuse(`${path} is a symbolic link`, fileFix('<the file it points to>'));
+    }
     return refuse(`${path} cannot be read`, 'x shot / --cookie-file <path>   # a file that exists');
   }
   try {
@@ -118,8 +128,11 @@ function readOwnerOnly(path: string, io: CookieFileIo): string {
     }
     if (stat.size > MAX_COOKIE_BYTES) return tooLarge(path, fileFix(path));
     // On macOS an access list can grant another user read access to a 0600 file.
-    if (io.hasAcl(path)) {
-      return refuse(`${path} has an access list that may grant others read access`, aclFix(path));
+    if (io.hasAcl(path, stat.ino)) {
+      return refuse(
+        `${path} has an access list that may grant others read access, or changed since it was opened`,
+        aclFix(path),
+      );
     }
     return io.readFile(fd, path);
   } finally {

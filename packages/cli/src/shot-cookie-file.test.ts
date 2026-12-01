@@ -2,7 +2,7 @@
 // never sits in the process list. Refusals happen before anything boots and never print a value.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun has no chmod, mkdtemp, recursive remove, open or read by descriptor.
+// why: Bun has no chmod, mkdtemp, recursive remove, symlink, open or read by descriptor.
 import {
   chmodSync,
   closeSync,
@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -165,17 +166,30 @@ describe('unit · readCookieSources', () => {
     expect(JSON.stringify(error)).not.toContain(SECRET);
   });
 
-  test("ls's trailing + or a macOS entry line is what marks an access list", () => {
-    expect(lsShowsAcl('-rw-------+ 1 me staff 12 Dec  1 10:00 c.txt\n')).toBe(true);
+  test("ls's trailing + or a macOS entry line marks an access list, and another inode refuses", () => {
+    const line = (mode: string, ino = 42) => `${String(ino)} ${mode} 1 me staff 12 Dec  1 c.txt\n`;
+    expect(lsShowsAcl(line('-rw-------+'), 42)).toBe(true);
     // macOS shows @ for an extended attribute where the + would be; the entry line still tells.
-    expect(
-      lsShowsAcl('-rw-------@ 1 me staff 12 Dec  1 10:00 c.txt\n 0: user:eve allow read\n'),
-    ).toBe(true);
-    expect(lsShowsAcl('-rw-------@ 1 me staff 12 Dec  1 10:00 c.txt\n')).toBe(false);
-    expect(lsShowsAcl('-rw-------. 1 me me 12 Dec  1 10:00 c.txt\n')).toBe(false);
-    expect(lsShowsAcl('-rw------- 1 me me 12 Dec  1 10:00 c.txt')).toBe(false);
-    expect(aclListing('darwin', '-f')).toEqual(['ls', '-led', '--', '-f']);
-    expect(aclListing('linux', '-f')).toEqual(['ls', '-ld', '--', '-f']);
+    expect(lsShowsAcl(`${line('-rw-------@')} 0: user:eve allow read\n`, 42)).toBe(true);
+    expect(lsShowsAcl(line('-rw-------@'), 42)).toBe(false);
+    expect(lsShowsAcl(line('-rw-------.'), 42)).toBe(false);
+    expect(lsShowsAcl(line('-rw-------'), 42)).toBe(false);
+    // A path swapped for another file after it was opened.
+    expect(lsShowsAcl(line('-rw-------', 43), 42)).toBe(true);
+    expect(lsShowsAcl('', 42)).toBe(true);
+    expect(aclListing('darwin', '-f')).toEqual(['ls', '-ledi', '--', '-f']);
+    expect(aclListing('linux', '-f')).toEqual(['ls', '-ldi', '--', '-f']);
+  });
+
+  test('a symbolic link is refused, so the file checked is the file read', async () => {
+    const target = fileWith('target.txt', `s=${SECRET}\n`);
+    const link = join(dir, 'link.txt');
+    symlinkSync(target, link);
+    const io = countingReads();
+    const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: link }, io));
+    expect(error['code']).toBe('X_CLI_BAD_FLAG');
+    expect(String(error['cause'])).toContain('is a symbolic link');
+    expect(io.reads).toBe(0);
   });
 
   test('a file that grew past the cap after its size was read is refused while it is read', () => {
