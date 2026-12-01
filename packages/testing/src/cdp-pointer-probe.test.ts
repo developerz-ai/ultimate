@@ -37,7 +37,7 @@ interface Scene {
   /** The element the selector matches at this frame (`null`: none). */
   readonly target: (frame: number) => FakeTarget | null;
   /** What `elementFromPoint` answers at this frame for that target. */
-  readonly hit?: (frame: number, target: FakeTarget) => FakeNode | null;
+  readonly hit?: (frame: number, target: FakeTarget, x: number, y: number) => FakeNode | null;
 }
 
 /** A target whose rect at each frame is `rectAt(frame)`; every read is counted in `reads`. */
@@ -67,16 +67,17 @@ async function run(
   scene: (frameOf: () => number) => Scene,
   timeoutMs = 200,
   selector = '#go',
+  viewport: { width: number; height: number } | undefined = undefined,
 ): Promise<{ answer: PointerProbe; frames: number }> {
   let frames = 0;
   let clock = 0;
   const { target, hit } = scene(() => frames);
   const document = {
     querySelector: () => target(frames),
-    elementFromPoint: () => {
+    elementFromPoint: (x: number, y: number) => {
       const current = target(frames);
       if (current === null) return null;
-      return hit === undefined ? current : hit(frames, current);
+      return hit === undefined ? current : hit(frames, current, x, y);
     },
   };
   const perf = { now: () => clock };
@@ -90,9 +91,17 @@ async function run(
     'document',
     'requestAnimationFrame',
     'performance',
+    'innerWidth',
+    'innerHeight',
     `return ${pointerProbe(selector, timeoutMs)}`,
   );
-  const answer = (await probe(document, requestAnimationFrame, perf)) as PointerProbe;
+  const answer = (await probe(
+    document,
+    requestAnimationFrame,
+    perf,
+    viewport?.width,
+    viewport?.height,
+  )) as PointerProbe;
   return { answer, frames };
 }
 
@@ -182,6 +191,24 @@ describe('pointerProbe', () => {
       };
     });
     expect(blankCentre.answer).toEqual({ at: [20, 30] });
+  });
+
+  test('a target taller than the window is pressed at the middle of the part that shows', async () => {
+    const tall: Box = { left: 0, top: 0, width: 100, height: 1400 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => tall);
+        // Only what is on screen can be hit: below the window there is nothing.
+        return {
+          target: () => el,
+          hit: (_frame, target, _x, y) => (y < 600 ? target : null),
+        };
+      },
+      200,
+      '#go',
+      { width: 800, height: 600 },
+    );
+    expect(answer).toEqual({ at: [50, 300] });
   });
 
   test('an overlay that clears on a later frame does not fail the click', async () => {

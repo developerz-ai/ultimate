@@ -71,8 +71,21 @@ const SOURCE = `(async (selector, timeoutMs) => {
       last = rect;
       if (!boxed) why = 'it has no layout box (display: none, or not yet rendered)';
       if (still && boxed) {
+        // The part of each fragment on screen: a target taller than the window has its centre
+        // below it, and only what shows can be pressed. None on screen keeps the whole fragment,
+        // so the answer still names the point as outside the viewport.
+        const vw = typeof innerWidth === 'number' ? innerWidth : Infinity;
+        const vh = typeof innerHeight === 'number' ? innerHeight : Infinity;
+        const shown = fragments.map((p) => {
+          const left = Math.max(p.left, 0);
+          const top = Math.max(p.top, 0);
+          const right = Math.min(p.left + p.width, vw);
+          const bottom = Math.min(p.top + p.height, vh);
+          return right > left && bottom > top
+            ? { left, top, width: right - left, height: bottom - top } : null;
+        }).filter(Boolean);
         let covering;
-        for (const part of fragments) {
+        for (const part of shown.length > 0 ? shown : fragments) {
           const x = part.left + part.width / 2;
           const y = part.top + part.height / 2;
           const top = document.elementFromPoint(x, y);
