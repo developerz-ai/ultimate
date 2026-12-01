@@ -148,17 +148,17 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
 
   /**
    * The watcher on `session`, its enable shared by every push while in flight and dropped if
-   * refused. Each caller waits for it only to ITS OWN deadline: a short push that joins a long
-   * one's enable is refused at its own time, never carried along to the other's.
+   * refused. Each caller waits for it only to ITS OWN deadline, whoever started it: a short push is
+   * refused at its own time, and a long one is never cut short by a short one's budget.
    */
   const watcherOn = (session: string, deadline: number, budgetMs: number): Promise<Watcher> => {
     let watcher = watchers.get(session);
     if (watcher === undefined) {
       const made: Watcher = {
         session,
-        enabled: connection
-          .send('ServiceWorker.enable', {}, session, Math.max(0, deadline - now()))
-          .then(() => undefined),
+        // The connection's own per-call deadline, never the first caller's: a push that joins
+        // later may have longer, and each caller is bounded by its own race below.
+        enabled: connection.send('ServiceWorker.enable', {}, session).then(() => undefined),
         scopes: new Map(),
         versions: new Map(),
         retired: [],

@@ -349,7 +349,8 @@ describe('deliverPush', () => {
     expect(armed.filter((delay) => delay === 50)).toHaveLength(1);
     expect(armed).toContain(0);
     expect(refused.cause).toContain('within 50ms');
-    expect(enableDeadline).toBe(50);
+    // The shared enable carries no caller's budget; each caller races it against its own.
+    expect(enableDeadline).toBeUndefined();
     expect(pushes(calls)).toEqual([]);
   });
 
@@ -375,6 +376,37 @@ describe('deliverPush', () => {
     await long;
 
     expect(short).toBe('X_CDP_TIMEOUT');
+    expect(pushes(calls).map((call) => call.params['data'])).toEqual(['long']);
+  });
+
+  test("a long push joining a short one's enable is not cut short by the short budget", async () => {
+    const { connection, calls } = fake({ serviceWorkers: MIXED });
+    const enable = held();
+    const sent: (number | undefined)[] = [];
+    const slow: CdpConnection = {
+      ...connection,
+      send: (method, params, sessionId, deadlineMs): Promise<CdpResult> => {
+        if (method !== 'ServiceWorker.enable') {
+          return connection.send(method, params, sessionId, deadlineMs);
+        }
+        sent.push(deadlineMs);
+        return enable.answered.then(() => connection.send(method, params, sessionId, deadlineMs));
+      },
+    };
+    const session = await cdpE2eSession({ connection: slow, loadTimeoutMs: 500 });
+    await session.newTab();
+
+    const short = deliverPush(session, { origin: ORIGIN, data: 'short', timeoutMs: 20 }).then(
+      () => 'sent',
+      (error: unknown) => (isUltimateError(error) ? error.code : String(error)),
+    );
+    // Joins while the short push's enable is in flight, and outlives the short budget.
+    const long = deliverPush(session, { origin: ORIGIN, data: 'long', timeoutMs: 2_000 });
+    expect(await short).toBe('X_CDP_TIMEOUT');
+    enable.answer();
+    await long;
+
+    expect(sent).toEqual([undefined]);
     expect(pushes(calls).map((call) => call.params['data'])).toEqual(['long']);
   });
 
