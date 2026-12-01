@@ -206,15 +206,25 @@ call open until a worker in another process moves what it waits on. Under NATS e
 every publish; under `x dev` the bus is the process's own.
 
 ```ts
+import { allow } from '@ultimat3/policy';
+import { channel } from '@ultimat3/realtime';
 import { nextChannelEvent } from '@ultimat3/realtime/server';
 
-// Answers the event, or null once 2 s pass; aborting rejects with the signal's reason.
-const event = await nextChannelEvent(orgFeed, { orgId }, {
-  timeoutMs: 2_000,
-  signal,
-  match: (e) => e['id'] === operationId,
+const opsFeed = channel('ops-feed', {
+  params: ['orgId'],
+  catchUp: { name: 'opsFeed' },
+  events: true,
+  policy: allow('public'),
 });
+
+// Answers the event, or null once 2 s pass; aborting rejects with the signal's reason.
 // Either way, read the state again: an event says "re-read", and null is not "nothing changed".
+export const awaitOperation = (orgId: string, operationId: string, signal: AbortSignal) =>
+  nextChannelEvent(opsFeed, { orgId }, {
+    timeoutMs: 2_000,
+    signal,
+    match: (event) => event['id'] === operationId,
+  });
 ```
 
 | Fact | Rule |
