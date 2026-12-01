@@ -141,15 +141,17 @@ const descendantsSql = (tables: readonly string[]): string =>
 
 /**
  * A name placed in prose or in a `--` comment: a control character (a line break ends the comment,
- * so the rest of the name would run as SQL) or a line separator is shown as `\uXXXX`. A name in a
- * statement is not this: it is the `regclass` text, which Postgres itself quotes.
+ * so the rest of the name would run as SQL) or a line separator is shown as `\uXXXX`, and a literal
+ * backslash as `\\`, so a name spelled `\u000a` never reads as one holding a line break. A name in
+ * a statement is not this: it is the `regclass` text, which Postgres itself quotes.
  */
 const visible = (name: string): string =>
   Array.from(name, (char) => {
     const code = char.charCodeAt(0);
     const control =
       code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
-    return control ? `\\u${code.toString(16).padStart(4, '0')}` : char;
+    if (control) return `\\u${code.toString(16).padStart(4, '0')}`;
+    return char === '\\' ? '\\\\' : char;
   }).join('');
 
 /**

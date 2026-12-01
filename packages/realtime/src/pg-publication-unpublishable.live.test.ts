@@ -146,6 +146,12 @@ describe.skipIf(!ready)('live · a partitioned entity the stream could not carry
           `SELECT relpersistence FROM pg_class WHERE relname = '${PARTED}_2026'`,
         );
         expect(persistence?.[0]).toBe('p');
+        // ...and leaves the foreign partition where it was: its replacement is a reviewed migration.
+        const attached = await sql.query(
+          'SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid ' +
+            `WHERE i.inhparent = '${PARTED}'::regclass AND c.relkind = 'f'`,
+        );
+        expect(attached.map((row) => row[0])).toEqual([`${PARTED}_2027\nSELECT pg_sleep(0);--`]);
       } finally {
         await sql.query(`DROP TABLE IF EXISTS ${PARTED}`);
         await sql.query('DROP SERVER IF EXISTS x_pub_live_fdw CASCADE');
