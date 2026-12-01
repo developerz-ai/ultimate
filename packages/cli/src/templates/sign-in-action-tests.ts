@@ -54,11 +54,11 @@ const formPost = async ${signature} => {
   );
   // The redirect carries the submission's id (\`?x_answer=\`), which names its flash cookie: where it lands is the rest.
   const to = response.headers.get('location');
-  const target = to === null ? null : new URL(to, 'https://app.test');
-  target?.searchParams.delete('x_answer');
+  const where = to === null ? null : new URL(to, 'https://app.test');
+  where?.searchParams.delete('x_answer');
   const landed = {
     status: response.status,
-    location: target === null ? null : \`\${target.pathname}\${target.search}\`,
+    location: where === null ? null : \`\${where.pathname}\${where.search}\`,
   };
   return { response, landed };
 };`;
