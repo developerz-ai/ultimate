@@ -5,8 +5,7 @@
 // an already-shallow clone), so a CI checkout whose `fetch-base` step was skipped (a push to main)
 // still diffs against main's tip instead of refusing — the lock-race concern stays in `base-ref.ts`.
 
-import { BASE_REF, type GitRunner } from './base-ref';
-import { fetchFromOrigin } from './git-fetch';
+import { baseRef, type GitRunner } from './base-ref';
 import { run } from './run';
 
 export interface ChangedFiles {
@@ -31,31 +30,13 @@ export async function baseCommit(
   root: string,
   runner: GitRunner = run,
 ): Promise<{ readonly base: string | undefined; readonly via: ChangedFiles['via'] }> {
-  const tip = await runner(['git', 'rev-parse', '--verify', '--quiet', `${BASE_REF}^{commit}`], {
-    cwd: root,
-  });
-  if (!tip.ok) {
-    // `origin/main` is missing from this checkout: fetch it before refusing a base,
-    // so a CI checkout whose `fetch-base` step was skipped (a push to main) still
-    // diffs CHANGELOG against main's tip instead of refusing with
-    // X_CHANGELOG_UNRELEASED_EMPTY. `fetchFromOrigin` stays at depth 1 only in an
-    // already-shallow clone, so it cannot break a full clone's `git pull`.
-    await fetchFromOrigin(
-      root,
-      ['--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'],
-      runner,
-    );
-    const again = await runner(
-      ['git', 'rev-parse', '--verify', '--quiet', `${BASE_REF}^{commit}`],
-      { cwd: root },
-    );
-    if (!again.ok) return { base: undefined, via: 'none' };
-  }
-  const merge = await runner(['git', 'merge-base', 'HEAD', BASE_REF], { cwd: root });
+  const tip = await baseRef(root, runner);
+  if (tip === undefined) return { base: undefined, via: 'none' };
+  const merge = await runner(['git', 'merge-base', 'HEAD', tip], { cwd: root });
   const sha = merge.ok ? merge.output.trim() : '';
   return /^[0-9a-f]{40,64}$/.test(sha)
     ? { base: sha, via: 'merge-base' }
-    : { base: BASE_REF, via: 'tip' };
+    : { base: tip, via: 'tip' };
 }
 
 /** The paths this checkout changed since `origin/main`, working tree and untracked files included. */
