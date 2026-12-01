@@ -5,7 +5,7 @@
 import { SPECULATION_RULES_TYPE } from '@ultimat3/render';
 
 // Case-insensitive: HTML names its tags and attributes in any case, and a `<SCRIPT>` is code too.
-export const SCRIPT_TAG = /<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script\s*>/gi;
+export const SCRIPT_TAG = /<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script[^>]*>/gi;
 export const SRC_ATTR = /\ssrc="(?<src>[^"]*)"/i;
 const TYPE_ATTR = /\stype="(?<type>[^"]*)"/i;
 

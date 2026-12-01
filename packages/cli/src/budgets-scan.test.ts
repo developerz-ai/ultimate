@@ -5,7 +5,7 @@ describe('unit · the budget scanner reads tags in any case', () => {
   test.each([
     '<script src="/a.js"></script>',
     '<SCRIPT SRC="/a.js"></SCRIPT>',
-    '<ScRiPt src="/a.js"></sCrIpT >',
+    '<ScRiPt src="/a.js"></sCrIpT\t\n bar>',
   ])('finds %s', (html) => {
     const [match] = [...html.matchAll(SCRIPT_TAG)];
     expect(match).toBeDefined();
