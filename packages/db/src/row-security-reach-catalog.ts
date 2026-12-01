@@ -1,0 +1,74 @@
+// Single responsibility: read, once at boot, what `reachesRowSecurity` judges a bare statement
+// against — from the live catalog, the one record of which tables Postgres guards, rather than from
+// any declaration a layer above this one could disagree with. Every schema the app owns is read;
+// Postgres' own (`pg_catalog`, `information_schema`, `pg_toast*`, `pg_temp*`) are never open.
+
+import type { DbClient } from './client';
+import type { RowSecurityReach } from './row-security-reach';
+import { sql } from './sql';
+
+interface RelationRow {
+  readonly name: string;
+  readonly open: boolean;
+}
+
+interface NameRow {
+  readonly name: string;
+}
+
+interface FunctionRow extends NameRow {
+  /** A `create cast` runs it: a cast spelled as a type (`x::app_type`, `to_json(row)`). */
+  readonly casts: boolean;
+}
+
+/**
+ * Every session's temporary relations, read as guarded: one shadows the public relation of its
+ * name in its own session, so that name is never judged open while one exists.
+ */
+const TEMP_SCHEMA = sql`n.nspname ~ '^pg_temp'`;
+
+const APP_SCHEMA = sql`n.nspname not in ('pg_catalog', 'information_schema')
+  and n.nspname !~ '^pg_(toast|temp)'`;
+
+/**
+ * A function `p` whose body is SQL a reader could not see (`sql`, `plpgsql`, any other procedural
+ * language), or any aggregate: one is catalogued `internal` whatever its transition function runs.
+ * One in C or `internal` otherwise is an extension's compiled code (`citext`'s `=`, `vector`'s
+ * `<->`): listing those would frame every read using a common operator for nothing.
+ */
+const RUNS_SQL = sql`(p.prokind = 'a' or p.prolang not in
+  (select oid from pg_language where lanname in ('c', 'internal')))`;
+
+/**
+ * Three reads on `client`, the role the app serves as. A table created after this ran is not
+ * `open`, so a read of it is framed; `watchRowSecurityReach` reads again on every migration.
+ */
+export async function rowSecurityReachOf(client: DbClient): Promise<RowSecurityReach> {
+  const relations = await client.query<RelationRow>(sql`
+    select lower(c.relname) as name, (c.relkind in ('r', 'p') and not c.relrowsecurity and not ${TEMP_SCHEMA}) as open
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where c.relkind in ('r', 'p', 'v', 'm', 'f') and (${APP_SCHEMA} or ${TEMP_SCHEMA})`);
+  const functions = await client.query<FunctionRow>(sql`
+    select lower(p.proname) as name,
+      exists (select 1 from pg_cast c where c.castfunc = p.oid) as casts
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where ${APP_SCHEMA} and ${RUNS_SQL}`);
+  const operators = await client.query<NameRow>(sql`
+    select distinct o.oprname as name
+    from pg_operator o join pg_namespace n on n.oid = o.oprnamespace
+    join pg_proc p on p.oid = o.oprcode
+    where ${APP_SCHEMA} and ${RUNS_SQL}`);
+  const guarded = new Set([
+    ...relations.filter((row) => !row.open).map((row) => row.name),
+    ...functions.map((row) => row.name),
+  ]);
+  const open = new Set(
+    relations.filter((row) => row.open && !guarded.has(row.name)).map((row) => row.name),
+  );
+  return {
+    open,
+    guarded,
+    operators: operators.map((row) => row.name),
+    castsRunSql: functions.some((row) => row.casts),
+  };
+}

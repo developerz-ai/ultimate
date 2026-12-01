@@ -1,13 +1,18 @@
-// Single responsibility: with row security on, no statement reaches the database outside a
-// transaction that carries the tenant. A statement sent bare — a raw `sql`, a report, a repository
-// read — is wrapped in one: BEGIN, the tenant's `set_config`, the statement, COMMIT.
+// Single responsibility: with row security on, no statement that may reach a guarded table goes
+// to the database outside a transaction that carries the tenant. A statement sent bare — a raw
+// `sql`, a report, a repository read — is wrapped in one: BEGIN with the tenant's `set_config`, the
+// statement, COMMIT. One `reachesRowSecurity` proves reads nothing guarded goes as it came.
 
 import type { DbClient } from './client';
 import { isPlainRead } from './replica-route';
+import { type RowSecurityReach, reachesRowSecurity } from './row-security-reach';
 import type { SqlFragment } from './sql';
 import { statementVerb } from './statement-shape';
 import { currentTx, withTransaction } from './transaction';
 import { transactionSettings } from './transaction-settings';
+
+/** A statement creating a temporary relation (`create temp view`, `create temporary table`). */
+const TEMPORARY = /\bcreate\s+(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
 
 const SENDS: ReadonlySet<PropertyKey> = new Set(['query', 'one', 'execute']);
 
@@ -29,11 +34,30 @@ const CONTROL: ReadonlySet<string> = new Set([
  * sends wrapped. The accepted cost — a transaction per bare statement — is paid only when the
  * provider has a tenant to set; with none the statement goes as it came and the policy, reading an
  * unset tenant, answers no rows. A statement already inside a transaction is that transaction's.
+ * Every bare statement is framed: `rowSecureClientWithReach` is the one that skips some.
  */
 export function rowSecureClient<C extends DbClient>(inner: C): C {
+  return rowSecureClientWithReach(inner, () => undefined);
+}
+
+/**
+ * `rowSecureClient`, judging each bare statement against `reach()` — the catalog reading now
+ * (`watchRowSecurityReach`'s `current`): a plain read of tables carrying no row security goes as
+ * it came. A reading of `undefined` frames every one. Its own name, so `clients.map(rowSecureClient)`
+ * never hands an index in as a reading.
+ */
+export function rowSecureClientWithReach<C extends DbClient>(
+  inner: C,
+  reach: () => RowSecurityReach | undefined,
+): C {
+  // A temporary relation shadows a public name in its session, and none is announced: once one is
+  // created through this client, the catalog reading is never trusted again by it.
+  let temporary = false;
   const wrapped = <T>(text: string, send: (client: DbClient) => Promise<T>): Promise<T> => {
+    if (!temporary && TEMPORARY.test(text)) temporary = true;
     if (currentTx() !== undefined || transactionSettings() === undefined) return send(inner);
     if (CONTROL.has(statementVerb(text))) return send(inner);
+    if (!reachesRowSecurity(text, temporary ? undefined : reach())) return send(inner);
     // `client: inner`, never this proxy: the BEGIN must pin a connection of the real pool. A plain
     // read is `READ ONLY`, so it does not mark a `withReplicaReads` scope as having written.
     return withTransaction((tx) => send(tx), { client: inner, readOnly: isPlainRead(text) });

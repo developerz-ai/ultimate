@@ -296,6 +296,18 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
       },
     ],
   },
+  {
+    ids: '#1473',
+    title: '`statementTables` leaves `@ultimat3/testing`',
+    change:
+      'importing it from `@ultimat3/testing` stops compiling; `@ultimat3/db` is its one home since #1473',
+    sources: [
+      {
+        path: 'packages/testing/src/index.ts',
+        anchor: "export { statementTables } from '@ultimat3/db';",
+      },
+    ],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

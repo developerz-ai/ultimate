@@ -9,10 +9,11 @@ import {
   db,
   holdMigratorRole,
   raw,
-  rowSecureClient,
+  rowSecureClientWithReach,
   serveAsAppRole,
   setDbClient,
   setTransactionSettings,
+  watchRowSecurityReach,
 } from '@ultimat3/db';
 import { rowSecuritySettings } from '@ultimat3/entity';
 import { loadAppConfig } from './app-config-load';
@@ -37,9 +38,13 @@ export async function armRowSecurity(
   const ambient = db();
   if (options.embedded === true) await serveAsAppRole(ambient);
   await assertRowSecurityBinds(ambient);
+  // Read as the serving role, before the wrapper: which tables a bare read may skip the framing for,
+  // read again on every migration (`SCHEMA_CHANGED_CHANNEL`).
+  const reach = await watchRowSecurityReach(ambient);
   setTransactionSettings(rowSecuritySettings);
-  setDbClient(rowSecureClient(ambient));
+  setDbClient(rowSecureClientWithReach(ambient, reach.current));
   return async () => {
+    await reach.stop();
     setTransactionSettings(undefined);
     setDbClient(ambient);
     if (options.embedded === true) await ambient.execute(raw('reset role'));
