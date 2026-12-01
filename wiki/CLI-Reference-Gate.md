@@ -63,7 +63,7 @@ below on `--workers` and batching describe 22.6 and earlier where they differ.
 |---|---|
 | `steps` | steps this repo may never report as skipped (`X_VERIFY_SUITE_VANISHED`) |
 | `coverage` | `{ "lines", "funcs", "why"?, "exclude"?: [{ "glob", "why" }] }` — the `unit` step's floor for the app's whole source tree (`X_COVERAGE_BELOW_FLOOR`, `X_COVERAGE_FLOOR_UNSTATED`, `X_COVERAGE_FLOOR_STALE`) → [Testing](Testing#coverage). `x doctor` prints every `exclude` |
-| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline. Default 8 minutes for the six suites, 5 otherwise; past it, `X_VERIFY_STEP_TIMEOUT`, its processes killed |
+| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, at pace 1: stretched by the machine's measured pace like the defaults. Default 8 minutes for the six suites, 5 otherwise; past it, `X_VERIFY_STEP_TIMEOUT`, its processes killed |
 | `localOnly` | `{ "<step>": "<why>" }` — steps a `CI` run leaves out, each why in a line and `data.localOnly`; run locally and by `--only`. An unknown step or empty why is a `manifest`-step problem |
 | `exercise` | `{ "unprovenMax"?: <0–1>, "statementsMax"?: <whole ≥ 1> }` — what the `exercise` step's pass may leave unproven, and statements per call (`X_EXERCISE_UNPROVEN_ABOVE_FLOOR`, `X_STATEMENTS_OVER_BUDGET`); absent, a warning → [`x exercise`](#x-exercise), `As of 31.16.0` |
 | `isolate` · `typecheckBin` · `agentsMdMaxBytes` | a fresh global per test file · the `tsc`-compatible binary · the `AGENTS.md` byte budget |
