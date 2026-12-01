@@ -161,18 +161,34 @@ function cleanEcho(value: unknown, depth: number): boolean {
 }
 
 /**
- * The caller's own params, if they are safe to hand back: JSON, small, and with no field the
- * framework redacts anywhere in them (`isRedactedKey`, the one answer logs and audit rows ask).
- * Otherwise `undefined`: `retry_with` then names the call without its params, which the fix text
- * already says to resend. Echoing is the point of the refusal and is of the caller's input alone;
- * this is the line that keeps a credential they typed from riding a document that is logged,
- * stored in a transcript or relayed by a door.
+ * The caller's own params, if they are fit to hand back, else `undefined` (`retry_with` then names
+ * the call without them, and the fix text says to resend the same params). Fit means ALL of: plain
+ * JSON, nested no deeper than `MAX_ECHO_DEPTH` levels, at most `MAX_ECHO_BYTES` UTF-8 bytes, and no
+ * field NAME the framework redacts (`isRedactedKey`, the one answer logs and audit rows ask) at
+ * any depth.
+ *
+ * What this guarantees, exactly: the echo is built from the call's own params and nothing else, so
+ * no server-side value can enter it, and a field the framework would redact by name never rides a
+ * document that is logged, stored in a transcript or relayed by an HTTP door. What it does NOT
+ * claim: it reads names and shapes, never free-text VALUES, so a credential the caller typed into a
+ * field that is not named like one (a `note`) is echoed back to that same caller, as the preview
+ * (`params: resolved.args`) already returns it. Where that is not acceptable, an app names the
+ * field like a credential, or an action declares nothing it should not take as input.
  */
 function echoedParams(params: unknown): Readonly<Record<string, unknown>> | undefined {
   if (params === null || typeof params !== 'object' || Array.isArray(params)) return undefined;
   if (!cleanEcho(params, 0)) return undefined;
   const bytes = new TextEncoder().encode(JSON.stringify(params)).byteLength;
-  return bytes > MAX_ECHO_BYTES ? undefined : (params as Readonly<Record<string, unknown>>);
+  if (bytes > MAX_ECHO_BYTES) return undefined;
+  // A tool that DECLARES `live` or `confirmed_by_user` keeps them in its params, and the dispatcher
+  // reads a nested one before the top-level one (a nested `false` beside a top-level `true` is a
+  // refusal). The echo is the call that runs, so the approval is said where it is read: left as the
+  // caller sent it, a nested `false` would refuse the retry again, every time.
+  const echo: Record<string, unknown> = { ...(params as Record<string, unknown>) };
+  for (const flag of ['live', 'confirmed_by_user']) {
+    if (Object.hasOwn(echo, flag)) echo[flag] = true;
+  }
+  return echo;
 }
 
 /** A `delete_resource` commit (`live: true`) without the user's approval. Nothing ran. */

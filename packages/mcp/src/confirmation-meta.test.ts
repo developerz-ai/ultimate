@@ -45,11 +45,26 @@ const update: AnyMcpTool = {
     return jsonResult({ ok: true });
   },
 };
+/** A write whose own input declares `confirmed_by_user`: the dispatcher reads the NESTED one first. */
+const approve: AnyMcpTool = {
+  name: 'approve',
+  description: 'approve',
+  effect: 'write',
+  inputSchema: {
+    type: 'object',
+    properties: { id: { type: 'string' }, confirmed_by_user: { type: 'boolean' } },
+    additionalProperties: false,
+  },
+  handle: async (args) => {
+    ran.push(args);
+    return jsonResult({ ok: true });
+  },
+};
 const server = () =>
   mcpServer({
     surface: 'meta-split',
-    groups: { crm: { description: 'The CRM', tools: ['update'] } },
-    tools: [update],
+    groups: { crm: { description: 'The CRM', tools: ['update', 'approve'] } },
+    tools: [update, approve],
   });
 const via = (mcp: ReturnType<typeof mcpServer>, args: Record<string, unknown>) =>
   runWithContext(ctxOf({}), () =>
@@ -103,6 +118,27 @@ describe('the refusal on the MCP wire', () => {
   });
 });
 
+describe('retry_with, replayed', () => {
+  test('a tool that declares confirmed_by_user: the echo carries the approval where the dispatcher reads it', async () => {
+    const mcp = server();
+    // The caller's own nested `false` is a refusal, and nested wins over a top-level `true`: an echo
+    // that kept it would be refused again on every retry.
+    const refused = await via(mcp, {
+      action: 'approve',
+      params: { id: 'c1', confirmed_by_user: false },
+      live: true,
+    });
+    const retry = (structured(refused)?.meta['retry_with'] ?? {}) as Record<string, unknown>;
+    expect((retry['params'] as Record<string, unknown>)['confirmed_by_user']).toBe(true);
+    expect(retry['confirmed_by_user']).toBe(true);
+    const answer = await runWithContext(ctxOf({}), () =>
+      mcp.handle(call('delete_resource', retry), agent),
+    );
+    expect(((answer?.result ?? {}) as { isError?: boolean }).isError).not.toBe(true);
+    expect(ran).toEqual([{ id: 'c1', confirmed_by_user: true }]);
+  });
+});
+
 describe('retry_with can never carry a secret', () => {
   const refusedWith = async (params: Record<string, unknown>) =>
     structured(await via(server(), { params, live: true }));
@@ -126,12 +162,61 @@ describe('retry_with can never carry a secret', () => {
     }
   });
 
+  test('the size cap counts UTF-8 bytes: 2048 echoes, 2049 does not, and multibyte text is judged by its bytes', async () => {
+    // `{"note":"` + value + `"}` is 11 bytes around the value.
+    const sized = (note: string) => refusedWith({ note });
+    const at = (await sized('x'.repeat(2048 - 11)))?.meta['retry_with'] as Record<string, unknown>;
+    expect(at['params']).toEqual({ note: 'x'.repeat(2048 - 11) });
+    const over = (await sized('x'.repeat(2048 - 10)))?.meta['retry_with'] as Record<
+      string,
+      unknown
+    >;
+    expect(over['params']).toBeUndefined();
+    // 1100 two-byte characters: 1100 by count, 2200 by bytes.
+    const wide = (await sized('é'.repeat(1100)))?.meta['retry_with'] as Record<string, unknown>;
+    expect(wide['params']).toBeUndefined();
+    const narrow = (await sized('é'.repeat(1000)))?.meta['retry_with'] as Record<string, unknown>;
+    expect(narrow['params']).toEqual({ note: 'é'.repeat(1000) });
+  });
+
   test('an echo too large for a problem document drops the params, not the whole meta', async () => {
     const body = await refusedWith({ id: 'c1', note: 'x'.repeat(5000) });
     expect(body?.meta['resource']).toBe('crm');
     const retry = body?.meta['retry_with'] as Record<string, unknown>;
     expect(retry['params']).toBeUndefined();
     expect(retry['confirmed_by_user']).toBe(true);
+  });
+});
+
+describe('what the producer leaves out of the echo', () => {
+  const retryOf = (params: unknown): Record<string, unknown> | undefined => {
+    const doc = toProblem(
+      new McpUserConfirmationRequiredError({ resource: 'crm', action: 'update', params }),
+    );
+    return doc.meta?.['retry_with'] as Record<string, unknown> | undefined;
+  };
+
+  test('a value JSON cannot carry (a Date, a bigint, a function) drops the params and keeps the call', () => {
+    for (const params of [{ when: new Date() }, { n: 10n }, { f: () => 1 }]) {
+      const retry = retryOf(params);
+      // The real refusal: the HTTP renderer would have dropped the WHOLE meta had the producer let
+      // the value through, and with it the call to retry.
+      expect(retry).toEqual({
+        resource: 'crm',
+        action: 'update',
+        live: true,
+        confirmed_by_user: true,
+      });
+    }
+  });
+
+  test('nesting past eight levels drops the params too, whatever it holds', () => {
+    let deep: Record<string, unknown> = { id: 'c1' };
+    for (let level = 0; level < 9; level += 1) deep = { inner: deep };
+    expect(retryOf(deep)?.['params']).toBeUndefined();
+    let ok: Record<string, unknown> = { id: 'c1' };
+    for (let level = 0; level < 7; level += 1) ok = { inner: ok };
+    expect(retryOf(ok)?.['params']).toEqual(ok);
   });
 });
 
@@ -169,6 +254,26 @@ describe('the same refusal as an HTTP problem document', () => {
     expect(JSON.stringify(doc)).not.toContain('hunter2');
     const retry = (doc.meta?.['retry_with'] ?? {}) as Record<string, unknown>;
     expect(retry['params']).toBeUndefined();
+  });
+
+  test('the wrong-tool refusal reaches the MCP wire: a write called through read_resource', async () => {
+    const answer = await runWithContext(ctxOf({}), () =>
+      server().handle(
+        call('read_resource', { resource: 'crm', action: 'update', params: { id: 'c1' } }),
+        agent,
+      ),
+    );
+    const body = structured(answer);
+    expect(body?.code).toBe('X_MCP_WRONG_TOOL');
+    expect(body?.meta).toEqual({
+      resource: 'crm',
+      action: 'update',
+      called: 'read_resource',
+      use_tool: 'write_resource',
+    });
+    const blocks = ((answer?.result ?? {}) as { content?: { text: string }[] }).content ?? [];
+    expect(JSON.parse(blocks[1]?.text ?? 'null')).toEqual(body);
+    expect(ran).toEqual([]);
   });
 
   test('the wrong-tool refusal publishes its own reviewed keys too', () => {

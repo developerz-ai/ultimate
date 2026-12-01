@@ -21,8 +21,9 @@ export const FRAMEWORK_PROBLEM_META: ReadonlyMap<string, readonly string[]> = ne
   // `@ultimat3/mcp`'s two refusals whose whole job is to tell the caller what to send next
   // (`meta-errors.ts`): the call to retry, echoed back. Every value is the caller's OWN input
   // (the address it named, the tool it called, the tool to use, and the call it sent) and
-  // `retry_with` is screened at its producer so it never carries a credential-shaped field
-  // (`confirmation-meta.test.ts` pins both). Withheld before this row, the call reached the caller
+  // `retry_with` is screened at its producer by field name, shape, depth and size, so a field the
+  // framework redacts by name never rides it (`meta-errors.ts` says exactly what that does and does
+  // not guarantee; `confirmation-meta.test.ts` pins it). Withheld before this row, the call reached the caller
   // only as prose in `callerFix`, on the MCP wire and on an HTTP door that re-raises the refusal.
   ['X_MCP_USER_CONFIRMATION_REQUIRED', Object.freeze(['resource', 'action', 'retry_with'])],
   ['X_MCP_WRONG_TOOL', Object.freeze(['resource', 'action', 'called', 'use_tool'])],

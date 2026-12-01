@@ -655,7 +655,11 @@ carry, none secret-shaped. Three rows: `X_METER_EXCEEDED` carries
 `@ultimat3/mcp`'s two refusals that tell the caller what to send next (`As of 2026-12`, #1588):
 `X_MCP_USER_CONFIRMATION_REQUIRED` carries `meta: { resource, action, retry_with }` and
 `X_MCP_WRONG_TOOL` carries `meta: { resource, action, called, use_tool }`. Every other framework
-code carries nothing, and the redaction rules above hold on these rows too: an undeclared key, a
+code carries nothing. `retry_with` is the caller's own call back, `params` included, left out when
+they hold a field the framework redacts by name at any depth, are not plain JSON, nest deeper than
+eight levels or exceed 2,048 UTF-8 bytes; the screen reads names and shapes, never free-text values
+(the preview already returns the same params to the same caller). The redaction rules above hold on
+these rows too: an undeclared key, a
 value JSON cannot carry, an oversize `meta` and an unclassified 5xx are all dropped.
 
 ### Error classes

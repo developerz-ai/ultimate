@@ -221,9 +221,13 @@ of an HTTP door that re-raises them: `X_MCP_WRONG_TOOL` has `{ resource, action,
 and `X_MCP_USER_CONFIRMATION_REQUIRED` has `{ resource, action, retry_with }`, where `retry_with` is
 exactly the `delete_resource` arguments to send back (the original call plus
 `confirmed_by_user: true`) and runs as it is. `retry_with` echoes only the caller's own input, and
-leaves `params` out when they hold a field the framework redacts anywhere (`password`, `token`,
-`currentPassword`, ...), are not plain JSON, or exceed 2 KiB: the call is then named without them,
-and the refusal's text says to resend the same params.
+leaves `params` out when they hold a field the framework redacts BY NAME anywhere (`password`,
+`token`, `currentPassword`, ...), are not plain JSON, nest deeper than eight levels, or exceed 2,048
+UTF-8 bytes: the call is then named without them, and the refusal's text says to resend the same
+params. The screen reads names and shapes, never free-text values: a credential typed into a field
+that is not named like one (a `note`) is echoed back to the caller who sent it, as the preview's
+`params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that
+nested field set to `true` in the echo, because the dispatcher reads the nested one first.
 `delete_resource` is the stricter door (`As of 2026-11`): a `write` action sent to it is previewed
 and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter }`
 adds the app's own string fields to the dispatcher envelopes (a `reason`: validated there, handed
