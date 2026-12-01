@@ -77,8 +77,8 @@ describe('signInWithLink over a purpose keyed per link', () => {
       id: 'v1',
       purpose: blank.name,
       identifier: 'k',
-      // The digest a keyed purpose writes: the token bound to the inbox (`addressOf`), here none.
-      tokenHash: `addr1:${sha256Hex(`${token}\n`)}`,
+      // The digest a keyed sign-in purpose writes: the token bound to the inbox (`addressOf`), here none.
+      tokenHash: `addr1s:${sha256Hex(`${token}\n`)}`,
       expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
       consumedAt: null,
       createdAt: w.clock.now(),
@@ -157,6 +157,28 @@ describe('signInWithLink over a purpose keyed per link', () => {
       );
       expect(error?.code).toBe('X_UNAUTHENTICATED');
     }
+  });
+
+  // `signIn` turned on for a keyed purpose with a link live: the address is already in its normal
+  // spelling, so the old digest would match. A link mailed for another job is no login credential.
+  test('a bound record written before the purpose became a sign-in is refused', async () => {
+    const w = world();
+    const userId = await verifiedUser(w);
+    const token = 'mailed-for-another-job';
+    await w.adapter.putVerification({
+      id: 'v-not-sign-in',
+      purpose: perLink.name,
+      identifier: `l7|${EMAIL}`,
+      tokenHash: `addr1:${sha256Hex(`${token}\n${EMAIL}`)}`,
+      expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
+      consumedAt: null,
+      createdAt: w.clock.now(),
+    });
+    const error = await caught(() =>
+      signInWithLink(w.auth, { purpose: perLink.name, identifier: `l7|${EMAIL}`, token }),
+    );
+    expect(error?.code).toBe('X_UNAUTHENTICATED');
+    expect(await w.adapter.listSessions(userId)).toHaveLength(0);
   });
 
   // A mapping that answers differently per call (a lookup, a clock) must not split the inbox mailed,

@@ -118,7 +118,7 @@ export async function issueVerification(
     id: randomToken(12),
     purpose: purpose.name,
     identifier,
-    tokenHash: tokenDigest(token, bound),
+    tokenHash: tokenDigest(token, bound, purpose.signIn === true),
     expiresAt,
     consumedAt: null,
     createdAt: now,
@@ -187,6 +187,8 @@ export async function consumeVerification(
  */
 /** The prefix of a digest bound to an inbox (`addressOf`); a plain digest has none. */
 const BOUND_DIGEST_TAG = 'addr1:';
+/** The same, for a purpose whose link signs in: a link mailed for another job never redeems as a login. */
+const SIGN_IN_DIGEST_TAG = 'addr1s:';
 
 /**
  * The digest a record holds. A purpose with `addressOf` binds the inbox the link was mailed to into
@@ -209,11 +211,14 @@ function addressOfKey(
   return purpose.signIn === true ? normaliseEmail(address) : address;
 }
 
-function tokenDigest(token: string, bound: string | undefined): string {
+function tokenDigest(token: string, bound: string | undefined, signIn: boolean): string {
   if (bound === undefined) return sha256Hex(token);
-  // Tagged, so the two formats never meet: a plain digest is 64 hex characters and can never equal
-  // a bound one, whichever way a purpose's `addressOf` was added or removed with links still live.
-  return `${BOUND_DIGEST_TAG}${sha256Hex(`${token}\n${bound}`)}`;
+  // Tagged, so the formats never meet: a plain digest is 64 hex characters and can never equal a
+  // bound one, and a sign-in digest never equals a non-sign-in one, whichever way a purpose's
+  // `addressOf` or `signIn` was changed with links still live (a mailed address already in its
+  // normal spelling would otherwise digest the same either way).
+  const tag = signIn ? SIGN_IN_DIGEST_TAG : BOUND_DIGEST_TAG;
+  return `${tag}${sha256Hex(`${token}\n${bound}`)}`;
 }
 
 /** A consumed record and, for a purpose with `addressOf`, the address its digest proved. */
@@ -241,7 +246,7 @@ export async function consumeBound(
   const identifier = purpose.identifier(input.identifier);
   // Asked once, and handed back: the account a sign-in looks up is the address this digest proved.
   const address = addressOfKey(purpose, identifier);
-  const tokenHash = tokenDigest(input.token, address);
+  const tokenHash = tokenDigest(input.token, address, purpose.signIn === true);
   const record = await runtime.store.takeVerification(purpose.name, identifier, tokenHash);
   if (record === null) throw verificationInvalid(input.purpose);
   // Kept for the seam, not for the blessed adapters: `VerificationStore` is implementable by an
