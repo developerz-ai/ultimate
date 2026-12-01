@@ -5,8 +5,8 @@
 import type { UltimateRequest } from '@ultimat3/http';
 import { acceptsHtml, factsOf, hostlessPath, redirect, takeRedirect } from '@ultimat3/http';
 import type { AnyAction } from './action';
-import type { ActionAnswerIssue } from './action-answer';
-import { answerIssues, writeActionAnswer } from './action-answer';
+import type { ActionAnswer, ActionAnswerIssue } from './action-answer';
+import { answerIssues, newSubmissionId, withSubmission, writeActionAnswer } from './action-answer';
 import { defOf } from './invoke';
 
 /** What a refusal's path is chosen from: the stable code, its status, the fields it named. */
@@ -100,6 +100,7 @@ export async function answerNatively(
   native: AnyNativeAnswer,
   call: () => Promise<unknown>,
 ): Promise<Response> {
+  const id = newSubmissionId();
   let output: unknown;
   try {
     output = await call();
@@ -113,18 +114,33 @@ export async function answerNatively(
     const chosen = native.refusal?.({ code: facts.code, status: facts.status, issues });
     const to = chosen === undefined ? formPage(req) : landing(chosen, req.url);
     if (to === undefined) throw error;
-    writeActionAnswer({
+    return answered(to, id, 303, {
       action: name,
       outcome: 'refusal',
       code: facts.code,
       issues,
       truncated: false,
     });
-    return redirect(to, 303);
   }
   const asked = takeRedirect(req.ctx);
-  writeActionAnswer({ action: name, outcome: 'success' });
-  if (asked !== undefined) return redirect(asked.location, asked.status);
+  const success = { action: name, outcome: 'success' } as const;
+  if (asked !== undefined) return answered(asked.location, id, asked.status, success);
   // Committed: an unfollowable target still answers, on the form's page, else the site's root.
-  return redirect(landing(native.success(output), req.url) ?? formPage(req) ?? '/', 303);
+  return answered(
+    landing(native.success(output), req.url) ?? formPage(req) ?? '/',
+    id,
+    303,
+    success,
+  );
+}
+
+/**
+ * The redirect carrying the submission's id, with its flash. A target that is not a path on this
+ * site is followed as written, with no id and no flash: no page there could read either.
+ */
+function answered(to: string, id: string, status: number, answer: ActionAnswer): Response {
+  const tagged = withSubmission(to, id);
+  if (tagged === undefined) return redirect(to, status);
+  writeActionAnswer(answer, id);
+  return redirect(tagged, status);
 }

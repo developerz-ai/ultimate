@@ -171,7 +171,10 @@ for (const form of FORM_POSTS) {
       path: form.path,
       status: 303,
     });
-    expect(response.headers.get('location')).toBe(form.lands);
+    // The redirect carries the submission's id (`x_answer`); where it lands is the path before it.
+    expect(new URL(response.headers.get('location') ?? '', 'http://x.test').pathname).toBe(
+      form.lands,
+    );
   });
 }
 
@@ -205,8 +208,8 @@ contractTest('a wrong password lands back on the form, its code in a flash', asy
     body: 'handle=user&password=not-the-password',
   });
   expect(response.status).toBe(303);
-  expect(response.headers.get('location')).toBe('/signin?next=%2Fmessages');
-  const flash = response.headers.getSetCookie().find((line) => line.startsWith('x_action_answer='));
+  expect(response.headers.get('location')).toStartWith('/signin?next=%2Fmessages&x_answer=');
+  const flash = response.headers.getSetCookie().find((line) => line.startsWith('x_action_answer_'));
   expect(decodeURIComponent(flash ?? '')).toContain('"code":"X_AUTH_CREDENTIALS_INVALID"');
   expect(decodeURIComponent(flash ?? '')).not.toContain('not-the-password');
 });

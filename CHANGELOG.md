@@ -10,6 +10,9 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
+### Fixed
+
+- A native form's answer is one cookie per submission, not one per browser: the 303 carries `?x_answer=<id>` and the flash is `x_action_answer_<id>`, so two tabs that post a refused form before either reloads no longer overwrite each other and the second to load reads its own answer, not `null`. `useActionAnswer` clears only its own submission's cookie and reads `null` for a URL with no id; a redirect to another origin gets neither id nor cookie. `ACTION_ANSWER_COOKIE` is now the cookie name's prefix (#1455). **Behaviour change:** the `Location` of a native answer gains the `x_answer` parameter. [Actions](https://github.com/developerz-ai/ultimate/wiki/Actions#native-forms-native).
 ### Added
 
 - `holdKey(key, options?)` and `holdKeys(keys, options?)` on every table handle (`@ultimat3/entity`): `lockKey`'s and `lockKeys`' transaction-scoped lock (same table, tenant, hashing and sorted order) taken in the caller's open transaction and held to its root's end (a rollback to a savepoint it was taken in releases it, as Postgres does), with no callback and no savepoint â€” inside `withTransaction` that is one statement where a nested `lockKey` sends three (`SAVEPOINT`, the lock, `RELEASE`). Their options are `HoldOptions`, `RepoOptions` without `tx`: a hold is taken in the transaction the call runs in. Outside a transaction both are refused with `X_LOCK_HOLD_OUTSIDE_TX` (500); the memory driver holds the key to its root transaction's end the same way. `lock`, `lockKey` and `lockKeys` are unchanged: their savepoint is what rolls back a caught callback throw. [Entities and migrations](https://github.com/developerz-ai/ultimate/wiki/Entities-And-Migrations#holding-a-key-in-your-own-transaction--holdkey-holdkeys).

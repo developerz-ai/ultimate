@@ -9,7 +9,7 @@ import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { AnyAction } from './action';
 import { action } from './action';
-import { ACTION_ANSWER_COOKIE, parseActionAnswer } from './action-answer';
+import { ACTION_ANSWER_COOKIE, ACTION_ANSWER_PARAM, parseActionAnswer } from './action-answer';
 import { toRoute } from './http';
 import { answersNatively } from './native-answer';
 
@@ -63,13 +63,29 @@ const post = (target: AnyAction, body: string, headers: Record<string, string>) 
     new Request('http://dev.test/api/posts/create', { method: 'POST', headers, body }),
   );
 
-/** The flash the response set, read the way the next render reads it. */
+/** Where the response sends the browser, without the submission id the redirect carries. */
+function locationOf(response: Response): string | null {
+  const to = response.headers.get('location');
+  if (to === null || !to.startsWith('/')) return to;
+  const url = new URL(to, 'http://dev.test');
+  url.searchParams.delete(ACTION_ANSWER_PARAM);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** The submission id on the redirect, or `null` when the redirect carries none. */
+const submissionOf = (response: Response): string | null =>
+  new URL(response.headers.get('location') ?? '/', 'http://dev.test').searchParams.get(
+    ACTION_ANSWER_PARAM,
+  );
+
+/** The flash the response set, read the way the next render reads it: its submission's cookie. */
 function flashOf(response: Response) {
-  const line = response.headers
-    .getSetCookie()
-    .find((c) => c.startsWith(`${ACTION_ANSWER_COOKIE}=`));
+  const id = submissionOf(response);
+  if (id === null) return null;
+  const name = `${ACTION_ANSWER_COOKIE}_${id}`;
+  const line = response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
   if (line === undefined) return null;
-  const value = line.slice(ACTION_ANSWER_COOKIE.length + 1).split(';')[0] ?? '';
+  const value = line.slice(name.length + 1).split(';')[0] ?? '';
   return parseActionAnswer(decodeURIComponent(value));
 }
 
@@ -77,14 +93,31 @@ describe('native: a form POST', () => {
   test('succeeds with a 303 to success(output) and a success flash', async () => {
     const response = await post(create({}), 'title=hello', FORM);
     expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('/posts/p-hello');
+    expect(locationOf(response)).toBe('/posts/p-hello');
     expect(flashOf(response)).toEqual({ action: 'createPost', outcome: 'success' });
+  });
+
+  test('each submission has its own id on the redirect and its own cookie', async () => {
+    const first = await post(create({}), 'title=taken', FORM);
+    const second = await post(create({}), 'title=hello', FORM);
+    const [one, two] = [submissionOf(first), submissionOf(second)];
+    expect(one).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(two).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(one).not.toBe(two);
+    expect(flashOf(first)).toMatchObject({ outcome: 'refusal', code: 'X_TEST_NATIVE_TITLE_TAKEN' });
+    expect(flashOf(second)).toEqual({ action: 'createPost', outcome: 'success' });
+  });
+
+  test('a refusal by the input schema, which runs no handler, carries its submission id too', async () => {
+    const response = await post(create({}), 'title=no', FORM);
+    expect(submissionOf(response)).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(flashOf(response)).toMatchObject({ code: 'X_INPUT_INVALID' });
   });
 
   test('a refusal lands on refusal() with its code and the field issues', async () => {
     const response = await post(create({ refusal: true }), 'title=no', FORM);
     expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('/posts/new?again=1');
+    expect(locationOf(response)).toBe('/posts/new?again=1');
     const flash = flashOf(response);
     expect(flash).toMatchObject({
       action: 'createPost',
@@ -100,7 +133,7 @@ describe('native: a form POST', () => {
   test('a refusal with no refusal() goes back to the form page, a declared code included', async () => {
     const response = await post(create({}), 'title=taken', FORM);
     expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('/posts/new');
+    expect(locationOf(response)).toBe('/posts/new');
     expect(flashOf(response)).toMatchObject({ code: 'X_TEST_NATIVE_TITLE_TAKEN', issues: [] });
   });
 
@@ -161,7 +194,7 @@ describe('native: never a 303 off this origin', () => {
     test(`a scheme-less success target that leaves this origin lands on the form: ${to}`, async () => {
       const response = await post(landsOn('/x'), `title=${encodeURIComponent(to)}`, FORM);
       expect(response.status).toBe(303);
-      expect(response.headers.get('location')).toBe('/posts/new');
+      expect(locationOf(response)).toBe('/posts/new');
     });
 
     test(`a scheme-less refusal target that leaves this origin is not followed: ${to}`, async () => {
@@ -176,10 +209,10 @@ describe('native: never a 303 off this origin', () => {
       `title=${encodeURIComponent('http://dev.test/a?b=1')}`,
       FORM,
     );
-    expect(same.headers.get('location')).toBe('/a?b=1');
+    expect(locationOf(same)).toBe('/a?b=1');
     const away = 'https://client.example/callback?code=1';
     const oauth = await post(landsOn('/x'), `title=${encodeURIComponent(away)}`, FORM);
-    expect(oauth.headers.get('location')).toBe(away);
+    expect(locationOf(oauth)).toBe(away);
   });
 
   test('a script scheme is never a landing', async () => {
@@ -188,7 +221,7 @@ describe('native: never a 303 off this origin', () => {
       `title=${encodeURIComponent('javascript:alert(1)')}`,
       FORM,
     );
-    expect(response.headers.get('location')).toBe('/posts/new');
+    expect(locationOf(response)).toBe('/posts/new');
   });
 });
 

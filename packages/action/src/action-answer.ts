@@ -1,15 +1,53 @@
-// The flash a native form's answer leaves for the next render: one cookie, written by the HTTP
-// projection (`native-answer.ts`) and read once by the page that follows (`useActionAnswer`). Both
-// halves live here so the wire shape has one owner: the writer and the reader cannot drift.
+// The flash a native form's answer leaves for the next render: one cookie PER SUBMISSION, written
+// by the HTTP projection (`native-answer.ts`) and read once by the page that follows
+// (`useActionAnswer`). The redirect carries the submission's id (`?x_answer=<id>`) and the cookie's
+// name carries it too, so two tabs that post before either reloads each read their own answer.
+// Both halves live here so the wire shape has one owner: the writer and the reader cannot drift.
 
-import { deleteCookie, hasRequest, setCookie, useRequestCookie } from '@ultimat3/http';
+import {
+  deleteCookie,
+  hasRequest,
+  setCookie,
+  useRequestContext,
+  useRequestCookie,
+} from '@ultimat3/http';
 import type { SchemaIssueParams } from '@ultimat3/schema';
 import { issueRuleFacts } from '@ultimat3/schema';
 import type { AnyAction } from './action';
 import { actionName } from './invoke';
 
-/** The cookie's name. Fixed: an app reads the answer through `useActionAnswer`, never by name. */
+/**
+ * The cookie name's prefix: each submission's flash is `x_action_answer_<id>`. An app reads the
+ * answer through `useActionAnswer`, never by name.
+ */
 export const ACTION_ANSWER_COOKIE = 'x_action_answer';
+
+/** The query parameter a native answer's redirect carries: the submission's id. */
+export const ACTION_ANSWER_PARAM = 'x_answer';
+
+/** 12 base64url characters: 72 random bits, which a browser cannot guess for another's tab. */
+const SUBMISSION_ID = /^[A-Za-z0-9_-]{12}$/;
+
+/** A new submission id, from the platform's random source. */
+export function newSubmissionId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_');
+}
+
+const cookieOf = (id: string): string => `${ACTION_ANSWER_COOKIE}_${id}`;
+
+/**
+ * `to` with the submission's id on it, or `undefined` when `to` is not a path on this site: a
+ * target on another origin cannot read this origin's cookie, so it gets neither id nor flash.
+ */
+export function withSubmission(to: string, id: string): string | undefined {
+  if (!to.startsWith('/') || to.startsWith('//') || to.startsWith('/\\')) return undefined;
+  const target = new URL(to, 'http://x.invalid');
+  target.searchParams.set(ACTION_ANSWER_PARAM, id);
+  return `${target.pathname}${target.search}${target.hash}`;
+}
 
 /** Seconds the flash lives unread: long enough for a 303 to be followed, short enough to forget. */
 export const ACTION_ANSWER_MAX_AGE = 60;
@@ -60,9 +98,9 @@ export function fitAnswer(answer: ActionAnswer): ActionAnswer {
   return { ...answer, issues, truncated: true };
 }
 
-/** Write the flash on the response to the request in scope. */
-export function writeActionAnswer(answer: ActionAnswer): void {
-  setCookie(ACTION_ANSWER_COOKIE, JSON.stringify(fitAnswer(answer)), {
+/** Write the submission's flash on the response to the request in scope. */
+export function writeActionAnswer(answer: ActionAnswer, id: string): void {
+  setCookie(cookieOf(id), JSON.stringify(fitAnswer(answer)), {
     maxAge: ACTION_ANSWER_MAX_AGE,
     sameSite: 'Lax',
   });
@@ -91,12 +129,16 @@ export function parseActionAnswer(raw: string | null): ActionAnswer | null {
 }
 
 /**
- * The flash cookie of the request in scope. With no request at all (the `llms.txt` pass running a
- * `load`, a job, a task) nobody submitted a form: `null`. A scope derived inside a request is still
- * that request, so it refuses (`X_NO_REQUEST`) rather than answer `null` and leave the flash set.
+ * The submission this request follows: the id its URL carries, if it is one we minted. With no
+ * request at all (the `llms.txt` pass running a `load`, a job, a task) nobody submitted a form:
+ * `null`. A scope derived inside a request is still that request, so it refuses (`X_NO_REQUEST`)
+ * rather than answer `null` and leave the flash set.
  */
-const answerCookie = (): string | null =>
-  hasRequest() ? useRequestCookie(ACTION_ANSWER_COOKIE) : null;
+const submissionOf = (): string | null => {
+  if (!hasRequest()) return null;
+  const id = useRequestContext().url.searchParams.get(ACTION_ANSWER_PARAM);
+  return id !== null && SUBMISSION_ID.test(id) ? id : null;
+};
 
 /**
  * The answer the last native form submission left, read ONCE: the cookie is cleared on read.
@@ -107,10 +149,12 @@ const answerCookie = (): string | null =>
  * and `null` outside a request: nobody submitted a form there.
  */
 export function useActionAnswer(target?: AnyAction | string): ActionAnswer | null {
-  const answer = parseActionAnswer(answerCookie());
+  const id = submissionOf();
+  if (id === null) return null;
+  const answer = parseActionAnswer(useRequestCookie(cookieOf(id)));
   if (answer === null) return null;
   const name = typeof target === 'string' || target === undefined ? target : actionName(target);
   if (name !== undefined && answer.action !== name) return null;
-  deleteCookie(ACTION_ANSWER_COOKIE, { sameSite: 'Lax' });
+  deleteCookie(cookieOf(id), { sameSite: 'Lax' });
   return answer;
 }

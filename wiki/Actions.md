@@ -272,7 +272,7 @@ export const createPost = action({
 | the same POST refused with `X_UNAUTHENTICATED`, a 5xx, or a refusal with no `refusal` and no `Referer` on this host | the ordinary error path: the sign-in redirect, the error page |
 | `fetch` / the typed client / `rpc()` / MCP / `.job()` / a direct call | unchanged — JSON, the problem document, the output. `native` is read by the HTTP projection alone |
 
-**The flash.** `x_action_answer`: `HttpOnly`, `SameSite=Lax`, `Max-Age=60`. It holds the action's name, the outcome and, for a refusal, its `code` and each field issue's `path`, `rule` and `params` — never a submitted value or an English message. Read it once, in the next page's `load`:
+**The flash.** One cookie per submission, `x_action_answer_<id>`: `HttpOnly`, `SameSite=Lax`, `Max-Age=60`. The 303 carries the same id as `?x_answer=<id>` (12 random base64url characters, added to a target on this site; a target on another origin gets neither id nor cookie), and `useActionAnswer` reads the cookie that id names, so two tabs that post a refused form before either reloads each read their own answer, and one tab's read leaves the other's in place. A page URL with no id, or one this package did not mint, reads `null`. `As of 2026-11` (#1455). The flash holds the action's name, the outcome and, for a refusal, its `code` and each field issue's `path`, `rule` and `params` — never a submitted value or an English message. Read it once, in the next page's `load`:
 
 ```ts
 import type { ActionAnswer, AnyAction } from '@ultimat3/action';
