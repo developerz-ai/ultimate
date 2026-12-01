@@ -197,6 +197,8 @@ describe('a filtered write over an entity only the app can judge', () => {
       await caught(postgresRepo(tickets).updateWhere({ slug: 'b-ticket' }, broken, { orgId: ORG })),
     ).toBeUltimateError('X_INVARIANT_VIOLATED');
     expect(client.texts.at(-1)).toBe('ROLLBACK');
+    // The bad slug was SENT: the recorder answers any update with it, so the bind proves the patch.
+    expect(client.statements.at(-2)?.values ?? []).toContain(broken.slug);
   });
 
   /**

@@ -4,6 +4,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { integer, money, text, uuid } from './columns';
 import { entity } from './entity';
+import { anyOf } from './expr-connectives';
 import { invariant } from './invariants';
 import { judgedRules, judgesInApp, keyedPlan } from './judged-write';
 import { clearRegistry } from './registry';
@@ -17,11 +18,15 @@ const priced = entity('judged_rules_priced', {
     label: text().column('shown_as'),
     stock: integer(),
     note: text(),
+    tag: text(),
   },
   invariants: (c) => [
     invariant('stock_non_negative', c.stock.atLeast(0)),
     invariant('label_rule', c.satisfies(holds, ['label'])),
     invariant('currency_rule', c.price.currency.matches(holds)),
+    // App-only through its `tag` operand, so of the money parts it reads `price_minor` alone. No
+    // rule can read `price_scale`: an invariant names only `minor` or `currency`.
+    invariant('minor_rule', anyOf(c.price.minor.atLeast(0), c.tag.matches(holds))),
     invariant('blind_rule', c.satisfies(holds, [])),
   ],
 });
@@ -52,6 +57,7 @@ describe('judgedRules', () => {
     expect(names({ price: { minor: 1, currency: 'EUR' } })).toEqual([
       'stock_non_negative',
       'currency_rule',
+      'minor_rule',
       'blind_rule',
     ]);
   });
@@ -66,6 +72,7 @@ describe('judgedRules', () => {
       'stock_non_negative',
       'label_rule',
       'currency_rule',
+      'minor_rule',
       'blind_rule',
     ]);
   });
