@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { tempTree } from '../packages/testing/src/temp-tree';
 import { parseScriptArgs } from './lib/args';
-import { blobId } from './lib/changelog-fragments';
+import { blobId } from './lib/changelog-fragment-release';
 import type { RunResult } from './lib/run';
 import { type ReleaseDeps, releaseResult } from './release';
 
@@ -68,6 +68,8 @@ interface Script {
   gh?: string;
   /** `git ls-files -z -s -- .changes`: the fragments git tracks, with their blob ids. */
   tracked?: string;
+  /** Any other git line, answered as written: `hash-object` and `cat-file` of a fragment. */
+  git?: Readonly<Record<string, string>>;
 }
 
 /** git and gh by table: an absent row is a command that failed. */
@@ -79,6 +81,7 @@ function scripted(script: Script): { deps: Omit<ReleaseDeps, 'root'>; ran: strin
     'git rev-parse --abbrev-ref @{upstream}': script.upstream,
     'git log --pretty=format:%s v1.2.0..HEAD': script.log,
     'git ls-files -z -s -- .changes': script.tracked,
+    ...script.git,
   };
   return {
     ran,
@@ -288,6 +291,30 @@ describe('releaseResult · the bump', () => {
     expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
+  });
+
+  // A `text eol=crlf` checkout (or any clean filter) holds other bytes than the blob: git's clean
+  // conversion vouches for the file, and the release notes carry the text git holds.
+  test('a fragment whose file differs from its blob only by git clean conversion promotes the committed text', async () => {
+    await using tree = tempTree('release-result-');
+    await seed(tree.path);
+    const onDisk = '### Fixed\r\n\r\n- a fix, $Id: as checked out $\r\n';
+    const committed = '### Fixed\n\n- a fix, $Id$\n';
+    await Bun.write(`${tree.path}/.changes/7-fragment.md`, onDisk);
+    const id = blobId(committed);
+    const { result } = await release(tree.path, ['--version', '1.3.0'], {
+      ...CLEAN,
+      tracked: indexed(['.changes/7-fragment.md', committed]),
+      git: {
+        'git hash-object -- .changes/7-fragment.md': id,
+        [`git cat-file blob ${id}`]: committed,
+      },
+    });
+    expect(result.findings?.map((one) => one.code)).not.toContain('X_CHANGELOG_FRAGMENT_INVALID');
+    const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
+    expect(notes).toContain('- a fix, $Id$');
+    expect(notes).not.toContain('as checked out');
+    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
   });
 
   // A malformed fragment is skipped by the fold: promoting the rest and deleting both lost a note.

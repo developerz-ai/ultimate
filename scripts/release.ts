@@ -14,7 +14,8 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
-import { fragmentRefusals, removeFragments } from './lib/changelog-fragments';
+import { fragmentRefusals, removeFragments } from './lib/changelog-fragment-release';
+import { foldFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -229,11 +230,28 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   const published = new Set(publishable.map((workspace) => join(workspace.path, 'package.json')));
   const manifests = await workspaceManifests(root);
 
+  // Under `--dry-run` too, and before a file moves: the fold skips a fragment it cannot read, and
+  // the release would then delete it unpromoted; and a fragment git does not track (ignored, or
+  // never added) would be published from this machine alone and deleted with no trace. What is
+  // promoted is the text git holds for each fragment, never the bytes this checkout wrote.
+  const fragments = await fragmentRefusals(root, read.fragments, run);
+  if (fragments.findings.length > 0) {
+    return refusal(
+      'refusing to release: a .changes/ fragment cannot be promoted',
+      fragments.findings,
+      {
+        version,
+        current,
+        dryRun,
+      },
+    );
+  }
+
   // Computed before a single manifest is rewritten, and under `--dry-run` too: a changelog that
   // cannot be promoted is a release that must not start, and finding that out after 47 files have
   // moved is the expensive order to find it out in.
   const promoted = promoteUnreleased({
-    index: read.index,
+    index: foldFragments(read.raw, fragments.verified),
     changelog,
     version,
     date,
@@ -250,18 +268,6 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   );
   if (unpromotable.length > 0) {
     return refusal('refusing to release: CHANGELOG.md cannot be promoted', unpromotable, {
-      version,
-      current,
-      dryRun,
-    });
-  }
-
-  // Under `--dry-run` too, and before a file moves: the fold skips a fragment it cannot read, and
-  // the release would then delete it unpromoted; and a fragment git does not track (ignored, or
-  // never added) would be published from this machine alone and deleted with no trace.
-  const fragments = await fragmentRefusals(root, read.fragments, run);
-  if (fragments.length > 0) {
-    return refusal('refusing to release: a .changes/ fragment cannot be promoted', fragments, {
       version,
       current,
       dryRun,

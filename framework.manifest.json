@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "6fd08466ac85b67f5cc2423856be962d936636d0886364fe63abcb6bc125b801",
+  "buildId": "8ace515f748041ad1a658765628019585da5703618399990591836994164fe12",
   "tiers": {
     "0": [
       "core",
@@ -1114,7 +1114,7 @@
     {
       "code": "X_CHANGELOG_FRAGMENT_INVALID",
       "owner": "scripts",
-      "at": "scripts/lib/changelog-fragments.ts"
+      "at": "scripts/lib/changelog-fragment-release.ts"
     },
     {
       "code": "X_CHANGELOG_HIGHLIGHTS_MISSING",
