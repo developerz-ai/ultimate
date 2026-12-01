@@ -10,6 +10,7 @@ import { refuseRolledBackCommit } from './commit-tag';
 import { driverError } from './errors';
 import type { SqlFragment } from './sql';
 import { statementExcerpt } from './statement-excerpt';
+import { shownOf } from './statement-shown';
 import { traceStatement } from './statement-span';
 
 export function rowsOf<T>(result: unknown): readonly T[] {
@@ -48,7 +49,7 @@ async function sendOn(
     // read it, so a `23505` from two clicks racing a signup told the operator the database was
     // unreachable and paged on-call for an outage that never happened. Everything the table does
     // not classify is still `X_DB_UNAVAILABLE`, byte for byte.
-    throw driverError(statementExcerpt(fragment.text), error);
+    throw driverError(statementExcerpt(shownOf(fragment).text), error);
   }
   // Outside the `try`: this refusal is already typed, and `driverError` would re-wrap it as a
   // database nobody could reach.

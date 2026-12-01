@@ -193,12 +193,13 @@ export function assertModeInvariants(config: RouteShape, ctx: ModeCheckContext):
   // stored and compared by nothing that had a measurement — a false green — so a key the type no
   // longer declares, arriving by a cast or from plain JS, is refused rather than carried.
   for (const key of Object.keys(config.budget)) {
-    if (key === 'js') continue;
+    if (key === 'js' || key === 'params') continue;
     throw new RouteModeInvalidError(
       `${ctx.file} declares budget.${key}, which nothing in the framework measures — only budget.js is weighed (x verify's budgets step). In ${ctx.file}, delete ${key}: the whole budget is the js key`,
       "budget: { js: '10kb' }",
     );
   }
+  assertBudgetParams(config, ctx);
 
   // `budget` is always on the descriptor; `budget.js` is the field that stays optional,
   // and its absence is the failure — site/ is 0kb until a route says otherwise, in bytes.
@@ -216,6 +217,54 @@ export function assertModeInvariants(config: RouteShape, ctx: ModeCheckContext):
     throw new RouteModeInvalidError(
       `${ctx.file} declares prerender with render: '${config.render}', which is not prerenderable`,
       `render: 'static'   // or 'isr', in ${ctx.file} — or remove prerender`,
+    );
+  }
+}
+
+/** The param names a path declares: `/posts/:id/*rest` is `id` and `rest`. */
+const paramsOfPath = (path: string): readonly string[] =>
+  path
+    .split('/')
+    .filter((segment) => segment.startsWith(':') || segment.startsWith('*'))
+    .map((segment) => segment.slice(1));
+
+/**
+ * `budget.params` is the one value the build weighs a route at, so it must be a complete answer
+ * for the path (every param, as a string, no stranger) and the only one (`prerender` already says
+ * where a route is rendered at; two lists is two answers).
+ */
+function assertBudgetParams(config: RouteShape, ctx: ModeCheckContext): void {
+  const given: unknown = config.budget.params;
+  if (given === undefined) return;
+  const names = paramsOfPath(ctx.path);
+  // The fix keeps the ceiling the route declared: only `params` is the edit.
+  const js = config.budget.js ?? '…';
+  const example = names.map((name) => `${name}: 'a-real-${name}'`).join(', ');
+  const fix = `budget: { js: '${js}', params: { ${example} } }   // in ${ctx.file}: one string per param of ${ctx.path}`;
+  if (names.length === 0) {
+    throw new RouteModeInvalidError(
+      `${ctx.file} declares budget.params, but ${ctx.path} has no path params to give a value to`,
+      `budget: { js: '${js}' }   // in ${ctx.file}: delete params, keep js`,
+    );
+  }
+  const record = typeof given === 'object' && given !== null && !Array.isArray(given);
+  const entries = record ? Object.entries(given) : [];
+  const complete =
+    record &&
+    entries.length === names.length &&
+    entries.every(
+      ([name, value]) => names.includes(name) && typeof value === 'string' && value !== '',
+    );
+  if (!complete) {
+    throw new RouteModeInvalidError(
+      `${ctx.file} declares budget.params that is not exactly one non-empty string for each of ${ctx.path}'s params (${names.join(', ')})`,
+      fix,
+    );
+  }
+  if (config.prerender !== undefined) {
+    throw new RouteModeInvalidError(
+      `${ctx.file} declares both prerender and budget.params: prerender already lists the paths the build renders, and the build weighs those`,
+      `budget: { js: '${js}' }   // in ${ctx.file}: delete params and keep prerender — or delete prerender and keep params`,
     );
   }
 }

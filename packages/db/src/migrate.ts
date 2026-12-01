@@ -31,6 +31,7 @@ import { applyMigrationStep } from './migration-step';
 import { poolProfileFor } from './pool-profile';
 import { retireAndContractPending } from './rolling';
 import { retireAndContractTogether } from './rolling-errors';
+import { announceSchemaChange, announcingFailure } from './schema-changed';
 import { raw, sql } from './sql';
 
 export type { LedgerRow, Migration } from './migration-ledger';
@@ -266,28 +267,33 @@ export async function migrate(options: MigrateOptions): Promise<MigrationReport>
             // Inside a transaction, or — a migration marked `-- transaction: false` — statement by
             // statement outside one (`migration-step.ts`). Either way the ledger row is written
             // only after the last statement succeeded, on the lock's own session.
-            await applyMigrationStep(session, {
-              id: migration.id,
-              up: migration.up,
-              script: migration.up,
-              lockTimeoutMs,
-              lockRetry: {
-                retries,
-                sleep: options.lockRetrySleep,
-                random: options.lockRetryRandom,
-              },
-              // The bit an OLDER build reads on a rollback (`migrate-rollback.ts`): recorded here,
-              // by the build that knows the SQL, because the one rolled back to never sees it.
-              record: async (client) => {
-                const durationMs = Math.round(performance.now() - at);
-                await client.execute(sql`
+            await announcingFailure(session, () =>
+              applyMigrationStep(session, {
+                id: migration.id,
+                up: migration.up,
+                script: migration.up,
+                lockTimeoutMs,
+                lockRetry: {
+                  retries,
+                  sleep: options.lockRetrySleep,
+                  random: options.lockRetryRandom,
+                },
+                // The bit an OLDER build reads on a rollback (`migrate-rollback.ts`): recorded here,
+                // by the build that knows the SQL, because the one rolled back to never sees it.
+                record: async (client) => {
+                  const durationMs = Math.round(performance.now() - at);
+                  await client.execute(sql`
                 insert into ${raw(LEDGER_TABLE)}
                   (id, name, checksum, app_version, duration_ms, destructive)
                 values (${migration.id}, ${migration.name}, ${migrationChecksum(migration)},
                         ${appVersion}, ${durationMs}, ${destructiveBit(migration)})
               `);
-              },
-            });
+                  // Beside the ledger row, so it is delivered when this migration commits and a
+                  // listener re-reads a catalog holding it — never for one that rolled back.
+                  await announceSchemaChange(client);
+                },
+              }),
+            );
             done.push({
               id: migration.id,
               name: migration.name,
@@ -391,16 +397,19 @@ export async function rollback(options: RollbackOptions): Promise<readonly strin
             }
             // The marker on `up` governs `down` too: the reversal of a concurrent build is a
             // concurrent drop, refused inside a transaction just the same.
-            await applyMigrationStep(session, {
-              id: migration.id,
-              up: migration.up,
-              script: migration.down,
-              lockTimeoutMs,
-              lockRetry: { retries },
-              record: async (client) => {
-                await client.execute(sql`delete from ${raw(LEDGER_TABLE)} where id = ${row.id}`);
-              },
-            });
+            await announcingFailure(session, () =>
+              applyMigrationStep(session, {
+                id: migration.id,
+                up: migration.up,
+                script: migration.down,
+                lockTimeoutMs,
+                lockRetry: { retries },
+                record: async (client) => {
+                  await client.execute(sql`delete from ${raw(LEDGER_TABLE)} where id = ${row.id}`);
+                  await announceSchemaChange(client);
+                },
+              }),
+            );
             reverted.push(row.id);
           }
           return reverted;

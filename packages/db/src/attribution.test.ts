@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { StatementAttribution } from '@ultimat3/core';
 import { resetInstrumentation, subscribe } from '@ultimat3/core';
 import { statementAttribution, withStatementAttribution } from './attribution';
+import { setTransactionSettings } from './transaction-settings';
 
 /** Any `db.statement` subscriber opens the gate — which one is not what this file is testing. */
 function installObserver(): void {
@@ -24,6 +25,7 @@ function deferred(): { readonly promise: Promise<void>; readonly resolve: () => 
 
 afterEach(() => {
   resetInstrumentation();
+  setTransactionSettings(undefined);
 });
 
 describe('withStatementAttribution', () => {
@@ -40,6 +42,17 @@ describe('withStatementAttribution', () => {
 
   test('installed: the pair is readable inside, and gone again once the call returns', () => {
     installObserver();
+
+    const seen = withStatementAttribution('members', 'findById', () => statementAttribution());
+
+    expect(seen).toEqual({ entity: 'members', op: 'findById' });
+    expect(statementAttribution()).toBeUndefined();
+  });
+
+  // Row security armed: `rowSecureClientWithReach` lets only an attributed statement skip the
+  // tenant framing, so the scope is entered with no observer at all.
+  test('row security armed, no observer: the pair is readable inside', () => {
+    setTransactionSettings(() => undefined);
 
     const seen = withStatementAttribution('members', 'findById', () => statementAttribution());
 

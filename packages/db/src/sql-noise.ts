@@ -24,10 +24,27 @@ const BLANK: Readonly<Record<string, string>> = {
  * where a mutating statement was. `sql-noise.test.ts` pins that case and the four beside it.
  */
 export function stripSqlNoise(text: string): string {
+  return blank(text, false);
+}
+
+/**
+ * `stripSqlNoise`, a quoted identifier left as written: a reader naming tables needs `"posts"`.
+ * Its own name, not an option: `texts.map(stripSqlNoise)` hands the index as a second argument.
+ */
+export function stripSqlNoiseKeepingIdentifiers(text: string): string {
+  return blank(text, true);
+}
+
+function blank(text: string, keepIdentifiers: boolean): string {
   let out = '';
   let index = 0;
   while (index < text.length) {
     const noise = noiseAt(text, index);
+    if (keepIdentifiers && noise?.kind === 'identifier') {
+      out += text.slice(index, noise.end);
+      index = noise.end;
+      continue;
+    }
     if (noise === null) {
       out += text[index];
       index += 1;

@@ -2,8 +2,10 @@
 // `set_config` the framework sends is this file's: parameter-bound and always local, so a value
 // ends with the transaction that set it and a pooled connection hands the next caller nothing.
 
-import type { DbClient } from './client';
-import { sql } from './sql';
+import type { DbClient, DbConnection } from './client';
+import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
+import { join, literal, raw, type SqlFragment, sql } from './sql';
+import { sentAs } from './statement-shown';
 
 /** A setting's name and its value, both text — what `set_config` takes. */
 export type LocalSettings = Readonly<Record<string, string>>;
@@ -35,4 +37,64 @@ export async function readLocal(tx: DbClient, names: readonly string[]): Promise
     prior.set(name, row?.value ?? '');
   }
   return Object.fromEntries(prior);
+}
+
+/**
+ * The only settings ever spliced: row security's own, whose values (an org id, `on`) its owner
+ * chose to let the server's statement log see (#1473). Any other name a provider sets — a token,
+ * a server parameter a pin tracks — is bound in its own statement, as before.
+ */
+const SPLICED_NAMES: ReadonlySet<string> = new Set([TENANT_SETTING, CROSS_TENANT_SETTING]);
+/** A value spliced as text: a uuid, a number, `on`. Anything else is bound in its own statement. */
+const SPLICED_VALUE = /^[A-Za-z0-9_.:-]{0,128}$/;
+
+/**
+ * `BEGIN; select set_config('x.tenant', '…', true)` when `connection` sends a batch in one round
+ * trip and every setting passes the screens above, else `undefined`. The screen comes first and
+ * `literal()` quotes after it: a value outside it is never spliced, it goes bound through `setLocal`.
+ */
+export function beginBatch(
+  connection: DbClient,
+  begin: string,
+  settings: LocalSettings,
+): string | undefined {
+  if ((connection as Partial<DbConnection>).simpleBatches !== true) return undefined;
+  const pairs = Object.entries(settings);
+  if (pairs.length === 0) return undefined;
+  const screened = pairs.every(
+    ([name, value]) => SPLICED_NAMES.has(name) && SPLICED_VALUE.test(value),
+  );
+  if (!screened) return undefined;
+  const calls = pairs.map(
+    ([name, value]) => sql`set_config(${literal(name)}, ${literal(value)}, true)`,
+  );
+  return sql`${raw(begin)}; select ${join(calls)}`.text;
+}
+
+/** The same batch bound, `$1..$n`: what telemetry shows for it (`statement-shown.ts`). */
+function boundBatch(begin: string, settings: LocalSettings): SqlFragment {
+  const calls = Object.entries(settings).map(
+    ([name, value]) => sql`set_config(${name}, ${value}, true)`,
+  );
+  return sql`${raw(begin)}; select ${join(calls)}`;
+}
+
+/**
+ * Open a transaction with `begin` and its settings: one message when `beginBatch` allows it, else
+ * the BEGIN and one bound `set_config` per setting. A batch whose second half fails leaves the
+ * transaction aborted, which the caller's ROLLBACK ends like any failed statement inside it.
+ */
+export async function beginWith(
+  connection: DbClient,
+  begin: string,
+  settings: LocalSettings | undefined,
+): Promise<void> {
+  const batch = settings === undefined ? undefined : beginBatch(connection, begin, settings);
+  if (batch === undefined || settings === undefined) {
+    await connection.execute(raw(begin));
+    if (settings !== undefined) await setLocal(connection, settings);
+    return;
+  }
+  // The spliced values go on the wire only: spans, events and error excerpts read the bound twin.
+  await connection.execute(sentAs(raw(batch), boundBatch(begin, settings)));
 }

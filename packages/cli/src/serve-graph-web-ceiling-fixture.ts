@@ -344,5 +344,7 @@
  * rule the web role's island resolver and realtime hold read an island `src` by.
  * raised 1800 → 1801, measured 1801 (2026-11-30, #1461): the one on `SERVING_ROLE_CEILING`,
  * `auth/src/users-by-ids.ts`; the web role adds none of its own.
+ * raised 1801 → 1808, measured 1808 (2026-11-30, row security framing, #1473): the seven db modules
+ * named on `MIGRATE_CEILING`, reached through the same barrel.
  */
-export const WEB_ROLE_CEILING = 1801;
+export const WEB_ROLE_CEILING = 1808;

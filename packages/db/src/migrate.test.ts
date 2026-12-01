@@ -251,8 +251,10 @@ describe('a multi-statement migration', () => {
     const inside = client.texts
       .slice(client.texts.indexOf('BEGIN') + 1, client.texts.indexOf('COMMIT'))
       .filter((text) => !text.includes('lock_timeout'));
-    expect(inside).toHaveLength(1);
+    // The ledger row, and the schema announcement delivered when this migration commits.
+    expect(inside).toHaveLength(2);
     expect(inside[0]).toContain('insert into x_migrations');
+    expect(inside[1]).toBe('NOTIFY x_schema_changed');
   });
 
   test('rollback splits the down script the same way', async () => {
