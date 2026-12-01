@@ -18,7 +18,23 @@ export type ForkEvent =
     }
   | { readonly op: 'drop-column'; readonly table: string; readonly column: string }
   | { readonly op: 'drop-constraint'; readonly table: string; readonly name: string }
-  | { readonly op: 'drop-index'; readonly name: string }
+  | ({
+      readonly op: 'create-index';
+      /** The table after `on`: an index lives in its table's schema, and its name is never qualified. */
+      readonly table: string;
+      readonly schema: string | undefined;
+    } & (
+      | { readonly name: string }
+      /** Unnamed: Postgres names it from the table and these key parts (`ChooseIndexNameAddition`). */
+      | { readonly keys: string }
+    ))
+  | { readonly op: 'drop-index'; readonly name: string; readonly schema: string | undefined }
+  | {
+      readonly op: 'rename-index';
+      readonly name: string;
+      readonly schema: string | undefined;
+      readonly to: string;
+    }
   | { readonly op: 'drop-view'; readonly name: string };
 
 /** `add <this>` opens a table constraint, never a column. */
@@ -37,6 +53,18 @@ function pastGuard(tokens: readonly string[], at: number): { at: number; guarded
     return { at: at + 3, guarded: true };
   }
   return { at, guarded: false };
+}
+
+/** `[schema.]name` at `at`, keeping the schema `qualifiedNameAt` drops: an index is per schema. */
+function schemaNameAt(
+  tokens: readonly string[],
+  at: number,
+): { schema: string | undefined; name: string; next: number } | undefined {
+  const named = qualifiedNameAt(tokens, at);
+  if (named === undefined) return undefined;
+  const first = tokens[at];
+  const schema = named.next > at + 1 && first !== undefined ? nameOf(first) : undefined;
+  return { schema, name: named.name, next: named.next };
 }
 
 /** `a, "b", public.c` from `start`: `drop table` and its kin take a list. */
@@ -91,11 +119,15 @@ function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
     return namesFrom(tokens, pastGuard(tokens, 2).at).map((table) => ({ op: 'drop-table', table }));
   }
   if (isWord(tokens[1], 'index')) {
-    const after = isWord(tokens[2], 'concurrently') ? 3 : 2;
-    return namesFrom(tokens, pastGuard(tokens, after).at).map((name) => ({
-      op: 'drop-index',
-      name,
-    }));
+    const events: ForkEvent[] = [];
+    let at = pastGuard(tokens, isWord(tokens[2], 'concurrently') ? 3 : 2).at;
+    for (;;) {
+      const named = schemaNameAt(tokens, at);
+      if (named === undefined) return events;
+      events.push({ op: 'drop-index', name: named.name, schema: named.schema });
+      if (tokens[named.next] !== ',') return events;
+      at = named.next + 1;
+    }
   }
   const viewAt = isWord(tokens[1], 'materialized') ? 2 : 1;
   if (!isWord(tokens[viewAt], 'view')) return [];
@@ -105,9 +137,70 @@ function dropEvents(tokens: readonly string[]): readonly ForkEvent[] {
   }));
 }
 
+/** One key's part of a generated name: a column, a function's name, or `expr` (`FigureIndexColname`). */
+function keyPart(part: readonly string[]): string {
+  const [first] = part;
+  return first === undefined || first === '(' ? 'expr' : nameOf(first);
+}
+
+/** The keys inside `( … )` from `open`, split at depth zero, or `undefined` when unclosed. */
+function keyParts(tokens: readonly string[], open: number): readonly string[][] | undefined {
+  if (tokens[open] !== '(') return undefined;
+  const parts: string[][] = [[]];
+  let depth = 0;
+  for (const token of tokens.slice(open + 1)) {
+    if (token === '(') depth += 1;
+    if (token === ')' && depth === 0) return parts;
+    if (token === ')') depth -= 1;
+    if (token === ',' && depth === 0) parts.push([]);
+    else parts.at(-1)?.push(token);
+  }
+  return undefined;
+}
+
+/** `[only] [schema.]table` after `on`. */
+const indexedTableAt = (tokens: readonly string[], at: number) =>
+  schemaNameAt(tokens, isWord(tokens[at], 'only') ? at + 1 : at);
+
+/**
+ * `create index on [schema.]t (keys)`: Postgres names it `t_<key>_<key>_idx`, truncated and given a
+ * free suffix (`ChooseIndexName`); the fold picks that name, since only it knows what is taken.
+ */
+function generatedIndex(tokens: readonly string[], at: number): ForkEvent | undefined {
+  const table = indexedTableAt(tokens, at);
+  if (table === undefined) return undefined;
+  const using = isWord(tokens[table.next], 'using') ? table.next + 2 : table.next;
+  const parts = keyParts(tokens, using);
+  if (parts === undefined || parts.some((part) => part.length === 0)) return undefined;
+  const keys = parts.map(keyPart).join('_');
+  return { op: 'create-index', keys, table: table.name, schema: table.schema };
+}
+
+/** `create [unique] index [concurrently] [if not exists] [<name>] on …`. */
+function createIndexEvents(tokens: readonly string[]): readonly ForkEvent[] {
+  const indexAt = isWord(tokens[1], 'unique') ? 2 : 1;
+  if (!isWord(tokens[indexAt], 'index')) return [];
+  const { at } = pastGuard(
+    tokens,
+    isWord(tokens[indexAt + 1], 'concurrently') ? indexAt + 2 : indexAt + 1,
+  );
+  if (isWord(tokens[at], 'on')) {
+    const generated = generatedIndex(tokens, at + 1);
+    return generated === undefined ? [] : [generated];
+  }
+  const named = qualifiedNameAt(tokens, at);
+  if (named === undefined || !isWord(tokens[named.next], 'on')) return [];
+  const table = indexedTableAt(tokens, named.next + 1);
+  return table === undefined
+    ? []
+    : [{ op: 'create-index', name: named.name, table: table.name, schema: table.schema }];
+}
+
 function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
   if (isWord(tokens[0], 'drop')) return dropEvents(tokens);
   if (isWord(tokens[0], 'create')) {
+    const index = createIndexEvents(tokens);
+    if (index.length > 0) return index;
     const tableAt = isWord(tokens[1], 'unlogged') ? 2 : 1;
     if (!isWord(tokens[tableAt], 'table')) return [];
     const { at, guarded } = pastGuard(tokens, tableAt + 1);
@@ -115,10 +208,13 @@ function statementEvents(tokens: readonly string[]): readonly ForkEvent[] {
     return named === undefined ? [] : [{ op: 'create-table', table: named.name, guarded }];
   }
   if (isWord(tokens[0], 'alter') && isWord(tokens[1], 'index')) {
-    const { at } = pastGuard(tokens, 2);
-    const named = qualifiedNameAt(tokens, at);
-    return named !== undefined && isWord(tokens[named.next], 'rename')
-      ? [{ op: 'drop-index', name: named.name }]
+    const named = schemaNameAt(tokens, pastGuard(tokens, 2).at);
+    const to = tokens[named === undefined ? 0 : named.next + 2];
+    return named !== undefined &&
+      isWord(tokens[named.next], 'rename') &&
+      isWord(tokens[named.next + 1], 'to') &&
+      to !== undefined
+      ? [{ op: 'rename-index', name: named.name, schema: named.schema, to: nameOf(to) }]
       : [];
   }
   const altered = alteredTable(tokens);

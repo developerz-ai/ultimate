@@ -1,3 +1,0 @@
-### Added
-
-- `defineVerificationPurpose({ addressOf })` (`@ultimat3/auth`): a purpose keyed by more than the address (a link id and the address, so a second link never ends a live one) names the address inside its key. That address is the inbox the link is mailed to and the account `signInWithLink` signs in, so such a purpose is a sign-in door; before, `signInWithLink` refused any purpose with its own `identifier`. Refused beside `recipient: 'explicit'`. The address is bound into the stored token digest, so a link redeems only while `addressOf` still names the inbox it was mailed to, and only as the kind of link it was mailed as: a link mailed before the purpose became a sign-in is no login credential.
