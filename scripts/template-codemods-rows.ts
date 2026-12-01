@@ -32,6 +32,11 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
+  {
+    template: 'packages/cli/src/templates/sign-in-action-tests.ts',
+    since: '31.56.1',
+    none: 'generated sign-in tests now ignore the per-submission x_answer parameter when checking the redirect destination; existing app-owned tests may need the same adjustment if they assert the full redirect URL, but their helpers and assertions can be customized, so x upgrade leaves them to the app',
+  },
   ...['.gitignore', 'packages/cli/src/templates/scaffold-repo.ts'].map((template) => ({
     template,
     since: '31.54.0',

@@ -1,8 +1,6 @@
 // The flash a native form's answer leaves for the next render: one cookie PER SUBMISSION, written
-// by the HTTP projection (`native-answer.ts`) and read once by the page that follows
-// (`useActionAnswer`). The redirect carries the submission's id (`?x_answer=<id>`) and the cookie's
-// name carries it too, so two tabs that post before either reloads each read their own answer.
-// Both halves live here so the wire shape has one owner: the writer and the reader cannot drift.
+// by the HTTP projection and read once by the next page. The redirect and cookie name carry the
+// submission id, so concurrent tabs read their own answers. Both halves share one wire shape here.
 
 import {
   deleteCookie,
