@@ -943,16 +943,34 @@ reads them in the same statement and passes that read as a fourth argument. It s
 `x_sessions s left join x_users u on u.id = s.user_id`, and reads the row with `sessionWithUserOf`:
 
 ```ts
-let rows: readonly Row[] = [];
-const { session, user } = await verifySessionWithUser(auth.sessions, auth.adapter, token, async (id) => {
-  rows = await db().query(sql`
-    select ${SESSION_WITH_USER_COLUMNS}, m.org_id as m_org_id
-      from x_sessions s left join x_users u on u.id = s.user_id
-      left join memberships m on m.user_id = s.user_id
-     where s.id = ${id}`);
-  return rows[0] === undefined ? null : sessionWithUserOf(rows[0]);
-});
-// `rows` may be trusted only now: the session was admitted above.
+import {
+  type Auth,
+  SESSION_WITH_USER_COLUMNS,
+  sessionWithUserOf,
+  verifySessionWithUser,
+} from '@ultimat3/auth';
+import { db, sql } from '@ultimat3/db';
+
+type Row = Readonly<Record<string, unknown>>;
+
+export async function sessionWithOrgs(auth: Auth, token: string) {
+  let rows: readonly Row[] = [];
+  const { session, user } = await verifySessionWithUser(
+    auth.sessions,
+    auth.adapter,
+    token,
+    async (id) => {
+      rows = await db().query<Row>(sql`
+        select ${SESSION_WITH_USER_COLUMNS}, m.org_id as m_org_id
+          from x_sessions s left join x_users u on u.id = s.user_id
+          left join memberships m on m.user_id = s.user_id
+         where s.id = ${id}`);
+      return rows[0] === undefined ? null : sessionWithUserOf(rows[0]);
+    },
+  );
+  // `rows` may be trusted only now: the session was admitted above.
+  return { session, user, orgIds: rows.map((row) => row['m_org_id']) };
+}
 ```
 
 The builtin adapter's own `getSessionWithUser` selects the same list, so the two never drift.
