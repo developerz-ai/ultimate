@@ -21,6 +21,8 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 - `@ultimat3/ui`: `ConfirmDialog` takes `formId` (the inner form's `id`, so ticked rows outside the dialog post with the confirm through `form="<id>"`) and `reload` (`data-x-reload` on the form); `Form` takes `id` and `reload` (#1462). `ListSelection.selectable(item)` on `DataTable` and `Board`: a row answering false has no box, and is out of the tick-all box, Ctrl/Cmd+A, the Shift range, the count and the post (#1460). `Input` takes `minlength` and `pattern`, `Textarea` takes `minlength`, passed to the native element (#1454). Documented in [UI components](https://github.com/developerz-ai/ultimate/wiki/UI-Components).
 
 
+
+
 - `@ultimat3/ui`: `ConfirmDialog` takes `formId` (the inner form's `id`, so ticked rows outside the dialog post with the confirm through `form="<id>"`) and `reload` (`data-x-reload` on the form, with `action`); `Form` takes `id` and `reload` (#1462). `ListSelection.selectable(item)` on `DataTable` and `Board`: a row answering false has no box, and is out of the tick-all box, Ctrl/Cmd+A, the Shift range, the count and the post, for explicit keys (an "all matching" filter and its count stay the caller's to restrict) (#1460). `Input` takes `minlength` and `pattern`, `Textarea` takes `minlength`, passed to the native element (#1454). Documented in [UI components](https://github.com/developerz-ai/ultimate/wiki/UI-Components).
 
 
