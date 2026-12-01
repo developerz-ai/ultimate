@@ -164,6 +164,20 @@ describe('unreleasedCheck, over a real repository', () => {
     expect((await unreleasedCheck(dir, {})).finding).toBeUndefined();
   });
 
+  test('a committed .changes/ fragment answers a shipped source edit, with CHANGELOG.md untouched', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 4;\n');
+    await Bun.write(
+      `${dir}/.changes/1484-bus.md`,
+      '### Fixed\n\n- The bus keeps its subscription.\n',
+    );
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'work');
+    const checked = await unreleasedCheck(dir, { GITHUB_BASE_REF: 'main' });
+    expect(checked.finding).toBeUndefined();
+    expect(await Bun.file(`${dir}/CHANGELOG.md`).text()).toBe(EMPTY);
+  });
+
   test('the label on the event payload opts out', async () => {
     const dir = await repo();
     await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 3;\n');

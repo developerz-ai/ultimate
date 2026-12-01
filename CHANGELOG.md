@@ -10,7 +10,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
-Nothing yet.
+Pending notes are the files in `.changes/`, one per change.
 
 ## Releases
 

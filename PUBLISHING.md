@@ -358,7 +358,9 @@ file, `.changes/<issue>-<slug>.md`: a `### Added`, `### Changed`, `### Deprecate
 `### Fixed`, `### Security` or `### Highlights` line, a blank line, then its bullets — the block it
 would have been under `[Unreleased]`, so two open pull requests never edit one line (#1484). Every
 rule and the release read `[Unreleased]` with the fragments folded in, each under its heading in
-file-name order; one the fold cannot read is `X_CHANGELOG_FRAGMENT_INVALID`. Step 1 moves that body to `docs/changelog/<version>.md`, adds its row to the index table in
+file-name order. Validate them before a bump with `bun run changelog-check --json`: one the fold
+cannot read is `X_CHANGELOG_FRAGMENT_INVALID`, and the release itself refuses to start over one, or
+over a fragment git does not track. Step 1 moves that body to `docs/changelog/<version>.md`, adds its row to the index table in
 `CHANGELOG.md` and opens a fresh empty `[Unreleased]`. `CHANGELOG.md` is the index, one file per
 release holds its notes; a release section written into the index, or a table row out of step with
 its file, is `X_DOC_CHANGELOG_SECTION_INVALID`, fixed by `bun run scripts/changelog-index.ts --write`.

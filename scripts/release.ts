@@ -14,7 +14,7 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
-import { removeFragments } from './lib/changelog-fragments';
+import { fragmentRefusals, removeFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -250,6 +250,18 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   );
   if (unpromotable.length > 0) {
     return refusal('refusing to release: CHANGELOG.md cannot be promoted', unpromotable, {
+      version,
+      current,
+      dryRun,
+    });
+  }
+
+  // Under `--dry-run` too, and before a file moves: the fold skips a fragment it cannot read, and
+  // the release would then delete it unpromoted; and a fragment git does not track (ignored, or
+  // never added) would be published from this machine alone and deleted with no trace.
+  const fragments = await fragmentRefusals(root, read.fragments, run);
+  if (fragments.length > 0) {
+    return refusal('refusing to release: a .changes/ fragment cannot be promoted', fragments, {
       version,
       current,
       dryRun,

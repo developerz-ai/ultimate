@@ -2,11 +2,15 @@
 // been, so two pull requests that each add a note never touch one line (#1484).
 
 import { afterAll, describe, expect, test } from 'bun:test';
+// why: Bun has no symlink API.
+import { mkdirSync, symlinkSync } from 'node:fs';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
+import { rewrittenIndex } from '../changelog-index';
 import {
   type Fragment,
   foldFragments,
   fragmentFindings,
+  fragmentRefusals,
   isFragment,
   parseFragment,
   readFragments,
@@ -32,17 +36,26 @@ describe('parseFragment', () => {
   });
 
   test.each([
-    ['- no heading\n', 'first line'],
-    ['### Fixes\n\n- a typo in the type\n', 'first line'],
-    ['### Fixed\n\nprose, no bullet\n', 'no `- ` bullet'],
-    ['### Fixed\n\n- a\n\n### Added\n\n- b\n', 'second heading'],
-    ['### Fixed\n\n- a\n\n## 1.0.0\n', 'second heading'],
-  ])('%j is refused: %s', (text, problem) => {
+    ['- no heading\n', 'first line', 1],
+    ['### Fixes\n\n- a typo in the type\n', 'first line', 1],
+    ['### Fixed\n\nprose, no bullet\n', 'neither a `- ` bullet', 3],
+    ['### Fixed\n\n', 'no `- ` bullet', 1],
+    ['### Fixed\n\nprose first\n\n- then a bullet\n', 'neither a `- ` bullet', 3],
+    ['### Fixed\n\n- a\n\nan unindented paragraph\n', 'neither a `- ` bullet', 5],
+    ['### Fixed\n\n- a\n\n### Added\n\n- b\n', 'second heading', 5],
+    ['### Fixed\n\n- a\n\n## 1.0.0\n', 'second heading', 5],
+    ['### Fixed\n\n- a\n\n# Another title\n', 'second heading', 5],
+  ])('%j is refused (%s), at the line that says so', (text, problem, line) => {
     const one = parseFragment(fragment('1-a.md', text));
     expect('problem' in one && one.problem).toContain(problem);
     const [finding] = fragmentFindings([fragment('1-a.md', text)]);
     expect(finding?.code).toBe('X_CHANGELOG_FRAGMENT_INVALID');
-    expect(finding?.at).toBe('.changes/1-a.md:1');
+    expect(finding?.at).toBe(`.changes/1-a.md:${String(line)}`);
+  });
+
+  test('a link is refused unread', () => {
+    const [finding] = fragmentFindings([{ path: '.changes', text: '', link: true }]);
+    expect(finding?.cause).toContain('symbolic link');
   });
 
   test('only a markdown file directly under .changes/ is a fragment', () => {
@@ -50,6 +63,8 @@ describe('parseFragment', () => {
     expect(isFragment('.changes/a/b.md')).toBe(false);
     expect(isFragment('.changes/README.txt')).toBe(false);
     expect(isFragment('docs/.changes/x.md')).toBe(false);
+    // The disk read globs no dotfile, so neither is one a fragment that answers the entry rule.
+    expect(isFragment('.changes/.draft.md')).toBe(false);
   });
 });
 
@@ -100,6 +115,62 @@ describe('on disk', () => {
     expect(read.fragments.map((one) => one.path)).toEqual(['.changes/1-a.md']);
     await removeFragments(tree.path, read.fragments);
     expect(await readFragments(tree.path)).toEqual([]);
+  });
+
+  test('changelog-index --write starts from the file as written: a fragment is never copied in', async () => {
+    const tree = { path: trees.make('changelog-fragments-index-') };
+    // A released section still in the index: the writer moves it and rebuilds the table.
+    await Bun.write(
+      `${tree.path}/CHANGELOG.md`,
+      `${INDEX('Nothing yet.')}\n## 1.0.0 - 2026-01-01\n\n- first\n`,
+    );
+    await Bun.write(`${tree.path}/.changes/1-a.md`, '### Fixed\n\n- a pending fix\n');
+    const read = await readChangelogFiles(tree.path);
+    const written = rewrittenIndex(read);
+    expect(written.moved.map((file) => file.path)).toEqual(['docs/changelog/1.0.0.md']);
+    expect(written.index).not.toContain('a pending fix');
+    await Bun.write(`${tree.path}/CHANGELOG.md`, written.index);
+    const again = (await readChangelogFiles(tree.path)).index;
+    expect(again.split('a pending fix')).toHaveLength(2);
+  });
+
+  test('a symbolic link, at .changes/ or at a file, is never read through or deleted', async () => {
+    const outside = trees.make('changelog-fragments-outside-');
+    await Bun.write(`${outside}/victim.md`, '### Fixed\n\n- not ours\n');
+    const linkedDir = trees.make('changelog-fragments-linkdir-');
+    symlinkSync(outside, `${linkedDir}/.changes`);
+    const dirRead = await readFragments(linkedDir);
+    expect(dirRead).toEqual([{ path: '.changes', text: '', link: true }]);
+    const linkedFile = trees.make('changelog-fragments-linkfile-');
+    mkdirSync(`${linkedFile}/.changes`);
+    symlinkSync(`${outside}/victim.md`, `${linkedFile}/.changes/1-a.md`);
+    const fileRead = await readFragments(linkedFile);
+    expect(fileRead).toEqual([{ path: '.changes/1-a.md', text: '', link: true }]);
+    await removeFragments(linkedFile, fileRead);
+    expect(await Bun.file(`${outside}/victim.md`).exists()).toBe(true);
+    expect(fragmentFindings(fileRead).map((one) => one.code)).toEqual([
+      'X_CHANGELOG_FRAGMENT_INVALID',
+    ]);
+  });
+
+  test('a release refuses a fragment git does not track, and asks git nothing over none', async () => {
+    const asked: string[] = [];
+    const git = async (command: readonly string[]) => {
+      asked.push(command.join(' '));
+      return { ok: true, output: '.changes/1-tracked.md\n' };
+    };
+    expect(await fragmentRefusals('/repo', [], git)).toEqual([]);
+    expect(asked).toEqual([]);
+    const refused = await fragmentRefusals(
+      '/repo',
+      [
+        fragment('1-tracked.md', '### Fixed\n\n- tracked\n'),
+        fragment('2-ignored.md', '### Fixed\n\n- only on this machine\n'),
+      ],
+      git,
+    );
+    expect(refused.map((one) => one.at)).toEqual(['.changes/2-ignored.md']);
+    expect(refused[0]?.cause).toContain('not tracked by git');
   });
 
   // The acceptance: two branches that each add a note merge with no conflict, and both notes fold.

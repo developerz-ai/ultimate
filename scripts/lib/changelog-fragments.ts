@@ -4,9 +4,11 @@
 // and `foldFragments` puts each under its heading in `[Unreleased]`, so every rule and the release
 // read one `[Unreleased]` exactly as before. The release deletes the fragments it promoted.
 
+// why: Bun has no lstat (a symbolic link cannot be told from what it points at) and no listing.
+import { lstatSync, readdirSync } from 'node:fs';
 // why: Bun has no file-delete API.
 import { rm } from 'node:fs/promises';
-import { CHANGELOG_PATH } from './changelog-format';
+import { CHANGELOG_PATH, isUnreleasedPlaceholder } from './changelog-format';
 import type { Finding } from './log';
 import { toPosix } from './posix-path';
 
@@ -30,35 +32,67 @@ export interface Fragment {
   /** Repo-relative: `.changes/1484-changelog-fragments.md`. */
   readonly path: string;
   readonly text: string;
+  /** A symbolic link, at the file or at `.changes/` itself: never read, never deleted. */
+  readonly link?: boolean;
 }
+
+/** A fragment's name: no subdirectory and no leading dot, the same rule the disk read globs by. */
+const NAME = /^[^/.][^/]*\.md$/;
 
 /** Whether `path` (repo-relative) is a change's fragment. */
 export const isFragment = (path: string): boolean =>
-  new RegExp(`^${RegExp.escape(CHANGES_DIR)}/[^/]+\\.md$`).test(path);
+  path.startsWith(`${CHANGES_DIR}/`) && NAME.test(path.slice(CHANGES_DIR.length + 1));
 
 const HEADING = /^### (.+)$/;
+/** A bullet, or a line of the bullet above it (indented): nothing else belongs in a fragment. */
+const BULLET = /^[-*] \S/;
+const CONTINUATION = /^\s+\S/;
 
-/** A fragment's type and body, or why it is not one. */
-export function parseFragment(
-  fragment: Fragment,
-): { readonly type: FragmentType; readonly body: string } | { readonly problem: string } {
-  const lines = fragment.text.replace(/\r\n/g, '\n').trim().split('\n');
-  const named = HEADING.exec(lines[0] ?? '')?.[1]?.trim();
+type Parsed =
+  | { readonly type: FragmentType; readonly body: string }
+  | { readonly problem: string; readonly line: number };
+
+/** A fragment's type and body, or why it is not one and the line that says so. */
+export function parseFragment(fragment: Fragment): Parsed {
+  if (fragment.link === true) {
+    return {
+      problem: 'it is a symbolic link, which the release would read and delete through',
+      line: 1,
+    };
+  }
+  const lines = fragment.text.replace(/\r\n/g, '\n').split('\n');
+  const first = lines.findIndex((line) => line.trim() !== '');
+  const named = HEADING.exec(lines[first] ?? '')?.[1]?.trim();
   const type = FRAGMENT_TYPES.find((one) => one === named);
   if (type === undefined) {
     return {
       problem: `its first line is not one of ${FRAGMENT_TYPES.map((one) => `\`### ${one}\``).join(', ')}`,
+      line: Math.max(1, first + 1),
     };
   }
-  const rest = lines.slice(1);
-  if (rest.some((line) => line.startsWith('## ') || HEADING.test(line))) {
-    return { problem: 'it holds a second heading: one fragment is one block' };
+  let bullets = 0;
+  for (let at = first + 1; at < lines.length; at += 1) {
+    const line = lines[at] ?? '';
+    if (line.trim() === '') continue;
+    if (BULLET.test(line)) bullets += 1;
+    else if (bullets === 0 || !CONTINUATION.test(line)) {
+      return {
+        problem: /^#/.test(line)
+          ? 'it holds a second heading: one fragment is one block'
+          : 'it holds a line that is neither a `- ` bullet nor an indented line of one',
+        line: at + 1,
+      };
+    }
   }
-  const body = rest.join('\n').trim();
-  if (!body.split('\n').some((line) => /^[-*] \S/.test(line))) {
-    return { problem: 'it holds no `- ` bullet under its heading' };
-  }
-  return { type, body };
+  if (bullets === 0)
+    return { problem: 'it holds no `- ` bullet under its heading', line: first + 1 };
+  return {
+    type,
+    body: lines
+      .slice(first + 1)
+      .join('\n')
+      .trim(),
+  };
 }
 
 /** Natural order of the file names: `.changes/99-a.md` before `.changes/1484-b.md`. */
@@ -67,7 +101,7 @@ const byName = (a: Fragment, b: Fragment): number =>
 
 /** Each block of `[Unreleased]`'s body: what precedes the first `### `, then each heading's lines. */
 function blocksOf(body: readonly string[]): {
-  readonly preamble: readonly string[];
+  readonly preamble: string[];
   readonly blocks: Map<string, string[]>;
 } {
   const preamble: string[] = [];
@@ -85,7 +119,7 @@ function blocksOf(body: readonly string[]): {
   return { preamble, blocks };
 }
 
-const trimmed = (lines: readonly string[]): readonly string[] => {
+const trimmed = (lines: readonly string[]): string[] => {
   const text = lines.join('\n').trim();
   return text === '' ? [] : text.split('\n');
 };
@@ -94,7 +128,8 @@ const trimmed = (lines: readonly string[]): readonly string[] => {
  * `index` with every well-formed fragment folded into its `[Unreleased]`: each under its own
  * `### <type>`, after what that heading already held, in file-name order; headings in
  * `FRAGMENT_TYPES` order, any other heading the section holds after them as written. No fragment,
- * or no `[Unreleased]` heading to fold into, is `index` byte for byte.
+ * or no `[Unreleased]` heading to fold into, is `index` byte for byte. A fragment that does not
+ * parse is not folded — `fragmentFindings` refuses it, and the release refuses to run over it.
  */
 export function foldFragments(index: string, fragments: readonly Fragment[]): string {
   const parsed = [...fragments].sort(byName).flatMap((fragment) => {
@@ -108,48 +143,61 @@ export function foldFragments(index: string, fragments: readonly Fragment[]): st
   const next = lines.findIndex((line, i) => i > at && line.startsWith('## '));
   const end = next === -1 ? lines.length : next;
   const { preamble, blocks } = blocksOf(lines.slice(at + 1, end));
+  // Each block trimmed once, then appended to: no fragment copies the ones before it.
+  const merged = new Map([...blocks].map(([heading, block]) => [heading, trimmed(block)]));
   for (const { type, body } of parsed) {
-    blocks.set(type, [...trimmed(blocks.get(type) ?? []), ...body.split('\n')]);
+    const block = merged.get(type) ?? [];
+    block.push(...body.split('\n'));
+    merged.set(type, block);
   }
   const known: readonly string[] = FRAGMENT_TYPES;
   const order = [
-    ...FRAGMENT_TYPES.filter((type) => blocks.has(type)),
-    ...[...blocks.keys()].filter((heading) => !known.includes(heading)),
+    ...FRAGMENT_TYPES.filter((type) => merged.has(type)),
+    ...[...merged.keys()].filter((heading) => !known.includes(heading)),
   ];
-  // Placeholder prose ("Nothing yet.") is no entry, and a section with entries no longer says it.
-  const intro = trimmed(preamble.filter((line) => line.trim() !== 'Nothing yet.'));
+  // A placeholder is no entry, and a section with entries no longer says it.
+  const intro = trimmed(preamble.filter((line) => !isUnreleasedPlaceholder(line)));
   const section = [
     ...(intro.length === 0 ? [] : ['', ...intro]),
-    ...order.flatMap((heading) => [
-      '',
-      `### ${heading}`,
-      '',
-      ...trimmed(blocks.get(heading) ?? []),
-    ]),
+    ...order.flatMap((heading) => ['', `### ${heading}`, '', ...(merged.get(heading) ?? [])]),
     '',
   ];
   return [...lines.slice(0, at + 1), ...section, ...lines.slice(end)].join('\n');
 }
 
-/** Every `.changes/*.md` under `root`, in file-name order; none when the directory is absent. */
+/**
+ * Every `.changes/*.md` under `root`, in file-name order; none when the directory is absent. A
+ * symbolic link — the directory or a file — is returned unread, marked: a tracked link could point
+ * the read and the release's delete anywhere on the machine.
+ */
 export async function readFragments(root: string): Promise<readonly Fragment[]> {
-  let names: string[];
+  const dir = `${root}/${CHANGES_DIR}`;
+  let entry: ReturnType<typeof lstatSync>;
   try {
-    names = [...new Bun.Glob('*.md').scanSync({ cwd: `${root}/${CHANGES_DIR}` })];
+    entry = lstatSync(dir);
   } catch {
     return [];
   }
+  if (entry.isSymbolicLink()) return [{ path: CHANGES_DIR, text: '', link: true }];
   const fragments: Fragment[] = [];
-  for (const name of names) {
+  // A listing, never a glob: a glob skips a link to a file, and that link is what must be refused.
+  for (const name of readdirSync(dir)) {
     const path = `${CHANGES_DIR}/${toPosix(name)}`;
-    fragments.push({ path, text: await Bun.file(`${root}/${path}`).text() });
+    if (!isFragment(path)) continue;
+    fragments.push(
+      lstatSync(`${root}/${path}`).isSymbolicLink()
+        ? { path, text: '', link: true }
+        : { path, text: await Bun.file(`${root}/${path}`).text() },
+    );
   }
   return fragments.sort(byName);
 }
 
-/** The release's last changelog act: the fragments it promoted are gone with it. */
+/** The release's last changelog act: the fragments it promoted are gone with it. Never a link. */
 export async function removeFragments(root: string, fragments: readonly Fragment[]): Promise<void> {
-  for (const fragment of fragments) await rm(`${root}/${fragment.path}`, { force: true });
+  for (const fragment of fragments) {
+    if (fragment.link !== true) await rm(`${root}/${fragment.path}`, { force: true });
+  }
 }
 
 /** `X_CHANGELOG_FRAGMENT_INVALID` for each fragment the fold would skip. */
@@ -162,8 +210,40 @@ export function fragmentFindings(fragments: readonly Fragment[]): readonly Findi
         code: 'X_CHANGELOG_FRAGMENT_INVALID',
         cause: `${fragment.path} is not a changelog fragment: ${one.problem}, so it would never reach ${CHANGELOG_PATH}'s [Unreleased]`,
         fix: 'bun run changelog-check --json   # then rewrite the fragment `at` names as one heading and its bullets: "### Fixed", a blank line, "- what a user sees"',
-        at: `${fragment.path}:1`,
+        at: `${fragment.path}:${String(one.line)}`,
       },
     ];
   });
+}
+
+/** How a git command is run: `run`'s shape, so the release's scripted runner answers it. */
+type Git = (
+  command: readonly string[],
+  options: { readonly cwd: string },
+) => Promise<{ readonly ok: boolean; readonly output: string }>;
+
+/**
+ * What stops a release from promoting `fragments`: each one the fold cannot read, and each one git
+ * does not track — read from disk, it would ship notes no commit holds, then be deleted. No git
+ * is asked when there is no fragment.
+ */
+export async function fragmentRefusals(
+  root: string,
+  fragments: readonly Fragment[],
+  git: Git,
+): Promise<readonly Finding[]> {
+  const invalid = fragmentFindings(fragments);
+  if (fragments.length === 0) return invalid;
+  const listed = await git(['git', 'ls-files', '--', CHANGES_DIR], { cwd: root });
+  const tracked = new Set(listed.ok ? listed.output.split('\n').map((line) => line.trim()) : []);
+  const untracked = fragments.filter((one) => one.link !== true && !tracked.has(one.path));
+  return [
+    ...invalid,
+    ...untracked.map((one) => ({
+      code: 'X_CHANGELOG_FRAGMENT_INVALID',
+      cause: `${one.path} is not tracked by git, so the release would publish a note no commit holds and then delete it`,
+      fix: 'git status --ignored -- .changes   # commit the fragment the cause names, or delete it, then run the release again',
+      at: one.path,
+    })),
+  ];
 }
