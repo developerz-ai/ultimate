@@ -65,7 +65,7 @@ describe('runningComposeWorkingDir', () => {
   // A machine with no `docker` binary: the spawn itself throws, and the path is used as written.
   test('a docker binary that cannot be spawned is nothing running', () => {
     const missing: Inspect = () => {
-      const run = Bun.spawnSync(['x-tls-ca-no-such-binary']);
+      const run = Bun.spawnSync(['x-tls-ca-no-such-binary'], { timeout: 5_000 });
       return { exitCode: run.exitCode ?? 1, stdout: run.stdout.toString() };
     };
     expect(runningComposeWorkingDir(missing)).toBeUndefined();

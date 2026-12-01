@@ -1,10 +1,10 @@
 // Where the live TLS test finds the CA the shared `postgres-tls` container's certificate chains
-// to. `TEST_TLS_ROOT_CERT` is a path relative to the checkout (`docker/.tls/ca.crt`), and the one
-// shared container mounts the `docker/.tls` of whichever checkout started it. Read as written from
-// another worktree it named that worktree's own CA, and a CA that never signed the server's
-// certificate fails verification. The running container's compose working directory says whose
-// `docker/` it mounts, so a relative path resolves against that project's root, the same from any
-// worktree. No such container (CI, which starts the stack in its own checkout) leaves it as written.
+// to: a relative `TEST_TLS_ROOT_CERT`, resolved against the checkout that started that container.
+
+// The one shared container mounts the `docker/.tls` of whichever checkout started it, so a path
+// read relative to another worktree named a CA that never signed the server's certificate. The
+// container's compose working directory says whose `docker/` it mounts; with no such container
+// (CI, which starts the stack in its own checkout) the path is read as written.
 
 // why: Bun ships no path API; the CA path is joined onto the stack's project root.
 import { dirname, isAbsolute, join } from 'node:path';
