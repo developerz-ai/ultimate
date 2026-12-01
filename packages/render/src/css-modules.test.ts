@@ -256,3 +256,23 @@ describe('the scope suffix', () => {
     expect(one?.classes['card']).not.toBe(two?.classes['card']);
   });
 });
+
+describe('scopeClasses: hostile input', () => {
+  test('masks strings, url() and comments exactly as before', () => {
+    const css = '.a::after{content:".b \\" .c"} .d{background:url(.e.png)} /* .f */ .g{}';
+    const { css: out, classes } = scopeClasses(css, 'h');
+    expect(Object.keys(classes).sort()).toEqual(['a', 'd', 'g']);
+    expect(out).toContain('content:".b \\" .c"');
+    expect(out).toContain('url(.e.png)');
+    expect(out).toContain('/* .f */');
+  });
+
+  test('openers that never close cost linear time', () => {
+    for (const opener of ['/*', '"', "'", 'url(']) {
+      const css = `.a{} ${opener}.x `.repeat(20_000);
+      const started = performance.now();
+      scopeClasses(css, 'h');
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
+});

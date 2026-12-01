@@ -7,7 +7,11 @@ import { quoteArg } from './shell-quote';
 
 /** A directory name a route can never escape: everything that is not a letter or digit is a dash. */
 export function shotSlug(route: string): string {
-  const slug = route.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  // Split and join, never a trim regex: linear whatever the route holds.
+  const slug = route
+    .split(/[^a-zA-Z0-9]+/)
+    .filter((word) => word !== '')
+    .join('-');
   return slug === '' ? 'root' : slug.toLowerCase();
 }
 
