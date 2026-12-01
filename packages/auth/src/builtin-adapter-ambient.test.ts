@@ -6,6 +6,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { recordingClient, setDbClient, withTransaction } from '@ultimat3/db';
 import { postgresAuthAdapter } from './builtin-adapter';
 
+/** A uuid: a string the column's type refuses is answered `null` before any client is asked. */
+const USER_ID = '00000000-0000-7000-8000-000000000001';
+
 afterEach(() => setDbClient(undefined));
 
 describe('postgresAuthAdapter() — the ambient client, per call', () => {
@@ -15,7 +18,7 @@ describe('postgresAuthAdapter() — the ambient client, per call', () => {
     setDbClient(first);
     const adapter = postgresAuthAdapter();
     setDbClient(later);
-    await adapter.findUserById('user-1');
+    await adapter.findUserById(USER_ID);
     expect(first.texts).toEqual([]);
     expect(later.texts.at(-1)).toContain('select * from x_users where id = $1');
   });
@@ -27,7 +30,7 @@ describe('postgresAuthAdapter() — the ambient client, per call', () => {
     const adapter = postgresAuthAdapter();
     await withTransaction(
       async () => {
-        await adapter.findUserById('user-1');
+        await adapter.findUserById(USER_ID);
       },
       { client: other },
     );
@@ -43,7 +46,7 @@ describe('postgresAuthAdapter() — the ambient client, per call', () => {
     const installed = recordingClient();
     const adapter = postgresAuthAdapter(pinned);
     setDbClient(installed);
-    await adapter.findUserById('user-1');
+    await adapter.findUserById(USER_ID);
     expect(installed.texts).toEqual([]);
     expect(pinned.texts.at(-1)).toContain('from x_users');
   });

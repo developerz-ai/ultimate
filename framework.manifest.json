@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "62e41967238d4624d806f77a56ae003e99153c93dc0d5ae0480387497ff5665b",
+  "buildId": "2941a3a055459702fb0ca260b18341a815f66732d9d2fcce99e8c8783ed88230",
   "tiers": {
     "0": [
       "core",
@@ -717,6 +717,11 @@
       "at": "packages/auth/src/errors.ts"
     },
     {
+      "code": "X_AUTH_USER_IDS_TOO_MANY",
+      "owner": "auth",
+      "at": "packages/auth/src/errors.ts"
+    },
+    {
       "code": "X_AUTH_WRITE_FAILED",
       "owner": "auth",
       "at": "packages/auth/src/errors.ts"
@@ -1105,6 +1110,11 @@
       "code": "X_CDP_TIMEOUT",
       "owner": "scraping",
       "at": "packages/scraping/src/cdp-error-codes.ts"
+    },
+    {
+      "code": "X_CHANGELOG_FRAGMENT_INVALID",
+      "owner": "scripts",
+      "at": "scripts/lib/changelog-fragments.ts"
     },
     {
       "code": "X_CHANGELOG_HIGHLIGHTS_MISSING",
@@ -4712,6 +4722,11 @@
       "at": "packages/pwa/src/errors.ts"
     },
     {
+      "code": "X_PWA_PUSH_ENDPOINT_HELD",
+      "owner": "pwa",
+      "at": "packages/pwa/src/errors.ts"
+    },
+    {
       "code": "X_PWA_PUSH_FAILED",
       "owner": "pwa",
       "at": "packages/pwa/src/errors.ts"
@@ -6743,6 +6758,16 @@
     },
     {
       "code": "X_TEST_PROPERTY_FAILED",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_PUSH_NO_ACTIVE_WORKER",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_PUSH_WORKER_AMBIGUOUS",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
     },

@@ -274,7 +274,9 @@ export const config = defineRoute({
   // measured: 226829 B (2026-11-30; x build --target static) — why: the client router +358 B for a
   // modal route's focus past a disabled fieldset, a nested dialog's [autofocus] and a hidden image
   // map area. Raised 221.5kb → 222kb.
-  budget: { js: '222kb' },
+  // measured: 227333 B (2026-11-30; CI x build --target static). why: the client router reserves
+  // the declared modal skeleton dimensions while its destination loads. Raised 222kb to 223kb.
+  budget: { js: '223kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

@@ -4,14 +4,15 @@
 // files) is what made the older ones slow.
 
 import { expect } from 'bun:test';
-// why: Bun ships no temp-directory, symlink or mkdir API; `node:fs/promises` is the only one.
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+// why: Bun ships no temp-directory or mkdir API; `node:fs/promises` is the only one.
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
 import { type GuardReport, guardReport } from '../guards';
 import { SHIPPED_GUARD_CONFIG } from '../guards-built-in';
+import { linkOnce } from '../link-fixture';
 import type { Finding } from '../output';
 import { SHIPPED_GUARD_NAMES } from './scaffold-guards';
 
@@ -21,7 +22,7 @@ const UI_PACKAGE = Bun.fileURLToPath(new URL('../../../ui', import.meta.url));
 /** Make `@ultimat3/ui` resolve from `root`, as `bun install` would have. */
 export async function linkUi(root: string): Promise<void> {
   await mkdir(join(root, 'node_modules/@ultimat3'), { recursive: true });
-  await symlink(UI_PACKAGE, join(root, 'node_modules/@ultimat3/ui'));
+  linkOnce(UI_PACKAGE, join(root, 'node_modules/@ultimat3/ui'));
 }
 
 /**

@@ -1,8 +1,7 @@
 /**
- * `defineRoute({ navigation })` read back: the ONE spelling per meaning — `'prefetch'`,
- * `'document'`, `'modal'`, or `{ modal: true, prefetch: 'intent' }` for a modal that may also be
- * fetched on intent — and the two questions every reader asks of it (which mode, prefetched or
- * not), so no reader compares against a string the object form would slip past.
+ * `defineRoute({ navigation })` read back: one spelling per meaning (`'prefetch'`, `'document'`,
+ * `'modal'`, or a modal's object form with `prefetch: 'intent'`), and the questions every reader
+ * asks of it: which mode, and prefetched or not.
  */
 
 /**
@@ -25,6 +24,25 @@ export const ROUTE_NAVIGATION_MODES: readonly RouteNavigationMode[] = [
 ];
 
 /**
+ * The height a modal's loading frame holds until its document arrives: a length in `rem`, from
+ * `1rem` to `80rem`. A form taller than the default skeleton would otherwise make the dialog jump
+ * when it lands. `rem`, never `px`: it follows the visitor's font size, as the form does.
+ */
+export type ModalReserve = `${number}rem`;
+
+export const MODAL_RESERVE_MIN_REM = 1;
+export const MODAL_RESERVE_MAX_REM = 80;
+
+const REM_LENGTH = /^\d+(\.\d+)?rem$/;
+
+/** A `reserve` the router may set as-is: a plain decimal in `rem`, inside the bound. */
+export function isModalReserve(value: unknown): value is ModalReserve {
+  if (typeof value !== 'string' || !REM_LENGTH.test(value)) return false;
+  const rem = Number.parseFloat(value);
+  return rem >= MODAL_RESERVE_MIN_REM && rem <= MODAL_RESERVE_MAX_REM;
+}
+
+/**
  * A `'modal'` whose GET only reads (a peek, a detail view), so it may be fetched on hover, focus
  * or touchstart, as `'prefetch'` pages are — the click then fills the frame from the answer
  * already held. `'intent'` is the one value: the router's own hover/focus/touchstart prefetch.
@@ -34,21 +52,24 @@ export interface RouteModalPrefetch {
   readonly prefetch: 'intent';
 }
 
-/** What `navigation:` takes. */
+/** What `navigation:` takes. `{ modal: true }` alone is not one: that is `'modal'`. */
 export type RouteNavigationDeclaration = RouteNavigationMode | RouteModalPrefetch;
 
-const MODAL_PREFETCH_KEYS = ['modal', 'prefetch'] as const;
+const MODAL_KEYS: ReadonlySet<string> = new Set(['modal', 'prefetch']);
 
-/** Exactly one of the four spellings — an object with anything more, or less, is not one. */
+/**
+ * Exactly one of the spellings: a mode, or `modal: true` with `prefetch: 'intent'`.
+ */
 export function isRouteNavigation(value: unknown): value is RouteNavigationDeclaration {
   if (typeof value === 'string') return ROUTE_NAVIGATION_MODES.some((mode) => mode === value);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const keys = Object.keys(value);
   const said = value as Record<string, unknown>;
   return (
-    keys.length === MODAL_PREFETCH_KEYS.length &&
-    MODAL_PREFETCH_KEYS.every((key) => keys.includes(key)) &&
+    keys.every((key) => MODAL_KEYS.has(key)) &&
+    Object.hasOwn(said, 'modal') &&
     said['modal'] === true &&
+    Object.hasOwn(said, 'prefetch') &&
     said['prefetch'] === 'intent'
   );
 }
@@ -61,4 +82,7 @@ export const navigationModeOf = (
 
 /** Whether the server answers a prefetch of this page as a visit (`RouteNavigation.prefetch`). */
 export const navigationPrefetches = (declared: RouteNavigationDeclaration | undefined): boolean =>
-  declared === 'prefetch' || (typeof declared === 'object' && declared.prefetch === 'intent');
+  declared === 'prefetch' ||
+  (typeof declared === 'object' &&
+    Object.hasOwn(declared, 'prefetch') &&
+    declared.prefetch === 'intent');

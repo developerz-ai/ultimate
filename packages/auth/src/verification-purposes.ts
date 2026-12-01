@@ -17,6 +17,12 @@ export interface VerificationPurposeDef {
   readonly signIn?: boolean | undefined;
   /** `'explicit'`: `issueVerification` mails `to`, not the identifier (an invite). Absent refuses `to`. */
   readonly recipient?: 'explicit' | undefined;
+  /**
+   * The address a store key names, where the key is more than one (a link id and the address):
+   * the inbox `issueVerification` mails and, for a sign-in purpose, the account the link proves.
+   * Absent, the key is the address.
+   */
+  readonly addressOf?: ((key: string) => string) | undefined;
 }
 
 // A Map, never a record keyed by an attacker-reachable string: `consumeVerification` looks a
@@ -38,6 +44,14 @@ export function registerVerificationPurpose(def: VerificationPurposeDef): void {
     throw purposeInvalid(
       `defineVerificationPurpose({ name: '${def.name}' }) has no template, so its token could not be mailed`,
       `defineVerificationPurpose({ name: '${def.name}', template: 'auth.${def.name}', ttlMs })   # and add the key to your i18n catalog`,
+    );
+  }
+  // One function names the inbox the link goes to and the account it signs in: a `to` chosen per
+  // call beside it would let a link mailed to one inbox prove another's address.
+  if (def.addressOf !== undefined && def.recipient === 'explicit') {
+    throw purposeInvalid(
+      `the verification purpose '${def.name}' declares both addressOf and recipient: 'explicit', so the inbox its link reaches and the address it proves could differ`,
+      `defineVerificationPurpose({ name: '${def.name}', template, ttlMs, identifier, addressOf })   # drop recipient: addressOf names the inbox the mail goes to`,
     );
   }
   if (purposes.has(def.name)) {

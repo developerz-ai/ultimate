@@ -12,7 +12,7 @@ import { mfaChallengeRequired } from './mfa-challenge';
 import { resolveActor } from './policy-bridge';
 import { createSession, sessionCookie } from './session';
 import { verificationPurpose } from './verification-purposes';
-import { consumeWith, VERIFICATION_PURPOSES, type VerificationPurpose } from './verify';
+import { consumeBound, VERIFICATION_PURPOSES, type VerificationPurpose } from './verify';
 
 /** What a proven address with no account becomes. Business convention, so the app states it. */
 export interface LinkSignUp {
@@ -99,14 +99,29 @@ function assertSignInPurpose(name: string): void {
     });
   }
   // The stored identifier is looked up as `x_users.email`, so it must be keyed the way that is:
-  // the exported `normaliseEmail` itself, the default, not a function that happens to agree.
-  if (purpose.identifier !== normaliseEmail) {
+  // the exported `normaliseEmail` itself, the default, not a function that happens to agree —
+  // or say which address its key holds (`addressOf`), the inbox its link was mailed to.
+  if (purpose.identifier !== normaliseEmail && purpose.addressOf === undefined) {
     throw new ConfigInvalidError({
       cause: `the verification purpose ${renderFixLiteral(name, "'<purpose>'")} declares its own identifier, so what its link proves is not known to be an account's address`,
       fix: SIGN_IN_PURPOSE_FIX,
       meta: { purpose: name },
     });
   }
+}
+
+/**
+ * The account address a consumed key proves: the inbox `issueVerification` mailed it to, as the
+ * digest checked it (`consumeBound`), never `addressOf` asked a second time.
+ */
+function addressProven(name: string, key: string, bound: string | undefined): string {
+  const email = normaliseEmail(bound ?? key);
+  if (email !== '') return email;
+  throw new ConfigInvalidError({
+    cause: `the verification purpose ${renderFixLiteral(name, "'<purpose>'")} answered no address for a key it issued, so its link proves no account`,
+    fix: "defineVerificationPurpose({ name, template, ttlMs, signIn: true, identifier, addressOf: (key) => key.slice(key.indexOf('|') + 1) })   // addressOf returns the address inside every key identifier writes",
+    meta: { purpose: name },
+  });
 }
 
 async function signUpWith(auth: Auth, email: string, signUp: LinkSignUp): Promise<AuthUser> {
@@ -142,11 +157,11 @@ async function signUpWith(auth: Auth, email: string, signUp: LinkSignUp): Promis
  */
 export async function signInWithLink(auth: Auth, input: LinkSignInInput): Promise<LoginResult> {
   assertSignInPurpose(input.purpose);
-  const record = await consumeWith(
+  const { record, address } = await consumeBound(
     { store: auth.adapter, clock: auth.clock },
     { purpose: input.purpose, identifier: input.identifier, token: input.token },
   );
-  const email = normaliseEmail(record.identifier);
+  const email = addressProven(input.purpose, record.identifier, address);
   const existing = await auth.adapter.findUserByEmail(email);
   if (existing === null && input.signUp === undefined) throw linkSignInRefused(input.purpose);
   if (existing !== null && existing.disabledAt !== null) throw linkSignInRefused(input.purpose);

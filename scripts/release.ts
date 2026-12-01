@@ -14,6 +14,7 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
+import { fragmentRefusals, removeFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -255,6 +256,18 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     });
   }
 
+  // Under `--dry-run` too, and before a file moves: the fold skips a fragment it cannot read, and
+  // the release would then delete it unpromoted; and a fragment git does not track (ignored, or
+  // never added) would be published from this machine alone and deleted with no trace.
+  const fragments = await fragmentRefusals(root, read.fragments, run);
+  if (fragments.length > 0) {
+    return refusal('refusing to release: a .changes/ fragment cannot be promoted', fragments, {
+      version,
+      current,
+      dryRun,
+    });
+  }
+
   // Last of the refusals, under `--dry-run` too: an undeclared break that ships can never be
   // declared after (main refuses the `BREAKING —` line), so the lock would carry it forever. The
   // same report writes the lock below: the surface is compiled once per run.
@@ -268,6 +281,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     );
   }
 
+  let kept: readonly Finding[] = [];
   if (!dryRun) {
     // Own version for the published manifests, pins for all; then the Helm chart, which is not a
     // workspace — `appVersion` is the default `image.tag`, so a chart left behind names an image tag
@@ -323,13 +337,18 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
         lines: stamped.written.map((path) => `  wrote     ${path}`),
       };
     }
+    // Promoted into the release file above, so no fragment may stay to be promoted twice. A
+    // rehearsal promotes nothing, so it removes nothing.
+    // A fragment edited while the release ran is kept, and said: the run goes on, not ok.
+    if (!rehearse) kept = await removeFragments(root, read.fragments);
   }
 
   // AFTER the manifests, never before: all three of these are derived from what the loop above
   // just wrote, so a run that computed them first would record the version this release is leaving.
-  const performed = dryRun
+  const written = dryRun
     ? { writes: [], findings: [] }
     : await (deps.performWrites ?? performReleaseWrites)(root, version, date);
+  const performed = { ...written, findings: [...written.findings, ...kept] };
   // Last of the derived files: the public API lock, the surface read above at this version, so the
   // next release's breaks are judged against this one.
   const apiLock = dryRun

@@ -54,7 +54,12 @@ export const refusalLogLevel = (line: RefusalLine): RefusalLogLevel => {
   return 'info';
 };
 
-/** TEST SEAM: forget every route's window. */
+/**
+ * Forget every route's window. On `@ultimat3/http/adapter` for the `@ultimat3/testing` preload,
+ * which runs it at each file boundary of a shared worker (an isolated file gets a fresh module, so
+ * fresh state): a file asserting a refusal's `info` line is not handed a `debug` one because an
+ * earlier file on the same worker met that refusal within the minute.
+ */
 export const resetRefusalLog = (): void => {
   lastInfo.clear();
 };

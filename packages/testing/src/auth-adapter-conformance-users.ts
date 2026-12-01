@@ -3,6 +3,7 @@
 // external id is refused as `X_AUTH_WRITE_FAILED` — NULLS DISTINCT, as a Postgres unique index is.
 
 import { expect } from 'bun:test';
+import { findUsersByIds, MAX_USERS_BY_IDS } from '@ultimat3/auth';
 import type { AuthAdapterCheck } from './auth-adapter-conformance-support';
 import { emailOf, idOf, refusal, userId, userInput } from './auth-adapter-conformance-support';
 
@@ -106,6 +107,28 @@ export const AUTH_ADAPTER_USER_CHECKS: readonly AuthAdapterCheck[] = [
         'h',
       ]);
       expect(await adapter.updateUser(userId(), { passwordHash: 'h' })).toBeNull();
+    },
+  },
+  {
+    name: 'findUsersByIds answers in first-appearance order, an unknown id absent, a repeat once',
+    async run({ adapter }) {
+      const [a, b, unknown] = [userId(), userId(), userId()];
+      await adapter.createUser(userInput(a, emailOf('a')));
+      await adapter.createUser(userInput(b, emailOf('b')));
+      const ids = async (asked: readonly string[]) =>
+        (await findUsersByIds(adapter, asked)).map((user) => user.id);
+      expect(await ids([b, unknown, a, b])).toEqual([b, a]);
+      expect(await ids([unknown])).toEqual([]);
+      expect(await ids([])).toEqual([]);
+    },
+  },
+  {
+    name: 'findUsersByIds refuses more than MAX_USERS_BY_IDS ids with X_AUTH_USER_IDS_TOO_MANY',
+    async run({ adapter }) {
+      const tooMany = Array.from({ length: MAX_USERS_BY_IDS + 1 }, () => userId());
+      expect(await refusal(findUsersByIds(adapter, tooMany))).toStartWith(
+        'X_AUTH_USER_IDS_TOO_MANY',
+      );
     },
   },
   {

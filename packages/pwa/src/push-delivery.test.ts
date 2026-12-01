@@ -172,7 +172,7 @@ describe('integration · a push, from pushToActor to the device', () => {
         tag: 'post:1',
         renotify: true,
       }),
-    ).toEqual({ delivered: 1, removed: 0, refused: 0 });
+    ).toEqual({ delivered: 1, removed: 0, refused: 0, removedEndpoints: [] });
 
     const [body] = delivered;
     if (body === undefined) return expect.unreachable('nothing reached the push service');

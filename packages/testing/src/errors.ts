@@ -3,6 +3,8 @@
 import { registerErrorCodes, UltimateError } from '@ultimat3/core';
 
 // `X_TEST_REGISTRY_LEAK` is declared below, in this registry; its message lives beside it.
+export type { PushNoActiveWorker, ReportedRegistration } from './push-errors';
+export { PushNoActiveWorkerError, PushWorkerAmbiguousError } from './push-errors';
 export { RegistryLeakError } from './registry-leak-error';
 
 export const TESTING_ERROR_CODES = [
@@ -84,6 +86,8 @@ export const TESTING_ERROR_CODES = [
   'X_TEST_ISLAND_BUILD_REUSED',
   'X_DRILL_TEARDOWN_FAILED',
   'X_QUERY_PLAN_OVER_BUDGET',
+  'X_TEST_PUSH_NO_ACTIVE_WORKER',
+  'X_TEST_PUSH_WORKER_AMBIGUOUS',
 ] as const;
 
 export type TestingErrorCode = (typeof TESTING_ERROR_CODES)[number];
@@ -171,6 +175,9 @@ export const TESTING_ERROR_TITLES: Readonly<Record<TestingErrorCode, string>> = 
   X_TEST_ISLAND_BUILD_REUSED: 'an island builder answered the shipped build with the coverage one',
   X_DRILL_TEARDOWN_FAILED: 'a fault drill could not drop its scratch database',
   X_QUERY_PLAN_OVER_BUDGET: 'a query plan exceeds the budget the test set',
+  X_TEST_PUSH_NO_ACTIVE_WORKER: 'deliverPush found no active service worker for the origin',
+  X_TEST_PUSH_WORKER_AMBIGUOUS:
+    'deliverPush found more than one active service worker on the origin',
 };
 
 // Titles must be registered for `format()` to render the contract's first line. Every code above is

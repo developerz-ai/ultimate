@@ -122,12 +122,30 @@ function madeWith(subscription: PushSubscriptionLike, key: Uint8Array): boolean 
   return bytes.length === key.length && bytes.every((byte, i) => byte === key[i]);
 }
 
+/** `X_PWA_PUSH_ENDPOINT_HELD`, spelled here: this file imports nothing, the code is the contract. */
+const ENDPOINT_HELD = 'X_PWA_PUSH_ENDPOINT_HELD';
+
+/** Whether `error` is the server's refusal of an endpoint another person holds. Total. */
+function heldByAnother(error: unknown): boolean {
+  try {
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      (error as { readonly code?: unknown }).code === ENDPOINT_HELD
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ask, subscribe, save. Call it from a click: browsers refuse a permission prompt that no user
- * gesture asked for. An existing subscription is saved again rather than replaced — it re-binds
- * the device to whoever is signed in now, and keeps the locale current — UNLESS it was made with
- * another server key (a VAPID rotation): no message signed with the new key can reach it, so it is
- * unsubscribed and replaced, never re-saved as if it worked.
+ * gesture asked for. An existing subscription is saved again rather than replaced — it keeps the
+ * locale current — UNLESS it was made with another server key (a VAPID rotation): no message
+ * signed with the new key can reach it, so it is unsubscribed and replaced, never re-saved as if
+ * it worked. A save refused because ANOTHER person holds the endpoint (they subscribed on this
+ * browser before) replaces it the same way, once: the new endpoint is this person's, and the old
+ * one's row meets its 404/410 at the next send.
  */
 export async function subscribeToPush(
   options: { readonly save: (input: PushSubscriptionInput) => Promise<unknown> },
@@ -149,18 +167,27 @@ export async function subscribeToPush(
     await subscription.unsubscribe();
     subscription = null;
   }
-  subscription ??= await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: key,
-  });
-  const json = subscription.toJSON();
-  await options.save({
-    endpoint: subscription.endpoint,
-    expirationTime: json.expirationTime ?? null,
-    keys: { p256dh: json.keys?.['p256dh'] ?? '', auth: json.keys?.['auth'] ?? '' },
-    locale: host.locale,
-    timeZone: host.timeZone,
-  });
+  const fresh = (): Promise<PushSubscriptionLike> =>
+    registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  subscription ??= await fresh();
+  const save = (held: PushSubscriptionLike): Promise<unknown> => {
+    const json = held.toJSON();
+    return options.save({
+      endpoint: held.endpoint,
+      expirationTime: json.expirationTime ?? null,
+      keys: { p256dh: json.keys?.['p256dh'] ?? '', auth: json.keys?.['auth'] ?? '' },
+      locale: host.locale,
+      timeZone: host.timeZone,
+    });
+  };
+  try {
+    await save(subscription);
+  } catch (error) {
+    if (!heldByAnother(error)) throw error;
+    await subscription.unsubscribe();
+    subscription = await fresh();
+    await save(subscription);
+  }
   return { status: 'subscribed', endpoint: subscription.endpoint };
 }
 

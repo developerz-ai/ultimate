@@ -136,6 +136,11 @@ what a rule needs and passes it in: tenancy travels in `input`, the row through 
 query passes one per change event; an action declares a `row` loader, which the framework runs once
 per invocation between the input parse and the guard. Never reach for a row through `input`.
 
+**A rule that reads only the actor says so: `canActor(p, ({ actor, ctx }) => …)`.** Its predicate
+has no `input` and no `row` in its type, so the before-input gate runs it and its denial is the 403
+before the 400 — exact for every input, where `can(p, pred)` must wait for the parse because its
+predicate may read the input.
+
 **A rule that reads `row` fails closed on `null`.** `row === null || ownsPost(actor, row)` reads like
 a convenience for the surfaces that have no row, and it is a bypass: "no loader declared" and "row
 not found" are the same `null`, so any same-org holder of `post:publish` publishes a colleague's

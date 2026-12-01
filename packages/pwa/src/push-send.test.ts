@@ -385,6 +385,7 @@ describe('unit · one notification to every device of one person', () => {
       delivered: 1,
       removed: 1,
       refused: 0,
+      removedEndpoints: [`${base}/old`],
     });
     expect(seen.map((request) => request.path)).toEqual(['/ok']);
   });
@@ -406,7 +407,12 @@ describe('unit · one notification to every device of one person', () => {
     });
     expect(
       await pushToActor('ana', { titleKey: 'push.title', bodyKey: 'push.body', url: '/' }),
-    ).toEqual({ delivered: 1, removed: 0, refused: 1 });
+    ).toEqual({
+      delivered: 1,
+      removed: 0,
+      refused: 1,
+      removedEndpoints: ['https://metadata.attacker.example/x'],
+    });
     expect(seen.map((request) => request.path)).toEqual(['/ok']);
     expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([`${base}/ok`]);
   });

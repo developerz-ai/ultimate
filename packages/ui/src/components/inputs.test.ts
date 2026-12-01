@@ -109,6 +109,18 @@ describe('the form controls', () => {
       expect(node.props['disabled']).toBe(false);
     });
 
+    test('minlength and pattern reach the element, and are absent when not given', () => {
+      const bare = one(byTag(renderNodes(Input, {}), 'input'), 'input');
+      expect('minlength' in bare.props && bare.props['minlength'] !== undefined).toBe(false);
+      expect('pattern' in bare.props && bare.props['pattern'] !== undefined).toBe(false);
+      const set = one(
+        byTag(renderNodes(Input, { minlength: 2, pattern: '[a-z0-9-]+' }), 'input'),
+        'input',
+      );
+      expect(set.props['minlength']).toBe(2);
+      expect(set.props['pattern']).toBe('[a-z0-9-]+');
+    });
+
     test('autofocus is absent until asked, then present', () => {
       const autofocus = (extra: Record<string, unknown>) =>
         byTag(renderNodes(Input, extra), 'input')[0]?.props['autofocus'];
@@ -182,6 +194,13 @@ describe('the form controls', () => {
       } finally {
         dom.restore();
       }
+    });
+
+    test('minlength reaches the element, and is absent when not given', () => {
+      expect(byTag(renderNodes(Textarea, {}), 'textarea')[0]?.props['minlength']).toBeUndefined();
+      expect(
+        byTag(renderNodes(Textarea, { minlength: 10 }), 'textarea')[0]?.props['minlength'],
+      ).toBe(10);
     });
 
     test('rows is the floor for the natively growing box', () => {

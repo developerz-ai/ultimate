@@ -134,3 +134,23 @@ describe('a rejected act and a close', () => {
     expect(one(byComponent(nodes, 'Form'), '<Form>').props['error']).toBe('Already withdrawn');
   });
 });
+
+describe('the inner form', () => {
+  const formOf = (props: Record<string, unknown>) =>
+    one(byTag(renderNodes(ConfirmDialog, { ...base, action: '/x', ...props }), 'form'), '<form>');
+
+  test('formId is the form’s id, so a box outside the dialog posts with the confirm', () => {
+    const form = formOf({ formId: 'bulk-withdraw' });
+    expect(form.props['id']).toBe('bulk-withdraw');
+  });
+
+  test('without formId or reload the form carries neither attribute', () => {
+    const form = formOf({});
+    expect(form.props['id']).toBeUndefined();
+    expect(form.props['data-x-reload']).toBeUndefined();
+  });
+
+  test('reload puts data-x-reload on the form, for a result that must reload the document', () => {
+    expect(formOf({ reload: true }).props['data-x-reload']).toBe('');
+  });
+});

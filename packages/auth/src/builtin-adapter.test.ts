@@ -82,12 +82,28 @@ describe('PostgresAuthAdapter — users', () => {
     expect(user).toBeNull();
   });
 
+  test('findUserById answers null for a string the uuid type refuses, with no statement', async () => {
+    setup();
+    expect(await adapter.findUserById('missing')).toBeNull();
+    expect(client.statements).toHaveLength(0);
+  });
+
   test('findUserById selects by id', async () => {
     setup();
     client.on('select', { rows: [userRow()] });
     await adapter.findUserById(ID);
     expect(lastText()).toContain('select * from x_users where id = $1');
     expect(lastValues()).toEqual([ID]);
+  });
+
+  test('findUsersByIds binds the distinct ids as one array and answers in their order', async () => {
+    setup();
+    const other = '00000000-0000-7000-8000-000000000102';
+    client.on('select', { rows: [userRow(), userRow({ id: other, email: 'b@example.test' })] });
+    const users = await adapter.findUsersByIds([other, ID, other]);
+    expect(lastText()).toContain('select * from x_users where id = any($1::uuid[])');
+    expect(lastValues()).toEqual([[other, ID]]);
+    expect(users.map((user) => user.id)).toEqual([other, ID]);
   });
 
   test('createUser inserts every column and returns the row Postgres stored', async () => {

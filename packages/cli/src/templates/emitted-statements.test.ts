@@ -4,15 +4,15 @@
 // reading the emitted text would prove nothing about whether it can fail.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-// why: Bun has no mkdtemp, symlink or recursive remove — a throwaway app root is node:fs's.
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+// why: Bun has no mkdtemp or recursive remove — a throwaway app root is node:fs's.
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path API — nothing native joins a path.
 import { join } from 'node:path';
 import { generate } from '../cmd-generate';
 import { exec } from '../exec';
-import { DIR_LINK } from '../scaffold-typecheck-fixture';
+import { linkOnce } from '../link-fixture';
 import type { GeneratedFile } from './naming';
 
 let root = '';
@@ -22,7 +22,7 @@ beforeAll(async () => {
   // What `bun install` would have linked: this package's own `@ultimat3/*` workspace links.
   await mkdir(join(root, 'node_modules'), { recursive: true });
   const framework = join(import.meta.dir, '..', '..', 'node_modules', '@ultimat3');
-  await symlink(framework, join(root, 'node_modules', '@ultimat3'), DIR_LINK);
+  linkOnce(framework, join(root, 'node_modules', '@ultimat3'));
   await Bun.write(join(root, 'bunfig.toml'), '[test]\npreload = ["@ultimat3/testing/preload"]\n');
   await Bun.write(
     join(root, 'db.ts'),

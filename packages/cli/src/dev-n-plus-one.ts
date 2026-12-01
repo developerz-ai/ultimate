@@ -13,6 +13,124 @@ import { statementFingerprint, statementKind } from '@ultimat3/db';
 import { N_PLUS_ONE_THRESHOLD } from '@ultimat3/entity';
 import { loopFacts, warnLoop } from './statement-loop';
 
+/**
+ * A transaction's own framing: `BEGIN` (with any settings riding it), `COMMIT`, a savepoint, and the
+ * transaction-local `select set_config(…)`. Row security frames a bare read in all of them, each
+ * event carrying the read's attribution, so two reads of one entity counted as five of one shape
+ * (#1463). Framing is how a statement was sent, never what the request asked for.
+ */
+const CONTROL = /^\s*(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release)\b/i;
+
+const SELECT = /^\s*select\s+/i;
+const SET_CONFIG = 'set_config';
+
+/** What judging one event's text cost: `steps` counts characters visited, at most twice each. */
+export interface FramingScan {
+  readonly framing: boolean;
+  readonly steps: number;
+}
+
+/**
+ * Whether `text` is transaction framing, which no loop is made of. A batch is framing only when
+ * every statement in it is: `BEGIN; SELECT id FROM posts; COMMIT` is a read. One forward pass to
+ * split on `;` outside quotes, one to judge each statement — no backtracking regex (#1463).
+ */
+export function isFraming(text: string): boolean {
+  return scanFraming(text).framing;
+}
+
+/** `isFraming` with the work it did, so a test bounds the work rather than the wall clock. */
+export function scanFraming(text: string): FramingScan {
+  const scan = { steps: 0 };
+  let statements = 0;
+  let start = 0;
+  while (start < text.length) {
+    const end = statementEnd(text, start, scan);
+    const one = text.slice(start, end);
+    start = end + 1;
+    if (one.trim() === '') continue;
+    statements += 1;
+    if (!framingStatement(one, scan)) return { framing: false, steps: scan.steps };
+  }
+  return { framing: statements > 0, steps: scan.steps };
+}
+
+/** Index of the `;` ending the statement at `from`, outside quoted literals and identifiers. */
+function statementEnd(text: string, from: number, scan: { steps: number }): number {
+  let at = from;
+  while (at < text.length) {
+    scan.steps += 1;
+    const char = text[at];
+    if (char === ';') return at;
+    at = char === "'" || char === '"' ? quotedEnd(text, at, scan) : at + 1;
+  }
+  return at;
+}
+
+/** Index just past the quoted run opening at `from`; a doubled quote is an escape. */
+function quotedEnd(text: string, from: number, scan: { steps: number }): number {
+  const quote = text[from];
+  let at = from + 1;
+  while (at < text.length) {
+    scan.steps += 1;
+    if (text[at] === quote) {
+      if (text[at + 1] !== quote) return at + 1;
+      at += 2;
+    } else {
+      at += 1;
+    }
+  }
+  return at;
+}
+
+/** Transaction control, or a `select` of only `set_config(…)` calls whose arguments may hold quotes. */
+function framingStatement(statement: string, scan: { steps: number }): boolean {
+  if (CONTROL.test(statement)) return true;
+  const select = SELECT.exec(statement);
+  if (select === null) return false;
+  let at = select[0].length;
+  for (;;) {
+    if (statement.slice(at, at + SET_CONFIG.length).toLowerCase() !== SET_CONFIG) return false;
+    at = skipSpace(statement, at + SET_CONFIG.length, scan);
+    if (statement[at] !== '(') return false;
+    at = argumentsEnd(statement, at, scan);
+    if (at < 0) return false;
+    at = skipSpace(statement, at, scan);
+    if (statement[at] !== ',') return at === statement.length;
+    at = skipSpace(statement, at + 1, scan);
+  }
+}
+
+/** Index just past the `)` closing the `(` at `from`, or -1 when it never closes. */
+function argumentsEnd(text: string, from: number, scan: { steps: number }): number {
+  let depth = 0;
+  let at = from;
+  while (at < text.length) {
+    scan.steps += 1;
+    const char = text[at];
+    if (char === "'" || char === '"') {
+      at = quotedEnd(text, at, scan);
+      continue;
+    }
+    if (char === '(') depth += 1;
+    if (char === ')') {
+      depth -= 1;
+      if (depth === 0) return at + 1;
+    }
+    at += 1;
+  }
+  return -1;
+}
+
+function skipSpace(text: string, from: number, scan: { steps: number }): number {
+  let at = from;
+  while (at < text.length && /\s/.test(text[at] as string)) {
+    scan.steps += 1;
+    at += 1;
+  }
+  return at;
+}
+
 /** Verdicts retained. A dev diagnostic shows the recent loops; it does not page through history. */
 const DEFAULT_LIMIT = 50;
 
@@ -96,6 +214,9 @@ const snapshot = (group: RepeatGroup): RepeatedStatement => ({
  * A `withChildContext` scope is its own key and therefore its own tally, which is the price of
  * keying on identity rather than on `requestId` and holding the counts forever.
  *
+ * **Framing is not counted** (`isFraming`): the `BEGIN`, settings and `COMMIT` around a statement
+ * are how it was sent, and they carry its attribution.
+ *
  * **An expected statement is not counted** — `expectedQueryLoop` suppresses a verdict, and this
  * ledger *is* the verdict. The statement is still sent, still observed and still a span, so the
  * timeline keeps showing the loop while the thing that warns is told the author already answered.
@@ -143,7 +264,7 @@ export function createStatementLedger(options: StatementLedgerOptions = {}): Sta
   };
 
   const onStatement = (event: StatementEvent): void => {
-    if (event.expected !== undefined) return;
+    if (event.expected !== undefined || isFraming(event.text)) return;
     const ctx = tryUseContext();
     if (ctx === undefined) return;
     let groups = byRequest.get(ctx);
