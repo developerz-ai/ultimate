@@ -1288,6 +1288,27 @@ their declarations, and refuses a literal, a missing deadline or a sum without t
 
 `As of 2026-10-05`.
 
+## A push message, and the notification it shows
+
+`As of 2026-12`. Two free functions over the e2e browser's session, never members of `E2eSession`
+(an app may implement that shape itself): `deliverPush(session, { origin, data, scope?, tab?,
+timeoutMs? })` runs the `push` listener of the page's active service worker on `origin`, and
+`grantPermissions(session, { origin, permissions, context? })` grants what a headless profile never
+grants by itself — `notifications`, without which the listener's `showNotification` rejects.
+
+```ts
+import { deliverPush, e2eBrowser, grantPermissions } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+const origin = new URL(page.url()).origin;
+await grantPermissions(session, { origin, permissions: ['notifications'] });
+await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
+```
+
+A session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`; Chrome's refusal of an
+unknown permission name is `X_CDP_CALL_FAILED`. The rules, the refusals and the real-browser proof:
+the wiki's [Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#a-push-message-in-the-e2e-browser).
+
 ## The one assertion that waits
 
 ```ts

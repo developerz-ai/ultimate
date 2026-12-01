@@ -1,7 +1,8 @@
 // A push message to a REAL service worker: `deliverPush(session, { origin, data })` resolves the
 // worker the page registered and Chrome runs its `push` listener — which shows a notification and
-// tells the page what it read — with no push service and no subscription. A push to an origin
-// with no worker is the declared refusal.
+// tells the page what it read — with no push service and no subscription. The notification shows
+// only once `grantPermissions` granted it: a headless profile never does. A push to an origin with
+// no worker is the declared refusal.
 //
 //   bun test ./packages/testing/src/cdp-e2e-push.e2e.test.ts
 //
@@ -13,8 +14,13 @@ import type { E2eBrowser } from './cdp-browser';
 import { E2E_BROWSER_OPEN_MS, openE2eBrowser } from './cdp-browser';
 import { newBrowserContext } from './cdp-e2e-context';
 import type { E2eTab } from './cdp-e2e-page';
+import { grantPermissions } from './cdp-e2e-permissions';
 import { deliverPush } from './cdp-e2e-push';
-import { sessionPortOf } from './cdp-ports';
+
+/** Every notification the page's worker shows, as `[title, body, tag]`. */
+const SHOWN = `navigator.serviceWorker.ready
+  .then((registration) => registration.getNotifications())
+  .then((notes) => notes.map((note) => [note.title, note.body, note.tag]))`;
 
 const PAGE = `<!doctype html><html lang="en"><head><title>push</title></head><body><main>push
 <script>
@@ -83,10 +89,7 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
     async () => {
       const { session } = opened();
       // A notification needs the origin's permission; a headless profile asks nobody, so grant it.
-      await sessionPortOf(session, 'grant').connection.send('Browser.grantPermissions', {
-        origin: origin(),
-        permissions: ['notifications'],
-      });
+      await grantPermissions(session, { origin: origin(), permissions: ['notifications'] });
       const tab = await registered(await session.newTab());
       const data = '{"title":"héllo","n":1}';
 
@@ -94,12 +97,7 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
 
       await tab.waitFor('window.__pushes.length === 1', 'the worker to report the push', 10_000);
       expect(await tab.evaluate('window.__pushes')).toEqual([data]);
-      const shown = await tab.evaluate(
-        `navigator.serviceWorker.ready
-          .then((registration) => registration.getNotifications())
-          .then((notes) => notes.map((note) => [note.title, note.body, note.tag]))`,
-      );
-      expect(shown).toEqual([['pushed', data, 'e2e']]);
+      expect(await tab.evaluate(SHOWN)).toEqual([['pushed', data, 'e2e']]);
       await tab.close();
     },
     E2E_BROWSER_OPEN_MS,
@@ -115,6 +113,17 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
 
       await tab.waitFor('window.__pushes.length === 1', 'the context worker to report', 10_000);
       expect(await tab.evaluate('window.__pushes')).toEqual(['second profile']);
+      // The first profile's grant is not this one's: the listener ran, and showed nothing.
+      expect(await tab.evaluate(SHOWN)).toEqual([]);
+
+      await grantPermissions(opened().session, {
+        origin: origin(),
+        permissions: ['notifications'],
+        context,
+      });
+      await deliverPush(opened().session, { origin: origin(), data: 'granted here', tab });
+      await tab.waitFor('window.__pushes.length === 2', 'the context worker to report', 10_000);
+      expect(await tab.evaluate(SHOWN)).toEqual([['pushed', 'granted here', 'e2e']]);
       await context.close();
     },
     E2E_BROWSER_OPEN_MS,
