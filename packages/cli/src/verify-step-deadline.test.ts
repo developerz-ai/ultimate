@@ -13,23 +13,33 @@ import {
 
 describe('the deadline a step runs under', () => {
   test('a suite gets the suite number, a check the check number', () => {
-    expect(stepDeadline('unit', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
-    expect(stepDeadline('e2e', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
-    expect(stepDeadline('lint', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
-    expect(stepDeadline('manifest', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
+    const suite = { ms: SUITE_STEP_TIMEOUT_MS, declaredMs: SUITE_STEP_TIMEOUT_MS };
+    const check = { ms: CHECK_STEP_TIMEOUT_MS, declaredMs: CHECK_STEP_TIMEOUT_MS };
+    expect(stepDeadline('unit', [], 1)).toEqual(suite);
+    expect(stepDeadline('e2e', [], 1)).toEqual(suite);
+    expect(stepDeadline('lint', [], 1)).toEqual(check);
+    expect(stepDeadline('manifest', [], 1)).toEqual(check);
   });
 
   test('the first table that names the step wins, and one that does not is passed over', () => {
-    expect(stepDeadline('unit', [{ unit: 50 }, { unit: 900 }], 1)).toEqual({ ms: 50 });
-    expect(stepDeadline('unit', [undefined, { unit: 900 }], 1)).toEqual({ ms: 900 });
+    expect(stepDeadline('unit', [{ unit: 50 }, { unit: 900 }], 1)).toEqual({
+      ms: 50,
+      declaredMs: 50,
+    });
+    expect(stepDeadline('unit', [undefined, { unit: 900 }], 1)).toEqual({
+      ms: 900,
+      declaredMs: 900,
+    });
     expect(stepDeadline('unit', [{ lint: 7 }, undefined], 1)).toEqual({
       ms: SUITE_STEP_TIMEOUT_MS,
+      declaredMs: SUITE_STEP_TIMEOUT_MS,
     });
   });
 
   test('a slower machine stretches the declared number', () => {
     expect(stepDeadline('manifest', [], 2.5)).toEqual({
       ms: CHECK_STEP_TIMEOUT_MS * 2.5,
+      declaredMs: CHECK_STEP_TIMEOUT_MS,
       pace: 2.5,
     });
   });
@@ -39,20 +49,29 @@ describe('the deadline a step runs under', () => {
   test('and the number a repo wrote down, measured at pace 1 like the declared ones', () => {
     expect(stepDeadline('unit', [undefined, { unit: 1_500_000 }], 2)).toEqual({
       ms: 3_000_000,
+      declaredMs: 1_500_000,
       pace: 2,
     });
-    expect(stepDeadline('unit', [{ unit: 900 }], 1)).toEqual({ ms: 900 });
+    expect(stepDeadline('unit', [{ unit: 900 }], 1)).toEqual({ ms: 900, declaredMs: 900 });
   });
 
   test('whatever the pace, the deadline stays a finite timer that can fire', () => {
+    // Capped, the number written is still carried: the finding never divides the cap back by the
+    // pace into a declared number nobody wrote.
     expect(stepDeadline('unit', [{ unit: 1_500_000 }], 1e9)).toEqual({
       ms: MAX_DEADLINE_MS,
+      declaredMs: 1_500_000,
       pace: 1e9,
+      capped: true,
     });
-    expect(stepDeadline('unit', [{ unit: 2 ** 40 }], 1)).toEqual({ ms: MAX_DEADLINE_MS });
+    expect(stepDeadline('unit', [{ unit: 2 ** 40 }], 1)).toEqual({
+      ms: MAX_DEADLINE_MS,
+      declaredMs: 2 ** 40,
+      capped: true,
+    });
     // A pace that is not a number stretches nothing: the deadline is the one written.
     for (const pace of [Number.NaN, Number.POSITIVE_INFINITY, 0.5]) {
-      expect(stepDeadline('unit', [{ unit: 900 }], pace)).toEqual({ ms: 900 });
+      expect(stepDeadline('unit', [{ unit: 900 }], pace)).toEqual({ ms: 900, declaredMs: 900 });
     }
   });
 

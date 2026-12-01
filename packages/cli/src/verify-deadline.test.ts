@@ -245,20 +245,42 @@ describe('what a guard keeps of a run that failed before the deadline', () => {
       durationMs: 1,
     };
     const red: ExecResult = { ...green, code: 1, ok: false, stdout: '(fail) adds [1ms]' };
-    const runner: Runner = async (command) => (command[0] === 'red' ? red : green);
+    // A red run already under way when the deadline passes, settled by the kill itself: what it
+    // printed then is the stop's doing, never a failure from before it.
+    let late: (result: ExecResult) => void = () => undefined;
+    const runner: Runner = async (command, options) => {
+      if (command[2] === 'late.test.ts') {
+        options.onSpawn?.(process.pid + 1);
+        return new Promise<ExecResult>((resolve) => {
+          late = resolve;
+        });
+      }
+      return command[2] === 'red.test.ts' ? red : green;
+    };
     const guard = guardStep(
       runner,
       'unit@failed',
       {},
-      { platform: 'win32', killTree: async () => true },
+      {
+        platform: 'win32',
+        killTree: async () => {
+          late({ ...red, stdout: '(fail) late [9ms]' });
+          return true;
+        },
+      },
     );
-    await guard.runner(['red'], { cwd: '.' });
-    await guard.runner(['green'], { cwd: '.' });
+    await guard.runner(['bun', 'test', 'red.test.ts'], { cwd: '.' });
+    await guard.runner(['bun', 'test', 'green.test.ts'], { cwd: '.' });
+    const running = guard.runner(['bun', 'test', 'late.test.ts'], { cwd: '.' });
     const expiry = await guard.expire();
-    expect(expiry.failed).toEqual(['(fail) adds [1ms]']);
+    expect((await running).stdout).toBe('(fail) late [9ms]');
+    const kept = { count: 1, lines: ['(fail) adds [1ms]'], files: [], output: '(fail) adds [1ms]' };
+    expect(expiry.failed).toEqual(kept);
+    // The late run's output is still the step's — as what the stop found in flight.
+    expect(expiry.inFlight[0]?.output).toBe('(fail) late [9ms]');
     // Past the deadline nothing starts, so nothing more is kept either.
-    await guard.runner(['red'], { cwd: '.' });
-    expect((await guard.expire()).failed).toEqual(['(fail) adds [1ms]']);
+    await guard.runner(['bun', 'test', 'red.test.ts'], { cwd: '.' });
+    expect((await guard.expire()).failed).toEqual(kept);
   });
 });
 

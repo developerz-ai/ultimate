@@ -5,6 +5,8 @@
 import type { ExecResult, Runner } from './exec';
 import { execOutput } from './exec';
 import { heavyWaitClock } from './heavy';
+import type { FailedRuns } from './verify-failed-runs';
+import { failedRunsTally } from './verify-failed-runs';
 
 /** Carried by every process a step starts, and inherited by everything those start in turn. */
 export const STEP_TAG_ENV = 'ULTIMATE_VERIFY_STEP';
@@ -47,10 +49,10 @@ export interface StepExpiry {
   /** Absent is none: a step that never started a child, or a fixture that does not say. */
   readonly finished?: StepProgress;
   /**
-   * What each run that settled red BEFORE the deadline printed: its own failures, which the step's
-   * verdict replaced by the timeout would otherwise drop. Absent is none.
+   * The runs that settled red BEFORE the deadline: their own failures, which the step's verdict
+   * replaced by the timeout would otherwise drop — bounded, however many there were. Absent is none.
    */
-  readonly failed?: readonly string[];
+  readonly failed?: FailedRuns;
 }
 
 /** A killed child's pipes close with it; this is only the bound on a runner that is not `exec`. */
@@ -100,7 +102,7 @@ export function guardStep(
   // Settled runs, counted only before the deadline: a kill settles the rest, and those are not
   // progress.
   let finished = { runs: 0, slowestMs: 0 };
-  const failed: string[] = [];
+  const failed = failedRunsTally();
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
   // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
@@ -139,7 +141,7 @@ export function guardStep(
             runs: finished.runs + 1,
             slowestMs: Math.max(finished.slowestMs, result.durationMs),
           };
-          if (!result.ok) failed.push(execOutput(result));
+          if (!result.ok) failed.add(command, execOutput(result));
         }
         return result;
       } finally {
@@ -149,9 +151,10 @@ export function guardStep(
     },
     async expire(): Promise<StepExpiry> {
       expired = true;
+      const red = failed.read();
       const progress = {
         ...(finished.runs === 0 ? {} : { finished }),
-        ...(failed.length === 0 ? {} : { failed: [...failed] }),
+        ...(red === undefined ? {} : { failed: red }),
       };
       // Before the kill: a killed child settles its runner call, which takes it off the map.
       const at = performance.now();

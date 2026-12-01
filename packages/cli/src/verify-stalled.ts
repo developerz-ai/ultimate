@@ -7,6 +7,13 @@ import { ERROR_DOCS_URL } from '@ultimat3/core';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { InFlightRun, StepExpiry, StepProgress } from './verify-deadline';
+import {
+  clipTail,
+  FILE_LINE,
+  isBunTest,
+  OUTPUT_TAIL_CHARS,
+  testFailures,
+} from './verify-failed-runs';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -36,9 +43,14 @@ export type StalledRun = {
 /** `X_VERIFY_STEP_TIMEOUT`'s `meta`. A `type`: an interface is not assignable to `Finding.meta`. */
 export type StepTimeoutMeta = {
   readonly step: string;
+  /** The deadline the step ran under. */
   readonly deadlineMs: number;
-  /** Set when `deadlineMs` is the declared number stretched to this machine (`verify-pace.ts`). */
+  /** The number written for it — the one `stepTimeoutMs` in `x.verify.json` replaces. */
+  readonly declaredMs: number;
+  /** Set when `declaredMs` was stretched to this machine (`verify-pace.ts`). */
   readonly pace?: number;
+  /** Set when the stretched number passed the longest timer that fires, and was cut to it. */
+  readonly capped?: true;
   readonly killed: readonly { readonly pid: number; readonly command: string }[];
   readonly inFlight: readonly StalledRun[];
   /** The runs that had finished before the deadline — the step's progress. */
@@ -52,12 +64,16 @@ export type StepTimeoutMeta = {
  */
 const CRASHED = /^\s*✗ (.+) \(worker crashed: SIG[A-Z0-9]+\)$/;
 
-/** Bun's per-file header — `::group::`-prefixed on GitHub Actions. A serial run prints it at START. */
-const FILE_LINE = /^(?:::group::)?(\S.*\.test\.[cm]?[jt]sx?):$/;
-
 const PARALLEL = '--parallel=';
 
 const bare = (path: string): string => (path.startsWith('./') ? path.slice(2) : path);
+
+/**
+ * A test file as one `bun test` argv word that names THAT file: bun reads a bare relative path as
+ * a substring filter, which at a monorepo root also runs every file whose path merely contains it.
+ */
+const testFileArg = (path: string): string =>
+  quoteArg(/^(?:\.{1,2}\/|\/|[A-Za-z]:[\\/])/.test(path) ? path : `./${path}`);
 
 /**
  * A parallel run names the files the stop interrupted itself, one crash line per killed worker. A
@@ -128,27 +144,37 @@ const oldest = (expiry: StepExpiry): number =>
 /** How many paths a `cause:` spells out — the rest are in `meta`. */
 const NAMED_IN_CAUSE = 5;
 
-const OUTPUT_TAIL_CHARS = 4_000;
+/** The share of the output tail the red runs keep when the stopped ones printed too. */
+const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 
-/** What the step's runs printed that a reader needs: the red ones that settled, then the killed ones. */
-const printedBy = (expiry: StepExpiry): readonly string[] =>
-  [...(expiry.failed ?? []), ...expiry.inFlight.map((run) => run.output ?? '')].filter(
-    (text) => text !== '',
-  );
-
-/** The last thing the red and the killed runs printed: what a reader of a red step looks at first. */
+/**
+ * The step's output: the tail of what its red runs printed before the deadline, then the tail of
+ * what the stopped runs printed — one budget, of which the red ones keep at least half whenever
+ * both printed, so a chatty stopped run cannot push an earlier failure's assertion out.
+ */
 export function stalledOutput(expiry: StepExpiry): string | undefined {
-  const text = printedBy(expiry).join('\n');
-  if (text === '') return undefined;
-  return text.length > OUTPUT_TAIL_CHARS ? `…${text.slice(-OUTPUT_TAIL_CHARS)}` : text;
+  const settled = expiry.failed?.output ?? '';
+  const stopped = expiry.inFlight
+    .map((run) => run.output ?? '')
+    .filter((text) => text !== '')
+    .join('\n');
+  if (settled === '' && stopped === '') return undefined;
+  if (stopped === '') return clipTail(settled, OUTPUT_TAIL_CHARS);
+  if (settled === '') return clipTail(stopped, OUTPUT_TAIL_CHARS);
+  const kept = Math.min(
+    settled.length,
+    Math.max(SETTLED_SHARE, OUTPUT_TAIL_CHARS - stopped.length),
+  );
+  return `${clipTail(settled, kept)}\n${clipTail(stopped, OUTPUT_TAIL_CHARS - kept)}`;
 }
 
 const inFlightClause = (runs: readonly StalledRun[], expiry: StepExpiry): string => {
   if (outgrewDeadline(expiry)) {
     const finished = expiry.finished as StepProgress;
     const cut = runs.reduce((sum, run) => sum + run.stuck.length, 0);
-    const interrupted =
-      cut === 0 ? '' : `; the stop interrupted ${String(cut)} file(s), which did not fail`;
+    // Only that the stop cut them: a file may have printed a `(fail)` first, and that verdict is
+    // `X_TEST_FAILED`'s to give.
+    const interrupted = cut === 0 ? '' : `; the stop interrupted ${String(cut)} file(s)`;
     return `; it was not hung: ${String(finished.runs)} run(s) it started had finished (the slowest in ${seconds(finished.slowestMs)} s) and the longest still running had been going ${seconds(oldest(expiry))} s — the step needs longer than its deadline at this width${interrupted}`;
   }
   const files = runs.flatMap((run) => run.stuck);
@@ -165,11 +191,18 @@ const inFlightClause = (runs: readonly StalledRun[], expiry: StepExpiry): string
     : `; its running "${runs[0].command}" named no file still in flight, so the run itself did not exit${waiting.runningMs === undefined ? '' : ` after ${seconds(waiting.runningMs)} s`}`;
 };
 
-/** Said only when the deadline was stretched: a reader comparing it with the declared one asks. */
-const pacedClause = (deadline: StepDeadline): string =>
-  deadline.pace === undefined
+/**
+ * Said only when the deadline is not the number written: a reader comparing it with the declared
+ * one asks. The declared number is carried, never divided back out of a capped one.
+ */
+const pacedClause = (deadline: StepDeadline): string => {
+  const paced =
+    deadline.pace === undefined ? '' : ` at this machine's pace, ×${String(deadline.pace)}`;
+  const capped = deadline.capped === true ? ', cut to the longest timer that fires' : '';
+  return paced === '' && capped === ''
     ? ''
-    : ` (the declared ${String(Math.round(deadline.ms / deadline.pace))} ms at this machine's pace, ×${String(deadline.pace)})`;
+    : ` (the declared ${String(deadline.declaredMs)} ms${paced}${capped})`;
+};
 
 /**
  * A step that ran past its deadline, on that step's own line. `command` is the gate as it was
@@ -192,11 +225,13 @@ export const stepTimeoutFinding = (
   const longer = `if it legitimately needs longer, edit x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> }`;
   // Each path through `quoteArg`, one argv word apiece: a test file's name is data from the disk,
   // and this line is pasted into a shell.
-  const alone = ['bun', 'test', ...stuck.map(quoteArg)].join(' ');
+  const alone = ['bun', 'test', ...stuck.map(testFileArg)].join(' ');
   const meta: StepTimeoutMeta = {
     step,
     deadlineMs: ms,
+    declaredMs: deadline.declaredMs,
     ...(deadline.pace === undefined ? {} : { pace: deadline.pace }),
+    ...(deadline.capped === undefined ? {} : { capped: deadline.capped }),
     killed: expiry.killed.map((one) => ({ pid: one.pid, command: one.command })),
     inFlight: outgrew ? runs.map((run) => ({ ...run, stuck: [], interrupted: run.stuck })) : runs,
     finished: expiry.finished ?? { runs: 0, slowestMs: 0 },
@@ -206,7 +241,7 @@ export const stepTimeoutFinding = (
     code: 'X_VERIFY_STEP_TIMEOUT',
     cause: `step "${step}" did not finish within its ${String(ms)} ms deadline${pacedClause(deadline)}, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${inFlightClause(runs, expiry)}`,
     fix: outgrew
-      ? `${wider}   # it outgrew its deadline at this width, so run it wider; or raise the deadline in x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> } above the ${String(ms)} it was given`
+      ? `${wider}   # it outgrew its deadline at this width, so run it wider; or raise the deadline in x.verify.json — add "${STEP_TIMEOUT_FIELD}": { "${step}": <milliseconds> } above the declared ${String(deadline.declaredMs)} (a number at pace 1, stretched to this machine like the declared ones)`
       : stuck.length > 0
         ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
         : `${rerun}   # reproduce it alone; ${longer}`,
@@ -216,47 +251,37 @@ export const stepTimeoutFinding = (
   };
 };
 
-/** How many failed tests `meta.failed` carries; the count is whole. */
-const FAILED_LINES = 50;
-
 /**
- * The tests that failed ON THEIR OWN before the deadline: bun's `(fail)` lines in what the red runs
- * and the killed ones printed. A killed worker's file prints `✗ … (worker crashed)`, never
- * `(fail)`, so nothing the stop interrupted is counted here. `X_TEST_FAILED` beside the timeout:
- * the verdict the step would have given, which the deadline's must not hide.
+ * The tests that failed ON THEIR OWN before the deadline: bun's `(fail)` lines in what the red
+ * `bun test` runs and the killed ones printed — the red runs' tallied as they settled
+ * (`verify-failed-runs.ts`), the killed ones' read here. A killed worker's file prints
+ * `✗ … (worker crashed)`, never `(fail)`, so nothing the stop interrupted is counted here.
+ * `X_TEST_FAILED` beside the timeout: the verdict the step would have given, which the deadline's
+ * must not hide.
  */
 export function failedBeforeDeadline(
   step: VerifyStepName,
   expiry: StepExpiry,
   command: string,
 ): Finding | undefined {
-  const files: string[] = [];
-  const failed: string[] = [];
-  for (const text of printedBy(expiry)) {
-    let file: string | undefined;
-    for (const raw of text.split('\n')) {
-      const line = Bun.stripANSI(raw).trimEnd();
-      const header = FILE_LINE.exec(line)?.[1];
-      if (header !== undefined) file = header;
-      else if (/^\s*\(fail\)/.test(line)) {
-        failed.push(line.trim());
-        if (file !== undefined && !files.includes(file)) files.push(file);
-      }
-    }
+  const tally = testFailures(expiry.failed);
+  for (const run of expiry.inFlight) {
+    if (run.output !== undefined && isBunTest(run.command)) tally.scan(run.output);
   }
-  if (failed.length === 0) return undefined;
+  const { count, lines, files } = tally.read();
+  if (count === 0) return undefined;
   const first = files[0];
   const shown = files.slice(0, NAMED_IN_CAUSE).join(', ');
   const more = files.length > NAMED_IN_CAUSE ? `, +${String(files.length - NAMED_IN_CAUSE)}` : '';
   return {
     code: 'X_TEST_FAILED',
-    cause: `step "${step}" had ${String(failed.length)} failing test(s) before its deadline stopped it${first === undefined ? '' : `: ${shown}${more}`}`,
+    cause: `step "${step}" had ${String(count)} failing test(s) before its deadline stopped it${first === undefined ? '' : `: ${shown}${more}`}`,
     fix:
       first === undefined
         ? `${command} --only ${step} --json`
-        : `bun test ${quoteArg(first)}   # the first failing file, alone; the whole step: ${command} --only ${step} --json`,
+        : `bun test ${testFileArg(first)}   # the first failing file, alone; the whole step: ${command} --only ${step} --json`,
     docs: ERROR_DOCS_URL,
     ...(first === undefined ? {} : { at: first }),
-    meta: { step, failed: failed.slice(0, FAILED_LINES), files },
+    meta: { step, count, failed: lines, files },
   };
 }

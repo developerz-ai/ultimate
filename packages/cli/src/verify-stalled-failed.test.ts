@@ -1,9 +1,12 @@
 // What a run printed before its deadline: the tests that failed on their own are an X_TEST_FAILED
-// finding, and the step's output carries them ahead of what the stopped runs printed.
+// finding, and the step's output carries them ahead of what the stopped runs printed. And the
+// numbers a timeout finding names: the one written, the paced one, the capped one.
 
 import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';
-import { failedBeforeDeadline, stalledOutput } from './verify-stalled';
+import type { FailedRuns } from './verify-failed-runs';
+import { failedRunsTally } from './verify-failed-runs';
+import { failedBeforeDeadline, stalledOutput, stepTimeoutFinding } from './verify-stalled';
 
 const FILES = [
   'packages/a/src/a.test.ts',
@@ -28,6 +31,13 @@ const expiry = (over: Partial<StepExpiry> = {}): StepExpiry => ({
   ...over,
 });
 
+/** The red runs as the guard keeps them: each a `bun test` unless `command` says otherwise. */
+const settled = (texts: readonly string[], command = ['bun', 'test']): FailedRuns => {
+  const tally = failedRunsTally();
+  for (const text of texts) tally.add(command, text);
+  return tally.read() as FailedRuns;
+};
+
 describe('failedBeforeDeadline', () => {
   test('a test that failed on its own is its own X_TEST_FAILED; an interrupted file is not one', () => {
     const red = ['packages/a/src/a.test.ts:', '(pass) one [1ms]', '(fail) two [3ms]'].join('\n');
@@ -39,7 +49,7 @@ describe('failedBeforeDeadline', () => {
     ].join('\n');
     const finding = failedBeforeDeadline(
       'unit',
-      expiry({ failed: [red], inFlight: [{ command: PARALLEL, output: killed }] }),
+      expiry({ failed: settled([red]), inFlight: [{ command: PARALLEL, output: killed }] }),
       'bun run verify',
     );
     expect(finding?.code).toBe('X_TEST_FAILED');
@@ -47,11 +57,13 @@ describe('failedBeforeDeadline', () => {
       'step "unit" had 2 failing test(s) before its deadline stopped it: packages/a/src/a.test.ts, packages/a/src/b.test.ts',
     );
     expect(finding?.at).toBe('packages/a/src/a.test.ts');
+    // `./`: a bare relative path is a substring filter to bun, which runs every file containing it.
     expect(finding?.fix).toStartWith(
-      'bun test packages/a/src/a.test.ts   # the first failing file',
+      'bun test ./packages/a/src/a.test.ts   # the first failing file',
     );
     expect(finding?.meta).toEqual({
       step: 'unit',
+      count: 2,
       failed: ['(fail) two [3ms]', '(fail) three [2ms]'],
       files: ['packages/a/src/a.test.ts', 'packages/a/src/b.test.ts'],
     });
@@ -71,11 +83,55 @@ describe('failedBeforeDeadline', () => {
   test('a failure printed under no file header reruns the step', () => {
     const finding = failedBeforeDeadline(
       'unit',
-      expiry({ failed: ['(fail) two [3ms]'] }),
+      expiry({ failed: settled(['(fail) two [3ms]']) }),
       'x verify',
     );
     expect(finding?.fix).toBe('x verify --only unit --json');
     expect(finding?.at).toBeUndefined();
+  });
+
+  test('a program that is not `bun test` printing `(fail)` is not a failing test', () => {
+    const check = ['packages/a/src/a.test.ts:', '(fail) check'].join('\n');
+    expect(
+      failedBeforeDeadline(
+        'lint',
+        expiry({
+          failed: settled([check], ['bunx', 'biome', 'check']),
+          inFlight: [{ command: ['sh', '-c', 'lint'], output: check }],
+        }),
+        'x verify',
+      ),
+    ).toBeUndefined();
+  });
+
+  test('an absolute path is run as written', () => {
+    const red = ['/repo/a.test.ts:', '(fail) two [3ms]'].join('\n');
+    const finding = failedBeforeDeadline('unit', expiry({ failed: settled([red]) }), 'x verify');
+    expect(finding?.fix).toStartWith('bun test /repo/a.test.ts   # ');
+  });
+});
+
+describe('a step that outgrew its deadline, with a file that failed before the stop', () => {
+  test('says the stop interrupted it, and leaves its verdict to X_TEST_FAILED', () => {
+    const output = [
+      printed(FILES[0] as string),
+      `${FILES[1] as string}:`,
+      '(fail) three [2ms]',
+      crash(FILES[1] as string),
+    ].join('\n');
+    const stopped = expiry({
+      finished: { runs: 40, slowestMs: 90_000 },
+      inFlight: [{ command: PARALLEL, output, runningMs: 60_000 }],
+    });
+    const timeout = stepTimeoutFinding(
+      'unit',
+      { ms: 480_000, declaredMs: 480_000 },
+      stopped,
+      'x verify',
+    );
+    expect(timeout.cause).toEndWith('; the stop interrupted 1 file(s)');
+    expect(timeout.cause).not.toContain('did not fail');
+    expect(failedBeforeDeadline('unit', stopped, 'x verify')?.at).toBe(FILES[1]);
   });
 });
 
@@ -95,8 +151,69 @@ describe('stalledOutput', () => {
   test('carries what the red runs printed before the deadline, ahead of the killed ones', () => {
     expect(
       stalledOutput(
-        expiry({ failed: ['(fail) two'], inFlight: [{ command: PARALLEL, output: 'a.test.ts:' }] }),
+        expiry({
+          failed: settled(['(fail) two']),
+          inFlight: [{ command: PARALLEL, output: 'a.test.ts:' }],
+        }),
       ),
     ).toBe('(fail) two\na.test.ts:');
+  });
+
+  test('a stopped run that printed the whole budget cannot push an earlier failure out', () => {
+    const red = `${'r'.repeat(3_000)}(fail) two`;
+    const out = stalledOutput(
+      expiry({
+        failed: settled([red]),
+        inFlight: [{ command: PARALLEL, output: `${'k'.repeat(9_000)}END` }],
+      }),
+    );
+    expect(out).toContain('(fail) two');
+    expect(out).toEndWith('END');
+    // One budget, two clipped tails: each `…` marks a cut.
+    expect(out?.length).toBeLessThanOrEqual(4_003);
+    // Red output short of half the budget keeps all of it, and the stopped runs get the rest.
+    const short = stalledOutput(
+      expiry({
+        failed: settled(['(fail) two']),
+        inFlight: [{ command: PARALLEL, output: 'k'.repeat(9_000) }],
+      }),
+    );
+    expect(short).toStartWith('(fail) two\n…');
+    expect(short).toHaveLength('(fail) two\n…'.length + 4_000 - '(fail) two'.length);
+  });
+});
+
+describe('the deadline a timeout names', () => {
+  // A stated 1500000 ms at pace 1e9 is cut to the longest timer: dividing that back by the pace
+  // said the declared number was 2 ms, and the fix told the reader to raise it above the cap.
+  test('a capped deadline names the number written, never one divided back out of the cap', () => {
+    const finding = stepTimeoutFinding(
+      'unit',
+      { ms: 2 ** 31 - 1, declaredMs: 1_500_000, pace: 1e9, capped: true },
+      expiry({
+        finished: { runs: 4, slowestMs: 90_000 },
+        inFlight: [{ command: PARALLEL, output: '', runningMs: 60_000 }],
+      }),
+      'x verify',
+    );
+    expect(finding.cause).toContain(
+      "deadline (the declared 1500000 ms at this machine's pace, ×1000000000, cut to the longest timer that fires), so",
+    );
+    expect(finding.fix).toContain('above the declared 1500000 ');
+    expect(finding.meta).toMatchObject({
+      deadlineMs: 2 ** 31 - 1,
+      declaredMs: 1_500_000,
+      pace: 1e9,
+      capped: true,
+    });
+    const unpaced = stepTimeoutFinding(
+      'unit',
+      { ms: 2 ** 31 - 1, declaredMs: 2 ** 40, capped: true },
+      expiry(),
+      'x verify',
+    );
+    expect(unpaced.cause).toContain(
+      `deadline (the declared ${String(2 ** 40)} ms, cut to the longest timer that fires), so`,
+    );
   });
 });

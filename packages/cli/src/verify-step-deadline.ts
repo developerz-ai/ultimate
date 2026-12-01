@@ -29,10 +29,16 @@ export const defaultStepTimeoutMs = (step: string): number =>
 export type StepTimeouts = Readonly<Partial<Record<VerifyStepName, number>>>;
 
 /**
- * The deadline a step runs under. `pace` is set when it is a number stretched to this machine
- * (`verify-pace.ts`), so the finding past it can say so.
+ * The deadline a step runs under, and the numbers it came from so the finding past it can say
+ * which: `declaredMs` as written (the step class's, or `x.verify.json`'s), `pace` when that was
+ * stretched to this machine (`verify-pace.ts`), `capped` when the result passed `MAX_DEADLINE_MS`.
  */
-export type StepDeadline = { readonly ms: number; readonly pace?: number };
+export type StepDeadline = {
+  readonly ms: number;
+  readonly declaredMs: number;
+  readonly pace?: number;
+  readonly capped?: true;
+};
 
 /**
  * The longest delay a timer holds: past 2^31 - 1 ms a `setTimeout` fires at once. Whatever the
@@ -52,11 +58,15 @@ export const stepDeadline = (
   factor: number,
 ): StepDeadline => {
   const named = overrides.find((table) => table !== undefined && Object.hasOwn(table, step));
-  const ms = named?.[step] ?? defaultStepTimeoutMs(step);
+  const declaredMs = named?.[step] ?? defaultStepTimeoutMs(step);
   const pace = Number.isFinite(factor) && factor > 1 ? factor : 1;
-  return pace === 1
-    ? { ms: Math.min(ms, MAX_DEADLINE_MS) }
-    : { ms: Math.min(Math.round(ms * pace), MAX_DEADLINE_MS), pace };
+  const paced = pace === 1 ? declaredMs : Math.round(declaredMs * pace);
+  return {
+    ms: Math.min(paced, MAX_DEADLINE_MS),
+    declaredMs,
+    ...(pace === 1 ? {} : { pace }),
+    ...(paced > MAX_DEADLINE_MS ? { capped: true as const } : {}),
+  };
 };
 
 /**
