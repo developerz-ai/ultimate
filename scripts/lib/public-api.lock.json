@@ -1655,7 +1655,7 @@
       "cliVersion": {"hash":"a166f2bf064191d5","shape":{"kind":"function","head":"9d12a27a","params":[],"returns":"473287f8"}},
       "collectDeclaredCodes": {"hash":"4abb8b29c25c3483","shape":{"kind":"function","head":"ba3fbec3","params":["473287f8"],"returns":"d83ddd34"}},
       "dbCommand": {"hash":"53925704cc89abed","shape":{"kind":"declaration","keyword":"const","head":"53925704"}},
-      "defaultWorkers": {"hash":"6fea091b6efa7424","shape":{"kind":"function","head":"85308c9e","params":["?12886f9d","?12886f9d","?494d9aa0"],"returns":"12886f9d"}},
+      "defaultWorkers": {"hash":"c8a31adf3c8db533","shape":{"kind":"function","head":"85308c9e","params":["?12886f9d","?12886f9d","?494d9aa0","?05ef8fba"],"returns":"12886f9d"}},
       "devHooks": {"hash":"2cf0ae45cd6fadce","shape":{"kind":"function","head":"83fa44bb","params":["?f5dcb858"],"returns":"590ee30d"}},
       "dispatch": {"hash":"915cf20ef080480c","shape":{"kind":"function","head":"7933f543","params":["2fb02ed4"],"returns":"2998512c"}},
       "documentedCodes": {"hash":"f1452e99482d383f","shape":{"kind":"function","head":"6f6488e7","params":["473287f8"],"returns":"4cd3437f"}},
