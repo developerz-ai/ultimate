@@ -236,7 +236,16 @@ describe('useSubmissionId', () => {
     const ctx = after({ [ID]: JSON.stringify(refusal) }, ID);
     runWithContext(asCtx(ctx), () => useActionAnswer());
     expect(ctx.headers.getSetCookie().join('\n')).toContain(`${ACTION_ANSWER_COOKIE}_${ID}=;`);
-    expect(runWithContext(asCtx(after({}, ID)), () => useSubmissionId())).toBe(ID);
+    // On the SAME request, right after the flash was consumed: the id is the URL's, not the cookie's.
+    expect(runWithContext(asCtx(ctx), () => useSubmissionId())).toBe(ID);
+  });
+
+  test('inside a scope derived from the request it is X_NO_REQUEST, as useActionAnswer is', () => {
+    const read = () =>
+      runWithContext(asCtx(after({}, ID)), () =>
+        withChildContext({ actor: userActor({ id: 'u1' }) }, () => useSubmissionId()),
+      );
+    expect(read).toThrow(expect.objectContaining({ code: 'X_NO_REQUEST' }));
   });
 
   test('is null for a URL with no id, one that is not an id, and outside a request', () => {

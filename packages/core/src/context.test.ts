@@ -408,8 +408,15 @@ describe('parentContext', () => {
     });
 
     test('a child scope may name the submission it opens, and the parent keeps its own', () => {
-      const root = ctxOf();
+      const root = ctxOf({ submission: { id: 'AAAAAAAAAAAA' } });
       runWithContext(root, () => {
+        withChildContext({ submission: { id: 'BBBBBBBBBBBB' } }, () => {
+          // The patch wins over the parent's: a parent's id taking precedence would read A here.
+          expect(useContext().submission?.id).toBe('BBBBBBBBBBBB');
+        });
+        expect(useContext().submission?.id).toBe('AAAAAAAAAAAA');
+      });
+      runWithContext(ctxOf(), () => {
         withChildContext({ submission: { id: 'BBBBBBBBBBBB' } }, () => {
           expect(useContext().submission?.id).toBe('BBBBBBBBBBBB');
         });

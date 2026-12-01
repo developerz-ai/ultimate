@@ -279,16 +279,20 @@ describe('native: the submission id reaches the handler and the refusal path', (
   test('a refusal by the handler: the handler and refusal() see that same id', async () => {
     const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
     const response = await post(recording(seen), 'title=taken', FORM);
-    const id = submissionOf(response) ?? undefined;
-    expect(seen.handler).toEqual([id]);
-    expect(seen.refusal).toEqual([id]);
+    const id = submissionOf(response);
+    // A redirect that carries no id would let two callbacks that saw none agree: it carries one.
+    expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(seen.handler).toEqual([id ?? undefined]);
+    expect(seen.refusal).toEqual([id ?? undefined]);
   });
 
   test('a refusal by the input schema runs no handler, and refusal() still sees the id', async () => {
     const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
     const response = await post(recording(seen), 'title=no', FORM);
     expect(seen.handler).toEqual([]);
-    expect(seen.refusal).toEqual([submissionOf(response) ?? undefined]);
+    const id = submissionOf(response);
+    expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(seen.refusal).toEqual([id ?? undefined]);
   });
 
   test('two submissions each see their own id', async () => {
@@ -327,14 +331,27 @@ describe('native: the submission id reaches the handler and the refusal path', (
   });
 
   test('a JSON call to the same action has no submission, nor does a direct call', async () => {
-    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
-    const target = recording(seen);
+    // Whether the context HAS the key, not just what it reads: `submission: undefined` is a key.
+    const keys: boolean[] = [];
+    const target = action({
+      input: t.object({ title: t.string.min(3) }),
+      output: t.object({ id: t.string }),
+      policy: allow(),
+      native: { success: () => '/done' },
+      handle: ({ input, ctx }) => {
+        keys.push('submission' in ctx);
+        return { id: input.title };
+      },
+    }).named('createPost');
     const json = await post(target, JSON.stringify({ title: 'hello' }), {
       'content-type': 'application/json',
     });
     expect(json.status).toBe(200);
     await target.as(userActor({ id: 'u1' }), { title: 'direct' });
-    expect(seen.handler).toEqual([undefined, undefined]);
+    expect(keys).toEqual([false, false]);
+    // The same action, answered natively, does have it: the check is not vacuous.
+    await post(target, 'title=native', FORM);
+    expect(keys).toEqual([false, false, true]);
   });
 });
 

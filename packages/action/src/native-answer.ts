@@ -15,9 +15,10 @@ export interface ActionRefusal {
   readonly status: number;
   readonly issues: readonly ActionAnswerIssue[];
   /**
-   * This post's submission id: the one `ctx.submission.id` holds in the handler, the redirect
-   * carries as `?x_answer=`, the flash cookie ends in, and `useSubmissionId()` reads on the page
-   * that follows. Always set by the framework; typed optional so an `ActionRefusal` built by hand
+   * This post's submission id: the one `ctx.submission.id` holds in the handler, and, when the post
+   * lands on a path on this site, the redirect carries as `?x_answer=`, the flash cookie ends in,
+   * and `useSubmissionId()` reads on the page that follows (a landing on another origin carries
+   * neither the id nor a flash, and has no page of ours to read it). Always set by the framework; typed optional so an `ActionRefusal` built by hand
    * (a test) need not carry one. A refusal by the input schema runs no handler, so this is the one
    * place such a refusal can learn it.
    */

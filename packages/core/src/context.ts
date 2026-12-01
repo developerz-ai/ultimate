@@ -115,9 +115,10 @@ export interface CtxFacts {
    */
   readonly deadlineAt: number | null;
   /**
-   * The native form submission this call answers: the same id the redirect carries as
-   * `?x_answer=<id>`, that names the flash cookie, and that a page reads with `useSubmissionId()`
-   * (`@ultimat3/action`). Key per-submission app state (a typed-values echo) to it. Absent, as a
+   * The native form submission this call answers. When the post lands on a path on this site, it
+   * is the same id the redirect carries as `?x_answer=<id>`, that names the flash cookie, and that
+   * a page reads with `useSubmissionId()` (`@ultimat3/action`); a landing on another origin carries
+   * neither, so only the handler and `native.refusal` see the id then. Key per-submission app state (a typed-values echo) to it. Absent, as a
    * key, for a JSON, MCP or job call, and for any call that is not a browser's own form post to an
    * action declaring `native`.
    */

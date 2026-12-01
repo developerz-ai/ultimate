@@ -204,7 +204,8 @@ function submissionOf(): string | null {
  * It is how a page reads app state keyed to a submission (a typed-values echo) without a second id
  * or query parameter of its own. Unlike `useActionAnswer` it reads and clears nothing, so a page may
  * ask any number of times. `null` for a URL with no id or one that is not an id's shape, and outside
- * a request. Nothing proves the framework minted the id (a URL can name any), so state keyed to it
+ * a request. It reads the request's URL, so like `useActionAnswer` it needs the request's own
+ * context: inside a scope derived from it (`withChildContext`) it is `X_NO_REQUEST`, not `null`. Nothing proves the framework minted the id (a URL can name any), so state keyed to it
  * is a hint for the page to draw, never an authenticated fact.
  */
 export function useSubmissionId(): string | null {
