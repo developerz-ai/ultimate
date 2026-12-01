@@ -453,4 +453,14 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     since: '31.53.0',
     none: "the offline shape's /posts budget moves 156kb → 157kb for a new app: the page boot keeps the live cursor's sig (+253 B, #1280). An existing app keeps its own budget; one that lands over it gets X_BUDGET_EXCEEDED naming the measured bytes, and raises its budget there with the reason",
   },
+  {
+    template: 'docker/docker-compose.dev.yml',
+    since: '31.57.0',
+    none: 'new dev stacks use Versity Gateway v1.11.0; the app still speaks the same S3 API to existing v1.10.0 stacks, so their Compose files keep their pins',
+  },
+  {
+    template: 'docker/docker-compose.test.yml',
+    since: '31.57.0',
+    none: 'new test stacks use Versity Gateway v1.11.0; existing v1.10.0 stacks still serve the same S3 test API with the same bucket bootstrap, so no image rewrite is required',
+  },
 ];
