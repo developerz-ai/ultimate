@@ -92,7 +92,7 @@ describe('fitAnswer', () => {
     const many = Array.from({ length: 200 }, (_, i) => ({ path: `field${i}`, rule: 'required' }));
     const fitted = fitAnswer({ ...refusal, issues: many });
     expect(fitted.outcome === 'refusal' && fitted.truncated).toBe(true);
-    expect(encodeURIComponent(JSON.stringify(fitted)).length).toBeLessThanOrEqual(3000);
+    expect(encodeURIComponent(JSON.stringify(fitted)).length).toBeLessThanOrEqual(1024);
   });
 });
 
@@ -102,6 +102,9 @@ describe('withSubmission', () => {
       `/download?file=a%20b&sig=x+y&x_answer=${ID}#top`,
     );
     expect(withSubmission('/posts', ID)).toBe(`/posts?x_answer=${ID}`);
+    expect(withSubmission('/download?file=a&&sig=s', ID)).toBe(
+      `/download?file=a&&sig=s&x_answer=${ID}`,
+    );
   });
 
   test('replaces an id already on the target, however its name is escaped', () => {
@@ -133,16 +136,27 @@ describe('writeActionAnswer', () => {
   });
 
   test('past the budget the oldest unread flashes are cleared, so the header stays bounded', () => {
-    const ctx = after({ [OTHER]: JSON.stringify(big), [THIRD]: JSON.stringify(refusal) });
+    // Oldest first, as a browser lists them: four full flashes and a small one, then a fifth full.
+    const older = ['DDDDDDDDDDDD', 'EEEEEEEEEEEE', OTHER, 'FFFFFFFFFFFF'];
+    const jar = Object.fromEntries([
+      ...older.map((id) => [id, JSON.stringify(big)]),
+      [THIRD, JSON.stringify(refusal)],
+    ]);
+    const ctx = after(jar);
     runWithContext(asCtx(ctx), () => writeActionAnswer(big, ID));
-    const lines = ctx.headers.getSetCookie();
-    expect(written(ctx)).toContain(`${ACTION_ANSWER_COOKIE}_${OTHER}=;`);
-    expect(written(ctx)).not.toContain(`${ACTION_ANSWER_COOKIE}_${THIRD}=`);
-    const kept = lines
-      .filter((line) => !line.includes('Max-Age=0'))
-      .map((line) => line.split(';')[0]?.length ?? 0);
-    const unread = `${ACTION_ANSWER_COOKIE}_${THIRD}=${encodeURIComponent(JSON.stringify(refusal))}`;
-    expect(kept.reduce((a, b) => a + b, unread.length)).toBeLessThanOrEqual(ACTION_ANSWER_BUDGET);
+    const cleared = ctx.headers
+      .getSetCookie()
+      .filter((line) => line.includes('Max-Age=0'))
+      .map((line) => line.split('=')[0]);
+    expect(cleared).toEqual(older.slice(0, 2).map((id) => `${ACTION_ANSWER_COOKIE}_${id}`));
+    const pair = (id: string, answer: ActionAnswer) =>
+      `${ACTION_ANSWER_COOKIE}_${id}=${encodeURIComponent(JSON.stringify(answer))}`.length;
+    const left = [
+      ...older.slice(2).map((id) => pair(id, big)),
+      pair(THIRD, refusal),
+      pair(ID, big),
+    ];
+    expect(left.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(ACTION_ANSWER_BUDGET);
   });
 });
 

@@ -54,8 +54,8 @@ const pairName = (pair: string): string => {
 /**
  * `to` with the submission's id on it, or `undefined` when `to` is not a path on this site: a
  * target on another origin cannot read this origin's cookie, so it gets neither id nor flash.
- * Every other byte of `to` is kept as written (a signed query stays signed): only an `x_answer`
- * pair already there is dropped, and the id's pair is appended before the fragment.
+ * Every other byte of `to` is kept as written, empty segments included (a signed query stays
+ * signed): only an `x_answer` pair already there is dropped, and the id's pair is appended before the fragment.
  */
 export function withSubmission(to: string, id: string): string | undefined {
   if (!to.startsWith('/') || to.startsWith('//') || to.startsWith('/\\')) return undefined;
@@ -70,15 +70,19 @@ export function withSubmission(to: string, id: string): string | undefined {
       : beforeHash
           .slice(queryAt + 1)
           .split('&')
-          .filter((pair) => pair !== '' && pairName(pair) !== ACTION_ANSWER_PARAM);
+          .filter((pair) => pairName(pair) !== ACTION_ANSWER_PARAM);
   return `${path}?${[...kept, `${ACTION_ANSWER_PARAM}=${id}`].join('&')}${hash}`;
 }
 
 /** Seconds the flash lives unread: long enough for a 303 to be followed, short enough to forget. */
 export const ACTION_ANSWER_MAX_AGE = 60;
 
-/** The encoded flash stays well under a browser's 4 KiB per cookie; issues past it are dropped. */
-const MAX_ENCODED = 3000;
+/**
+ * One encoded flash's octets; issues past it are dropped. A quarter of `ACTION_ANSWER_BUDGET`:
+ * submissions that leave one browser at once each write theirs before any sees the others, so
+ * the cap per flash is what keeps even several concurrent ones well under a proxy's 8 KiB header.
+ */
+const MAX_ENCODED = 1024;
 
 /**
  * Octets every unread flash may hold together in the `Cookie` header, the new one included: one
