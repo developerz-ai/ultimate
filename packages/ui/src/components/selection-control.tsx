@@ -200,7 +200,6 @@ export function selectionControls<Item>(
 
   const box = (item: () => Item, key: string): JSX.Element => {
     const callbacks = selection()?.onChange !== undefined;
-    const canSelect = selection()?.selectable;
     const control = (
       <input
         type="checkbox"
@@ -215,10 +214,14 @@ export function selectionControls<Item>(
         onKeyDown={callbacks ? (event: BoxKeyEvent) => onKeyDown(key, event) : undefined}
       />
     );
-    if (canSelect === undefined) return control;
-    // Built once and shown or hidden: a row whose object changes under its key can gain or lose
-    // its box without the box, or the focus on it, being rebuilt.
-    const allowed = rt.createMemo(() => canSelect(item()));
+    // Built once and shown or hidden: the predicate is read through `selection()` every time, so
+    // a new `selectable` — or a row whose object changed under its key — gains or loses its box
+    // without the box, or the focus on it, being rebuilt. The tick-all box and the gestures read
+    // the same predicate through `keys()`.
+    const allowed = rt.createMemo((): boolean => {
+      const canSelect = selection()?.selectable;
+      return canSelect === undefined || canSelect(item());
+    });
     return thunk(() => (allowed() ? control : null));
   };
 

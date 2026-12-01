@@ -11,6 +11,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { DataTable } from './DataTable';
 import { NO_SELECTION, type RowSelection } from './row-selection';
+import { selectionControls } from './selection-control';
 
 interface Row {
   readonly id: string;
@@ -141,6 +142,38 @@ describe('DataTable selection: a row the reader may not act on', () => {
     expect(dropped).toEqual([]);
     setRefused(['r2']);
     expect(dropped).toEqual([{ kind: 'keys', keys: ['r1'] }]);
+    dispose();
+    clearSolidRuntime();
+  });
+
+  test('a mounted table whose predicate is replaced loses the box, with no onChange to prune it', async () => {
+    const solid = await browserSolid();
+    setSolidRuntime(runtimeOf(solid));
+    const [canSelect, setCanSelect] = solid.createSignal<(row: Row) => boolean>(() => true);
+    const row = ROWS[1] as Row;
+    const dispose = solid.createRoot((done) => {
+      const controls = selectionControls<Row>(
+        () => ({
+          name: 'ids',
+          label: (item: Row): string => item.name,
+          value: NO_SELECTION,
+          get selectable() {
+            return canSelect();
+          },
+        }),
+        () => ROWS.map((item) => ({ key: item.id, item })),
+        () => true,
+      );
+      // What the cell holds: a thunk, read again whenever its memo says the answer changed.
+      const cell = controls.box(() => row, row.id) as unknown as () => RenderNode | null;
+      expect(cell()?.props['value']).toBe('r2');
+      setCanSelect(() => (item: Row) => item.id !== 'r2');
+      // The old box would still post r2 in the form: it is gone, not merely unticked.
+      expect(cell()).toBeNull();
+      setCanSelect(() => () => true);
+      expect(cell()?.props['value']).toBe('r2');
+      return done;
+    });
     dispose();
     clearSolidRuntime();
   });
