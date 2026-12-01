@@ -300,7 +300,7 @@ describe('deliverPush', () => {
   });
 
   test('one deadline from the call: a slow enable spends it, and the wait gets what is left', async () => {
-    const { connection, calls, emit } = fake({
+    const { connection, calls } = fake({
       serviceWorkers: {
         registrations: [registration('2', `${ORIGIN}/`)],
         versions: [version('12', '2', 'activating')],
@@ -326,19 +326,27 @@ describe('deliverPush', () => {
       now: () => clock,
     });
 
-    const pending = refusal(deliver({ origin: ORIGIN, data: 'x', timeoutMs: 50 }, undefined));
-    clock = 60;
-    enable.answer();
-    // Activated well inside a fresh 50 ms, so a wait that restarted after the enable would deliver.
-    setTimeout(() => {
-      emit(
-        'ServiceWorker.workerVersionUpdated',
-        { versions: [version('12', '2', 'activated')] },
-        'tab-session',
-      );
-    }, 10);
-    const refused = await pending;
+    // The delay every timer is armed with while the push runs: the wait's is what the deadline left.
+    const armed: number[] = [];
+    const real = globalThis.setTimeout;
+    const recording = ((handler: () => void, delay?: number) => {
+      armed.push(delay ?? 0);
+      return real(handler, delay);
+    }) as typeof setTimeout;
+    globalThis.setTimeout = recording;
+    let refused: Awaited<ReturnType<typeof refusal>>;
+    try {
+      const pending = refusal(deliver({ origin: ORIGIN, data: 'x', timeoutMs: 50 }, undefined));
+      clock = 60;
+      enable.answer();
+      refused = await pending;
+    } finally {
+      globalThis.setTimeout = real;
+    }
 
+    // A wait that restarted after the enable would have armed the whole 50 ms.
+    expect(armed).not.toContain(50);
+    expect(armed).toContain(0);
     expect(refused.cause).toContain('within 50ms');
     expect(enableDeadline).toBe(50);
     expect(pushes(calls)).toEqual([]);
