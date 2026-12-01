@@ -9,15 +9,16 @@ import { expect, test } from 'bun:test';
 const PROBE = `
 const { transformIslandTsx } = await import(${JSON.stringify(`${import.meta.dir}/solid-loader.ts`)});
 const found = Error.prepareStackTrace;
-const [, , bad] = await Promise.allSettled([
+const [a, b, bad] = await Promise.allSettled([
   transformIslandTsx('export const A = () => <div>{1}</div>;', '/tmp/a.island.tsx'),
   transformIslandTsx('export const B = () => <p />;', '/tmp/b.island.tsx'),
   transformIslandTsx('export const C = () => <div', '/tmp/c.island.tsx'),
 ]);
 // The failing parse's own stack is read first: that is where Babel formats an error's trace.
+const valid = [a, b].map((result) => result?.status);
 const parse = bad?.status === 'rejected' ? String(bad.reason?.stack ?? bad.reason).split('\\n')[0] : 'resolved';
 const header = (new TypeError('selector moved').stack ?? '').split('\\n')[0];
-console.log(JSON.stringify({ parse, restored: Error.prepareStackTrace === found, header }));
+console.log(JSON.stringify({ valid, parse, restored: Error.prepareStackTrace === found, header }));
 `;
 
 test('overlapping transforms, one of them failing, leave Error.prepareStackTrace as they found it', async () => {
@@ -28,6 +29,7 @@ test('overlapping transforms, one of them failing, leave Error.prepareStackTrace
   ]);
   expect({ exit: await child.exited, err: err.trim() }).toEqual({ exit: 0, err: '' });
   const result = JSON.parse(out.trim().split('\n').at(-1) ?? '{}') as {
+    valid: string[];
     parse: string;
     restored: boolean;
     header: string;
@@ -36,6 +38,7 @@ test('overlapping transforms, one of them failing, leave Error.prepareStackTrace
   expect(result.parse).toContain('c.island.tsx');
   expect(result.parse).toContain('Unexpected token');
   expect(result).toEqual({
+    valid: ['fulfilled', 'fulfilled'],
     parse: result.parse,
     restored: true,
     // What a leak cost an unrelated file in the same test process: a stack whose first line read
