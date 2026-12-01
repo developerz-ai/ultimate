@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/ai",
-  "version": "31.58.0",
+  "version": "31.59.0",
   "description": "LLM gateway, versioned prompts, evals as tests, embeddings, hybrid vector search, RAG",
   "keywords": [
     "ultimate",
@@ -45,17 +45,17 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/action": "31.58.0",
-    "@ultimat3/cache": "31.58.0",
-    "@ultimat3/core": "31.58.0",
-    "@ultimat3/db": "31.58.0",
-    "@ultimat3/http": "31.58.0",
-    "@ultimat3/jobs": "31.58.0",
-    "@ultimat3/money": "31.58.0",
-    "@ultimat3/schema": "31.58.0",
-    "@ultimat3/time": "31.58.0"
+    "@ultimat3/action": "31.59.0",
+    "@ultimat3/cache": "31.59.0",
+    "@ultimat3/core": "31.59.0",
+    "@ultimat3/db": "31.59.0",
+    "@ultimat3/http": "31.59.0",
+    "@ultimat3/jobs": "31.59.0",
+    "@ultimat3/money": "31.59.0",
+    "@ultimat3/schema": "31.59.0",
+    "@ultimat3/time": "31.59.0"
   },
   "devDependencies": {
-    "@ultimat3/policy": "31.58.0"
+    "@ultimat3/policy": "31.59.0"
   }
 }
