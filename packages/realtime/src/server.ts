@@ -53,6 +53,13 @@ export { type ChannelDescription, describeChannels } from './channel-describe';
 // What a job or an action publishes an event with: the process's own bus, no hub needed.
 // Its installer is the boot's, on `./adapter` (`adapter.ts`), never here.
 export { publishChannelEvent } from './channel-publish';
+// What server code waits on an event with — the same bus and subject, any process's publish.
+export {
+  type ChannelEventSubscription,
+  type NextChannelEventOptions,
+  nextChannelEvent,
+  subscribeChannelEvents,
+} from './channel-subscribe';
 // A resume's cursor as the node judged it; the signer itself is the registry's, never an export.
 export type { CursorDistrusted, CursorTrustOptions } from './cursor-sign';
 export {
