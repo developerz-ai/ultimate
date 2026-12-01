@@ -156,4 +156,23 @@ describe('cdpE2eTab pointerClick', () => {
     expect(String(thrown)).toContain('covered by <div#overlay.veil>');
     expect(calls.some((call) => call.method === 'Input.dispatchMouseEvent')).toBe(false);
   });
+
+  test('a missing selector on a page with an iframe or a shadow root says the limit', async () => {
+    const { page, moves } = scriptedProbe([
+      { missing: true, unsearched: ['an iframe', 'an open shadow root'] },
+    ]);
+    const thrown = await page.pointerClick('#go').catch((error: unknown) => error);
+    expect((thrown as { code?: string }).code).toBe('X_CDP_CALL_FAILED');
+    const text = String(thrown);
+    expect(text).toContain('an iframe and an open shadow root');
+    expect(text).toContain('top document');
+    expect(moves()).toEqual([]);
+  });
+
+  test('a missing selector on a plain page keeps the short refusal', async () => {
+    const { page } = scriptedProbe([{ missing: true }]);
+    const thrown = await page.pointerClick('#go').catch((error: unknown) => error);
+    expect(String(thrown)).toContain('no element in the document matches that selector');
+    expect(String(thrown)).not.toContain('top document');
+  });
 });

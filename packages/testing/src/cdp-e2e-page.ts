@@ -75,6 +75,15 @@ export interface E2eTab extends E2eBrowserPage {
    * element to the middle and waits, up to the load timeout, until its rect is the same on two
    * consecutive frames and `elementFromPoint` at its centre is the element or inside it; a target
    * that never clears refuses with `X_CDP_TIMEOUT` naming what covers it.
+   *
+   * Handled: a target that starts hidden, is replaced by a render, is pushed out of the window
+   * again and again, wraps over lines, is taller than the window, sits in a scroll pane that clips
+   * it, or is only partly hit-testable (a clip-path, a transform's empty corner): the points of its
+   * visible part are tried in turn, and the pointer's own move is judged again before the press.
+   * Not supported, and refused by name rather than guessed at: a target inside an iframe or a shadow
+   * root (a selector searches the top document, and the refusal says the page has one), and one that
+   * never stops moving (an animation: the refusal says it kept moving, and to wait for it or turn it
+   * off in the test).
    */
   pointerClick(selector: string): Promise<void>;
   /**
@@ -336,9 +345,16 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
           pointerProbe(selector, options.loadTimeoutMs),
         )) as PointerProbe | null;
         if (probe === null || typeof probe !== 'object' || 'missing' in probe) {
+          const hidden =
+            probe !== null && typeof probe === 'object' && 'unsearched' in probe
+              ? probe.unsearched
+              : undefined;
           throw new CdpCallFailedError({
             method: `pointerClick(${selector})`,
-            detail: 'no element in the page matches that selector',
+            detail:
+              hidden === undefined || hidden.length === 0
+                ? 'no element in the document matches that selector'
+                : `no element in the document matches that selector, and this page has ${hidden.join(' and ')}: a selector searches the top document only, never inside them`,
           });
         }
         if ('blocked' in probe) {
