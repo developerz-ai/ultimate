@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "62e41967238d4624d806f77a56ae003e99153c93dc0d5ae0480387497ff5665b",
+  "buildId": "70c77f04922cb96d3ddf852e3b24664dbeabb672dbe4f68ad2f227f68cfb63c8",
   "tiers": {
     "0": [
       "core",
@@ -4708,6 +4708,11 @@
     },
     {
       "code": "X_PWA_NO_OFFLINE_FALLBACK",
+      "owner": "pwa",
+      "at": "packages/pwa/src/errors.ts"
+    },
+    {
+      "code": "X_PWA_PUSH_ENDPOINT_HELD",
       "owner": "pwa",
       "at": "packages/pwa/src/errors.ts"
     },

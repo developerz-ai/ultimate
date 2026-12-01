@@ -144,7 +144,7 @@ describe('unit · the services x exercise installs', () => {
         bodyKey: 'push.body',
         url: '/',
       });
-      expect(report).toEqual({ delivered: 1, removed: 0, refused: 0 });
+      expect(report).toEqual({ delivered: 1, removed: 0, refused: 0, removedEndpoints: [] });
       const [device] = await webPushRuntime('exercise').store.listFor('actor-1');
       expect(device?.actorId).toBe('actor-1');
       expect(new URL(device?.endpoint ?? '').hostname).toBe('fcm.googleapis.com');

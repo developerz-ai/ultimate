@@ -5,5 +5,5 @@
 
 export type { PushSubscriptionKeys, PushSubscriptionRecord } from './push';
 export type { VapidSigner } from './push-send';
-export type { PushSubscriptionStore } from './push-store';
+export type { PushSubscriptionRef, PushSubscriptionStore } from './push-store';
 export type { PostgresPushSubscriptionStoreOptions } from './push-store-pg';
