@@ -39,7 +39,9 @@ export function thrownResponse(
       code: framework.code,
     });
     const text = renderFrameworkError(framework, audience);
-    const meta = toProblem(error, { dev: audience === 'developer' }).meta;
+    // Never `dev: true`, whatever the audience: the audience picks whose `fix:` the text carries,
+    // and dev mode would lift the opacity an unclassified failure's meta is withheld under.
+    const meta = toProblem(error).meta;
     if (meta === undefined) {
       return resultResponse(id, { content: [{ type: 'text', text }], isError: true });
     }

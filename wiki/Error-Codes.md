@@ -14,7 +14,7 @@ X_DB_DRIFT: schema differs from migrations
 
 The HTTP body is the same content as an RFC 9457 problem document — `type`, `title`, `status`, `detail`, plus `code`, `cause`, `fix`, `docs`, `requestId` and `retry` (`terminal`, `retryable` or `retry-after`: the class a client maps to an exception, on every document, a hidden 5xx included) as top-level extension members. Two more are carried when the error has them: `issues`, the per-field rejections of a validation failure, and `meta`, the keys of the error's own `meta` that the app declared for that code with `registerProblemMeta` (everything else in `meta` is operator-only and never leaves the process). Both are all-or-nothing and both are dropped, with `cause`, on a 5xx nobody classified.
 
-Over MCP a thrown error is an `isError` tool result: the same three lines as its text, and, when the problem document would carry `meta`, the same `meta` as `structuredContent: { code, meta }` plus that JSON in a second text block — read through `toProblem`, so MCP withholds exactly what HTTP withholds.
+Over MCP a thrown framework error (one with an `X_` code) is an `isError` tool result whose first text block is its rendered error, unchanged; anything else thrown is a JSON-RPC `-32603`. When the problem document for the same throw would carry `meta`, the result also carries it as `structuredContent: { code, meta }` plus that JSON in a second text block — read through `toProblem`, so MCP withholds exactly what HTTP withholds.
 
 | Rule | Detail |
 |---|---|

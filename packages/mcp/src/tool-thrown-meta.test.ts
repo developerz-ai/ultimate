@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { agentActor, ctxOf, defineError, runWithContext, UltimateError } from '@ultimat3/core';
-import { toProblem } from '@ultimat3/http';
+import { registerProblemMeta, toProblem } from '@ultimat3/http';
 import type { AnyMcpTool, McpCaller } from './registry';
 import { mcpServer } from './server';
 
@@ -23,10 +23,15 @@ const RetryWith = defineError({
   callerFix: 'Retry with the call in retry_with.',
   meta: (call: Readonly<Record<string, unknown>>) => ({
     retry_with: call,
+    preview: 'the preview the call confirms',
     internal: 'an operator-only note',
   }),
-  problemMeta: ['retry_with'],
+  problemMeta: ['retry_with', 'preview'],
 });
+
+/** Keys declared, but no HTTP status: an unclassified 5xx, whose meta is blanked with its cause. */
+const UNCLASSIFIED = 'X_MCP_META_TEST_UNCLASSIFIED';
+registerProblemMeta({ [UNCLASSIFIED]: ['retry_with'] });
 
 const Undeclared = defineError({
   code: 'X_MCP_META_TEST_PLAIN',
@@ -52,8 +57,11 @@ interface ToolResult {
   readonly structuredContent?: Readonly<Record<string, unknown>>;
 }
 
-const callWith = async (error: unknown): Promise<ToolResult> => {
-  const server = mcpServer({ tools: [throwing(error)], errorAudience: 'caller' });
+const callWith = async (
+  error: unknown,
+  errorAudience: 'caller' | 'developer' = 'caller',
+): Promise<ToolResult> => {
+  const server = mcpServer({ tools: [throwing(error)], errorAudience });
   const response = await runWithContext(ctxOf({}), () =>
     server.handle(
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'throws.it', arguments: {} } },
@@ -72,7 +80,7 @@ describe('a thrown error with declared meta', () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toEqual({
       code: 'X_MCP_META_TEST_RETRY',
-      meta: { retry_with: RETRY },
+      meta: { retry_with: RETRY, preview: 'the preview the call confirms' },
     });
     // The same members HTTP serves for the same throw: one contract, two transports.
     expect(result.structuredContent?.['meta']).toEqual(toProblem(error).meta);
@@ -87,6 +95,7 @@ describe('a thrown error with declared meta', () => {
       '  cause: the preview was not confirmed',
       '  fix:   Retry with the call in retry_with.',
     ]);
+    expect(data?.type).toBe('text');
     expect(JSON.parse(data?.text ?? '')).toEqual(result.structuredContent);
   });
 
@@ -106,11 +115,38 @@ describe('meta HTTP would withhold stays withheld', () => {
   });
 
   // All-or-nothing, as `wireMeta` is: a value JSON cannot carry drops the whole member.
-  test('a declared value JSON cannot carry drops the member whole', async () => {
+  test('a declared value JSON cannot carry drops the member whole, its valid sibling too', async () => {
     const result = await callWith(new RetryWith({ at: () => 'a function' }));
     expect(result.structuredContent).toBeUndefined();
     expect(result.content).toHaveLength(1);
+    expect(JSON.stringify(result)).not.toContain('the preview the call confirms');
   });
+
+  // Past `MAX_PROBLEM_META_BYTES` the member is dropped whole, never cut.
+  test('declared meta past 4 KiB is dropped whole', async () => {
+    const result = await callWith(
+      new RetryWith({ name: 'write_resource', pad: 'x'.repeat(5_000) }),
+    );
+    expect(result.structuredContent).toBeUndefined();
+    expect(result.content).toHaveLength(1);
+  });
+
+  // The opacity rule is the transport's, not the audience's: a developer server hides it too.
+  test.each(['caller', 'developer'] as const)(
+    "an unclassified failure's declared meta is withheld (%s audience)",
+    async (audience) => {
+      const error = new UltimateError({
+        code: UNCLASSIFIED,
+        cause: 'a driver failed',
+        fix: 'x verify',
+        meta: { retry_with: { name: 'leak-unclassified' } },
+      });
+      const result = await callWith(error, audience);
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+      expect(JSON.stringify(result)).not.toContain('leak-unclassified');
+    },
+  );
 
   // A framework code's `meta` is operator-only (`bodyInvalid` keeps the body excerpt there).
   test("a framework error's meta never leaves the process", async () => {
