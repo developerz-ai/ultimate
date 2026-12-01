@@ -19,10 +19,13 @@ import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
 import { invariantViolated, notFound } from './errors';
 import {
   assertedRowsTooMany,
-  hasJsOnlyInvariant,
+  assertInvariants,
+  type Invariant,
+  isAppOnly,
   MAX_ASSERTED_ROWS,
   returnedBound,
 } from './invariants';
+import { judgedRules } from './judged-write';
 import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
 import { memoryAggregates } from './memory-aggregates';
 import { undoingBatch } from './memory-batch';
@@ -32,7 +35,7 @@ import { memoryLifecycle } from './memory-lifecycle';
 import { memoryLocks } from './memory-lock';
 import { compareByKind, matchesPredicate } from './memory-match';
 import { observedMemoryRepo } from './memory-observed';
-import { type MemoryTables, sameTenantJudge } from './memory-same-tenant';
+import { type MemoryTables, memoryTable, sameTenantJudge } from './memory-same-tenant';
 import { afterCursor } from './memory-seek';
 import { StoredRows, uniqueIndex, uniqueViolation } from './memory-unique';
 import { judgeUpdate, mergedRow } from './memory-update';
@@ -85,31 +88,7 @@ export const memoryRepo = <Row>(
   const rows = new StoredRows<Row>(entity);
   for (const row of seed) rows.set(storeKey(row), row);
   registerMemoryScan(tables, entity.$name, () => rows.values());
-  tables.set(entity.$name, {
-    entity: entity as EntityCore,
-    // By the primary key when that is what is asked, which is nearly every reference.
-    find: (property, value) => {
-      const kind = kindOf(entity, property) ?? '';
-      const soleColumn = entity.$primaryKey.length === 1 ? entity.$primaryKey[0] : undefined;
-      if (soleColumn === property) return rows.get(keyOf(kind, value));
-      for (const row of rows.values()) {
-        if (keyOf(kind, field(row, property)) === keyOf(kind, value)) return row;
-      }
-      return undefined;
-    },
-    raw: {
-      store: (row, undo) => {
-        const key = storeKey(row);
-        rows.set(key, row as Row);
-        undo(() => rows.delete(key));
-      },
-      replace: (before, after, undo) => {
-        const key = storeKey(before);
-        rows.set(key, after as Row);
-        undo(() => rows.set(key, before as Row));
-      },
-    },
-  });
+  tables.set(entity.$name, memoryTable(entity, rows, storeKey));
   /** The trigger half: history and counters, after every stored change (`memory-lifecycle.ts`). */
   const changed = memoryLifecycle(entity as EntityCore, tables);
   const judgeReferences = sameTenantJudge(entity, tables);
@@ -178,6 +157,8 @@ export const memoryRepo = <Row>(
     from?: string,
     /** `insertAll` judged every unique key of its batch already, against one index. */
     uniquesJudged = false,
+    /** A filtered write's: an app-only rule reading no column its patch sets is not judged. */
+    rules: readonly Invariant<Row>[] = entity.$invariants,
   ): Row => {
     // `MoneyInput` lets a writer hand a `bigint`; a stored row holds the value type. The Postgres
     // driver narrows at the same position — its write methods' entry — so without this an
@@ -188,7 +169,7 @@ export const memoryRepo = <Row>(
     // `update` reaches here with the STORED row merged under its patch, so a patch that moves a row
     // out of this tenant is refused by the same call that refuses an insert into another one.
     assertRowTenant(entity.$name, entity.$tenantColumn, operation, row);
-    entity.$assert(row);
+    assertInvariants(entity.$name, rules, row);
     judgeReferences(row);
     const key = storeKey(row);
     if (key !== from && rows.has(key)) throw uniqueViolation(entity, `${entity.$table}_pkey`);
@@ -265,17 +246,20 @@ export const memoryRepo = <Row>(
     // sweep of twelve million rows was green here and `X_INVARIANT_VIOLATED` there, from one
     // call — a test proving a call production refuses. Before the loop, so a refusal never
     // writes the rows it declined to judge.
-    if (hasJsOnlyInvariant(entity.$invariants)) assertedBound(found.length, op);
+    const rules = judgedRules(entity, patch);
+    if (rules.some(isAppOnly)) assertedBound(found.length, op);
     if (op === 'updateWhereReturning') returnedBound(entity.$name, found.length);
     // The WHOLE batch is judged before any row of it lands — the same statement Postgres sends,
     // which refuses as one. A row this batch refuses used to leave the rows before it stored:
     // the write was a loop, and the loop stopped half way through.
-    const merged = judgeUpdate(entity, found, patch, untouched(found), storeKey);
+    const merged = judgeUpdate(entity, found, patch, untouched(found), storeKey, op, rules);
     for (const row of merged) judgeReferences(row);
     // Judged whole, yet each row still meets the rows stored as it lands: one refused undoes the
     // rows before it, as `deleteWhere`'s loop does and as Postgres rolls its statement back.
     const written = undoingBatch(options?.tx, (tx) =>
-      merged.map((row, at) => write(row, { ...options, tx }, op, storeKey(found[at]))),
+      merged.map((row, at) =>
+        write(row, { ...options, tx }, op, storeKey(found[at]), false, rules),
+      ),
     );
     if (written.length <= MAX_ASSERTED_ROWS) writtenRowsSink()?.(written);
     return written;
@@ -377,7 +361,16 @@ export const memoryRepo = <Row>(
         // The deleted row, for the search mirror when it asked (`search-written-rows.ts`).
         writtenRowsSink()?.([current]);
         if (entity.$softDelete) {
-          write(mergedRow(entity, current, softDeletion()), options, 'delete', storeKey(current));
+          const stamp = softDeletion();
+          const rules = judgedRules(entity, stamp);
+          write(
+            mergedRow(entity, current, stamp),
+            options,
+            'delete',
+            storeKey(current),
+            false,
+            rules,
+          );
           return;
         }
         const key = storeKey(current);
@@ -395,13 +388,14 @@ export const memoryRepo = <Row>(
       const doomed = rowsOf(writeWherePlan(entity, filter, options, 'deleteWhere'), {});
       // A soft delete is an update, so an app-only rule judges it: bounded as `updateWhere` is, and
       // one row refused takes the rows before it with it, as the statement does in Postgres.
-      if (entity.$softDelete && hasJsOnlyInvariant(entity.$invariants)) {
-        assertedBound(doomed.length, 'deleteWhere');
-      }
+      const stamp = softDeletion();
+      const rules = judgedRules(entity, stamp);
+      if (entity.$softDelete && rules.some(isAppOnly)) assertedBound(doomed.length, 'deleteWhere');
       undoingBatch(options?.tx, (tx) => {
         for (const row of doomed) {
           if (entity.$softDelete) {
-            write(mergedRow(entity, row, softDeletion()), { tx }, 'deleteWhere', storeKey(row));
+            const at = storeKey(row);
+            write(mergedRow(entity, row, stamp), { tx }, 'deleteWhere', at, false, rules);
             continue;
           }
           const key = storeKey(row);

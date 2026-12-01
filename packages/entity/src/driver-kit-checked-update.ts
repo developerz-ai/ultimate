@@ -6,7 +6,12 @@
 import { driverError, SQLSTATE } from '@ultimat3/db';
 import type { DriverAdvance } from './driver-kit-types';
 import type { DriverScope } from './driver-scope';
-import { assertedRowsTooMany, MAX_ASSERTED_ROWS } from './invariants';
+import {
+  assertedRowsTooMany,
+  assertInvariants,
+  type Invariant,
+  MAX_ASSERTED_ROWS,
+} from './invariants';
 import { mergedRow } from './memory-update';
 import { namedColumns } from './plan';
 import type { Tx } from './repo';
@@ -29,6 +34,8 @@ export interface CheckedUpdate<Row> {
   readonly references: (rows: readonly Row[]) => Promise<void>;
   /** Asked of every read's match count first: `updateWhereReturning`'s `returnedBound`. */
   readonly bound?: (matched: number) => void;
+  /** The invariants judged on each merged row: the ones the patch can move (`judged-write.ts`). */
+  readonly rules: readonly Invariant<Row>[];
 }
 
 /** What the write did: how many rows, and the rows as they were judged (for the search mirror). */
@@ -51,7 +58,8 @@ export const checkedUpdate = async <Row>(
   const { entity, raw } = scope;
   const { op, plan, patch, advance, narrowed, tx } = write;
   for (let attempt = 0; attempt <= MAX_CHECKED_RETRIES; attempt += 1) {
-    // Every invariant, a SQL-expressible one too: a custom store enforces no CHECK.
+    // Every invariant the patch can move, a SQL-expressible one always: a custom store enforces no
+    // CHECK.
     const read = await raw.select({ plan, after: undefined, limit: MAX_ASSERTED_ROWS + 1, tx });
     const found = scope.checked(op, plan, read);
     write.bound?.(found.length);
@@ -61,7 +69,7 @@ export const checkedUpdate = async <Row>(
     const results = found.map((row) => mergedRow(entity, row, patch));
     for (const merged of results) {
       assertRowTenant(entity.$name, entity.$tenantColumn, op, merged);
-      entity.$assert(merged);
+      assertInvariants(entity.$name, write.rules, merged);
     }
     await write.references(results);
     // The narrowed values the merge produced — the same for every row — so the store holds what
