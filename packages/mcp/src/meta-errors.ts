@@ -178,8 +178,7 @@ function cleanEcho(value: unknown, depth: number): boolean {
 function echoedParams(params: unknown): Readonly<Record<string, unknown>> | undefined {
   if (params === null || typeof params !== 'object' || Array.isArray(params)) return undefined;
   if (!cleanEcho(params, 0)) return undefined;
-  const bytes = new TextEncoder().encode(JSON.stringify(params)).byteLength;
-  if (bytes > MAX_ECHO_BYTES) return undefined;
+  if (bytesOf(params) > MAX_ECHO_BYTES) return undefined;
   // A tool that DECLARES `live` or `confirmed_by_user` keeps them in its params, and the dispatcher
   // reads a nested one before the top-level one (a nested `false` beside a top-level `true` is a
   // refusal). The echo is the call that runs, so the approval is said where it is read: left as the
@@ -191,9 +190,66 @@ function echoedParams(params: unknown): Readonly<Record<string, unknown>> | unde
   return echo;
 }
 
+/** The arguments the dispatcher envelope owns: the echo says these itself, whatever else came in. */
+const ENVELOPE = new Set(['resource', 'action', 'params', 'live', 'confirmed_by_user']);
+
+const bytesOf = (value: unknown): number =>
+  new TextEncoder().encode(JSON.stringify(value)).byteLength;
+
+/**
+ * The call's OTHER top-level arguments: the envelope fields an app's dispatcher declares (a
+ * required `ticket`, a `project`). Without them the echoed call is refused by the dispatcher's own
+ * schema, so they are part of the call to retry. Each entry is screened as the params are, by name,
+ * shape and depth, and one that fails (a field named like a credential) is left out alone.
+ */
+function echoedEnvelope(extra: unknown): Readonly<Record<string, unknown>> {
+  if (extra === null || typeof extra !== 'object' || Array.isArray(extra)) return {};
+  const kept: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(extra)) {
+    if (ENVELOPE.has(key) || isRedactedKey(key) || !cleanEcho(value, 1)) continue;
+    Object.defineProperty(kept, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return bytesOf(kept) > MAX_ECHO_BYTES ? {} : kept;
+}
+
+/**
+ * `retry_with`: the complete `delete_resource` call that runs. Every top-level argument the caller
+ * sent (the envelope's declared fields too), its params, `live: true` and the approval. The same
+ * screens apply to the whole echo: a field the framework redacts by name, a value JSON cannot
+ * carry, nesting past `MAX_ECHO_DEPTH`, and `MAX_ECHO_BYTES` over the envelope fields and params
+ * TOGETHER. What fails is left out and the rest of the call stays: params are the first to go when
+ * the whole is too large, since the refusal's text already says to resend them.
+ */
+function retryWith(input: {
+  resource: string;
+  action: string;
+  params?: unknown;
+  extra?: unknown;
+}): Readonly<Record<string, unknown>> {
+  const envelope = echoedEnvelope(input.extra);
+  let params = echoedParams(input.params);
+  // The budget is the params' own bytes plus the envelope fields' own bytes: no structure of its
+  // own, so with no envelope field the cap is on the params alone, as it always was.
+  const spent = Object.keys(envelope).length === 0 ? 0 : bytesOf(envelope);
+  if (params !== undefined && spent + bytesOf(params) > MAX_ECHO_BYTES) params = undefined;
+  return {
+    ...envelope,
+    resource: input.resource,
+    action: input.action,
+    ...(params === undefined ? {} : { params }),
+    live: true,
+    confirmed_by_user: true,
+  };
+}
+
 /** A `delete_resource` commit (`live: true`) without the user's approval. Nothing ran. */
 export class McpUserConfirmationRequiredError extends UltimateError {
-  constructor(input: { resource: string; action: string; params?: unknown }) {
+  constructor(input: { resource: string; action: string; params?: unknown; extra?: unknown }) {
     const call = `delete_resource({ resource: "${input.resource}", action: "${input.action}", params, live: true, confirmed_by_user: true })`;
     super({
       code: 'X_MCP_USER_CONFIRMATION_REQUIRED',
@@ -205,15 +261,7 @@ export class McpUserConfirmationRequiredError extends UltimateError {
       meta: {
         resource: input.resource,
         action: input.action,
-        retry_with: {
-          resource: input.resource,
-          action: input.action,
-          ...(echoedParams(input.params) === undefined
-            ? {}
-            : { params: echoedParams(input.params) }),
-          live: true,
-          confirmed_by_user: true,
-        },
+        retry_with: retryWith(input),
       },
     });
   }

@@ -219,11 +219,13 @@ naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED
 `meta` (`As of 2026-12`, #1588), in `structuredContent` on the MCP wire and in the problem document
 of an HTTP door that re-raises them: `X_MCP_WRONG_TOOL` has `{ resource, action, called, use_tool }`,
 and `X_MCP_USER_CONFIRMATION_REQUIRED` has `{ resource, action, retry_with }`, where `retry_with` is
-exactly the `delete_resource` arguments to send back (the original call plus
-`confirmed_by_user: true`) and runs as it is. `retry_with` echoes only the caller's own input, and
-leaves `params` out when they hold a field the framework redacts BY NAME anywhere (`password`,
-`token`, `currentPassword`, ...), are not plain JSON, nest deeper than eight levels, or exceed 2,048
-UTF-8 bytes: the call is then named without them, and the refusal's text says to resend the same
+exactly the `delete_resource` arguments to send back and runs as it is: every top-level argument
+the caller sent (the envelope fields an app's dispatcher declares with `split.fields`, a required
+`ticket` or `project` included), its `params`, `live: true` and `confirmed_by_user: true`. `retry_with` echoes only the caller's own input. Each part of it (the envelope fields, the params)
+is left out when it holds a field the framework redacts BY NAME anywhere (`password`, `token`,
+`currentPassword`, ...), is not plain JSON, nests deeper than eight levels, or when the envelope
+fields and the params together exceed 2,048 UTF-8 bytes (the params go first): the call is then
+named without it, and the refusal's text says to resend the same
 params. The screen reads names and shapes, never free-text values: a credential typed into a field
 that is not named like one (a `note`) is echoed back to the caller who sent it, as the preview's
 `params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that

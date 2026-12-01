@@ -31,6 +31,7 @@ const structured = (response: JsonRpcResponse | null): Structured | undefined =>
   (response?.result as { structuredContent?: Structured } | undefined)?.structuredContent;
 
 let ran: unknown[] = [];
+let doors: (Readonly<Record<string, string>> | undefined)[] = [];
 const update: AnyMcpTool = {
   name: 'update',
   description: 'update',
@@ -40,8 +41,9 @@ const update: AnyMcpTool = {
     properties: { id: { type: 'string' }, note: { type: 'string' }, password: { type: 'string' } },
     additionalProperties: true,
   },
-  handle: async (args) => {
+  handle: async (args, caller) => {
     ran.push(args);
+    doors.push(caller.door?.fields);
     return jsonResult({ ok: true });
   },
 };
@@ -73,6 +75,7 @@ const via = (mcp: ReturnType<typeof mcpServer>, args: Record<string, unknown>) =
 
 beforeEach(() => {
   ran = [];
+  doors = [];
 });
 
 describe('the refusal on the MCP wire', () => {
@@ -136,6 +139,86 @@ describe('retry_with, replayed', () => {
     );
     expect(((answer?.result ?? {}) as { isError?: boolean }).isError).not.toBe(true);
     expect(ran).toEqual([{ id: 'c1', confirmed_by_user: true }]);
+  });
+});
+
+/** A dispatcher whose envelope has fields of its own: a required `ticket`, an optional `reason`. */
+const fielded = () =>
+  mcpServer({
+    surface: 'meta-split',
+    groups: { crm: { description: 'The CRM', tools: ['update', 'approve'] } },
+    tools: [update, approve],
+    split: {
+      fields: {
+        ticket: { description: 'The change ticket.', tools: ['delete_resource'], required: true },
+        reason: { description: 'Why this call is made.', maxLength: 40 },
+        accessToken: { description: 'A credential-named field.', tools: ['delete_resource'] },
+      },
+    },
+  });
+
+describe('retry_with is the complete original call', () => {
+  test('a required top-level argument of the dispatcher comes back, and the echo replays as it is', async () => {
+    const mcp = fielded();
+    const refused = await via(mcp, {
+      params: { id: 'c1' },
+      live: true,
+      ticket: 'CHG-1',
+      reason: 'customer asked',
+    });
+    const retry = (structured(refused)?.meta['retry_with'] ?? {}) as Record<string, unknown>;
+    expect(retry).toEqual({
+      resource: 'crm',
+      action: 'update',
+      params: { id: 'c1' },
+      live: true,
+      ticket: 'CHG-1',
+      reason: 'customer asked',
+      confirmed_by_user: true,
+    });
+    const answer = await runWithContext(ctxOf({}), () =>
+      mcp.handle(call('delete_resource', retry), agent),
+    );
+    expect(((answer?.result ?? {}) as { isError?: boolean }).isError).not.toBe(true);
+    expect(ran).toEqual([{ id: 'c1' }]);
+    expect(doors).toEqual([{ ticket: 'CHG-1', reason: 'customer asked' }]);
+  });
+
+  test('without the required argument the original call was not valid, and no echo invents one', async () => {
+    const refused = await via(fielded(), { params: { id: 'c1' }, live: true });
+    // Refused for the missing `ticket` by the dispatcher's own schema, before any confirmation path.
+    expect(structured(refused)?.meta?.['retry_with']).toBeUndefined();
+  });
+
+  test('a credential-named envelope field is left out of the echo, and the rest of the call stays', async () => {
+    const refused = await via(fielded(), {
+      params: { id: 'c1' },
+      live: true,
+      ticket: 'CHG-1',
+      accessToken: 'hunter2-top-secret',
+    });
+    const body = structured(refused);
+    const retry = (body?.meta['retry_with'] ?? {}) as Record<string, unknown>;
+    expect(retry['accessToken']).toBeUndefined();
+    expect(retry).toMatchObject({ ticket: 'CHG-1', params: { id: 'c1' }, confirmed_by_user: true });
+    expect(JSON.stringify(body)).not.toContain('hunter2');
+  });
+
+  test('the size screen is over the whole echo: params go first, the envelope fields stay', async () => {
+    const refused = await via(fielded(), {
+      params: { id: 'c1', note: 'x'.repeat(2000) },
+      live: true,
+      ticket: 'CHG-1',
+      reason: 'r'.repeat(40),
+    });
+    const retry = (structured(refused)?.meta['retry_with'] ?? {}) as Record<string, unknown>;
+    expect(retry['params']).toBeUndefined();
+    expect(retry).toMatchObject({
+      ticket: 'CHG-1',
+      reason: 'r'.repeat(40),
+      live: true,
+      confirmed_by_user: true,
+    });
   });
 });
 
