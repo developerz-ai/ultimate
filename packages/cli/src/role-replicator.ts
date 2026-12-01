@@ -81,11 +81,18 @@ const embeddedRefusal = (dev: boolean): BadFlagError | ConfigInvalidError =>
  * matched nothing on either side: every change SKIPPED, and a replica-identity warning that could
  * never fire. Latent wherever the two agree, which is every entity in `examples/dummy`.
  *
+ * Only a table whose entity has an `id` column: a live change is addressed by its row's text id,
+ * and the feed refuses a row without one. Listed, such a table's first change ended the stream, and
+ * since it is never confirmed every restart read it again: the role never became ready (#1523).
+ *
  * Deduplicated and sorted: two entities may share one table, and the same registry must hand the
  * feed the same list whatever order it was registered in.
  */
 export function replicatedRelations(): readonly string[] {
-  const tables = describeEntities().filter((entity) => entity.view === undefined);
+  const tables = describeEntities().filter(
+    (entity) =>
+      entity.view === undefined && entity.columns.some((column) => column.property === 'id'),
+  );
   return [...new Set(tables.map((entity) => entity.table))].sort();
 }
 
@@ -95,7 +102,7 @@ export function replicatedRelations(): readonly string[] {
  * list came from the app's own registry, so it can name the command that adds to it.
  */
 const NO_ENTITIES =
-  'no entity on a table is registered, so the replicator would decode changes nothing matches';
+  'no entity on a table with an id column is registered, so the replicator would decode changes nothing matches';
 
 const noEntitiesRefusal = (dev: boolean): BadFlagError | ConfigInvalidError =>
   dev

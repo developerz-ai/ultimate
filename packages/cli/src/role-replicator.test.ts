@@ -152,6 +152,25 @@ describe('x dev --role replicator', () => {
   });
 
   /**
+   * A live change is addressed by its row's text `id`, so a table without one cannot be carried:
+   * listed, its first replicated change ended the stream with X_REPLICATION_PROTOCOL, and since
+   * that change is never confirmed every restart read it again, holding `/readyz` at 503 for good
+   * (#1523: a composite-keyed catalog written by a scheduled job during a rolling deploy).
+   */
+  test('a table with no id column is no relation the feed can carry', () => {
+    entity('billingAccount', {
+      table: 'billing_accounts',
+      columns: { id: uuid().primaryKey(), note: text() },
+    });
+    entity('plans', {
+      columns: { code: text(), currency: text(), note: text() },
+      primaryKey: ['code', 'currency'],
+    });
+    entity('slugs', { columns: { slug: text().primaryKey(), note: text() } });
+    expect(replicatedRelations()).toEqual(['billing_accounts']);
+  });
+
+  /**
    * The same fact through the real call chain, so the projection above is proved to be the one
    * `selectChangeFeed` is handed. `PgReplicationStream`'s constructor screens every entry with
    * `assertIdentifier`, and `billingAccount` is not a lower-case postgres identifier while
