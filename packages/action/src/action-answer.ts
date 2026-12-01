@@ -2,6 +2,7 @@
 // by the HTTP projection and read once by the next page. The redirect and cookie name carry the
 // submission id, so concurrent tabs read their own answers. Both halves share one wire shape here.
 
+import { readCookies } from '@ultimat3/core';
 import {
   deleteCookie,
   hasRequest,
@@ -128,15 +129,16 @@ export function fitAnswer(answer: ActionAnswer): ActionAnswer {
   return { ...answer, issues, truncated: true };
 }
 
-const FLASH_PAIR = new RegExp(`^${ACTION_ANSWER_COOKIE}_([A-Za-z0-9_-]{12})=`);
+const FLASH_NAME = new RegExp(`^${ACTION_ANSWER_COOKIE}_[A-Za-z0-9_-]{12}$`);
 
-/** The unread flashes the browser sent, oldest first (a browser lists older cookies first), with their octets. */
+/** The unread flashes the browser sent, oldest first (the order a browser lists them), with their octets. */
 const unreadFlashes = (): readonly { readonly name: string; readonly octets: number }[] =>
-  (useRequestHeader('cookie') ?? '')
-    .split(';')
-    .map((pair) => pair.trim())
-    .filter((pair) => FLASH_PAIR.test(pair))
-    .map((pair) => ({ name: pair.slice(0, pair.indexOf('=')), octets: pair.length }));
+  readCookies(useRequestHeader('cookie'))
+    .filter(([name]) => FLASH_NAME.test(name))
+    .map(([name, value]) => ({
+      name,
+      octets: name.length + 1 + encodeURIComponent(value).length,
+    }));
 
 /**
  * Write the submission's flash on the response to the request in scope. Unread flashes of earlier
