@@ -34,8 +34,9 @@ policy: can<{ postId: string }>('post:publish', ({ input, actor }) => ownsPost(a
 ```ts
 import { canActor, denied } from '@ultimat3/policy';
 
-export const humansOnly = canActor('org:read', ({ actor }) =>
-  actor.kind === 'agent' ? denied('needs a signed-in person', 'X_APP_PERSON_ONLY') : true,
+// Refuses an agent actor only; a `service` actor holding `org:read` is still allowed.
+export const noAgents = canActor('org:read', ({ actor }) =>
+  actor.kind === 'agent' ? denied('not callable by an agent', 'X_APP_NO_AGENTS') : true,
 );
 ```
 

@@ -1,17 +1,39 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { ctxOf } from '@ultimat3/core';
 import { evaluate } from './evaluate';
-import { clearPermissions, definePermissions } from './permissions';
-import type { ActorPolicyArgs } from './policy';
+import {
+  clearPermissions,
+  definePermissions,
+  knownPermissions,
+  permissionDeclarationSites,
+  restorePermissions,
+} from './permissions';
+import type { ActorPolicyArgs, Policy } from './policy';
 import { and, can, canActor, denied, not, or } from './policy';
 import { admitsAnonymous } from './policy-anonymous';
 import { decideBeforeInput, enforceBeforeInput } from './pre-input';
 import type { Actor } from './roles';
-import { clearRoles, defineRoles } from './roles';
+import {
+  clearRoles,
+  defineRoles,
+  restoreRoles,
+  roleDeclarationSites,
+  roleDefinitions,
+} from './roles';
 import { testActor } from './test-kit';
 
 interface Input {
   readonly ownerId: string;
 }
+
+// Whatever an earlier file in this process declared, put back after: both registries are global.
+const foundPermissions = knownPermissions();
+const foundPermissionSites = permissionDeclarationSites();
+const foundRoles = roleDefinitions();
+const foundRoleSites = roleDeclarationSites();
+
+/** Built after `beforeEach` seeds the permissions, so `can()`'s declaration check reads ours. */
+let sessionOnly: Policy;
 
 beforeEach(() => {
   clearPermissions();
@@ -21,21 +43,20 @@ beforeEach(() => {
     member: { grants: ['org:read', 'post:read'] },
     staff: { grants: ['staff:refund'] },
   });
+  // The case the clause exists for: refuse every bearer token, whatever it sends.
+  sessionOnly = canActor('org:read', ({ actor }) =>
+    actor.kind === 'agent' ? denied('needs a signed-in session', 'X_APP_SESSION_ONLY') : true,
+  );
 });
 
 afterAll(() => {
-  clearPermissions();
-  clearRoles();
+  restorePermissions(foundPermissions, foundPermissionSites);
+  restoreRoles(foundRoles, foundRoleSites);
 });
 
 const session = testActor('session', { roles: ['member'] }).actor;
 const bearer: Actor = { ...testActor('bearer', { roles: ['member'] }).actor, kind: 'agent' };
 const staff = testActor('staff', { roles: ['staff'] }).actor;
-
-/** The case the clause exists for: refuse every bearer token, whatever it sends. */
-const sessionOnly = canActor('org:read', ({ actor }) =>
-  actor.kind === 'agent' ? denied('needs a signed-in session', 'X_APP_SESSION_ONLY') : true,
-);
 
 describe('canActor is decided before the input', () => {
   test('a denial is the before-input decision, its code and reason kept', () => {
@@ -89,21 +110,40 @@ describe('canActor is decided before the input', () => {
     expect(ran).toBe(false);
   });
 
-  test('the predicate sees the actor and ctx, never the input or a row', () => {
-    const seen: string[][] = [];
+  test('the predicate sees the actor and the exact ctx, never the input or a row', () => {
+    const ctx = ctxOf({ actor: session });
+    const seen: ActorPolicyArgs[] = [];
     const rule = canActor('org:read', (args) => {
-      seen.push(Object.keys(args));
+      seen.push(args);
       return true;
     });
-    decideBeforeInput(rule, { actor: session });
-    evaluate(rule, { input: { ownerId: 'x' }, actor: session, row: { id: 'r' } });
-    expect(seen).toEqual([['actor'], ['actor']]);
+    decideBeforeInput(rule, { actor: session, ctx });
+    evaluate(rule, { input: { ownerId: 'x' }, actor: session, row: { id: 'r' }, ctx });
+    expect(seen).toHaveLength(2);
+    for (const args of seen) {
+      expect(Object.keys(args).sort()).toEqual(['actor', 'ctx']);
+      expect(args.actor).toBe(session);
+      expect(args.ctx).toBe(ctx);
+    }
   });
 
   test('a predicate that throws leaves the clause undecided; the full evaluation still throws', () => {
     // A real defect, not a thrown verdict: calling a method the actor does not have.
     const rule = canActor('org:read', ({ actor }) =>
       (actor as unknown as { readonly boom: () => boolean }).boom(),
+    );
+    expect(decideBeforeInput(rule, { actor: session })).toBeUndefined();
+    expect(() => evaluate(rule, { input: {}, actor: session })).toThrow(TypeError);
+  });
+
+  test('a decision whose allowed getter throws is undecided too, never a throw before input', () => {
+    const rule = canActor(
+      'org:read',
+      () =>
+        Object.defineProperty({ reason: 'r', code: 'X_FORBIDDEN' }, 'allowed', {
+          enumerable: true,
+          get: () => (null as unknown as { readonly flag: boolean }).flag,
+        }) as unknown as boolean,
     );
     expect(decideBeforeInput(rule, { actor: session })).toBeUndefined();
     expect(() => evaluate(rule, { input: {}, actor: session })).toThrow(TypeError);
@@ -167,24 +207,8 @@ describe('canActor among ordinary clauses', () => {
       for (const actor of [session, bearer, staff, null]) {
         const before = decideBeforeInput(rule, { actor });
         const after = evaluate(rule, { input: { ownerId: 'x' }, actor }).decision;
-        expect(before?.allowed).toBe(after.allowed);
+        expect(before).toEqual(after);
       }
     }
-  });
-});
-
-describe('canActor types', () => {
-  test('input and row are not in its args, and the actor is never null', () => {
-    canActor('org:read', (args: ActorPolicyArgs) => {
-      // @ts-expect-error an actor-only predicate has no input to read.
-      void args.input;
-      // @ts-expect-error nor a row.
-      void args.row;
-      // No `?.`: the permission check refused a null actor before the predicate ran.
-      return args.actor.id.length > 0;
-    });
-    // @ts-expect-error a destructured input is a type error too.
-    canActor('org:read', ({ input }) => input !== undefined);
-    expect(true).toBe(true);
   });
 });

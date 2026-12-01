@@ -206,16 +206,19 @@ const permissionClause = <I, R>(
     if (clause === undefined) return record(recorder, policy, depth, ALLOWED);
     // A `can()` predicate reads the input (or the row), so the clause is undecided until then.
     if (clause.reads === 'input') return undefined;
-    let result: boolean | PolicyDecision;
+    let decision: PolicyDecision;
     try {
-      result = clause.predicate(actorArgs(gated.actor, args.ctx));
+      // Read into a PLAIN decision here: a returned object's `allowed`, `reason` or `code` may be a
+      // getter, and one that throws must land in this catch, not in `record()` below it.
+      const read = asDecision(clause.predicate(actorArgs(gated.actor, args.ctx)), label);
+      decision = read.allowed ? ALLOWED : denied(read.reason, read.code);
     } catch {
       // Not swallowed: undecided, so the full evaluation runs the predicate again and its throw
       // propagates THERE — only if that evaluation reaches this clause. Throwing here would turn
       // `and(denies, canActor(throws))`, a 403 after the parse, into a 500 before it.
       return undefined;
     }
-    return record(recorder, policy, depth, asDecision(result, label));
+    return record(recorder, policy, depth, decision);
   });
 };
 
