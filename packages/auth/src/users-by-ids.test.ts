@@ -121,13 +121,38 @@ describe('findUsersByIds on PostgresAuthAdapter', () => {
     expect(statements).toBe(0);
   });
 
-  test('a uuid matches in either case, as findUserById does, and two spellings answer once', async () => {
+  test('every spelling Postgres reads finds the row findUserById finds, and answers once', async () => {
     const adapter = postgresAuthAdapter(counted, frozenClock(NOW.getTime()));
     const [stored = ''] = await seeded(adapter, 1);
-    const upper = stored.toUpperCase();
-    expect((await adapter.findUserById(upper))?.id).toBe(stored);
-    const users = await findUsersByIds(adapter, [upper, stored]);
+    const bare = stored.replaceAll('-', '');
+    const spellings = [
+      stored.toUpperCase(),
+      bare,
+      `{${stored}}`,
+      bare.replace(/(.{4})/g, '$1-').slice(0, -1),
+    ];
+    for (const spelling of spellings) {
+      expect((await adapter.findUserById(spelling))?.id).toBe(stored);
+      expect((await findUsersByIds(adapter, [spelling])).map((user) => user.id)).toEqual([stored]);
+    }
+    const users = await findUsersByIds(adapter, [...spellings, stored]);
     expect(users.map((user) => user.id)).toEqual([stored]);
+  });
+
+  test('a string the uuid type refuses is absent, braces included', async () => {
+    const adapter = postgresAuthAdapter(counted, frozenClock(NOW.getTime()));
+    const [stored = ''] = await seeded(adapter, 1);
+    const refused = [
+      `{${stored}`,
+      `${stored}}`,
+      `${stored}0`,
+      `-${stored}`,
+      ` ${stored}`,
+      'g'.repeat(32),
+    ];
+    statements = 0;
+    expect(await findUsersByIds(adapter, refused)).toEqual([]);
+    expect(statements).toBe(0);
   });
 });
 

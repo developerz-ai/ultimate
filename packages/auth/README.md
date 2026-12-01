@@ -887,7 +887,8 @@ For `findUsersByIds(ids)`, call `findUsersByIds(adapter, ids)`: it uses the memb
 and one `findUserById` per distinct id (8 at once) when not — the same bound, order and answer.
 Both shipped adapters carry it; `authAdapterConformance` holds it. Rows come back by first
 appearance with misses left out, so pair a row with its id by `user.id`, never by position. On
-Postgres an id that is not a uuid is absent, and a uuid matches in either case.
+Postgres an id the `uuid` type refuses is absent, and any spelling it reads (either case, no
+hyphens, braces) matches as `findUserById` does.
 
 `x_users` gained two columns in 1.3.0 — `scopes text[]` and `external_id text unique` — plus an
 `org_id` index.

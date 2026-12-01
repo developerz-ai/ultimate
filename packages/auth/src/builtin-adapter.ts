@@ -35,8 +35,22 @@ import { authWriteFailed } from './errors';
 import { postgresPasskeyStore } from './passkey-postgres';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
 
-/** `x_users.id` as text: a uuid in its 8-4-4-4-12 hex spelling, either case. */
-const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * What Postgres's `uuid` input reads: 32 hex digits in either case, a hyphen allowed after any
+ * group of four, the whole optionally in braces (`{…}`). The capture is the digits without braces.
+ */
+const UUID_INPUT = /^\{?([0-9a-f]{4}(?:-?[0-9a-f]{4}){7})\}?$/i;
+
+/**
+ * An id in the one spelling Postgres answers with — lowercase 8-4-4-4-12 — or `null` for a string
+ * the `uuid` type would refuse. Braces must pair, as they must for Postgres.
+ */
+const canonicalUuid = (id: string): string | null => {
+  const match = UUID_INPUT.exec(id);
+  if (match === null || id.startsWith('{') !== id.endsWith('}')) return null;
+  const hex = (match[1] ?? '').replaceAll('-', '').toLowerCase();
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 
 /**
  * A patch column is written as `case when <set> then <value> else <column> end` rather than
@@ -102,16 +116,18 @@ export class PostgresAuthAdapter implements AuthAdapter {
 
   /**
    * `= any($1)`: one statement and one parameter however many ids, served by the primary key. An
-   * id that is not a uuid is nobody's and is left out before the bind — one in the array would
-   * fail the whole `::uuid[]` cast — and the rest are lowercased, the spelling Postgres answers
-   * with, so `ADA…` finds the row `findUserById('ADA…')` finds and keys the answer's order.
+   * id the `uuid` type would refuse is nobody's and is left out before the bind — one in the array
+   * would fail the whole `::uuid[]` cast. Every other spelling Postgres reads (uppercase, no
+   * hyphens, braces) is canonicalised to the one it answers with, so it finds the row
+   * `findUserById` finds, two spellings of one id answer once, and the answer's order is keyed.
    */
   async findUsersByIds(ids: readonly string[]): Promise<readonly AuthUser[]> {
     const wanted = [
       ...new Set(
-        distinctUserIds(ids)
-          .filter((id) => UUID_TEXT.test(id))
-          .map((id) => id.toLowerCase()),
+        distinctUserIds(ids).flatMap((id) => {
+          const canonical = canonicalUuid(id);
+          return canonical === null ? [] : [canonical];
+        }),
       ),
     ];
     if (wanted.length === 0) return [];
