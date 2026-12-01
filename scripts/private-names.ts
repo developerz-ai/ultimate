@@ -56,7 +56,7 @@ export const REQUIRED_ENV = 'ULTIMATE_PRIVATE_NAMES_REQUIRED';
 export const SKIP_NOTE = `skipped names, ${ENV_NAME} is unset`;
 
 /** Records whose history stands: an adopter name in them is never rewritten. */
-const RECORDS = ['CHANGELOG.md', 'docs/changelog/', 'docs/history/', 'docs/plans/'];
+const RECORDS = ['CHANGELOG.md', '.changes/', 'docs/changelog/', 'docs/history/', 'docs/plans/'];
 
 export interface PrivateNameHit {
   /** The tracked file, or `undefined` when its own path carries a value and may not be printed. */

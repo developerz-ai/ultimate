@@ -20,6 +20,7 @@ import type {
 } from './adapter';
 import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
+import { distinctUserIds } from './users-by-ids';
 
 const verificationKey = (purpose: string, identifier: string): string => `${purpose}:${identifier}`;
 
@@ -91,6 +92,11 @@ export class MemoryAuthAdapter implements AuthAdapter {
 
   async findUserById(id: string): Promise<AuthUser | null> {
     return this.#users.get(id) ?? null;
+  }
+
+  /** Walking the distinct ids IS `inIdOrder`'s order: first appearance, the unknown ones absent. */
+  async findUsersByIds(ids: readonly string[]): Promise<readonly AuthUser[]> {
+    return distinctUserIds(ids).flatMap((id) => this.#users.get(id) ?? []);
   }
 
   /**

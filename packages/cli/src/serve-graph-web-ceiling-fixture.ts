@@ -342,5 +342,7 @@
  * declaration the app's MCP endpoint loads beside the other agent tools.
  * raised 1799 → 1800, measured 1800 (2026-11-30, rooted islands): `cli/src/island-file.ts`, the one
  * rule the web role's island resolver and realtime hold read an island `src` by.
+ * raised 1800 → 1801, measured 1801 (2026-11-30, #1461): the one on `SERVING_ROLE_CEILING`,
+ * `auth/src/users-by-ids.ts`; the web role adds none of its own.
  */
-export const WEB_ROLE_CEILING = 1800;
+export const WEB_ROLE_CEILING = 1801;

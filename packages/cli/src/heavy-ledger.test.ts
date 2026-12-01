@@ -2,14 +2,32 @@
 // would prove only the fake. Every wait is on a line a child printed, never on a guessed delay.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-// why: temp directories and an append-only event log; Bun ships neither primitive.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// why: temp directories, an append-only event log and a raw descriptor; Bun ships none of them.
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
 import { flockBinding } from './heavy-flock';
-import { readLedger, unitsThatFit } from './heavy-ledger';
+import {
+  isHeld,
+  prepareLedger,
+  publishRevised,
+  readLedger,
+  reserve,
+  unitsThatFit,
+} from './heavy-ledger';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -260,6 +278,33 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     waiter.child.kill('SIGKILL');
     await Promise.all([holder.child.exited, waiter.child.exited]);
   }, 30_000);
+
+  // A rewrite that failed part way leaves a live hold that does not parse: admission charges it the
+  // whole capacity rather than skipping it and admitting past memory it cannot see.
+  test('a live hold that does not parse is charged the whole capacity', async () => {
+    const dir = scratch();
+    const lock = await tryLock();
+    prepareLedger(dir);
+    const path = join(dir, 'holds', 'torn');
+    writeFileSync(path, '{"pid":1,"mb":768,"label":"x"');
+    const fd = openSync(path, 'r');
+    try {
+      expect(lock(fd)).toBe(true);
+      const admitted = reserve({
+        dir,
+        capacityMb: 10,
+        unitMb: 1,
+        units: 1,
+        label: 'next',
+        cwd: '/w',
+        tryLock: lock,
+        maxWaitMs: 0,
+      });
+      await expect(admitted).rejects.toBeInstanceOf(HeavyWaitExpiredError);
+    } finally {
+      closeSync(fd);
+    }
+  });
 });
 
 describe('unitsThatFit', () => {
@@ -275,5 +320,104 @@ describe('unitsThatFit', () => {
   test('a unit over the capacity is granted once the ledger is empty', () => {
     expect(unitsThatFit({ ...base, unitMb: 500, usedMb: 0 })).toBe(1);
     expect(unitsThatFit({ ...base, unitMb: 500, usedMb: 1 })).toBe(0);
+  });
+});
+
+// A shrink publishes a live hold's smaller document while `x heavy status` and admission read it:
+// a reader mid-update sees the old charge or the new one, never a torn one that parses smaller
+// (200 cut to 150 reads 100 with one digit down), and the locked file never changes inode.
+describe('publishRevised', () => {
+  const admitted = async (dir: string) => {
+    const hold = await reserve({
+      dir,
+      capacityMb: 1000,
+      unitMb: 50,
+      units: 4,
+      label: 'shrinking',
+      cwd: '/w',
+      tryLock: await tryLock(),
+    });
+    started.push({ kill: () => hold.release() });
+    return { hold, name: basename(hold.path) };
+  };
+  const charges = async (dir: string) =>
+    readLedger(dir, await tryLock()).holds.map((one) => one.mb);
+  const doc = (mb: number) => JSON.stringify({ pid: 1, mb, label: 'shrinking', cwd: '/w', at: 1 });
+
+  test('a reader mid-update sees the old charge, then the new one', async () => {
+    const dir = scratch();
+    const { hold, name } = await admitted(dir);
+    const inode = statSync(hold.path).ino;
+    const seen: number[] = [];
+    const lock = await tryLock();
+    publishRevised(dir, name, doc(150), (fd, text) => {
+      writeSync(fd, text.slice(0, text.indexOf('150') + 1));
+      seen.push(...readLedger(dir, lock).holds.map((one) => one.mb));
+      writeSync(fd, text.slice(text.indexOf('150') + 1));
+      seen.push(...readLedger(dir, lock).holds.map((one) => one.mb));
+    });
+    expect(seen).toEqual([200, 200]);
+    expect(await charges(dir)).toEqual([150]);
+    expect(statSync(hold.path).ino).toBe(inode);
+    expect(isHeld(hold.path, lock)).toBe(true);
+    hold.release();
+  });
+
+  test('a write that stops part way leaves the old charge and no temp file', async () => {
+    const dir = scratch();
+    const { hold, name } = await admitted(dir);
+    const torn = () =>
+      publishRevised(dir, name, doc(150), (fd, text) => {
+        writeSync(fd, text.slice(0, text.indexOf('150') + 1));
+        throw new HeavyLedgerUnavailableError('the disk filled');
+      });
+    expect(torn).toThrow('X_HEAVY_LEDGER_UNAVAILABLE');
+    expect(await charges(dir)).toEqual([200]);
+    expect(readdirSync(dir).filter((one) => one.startsWith('tmp-'))).toEqual([]);
+    hold.release();
+  });
+
+  test('a released hold takes its revision with it', async () => {
+    const dir = scratch();
+    const { hold, name } = await admitted(dir);
+    publishRevised(dir, name, doc(150));
+    expect(readdirSync(join(dir, 'revised'))).toEqual([name]);
+    hold.release();
+    expect(readdirSync(join(dir, 'revised'))).toEqual([]);
+  });
+
+  test("a dead hold's revision is swept with it", async () => {
+    const dir = scratch();
+    prepareLedger(dir);
+    writeFileSync(join(dir, 'holds', 'dead'), doc(200));
+    publishRevised(dir, 'dead', doc(150));
+    const next = await reserve({
+      dir,
+      capacityMb: 10,
+      unitMb: 1,
+      units: 1,
+      label: 'next',
+      cwd: '/w',
+      tryLock: await tryLock(),
+    });
+    expect(readdirSync(join(dir, 'revised'))).toEqual([]);
+    next.release();
+  });
+
+  test('a revision whose hold is gone is swept under the gate', async () => {
+    const dir = scratch();
+    prepareLedger(dir);
+    publishRevised(dir, 'orphan', doc(150));
+    const next = await reserve({
+      dir,
+      capacityMb: 10,
+      unitMb: 1,
+      units: 1,
+      label: 'next',
+      cwd: '/w',
+      tryLock: await tryLock(),
+    });
+    expect(readdirSync(join(dir, 'revised'))).toEqual([]);
+    next.release();
   });
 });

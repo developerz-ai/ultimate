@@ -61,6 +61,8 @@ interface Script {
   upstream?: string;
   log?: string;
   gh?: string;
+  /** `git ls-files -z -- .changes`: the fragments git tracks, NUL-delimited. */
+  tracked?: string;
 }
 
 /** git and gh by table: an absent row is a command that failed. */
@@ -71,6 +73,7 @@ function scripted(script: Script): { deps: Omit<ReleaseDeps, 'root'>; ran: strin
     'git branch --show-current': script.branch,
     'git rev-parse --abbrev-ref @{upstream}': script.upstream,
     'git log --pretty=format:%s v1.2.0..HEAD': script.log,
+    'git ls-files -z -- .changes': script.tracked,
   };
   return {
     ran,
@@ -252,7 +255,9 @@ describe('releaseResult · the bump', () => {
   test('the real bump stamps every manifest, repins exact siblings only, and promotes the changelog', async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path, { core: '1.1.0' });
-    const { deps } = scripted(CLEAN);
+    // A pending note waits in .changes/ (#1484): promoted with [Unreleased], then removed.
+    await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
+    const { deps } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\0' });
     const result = await releaseResult(parseScriptArgs(['--version', '1.3.0']), {
       ...deps,
       root: tree.path,
@@ -269,15 +274,39 @@ describe('releaseResult · the bump', () => {
     const schema = await Bun.file(`${tree.path}/packages/schema/package.json`).json();
     expect(core.version).toBe('1.3.0');
     expect(schema.dependencies).toEqual({ '@ultimat3/core': '1.3.0', other: '^3.0.0' });
-    expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text()).toContain('a thing.');
+    const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
+    expect(notes).toContain('a thing.');
+    expect(notes).toContain('### Fixed\n\n- a fragment fix.');
+    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
+  });
+
+  // A malformed fragment is skipped by the fold: promoting the rest and deleting both lost a note.
+  test('a malformed fragment beside a valid one refuses the bump before any file moves', async () => {
+    await using tree = tempTree('release-result-');
+    await seed(tree.path);
+    await Bun.write(`${tree.path}/.changes/1-good.md`, '### Fixed\n\n- a good fix.\n');
+    await Bun.write(`${tree.path}/.changes/2-bad.md`, '### Fixes\n\n- a typo in the type.\n');
+    const tracked = '.changes/1-good.md\0.changes/2-bad.md\0';
+    const { result, codes } = await release(tree.path, ['--version', '1.3.0'], {
+      ...CLEAN,
+      tracked,
+    });
+    expect(result.ok).toBe(false);
+    expect(codes).toEqual(['X_CHANGELOG_FRAGMENT_INVALID']);
+    expect(await Bun.file(`${tree.path}/.changes/1-good.md`).exists()).toBe(true);
+    expect(await Bun.file(`${tree.path}/.changes/2-bad.md`).exists()).toBe(true);
+    expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).exists()).toBe(false);
+    const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
+    expect(core.version).toBe('1.2.0');
   });
 
   test('a derived write that fails makes the bump fail, and a rehearsal leaves the changelog alone', async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
-    const { deps, ran } = scripted(CLEAN);
+    await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
+    const { deps, ran } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\0' });
     const finding = { code: 'X_LOCKFILE_STALE', cause: 'no lockfile', fix: 'bun install' };
     const result = await releaseResult(parseScriptArgs(['--bump', 'minor', '--rehearse']), {
       ...deps,
@@ -290,6 +319,7 @@ describe('releaseResult · the bump', () => {
     expect(result.findings).toEqual([finding, finding]);
     expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).exists()).toBe(false);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toBe(INDEX);
+    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(true);
     expect(ran.some((line) => line.startsWith('gh '))).toBe(false);
     const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
     expect(core.version).toBe('1.3.0');

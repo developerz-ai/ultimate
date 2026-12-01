@@ -76,6 +76,7 @@ export const skipDocPage = (path: string): boolean =>
   path.startsWith('docs/history/') ||
   path.startsWith('docs/changelog/') ||
   path === 'CHANGELOG.md' ||
+  path.startsWith('.changes/') ||
   /(?:^|\/)(?:node_modules|dist|\.x)\//.test(path);
 
 export interface DocPathRef {

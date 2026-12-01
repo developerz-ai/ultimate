@@ -460,7 +460,16 @@ describe('unit · release-due · refreshTags', () => {
   test('fetches every tag from origin and has nothing to report', async () => {
     const calls: string[][] = [];
     expect(await refreshTags('/repo', answering(true, calls))).toBeUndefined();
-    expect(calls.at(-1)).toEqual(['git', 'fetch', '--quiet', '--tags', 'origin']);
+    expect(calls.at(-1)).toEqual([
+      'git',
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-prune',
+      '--refmap=',
+      'origin',
+      'refs/tags/*:refs/tags/*',
+    ]);
   });
 
   test('a fetch that failed refuses: stale tags would read as awaiting_tag', async () => {

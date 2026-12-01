@@ -1,6 +1,6 @@
 // The subscription surface through the one authz path (`.as()`): stored against the actor the call
-// ran as, refused for an agent, an anonymous caller and a malformed browser subscription, and an
-// unsubscribe that can only ever reach the caller's own device.
+// ran as, refused for an agent, an anonymous caller, a malformed browser subscription and an
+// endpoint another person holds, and an unsubscribe that can only ever reach the caller's own device.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { resetActions } from '@ultimat3/action';
@@ -105,13 +105,18 @@ describe('unit · pushSubscribe / pushUnsubscribe', () => {
     ]);
   });
 
-  test('the same browser subscribed by a second person is theirs now', async () => {
+  test('an endpoint another person holds is refused, and its holder still lists it', async () => {
     const { store, subscribe } = await surface();
     const input = await body();
     await subscribe.as(ana, input);
-    await subscribe.as(ben, input);
-    expect(await store.listFor('ana')).toEqual([]);
-    expect(await store.listFor('ben')).toHaveLength(1);
+    expect(await refusal(() => subscribe.as(ben, input))).toBe('X_PWA_PUSH_ENDPOINT_HELD');
+    expect(await store.listFor('ana')).toMatchObject([{ endpoint: input.endpoint }]);
+    expect(await store.listFor('ben')).toEqual([]);
+    // The holder re-subscribing is an update, not a refusal.
+    expect(await subscribe.as(ana, { ...input, locale: 'en' })).toEqual({
+      endpoint: input.endpoint,
+    });
+    expect(await store.listFor('ana')).toMatchObject([{ locale: 'en' }]);
   });
 
   test('an agent, an anonymous caller and an actor without the permission are refused', async () => {

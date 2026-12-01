@@ -1,13 +1,15 @@
 // A test run's lease, against a real ledger: the width it is given and what its children inherit.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-// why: a temp ledger per test; Bun ships no mkdtemp.
-import { mkdtempSync, rmSync } from 'node:fs';
+// why: a temp ledger per test, and a gate made unopenable; Bun ships no mkdtemp or mkdir.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { HEAVY_HOLD_ENV } from './heavy-env';
+import { flockBinding } from './heavy-flock';
+import { readLedger } from './heavy-ledger';
 import { E2E_LANE_PEAK_MB, TEST_RUN_BASE_MB, TEST_WORKER_PEAK_MB } from './heavy-weights';
 import { machineLease, suiteWeight } from './test-slots';
 import { PARENT_RESERVE_BYTES } from './test-workers';
@@ -110,21 +112,86 @@ describe.skipIf(NO_FLOCK)('machineLease', () => {
     one?.release();
   });
 
+  // #1468: narrowed by live memory to one worker, the lease hands back the other three: a second
+  // batch that needs three workers is admitted while the first still runs, not queued behind it.
+  test('a lease narrowed by live memory shrinks its reservation to the width it got', async () => {
+    const GiB = 2 ** 30;
+    const env = ledger(4);
+    let free = 0;
+    const take = machineLease(env, {
+      cwd: '/app',
+      label: 't',
+      perWorkerBytes: TEST_WORKER_PEAK_MB * 2 ** 20,
+      available: () => free,
+    });
+    const narrowed = await take?.(4);
+    expect(narrowed?.count).toBe(1);
+    const binding = await flockBinding();
+    if (!binding.ok) return expect.unreachable(binding.reason);
+    const view = readLedger(env.ULTIMATE_HEAVY_DIR, binding.tryLock);
+    expect(view.holds.map((one) => one.mb)).toEqual([TEST_RUN_BASE_MB + TEST_WORKER_PEAK_MB]);
+    free = 64 * GiB;
+    const beside = await take?.(3);
+    expect(beside?.count).toBe(3);
+    beside?.release();
+    narrowed?.release();
+  });
+
+  // Two shrinks started before either is awaited: each re-checks the width under the gate, so the
+  // second cannot raise the hold back above the first's.
+  test('concurrent shrinks keep the narrowest width', async () => {
+    const env = ledger(4);
+    const take = machineLease(env, { cwd: '/app', label: 't', available: () => Infinity });
+    const held = await take?.(4);
+    expect(held?.count).toBe(4);
+    await Promise.all([held?.shrink?.(1), held?.shrink?.(2)]);
+    const binding = await flockBinding();
+    if (!binding.ok) return expect.unreachable(binding.reason);
+    const view = readLedger(env.ULTIMATE_HEAVY_DIR, binding.tryLock);
+    expect(view.holds.map((one) => one.mb)).toEqual([TEST_RUN_BASE_MB + TEST_WORKER_PEAK_MB]);
+    held?.release();
+  });
+
+  // A shrink that fails after admission (here: the gate cannot be opened) must not strand the
+  // granted hold: the lease is released, then the failure surfaces.
+  test('a shrink that fails releases the lease and rethrows', async () => {
+    const env = ledger(4);
+    const gate = join(env.ULTIMATE_HEAVY_DIR, 'gate');
+    const take = machineLease(env, {
+      cwd: '/app',
+      label: 't',
+      perWorkerBytes: TEST_WORKER_PEAK_MB * 2 ** 20,
+      // Read once admission is granted, before the shrink: a directory where the gate file was.
+      available: () => {
+        rmSync(gate, { force: true });
+        mkdirSync(gate);
+        return 0;
+      },
+    });
+    await expect(take?.(4)).rejects.toThrow();
+    const binding = await flockBinding();
+    if (!binding.ok) return expect.unreachable(binding.reason);
+    expect(readLedger(env.ULTIMATE_HEAVY_DIR, binding.tryLock).holds).toEqual([]);
+  });
+
   // A queued lease is narrowed by what is free once it is ADMITTED: the memory the holder ahead of
   // it held is free by then, and a reading taken before the wait would keep the batch narrow.
   test('live memory is read when the lease is granted, not before it queued', async () => {
     const GiB = 2 ** 30;
     // Room for the holder's four workers and no fifth: the second batch must wait for it.
     const env = ledger(3);
-    let free = 0;
+    let free = 64 * GiB;
     const take = machineLease(env, {
       cwd: '/app',
       label: 't',
       perWorkerBytes: GiB,
       available: () => free,
     });
-    // A holder takes the whole ledger: the next batch queues behind it while memory is short.
+    // A holder takes the whole ledger at full width: the next batch queues behind it while memory
+    // is short.
     const holder = await take?.(4);
+    expect(holder?.count).toBe(4);
+    free = 0;
     const queued = take?.(4);
     await new Promise<void>((resolve) => setImmediate(resolve));
     // The holder exits and its memory is free again, before the queued batch is admitted.

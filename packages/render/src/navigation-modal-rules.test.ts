@@ -12,6 +12,7 @@ import {
   type PresentationFacts,
   parseModalRoutes,
   presentation,
+  reserveFor,
 } from './navigation-modal-rules';
 
 const BASE = 'https://app.test/runs';
@@ -159,6 +160,12 @@ describe('parseModalRoutes — the meta read back, never a throw', () => {
     ).toEqual({ routes: ['/runs/:id/peek'], close: 'Close', loading: 'Loading…' });
   });
 
+  test('a meta with a reserve map', () => {
+    expect(
+      parseModalRoutes('{"routes":["/a","/b"],"close":"x","loading":"y","reserve":{"/b":"30rem"}}'),
+    ).toEqual({ routes: ['/a', '/b'], close: 'x', loading: 'y', reserve: { '/b': '30rem' } });
+  });
+
   test.each([
     [null],
     [''],
@@ -169,7 +176,44 @@ describe('parseModalRoutes — the meta read back, never a throw', () => {
     ['{"routes":[1],"close":"x","loading":"y"}'],
     ['{"routes":[],"loading":"y"}'],
     ['{"routes":[],"close":"x"}'],
+    ['{"routes":["/a"],"close":"x","loading":"y","reserve":"30rem"}'],
+    ['{"routes":["/a"],"close":"x","loading":"y","reserve":["30rem"]}'],
+    ['{"routes":["/a"],"close":"x","loading":"y","reserve":null}'],
+    ['{"routes":["/a"],"close":"x","loading":"y","reserve":{"/a":"30px"}}'],
+    ['{"routes":["/a"],"close":"x","loading":"y","reserve":{"/a":"90rem"}}'],
+    ['{"routes":["/a"],"close":"x","loading":"y","reserve":{"/a":30}}'],
+    // A height for a pattern the list does not name is a meta that disagrees with itself.
+    ['{"routes":["/a"],"close":"x","loading":"y","reserve":{"/b":"30rem"}}'],
+    ['{"routes":["!/a"],"close":"x","loading":"y","reserve":{"!/a":"30rem"}}'],
+    ['{"routes":["!/a"],"close":"x","loading":"y","reserve":{"/a":"30rem"}}'],
   ])('%p is no meta', (content) => {
     expect(parseModalRoutes(content)).toBeUndefined();
+  });
+});
+
+describe('reserveFor — the loading frame height, by the first match', () => {
+  const MODALS = {
+    routes: ['!/runs/new/peek', '/runs/latest/peek', '/runs/:id/peek', '/runs/:id', '/docs/*rest'],
+    close: 'Close',
+    loading: 'Loading',
+    reserve: { '/runs/:id/peek': '30rem', '/runs/:id': '12.5rem' },
+  } as const;
+
+  test.each([
+    ['https://app.test/runs/abc/peek', '30rem'],
+    ['https://app.test/runs/abc', '12.5rem'],
+    // A modal that declared none, a shadowing page, a page no pattern names, no URL: none.
+    ['https://app.test/docs/a', undefined],
+    ['https://app.test/runs/latest/peek', undefined],
+    ['https://app.test/runs/new/peek', undefined],
+    ['https://app.test/elsewhere', undefined],
+    ['not a url', undefined],
+  ] as const)('%p reserves %p', (url, reserve) => {
+    expect(reserveFor(url, MODALS)).toBe(reserve);
+  });
+
+  test('a meta with no reserve map reserves nothing', () => {
+    const bare = { routes: MODALS.routes, close: 'Close', loading: 'Loading' };
+    expect(reserveFor('https://app.test/runs/abc/peek', bare)).toBeUndefined();
   });
 });

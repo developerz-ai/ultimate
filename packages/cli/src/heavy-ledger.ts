@@ -4,6 +4,7 @@
 //
 //   queue/<time>-<pid>-<id>   a waiter        holds/<pid>-<id>   an admitted reservation
 //   gate                      the admission critical section; only the queue's head takes it
+//   revised/<pid>-<id>        a shrunk hold's document, renamed in whole; the lock file never moves
 //
 // A holder hands its locked descriptor to the workload, so the kernel frees a reservation only when
 // the holder AND the workload are gone: killing a wrapper never frees memory its child still uses.
@@ -20,10 +21,11 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
 } from 'node:fs';
 // why: Bun ships no path-join primitive.
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
 import type { TryLock } from './heavy-flock';
 import type { CpuReading } from './heavy-pressure';
@@ -63,6 +65,11 @@ export interface Reservation extends Held {
   readonly units: number;
   readonly mb: number;
   readonly waitedMs: number;
+  /**
+   * Hold `units` (fewer than granted) from now on: a lease narrowed after admission gives the rest
+   * back, so a queued run is admitted against what this one really runs. Never widens.
+   */
+  shrink(units: number): Promise<void>;
 }
 
 export interface ReserveInput {
@@ -118,7 +125,7 @@ function once(run: () => void): () => void {
 }
 
 export function prepareLedger(dir: string): void {
-  for (const sub of ['queue', 'holds', 'locks']) {
+  for (const sub of ['queue', 'holds', 'locks', 'revised']) {
     mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
   }
 }
@@ -138,13 +145,39 @@ const parseEntry = (text: string): LedgerEntry | undefined => {
   }
 };
 
+/** A live hold whose document does not parse, charged `mb`: its owner and size are unknown. */
+const unreadable = (mb: number): LedgerEntry => ({
+  pid: 0,
+  mb,
+  label: 'an unreadable reservation',
+  cwd: '',
+  at: 0,
+});
+
+/** Where a hold's revised document lives, for the entry `name` under the ledger directory `sub`. */
+const revisedPath = (sub: string, name: string): string => join(dirname(sub), 'revised', name);
+
+/** A hold's revised document, or nothing when it was never shrunk. */
+function readRevised(sub: string, name: string): string | undefined {
+  try {
+    return readFileSync(revisedPath(sub, name), 'utf8');
+  } catch (error) {
+    if (codeOf(error) === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 interface Live {
   readonly name: string;
   readonly entry: LedgerEntry;
 }
 
-/** The entries whose owner still holds their lock, in name order. A dead one is dropped. */
-function liveEntries(dir: string, tryLock: TryLock, sweep: boolean): Live[] {
+/**
+ * The entries whose owner still holds their lock, in name order. A dead one is dropped. A live one
+ * that does not parse is dropped too, unless `unreadableMb` is given: admission passes the whole
+ * capacity, so a hold it cannot read is never one it admits past.
+ */
+function liveEntries(dir: string, tryLock: TryLock, sweep: boolean, unreadableMb?: number): Live[] {
   let names: string[];
   try {
     names = readdirSync(dir).sort();
@@ -164,11 +197,16 @@ function liveEntries(dir: string, tryLock: TryLock, sweep: boolean): Live[] {
     }
     try {
       if (tryLock(fd)) {
-        if (sweep) unlinkQuiet(path);
+        if (sweep) {
+          // The revision first: a reader between the two still finds the larger original.
+          unlinkQuiet(revisedPath(dir, name));
+          unlinkQuiet(path);
+        }
         continue;
       }
-      const entry = parseEntry(readFileSync(fd, 'utf8'));
+      const entry = parseEntry(readRevised(dir, name) ?? readFileSync(fd, 'utf8'));
       if (entry !== undefined) live.push({ name, entry });
+      else if (unreadableMb !== undefined) live.push({ name, entry: unreadable(unreadableMb) });
     } finally {
       closeSync(fd);
     }
@@ -216,13 +254,51 @@ function createEntry(root: string, sub: string, name: string, entry: LedgerEntry
     path,
     fd,
     release: once(() => {
+      unlinkQuiet(join(root, 'revised', name));
       unlinkQuiet(path);
       closeSync(fd);
     }),
   };
 }
 
+/** Writes a whole document to a descriptor; a test passes one that stops part way. */
+export type WriteAll = (fd: number, text: string) => void;
+
+/**
+ * Publish a shrunk hold's document as `revised/<name>`: written to a temp file, then renamed in, so a
+ * reader sees the old document or the new one and never a torn one that parses smaller (200 cut to
+ * 150 reads 100 with one digit down). The locked file keeps its inode, so the hold stays live. A
+ * write that fails leaves the published document, and so the charge, as it was.
+ */
+export function publishRevised(
+  root: string,
+  name: string,
+  text: string,
+  write: WriteAll = writeFileSync,
+): void {
+  const temp = join(root, `tmp-${unique()}`);
+  const fd = openSync(temp, 'wx');
+  try {
+    write(fd, text);
+  } catch (error) {
+    closeSync(fd);
+    unlinkQuiet(temp);
+    throw error;
+  }
+  closeSync(fd);
+  renameSync(temp, join(root, 'revised', name));
+}
+
+/** Under the gate, where no shrink publishes: a temp that lost its creator, a revision its hold. */
 function sweepTemps(root: string, now: number): void {
+  for (const name of readdirSync(join(root, 'revised'))) {
+    try {
+      statSync(join(root, 'holds', name));
+    } catch (error) {
+      if (codeOf(error) !== 'ENOENT') throw error;
+      unlinkQuiet(join(root, 'revised', name));
+    }
+  }
   for (const name of readdirSync(root)) {
     if (!name.startsWith('tmp-')) continue;
     const path = join(root, name);
@@ -322,14 +398,14 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
       const queue = liveEntries(join(dir, 'queue'), tryLock, true);
       const position = queue.findIndex((one) => one.name === name);
       if (position === -1) throw new HeavyLedgerUnavailableError(`${dir} was removed mid-wait`);
-      let holds = liveEntries(join(dir, 'holds'), tryLock, position === 0);
+      let holds = liveEntries(join(dir, 'holds'), tryLock, position === 0, capacityMb);
       if (position === 0) {
         const gate = tryLockPath(join(dir, 'gate'), input.label, tryLock);
         if (gate !== undefined) {
           try {
             sweepTemps(dir, Date.now());
             // Re-read under the gate: an admission may have landed since the read above.
-            holds = liveEntries(join(dir, 'holds'), tryLock, true);
+            holds = liveEntries(join(dir, 'holds'), tryLock, true, capacityMb);
             const usedMb = holds.reduce((sum, one) => sum + one.entry.mb, 0);
             const granted = unitsThatFit({ capacityMb, usedMb, unitMb, units, minUnits, baseMb });
             const reading = granted > 0 ? input.cpu?.() : undefined;
@@ -345,21 +421,45 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
             } else cpuBlockedAt = undefined;
             if (granted > 0 && verdict === 'admit') {
               const mb = baseMb + granted * unitMb;
-              const hold = createEntry(
-                dir,
-                'holds',
-                unique(),
-                { ...base, mb, at: Date.now() },
-                tryLock,
-              );
+              const entry = { ...base, at: Date.now() };
+              const holdName = unique();
+              const hold = createEntry(dir, 'holds', holdName, { ...entry, mb }, tryLock);
               if (hold === undefined) {
                 throw new HeavyLedgerUnavailableError('a new reservation file was locked');
               }
+              let held = granted;
               return {
                 ...hold,
                 units: granted,
                 mb,
                 waitedMs: Math.round(performance.now() - started),
+                shrink: async (units) => {
+                  const next = Math.max(1, Math.trunc(units));
+                  if (next >= held) return;
+                  // Under the gate: two shrinks never publish at once, and the sweep of revisions
+                  // whose hold is gone never races one.
+                  const gate = await lockPath(
+                    join(dir, 'gate'),
+                    input.label,
+                    tryLock,
+                    undefined,
+                    pollMs,
+                  );
+                  try {
+                    // Re-checked under the gate: a shrink started beside this one may already
+                    // hold fewer, and a shrink never widens.
+                    if (next >= held) return;
+                    publishRevised(
+                      dir,
+                      holdName,
+                      JSON.stringify({ ...entry, mb: baseMb + next * unitMb }),
+                    );
+                    // Only once written: a failed write leaves the file, and so `held`, as it was.
+                    held = next;
+                  } finally {
+                    gate.release();
+                  }
+                },
               };
             }
           } finally {
