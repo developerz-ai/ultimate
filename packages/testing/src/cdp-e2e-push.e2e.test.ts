@@ -112,6 +112,11 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
   test(
     "a tab of a second context reaches that context's worker",
     async () => {
+      // Granted in the default profile first, so this test proves isolation run alone too.
+      await grantPermissions(opened().session, {
+        origin: origin(),
+        permissions: ['notifications'],
+      });
       const context = await newBrowserContext(opened().session);
       const tab = await registered(await context.newTab());
 
@@ -155,12 +160,31 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
     E2E_BROWSER_OPEN_MS,
   );
 
+  test(
+    "a second grant for an origin replaces the first one's list: notifications are then refused",
+    async () => {
+      const { session } = opened();
+      await grantPermissions(session, { origin: origin(), permissions: ['notifications'] });
+      const tab = await registered(await session.newTab());
+      expect(await tab.evaluate('Notification.permission')).toBe('granted');
+
+      await grantPermissions(session, { origin: origin(), permissions: ['geolocation'] });
+      expect(await tab.evaluate('Notification.permission')).not.toBe('granted');
+      await deliverPush(session, { origin: origin(), data: 'replaced', tab });
+      await tab.waitFor('window.__pushes.length === 1', 'the worker to report the push', 10_000);
+      expect(await tab.evaluate('window.__pushes')).toEqual([['replaced', 'refused']]);
+      await tab.close();
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
   // Last: it closes the first tab, the one every push with no `tab` has been watching.
   test(
     'once the watched tab is closed, a push is read from and delivered on a tab still open',
     async () => {
       const { page, session } = opened();
       await page.close();
+      await grantPermissions(session, { origin: origin(), permissions: ['notifications'] });
       const tab = await registered(await session.newTab());
 
       await deliverPush(session, { origin: origin(), data: 'after close' });
