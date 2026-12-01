@@ -1,0 +1,3 @@
+### Fixed
+
+- Row security (`database: { rowSecurity: true }`): a statement sent through the client inside an open transaction joins it again, as in 31.57.0 (#1581). Since 31.58.0 the transaction was handed a stand-in for the connection the pool reserved, and PGlite, which lets only its own pinned connection past its one session's queue, held such a statement behind that same transaction until the request timed out (a raw adapter call inside a `lockKey` scope, in `x dev`). The pinned connection is the pool's own again; its statements are still seen by the temporary-relation guard. [Policies and authz](https://github.com/developerz-ai/ultimate/wiki/Policies-And-Authz).
