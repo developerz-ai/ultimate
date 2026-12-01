@@ -19,11 +19,28 @@ import { loopFacts, warnLoop } from './statement-loop';
  * event carrying the read's attribution, so two reads of one entity counted as five of one shape
  * (#1463). Framing is how a statement was sent, never what the request asked for.
  */
-const FRAMING =
-  /^\s*(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release)\b|^\s*select\s+set_config\s*\([^;]*\)(?:\s*,\s*set_config\s*\([^;]*\))*\s*;?\s*$/i;
+const CONTROL = /^\s*(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|release)\b/i;
 
-/** Whether `text` is transaction framing, which no loop is made of. */
-export const isFraming = (text: string): boolean => FRAMING.test(text);
+/** One `set_config(…)` call whose arguments hold no parenthesis, then an optional comma. Sticky. */
+const SET_CONFIG_CALL = /set_config\s*\([^()]*\)\s*(,\s*)?/iy;
+
+/** Whether `text` is transaction framing, which no loop is made of. Linear: no backtracking regex. */
+export function isFraming(text: string): boolean {
+  if (CONTROL.test(text)) return true;
+  const select = /^\s*select\s+/i.exec(text);
+  if (select === null) return false;
+  let at = select[0].length;
+  let calls = 0;
+  for (;;) {
+    SET_CONFIG_CALL.lastIndex = at;
+    const call = SET_CONFIG_CALL.exec(text);
+    if (call === null) break;
+    calls += 1;
+    at = SET_CONFIG_CALL.lastIndex;
+    if (call[1] === undefined) break;
+  }
+  return calls > 0 && /^\s*;?\s*$/.test(text.slice(at));
+}
 
 /** Verdicts retained. A dev diagnostic shows the recent loops; it does not page through history. */
 const DEFAULT_LIMIT = 50;
