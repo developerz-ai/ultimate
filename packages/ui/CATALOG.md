@@ -341,9 +341,9 @@ A destructive confirmation, the one way: a trigger that opens a modal `<dialog>`
 | `error` | `string` | — | A refusal to show on open — the server's, after a native post came back refused. |
 | `children` | `JSX.Element` | — | Hidden inputs, and any gate on the act — a typed name, a reason — with native constraints. |
 | `id` | `string` | — |  |
-| `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. A control inside the dialog needs none. |
 | `class` | `string` | — |  |
 | `action` | `string` | — |  |
+| `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. A control inside the dialog needs none. |
 | `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. Only where the form posts natively: with `onConfirm` an island runs the act and nothing submits, so there is no load to ask for. |
 | `onConfirm` | `(data: FormData) => Promise<string \| undefined>` | — |  |
 

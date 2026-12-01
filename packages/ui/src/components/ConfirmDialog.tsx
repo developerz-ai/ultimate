@@ -45,18 +45,18 @@ interface ConfirmDialogBase {
   /** Hidden inputs, and any gate on the act — a typed name, a reason — with native constraints. */
   children?: JSX.Element | undefined;
   id?: string | undefined;
-  /**
-   * The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with
-   * the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was
-   * selected on. A control inside the dialog needs none.
-   */
-  formId?: string | undefined;
   class?: string | undefined;
 }
 
 /** Without script: the form posts natively to the action's route. */
 export interface ConfirmDialogPostProps extends ConfirmDialogBase {
   action: string;
+  /**
+   * The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with
+   * the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was
+   * selected on. A control inside the dialog needs none.
+   */
+  formId?: string | undefined;
   /**
    * Post as a full document load (`data-x-reload` on the form), for a result that must reload.
    * Only where the form posts natively: with `onConfirm` an island runs the act and nothing
@@ -72,6 +72,12 @@ export interface ConfirmDialogPostProps extends ConfirmDialogBase {
  */
 export interface ConfirmDialogIslandProps extends ConfirmDialogBase {
   onConfirm: (data: FormData) => Promise<string | undefined>;
+  /**
+   * The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with
+   * the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was
+   * selected on. A control inside the dialog needs none.
+   */
+  formId?: string | undefined;
   action?: undefined;
   reload?: undefined;
 }
