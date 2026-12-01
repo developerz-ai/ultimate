@@ -352,7 +352,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     if (!rehearse && fragments.verified.length > 0) {
       kept = await removeFragments(root, fragments.verified, run);
       const removed = fragments.verified.length - kept.length;
-      const detail = `${String(removed)} promoted fragment(s) removed with git rm, staged for the release commit (git checkout HEAD -- <path> brings one back until it is made)`;
+      const detail = `${String(removed)} promoted fragment(s) removed with git rm, staged for the release commit (git --literal-pathspecs checkout HEAD -- <path> brings one back until it is made)`;
       cleanup = [{ kind: 'fragments', at: CHANGES_DIR, facts: removed, detail }];
     }
   }

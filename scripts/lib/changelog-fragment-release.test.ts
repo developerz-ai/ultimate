@@ -214,6 +214,24 @@ describe('removeFragments', () => {
   });
 });
 
+describe('removeFragments by a literal path', () => {
+  // `*` is no file name on Windows.
+  test.skipIf(process.platform === 'win32')(
+    'a note named *.md is the one removed, never every note its glob matches',
+    async () => {
+      const { root, must } = await repo('fragment-release-glob-', { '*.md': A, '2-b.md': B });
+      await commit(must);
+      const { verified } = await fragmentRefusals(root, await readFragments(root), git);
+      const star = verified.filter((one) => one.path === '.changes/*.md');
+      expect(star).toHaveLength(1);
+      expect(await removeFragments(root, star, git)).toEqual([]);
+      expect(await Bun.file(`${root}/.changes/*.md`).exists()).toBe(false);
+      expect(await Bun.file(`${root}/.changes/2-b.md`).text()).toBe(B);
+      expect(await must('status', '--porcelain', '--', '.changes')).toBe('D  .changes/*.md');
+    },
+  );
+});
+
 describe('unlinkable', () => {
   test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'a sticky directory another user owns keeps a note only its own owner may remove',

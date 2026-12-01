@@ -187,8 +187,8 @@ const unwritable = (): Finding =>
  * The release's last changelog act: `git rm` of each promoted note, staged for the release commit.
  * Git refuses to remove a file whose content differs from its index entry, so a note edited since
  * the check is kept and named; `assume-unchanged` is cleared first, or git would not look, and when
- * that fails nothing is removed. Every note removed stays in HEAD: `git checkout HEAD -- <path>`
- * brings one back without touching a note that was kept.
+ * that fails nothing is removed. Every note removed stays in HEAD:
+ * `git --literal-pathspecs checkout HEAD -- <path>` brings one back, and no note that was kept.
  */
 export async function removeFragments(
   root: string,
@@ -208,7 +208,10 @@ export async function removeFragments(
   const kept: Finding[] = [];
   // One at a time: git refuses a whole `rm` over one changed file, and only that one is kept.
   for (const path of paths) {
-    const removed = await git(['git', 'rm', '-q', '--', path], { cwd: root });
+    // Literal: a note may be named `*.md`, which as a pathspec would take every other note too.
+    const removed = await git(['git', '--literal-pathspecs', 'rm', '-q', '--', path], {
+      cwd: root,
+    });
     if (!removed.ok) kept.push(keptFinding(path, removed.output));
   }
   return kept;
