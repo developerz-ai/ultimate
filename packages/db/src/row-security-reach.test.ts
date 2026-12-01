@@ -9,7 +9,7 @@ const REACH: RowSecurityReach = {
   open: new Set(['x_users', 'profiles', 'countries']),
   guarded: new Set(['posts', 'members', 'post_feed', 'visible_posts']),
   operators: ['<~>'],
-  castsRunSql: false,
+  typesRunCode: false,
 };
 
 const framed = (text: string): boolean => reachesRowSecurity(text, REACH);
@@ -56,7 +56,7 @@ describe('reachesRowSecurity', () => {
   });
 
   test('an app cast implemented in SQL frames every bare statement: a cast names no function', () => {
-    const casting = { ...REACH, castsRunSql: true };
+    const casting = { ...REACH, typesRunCode: true };
     expect(reachesRowSecurity('select id::app_enum from x_users', casting)).toBe(true);
     expect(reachesRowSecurity('select to_json(u) from x_users u', casting)).toBe(true);
     expect(reachesRowSecurity('select id from x_users', casting)).toBe(true);

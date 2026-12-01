@@ -291,8 +291,22 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
+  test('an app domain with a CHECK is read from the catalog: a coercion to it may read a setting', async () => {
+    expect((await rowSecurityReachOf(app)).typesRunCode).toBe(false);
+    await admin.execute(
+      raw(
+        `create domain x_rsc_tenant_id as uuid check (value::text = current_setting('x.tenant', true))`,
+      ),
+    );
+    try {
+      expect((await rowSecurityReachOf(app)).typesRunCode).toBe(true);
+    } finally {
+      await admin.execute(raw('drop domain if exists x_rsc_tenant_id'));
+    }
+  });
+
   test('an app cast implemented in SQL is read from the catalog', async () => {
-    expect((await rowSecurityReachOf(app)).castsRunSql).toBe(false);
+    expect((await rowSecurityReachOf(app)).typesRunCode).toBe(false);
     await admin.execute(raw(`create type x_rsc_mood as enum ('calm')`));
     await admin.execute(
       raw(
@@ -301,7 +315,7 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     );
     await admin.execute(raw('create cast (int as x_rsc_mood) with function x_rsc_mood_of(int)'));
     try {
-      expect((await rowSecurityReachOf(app)).castsRunSql).toBe(true);
+      expect((await rowSecurityReachOf(app)).typesRunCode).toBe(true);
     } finally {
       await admin.execute(raw('drop cast if exists (int as x_rsc_mood)'));
       await admin.execute(raw('drop function if exists x_rsc_mood_of(int)'));

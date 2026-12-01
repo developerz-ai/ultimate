@@ -39,8 +39,12 @@ const APP_SCHEMA = sql`n.nspname not in ('pg_catalog', 'information_schema')
 const RUNS_SQL = sql`(p.prokind = 'a' or p.prolang not in
   (select oid from pg_language where lanname in ('c', 'internal')))`;
 
+interface DomainRow {
+  readonly checked: boolean;
+}
+
 /**
- * Three reads on `client`, the role the app serves as. A table created after this ran is not
+ * Four reads on `client`, the role the app serves as. A table created after this ran is not
  * `open`, so a read of it is framed; `watchRowSecurityReach` reads again on every migration.
  */
 export async function rowSecurityReachOf(client: DbClient): Promise<RowSecurityReach> {
@@ -58,6 +62,12 @@ export async function rowSecurityReachOf(client: DbClient): Promise<RowSecurityR
     from pg_operator o join pg_namespace n on n.oid = o.oprnamespace
     join pg_proc p on p.oid = o.oprcode
     where ${APP_SCHEMA} and ${RUNS_SQL}`);
+  const domains = await client.one<DomainRow>(sql`
+    select exists (
+      select 1 from pg_constraint k join pg_type t on t.oid = k.contypid
+      join pg_namespace n on n.oid = t.typnamespace
+      where t.typtype = 'd' and ${APP_SCHEMA}
+    ) as checked`);
   const guarded = new Set([
     ...relations.filter((row) => !row.open).map((row) => row.name),
     ...functions.map((row) => row.name),
@@ -69,6 +79,6 @@ export async function rowSecurityReachOf(client: DbClient): Promise<RowSecurityR
     open,
     guarded,
     operators: operators.map((row) => row.name),
-    castsRunSql: functions.some((row) => row.casts),
+    typesRunCode: functions.some((row) => row.casts) || domains?.checked === true,
   };
 }

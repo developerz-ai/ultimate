@@ -32,11 +32,12 @@ export interface RowSecurityReach {
    */
   readonly operators: readonly string[];
   /**
-   * The app's schemas hold a cast implemented in SQL. A cast is spelled as a type, never a name
-   * (`id::app_enum`, `to_json(row)` casting each field), so no reader of the text can tell which
+   * The app's schemas hold code a type runs, spelled as the type and never a name: a cast
+   * implemented in SQL (`id::app_enum`, `to_json(row)` casting each field) or a domain with a
+   * CHECK (`org_id::tenant_id`, which may read a setting). No reader of the text can tell which
    * statement runs one: while any exists, every bare statement is framed.
    */
-  readonly castsRunSql: boolean;
+  readonly typesRunCode: boolean;
 }
 
 /** A character outside ASCII: an identifier this reader's patterns would cut short (`café`). */
@@ -56,7 +57,7 @@ function words(scanned: string): readonly string[] {
  * provably reads nothing row security guards. No `reach` — the catalog was never read — is `true`.
  */
 export function reachesRowSecurity(text: string, reach: RowSecurityReach | undefined): boolean {
-  if (reach === undefined || reach.castsRunSql) return true;
+  if (reach === undefined || reach.typesRunCode) return true;
   // A plain read, opening with `select`: a CTE's names are not tables the catalog listed, and
   // `table`/`values` name no table this reader checks, so both are framed.
   if (statementVerb(text) !== 'select' || !isPlainRead(text)) return true;
