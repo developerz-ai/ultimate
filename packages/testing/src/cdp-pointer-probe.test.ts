@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { pointerProbe } from './cdp-pointer-probe';
-import { BOX, type Box, type FakeTarget, node, run, targetWith } from './cdp-pointer-probe.fixture';
+import { BOX, type Box, type FakeTarget, node, run, targetWith } from './cdp-pointer-probe-fixture';
 
 describe('pointerProbe', () => {
   test('a still, uncovered target is answered at its centre after one scroll and two samples', async () => {

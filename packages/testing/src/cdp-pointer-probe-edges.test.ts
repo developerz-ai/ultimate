@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { pointerProbe } from './cdp-pointer-probe';
-import { type Box, type FakeNode, node, run, targetWith } from './cdp-pointer-probe.fixture';
+import { type Box, type FakeNode, node, run, targetWith } from './cdp-pointer-probe-fixture';
 
 const WINDOW = { width: 800, height: 600 };
 
