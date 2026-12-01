@@ -214,9 +214,11 @@ function addressOfKey(
 function tokenDigest(token: string, bound: string | undefined, signIn: boolean): string {
   if (bound === undefined) return sha256Hex(token);
   // Tagged, so the formats never meet: a plain digest is 64 hex characters and can never equal a
-  // bound one, and a sign-in digest never equals a non-sign-in one, whichever way a purpose's
-  // `addressOf` or `signIn` was changed with links still live (a mailed address already in its
-  // normal spelling would otherwise digest the same either way).
+  // bound one, and among address-bound digests a sign-in one never equals a non-sign-in one,
+  // whichever way a purpose's `addressOf` or `signIn` was changed with links still live (a mailed
+  // address already in its normal spelling would otherwise digest the same either way). Without
+  // `addressOf` both modes are the plain digest: nothing is bound, and a sign-in purpose needs
+  // `addressOf` only when its key is more than the address.
   const tag = signIn ? SIGN_IN_DIGEST_TAG : BOUND_DIGEST_TAG;
   return `${tag}${sha256Hex(`${token}\n${bound}`)}`;
 }

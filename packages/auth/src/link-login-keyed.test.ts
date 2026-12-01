@@ -181,6 +181,33 @@ describe('signInWithLink over a purpose keyed per link', () => {
     expect(await w.adapter.listSessions(userId)).toHaveLength(0);
   });
 
+  // What issuance writes, not a seeded row: the tag is the separation, so a purpose that is not a
+  // sign-in stores `addr1:` and one that is stores `addr1s:`. Both on one token and address, so
+  // collapsing the two tags would show here.
+  test('issuance tags a sign-in digest apart from a non-sign-in one', async () => {
+    const w = world();
+    const stored: string[] = [];
+    const store = {
+      ...w.adapter,
+      putVerification: async (row: Parameters<typeof w.adapter.putVerification>[0]) => {
+        stored.push(row.tokenHash);
+        return w.adapter.putVerification(row);
+      },
+    };
+    const runtime = { ...w.runtime, store };
+    const other = defineVerificationPurpose({
+      name: freshName('link-login-test-not-sign-in'),
+      template: 'auth.change-address',
+      ttlMs: TTL_MS,
+      identifier: (raw) => `${raw.slice(0, raw.indexOf('|'))}|${normaliseEmail(addressIn(raw))}`,
+      addressOf: addressIn,
+    });
+    await other.issue(runtime, { identifier: `l1|${EMAIL}`, locale: 'en' });
+    await perLink.issue(runtime, { identifier: `l1|${EMAIL}`, locale: 'en' });
+    expect(stored[0]?.startsWith('addr1:')).toBe(true);
+    expect(stored[1]?.startsWith('addr1s:')).toBe(true);
+  });
+
   // A mapping that answers differently per call (a lookup, a clock) must not split the inbox mailed,
   // the digest and the account: each side asks `addressOf` once and uses that one answer.
   test('addressOf is asked once to issue and once to sign in, and a changed answer refuses the link', async () => {
