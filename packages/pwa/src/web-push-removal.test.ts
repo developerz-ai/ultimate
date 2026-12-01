@@ -88,7 +88,7 @@ describe('unit · the sender reports and conditions what it removes', () => {
     expect(await store.listFor('ana')).toEqual([renewed]);
   });
 
-  test('a store without removeExact is sent remove(endpoint), as before it existed', async () => {
+  test('a store without removeExact is sent remove(endpoint, actorId)', async () => {
     const inner = memoryPushSubscriptionStore();
     const removed: unknown[][] = [];
     const store: PushSubscriptionStore = {
@@ -105,6 +105,71 @@ describe('unit · the sender reports and conditions what it removes', () => {
       removed: 1,
       removedEndpoints: [`${BASE}/gone`],
     });
-    expect(removed).toEqual([[`${BASE}/gone`, undefined]]);
+    expect(removed).toEqual([[`${BASE}/gone`, 'ana']]);
+  });
+
+  test('without removeExact, a 410 for ana never deletes the row ben saved meanwhile', async () => {
+    const inner = memoryPushSubscriptionStore();
+    const store: PushSubscriptionStore = {
+      save: (row) => inner.save(row),
+      listFor: (actorId) => inner.listFor(actorId),
+      remove: (endpoint, actorId) => inner.remove(endpoint, actorId),
+    };
+    const anas = record('gone', await browserKeys());
+    await store.save(anas);
+    const bens = { ...record('gone', await browserKeys()), actorId: 'ben' };
+    // While ana's send is in flight her row goes (she unsubscribed) and ben saves the endpoint.
+    await install(store, async () => {
+      await store.remove(anas.endpoint, 'ana');
+      await store.save(bens);
+    });
+    expect(await pushToActor('ana', MESSAGE)).toMatchObject({ removed: 0, removedEndpoints: [] });
+    expect(await store.listFor('ben')).toEqual([bens]);
+  });
+
+  test('an expired row refreshed (same keys, new expiry) while another send is in flight stays', async () => {
+    const store = memoryPushSubscriptionStore();
+    const live = record('a-live', await browserKeys());
+    const stale = {
+      ...record('b-expired', await browserKeys()),
+      expirationTime: NOW.getTime() - 1,
+    };
+    await store.save(live);
+    await store.save(stale);
+    const refreshed = { ...stale, expirationTime: NOW.getTime() + 86_400_000 };
+    await install(store, (path) => (path === 'a-live' ? store.save(refreshed) : Promise.resolve()));
+    expect(await pushToActor('ana', MESSAGE)).toEqual({
+      delivered: 1,
+      removed: 0,
+      refused: 0,
+      removedEndpoints: [],
+    });
+    expect(await store.listFor('ana')).toEqual([live, refreshed]);
+  });
+
+  test('nothing is deleted until every send is done, then in endpoint order', async () => {
+    const inner = memoryPushSubscriptionStore();
+    const log: string[] = [];
+    const store: PushSubscriptionStore = {
+      save: (row) => inner.save(row),
+      listFor: (actorId) => inner.listFor(actorId),
+      remove: (endpoint, actorId) => inner.remove(endpoint, actorId),
+      removeExact: (row) => {
+        log.push(`delete ${row.endpoint.slice(BASE.length + 1)}`);
+        return inner.removeExact?.(row) ?? expect.unreachable('memory implements removeExact');
+      },
+    };
+    for (const path of ['gone-a', 'live', 'gone-b']) {
+      await store.save(record(path, await browserKeys()));
+    }
+    await install(store, async (path) => void log.push(`send ${path}`));
+    await pushToActor('ana', MESSAGE);
+    expect(log).toEqual([
+      'send gone-a',
+      'send gone-b',
+      'send live',
+      'delete gone-a',
+      'delete gone-b',
+    ]);
   });
 });

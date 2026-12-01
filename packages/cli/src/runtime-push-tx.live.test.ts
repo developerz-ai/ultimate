@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { assert, defineConfig, probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
-import { withTransaction } from '@ultimat3/db';
+import { postgresClient, withTransaction } from '@ultimat3/db';
 import type { PushSubscriptionRecord, PushSubscriptionStore } from '@ultimat3/pwa';
 import { resetWebPush, webPushRuntime } from '@ultimat3/pwa';
 import { resolveServices } from './runtime-bindings';
@@ -133,6 +133,23 @@ describeLive('live · postgres · a push subscription lives and dies with its tr
       await store().save(record('committed'));
     });
     expect(await store().listFor('ana')).toEqual([record('committed')]);
+  });
+
+  // A transaction opened on ANOTHER database has no `x_push_subscriptions`: the save stays on this
+  // boot's pool rather than failing there, or landing where this store never lists.
+  test('inside a transaction on another database, the save lands on the boot database', async () => {
+    const shard = postgresClient({ url: url ?? '' });
+    try {
+      await withTransaction(
+        async () => {
+          await store().save(record('beside-a-shard'));
+        },
+        { client: shard },
+      );
+    } finally {
+      await shard.close();
+    }
+    expect(await store().listFor('ana')).toEqual([record('beside-a-shard')]);
   });
 
   test('outside a transaction nothing changes: the save lands on the pool', async () => {

@@ -9,7 +9,7 @@
 import type { AppConfig } from '@ultimat3/core';
 import { logger, PWA_PUSH_FIX, pushWired } from '@ultimat3/core';
 import type { DbClient } from '@ultimat3/db';
-import { currentTx, dbExecutor } from '@ultimat3/db';
+import { baseClient, currentTx, dbExecutor } from '@ultimat3/db';
 import type { PushSubscriptionStore, ResolvedVapidKeys } from '@ultimat3/pwa';
 import type { Env } from './runtime-bindings';
 
@@ -60,9 +60,20 @@ export async function selectWebPush(
 }
 
 /**
+ * The open transaction when it was opened on this boot's database — `baseClient()`, read per call:
+ * the ambient client `startDb` installed, the replicated pair when a standby is configured — else
+ * `client`. A transaction on another database (`withTransaction(fn, { client: shard })`) has no
+ * `x_push_subscriptions`, and a row saved there would be one this store never lists.
+ */
+function bootTxOr(client: DbClient): DbClient {
+  const tx = currentTx();
+  return tx !== undefined && tx.origin === baseClient() ? tx : client;
+}
+
+/**
  * Install the runtime over the boot's client; answers its release. `store` is `runtime.ts`'s
  * `pushSubscriptionStore` port; omitted, the Postgres store on the OPEN TRANSACTION's connection
- * (`currentTx() ?? client`), as the outbox beside it: a subscription saved by an action whose
+ * (`bootTxOr`), as the outbox beside it: a subscription saved by an action whose
  * transaction rolls back is gone with the rows the app wrote beside it, and a send's 404/410
  * removal inside a job's transaction commits with the job's own writes. Outside a transaction,
  * the boot's pool.
@@ -82,8 +93,7 @@ export async function installAppWebPush(
     });
   }
   return installWebPush({
-    store:
-      store ?? postgresPushSubscriptionStore({ executor: dbExecutor(() => currentTx() ?? client) }),
+    store: store ?? postgresPushSubscriptionStore({ executor: dbExecutor(() => bootTxOr(client)) }),
     keys: selection.resolved.keys,
     subject: selection.subject,
     pushHosts: selection.pushHosts,

@@ -11,8 +11,14 @@
 import { PwaPushEndpointHeldError, PwaPushSubscriptionInvalidError } from './errors';
 import type { PushSubscriptionRecord } from './push';
 
-/** Which row, exactly: its endpoint, its holder and the keys a message was encrypted for. */
-export type PushSubscriptionRef = Pick<PushSubscriptionRecord, 'endpoint' | 'actorId' | 'keys'>;
+/**
+ * Which row, exactly, as the sender read it: its endpoint, its holder, the keys a message was
+ * encrypted for and the expiry it was judged by — a re-subscribe changes keys or expiry.
+ */
+export type PushSubscriptionRef = Pick<
+  PushSubscriptionRecord,
+  'endpoint' | 'actorId' | 'keys' | 'expirationTime'
+>;
 
 export interface PushSubscriptionStore {
   /**
@@ -29,7 +35,8 @@ export interface PushSubscriptionStore {
    */
   remove(endpoint: string, actorId?: string): Promise<boolean>;
   /**
-   * Delete a subscription AS IT WAS READ: only while its row still holds that actor and those keys;
+   * Delete a subscription AS IT WAS READ: only while its row still holds that actor, those keys and
+   * that expiry;
    * `true` when a row went. The sender's answer to a 404/410 or an expiry — the keys are the ones the
    * message was encrypted for, so a browser that re-subscribed in between keeps its new
    * subscription. Both built-in stores implement it; a store without it gets `remove(endpoint)`
@@ -91,13 +98,14 @@ export function memoryPushSubscriptionStore(): PushSubscriptionStore {
       rows.delete(endpoint);
       return Promise.resolve(true);
     },
-    removeExact({ endpoint, actorId, keys }) {
+    removeExact({ endpoint, actorId, keys, expirationTime }) {
       const row = rows.get(endpoint);
       if (
         row === undefined ||
         row.actorId !== actorId ||
         row.keys.p256dh !== keys.p256dh ||
-        row.keys.auth !== keys.auth
+        row.keys.auth !== keys.auth ||
+        row.expirationTime !== expirationTime
       ) {
         return Promise.resolve(false);
       }

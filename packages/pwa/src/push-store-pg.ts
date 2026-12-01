@@ -39,10 +39,11 @@ where endpoint = $1 and ($2::text is null or actor_id = $2)
 returning endpoint
 `;
 
-/** The row as the sender read it: a re-subscribe in between changed its keys, and it stays. */
+/** The row as the sender read it: a re-subscribe in between changed keys or expiry, and it stays. */
 const SQL_PUSH_REMOVE_EXACT = `
 delete from x_push_subscriptions
 where endpoint = $1 and actor_id = $2 and p256dh = $3 and auth = $4
+  and expiration_time is not distinct from $5
 returning endpoint
 `;
 
@@ -99,12 +100,13 @@ export function postgresPushSubscriptionStore(
       const rows = await executor.query(SQL_PUSH_REMOVE, [endpoint, actorId ?? null]);
       return rows.length > 0;
     },
-    async removeExact({ endpoint, actorId, keys }) {
+    async removeExact({ endpoint, actorId, keys, expirationTime }) {
       const rows = await executor.query(SQL_PUSH_REMOVE_EXACT, [
         endpoint,
         actorId,
         keys.p256dh,
         keys.auth,
+        expirationTime,
       ]);
       return rows.length > 0;
     },

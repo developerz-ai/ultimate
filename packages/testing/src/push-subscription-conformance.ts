@@ -141,18 +141,22 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
     },
   },
   {
-    name: 'removeExact spares a row re-saved with new keys, and deletes the row as it was read',
+    name: 'removeExact deletes only the row as read: either key, the holder or the expiry changed spares it',
     async run(store) {
       if (store.removeExact === undefined) return; // optional: the sender falls back to remove()
       const s = scope();
-      const sentTo = s.record('a', s.ana);
-      await store.save(sentTo);
-      const renewed = s.record('a', s.ana, { keys: { p256dh: 'p-new', auth: 'a-new' } });
-      await store.save(renewed);
-      expect(await store.removeExact(sentTo)).toBe(false);
-      expect(await store.removeExact({ ...renewed, actorId: s.ben })).toBe(false);
-      expect(await store.listFor(s.ana)).toHaveLength(1);
-      expect(await store.removeExact(renewed)).toBe(true);
+      const read = s.record('a', s.ana, { expirationTime: AT + 1000 });
+      await store.save(read);
+      const changed = [
+        { ...read, keys: { ...read.keys, p256dh: 'p-other' } },
+        { ...read, keys: { ...read.keys, auth: 'a-other' } },
+        { ...read, actorId: s.ben },
+        { ...read, expirationTime: AT + 2000 },
+        { ...read, expirationTime: null },
+      ];
+      for (const stale of changed) expect(await store.removeExact(stale)).toBe(false);
+      expect(await store.listFor(s.ana)).toEqual([read]);
+      expect(await store.removeExact(read)).toBe(true);
       expect(await store.listFor(s.ana)).toEqual([]);
     },
   },

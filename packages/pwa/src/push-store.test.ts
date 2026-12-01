@@ -155,14 +155,16 @@ describe('unit · postgres push subscription store', () => {
         endpoint: 'https://p/a',
         actorId: 'ana',
         keys: { p256dh: 'p', auth: 'a' },
+        expirationTime: null,
       }),
     ).toBe(true);
     expect(calls.map((call) => call.params)).toEqual([
       ['https://p/a', 'ana'],
       ['https://p/a', null],
-      ['https://p/a', 'ana', 'p', 'a'],
+      ['https://p/a', 'ana', 'p', 'a', null],
     ]);
     expect(calls[0]?.sql).toContain('($2::text is null or actor_id = $2)');
     expect(calls[2]?.sql).toContain('actor_id = $2 and p256dh = $3 and auth = $4');
+    expect(calls[2]?.sql).toContain('expiration_time is not distinct from $5');
   });
 });
