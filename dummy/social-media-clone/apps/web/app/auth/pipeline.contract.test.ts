@@ -160,6 +160,18 @@ const FORM_POSTS = [
   { path: '/api/sessions/destroy', body: 'confirm=sign-out', lands: '/' },
 ] as const;
 
+/**
+ * Where a 303 lands: `null` unless it is a path on this site, and without the submission's id
+ * (`x_answer`), which names its flash cookie. Every other part of the target is compared.
+ */
+const landingOf = (response: Response): string | null => {
+  const location = response.headers.get('location');
+  if (location === null || !location.startsWith('/') || location.startsWith('//')) return null;
+  const to = new URL(location, ORIGIN);
+  to.searchParams.delete('x_answer');
+  return `${to.pathname}${to.search}`;
+};
+
 for (const form of FORM_POSTS) {
   contractTest(`${form.path} redirects a browser instead of printing JSON at it`, async () => {
     const response = await call(form.path, {
@@ -171,7 +183,7 @@ for (const form of FORM_POSTS) {
       path: form.path,
       status: 303,
     });
-    expect(response.headers.get('location')).toBe(form.lands);
+    expect(landingOf(response)).toBe(form.lands);
   });
 }
 
@@ -205,8 +217,8 @@ contractTest('a wrong password lands back on the form, its code in a flash', asy
     body: 'handle=user&password=not-the-password',
   });
   expect(response.status).toBe(303);
-  expect(response.headers.get('location')).toBe('/signin?next=%2Fmessages');
-  const flash = response.headers.getSetCookie().find((line) => line.startsWith('x_action_answer='));
+  expect(response.headers.get('location')).toStartWith('/signin?next=%2Fmessages&x_answer=');
+  const flash = response.headers.getSetCookie().find((line) => line.startsWith('x_action_answer_'));
   expect(decodeURIComponent(flash ?? '')).toContain('"code":"X_AUTH_CREDENTIALS_INVALID"');
   expect(decodeURIComponent(flash ?? '')).not.toContain('not-the-password');
 });

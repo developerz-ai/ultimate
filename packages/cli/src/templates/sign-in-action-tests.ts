@@ -52,7 +52,16 @@ const formPost = async ${signature} => {
       body: new URLSearchParams(fields),
     }),
   );
-  const landed = { status: response.status, location: response.headers.get('location') };
+  // The redirect carries the submission's id (\`?x_answer=\`), which names its flash cookie: where it lands is the rest.
+  // Only a path on this site is read that way; anything else is compared as written.
+  const to = response.headers.get('location');
+  const local = to !== null && to.startsWith('/') && !to.startsWith('//');
+  const where = local ? new URL(to, 'https://app.test') : null;
+  where?.searchParams.delete('x_answer');
+  const landed = {
+    status: response.status,
+    location: where === null ? to : \`\${where.pathname}\${where.search}\`,
+  };
   return { response, landed };
 };`;
 };

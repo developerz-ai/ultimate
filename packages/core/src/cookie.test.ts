@@ -3,7 +3,7 @@
 // had to rediscover that `decodeURIComponent('%')` throws on a client-authored value.
 
 import { describe, expect, test } from 'bun:test';
-import { readCookie, serializeSetCookie } from './cookie';
+import { readCookie, readCookies, serializeSetCookie } from './cookie';
 import { UltimateError } from './errors';
 
 describe('readCookie', () => {
@@ -57,6 +57,23 @@ function refusal(run: () => unknown): UltimateError {
   }
   return expect.unreachable('serializeSetCookie accepted input it must refuse');
 }
+
+describe('readCookies', () => {
+  test('every pair in the order sent, values decoded, a part with no = skipped', () => {
+    expect(readCookies('a=1; flag; b=%20x; a=2; c=%')).toEqual([
+      ['a', '1'],
+      ['b', ' x'],
+      ['a', '2'],
+      ['c', '%'],
+    ]);
+  });
+
+  test('no header, or one that is not a string, is no cookie', () => {
+    expect(readCookies(null)).toEqual([]);
+    expect(readCookies(undefined)).toEqual([]);
+    expect(readCookies(42 as unknown as string)).toEqual([]);
+  });
+});
 
 describe('serializeSetCookie', () => {
   test('the defaults are the ones auth already ships: Path=/, HttpOnly, Secure, SameSite=Lax', () => {

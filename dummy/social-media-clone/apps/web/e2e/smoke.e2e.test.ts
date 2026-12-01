@@ -29,8 +29,12 @@ const APP_ROOT = Bun.fileURLToPath(new URL('../../../', import.meta.url)).replac
 const noBrowser =
   (await findChrome(process.env)) === undefined && process.env['E2E_BROWSER_REQUIRED'] !== '1';
 
+// A native form's redirect carries its submission's id (`?x_answer=`), which names its flash
+// cookie: where it lands is the rest.
 const pathOf = (tab: E2eTab): Promise<unknown> =>
-  tab.evaluate('location.pathname + location.search');
+  tab.evaluate(
+    `(() => { const url = new URL(location.href); url.searchParams.delete('x_answer'); return url.pathname + url.search; })()`,
+  );
 
 describe.skipIf(noBrowser)('smoke: sign in and land where you were going', () => {
   let app: E2eApp;
