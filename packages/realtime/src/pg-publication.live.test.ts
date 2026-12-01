@@ -284,6 +284,32 @@ describe.skipIf(!ready)('live · the replicator ensures its publication', () => 
     },
   );
 
+  // `SET LOGGED` is refused for a foreign table, so the fix line says to replace it instead.
+  test('a partitioned entity with a foreign-table partition is refused, and not told SET LOGGED', async () => {
+    await sql.query('CREATE EXTENSION IF NOT EXISTS file_fdw');
+    await sql.query('DROP SERVER IF EXISTS x_pub_live_fdw CASCADE');
+    await sql.query('CREATE SERVER x_pub_live_fdw FOREIGN DATA WRAPPER file_fdw');
+    try {
+      await partitioned([]);
+      await sql.query(
+        `CREATE FOREIGN TABLE ${PARTED}_2026 PARTITION OF ${PARTED} ` +
+          "FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') SERVER x_pub_live_fdw " +
+          "OPTIONS (filename '/dev/null', format 'csv')",
+      );
+      await sql.query(`CREATE PUBLICATION ${PUBLICATION} FOR TABLE ${POSTS}, ${PARTED}`);
+      const failure = await boot([POSTS, PARTED]).then(
+        () => expect.unreachable('an entity with a foreign partition read as published'),
+        (error: unknown) => error as { code?: string; fix?: string },
+      );
+      expect(failure.code).toBe('X_REPLICATION_FAILED');
+      expect(JSON.stringify(failure)).toContain('foreign-table partitions');
+      expect(JSON.stringify(failure)).not.toContain('SET LOGGED');
+    } finally {
+      await sql.query(`DROP TABLE IF EXISTS ${PARTED}`);
+      await sql.query('DROP SERVER IF EXISTS x_pub_live_fdw CASCADE');
+    }
+  });
+
   test.skipIf(!schemaPublications)(
     'a partitioned child under a table only its schema publishes is covered: no ALTER',
     async () => {

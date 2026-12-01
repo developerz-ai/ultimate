@@ -47,7 +47,7 @@ export async function ensurePublication(
   );
   if (exists.length === 0) {
     const unloggedNew = await connection.query(unloggedBelowSql(tables));
-    if (unloggedNew.length > 0) throw unloggedPartitions(unloggedNew.map((row) => row[0] ?? ''));
+    if (unloggedNew.length > 0) throw unpublishablePartitions(unloggedNew);
     const create = `CREATE PUBLICATION ${publication} FOR TABLE ${tables.join(', ')}`;
     await attempt(connection, create, `no publication named "${publication}" exists`);
     logger.info('realtime.publication.created', { publication, tables });
@@ -58,8 +58,8 @@ export async function ensurePublication(
   const members = await connection.query(membersSql(publication, schemas, tables));
   // 'u' rows are not members: an entity with an UNLOGGED partition, whose rows that partition's
   // writes would never stream, whatever the publication carries.
-  const unlogged = members.filter((row) => row[1] === 'u');
-  if (unlogged.length > 0) throw unloggedPartitions(unlogged.map((row) => row[0] ?? ''));
+  const unlogged = members.filter((row) => row[1] === 'u' || row[1] === 'x');
+  if (unlogged.length > 0) throw unpublishablePartitions(unlogged);
   // Under `publish_via_partition_root` a partition below a covered table reaches the stream under
   // that ancestor's name, never its own: no ALTER changes that, so such an entity is refused.
   const remapped = new Set(members.filter((row) => row[1] === 't').map((row) => row[0]));
@@ -120,13 +120,15 @@ const membersSql = (publication: string, schemas: boolean, entities: readonly st
   `UNION ${unloggedBelowSql(entities)}`;
 
 /**
- * Each UNLOGGED partition below an entity, as `[partition, 'u']`. The entity itself is
- * publishable, but a row routed to that partition reaches no WAL, so its changes never stream.
+ * Each partition below an entity that Postgres cannot publish, as `[partition, kind]`: 'u' for an
+ * UNLOGGED one, 'x' for a foreign table. The entity itself is publishable, but a row routed to such
+ * a partition reaches no WAL, so its changes never stream.
  */
 const unloggedBelowSql = (entities: readonly string[]): string =>
-  "SELECT tree.relid::regclass::text, 'u' FROM unnest(ARRAY[" +
+  "SELECT tree.relid::regclass::text, CASE WHEN part.relkind = 'f' THEN 'x' ELSE 'u' END FROM unnest(ARRAY[" +
   entities.map((name) => `'${name}'`).join(', ') +
   ']::regclass[]) added, pg_partition_tree(added) tree ' +
+  'JOIN pg_class part ON part.oid = tree.relid ' +
   'WHERE tree.level > 0 AND NOT pg_relation_is_publishable(tree.relid)';
 
 /** Every partition below `tables` (validated identifiers), by `regclass` text. */
@@ -135,13 +137,30 @@ const descendantsSql = (tables: readonly string[]): string =>
   tables.map((name) => `'${name}'`).join(', ') +
   ']::regclass[]) added, pg_partition_tree(added) tree WHERE tree.level > 0';
 
-/** A partitioned entity whose UNLOGGED partition reaches no WAL: no publication change fixes it. */
-const unloggedPartitions = (partitions: readonly (string | null)[]): ReplicationFailedError =>
-  new ReplicationFailedError({
+/**
+ * A partitioned entity with a partition that reaches no WAL: no publication change fixes it. An
+ * UNLOGGED one can be made logged; a foreign table cannot (`SET LOGGED` is refused for it), so it
+ * is replaced.
+ */
+const unpublishablePartitions = (
+  rows: readonly (readonly (string | null)[])[],
+): ReplicationFailedError => {
+  const unlogged = rows.filter((row) => row[1] === 'u').map((row) => row[0] ?? '');
+  const foreign = rows.filter((row) => row[1] === 'x').map((row) => row[0] ?? '');
+  const parts = [
+    ...(unlogged.length > 0 ? [`UNLOGGED partitions (${unlogged.join(', ')})`] : []),
+    ...(foreign.length > 0 ? [`foreign-table partitions (${foreign.join(', ')})`] : []),
+  ];
+  const fixes = [
+    ...unlogged.map((name) => `ALTER TABLE ${name} SET LOGGED;`),
+    ...foreign.map((name) => `replace the foreign table ${name} with a regular partition;`),
+  ];
+  return new ReplicationFailedError({
     stage: 'preflight',
-    detail: `an entity table has UNLOGGED partitions (${partitions.join(', ')}): their writes reach no WAL, so no change to them ever streams`,
-    fix: `${partitions.map((name) => `ALTER TABLE ${name} SET LOGGED;`).join(' ')} -- as its owner, then restart the replicator`,
+    detail: `an entity table has ${parts.join(' and ')}: their writes reach no WAL, so no change to them ever streams`,
+    fix: `${fixes.join(' ')} -- as its owner, then restart the replicator`,
   });
+};
 
 /**
  * Entities a `publish_via_partition_root` publication sends under an ancestor's name: the
