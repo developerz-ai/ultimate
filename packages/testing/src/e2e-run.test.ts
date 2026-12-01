@@ -8,6 +8,8 @@ import { E2E_BROWSER_OPEN_MS } from './cdp-browser';
 import type { E2eApp } from './e2e-app';
 import { e2eApp, e2eBaseUrl, e2eBrowser } from './e2e-browser-handle';
 import type { E2eDriverOptions } from './e2e-driver';
+import { e2ePage } from './e2e-page';
+import { consoleMessages, markConsoleStart, pressKey, setViewport } from './e2e-page-input';
 import { startE2eRun } from './e2e-run';
 import { E2E_APP_STOP_MS } from './e2e-spawn';
 import { withFailureContext } from './failure-context';
@@ -17,7 +19,11 @@ afterEach(() => {
 });
 
 /** A browser whose page records every call and answers `evaluate` with `answer`. */
-function fakeBrowser(name: string, answer: () => Promise<unknown> = async () => 1) {
+function fakeBrowser(
+  name: string,
+  answer: () => Promise<unknown> = async () => 1,
+  extra: Record<string, unknown> = {},
+) {
   const calls: string[] = [];
   let closed = 0;
   const page = {
@@ -35,6 +41,7 @@ function fakeBrowser(name: string, answer: () => Promise<unknown> = async () => 
     offline: async (enabled: boolean) => {
       calls.push(`offline ${String(enabled)}`);
     },
+    ...extra,
   };
   const browser = {
     page,
@@ -141,6 +148,72 @@ describe('unit · one e2e run', () => {
     await page.offline?.(true);
     expect(page.url()).toBe('first:url');
     expect(first.calls).toEqual(['goto /a', 'evaluate 2', 'click #b', 'offline true']);
+  });
+
+  test('the optional members reach `setViewport`, `pressKey` and the console through the fixture, from the current browser', async () => {
+    const withTab = (name: string) => {
+      const log: string[] = [];
+      return {
+        log,
+        browser: fakeBrowser(name, async () => 1, {
+          viewport: async (size: { width: number; zoom?: number }) => {
+            log.push(`viewport ${String(size.width)} ${String(size.zoom)}`);
+          },
+          press: async (key: string) => {
+            log.push(`press ${key}`);
+          },
+          consoleMessages: () => [{ level: 'error', text: `${name} broke` }],
+          clearConsole: () => undefined,
+        }),
+      };
+    };
+    const first = withTab('first');
+    const second = withTab('second');
+    const run = harness([first.browser, second.browser]);
+    await startE2eRun(run.deps);
+    const port = run.installedOptions()?.page;
+    if (port === undefined) expect.unreachable('nothing was installed');
+    // What the run hands a test as `{ page }`.
+    const page = e2ePage({ page: port, baseUrl: 'http://localhost:4000' });
+    await setViewport(page, { width: 1280, height: 800, zoom: 2 });
+    await pressKey(page, '?');
+    expect(first.log).toEqual(['viewport 1280 2', 'press ?']);
+    expect((await consoleMessages(page)).map((m) => m.text)).toEqual(['first broke']);
+    // A deploy, then the relaunch before the next test: the same fixture drives the second browser.
+    await run.installedOptions()?.newBuild?.();
+    await run.hooks.before?.();
+    await pressKey(page, 'Tab');
+    expect(second.log).toEqual(['press Tab']);
+  });
+
+  test('markConsoleStart reaches the current browser: only what was printed after it is read', async () => {
+    const lines: { level: string; text: string }[] = [{ level: 'error', text: 'stale' }];
+    const run = harness([
+      fakeBrowser('first', async () => 1, {
+        consoleMessages: () => [...lines],
+        clearConsole: () => {
+          lines.length = 0;
+        },
+      }),
+    ]);
+    await startE2eRun(run.deps);
+    const port = run.installedOptions()?.page;
+    if (port === undefined) expect.unreachable('nothing was installed');
+    const page = e2ePage({ page: port, baseUrl: 'http://localhost:4000' });
+    expect((await consoleMessages(page)).map((m) => m.text)).toEqual(['stale']);
+    await markConsoleStart(page);
+    lines.push({ level: 'error', text: 'fresh' });
+    expect((await consoleMessages(page)).map((m) => m.text)).toEqual(['fresh']);
+  });
+
+  test('a member the current browser lacks stays absent, so the fixture refuses by name', async () => {
+    const run = harness([fakeBrowser('bare')]);
+    await startE2eRun(run.deps);
+    const port = run.installedOptions()?.page;
+    if (port === undefined) expect.unreachable('nothing was installed');
+    const page = e2ePage({ page: port, baseUrl: 'http://localhost:4000' });
+    const refused = await pressKey(page, 'Tab').catch((error: unknown) => error);
+    expect((refused as { code?: string }).code).toBe('X_TEST_FIXTURE_UNAVAILABLE');
   });
 
   test('a deploy restarts the app with a new build id, and the next test gets a new browser', async () => {

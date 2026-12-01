@@ -11,7 +11,7 @@ import type { E2eApp } from './e2e-app';
 import { E2E_APP_STOP_MS } from './e2e-app';
 import { e2eBrowser, publishE2eRun, republishE2eBrowser } from './e2e-browser-handle';
 import type { E2eDriverOptions } from './e2e-driver';
-import type { E2eBrowserPage } from './e2e-page';
+import type { AxTreeRequest, E2eBrowserPage } from './e2e-page';
 import { answersWithin } from './e2e-probe';
 import { setFailureContext } from './failure-context';
 
@@ -65,14 +65,29 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
   // Installed ONCE, over a page that delegates to whichever browser is current: an `e2eTest` body
   // is bound to its fixtures when the file DEFINES it, so reinstalling on a relaunch would leave
   // every test defined before it driving a closed browser.
-  const current: E2eBrowserPage = {
+  const delegating = {
     url: () => browser.page.url(),
-    goto: (url, options) => browser.page.goto(url, options),
-    evaluate: (expression) => browser.page.evaluate(expression),
-    click: (selector) => browser.page.click(selector),
-    offline: (enabled) => browser.page.offline(enabled),
-    accessibilityTree: (request) => browser.page.accessibilityTree(request),
+    goto: (url: string, options?: { readonly timeout?: number | undefined }) =>
+      browser.page.goto(url, options),
+    evaluate: (expression: string) => browser.page.evaluate(expression),
+    click: (selector: string) => browser.page.click(selector),
+    offline: (enabled: boolean) => browser.page.offline(enabled),
+    accessibilityTree: (request: AxTreeRequest) => browser.page.accessibilityTree(request),
   };
+  // The members the port declares OPTIONAL are read through getters, off whichever browser is
+  // current: one this browser's page lacks stays absent here too, so `setViewport` and `pressKey`
+  // refuse by name instead of calling a no-op, and a relaunch switches pages under tests already
+  // bound to this one. Defined, not written as getters in the literal: an optional member typed
+  // `| undefined` would change the port's public type for every implementer.
+  const current: E2eBrowserPage = Object.defineProperties(delegating, {
+    press: { enumerable: true, get: () => browser.page.press?.bind(browser.page) },
+    viewport: { enumerable: true, get: () => browser.page.viewport?.bind(browser.page) },
+    consoleMessages: {
+      enumerable: true,
+      get: () => browser.page.consoleMessages?.bind(browser.page),
+    },
+    clearConsole: { enumerable: true, get: () => browser.page.clearConsole?.bind(browser.page) },
+  });
   const uninstall = deps.install({ page: current, baseUrl: app.base, newBuild });
 
   // A browser that stopped answering takes every later suite down with it, one call deadline per
