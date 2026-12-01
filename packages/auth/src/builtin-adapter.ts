@@ -22,13 +22,14 @@ import type {
 } from './adapter';
 import {
   type Row,
+  SESSION_WITH_USER_COLUMNS,
+  sessionWithUserOf,
   text,
   toAccount,
   toApiKey,
   toSession,
   toUser,
   toVerification,
-  unprefixed,
 } from './builtin-adapter-rows';
 import { usersUniqueViolation } from './builtin-adapter-violation';
 import { authWriteFailed } from './errors';
@@ -302,23 +303,16 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   /**
-   * The session's columns aliased `s_*`, because both tables have an `id` and a `created_at`; the
-   * user's arrive under their own names. A left join, so a session that outlived its user still
-   * comes back — `authenticate` deletes it, exactly as it does after the two-read path.
+   * One statement: the session and its user, every column aliased (`SESSION_WITH_USER_COLUMNS`). A
+   * left join, so a session that outlived its user still comes back — `authenticate` deletes it,
+   * exactly as it does after the two-read path.
    */
   async getSessionWithUser(id: string): Promise<SessionWithUser | null> {
     const row = await this.#db.one<Row>(sql`
-      select s.id as s_id, s.user_id as s_user_id, s.token_hash as s_token_hash,
-             s.created_at as s_created_at, s.absolute_expires_at as s_absolute_expires_at,
-             s.last_seen_at as s_last_seen_at, s.ip as s_ip, s.user_agent as s_user_agent,
-             s.mfa_satisfied as s_mfa_satisfied, u.*
+      select ${SESSION_WITH_USER_COLUMNS}
         from x_sessions s left join x_users u on u.id = s.user_id
        where s.id = ${id}`);
-    if (row === null) return null;
-    return {
-      session: toSession(unprefixed(row, 's_')),
-      user: row['id'] === null || row['id'] === undefined ? null : toUser(row),
-    };
+    return row === null ? null : sessionWithUserOf(row);
   }
 
   async deleteSessionsCreatedBefore(before: Date): Promise<number> {
