@@ -305,6 +305,17 @@ export function mcpClient(options: McpClientOptions): McpClient {
     }
   };
 
+  /** Whether the server answers `server/discover`, which every modern server must. */
+  const speaksModern = async (signal: AbortSignal | undefined): Promise<boolean> => {
+    try {
+      await rpc('server/discover', {}, signal);
+      return true;
+    } catch (error) {
+      if (isUltimateError(error) && error.code === 'X_ABORTED') throw error;
+      return false;
+    }
+  };
+
   /** The era, decided once per client: modern unless the server refuses it. */
   const call = async (
     method: string,
@@ -322,6 +333,13 @@ export function mcpClient(options: McpClientOptions): McpClient {
         if (!(error instanceof McpRemoteRefusedError) || !eraRefusal(error)) throw error;
         // A sibling's first call settled the era while this one was out: its answer stands.
         if (state.era === 'modern') throw error;
+        // `-32602` is also a modern server's answer to the call's own params (a tool it lacks):
+        // the mandatory `server/discover` tells the two apart before any legacy handshake.
+        if (contentRefusal(error, method)) {
+          if (await speaksModern(signal)) state.era = 'modern';
+          // Answered, or settled modern by a sibling while the probe was out: the refusal stands.
+          if (state.era === 'modern') throw error;
+        }
       }
     }
     if (state.era === undefined) {
@@ -427,6 +445,15 @@ function remoteTool(raw: Record<string, unknown>): RemoteTool {
  */
 const ERA_RPC_CODES: ReadonlySet<number> = new Set([-32022, -32601, -32600, -32602]);
 const ERA_STATUSES: ReadonlySet<number> = new Set([400, 404, 405]);
+
+/** A `-32602` (invalid params) to a call other than discovery: it may be about the call alone. */
+function contentRefusal(error: McpRemoteRefusedError, method: string): boolean {
+  return (
+    method !== 'server/discover' &&
+    error.meta?.['failure'] === 'rpc' &&
+    error.meta?.['rpcCode'] === -32602
+  );
+}
 
 function eraRefusal(error: McpRemoteRefusedError): boolean {
   const failure = error.meta?.['failure'];

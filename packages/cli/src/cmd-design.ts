@@ -16,7 +16,7 @@ import type { DesignDriverFor } from './cmd-design-capture';
 import { DESIGN_DIR, DESIGN_VIEWPORTS } from './cmd-design-paths';
 import { type ResearchOutcome, researchDesign, researchJson } from './cmd-design-run';
 import { designSpec } from './cmd-design-spec';
-import { loadThemeHost } from './cmd-design-theme';
+import { loadThemeHost, type ThemeHost } from './cmd-design-theme';
 import { designHostPolicy, readDesignAllowHosts } from './cmd-design-url';
 import type { CliCommand, CommandContext } from './command';
 import { BadFlagError, MissingPositionalError } from './errors';
@@ -61,6 +61,8 @@ export interface DesignRunInput {
   readonly driver?: ((viewport: ShotViewport) => Promise<ShotDriver>) | undefined;
   readonly resolve?: DialResolve | undefined;
   readonly trustedHosts?: readonly string[] | undefined;
+  /** The theme tables' loader: `@ultimat3/ui`, imported only once a page is captured. */
+  readonly loadThemeHost?: (() => Promise<ThemeHost | undefined>) | undefined;
   /** `ui.research`'s cancellation: no browser is launched, and nothing published, after it. */
   readonly signal?: AbortSignal | undefined;
 }
@@ -97,7 +99,7 @@ export async function runDesignResearch(input: DesignRunInput): Promise<Research
     ),
     policy: designHostPolicy({ resolve: input.resolve, trustedHosts: input.trustedHosts }),
     driverFor,
-    themeHost: await loadThemeHost(),
+    themeHost: input.loadThemeHost ?? (() => loadThemeHost()),
     now: () => new Date(),
     signal: input.signal,
   });

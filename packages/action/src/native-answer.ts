@@ -14,6 +14,15 @@ export interface ActionRefusal {
   readonly code: string;
   readonly status: number;
   readonly issues: readonly ActionAnswerIssue[];
+  /**
+   * This post's submission id: the one `ctx.submission.id` holds in the handler, and, when the post
+   * lands on a path on this site, the redirect carries as `?x_answer=`, the flash cookie ends in,
+   * and `useSubmissionId()` reads on the page that follows (a landing on another origin carries
+   * neither the id nor a flash, and has no page of ours to read it). Always set by the framework; typed optional so an `ActionRefusal` built by hand
+   * (a test) need not carry one. A refusal by the input schema runs no handler, so this is the one
+   * place such a refusal can learn it.
+   */
+  readonly submission?: string;
 }
 
 /**
@@ -103,6 +112,11 @@ export async function answerNatively(
   const id = newSubmissionId();
   let output: unknown;
   try {
+    // The handler runs as an answer to THIS post: `ctx.submission.id` is the id the redirect will
+    // carry. Set on the request's own context, which the handler reads, and not on a derived child:
+    // a child does not carry the request's slots, and `setRedirect()`, a cookie and a header read
+    // would all refuse inside one. Every call that is not a native post never reaches this line.
+    req.ctx.submission = { id };
     output = await call();
   } catch (error) {
     const facts = factsOf(error);
@@ -111,7 +125,12 @@ export async function answerNatively(
     takeRedirect(req.ctx);
     const issues =
       typeof error === 'object' && error !== null ? answerIssues(Reflect.get(error, 'issues')) : [];
-    const chosen = native.refusal?.({ code: facts.code, status: facts.status, issues });
+    const chosen = native.refusal?.({
+      code: facts.code,
+      status: facts.status,
+      issues,
+      submission: id,
+    });
     const to = chosen === undefined ? formPage(req) : landing(chosen, req.url);
     if (to === undefined) throw error;
     return answered(to, id, 303, {

@@ -395,6 +395,21 @@ test('the vendor map renders', async () => {
 
 An entry covers the reads after the call and ends with the test; a blank `because` is refused, as in `e2eTest`. Each `goto` now spends five CDP deadlines, not three (`E2E_GOTO_MS`), for the audit's two reads. Source: `packages/testing/src/e2e-a11y.ts` (rules), `e2e-a11y-run.ts` (one test's run), `e2e-a11y-tabs.ts` (raw tabs), `ax-node.ts` (the tree reader).
 
+## A real click: `pointerClick`
+
+`As of 2026-12`. `e2eBrowser().page.pointerClick(selector)` moves a real pointer onto the element, presses and releases it through `Input.dispatchMouseEvent`, so the browser hit-tests the press as a person's would. Two things decide where it lands. The actionability check comes first: it scrolls the element to the middle of the window and waits, up to the load timeout, until its rect is the same on two consecutive frames and a point of it hits the element or something inside it, and it presses the first sampled point that does (the middle when that hits, else a quarter of it). After the pointer's own move it checks again, keeping the pointer's point while it still hits (a `mouseenter` menu can open over the target). When every sampled point is covered (an overlay, a modal) it is `X_CDP_TIMEOUT` naming what covers it, and nothing is pressed; the click never reaches the overlay.
+
+| Case | What it does |
+|---|---|
+| hidden at first, replaced by a render, pushed out of the window (again and again), taller than the window | scrolled to again whenever it regains a box, is a new node, or leaves the window; the part of it that shows is pressed |
+| wraps over several lines, a clip-path, a transform's empty corner | points of each visible fragment are hit-tested in turn (its middle, then each quarter); the first that lands on the target is pressed |
+| inside a scroll pane or other clipping ancestor | the point is chosen inside the part the ancestors show |
+| covered | refused, naming the element that covers it (`<div#overlay.veil>`); an `<iframe>` over it is named with the limit below |
+| never stops moving (an animation) | refused: `it kept moving … (an animation that does not end: wait for it, or turn it off in the test)` |
+| inside an iframe or an open shadow root, or an iframe itself | **not supported** (a press on an iframe goes into its document, so it is refused, naming it): a selector searches the top document only. A selector that matches nothing on a page that has either says so (`this page has an iframe and an open shadow root: a selector searches the top document only, never inside them`) |
+
+Clipping is read from each ancestor's `overflow` (anything but `visible`) and its client box, which can clip more than the browser does (a `position: fixed` or absolutely positioned target is not clipped by a non-positioned ancestor). That is safe in one direction only: a point is pressed only when the hit test lands on the target, but a target whose only hittable part lies in the extra-clipped area is refused as covered, naming what the tried points hit, and a part nothing shows falls back to the whole box.
+
 ## Passkeys and a second person in the e2e browser
 
 `As of 2026-11`. Two free functions over the harness's own objects — `e2eBrowser()` in an app's e2e suite, `openE2eBrowser()` beside it — never a member a hand-rolled tab would lack:

@@ -192,11 +192,25 @@ export function parseActionAnswer(raw: string | null): ActionAnswer | null {
  * `null`. A scope derived inside a request is still that request, so it refuses (`X_NO_REQUEST`)
  * rather than answer `null` and leave the flash set.
  */
-const submissionOf = (): string | null => {
+function submissionOf(): string | null {
   if (!hasRequest()) return null;
   const id = useRequestContext().url.searchParams.get(ACTION_ANSWER_PARAM);
   return id !== null && SUBMISSION_ID.test(id) ? id : null;
-};
+}
+
+/**
+ * The id of the native submission this page follows, or `null`: the `x_answer` its URL carries, the
+ * same value the handler saw as `ctx.submission.id` and `native.refusal` as `refusal.submission`.
+ * It is how a page reads app state keyed to a submission (a typed-values echo) without a second id
+ * or query parameter of its own. Unlike `useActionAnswer` it reads and clears nothing, so a page may
+ * ask any number of times. `null` for a URL with no id or one that is not an id's shape, and outside
+ * a request. It reads the request's URL, so like `useActionAnswer` it needs the request's own
+ * context: inside a scope derived from it (`withChildContext`) it is `X_NO_REQUEST`, not `null`. Nothing proves the framework minted the id (a URL can name any), so state keyed to it
+ * is a hint for the page to draw, never an authenticated fact.
+ */
+export function useSubmissionId(): string | null {
+  return submissionOf();
+}
 
 /**
  * The answer the last native form submission left, read ONCE: the cookie is cleared on read.

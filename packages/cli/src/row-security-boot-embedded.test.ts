@@ -11,6 +11,7 @@ import {
   setDbClient,
   setTransactionSettings,
   sql,
+  withTransaction,
 } from '@ultimat3/db';
 import { armRowSecurity } from './row-security-boot';
 
@@ -46,6 +47,35 @@ describe('armRowSecurity · embedded', () => {
       await undo();
       const role = await client.one<{ role: string }>(sql`select current_user as role`);
       expect(role?.role).not.toBe('x_app');
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
+    'armed, a statement through the client inside a transaction joins it: one session, no wait',
+    async () => {
+      // A table of its own, so the test runs alone too.
+      await client.execute(raw('create table joins (id int primary key, org_id uuid not null)'));
+      for (const statement of enableRowSecuritySql('joins', 'org_id', 'uuid')) {
+        await client.execute(raw(statement));
+      }
+      await client.execute(raw(`insert into joins values (1, '${A}'), (2, '${B}')`));
+      setDbClient(client);
+      const undo = await armRowSecurity(true, { embedded: true });
+      setTransactionSettings(() => ({ 'x.tenant': A }));
+      // Held before the transaction, as an adapter holds its client: not `db()` inside it.
+      const held = db();
+      try {
+        const counted = withTransaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(${1})`);
+          return (await held.one<{ n: number }>(sql`select count(*)::int as n from joins`))?.n;
+        });
+        // A statement queued behind the transaction holding the one session never answers: on
+        // that regression this test ends at its own timeout.
+        expect(await counted).toBe(1);
+      } finally {
+        await undo();
+      }
     },
     PGLITE_BOOT_MS,
   );

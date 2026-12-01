@@ -154,6 +154,50 @@ describe('cdpE2eTab', () => {
     expect((thrown as { cause?: string }).cause).toContain('no element');
   });
 
+  test('click hands the selector to the page as data, whatever characters it holds', async () => {
+    const expressions: string[] = [];
+    const connection: CdpConnection = {
+      send(method, params): Promise<CdpResult> {
+        if (method === 'Target.createTarget') return Promise.resolve({ result: { targetId: 't' } });
+        if (method === 'Target.attachToTarget') {
+          return Promise.resolve({ result: { sessionId: 's' } });
+        }
+        if (method === 'Runtime.evaluate') {
+          expressions.push(String((params as { expression?: unknown } | undefined)?.expression));
+          return Promise.resolve({ result: { result: { value: true } } });
+        }
+        return Promise.resolve({ result: {} });
+      },
+      once: () => Promise.resolve(true),
+      on: () => () => undefined,
+      close: () => undefined,
+    };
+    const page = tabOn(connection);
+    const selectors = ['#plain', `[data-x="a'b"]`, '"); globalThis.pwned = 1; ("', 'a\\"\u2028b'];
+
+    for (const selector of selectors) {
+      expressions.length = 0;
+      await page.click(selector);
+      expect(expressions).toHaveLength(1);
+      const asked: string[] = [];
+      const document = {
+        querySelector: (given: string) => {
+          asked.push(given);
+          return { click: () => undefined };
+        },
+      };
+      // Runs the exact expression the page would: the selector must arrive intact and nothing else
+      // may run.
+      const ran = new Function('document', 'source', 'return eval(source)')(
+        document,
+        expressions[0],
+      );
+      expect(ran).toBe(true);
+      expect(asked).toEqual([selector]);
+    }
+    expect((globalThis as { pwned?: unknown }).pwned).toBeUndefined();
+  });
+
   test('offline() is the session’s switch, forwarded — never a page-only condition', async () => {
     const { connection } = fakeConnection();
     const recorded: boolean[] = [];

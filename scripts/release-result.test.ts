@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { tempTree } from '../packages/testing/src/temp-tree';
 import { parseScriptArgs } from './lib/args';
+import { blobId } from './lib/changelog-fragment-release';
 import type { RunResult } from './lib/run';
 import { type ReleaseDeps, releaseResult } from './release';
 
@@ -46,6 +47,16 @@ async function seed(root: string, input: { core?: string; index?: string } = {})
   await Bun.write(`${root}/docs/changelog/1.2.0.md`, '## 1.2.0 - 2026-08-10\n\n- first\n');
 }
 
+/** The cleanup's git lines for one promoted note, committed as `text`, each answered as done. */
+const removes = (path: string, text: string): Readonly<Record<string, string>> => ({
+  [`git --literal-pathspecs ls-files -z -s -- ${path}`]: indexed([path, text]),
+  [`git --literal-pathspecs rm -q --cached -- ${path}`]: '',
+});
+
+/** `ls-files -z -s` for fragments committed as written. */
+const indexed = (...entries: readonly (readonly [string, string])[]): string =>
+  entries.map(([path, text]) => `100644 ${blobId(text)} 0\t${path}\0`).join('');
+
 const answer = (command: readonly string[], ok: boolean, output = ''): RunResult => ({
   command,
   code: ok ? 0 : 1,
@@ -61,8 +72,10 @@ interface Script {
   upstream?: string;
   log?: string;
   gh?: string;
-  /** `git ls-files -z -- .changes`: the fragments git tracks, NUL-delimited. */
+  /** `git ls-files -z -s -- .changes`: the fragments git tracks, with their blob ids. */
   tracked?: string;
+  /** Any other git line, answered as written: `hash-object`, `cat-file` and `rm` of a fragment. */
+  git?: Readonly<Record<string, string>>;
 }
 
 /** git and gh by table: an absent row is a command that failed. */
@@ -73,7 +86,8 @@ function scripted(script: Script): { deps: Omit<ReleaseDeps, 'root'>; ran: strin
     'git branch --show-current': script.branch,
     'git rev-parse --abbrev-ref @{upstream}': script.upstream,
     'git log --pretty=format:%s v1.2.0..HEAD': script.log,
-    'git ls-files -z -- .changes': script.tracked,
+    'git ls-files -z -s -- .changes': script.tracked,
+    ...script.git,
   };
   return {
     ran,
@@ -257,7 +271,11 @@ describe('releaseResult · the bump', () => {
     await seed(tree.path, { core: '1.1.0' });
     // A pending note waits in .changes/ (#1484): promoted with [Unreleased], then removed.
     await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
-    const { deps } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\0' });
+    const { deps, ran } = scripted({
+      ...CLEAN,
+      tracked: indexed(['.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n']),
+      git: removes('.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n'),
+    });
     const result = await releaseResult(parseScriptArgs(['--version', '1.3.0']), {
       ...deps,
       root: tree.path,
@@ -277,9 +295,37 @@ describe('releaseResult · the bump', () => {
     const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
     expect(notes).toContain('a thing.');
     expect(notes).toContain('### Fixed\n\n- a fragment fix.');
-    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
+    // Removed by git, staged for the release commit: HEAD still holds it.
+    expect(ran).toContain('git --literal-pathspecs rm -q --cached -- .changes/7-fragment.md');
+    const removed = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
+    expect(removed).toContain('git --literal-pathspecs checkout HEAD -- <path>');
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
+  });
+
+  // A `text eol=crlf` checkout (or any clean filter) holds other bytes than the blob: git's clean
+  // conversion vouches for the file, and the release notes carry the text git holds.
+  test('a fragment whose file differs from its blob only by git clean conversion promotes the committed text', async () => {
+    await using tree = tempTree('release-result-');
+    await seed(tree.path);
+    const onDisk = '### Fixed\r\n\r\n- a fix, $Id: as checked out $\r\n';
+    const committed = '### Fixed\n\n- a fix, $Id$\n';
+    await Bun.write(`${tree.path}/.changes/7-fragment.md`, onDisk);
+    const id = blobId(committed);
+    const { result, ran } = await release(tree.path, ['--version', '1.3.0'], {
+      ...CLEAN,
+      tracked: indexed(['.changes/7-fragment.md', committed]),
+      git: {
+        'git hash-object --stdin --path=.changes/7-fragment.md': id,
+        [`git --no-replace-objects cat-file blob ${id}`]: committed,
+        ...removes('.changes/7-fragment.md', committed),
+      },
+    });
+    expect(result.findings?.map((one) => one.code)).not.toContain('X_CHANGELOG_FRAGMENT_INVALID');
+    const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
+    expect(notes).toContain('- a fix, $Id$');
+    expect(notes).not.toContain('as checked out');
+    expect(ran).toContain('git --literal-pathspecs rm -q --cached -- .changes/7-fragment.md');
   });
 
   // A malformed fragment is skipped by the fold: promoting the rest and deleting both lost a note.
@@ -288,7 +334,10 @@ describe('releaseResult · the bump', () => {
     await seed(tree.path);
     await Bun.write(`${tree.path}/.changes/1-good.md`, '### Fixed\n\n- a good fix.\n');
     await Bun.write(`${tree.path}/.changes/2-bad.md`, '### Fixes\n\n- a typo in the type.\n');
-    const tracked = '.changes/1-good.md\0.changes/2-bad.md\0';
+    const tracked = indexed(
+      ['.changes/1-good.md', '### Fixed\n\n- a good fix.\n'],
+      ['.changes/2-bad.md', '### Fixes\n\n- a typo in the type.\n'],
+    );
     const { result, codes } = await release(tree.path, ['--version', '1.3.0'], {
       ...CLEAN,
       tracked,
@@ -306,7 +355,10 @@ describe('releaseResult · the bump', () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
     await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
-    const { deps, ran } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\0' });
+    const { deps, ran } = scripted({
+      ...CLEAN,
+      tracked: indexed(['.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n']),
+    });
     const finding = { code: 'X_LOCKFILE_STALE', cause: 'no lockfile', fix: 'bun install' };
     const result = await releaseResult(parseScriptArgs(['--bump', 'minor', '--rehearse']), {
       ...deps,

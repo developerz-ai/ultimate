@@ -2,9 +2,16 @@
 // lands back with its code readable by the next render, and a fetch of the same action is unchanged.
 
 import { describe, expect, test } from 'bun:test';
-import { defineError } from '@ultimat3/core';
+import { defineError, userActor } from '@ultimat3/core';
 import type { HttpConfig } from '@ultimat3/http';
-import { defineHttpConfig, httpServer, unauthenticated } from '@ultimat3/http';
+import {
+  defineHttpConfig,
+  httpServer,
+  setCookie,
+  setRedirect,
+  unauthenticated,
+  useRequestHeader,
+} from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { AnyAction } from './action';
@@ -234,6 +241,117 @@ describe('native: never a 303 off this origin', () => {
       FORM,
     );
     expect(locationOf(response)).toBe('/posts/new');
+  });
+});
+
+describe('native: the submission id reaches the handler and the refusal path', () => {
+  /** An action whose handler and refusal() record the submission id they were handed. */
+  const recording = (seen: { handler: (string | undefined)[]; refusal: (string | undefined)[] }) =>
+    action({
+      input: t.object({ title: t.string.min(3) }),
+      output: t.object({ id: t.string }),
+      policy: allow(),
+      native: {
+        success: () => '/done',
+        refusal: (refusal) => {
+          seen.refusal.push(refusal.submission);
+          return '/posts/new';
+        },
+      },
+      handle: ({ input, ctx }) => {
+        seen.handler.push(ctx.submission?.id);
+        if (input.title === 'taken') throw new TakenError();
+        return { id: input.title };
+      },
+    }).named('createPost');
+
+  test('a success: the handler sees the id the redirect and the cookie name carry', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const response = await post(recording(seen), 'title=hello', FORM);
+    const id = submissionOf(response);
+    expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(seen.handler).toEqual([id ?? undefined]);
+    expect(
+      response.headers.getSetCookie().some((c) => c.startsWith(`${ACTION_ANSWER_COOKIE}_${id}=`)),
+    ).toBe(true);
+  });
+
+  test('a refusal by the handler: the handler and refusal() see that same id', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const response = await post(recording(seen), 'title=taken', FORM);
+    const id = submissionOf(response);
+    // A redirect that carries no id would let two callbacks that saw none agree: it carries one.
+    expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(seen.handler).toEqual([id ?? undefined]);
+    expect(seen.refusal).toEqual([id ?? undefined]);
+  });
+
+  test('a refusal by the input schema runs no handler, and refusal() still sees the id', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const response = await post(recording(seen), 'title=no', FORM);
+    expect(seen.handler).toEqual([]);
+    const id = submissionOf(response);
+    expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(seen.refusal).toEqual([id ?? undefined]);
+  });
+
+  test('two submissions each see their own id', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const first = await post(recording(seen), 'title=one', FORM);
+    const second = await post(recording(seen), 'title=two', FORM);
+    expect(seen.handler).toEqual([
+      submissionOf(first) ?? undefined,
+      submissionOf(second) ?? undefined,
+    ]);
+    expect(seen.handler[0]).not.toBe(seen.handler[1]);
+  });
+
+  test('the handler keeps the request: setRedirect, setCookie and a header read still work beside ctx.submission', async () => {
+    const seen = { id: undefined as string | undefined, referer: null as string | null };
+    const target = action({
+      input: t.object({ title: t.string.min(3) }),
+      output: t.object({ id: t.string }),
+      policy: allow(),
+      native: { success: () => '/ignored' },
+      handle: ({ input, ctx }) => {
+        seen.id = ctx.submission?.id;
+        seen.referer = useRequestHeader('referer');
+        setCookie('seen', 'yes');
+        // The sign-in's `next`: the one thing success(output) cannot see.
+        setRedirect('/next?x=1');
+        return { id: input.title };
+      },
+    }).named('createPost');
+    const response = await post(target, 'title=hello', FORM);
+    expect(response.status).toBe(303);
+    expect(locationOf(response)).toBe('/next?x=1');
+    expect(submissionOf(response)).toBe(seen.id ?? null);
+    expect(seen.referer).toBe('http://dev.test/posts/new');
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('seen=yes'))).toBe(true);
+  });
+
+  test('a JSON call to the same action has no submission, nor does a direct call', async () => {
+    // Whether the context HAS the key, not just what it reads: `submission: undefined` is a key.
+    const keys: boolean[] = [];
+    const target = action({
+      input: t.object({ title: t.string.min(3) }),
+      output: t.object({ id: t.string }),
+      policy: allow(),
+      native: { success: () => '/done' },
+      handle: ({ input, ctx }) => {
+        keys.push('submission' in ctx);
+        return { id: input.title };
+      },
+    }).named('createPost');
+    const json = await post(target, JSON.stringify({ title: 'hello' }), {
+      'content-type': 'application/json',
+    });
+    expect(json.status).toBe(200);
+    await target.as(userActor({ id: 'u1' }), { title: 'direct' });
+    expect(keys).toEqual([false, false]);
+    // The same action, answered natively, does have it: the check is not vacuous.
+    await post(target, 'title=native', FORM);
+    expect(keys).toEqual([false, false, true]);
   });
 });
 

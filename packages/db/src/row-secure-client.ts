@@ -181,16 +181,26 @@ export function rowSecureClientWithReach<C extends DbClient>(
   });
 }
 
-/** A reserved connection whose every send is shown to `observe` first, then sent as it came. */
+/**
+ * `connection` itself, its three sends now shown to `observe` first. The same object, never a
+ * stand-in: the client that reserved it knows a transaction's statements by the connection's
+ * identity (PGlite's one session lets only its own pin past the turn queue), so a proxy in its place
+ * left every statement the app sent through the client inside that transaction waiting forever.
+ */
 function observed(connection: DbConnection, observe: (text: string) => void): DbConnection {
-  return new Proxy(connection, {
-    get(target, property, receiver) {
-      const member = Reflect.get(target, property, receiver);
-      if (!SENDS.has(property) || typeof member !== 'function') return member;
-      return (fragment: SqlFragment) => {
-        observe(fragment.text);
-        return Reflect.apply(member, target, [fragment]);
-      };
+  const { query, one, execute } = connection;
+  return Object.assign(connection, {
+    query: <T>(fragment: SqlFragment) => {
+      observe(fragment.text);
+      return query.call(connection, fragment) as Promise<readonly T[]>;
+    },
+    one: <T>(fragment: SqlFragment) => {
+      observe(fragment.text);
+      return one.call(connection, fragment) as Promise<T | null>;
+    },
+    execute: (fragment: SqlFragment) => {
+      observe(fragment.text);
+      return execute.call(connection, fragment);
     },
   });
 }

@@ -106,7 +106,13 @@ export async function splitCall(
     return host.refuse(
       id,
       action,
-      new McpUserConfirmationRequiredError({ resource, action }),
+      new McpUserConfirmationRequiredError({
+        resource,
+        action,
+        params: lifted.params,
+        // Every other top-level argument the caller sent: the dispatcher's declared envelope fields.
+        extra: args,
+      }),
       caller,
     );
   }

@@ -242,7 +242,13 @@ the action, and for a refusal its `code` and each issue's `path`/`rule`/`params`
 The next page reads it once, in `load`, with `useActionAnswer(action | name?)` — `null` with no
 request at all (the `llms.txt` build runs `load` with none); inside a context derived from a
 request it is `X_NO_REQUEST`, never a `null` that leaves the flash set. A `fetch`, the typed
-client, MCP and `.job()` are answered exactly as before. A `page.tsx` form posting to an action
+client, MCP and `.job()` are answered exactly as before. The post's id is handed on, so an app can
+key its own per-submission state to it: `ctx.submission?.id` in `handle` (absent for any call that
+is not a native post) and `refusal.submission` in `native.refusal`. When the post lands on a path on
+this site the same id is the redirect's `?x_answer=<id>` and the flash cookie's suffix, and
+`useSubmissionId()` reads it on the page, clearing nothing; a landing on another origin carries
+neither the id nor a flash, so only the handler and the refusal see it. The page reader needs the
+request's own context, as `useActionAnswer` does: inside a scope derived from it, it is `X_NO_REQUEST`. A `page.tsx` form posting to an action
 with no `native` is an `X_NATIVE_FORM_UNANSWERED` warning on `main` at `x verify` (the
 `manifest` step), a refusal planned for `next`.
 

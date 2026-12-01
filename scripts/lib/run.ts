@@ -26,6 +26,8 @@ export interface RunOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Descriptors the child inherits from fd 3 up: the machine ledger's locks. */
   readonly inheritFds?: readonly number[];
+  /** Bytes the child reads on stdin, then EOF: `git hash-object --stdin`. Default: none. */
+  readonly stdin?: Uint8Array;
 }
 
 export interface RunResult {
@@ -76,7 +78,7 @@ const refuse = (cause: string, fix: string): never => {
  * timeout are both REPORTED, never thrown. The deadline races the whole call, pipes included: a
  * child that exits leaving a process that holds its stdout (git's background maintenance, a pager,
  * a credential helper) would otherwise hold the caller until that process dies. stdin is never
- * the caller's, so nothing run here can wait on a person.
+ * the caller's, so nothing run here can wait on a person: it is empty, or the bytes `stdin` names.
  */
 export async function run(
   command: readonly string[],
@@ -105,7 +107,7 @@ export async function run(
   const proc = Bun.spawn([head, ...rest], {
     cwd: options.cwd,
     env: { ...(options.env ?? Bun.env) },
-    stdio: ['ignore', 'pipe', 'pipe', ...(options.inheritFds ?? [])],
+    stdio: [options.stdin ?? 'ignore', 'pipe', 'pipe', ...(options.inheritFds ?? [])],
     signal: deadline.signal,
     killSignal: 'SIGKILL',
   });

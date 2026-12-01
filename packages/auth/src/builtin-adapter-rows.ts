@@ -3,12 +3,14 @@
 // readers, no `any`: a renamed column reads as its empty value here and fails a round-trip test,
 // never as a silent `undefined`.
 
+import { type SqlFragment, sql } from '@ultimat3/db';
 import type {
   AuthAccount,
   AuthApiKeyRecord,
   AuthSession,
   AuthUser,
   AuthVerification,
+  SessionWithUser,
 } from './adapter';
 
 export type Row = Readonly<Record<string, unknown>>;
@@ -112,3 +114,37 @@ export const unprefixed = (row: Row, prefix: string): Row =>
       .filter(([key]) => key.startsWith(prefix))
       .map(([key, value]) => [key.slice(prefix.length), value]),
   );
+
+/**
+ * The select list of a session joined to its user, every column aliased: the session's as `s_*`,
+ * the user's as `u_*`, over `x_sessions s left join x_users u on u.id = s.user_id`. What the
+ * builtin adapter's `getSessionWithUser` selects, exported so an app can join rows of its own to
+ * the same statement (aliased apart from these) and hand the row to `sessionWithUserOf`. A column
+ * renamed here fails the adapter's round-trip tests, so the two never drift.
+ */
+export const SESSION_WITH_USER_COLUMNS: SqlFragment = sql`
+  s.id as s_id, s.user_id as s_user_id, s.token_hash as s_token_hash,
+  s.created_at as s_created_at, s.absolute_expires_at as s_absolute_expires_at,
+  s.last_seen_at as s_last_seen_at, s.ip as s_ip, s.user_agent as s_user_agent,
+  s.mfa_satisfied as s_mfa_satisfied,
+  u.id as u_id, u.email as u_email, u.email_verified_at as u_email_verified_at,
+  u.password_hash as u_password_hash, u.org_id as u_org_id, u.roles as u_roles,
+  u.permissions as u_permissions, u.scopes as u_scopes, u.mfa_secret as u_mfa_secret,
+  u.recovery_code_hashes as u_recovery_code_hashes, u.external_id as u_external_id,
+  u.disabled_at as u_disabled_at, u.created_at as u_created_at`;
+
+/**
+ * A row carrying `SESSION_WITH_USER_COLUMNS` read into the session and its user: `null` when the row
+ * holds no session, `user: null` when the session outlived its user. Columns of any other prefix
+ * are ignored. The session is NOT admitted here: hand it to `verifySessionWithUser`, which checks
+ * the secret and both clocks before it answers the user.
+ */
+export function sessionWithUserOf(row: Row): SessionWithUser | null {
+  const session = unprefixed(row, 's_');
+  if (textOrNull(session, 'id') === null) return null;
+  const user = unprefixed(row, 'u_');
+  return {
+    session: toSession(session),
+    user: textOrNull(user, 'id') === null ? null : toUser(user),
+  };
+}
