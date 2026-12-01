@@ -5147,7 +5147,7 @@
       "McpQueryRejectedError": {"hash":"c8c81c3a43722330","shape":{"kind":"class","head":"2d573047","members":{},"ctor":["{cause=119ef915,fix=119ef915}"]}},
       "McpRateLimitedError": {"hash":"8ee7d029d7f9610d","shape":{"kind":"class","head":"2d864c0e","members":{},"ctor":["{limit=f1117367,retryAfterSeconds=f1117367,verbClass=119ef915}"]}},
       "McpRateLimits": {"hash":"bcc1ffc9ddd9ab2c","shape":{"kind":"members","head":"091d3909","members":{"unauthenticated":"?5d7469a7"}}},
-      "McpRecipe": {"hash":"74e8d811c268a716","shape":{"kind":"members","head":"f8e05128","members":{"aliases":"?f8639a23","body":"?1fb0a448","description":"1fb0a448","name":"1fb0a448","notes":"?1fb0a448","section":"?1fb0a448","steps":"43d83b17","title":"1fb0a448"}}},
+      "McpRecipe": {"hash":"969fb9b9fdb80232","shape":{"kind":"members","head":"f8e05128","members":{"aliases":"?f8639a23","body":"?1fb0a448","description":"1fb0a448","label":"?1fb0a448","name":"1fb0a448","notes":"?1fb0a448","section":"?1fb0a448","steps":"43d83b17","title":"1fb0a448"}}},
       "McpRecipeStep": {"hash":"cc71b564aad8304d","shape":{"kind":"members","head":"368a49b2","members":{"example":"?e76f4b1f","tool":"1fb0a448","why":"1fb0a448"}}},
       "McpRemoteAuthRequiredError": {"hash":"40f8c98878d40038","shape":{"kind":"class","head":"6e5fd4e6","members":{},"ctor":["{resourceMetadata=?1fb0a448,server=1fb0a448,url=1fb0a448}"]}},
       "McpRemoteFailure": {"hash":"9d91dfc6c3396957","shape":{"kind":"literals","head":"82a8f4ba","values":["5fb5b855","b12a2a78","b44b7535","cfc31bcc"]}},
