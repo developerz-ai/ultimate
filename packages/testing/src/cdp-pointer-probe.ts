@@ -65,8 +65,9 @@ const SOURCE = `(async (selector, timeoutMs, prefer) => {
     const rootCss = document.documentElement ? getComputedStyle(document.documentElement) : null;
     const bodyIsWindow = rootCss !== null && rootCss.overflowX === 'visible' && rootCss.overflowY === 'visible';
     for (let a = el.parentElement; a; a = a.parentElement) {
-      if (bodyIsWindow && a === document.body) continue;
       const css = getComputedStyle(a);
+      // Containment (paint, layout, strict, content) stops the body handing its overflow on.
+      if (bodyIsWindow && a === document.body && !/paint|layout|strict|content/.test(css.contain || '')) continue;
       const clipX = css.overflowX !== 'visible';
       const clipY = css.overflowY !== 'visible';
       if (!clipX && !clipY) continue;

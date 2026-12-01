@@ -297,4 +297,29 @@ describe('pointerProbe ancestor clipping', () => {
     // 30 ancestors a poll, however many fragments: 200 fragments x 30 would be 6,000 a poll.
     expect(styleReads).toBeLessThanOrEqual(30 * (frames + 1));
   });
+
+  test('a contained body (contain: paint) does not hand its overflow to the window, so it keeps clipping', async () => {
+    const root = node('html', 'root');
+    Object.assign(root, { style: { overflowX: 'visible', overflowY: 'visible' } });
+    const body = pane(
+      'body',
+      { left: 0, top: 0, width: 800, height: 100 },
+      { x: 'clip', y: 'clip' },
+      { style: { overflowX: 'clip', overflowY: 'clip', contain: 'paint' } },
+    );
+    const page = node('div', 'page');
+    const tall: Box = { left: 0, top: 0, width: 100, height: 600 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => tall);
+        el.parentElement = body;
+        // Painted only inside the body's 100px: the window's samples (150, 300, 450) are all the page.
+        return { target: () => el, body, root, hit: (_f, t, _x, y) => (y < 100 ? t : page) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [50, 50] });
+  });
 });
