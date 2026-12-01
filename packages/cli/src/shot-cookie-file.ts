@@ -4,7 +4,7 @@
 // 0600 file or a pipe is neither. Read and refused before anything boots; skip blank and `# ` lines.
 
 // why: Bun has no synchronous open, fstat or mode-bits read, and this runs before anything boots.
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { BadFlagError } from './errors';
 import { quoteArg } from './shell-quote';
 import { readCookieFlag, readCookiePair, type ShotCookiePair } from './shot-cookie';
@@ -21,14 +21,17 @@ export const MAX_COOKIE_BYTES = 1024 * 1024;
 /** Where the text comes from: injected by a test, standard input and the opened file otherwise. */
 export interface CookieFileIo {
   readonly readStdin: () => Promise<string>;
-  readonly readFile: (fd: number) => string;
-  /** Whether the path carries an access list (`ls -ld`'s `+`), which can grant what mode bits do not. */
+  readonly readFile: (fd: number, path: string) => string;
+  /** Whether the path carries an access list, which can grant what mode bits do not. */
   readonly hasAcl: (path: string) => boolean;
 }
 
 const refuse = (reason: string, fix: string): never => {
   throw new BadFlagError({ flag: FLAG, command: 'shot', reason, fix });
 };
+
+const fileFix = (path: string): string =>
+  `x shot / --cookie-file ${quoteArg([path])}   # one name=value per line in that file`;
 
 const tooLarge = (what: string, fix: string): never =>
   refuse(`${what} is over ${String(MAX_COOKIE_BYTES)} bytes, more than any cookie list`, fix);
@@ -46,27 +49,51 @@ export async function readCapped(stream: ReadableStream<Uint8Array>): Promise<st
   return text + decoder.decode();
 }
 
-/** `ls -ld`'s mode column ends in `+` when an access list is set, on Linux and macOS alike. */
-export const lsShowsAcl = (line: string): boolean => line.split(' ')[0]?.[10] === '+';
+/**
+ * The descriptor read up to one byte past the cap and refused there, so a file that grew after its
+ * size was checked is still never read whole.
+ */
+export function readFdCapped(fd: number, path: string): string {
+  const buffer = new Uint8Array(MAX_COOKIE_BYTES + 1);
+  let length = 0;
+  for (;;) {
+    const read = readSync(fd, buffer, length, buffer.length - length, null);
+    if (read === 0) break;
+    length += read;
+    if (length > MAX_COOKIE_BYTES) return tooLarge(path, fileFix(path));
+  }
+  return new TextDecoder().decode(buffer.subarray(0, length));
+}
+
+/**
+ * Whether `ls` reports an access list: a mode column ending in `+`, or, from macOS's `ls -led`,
+ * an entry line under the file's own. The entries are the list itself, so a mode column that shows
+ * `@` (an extended attribute) where the `+` would be still reads as a list.
+ */
+export const lsShowsAcl = (output: string): boolean => {
+  const lines = output.split('\n').filter((line) => line.trim() !== '');
+  return lines[0]?.split(' ')[0]?.[10] === '+' || lines.length > 1;
+};
+
+/** macOS's `-e` prints the list's entries; GNU `ls` has no `-e`, and its `+` is the only mark. */
+export const aclListing = (platform: string, path: string): readonly string[] =>
+  platform === 'darwin' ? ['ls', '-led', '--', path] : ['ls', '-ld', '--', path];
 
 const lsAcl = (path: string): boolean => {
-  const run = Bun.spawnSync(['ls', '-ld', '--', path], { timeout: 10_000 });
+  const run = Bun.spawnSync([...aclListing(process.platform, path)], { timeout: 10_000 });
   // An unreadable answer is treated as a list: refusing is the side that leaks nothing.
   return run.exitCode !== 0 || lsShowsAcl(run.stdout.toString());
 };
 
 const DEFAULT_IO: CookieFileIo = {
   readStdin: () => readCapped(Bun.stdin.stream()),
-  readFile: (fd) => readFileSync(fd, 'utf8'),
+  readFile: readFdCapped,
   hasAcl: lsAcl,
 };
 
 /** How an access list comes off, by platform: macOS's chmod, elsewhere POSIX setfacl. */
 const aclFix = (path: string): string =>
   `${process.platform === 'darwin' ? 'chmod -N' : 'setfacl -b'} -- ${quoteArg([path])}`;
-
-const fileFix = (path: string): string =>
-  `x shot / --cookie-file ${quoteArg([path])}   # one name=value per line in that file`;
 
 /**
  * A file group or other can read is refused: a session cookie in it is theirs too. Opened once,
@@ -94,7 +121,7 @@ function readOwnerOnly(path: string, io: CookieFileIo): string {
     if (io.hasAcl(path)) {
       return refuse(`${path} has an access list that may grant others read access`, aclFix(path));
     }
-    return io.readFile(fd);
+    return io.readFile(fd, path);
   } finally {
     closeSync(fd);
   }

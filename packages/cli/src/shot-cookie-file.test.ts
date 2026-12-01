@@ -2,8 +2,16 @@
 // never sits in the process list. Refusals happen before anything boots and never print a value.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun has no chmod, mkdtemp, recursive remove or read by descriptor.
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// why: Bun has no chmod, mkdtemp, recursive remove, open or read by descriptor.
+import {
+  chmodSync,
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
@@ -15,11 +23,13 @@ import { runShotCommand, shotCommand } from './cmd-shot';
 import { DEV_LOCK_FILE } from './dev-lock';
 import { parseArgs } from './parse';
 import {
+  aclListing,
   lsShowsAcl,
   MAX_COOKIE_BYTES,
   parseCookieLines,
   readCapped,
   readCookieSources,
+  readFdCapped,
 } from './shot-cookie-file';
 
 const dir = mkdtempSync(join(tmpdir(), 'x-shot-cookie-file-'));
@@ -155,11 +165,34 @@ describe('unit · readCookieSources', () => {
     expect(JSON.stringify(error)).not.toContain(SECRET);
   });
 
-  test("ls -ld's trailing + is what marks an access list", () => {
-    expect(lsShowsAcl('-rw-------+ 1 me staff 12 Dec  1 10:00 c.txt')).toBe(true);
-    expect(lsShowsAcl('-rw-------@ 1 me staff 12 Dec  1 10:00 c.txt')).toBe(false);
-    expect(lsShowsAcl('-rw-------. 1 me me 12 Dec  1 10:00 c.txt')).toBe(false);
+  test("ls's trailing + or a macOS entry line is what marks an access list", () => {
+    expect(lsShowsAcl('-rw-------+ 1 me staff 12 Dec  1 10:00 c.txt\n')).toBe(true);
+    // macOS shows @ for an extended attribute where the + would be; the entry line still tells.
+    expect(
+      lsShowsAcl('-rw-------@ 1 me staff 12 Dec  1 10:00 c.txt\n 0: user:eve allow read\n'),
+    ).toBe(true);
+    expect(lsShowsAcl('-rw-------@ 1 me staff 12 Dec  1 10:00 c.txt\n')).toBe(false);
+    expect(lsShowsAcl('-rw-------. 1 me me 12 Dec  1 10:00 c.txt\n')).toBe(false);
     expect(lsShowsAcl('-rw------- 1 me me 12 Dec  1 10:00 c.txt')).toBe(false);
+    expect(aclListing('darwin', '-f')).toEqual(['ls', '-led', '--', '-f']);
+    expect(aclListing('linux', '-f')).toEqual(['ls', '-ld', '--', '-f']);
+  });
+
+  test('a file that grew past the cap after its size was read is refused while it is read', () => {
+    const path = fileWith('grown.txt', 'a'.repeat(MAX_COOKIE_BYTES + 10));
+    const fd = openSync(path, 'r');
+    try {
+      expect(() => readFdCapped(fd, path)).toThrow(`over ${String(MAX_COOKIE_BYTES)} bytes`);
+    } finally {
+      closeSync(fd);
+    }
+    const small = fileWith('small.txt', 's=\u20ac\n');
+    const smallFd = openSync(small, 'r');
+    try {
+      expect(readFdCapped(smallFd, small)).toBe('s=\u20ac\n');
+    } finally {
+      closeSync(smallFd);
+    }
   });
 
   test('"# " starts a comment, and a name that begins with # is a cookie', () => {
