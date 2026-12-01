@@ -5,18 +5,24 @@ import { describe, expect, test } from 'bun:test';
 import { pipesIntoHead, runScripts } from './early-pipe';
 
 describe('pipesIntoHead', () => {
-  test('a pipe into head, on one line or continued on the next', () => {
+  test('a pipe into head, on one line, continued on the next, or through |&', () => {
     expect(pipesIntoHead('kubectl version --client | head -1')).toBe(true);
     expect(pipesIntoHead('kubectl version --client |\n  head -n 1')).toBe(true);
     expect(pipesIntoHead('kubectl version --client \\\n  | head -n 1')).toBe(true);
-    expect(pipesIntoHead('x="$(git log | head -1)"')).toBe(true);
-    expect(pipesIntoHead(`x="$(printf '%s\\n' "$open" | head -n 1)"`)).toBe(true);
-    // Double quotes are read as code: a substitution inside them may nest quotes of its own.
-    expect(pipesIntoHead('echo "producer | head"')).toBe(true);
+    expect(pipesIntoHead('seq 1000000 |& head -n 1')).toBe(true);
+    expect(pipesIntoHead('printf "line # text\\n" | head -n 1')).toBe(true);
   });
 
-  test('single-quoted text, a comment and `||` are no pipe into head', () => {
+  test('a command substitution is code, inside double quotes too', () => {
+    expect(pipesIntoHead('x="$(git log | head -1)"')).toBe(true);
+    expect(pipesIntoHead(`x="$(printf '%s\\n' "$open" | head -n 1)"`)).toBe(true);
+    expect(pipesIntoHead('x="a $(echo "$(seq 9 | head -1)") b"')).toBe(true);
+  });
+
+  test('quoted text, a comment and `||` are no pipe into head', () => {
     expect(pipesIntoHead("echo 'producer | head'")).toBe(false);
+    expect(pipesIntoHead('echo "producer | head"')).toBe(false);
+    expect(pipesIntoHead('echo "a \\" | head"')).toBe(false);
     expect(pipesIntoHead('# never `| head` under pipefail')).toBe(false);
     expect(pipesIntoHead('run || head -1 file')).toBe(false);
     expect(pipesIntoHead(`first="\${all%%$'\\n'*}"`)).toBe(false);
@@ -24,7 +30,7 @@ describe('pipesIntoHead', () => {
 });
 
 describe('runScripts', () => {
-  test('every run string, in jobs and in a composite action, and nothing else', () => {
+  test("every step's run, in jobs and in a composite action", () => {
     const workflow = {
       defaults: { run: { shell: 'bash' } },
       jobs: { a: { steps: [{ run: 'one' }, { uses: 'x' }] }, b: { steps: [{ run: 'two' }] } },
@@ -33,5 +39,13 @@ describe('runScripts', () => {
     expect(runScripts({ runs: { using: 'composite', steps: [{ run: 'three' }] } })).toEqual([
       'three',
     ]);
+  });
+
+  test('a value merely keyed `run` elsewhere is no script', () => {
+    const workflow = {
+      env: { run: 'producer | head' },
+      jobs: { a: { env: { run: 'x | head' }, steps: [{ with: { run: 'y | head' }, run: 'ok' }] } },
+    };
+    expect(runScripts(workflow)).toEqual(['ok']);
   });
 });
