@@ -1,7 +1,0 @@
-### Highlights
-
-- **Row security sends fewer statements:** a plain `select` the typed repository generated, sent outside a transaction, whose every table the client can prove has row security off (no CTE, no app function) goes alone (1 statement, was 4); a read that may reach a protected table, and every raw `sql` read, is framed in 3 (was 4); and a root transaction sends its settings with its `BEGIN`, as one statement. The skip assumes row security and the tenant settings' defaults change only through `x db migrate`: row security enabled by hand, or `x.tenant` / `x.cross` preset by hand on a role or database, needs a restart of the serving roles.
-- **A route with path params is weighed:** `budget.params` gives `x build --target static` the values to render it at; and the e2e `{ page }` fixture forwards `viewport` and `press`, with `pointerClick` waiting for actionability.
-- **One answer per form submission:** a refused native form's answer is one cookie per submission (`?x_answer=<id>`), so two tabs no longer overwrite each other; `readCookies(header)` in `@ultimat3/core` reads every pair of a `Cookie:` header.
-- **The replicator boots over an id-less entity table:** it no longer lists a table with no `id` column, and the `roll-before-migrate` drill names why a role stays unready; `x db gen --merge-fork` replays the indexes a merged migration dropped.
-- **Steadier refusal logs and replicator messages:** a full refusal-log table drops expired windows first, and a control character in a partition name is shown escaped in the replicator's fix line.
