@@ -4147,6 +4147,7 @@
       "installRateLimitStore": {"hash":"4f5b0d0b430c944e","shape":{"kind":"function","head":"4409f9b1","params":["02e4962b"],"returns":"7496a973"}},
       "rateLimitStoreUnavailable": {"hash":"040cbe779e8db965","shape":{"kind":"function","head":"1b525c85","params":["473287f8"],"returns":"60b9b55c"}},
       "resetRateLimitStore": {"hash":"a15f43a6744ca82c","shape":{"kind":"function","head":"c3949796","params":[],"returns":"445be54d"}},
+      "resetRefusalLog": {"hash":"cf86f44768e7a860","shape":{"kind":"function","head":"b06d1f50","params":[],"returns":"445be54d"}},
       "withScratchRateLimitStore": {"hash":"80d5a7b9c795a364","shape":{"kind":"function","head":"b6ab9be5","params":["ff3d5903"],"returns":"328fcd5a"}}
     },
     "@ultimat3/i18n": {
