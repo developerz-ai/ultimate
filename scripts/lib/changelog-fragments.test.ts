@@ -3,7 +3,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun has no symlink API.
-import { mkdirSync, symlinkSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
 import { rewrittenIndex } from '../changelog-index';
 import {
@@ -54,7 +54,13 @@ describe('parseFragment', () => {
   });
 
   test('a link is refused unread', () => {
-    const [finding] = fragmentFindings([{ path: '.changes', text: '', link: true }]);
+    const [finding] = fragmentFindings([
+      {
+        path: '.changes',
+        text: '',
+        unreadable: 'it is a symbolic link, which the release would read and delete through',
+      },
+    ]);
     expect(finding?.cause).toContain('symbolic link');
   });
 
@@ -140,12 +146,24 @@ describe('on disk', () => {
     const linkedDir = trees.make('changelog-fragments-linkdir-');
     symlinkSync(outside, `${linkedDir}/.changes`);
     const dirRead = await readFragments(linkedDir);
-    expect(dirRead).toEqual([{ path: '.changes', text: '', link: true }]);
+    expect(dirRead).toEqual([
+      {
+        path: '.changes',
+        text: '',
+        unreadable: 'it is a symbolic link, which the release would read and delete through',
+      },
+    ]);
     const linkedFile = trees.make('changelog-fragments-linkfile-');
     mkdirSync(`${linkedFile}/.changes`);
     symlinkSync(`${outside}/victim.md`, `${linkedFile}/.changes/1-a.md`);
     const fileRead = await readFragments(linkedFile);
-    expect(fileRead).toEqual([{ path: '.changes/1-a.md', text: '', link: true }]);
+    expect(fileRead).toEqual([
+      {
+        path: '.changes/1-a.md',
+        text: '',
+        unreadable: 'it is a symbolic link, which the release would read and delete through',
+      },
+    ]);
     await removeFragments(linkedFile, fileRead);
     expect(await Bun.file(`${outside}/victim.md`).exists()).toBe(true);
     expect(fragmentFindings(fileRead).map((one) => one.code)).toEqual([
@@ -153,11 +171,51 @@ describe('on disk', () => {
     ]);
   });
 
+  test('.changes/ as a file, or a note that is a directory, is refused and never aborts the read', async () => {
+    const asFile = trees.make('changelog-fragments-asfile-');
+    await Bun.write(`${asFile}/.changes`, 'not a directory');
+    expect(fragmentFindings(await readFragments(asFile)).map((one) => one.cause)).toEqual([
+      expect.stringContaining('it is not a regular directory'),
+    ]);
+    const nested = trees.make('changelog-fragments-nested-');
+    await Bun.write(`${nested}/.changes/notes.md/README.md`, '### Fixed\n\n- inside\n');
+    await Bun.write(`${nested}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+    const read = await readFragments(nested);
+    expect(read.map((one) => [one.path, one.unreadable ?? 'read'])).toEqual([
+      ['.changes/1-a.md', 'read'],
+      ['.changes/notes.md', 'it is not a regular file'],
+    ]);
+  });
+
+  test('a fragment edited while the release ran is kept and named, the rest removed', async () => {
+    const root = trees.make('changelog-fragments-edited-');
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+    await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix\n');
+    const read = await readFragments(root);
+    await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix, edited\n');
+    const kept = await removeFragments(root, read);
+    expect(kept.map((one) => one.at)).toEqual(['.changes/2-b.md']);
+    expect(await Bun.file(`${root}/.changes/1-a.md`).exists()).toBe(false);
+    expect(await Bun.file(`${root}/.changes/2-b.md`).text()).toContain('edited');
+  });
+
+  test('.changes/ swapped for a link after the read: nothing is removed through it', async () => {
+    const root = trees.make('changelog-fragments-swapped-');
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+    const read = await readFragments(root);
+    const outside = trees.make('changelog-fragments-target-');
+    await Bun.write(`${outside}/1-a.md`, '### Fixed\n\n- a fix\n');
+    rmSync(`${root}/.changes`, { recursive: true });
+    symlinkSync(outside, `${root}/.changes`);
+    expect((await removeFragments(root, read)).map((one) => one.at)).toEqual(['.changes']);
+    expect(await Bun.file(`${outside}/1-a.md`).exists()).toBe(true);
+  });
+
   test('a release refuses a fragment git does not track, and asks git nothing over none', async () => {
     const asked: string[] = [];
     const git = async (command: readonly string[]) => {
       asked.push(command.join(' '));
-      return { ok: true, output: '.changes/1-tracked.md\n' };
+      return { ok: true, output: '.changes/1-tracked.md\0.changes/2-café.md\0' };
     };
     expect(await fragmentRefusals('/repo', [], git)).toEqual([]);
     expect(asked).toEqual([]);
@@ -165,11 +223,14 @@ describe('on disk', () => {
       '/repo',
       [
         fragment('1-tracked.md', '### Fixed\n\n- tracked\n'),
+        // Git's line output would quote this name; the NUL-delimited listing names it as written.
+        fragment('2-café.md', '### Fixed\n\n- tracked, non-ASCII\n'),
         fragment('2-ignored.md', '### Fixed\n\n- only on this machine\n'),
       ],
       git,
     );
     expect(refused.map((one) => one.at)).toEqual(['.changes/2-ignored.md']);
+    expect(asked).toEqual(['git ls-files -z -- .changes']);
     expect(refused[0]?.cause).toContain('not tracked by git');
   });
 

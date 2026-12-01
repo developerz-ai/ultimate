@@ -32,8 +32,11 @@ export interface Fragment {
   /** Repo-relative: `.changes/1484-changelog-fragments.md`. */
   readonly path: string;
   readonly text: string;
-  /** A symbolic link, at the file or at `.changes/` itself: never read, never deleted. */
-  readonly link?: boolean;
+  /**
+   * Why the entry was not read: a symbolic link (at the file or at `.changes/` itself, which could
+   * point the read and the release's delete anywhere), or no regular file. Never read, never deleted.
+   */
+  readonly unreadable?: string;
 }
 
 /** A fragment's name: no subdirectory and no leading dot, the same rule the disk read globs by. */
@@ -54,12 +57,7 @@ type Parsed =
 
 /** A fragment's type and body, or why it is not one and the line that says so. */
 export function parseFragment(fragment: Fragment): Parsed {
-  if (fragment.link === true) {
-    return {
-      problem: 'it is a symbolic link, which the release would read and delete through',
-      line: 1,
-    };
-  }
+  if (fragment.unreadable !== undefined) return { problem: fragment.unreadable, line: 1 };
   const lines = fragment.text.replace(/\r\n/g, '\n').split('\n');
   const first = lines.findIndex((line) => line.trim() !== '');
   const named = HEADING.exec(lines[first] ?? '')?.[1]?.trim();
@@ -178,27 +176,80 @@ export async function readFragments(root: string): Promise<readonly Fragment[]> 
   } catch {
     return [];
   }
-  if (entry.isSymbolicLink()) return [{ path: CHANGES_DIR, text: '', link: true }];
+  const refused = refusalOf(entry);
+  if (refused !== undefined) return [{ path: CHANGES_DIR, text: '', unreadable: refused }];
   const fragments: Fragment[] = [];
   // A listing, never a glob: a glob skips a link to a file, and that link is what must be refused.
   for (const name of readdirSync(dir)) {
     const path = `${CHANGES_DIR}/${toPosix(name)}`;
     if (!isFragment(path)) continue;
+    const unreadable = refusalOf(lstatSync(`${root}/${path}`), 'file');
     fragments.push(
-      lstatSync(`${root}/${path}`).isSymbolicLink()
-        ? { path, text: '', link: true }
-        : { path, text: await Bun.file(`${root}/${path}`).text() },
+      unreadable === undefined
+        ? { path, text: await Bun.file(`${root}/${path}`).text() }
+        : { path, text: '', unreadable },
     );
   }
   return fragments.sort(byName);
 }
 
-/** The release's last changelog act: the fragments it promoted are gone with it. Never a link. */
-export async function removeFragments(root: string, fragments: readonly Fragment[]): Promise<void> {
-  for (const fragment of fragments) {
-    if (fragment.link !== true) await rm(`${root}/${fragment.path}`, { force: true });
+/** Why an entry is not read: a link, or not the kind expected (`.changes/` a directory, a note a file). */
+function refusalOf(
+  entry: ReturnType<typeof lstatSync>,
+  kind: 'directory' | 'file' = 'directory',
+): string | undefined {
+  if (entry.isSymbolicLink()) {
+    return 'it is a symbolic link, which the release would read and delete through';
   }
+  const fits = kind === 'directory' ? entry.isDirectory() : entry.isFile();
+  return fits ? undefined : `it is not a regular ${kind}`;
 }
+
+/**
+ * The release's last changelog act: the fragments it promoted are gone with it. Each is checked
+ * again first — `.changes/` still the directory read, the entry still a file, its text still the
+ * text promoted — and one that changed while the release ran is kept, and named: deleting it
+ * would lose an edit the release notes never carried.
+ */
+export async function removeFragments(
+  root: string,
+  fragments: readonly Fragment[],
+): Promise<readonly Finding[]> {
+  const kept: Finding[] = [];
+  const dir = lstatSafe(`${root}/${CHANGES_DIR}`);
+  if (dir === undefined || refusalOf(dir) !== undefined) {
+    return fragments.length === 0
+      ? []
+      : [keptFinding(CHANGES_DIR, 'is no longer the directory the release read')];
+  }
+  for (const fragment of fragments) {
+    if (fragment.unreadable !== undefined) continue;
+    const path = `${root}/${fragment.path}`;
+    const entry = lstatSafe(path);
+    if (entry === undefined) continue;
+    if (refusalOf(entry, 'file') !== undefined || (await Bun.file(path).text()) !== fragment.text) {
+      kept.push(keptFinding(fragment.path, 'changed while the release ran'));
+      continue;
+    }
+    await rm(path, { force: true });
+  }
+  return kept;
+}
+
+const lstatSafe = (path: string): ReturnType<typeof lstatSync> | undefined => {
+  try {
+    return lstatSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+const keptFinding = (path: string, why: string): Finding => ({
+  code: 'X_CHANGELOG_FRAGMENT_INVALID',
+  cause: `${path} ${why}, so it was kept: the release notes hold the text read before it changed`,
+  fix: 'git diff -- .changes   # carry the edit into the release file the bump wrote, then delete the fragment',
+  at: path,
+});
 
 /** `X_CHANGELOG_FRAGMENT_INVALID` for each fragment the fold would skip. */
 export function fragmentFindings(fragments: readonly Fragment[]): readonly Finding[] {
@@ -234,9 +285,12 @@ export async function fragmentRefusals(
 ): Promise<readonly Finding[]> {
   const invalid = fragmentFindings(fragments);
   if (fragments.length === 0) return invalid;
-  const listed = await git(['git', 'ls-files', '--', CHANGES_DIR], { cwd: root });
-  const tracked = new Set(listed.ok ? listed.output.split('\n').map((line) => line.trim()) : []);
-  const untracked = fragments.filter((one) => one.link !== true && !tracked.has(one.path));
+  // NUL-delimited and untrimmed: git quotes a path with a non-ASCII byte in its line output.
+  const listed = await git(['git', 'ls-files', '-z', '--', CHANGES_DIR], { cwd: root });
+  const tracked = new Set(listed.ok ? listed.output.split('\0').filter((one) => one !== '') : []);
+  const untracked = fragments.filter(
+    (one) => one.unreadable === undefined && !tracked.has(one.path),
+  );
   return [
     ...invalid,
     ...untracked.map((one) => ({

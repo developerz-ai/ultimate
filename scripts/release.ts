@@ -281,6 +281,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     );
   }
 
+  let kept: readonly Finding[] = [];
   if (!dryRun) {
     // Own version for the published manifests, pins for all; then the Helm chart, which is not a
     // workspace — `appVersion` is the default `image.tag`, so a chart left behind names an image tag
@@ -338,14 +339,16 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     }
     // Promoted into the release file above, so no fragment may stay to be promoted twice. A
     // rehearsal promotes nothing, so it removes nothing.
-    if (!rehearse) await removeFragments(root, read.fragments);
+    // A fragment edited while the release ran is kept, and said: the run goes on, not ok.
+    if (!rehearse) kept = await removeFragments(root, read.fragments);
   }
 
   // AFTER the manifests, never before: all three of these are derived from what the loop above
   // just wrote, so a run that computed them first would record the version this release is leaving.
-  const performed = dryRun
+  const written = dryRun
     ? { writes: [], findings: [] }
     : await (deps.performWrites ?? performReleaseWrites)(root, version, date);
+  const performed = { ...written, findings: [...written.findings, ...kept] };
   // Last of the derived files: the public API lock, the surface read above at this version, so the
   // next release's breaks are judged against this one.
   const apiLock = dryRun

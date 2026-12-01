@@ -61,7 +61,7 @@ interface Script {
   upstream?: string;
   log?: string;
   gh?: string;
-  /** `git ls-files -- .changes`: the fragments git tracks. */
+  /** `git ls-files -z -- .changes`: the fragments git tracks, NUL-delimited. */
   tracked?: string;
 }
 
@@ -73,7 +73,7 @@ function scripted(script: Script): { deps: Omit<ReleaseDeps, 'root'>; ran: strin
     'git branch --show-current': script.branch,
     'git rev-parse --abbrev-ref @{upstream}': script.upstream,
     'git log --pretty=format:%s v1.2.0..HEAD': script.log,
-    'git ls-files -- .changes': script.tracked,
+    'git ls-files -z -- .changes': script.tracked,
   };
   return {
     ran,
@@ -257,7 +257,7 @@ describe('releaseResult · the bump', () => {
     await seed(tree.path, { core: '1.1.0' });
     // A pending note waits in .changes/ (#1484): promoted with [Unreleased], then removed.
     await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
-    const { deps } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\n' });
+    const { deps } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\0' });
     const result = await releaseResult(parseScriptArgs(['--version', '1.3.0']), {
       ...deps,
       root: tree.path,
@@ -288,7 +288,7 @@ describe('releaseResult · the bump', () => {
     await seed(tree.path);
     await Bun.write(`${tree.path}/.changes/1-good.md`, '### Fixed\n\n- a good fix.\n');
     await Bun.write(`${tree.path}/.changes/2-bad.md`, '### Fixes\n\n- a typo in the type.\n');
-    const tracked = '.changes/1-good.md\n.changes/2-bad.md\n';
+    const tracked = '.changes/1-good.md\0.changes/2-bad.md\0';
     const { result, codes } = await release(tree.path, ['--version', '1.3.0'], {
       ...CLEAN,
       tracked,
@@ -306,7 +306,7 @@ describe('releaseResult · the bump', () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
     await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
-    const { deps, ran } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\n' });
+    const { deps, ran } = scripted({ ...CLEAN, tracked: '.changes/7-fragment.md\0' });
     const finding = { code: 'X_LOCKFILE_STALE', cause: 'no lockfile', fix: 'bun install' };
     const result = await releaseResult(parseScriptArgs(['--bump', 'minor', '--rehearse']), {
       ...deps,
