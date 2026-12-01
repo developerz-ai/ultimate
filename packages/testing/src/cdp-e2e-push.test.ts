@@ -344,12 +344,94 @@ describe('deliverPush', () => {
       globalThis.setTimeout = real;
     }
 
-    // A wait that restarted after the enable would have armed the whole 50 ms.
-    expect(armed).not.toContain(50);
+    // The enable's bound is armed with the whole 50 ms at the call; a wait that restarted after the
+    // enable would arm a second 50 instead of what was left (0).
+    expect(armed.filter((delay) => delay === 50)).toHaveLength(1);
     expect(armed).toContain(0);
     expect(refused.cause).toContain('within 50ms');
     expect(enableDeadline).toBe(50);
     expect(pushes(calls)).toEqual([]);
+  });
+
+  test('a short push joining a long enable is refused at its own deadline', async () => {
+    const { connection, calls } = fake({ serviceWorkers: MIXED });
+    const enable = held();
+    const slow: CdpConnection = {
+      ...connection,
+      send: (method, params, sessionId, deadlineMs): Promise<CdpResult> =>
+        method === 'ServiceWorker.enable'
+          ? enable.answered.then(() => connection.send(method, params, sessionId, deadlineMs))
+          : connection.send(method, params, sessionId, deadlineMs),
+    };
+    const session = await cdpE2eSession({ connection: slow, loadTimeoutMs: 500 });
+    await session.newTab();
+
+    const long = deliverPush(session, { origin: ORIGIN, data: 'long', timeoutMs: 2_000 });
+    const short = await deliverPush(session, { origin: ORIGIN, data: 'short', timeoutMs: 20 }).then(
+      () => 'sent',
+      (error: unknown) => (isUltimateError(error) ? error.code : String(error)),
+    );
+    enable.answer();
+    await long;
+
+    expect(short).toBe('X_CDP_TIMEOUT');
+    expect(pushes(calls).map((call) => call.params['data'])).toEqual(['long']);
+  });
+
+  test('a worker found only after the deadline passed is not pushed to', async () => {
+    const { connection, calls } = fake({ serviceWorkers: MIXED });
+    let clock = 0;
+    const enable = held();
+    const slow: CdpConnection = {
+      ...connection,
+      send: (method, params, sessionId, deadlineMs): Promise<CdpResult> =>
+        method === 'ServiceWorker.enable'
+          ? enable.answered.then(() => connection.send(method, params, sessionId, deadlineMs))
+          : connection.send(method, params, sessionId, deadlineMs),
+    };
+    const deliver = pushDelivery({
+      connection: slow,
+      pageSessions: () => ['tab-session'],
+      timeoutMs: 500,
+      now: () => clock,
+    });
+    // Watches the profile, and finds nothing on an origin with no worker.
+    const first = refusal(
+      deliver({ origin: 'http://nowhere.test', data: 'x', timeoutMs: 50 }, undefined),
+    );
+    enable.answer();
+    await first;
+
+    // The profile is watched now and `3` is active; this call's clock runs out before it looks.
+    const late = deliver({ origin: ORIGIN, data: 'late', timeoutMs: 50 }, undefined);
+    clock = 60;
+    const refused = await refusal(late);
+
+    expect(refused.code).toBe('X_TEST_PUSH_NO_ACTIVE_WORKER');
+    expect(pushes(calls)).toEqual([]);
+  });
+
+  test("a tab of another browser is refused: its session is not this connection's", async () => {
+    const a = fake({ serviceWorkers: MIXED });
+    const b = fake({ serviceWorkers: MIXED });
+    const session = await cdpE2eSession({ connection: a.connection, loadTimeoutMs: 500 });
+    await session.newTab();
+    const elsewhere = await (
+      await cdpE2eSession({ connection: b.connection, loadTimeoutMs: 500 })
+    ).newTab();
+
+    const code = await deliverPush(session, { origin: ORIGIN, data: 'x', tab: elsewhere }).then(
+      () => 'sent',
+      (error: unknown) => (isUltimateError(error) ? error.code : String(error)),
+    );
+
+    expect(code).toBe('X_TEST_FIXTURE_UNAVAILABLE');
+    expect([
+      ...pushes(a.calls),
+      ...pushes(b.calls),
+      ...enables(a.calls),
+      ...enables(b.calls),
+    ]).toEqual([]);
   });
 
   test('a session the harness did not build rejects through the promise', async () => {

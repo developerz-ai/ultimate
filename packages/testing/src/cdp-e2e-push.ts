@@ -8,11 +8,16 @@
 // and a push with no single active worker to land on is refused before anything is sent.
 
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
+import { CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { E2eTab } from './cdp-e2e-page';
 import type { E2eSession } from './cdp-e2e-session';
 import { sessionPortOf, tabPortOf } from './cdp-ports';
 import type { ReportedRegistration } from './errors';
-import { PushNoActiveWorkerError, PushWorkerAmbiguousError } from './errors';
+import {
+  FixtureUnavailableError,
+  PushNoActiveWorkerError,
+  PushWorkerAmbiguousError,
+} from './errors';
 
 export interface DeliverPushOptions {
   /** The origin the worker is registered on: `http://localhost:3000`. */
@@ -26,7 +31,8 @@ export interface DeliverPushOptions {
   readonly scope?: string | undefined;
   /**
    * A tab of the profile the worker is registered in: a tab of `newBrowserContext(session)` reaches
-   * that context's workers. Default: the first open tab, the session's first profile.
+   * that context's workers. A tab of another browser is `X_TEST_FIXTURE_UNAVAILABLE`. Default:
+   * the first open tab, the session's first profile.
    */
   readonly tab?: E2eTab | undefined;
   /**
@@ -140,29 +146,49 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
     for (const heard of [...watcher.changed]) heard();
   });
 
-  /** The watcher on `session`, its enable shared by every push while in flight; dropped if refused. */
-  const watcherOn = (session: string, deadline: number): Promise<Watcher> => {
-    const known = watchers.get(session);
-    if (known !== undefined) return known.enabled.then(() => known);
-    const watcher: Watcher = {
-      session,
-      enabled: connection
-        .send('ServiceWorker.enable', {}, session, Math.max(0, deadline - now()))
-        .then(() => undefined),
-      scopes: new Map(),
-      versions: new Map(),
-      retired: [],
-      changed: new Set(),
-    };
-    watchers.set(session, watcher);
-    watcher.enabled.catch(() => {
-      if (watchers.get(session) === watcher) watchers.delete(session);
+  /**
+   * The watcher on `session`, its enable shared by every push while in flight and dropped if
+   * refused. Each caller waits for it only to ITS OWN deadline: a short push that joins a long
+   * one's enable is refused at its own time, never carried along to the other's.
+   */
+  const watcherOn = (session: string, deadline: number, budgetMs: number): Promise<Watcher> => {
+    let watcher = watchers.get(session);
+    if (watcher === undefined) {
+      const made: Watcher = {
+        session,
+        enabled: connection
+          .send('ServiceWorker.enable', {}, session, Math.max(0, deadline - now()))
+          .then(() => undefined),
+        scopes: new Map(),
+        versions: new Map(),
+        retired: [],
+        changed: new Set(),
+      };
+      watchers.set(session, made);
+      made.enabled.catch(() => {
+        if (watchers.get(session) === made) watchers.delete(session);
+      });
+      watcher = made;
+    }
+    const ready = watcher;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new CdpTimeoutError({
+              method: `ServiceWorker.enable on ${session}`,
+              timeoutMs: budgetMs,
+            }),
+          ),
+        Math.max(0, deadline - now()),
+      );
     });
-    return watcher.enabled.then(() => watcher);
+    return Promise.race([ready.enabled.then(() => ready), late]).finally(() => clearTimeout(timer));
   };
 
   /** With no `tab`: the first open tab that takes the domain. A tab gone since is passed over. */
-  const firstWatcher = async (deadline: number): Promise<Watcher | undefined> => {
+  const firstWatcher = async (deadline: number, budgetMs: number): Promise<Watcher | undefined> => {
     const open = options.pageSessions();
     for (const session of [...watchers.keys()]) {
       if (!open.includes(session)) watchers.delete(session);
@@ -170,8 +196,10 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
     let refused: unknown;
     for (const session of open) {
       try {
-        return await watcherOn(session, deadline);
+        return await watcherOn(session, deadline, budgetMs);
       } catch (error) {
+        // Out of time is out of time on every tab: the next would be refused the same way.
+        if (error instanceof CdpTimeoutError) throw error;
         refused = error;
       }
     }
@@ -246,15 +274,16 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
     }
     const watcher =
       tabSession === undefined
-        ? await firstWatcher(deadline)
-        : await watcherOn(tabSession, deadline);
+        ? await firstWatcher(deadline, budgetMs)
+        : await watcherOn(tabSession, deadline, budgetMs);
     if (watcher === undefined) throw new PushNoActiveWorkerError({ reason: 'no-tab' });
     const ids = await resolved(watcher, origin, scope, deadline);
     if (ids.length > 1) {
       const scopes = ids.map((id) => shown(watcher.scopes.get(id) ?? ''));
       throw new PushWorkerAmbiguousError({ origin, scopes });
     }
-    const [registrationId] = ids;
+    // A worker found only once this call's deadline had passed is not one it may push to.
+    const [registrationId] = now() > deadline ? [] : ids;
     if (registrationId === undefined) {
       throw new PushNoActiveWorkerError({
         reason: 'none-active',
@@ -282,7 +311,14 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
  */
 export async function deliverPush(session: E2eSession, options: DeliverPushOptions): Promise<void> {
   const port = sessionPortOf(session, 'deliverPush');
-  const tabSession =
-    options.tab === undefined ? undefined : tabPortOf(options.tab, 'deliverPush').sessionId;
-  await port.deliverPush(options, tabSession);
+  const tab = options.tab === undefined ? undefined : tabPortOf(options.tab, 'deliverPush');
+  // A tab of another browser names a session this connection does not have.
+  if (tab !== undefined && tab.connection !== port.connection) {
+    throw new FixtureUnavailableError({
+      name: 'deliverPush',
+      needs:
+        'a tab of the same browser as the session — session.newTab() or newBrowserContext(session)',
+    });
+  }
+  await port.deliverPush(options, tab?.sessionId);
 }
