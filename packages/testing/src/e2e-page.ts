@@ -46,22 +46,22 @@ export interface E2eBrowserPage {
    * A real key press at the focused element, or a chord (`Shift+Tab`, `Control+k`): what
    * `pressKey(page, key)` forwards to. OPTIONAL as `offline` is; absent, `pressKey` refuses by name.
    */
-  press?: ((key: string) => Promise<void>) | undefined;
+  press?(key: string): Promise<void>;
   /**
    * The window (`Emulation.setDeviceMetricsOverride` on a CDP tab), from the next layout: `width`
    * and `height` in screen px, `zoom` as a person's browser zoom — 2 lays a 1280 px window out at
    * 640 CSS px with twice the pixels, the 200% check. Not a phone: no touch, no mobile viewport.
    * What `setViewport(page, size)` forwards to. OPTIONAL as `offline` is; absent, it refuses.
    */
-  viewport?: ((size: TabViewport) => Promise<void>) | undefined;
+  viewport?(size: TabViewport): Promise<void>;
   /**
    * Every console line and uncaught exception the page has printed since `clearConsole()` (or since
    * this port was built), in order: what `consoleMessages(page)` reads. OPTIONAL as `offline` is;
    * absent, it refuses by name.
    */
-  consoleMessages?: (() => readonly E2eConsoleMessage[]) | undefined;
+  consoleMessages?(): readonly E2eConsoleMessage[];
   /** Forget the console held so far: the e2e driver calls it as each test starts. */
-  clearConsole?: (() => void) | undefined;
+  clearConsole?(): void;
 }
 
 /** A tab's window: screen px, and the browser zoom it is read at (1 when left out). */
