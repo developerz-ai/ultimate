@@ -24,15 +24,11 @@ export interface PushReport {
   readonly refused: number;
   /**
    * Every endpoint the call deleted, in endpoint order: the `removed` ones and any stored endpoint
-   * no send can reach. Its length is the total of rows deleted. `pushToActor` always sets it; it is
-   * optional only so that a `PushReport` an app built before it existed still compiles.
+   * no send can reach. Its length is the total of rows deleted. `pushToActor` always sets it (read
+   * it as `report.removedEndpoints ?? []`); it is optional so that a `PushReport` an app built
+   * before it existed still compiles.
    */
   readonly removedEndpoints?: readonly string[] | undefined;
-}
-
-/** What `pushToActor` answers: a `PushReport` whose `removedEndpoints` is always there. */
-export interface PushDeliveryReport extends PushReport {
-  readonly removedEndpoints: readonly string[];
 }
 
 /**
@@ -54,7 +50,7 @@ export async function pushToActor(
   actorId: string,
   notification: PushNotification,
   signal?: AbortSignal,
-): Promise<PushDeliveryReport> {
+): Promise<PushReport> {
   const runtime = webPushRuntime('pushToActor');
   const subscriptions = await runtime.store.listFor(actorId);
   let delivered = 0;
