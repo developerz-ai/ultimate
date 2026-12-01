@@ -153,14 +153,18 @@ const unpublishablePartitions = (
     ...(unlogged.length > 0 ? [`UNLOGGED partitions (${unlogged.join(', ')})`] : []),
     ...(foreign.length > 0 ? [`foreign-table partitions (${foreign.join(', ')})`] : []),
   ];
-  const fixes = [
-    ...unlogged.map((name) => `ALTER TABLE ${name} SET LOGGED;`),
-    ...foreign.map((name) => `DROP FOREIGN TABLE ${name};`),
-  ];
+  // An UNLOGGED partition is made logged in place. A foreign table cannot be, and dropping it
+  // first would leave its range with no partition, so no statement is emitted for it: the
+  // replacement is a reviewed migration.
+  const fixes = unlogged.map((name) => `ALTER TABLE ${name} SET LOGGED;`);
+  const replace =
+    foreign.length > 0
+      ? `replace ${foreign.join(', ')} with a regular partition of the same bounds in a reviewed migration (a bare DROP leaves its range with no partition), then `
+      : '';
   return new ReplicationFailedError({
     stage: 'preflight',
-    detail: `an entity table has ${parts.join(' and ')}: their writes reach no WAL, so no change to them ever streams${foreign.length > 0 ? '. A foreign table cannot be made logged: drop it and attach a regular partition with the same bounds' : ''}`,
-    fix: `${fixes.join(' ')} -- as its owner, then restart the replicator`,
+    detail: `an entity table has ${parts.join(' and ')}: their writes reach no WAL, so no change to them ever streams`,
+    fix: `${fixes.join(' ')} -- ${replace}as its owner, restart the replicator`.trimStart(),
   });
 };
 

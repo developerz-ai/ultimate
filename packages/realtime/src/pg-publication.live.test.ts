@@ -286,13 +286,20 @@ describe.skipIf(!ready)('live · the replicator ensures its publication', () => 
       if (scope !== '') await sql.query(`CREATE PUBLICATION ${PUBLICATION} ${scope}`);
       const failure = await boot([POSTS, PARTED]).then(
         () => expect.unreachable('an entity whose partition reaches no WAL read as published'),
-        (error: unknown) => error as { code?: string; message?: string },
+        (error: unknown) => error as { code?: string; fix?: string },
       );
       expect(failure.code).toBe('X_REPLICATION_FAILED');
       expect(JSON.stringify(failure)).toContain('UNLOGGED partitions');
       expect(await explicitMembers()).toEqual(
         scope === '' ? [] : scope.includes(PARTED) ? [PARTED, POSTS] : [POSTS],
       );
+      // The emitted fix is the statement itself: run as written, it clears the refusal.
+      await sql.query(failure.fix ?? '');
+      await boot([POSTS, PARTED]);
+      const [persistence] = await sql.query(
+        `SELECT relpersistence FROM pg_class WHERE relname = '${PARTED}_2026'`,
+      );
+      expect(persistence?.[0]).toBe('p');
     },
   );
 
@@ -307,7 +314,23 @@ describe.skipIf(!ready)('live · the replicator ensures its publication', () => 
     expect(JSON.stringify(failure)).toContain('no publication named');
   });
 
-  // `SET LOGGED` is refused for a foreign table, so the fix line says to replace it instead.
+  // The same entity against a publication that exists: the ALTER's refusal names the statement, on
+  // the path that also asks which partitions the ADD would shadow under `publish_via_partition_root`.
+  test('an entity with no table yet reaches the ALTER failure on a partition-root publication', async () => {
+    await sql.query(
+      `CREATE PUBLICATION ${PUBLICATION} FOR TABLE ${POSTS} WITH (publish_via_partition_root = true)`,
+    );
+    const failure = await boot([POSTS, 'x_pub_live_unmigrated']).then(
+      () => expect.unreachable('an entity with no table booted'),
+      (error: unknown) => error as { code?: string; fix?: string },
+    );
+    expect(failure.code).toBe('X_REPLICATION_FAILED');
+    expect(failure.fix).toContain('ALTER PUBLICATION');
+    expect(failure.fix).toContain('ADD TABLE x_pub_live_unmigrated');
+  });
+
+  // `SET LOGGED` is refused for a foreign table, and dropping it would orphan its range: the fix
+  // line asks for a reviewed replacement.
   test.skipIf(!fileFdw)(
     'a partitioned entity with a foreign-table partition is refused, and not told SET LOGGED',
     async () => {
@@ -329,7 +352,10 @@ describe.skipIf(!ready)('live · the replicator ensures its publication', () => 
         expect(failure.code).toBe('X_REPLICATION_FAILED');
         expect(JSON.stringify(failure)).toContain('foreign-table partitions');
         expect(JSON.stringify(failure)).not.toContain('SET LOGGED');
-        expect(failure.fix).toContain('DROP FOREIGN TABLE');
+        // No statement is issued for it: a bare DROP leaves the range with no partition.
+        expect(failure.fix).not.toContain('DROP FOREIGN');
+        expect(failure.fix).toContain(`${PARTED}_2026`);
+        expect(failure.fix).toContain('reviewed migration');
       } finally {
         await sql.query(`DROP TABLE IF EXISTS ${PARTED}`);
         await sql.query('DROP SERVER IF EXISTS x_pub_live_fdw CASCADE');
