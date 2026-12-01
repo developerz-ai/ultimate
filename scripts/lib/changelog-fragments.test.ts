@@ -274,7 +274,8 @@ describe('on disk', () => {
     expect(hashed.output.trim()).toBe(blobId(text));
   });
 
-  test.skipIf(process.getuid?.() === 0)(
+  // Root reads past a mode, and Windows has no POSIX modes: chmod there sets only read-only.
+  test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'a .changes/ this user cannot write, or a note it cannot read, is a finding and never a throw',
     async () => {
       const root = trees.make('changelog-fragments-perm-');
