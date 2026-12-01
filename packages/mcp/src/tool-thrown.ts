@@ -3,6 +3,7 @@
 // raised it. Split from `server.ts` for the file ceiling; the server is its only caller.
 
 import type { ErrorAudience } from '@ultimat3/core';
+import { toProblem } from '@ultimat3/http';
 import { outcomeForCode } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { asFrameworkError, renderFrameworkError } from './framework-error';
@@ -15,6 +16,11 @@ import { errorResponse, INTERNAL_ERROR, resultResponse } from './wire';
  * UltimateError is an EXPECTED outcome the model can act on, so it comes back as an `isError`
  * result carrying code/cause/fix — the same three lines an HTTP caller gets for the same call —
  * rather than an opaque transport failure.
+ *
+ * And the same `meta` (#1519): the keys the code declared (`problemMeta`), read through
+ * `toProblem` itself, so a key, a value or an unclassified failure the problem document withholds
+ * is withheld here too. Carried as `structuredContent: { code, meta }` and, for a client that hands
+ * the model text alone, as that JSON in a second text block. No declared meta: text alone, as before.
  */
 export function thrownResponse(
   id: JsonRpcId,
@@ -32,8 +38,18 @@ export function thrownResponse(
       caller,
       code: framework.code,
     });
+    const text = renderFrameworkError(framework, audience);
+    const meta = toProblem(error, { dev: audience === 'developer' }).meta;
+    if (meta === undefined) {
+      return resultResponse(id, { content: [{ type: 'text', text }], isError: true });
+    }
+    const structured = { code: framework.code, meta };
     return resultResponse(id, {
-      content: [{ type: 'text', text: renderFrameworkError(framework, audience) }],
+      content: [
+        { type: 'text', text },
+        { type: 'text', text: JSON.stringify(structured) },
+      ],
+      structuredContent: structured,
       isError: true,
     });
   }
