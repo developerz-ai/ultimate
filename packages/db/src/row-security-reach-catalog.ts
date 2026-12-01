@@ -57,6 +57,7 @@ export async function rowSecurityReachOf(client: DbClient): Promise<RowSecurityR
       exists (select 1 from pg_cast c where c.castfunc = p.oid) as casts
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where ${APP_SCHEMA} and ${RUNS_SQL}`);
+  // An operator over SQL (one in C is an extension's `=` for its own type, never listed).
   const operators = await client.query<NameRow>(sql`
     select distinct o.oprname as name
     from pg_operator o join pg_namespace n on n.oid = o.oprnamespace
@@ -78,7 +79,9 @@ export async function rowSecurityReachOf(client: DbClient): Promise<RowSecurityR
   return {
     open,
     guarded,
-    operators: operators.map((row) => row.name),
-    typesRunCode: functions.some((row) => row.casts) || domains?.checked === true,
+    // An app operator over SQL can run unspelled too: `nullif`, `in`, `distinct`, a sort or a join
+    // compares through `=` and `<` without the text naming either.
+    typesRunCode:
+      functions.some((row) => row.casts) || domains?.checked === true || operators.length > 0,
   };
 }

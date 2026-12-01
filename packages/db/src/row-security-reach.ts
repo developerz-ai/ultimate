@@ -27,15 +27,11 @@ export interface RowSecurityReach {
    */
   readonly guarded: ReadonlySet<string>;
   /**
-   * Operators the app's schemas define over such a function (`<~>`): each runs one the text does
-   * not name. One implemented in C (an extension's `=` for its own type) is not listed.
-   */
-  readonly operators: readonly string[];
-  /**
    * The app's schemas hold code a type runs, spelled as the type and never a name: a cast
-   * implemented in SQL (`id::app_enum`, `to_json(row)` casting each field) or a domain with a
-   * CHECK (`org_id::tenant_id`, which may read a setting). No reader of the text can tell which
-   * statement runs one: while any exists, every bare statement is framed.
+   * implemented in SQL (`id::app_enum`, `to_json(row)` casting each field), a domain with a
+   * CHECK (`org_id::tenant_id`, which may read a setting), or an operator over SQL (`nullif(a, b)`
+   * compares through `=` unspelled). No reader of the text can tell which statement runs one:
+   * while any exists, every bare statement is framed.
    */
   readonly typesRunCode: boolean;
 }
@@ -69,6 +65,5 @@ export function reachesRowSecurity(text: string, reach: RowSecurityReach | undef
   if (tables.length === 0 || tables.some((table) => !reach.open.has(table))) return true;
   // The table positions are a reader without a parser and can miss one (`from a join b on …, c`),
   // so every word of the statement is checked against the guarded names too.
-  if (words(scanned).some((word) => reach.guarded.has(word))) return true;
-  return reach.operators.some((operator) => scanned.includes(operator));
+  return words(scanned).some((word) => reach.guarded.has(word));
 }

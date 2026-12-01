@@ -13,7 +13,7 @@ import { rowSecureClientWithReach } from './row-secure-client';
 import { enableRowSecuritySql } from './row-security';
 import { rowSecurityReachOf } from './row-security-reach-catalog';
 import { type RowSecurityReachWatch, watchRowSecurityReach } from './row-security-reach-live';
-import { SCHEMA_CHANGED_CHANNEL } from './schema-changed';
+import { SCHEMA_CHANGE_AFTER_FAILURE, SCHEMA_CHANGED_CHANNEL } from './schema-changed';
 import { raw, sql } from './sql';
 import { sqlState } from './sqlstate';
 import { withTransaction } from './transaction';
@@ -337,8 +337,11 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
   });
 
   test('a failed migration outside a transaction still announces: part of it may have committed', async () => {
+    // The failure's own announcement, told apart by its payload from the committed statement's.
     const heard = Promise.withResolvers<void>();
-    const subscription = await app.listen(SCHEMA_CHANGED_CHANNEL, () => heard.resolve());
+    const subscription = await app.listen(SCHEMA_CHANGED_CHANNEL, (payload) => {
+      if (payload === SCHEMA_CHANGE_AFTER_FAILURE) heard.resolve();
+    });
     const half = {
       id: '20990101000001_x_rsc_half',
       name: 'x_rsc_half',
@@ -370,21 +373,28 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
 
   test('a temporary relation created through the client shadows the reading: reads are framed again', async () => {
     settings = { 'x.tenant': A };
-    // The reading current, and the same read unframed, before the view: the guard below is what
-    // frames it, never a reading still in flight.
-    await watch?.settled();
-    const before = await sent(() =>
-      db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
-    );
-    expect(before.texts).toEqual(['select id from x_rsc_open order by id']);
-    // The one pooled session (`max: 1`) now resolves `x_rsc_open` to a view over the guarded table.
-    await db().execute(
-      raw(
-        'create /* shadow */ or replace view pg_temp.x_rsc_open as select id, org_id::text as name from x_rsc_guarded',
-      ),
-    );
+    // A client and a watch of this test's own: no announcement an earlier test sent can move them.
+    const own = postgresClient({
+      url: inDatabase(url ?? '', ROLE),
+      role: 'web',
+      profile: { max: 1 },
+    });
+    const ownWatch = await watchRowSecurityReach(own);
+    await ownWatch.settled();
+    setDbClient(rowSecureClientWithReach(own, ownWatch.current));
     try {
-      expect((await rowSecurityReachOf(app)).guarded.has('x_rsc_open')).toBe(true);
+      const before = await sent(() =>
+        db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
+      );
+      expect(before.texts).toEqual(['select id from x_rsc_open order by id']);
+      // The one pooled session (`max: 1`) now resolves `x_rsc_open` to a view over the guarded
+      // table, its schema spelled quoted.
+      await db().execute(
+        raw(
+          'create /* shadow */ or replace view "pg_temp".x_rsc_open as select id, org_id::text as name from x_rsc_guarded',
+        ),
+      );
+      expect((await rowSecurityReachOf(own)).guarded.has('x_rsc_open')).toBe(true);
       const { texts, value } = await sent(() =>
         db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
       );
@@ -392,7 +402,9 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       // A's row through the view, the tenant set: never the policy's empty answer.
       expect(value).toEqual([{ id: 1 }]);
     } finally {
-      await db().execute(raw('drop view if exists pg_temp.x_rsc_open'));
+      setDbClient(rowSecureClientWithReach(app, watch?.current ?? (() => undefined)));
+      await ownWatch.stop();
+      await own.close();
     }
   });
 });

@@ -8,7 +8,6 @@ import { type RowSecurityReach, reachesRowSecurity } from './row-security-reach'
 const REACH: RowSecurityReach = {
   open: new Set(['x_users', 'profiles', 'countries']),
   guarded: new Set(['posts', 'members', 'post_feed', 'visible_posts']),
-  operators: ['<~>'],
   typesRunCode: false,
 };
 
@@ -38,8 +37,13 @@ describe('reachesRowSecurity', () => {
     expect(framed('select u.post_feed from x_users u')).toBe(true);
   });
 
-  test('an app operator, a setting read, or SQL run from text is framed', () => {
-    expect(framed('select * from x_users where a <~> b')).toBe(true);
+  test('an app operator frames everything: `nullif`, `in` or a sort runs one unspelled', () => {
+    const operating = { ...REACH, typesRunCode: true };
+    expect(reachesRowSecurity('select nullif(a, b) from x_users', operating)).toBe(true);
+    expect(reachesRowSecurity('select * from x_users where a <~> b', operating)).toBe(true);
+  });
+
+  test('a setting read, or SQL run from text, is framed', () => {
     expect(framed("select current_setting('x.tenant') from x_users")).toBe(true);
     expect(framed("select query_to_xml('select * from posts', true, true, '') from x_users")).toBe(
       true,

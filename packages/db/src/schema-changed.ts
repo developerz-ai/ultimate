@@ -10,9 +10,18 @@ import { sql } from './sql';
 /** The one channel. An identifier, so `LISTEN` takes it unquoted (`listen.ts`). */
 export const SCHEMA_CHANGED_CHANNEL = 'x_schema_changed';
 
-/** `pg_notify` on `client`, the session that changed the schema: no payload, the change is the news. */
-export async function announceSchemaChange(client: DbClient): Promise<void> {
-  await client.execute(sql`select pg_notify(${SCHEMA_CHANGED_CHANNEL}, ${''})`);
+/** The payload of an announcement sent after a step that failed: a listener may tell it apart. */
+export const SCHEMA_CHANGE_AFTER_FAILURE = 'failed';
+
+/**
+ * `pg_notify` on `client`, the session that changed the schema. Asked only where the role may
+ * execute it, so a migrator whose `EXECUTE` on `pg_notify` was revoked still migrates: nothing is
+ * sent then, and a serving process keeps its reading until it restarts (`Policies-And-Authz`).
+ */
+export async function announceSchemaChange(client: DbClient, payload = ''): Promise<void> {
+  await client.execute(sql`select case
+    when has_function_privilege('pg_catalog.pg_notify(text, text)', 'execute')
+    then pg_notify(${SCHEMA_CHANGED_CHANNEL}, ${payload}) end`);
 }
 
 /**
@@ -24,7 +33,7 @@ export async function announcingFailure<T>(client: DbClient, step: () => Promise
   try {
     return await step();
   } catch (error) {
-    await announceSchemaChange(client).catch((unsent: unknown) => {
+    await announceSchemaChange(client, SCHEMA_CHANGE_AFTER_FAILURE).catch((unsent: unknown) => {
       logger.warn('db.schema_change_unannounced', { error: renderThrowable(unsent) });
     });
     throw error;
