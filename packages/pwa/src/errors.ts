@@ -25,6 +25,7 @@ export const PWA_OWNED_ERROR_CODES = [
   'X_PWA_PUSH_PAYLOAD_TOO_LARGE',
   'X_PWA_PUSH_SUBSCRIPTION_INVALID',
   'X_PWA_PUSH_HOST_UNLISTED',
+  'X_PWA_PUSH_ENDPOINT_HELD',
 ] as const;
 
 /**
@@ -57,6 +58,7 @@ export const PWA_ERROR_TITLES: Readonly<Record<PwaOwnedErrorCode, string>> = {
   X_PWA_PUSH_PAYLOAD_TOO_LARGE: 'the push message does not fit one 4096-byte record',
   X_PWA_PUSH_SUBSCRIPTION_INVALID: 'the push subscription is not one a browser produced',
   X_PWA_PUSH_HOST_UNLISTED: 'the push endpoint is not on a push service this app sends to',
+  X_PWA_PUSH_ENDPOINT_HELD: 'the push endpoint is held by another person',
 };
 
 // One unconditional call, so a second package claiming one of pwa's codes throws
@@ -157,6 +159,7 @@ registerErrorRetry({
   X_PWA_PUSH_PAYLOAD_TOO_LARGE: 'terminal',
   X_PWA_PUSH_SUBSCRIPTION_INVALID: 'terminal',
   X_PWA_PUSH_HOST_UNLISTED: 'terminal',
+  X_PWA_PUSH_ENDPOINT_HELD: 'terminal',
   X_PWA_VAPID_KEY_MISSING: 'terminal',
   X_PWA_VAPID_KEY_INVALID: 'terminal',
   X_PWA_PUSH_UNCONFIGURED: 'terminal',
@@ -277,6 +280,22 @@ export class PwaPushSubscriptionInvalidError extends UltimateError {
  * screen that holds is a list of the services themselves (`push-hosts.ts`), not a check of where a
  * name points today.
  */
+/**
+ * A save naming an endpoint another actor holds. Says nothing of WHO holds it, nor the endpoint:
+ * the caller learns only that it is not theirs to take.
+ */
+export class PwaPushEndpointHeldError extends UltimateError {
+  static readonly code = 'X_PWA_PUSH_ENDPOINT_HELD' as const;
+  constructor() {
+    super({
+      code: PwaPushEndpointHeldError.code,
+      cause:
+        'the endpoint is stored for another actor: an endpoint is a capability URL anyone who saw it can submit, not proof of holding the browser, so a save never moves it to a second account',
+      fix: "subscribeToPush({ save: client.subscribePush })   // @ultimat3/pwa/client: on this refusal it replaces the browser's subscription and saves the new endpoint",
+    });
+  }
+}
+
 export class PwaPushHostUnlistedError extends UltimateError {
   static readonly code = 'X_PWA_PUSH_HOST_UNLISTED' as const;
   constructor(input: { host: string }) {

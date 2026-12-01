@@ -54,7 +54,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/money` | [Error-Codes-money](Error-Codes-money) | 10 |
 | `@ultimat3/notify` | [Error-Codes-notify](Error-Codes-notify) | 12 |
 | `@ultimat3/policy` | [Error-Codes-policy](Error-Codes-policy) | 6 |
-| `@ultimat3/pwa` | [Error-Codes-pwa](Error-Codes-pwa) | 16 |
+| `@ultimat3/pwa` | [Error-Codes-pwa](Error-Codes-pwa) | 17 |
 | `@ultimat3/query` | [Error-Codes-query](Error-Codes-query) | 28 |
 | `@ultimat3/realtime` | [Error-Codes-realtime](Error-Codes-realtime) | 40 |
 | `@ultimat3/render` | [Error-Codes-render](Error-Codes-render) | 20 |
@@ -965,6 +965,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_PWA_ICON_MISSING | [pwa](Error-Codes-pwa) |
 | X_PWA_MANIFEST_INVALID | [pwa](Error-Codes-pwa) |
 | X_PWA_NO_OFFLINE_FALLBACK | [pwa](Error-Codes-pwa) |
+| X_PWA_PUSH_ENDPOINT_HELD | [pwa](Error-Codes-pwa) |
 | X_PWA_PUSH_FAILED | [pwa](Error-Codes-pwa) |
 | X_PWA_PUSH_HOST_UNLISTED | [pwa](Error-Codes-pwa) |
 | X_PWA_PUSH_PAYLOAD_TOO_LARGE | [pwa](Error-Codes-pwa) |

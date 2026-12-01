@@ -1,7 +1,7 @@
 // The `PushSubscriptionStore` contract of `@ultimat3/pwa` as shared examples:
-// `behavesLike(pushSubscriptionStoreConformance, () => store)`. A subscription is keyed by its
-// endpoint, never by actor; one order by code point; a remove naming an owner reaches only theirs.
-// Every check mints its own endpoints and actors, so one shared table serves them all.
+// `behavesLike(pushSubscriptionStoreConformance, () => store)`. Keyed by endpoint, held by one actor
+// (anyone else's save is `X_PWA_PUSH_ENDPOINT_HELD`), one code-point order, scoped removes. Every
+// check mints its own endpoints and actors, so one shared table serves them all.
 
 import { expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
@@ -15,6 +15,12 @@ export interface PushSubscriptionStoreCheck {
 }
 
 const AT = Date.parse('2026-10-08T12:00:00.000Z');
+
+const codeOf = (promise: Promise<unknown>): Promise<string> =>
+  promise.then(
+    () => 'stored',
+    (error: unknown) => (isUltimateError(error) ? error.code : 'not an UltimateError'),
+  );
 
 let minted = 0;
 interface Scope {
@@ -51,15 +57,43 @@ const scope = (): Scope => {
 
 export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck[] = [
   {
-    name: 'one row per endpoint: a re-subscribe hands the device over with its new keys, first createdAt kept',
+    name: 'an endpoint another actor holds is refused with X_PWA_PUSH_ENDPOINT_HELD, and the holder keeps it',
     async run(store) {
       const s = scope();
       await store.save(s.record('b', s.ana));
       await store.save(s.record('a', s.ana));
-      const handed = { locale: 'de', keys: { p256dh: 'p-new', auth: 'a-new' } };
-      await store.save(s.record('b', s.ben, { ...handed, createdAt: AT + 5 }));
-      expect((await store.listFor(s.ana)).map((row) => row.endpoint)).toEqual([s.endpoint('a')]);
-      expect(await store.listFor(s.ben)).toEqual([s.record('b', s.ben, handed)]);
+      const taken = s.record('b', s.ben, {
+        locale: 'de',
+        keys: { p256dh: 'p-ben', auth: 'a-ben' },
+      });
+      expect(await codeOf(store.save(taken))).toBe('X_PWA_PUSH_ENDPOINT_HELD');
+      expect(await store.listFor(s.ben)).toEqual([]);
+      expect(await store.listFor(s.ana)).toEqual([s.record('a', s.ana), s.record('b', s.ana)]);
+    },
+  },
+  {
+    name: 'the holder re-saving its endpoint updates keys, locale and zone, first createdAt kept',
+    async run(store) {
+      const s = scope();
+      await store.save(s.record('a', s.ana));
+      const renewed = {
+        locale: 'de',
+        timeZone: 'America/New_York',
+        keys: { p256dh: 'p-new', auth: 'a-new' },
+      };
+      await store.save(s.record('a', s.ana, { ...renewed, createdAt: AT + 5 }));
+      expect(await store.listFor(s.ana)).toEqual([s.record('a', s.ana, renewed)]);
+    },
+  },
+  {
+    name: 'once the holder’s row is removed, another actor may save the endpoint',
+    async run(store) {
+      const s = scope();
+      await store.save(s.record('a', s.ana));
+      expect(await store.remove(s.endpoint('a'), s.ana)).toBe(true);
+      await store.save(s.record('a', s.ben));
+      expect(await store.listFor(s.ana)).toEqual([]);
+      expect(await store.listFor(s.ben)).toEqual([s.record('a', s.ben)]);
     },
   },
   {
@@ -89,11 +123,7 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
       const s = scope();
       for (const actorId of [null, '']) {
         const anonymous = s.record('a', actorId as unknown as string);
-        const code = await store.save(anonymous).then(
-          () => 'stored',
-          (error: unknown) => (isUltimateError(error) ? error.code : 'not an UltimateError'),
-        );
-        expect(code).toBe('X_PWA_PUSH_SUBSCRIPTION_INVALID');
+        expect(await codeOf(store.save(anonymous))).toBe('X_PWA_PUSH_SUBSCRIPTION_INVALID');
       }
       expect(await store.remove(s.endpoint('a'))).toBe(false);
     },
@@ -107,6 +137,22 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
       expect(await store.listFor(s.ana)).toHaveLength(1);
       expect(await store.remove(s.endpoint('a'))).toBe(true);
       expect(await store.remove(s.endpoint('a'))).toBe(false);
+      expect(await store.listFor(s.ana)).toEqual([]);
+    },
+  },
+  {
+    name: 'removeExact spares a row re-saved with new keys, and deletes the row as it was read',
+    async run(store) {
+      if (store.removeExact === undefined) return; // optional: the sender falls back to remove()
+      const s = scope();
+      const sentTo = s.record('a', s.ana);
+      await store.save(sentTo);
+      const renewed = s.record('a', s.ana, { keys: { p256dh: 'p-new', auth: 'a-new' } });
+      await store.save(renewed);
+      expect(await store.removeExact(sentTo)).toBe(false);
+      expect(await store.removeExact({ ...renewed, actorId: s.ben })).toBe(false);
+      expect(await store.listFor(s.ana)).toHaveLength(1);
+      expect(await store.removeExact(renewed)).toBe(true);
       expect(await store.listFor(s.ana)).toEqual([]);
     },
   },

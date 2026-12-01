@@ -251,7 +251,7 @@ describe(testName('unit', 'the push fixture'), () => {
       tag: 'post:1',
       urgency: 'high',
     });
-    expect(report).toEqual({ delivered: 1, removed: 0, refused: 0 });
+    expect(report).toEqual({ delivered: 1, removed: 0, refused: 0, removedEndpoints: [] });
     const [message] = push.sent();
     expect(message?.actorId).toBe('ana');
     expect(message?.headers['urgency']).toBe('high');
@@ -285,12 +285,13 @@ describe(testName('unit', 'the push fixture'), () => {
   bunTest('answerOnce(410) deletes the device; a 429 is the job retrying', async () => {
     const { pushToActor } = await import('@ultimat3/pwa');
     using push = await testPush();
-    await push.subscribe('ana');
+    const device = await push.subscribe('ana');
     push.answerOnce(410);
     expect(await pushToActor('ana', { titleKey: 'a', bodyKey: 'b', url: '/' })).toEqual({
       delivered: 0,
       removed: 1,
       refused: 0,
+      removedEndpoints: [device],
     });
     await push.subscribe('ana');
     push.answerOnce(429);

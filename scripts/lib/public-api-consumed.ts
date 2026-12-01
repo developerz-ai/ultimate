@@ -7,6 +7,8 @@
 export const CONSUMED_ONLY: Readonly<Record<string, string>> = Object.freeze({
   '@ultimat3/entity#Table':
     "why: every Table is entity's tableFor over a Repo (query.ts), reached as database()'s or db's handle; an app's store implements the Repo port (defineDriver), whose new members stay optional (repo.ts), never Table",
+  '@ultimat3/pwa#PushReport':
+    "why: every PushReport is pushToActor's answer (web-push.ts); an app reads one, and its push seam is PushSubscriptionStore, never a report",
 });
 
 export const isConsumedOnly = (specifier: string, name: string): boolean =>

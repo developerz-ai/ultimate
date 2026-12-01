@@ -151,6 +151,34 @@ describe('unit · @ultimat3/pwa/client', () => {
     ]);
   });
 
+  test('an endpoint another person holds is replaced once: unsubscribed, subscribed anew, saved', async () => {
+    const held = Object.assign(new TypeError('held'), { code: 'X_PWA_PUSH_ENDPOINT_HELD' });
+    const run = async (refusals: readonly unknown[]) => {
+      const recorder: Recorder = { log: [] };
+      const pending = [...refusals];
+      const outcome = await subscribeToPush(
+        {
+          save: async () => {
+            recorder.log.push('save');
+            const refusal = pending.shift();
+            if (refusal !== undefined) throw refusal;
+          },
+        },
+        host({ permission: 'granted', existing: true }, recorder),
+      ).catch((error: unknown) => error);
+      return { log: recorder.log, outcome };
+    };
+    expect(await run([held])).toEqual({
+      log: ['save', 'browser:unsubscribe', 'subscribe:userVisibleOnly=true', 'save'],
+      outcome: { status: 'subscribed', endpoint: 'https://fcm.example.test/send/1' },
+    });
+    // Once: a second refusal is the server's answer, not a loop.
+    expect(await run([held, held])).toMatchObject({ outcome: held });
+    // Any other refusal is the caller's, and the browser's subscription is left alone.
+    const other = Object.assign(new TypeError('denied'), { code: 'X_ACTION_DENIED' });
+    expect(await run([other])).toEqual({ log: ['save'], outcome: other });
+  });
+
   test('unsubscribe tells the server first, then the browser', async () => {
     const recorder: Recorder = { log: [] };
     const removed = await unsubscribeFromPush(

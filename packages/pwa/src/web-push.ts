@@ -7,7 +7,7 @@
 // subscription that user holds with no glue in the app.
 
 import { isUltimateError, logger } from '@ultimat3/core';
-import type { PushPayload } from './push';
+import type { PushPayload, PushSubscriptionRecord } from './push';
 import { renderPushPayload, serializePushMessage, subscriptionState } from './push';
 import { webPushRuntime } from './push-runtime';
 import type { PushDelivery } from './push-send';
@@ -18,10 +18,17 @@ export interface PushNotification extends PushPayload, PushDelivery {}
 
 export interface PushReport {
   readonly delivered: number;
-  /** 404/410 or expired — deleted from the store. */
+  /** 404/410 or expired — deleted from the store by this call. */
   readonly removed: number;
   /** Refused for good (`X_PWA_PUSH_REJECTED`, a body too large, a malformed key) — logged. */
   readonly refused: number;
+  /**
+   * Every endpoint this call deleted from the store, in endpoint order: the `removed` ones and a
+   * refused one no send can reach (a malformed key, an unlisted host). What an app keeping a row
+   * beside a subscription deletes with it — no diff against the store. A row the store no longer
+   * held as it was read (re-subscribed with new keys, unsubscribed) was not deleted, so is absent.
+   */
+  readonly removedEndpoints: readonly string[];
 }
 
 /**
@@ -41,11 +48,23 @@ export async function pushToActor(
   let delivered = 0;
   let removed = 0;
   let refused = 0;
+  const removedEndpoints: string[] = [];
   let retry: unknown;
+  // Conditioned on the keys this call read: the endpoint is dead AS IT WAS READ. A browser that
+  // re-subscribed since (new keys under the same endpoint) holds a subscription no message here
+  // was encrypted for, and keeps it.
+  const removeAsRead = async (subscription: PushSubscriptionRecord): Promise<boolean> => {
+    const { store } = runtime;
+    const gone =
+      store.removeExact === undefined
+        ? await store.remove(subscription.endpoint)
+        : await store.removeExact(subscription);
+    if (gone) removedEndpoints.push(subscription.endpoint);
+    return gone;
+  };
   for (const subscription of subscriptions) {
     if (subscriptionState(subscription, null, runtime.clock) === 'expired') {
-      await runtime.store.remove(subscription.endpoint);
-      removed += 1;
+      if (await removeAsRead(subscription)) removed += 1;
       continue;
     }
     const rendered = renderPushPayload(
@@ -66,8 +85,7 @@ export async function pushToActor(
         pushHosts: runtime.pushHosts,
       });
       if (outcome.kind === 'gone') {
-        await runtime.store.remove(subscription.endpoint);
-        removed += 1;
+        if (await removeAsRead(subscription)) removed += 1;
       } else {
         delivered += 1;
       }
@@ -87,13 +105,13 @@ export async function pushToActor(
         error.code === 'X_PWA_PUSH_SUBSCRIPTION_INVALID' ||
         error.code === 'X_PWA_PUSH_HOST_UNLISTED'
       ) {
-        await runtime.store.remove(subscription.endpoint);
+        await removeAsRead(subscription);
       }
       logger.error('pwa.push.refused', { code: error.code, cause: error.cause, fix: error.fix });
     }
   }
   if (retry !== undefined) throw retry;
-  return { delivered, removed, refused };
+  return { delivered, removed, refused, removedEndpoints };
 }
 
 /** The structural shape `@ultimat3/notify`'s `Pusher` declares. */
