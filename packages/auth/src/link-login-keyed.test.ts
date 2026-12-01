@@ -187,14 +187,12 @@ describe('signInWithLink over a purpose keyed per link', () => {
   test('issuance tags a sign-in digest apart from a non-sign-in one', async () => {
     const w = world();
     const stored: string[] = [];
-    const store = {
-      ...w.adapter,
-      putVerification: async (row: Parameters<typeof w.adapter.putVerification>[0]) => {
-        stored.push(row.tokenHash);
-        return w.adapter.putVerification(row);
-      },
+    const put = w.adapter.putVerification.bind(w.adapter);
+    w.adapter.putVerification = async (row) => {
+      stored.push(row.tokenHash);
+      return put(row);
     };
-    const runtime = { ...w.runtime, store };
+    const runtime = w.runtime;
     const other = defineVerificationPurpose({
       name: freshName('link-login-test-not-sign-in'),
       template: 'auth.change-address',
