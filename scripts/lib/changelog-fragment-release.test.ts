@@ -3,8 +3,8 @@
 // cleanup `git rm`s what was promoted, keeps and names a note changed since, and HEAD keeps the rest.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-// why: Bun has no chmod, stat times or utimes.
-import { chmodSync, statSync, utimesSync } from 'node:fs';
+// why: Bun has no chmod, directory listing, stat times or utimes.
+import { chmodSync, readdirSync, statSync, utimesSync } from 'node:fs';
 import {
   TEMP_TREE_GIT_ENV,
   TEMP_TREE_GIT_TIMEOUT_MS,
@@ -252,6 +252,31 @@ describe('removeFragments, the bytes the release checked', () => {
       expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toContain('DRAFT');
     },
   );
+});
+
+describe('removeFragments, a write through an open file', () => {
+  // An editor holding the note open writes to the set-aside copy while git updates the index.
+  test('a capture written to during git rm is put back and re-staged, not unlinked', async () => {
+    const { root, must } = await repo('fragment-release-open-', { '1-a.md': A });
+    await commit(must);
+    const { verified } = await fragmentRefusals(root, await readFragments(root), git);
+    const writing: typeof git = async (command, options) => {
+      const out = await git(command, options);
+      if (command.includes('--cached')) {
+        const [capture] = readdirSync(`${root}/.changes`).filter((name) =>
+          name.includes('.releasing-'),
+        );
+        await Bun.write(`${root}/.changes/${capture ?? 'missing'}`, `${A}- written meanwhile\n`);
+      }
+      return out;
+    };
+    const kept = await removeFragments(root, verified, writing);
+    expect(kept.map((one) => [one.at, one.cause])).toEqual([
+      ['.changes/1-a.md', expect.stringContaining('changed while the release removed it')],
+    ]);
+    expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toContain('written meanwhile');
+    expect(await must('status', '--porcelain', '--', '.changes')).toBe(' M .changes/1-a.md');
+  });
 });
 
 describe('removeFragments by a literal path', () => {

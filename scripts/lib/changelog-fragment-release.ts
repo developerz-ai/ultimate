@@ -236,31 +236,43 @@ async function removeOne(
     return 'the index no longer holds the blob the release promoted';
   }
   const at = `${root}/${path}`;
-  const capture = `${at}.releasing-${String(process.pid)}`;
+  // A name no earlier run left behind: a pid repeats, and a rename onto a leftover would replace it.
+  const capture = `${at}.releasing-${crypto.randomUUID()}`;
   try {
     renameSync(at, capture);
   } catch (error) {
     return `it could not be set aside (${errorCode(error)})`;
   }
-  let bytes: Uint8Array | undefined;
-  try {
-    bytes = await Bun.file(capture).bytes();
-  } catch {
-    bytes = undefined;
-  }
-  if (bytes === undefined || blobId(bytes) !== raw) {
+  if (!(await sameBytes(capture, raw))) {
     return putBack(capture, at, 'the file on disk is no longer the bytes the release checked');
   }
   const removed = await git(['git', '--literal-pathspecs', 'rm', '-q', '--cached', '--', path], {
     cwd: root,
   });
   if (!removed.ok) return putBack(capture, at, `git rm refused it: ${firstLine(removed.output)}`);
+  // Read once more right before the unlink: an editor holding the file open may have written to it.
+  if (!(await sameBytes(capture, raw))) {
+    const back = await git(['git', '--literal-pathspecs', 'reset', '-q', '--', path], {
+      cwd: root,
+    });
+    const restaged = back.ok ? '' : `; the index entry stays removed (${firstLine(back.output)})`;
+    return putBack(capture, at, `it changed while the release removed it${restaged}`);
+  }
   try {
     unlinkSync(capture);
   } catch (error) {
     return `it left the index, and its set-aside copy ${capture} stays (${errorCode(error)})`;
   }
   return undefined;
+}
+
+/** Whether `file` still holds exactly the bytes whose blob id is `raw`. */
+async function sameBytes(file: string, raw: string): Promise<boolean> {
+  try {
+    return blobId(await Bun.file(file).bytes()) === raw;
+  } catch {
+    return false;
+  }
 }
 
 /** The capture back at its path, never over a note saved there since: then it stays, named. */
