@@ -303,16 +303,15 @@ describe('native: the submission id reaches the handler and the refusal path', (
   });
 
   test('the handler keeps the request: setRedirect, setCookie and a header read still work beside ctx.submission', async () => {
-    let seenId: string | undefined;
-    let referer: string | null = null;
+    const seen = { id: undefined as string | undefined, referer: null as string | null };
     const target = action({
       input: t.object({ title: t.string.min(3) }),
       output: t.object({ id: t.string }),
       policy: allow(),
       native: { success: () => '/ignored' },
       handle: ({ input, ctx }) => {
-        seenId = ctx.submission?.id;
-        referer = useRequestHeader('referer');
+        seen.id = ctx.submission?.id;
+        seen.referer = useRequestHeader('referer');
         setCookie('seen', 'yes');
         // The sign-in's `next`: the one thing success(output) cannot see.
         setRedirect('/next?x=1');
@@ -322,8 +321,8 @@ describe('native: the submission id reaches the handler and the refusal path', (
     const response = await post(target, 'title=hello', FORM);
     expect(response.status).toBe(303);
     expect(locationOf(response)).toBe('/next?x=1');
-    expect(submissionOf(response)).toBe(seenId ?? null);
-    expect(referer).toBe('http://dev.test/posts/new');
+    expect(submissionOf(response)).toBe(seen.id ?? null);
+    expect(seen.referer).toBe('http://dev.test/posts/new');
     expect(response.headers.getSetCookie().some((c) => c.startsWith('seen=yes'))).toBe(true);
   });
 

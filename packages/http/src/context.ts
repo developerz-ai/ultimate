@@ -150,7 +150,7 @@ export interface RequestContext extends Ctx {
    * child does not carry the request's slots, and `setRedirect()`, a cookie and a header read all
    * refuse in one. Absent, as a key, for every call that is not a browser's own native form post.
    */
-  submission?: SubmissionFacts | undefined;
+  submission?: SubmissionFacts;
   /**
    * The request body's exact bytes, through `UltimateRequest`'s one capped, cached read — set by
    * its constructor, so there is still one reader and one limit. A slot and not the request: the
