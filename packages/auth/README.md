@@ -949,18 +949,20 @@ import {
   sessionWithUserOf,
   verifySessionWithUser,
 } from '@ultimat3/auth';
-import { db, sql } from '@ultimat3/db';
+import { type DbClient, sql } from '@ultimat3/db';
 
 type Row = Readonly<Record<string, unknown>>;
 
-export async function sessionWithOrgs(auth: Auth, token: string) {
+// `client` is the one the adapter was built over (`postgresAuthAdapter(client)`), so the read
+// finds the sessions the adapter wrote.
+export async function sessionWithOrgs(auth: Auth, client: DbClient, token: string) {
   let rows: readonly Row[] = [];
   const { session, user } = await verifySessionWithUser(
     auth.sessions,
     auth.adapter,
     token,
     async (id) => {
-      rows = await db().query<Row>(sql`
+      rows = await client.query<Row>(sql`
         select ${SESSION_WITH_USER_COLUMNS}, m.org_id as m_org_id
           from x_sessions s left join x_users u on u.id = s.user_id
           left join memberships m on m.user_id = s.user_id
@@ -969,7 +971,9 @@ export async function sessionWithOrgs(auth: Auth, token: string) {
     },
   );
   // `rows` may be trusted only now: the session was admitted above.
-  return { session, user, orgIds: rows.map((row) => row['m_org_id']) };
+  // A person with no membership still has one row, its `m_org_id` null.
+  const orgIds = rows.map((row) => row['m_org_id']).filter((id) => id !== null);
+  return { session, user, orgIds };
 }
 ```
 

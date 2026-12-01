@@ -53,12 +53,9 @@ afterAll(async () => {
   await client.close();
 });
 
-const adapter = postgresAuthAdapter(counted, frozenClock(NOW.getTime()));
-const auth: Auth = defineAuth({
-  adapter,
-  clock: frozenClock(NOW.getTime()),
-  password: { params: FAST_PARAMS },
-});
+const clock = frozenClock(NOW.getTime());
+const adapter = postgresAuthAdapter(counted, clock);
+const auth: Auth = defineAuth({ adapter, clock, password: { params: FAST_PARAMS } });
 
 /** A user in two orgs of the app's and a live session, the token the cookie would carry. */
 const signedIn = async (): Promise<{ userId: string; token: string; sessionId: string }> => {
@@ -81,10 +78,14 @@ const signedIn = async (): Promise<{ userId: string; token: string; sessionId: s
   return { userId, token: issued.token, sessionId: issued.session.id };
 };
 
-/** The app's join: the session, its user and every membership, one row per membership. */
+/**
+ * The app's join: the session, its user and every membership, one row per membership. The app's
+ * own `id` and `created_at` are selected under their bare names, as both auth tables also have
+ * them: only the `s_*` and `u_*` aliases keep the three apart.
+ */
 const memberRows = (sessionId: string): Promise<readonly Row[]> =>
   counted.query<Row>(sql`
-    select ${SESSION_WITH_USER_COLUMNS}, m.id as m_id, m.org as m_org
+    select ${SESSION_WITH_USER_COLUMNS}, m.id, m.created_at, m.org as m_org
       from x_sessions s
       left join x_users u on u.id = s.user_id
       left join app_members m on m.user_id = s.user_id
@@ -93,10 +94,11 @@ const memberRows = (sessionId: string): Promise<readonly Row[]> =>
 
 /** A read for `verifySessionWithUser` that keeps the app's own columns of the rows it read. */
 const appRead = () => {
-  const seen: { ids: string[]; orgs: string[] } = { ids: [], orgs: [] };
+  const seen: { ids: string[]; orgs: string[]; rows: Row[] } = { ids: [], orgs: [], rows: [] };
   const read = async (sessionId: string): Promise<SessionWithUser | null> => {
     seen.ids.push(sessionId);
     const rows = await memberRows(sessionId);
+    seen.rows.push(...rows);
     seen.orgs.push(...rows.map((row) => String(row['m_org'])));
     return rows[0] === undefined ? null : sessionWithUserOf(rows[0]);
   };
@@ -109,18 +111,46 @@ describe('verifySessionWithUser with the app’s own read', () => {
     const { read, seen } = appRead();
     const verified = await verifySessionWithUser(auth.sessions, adapter, token, read);
     expect(statements).toBe(1);
-    expect(seen).toEqual({ ids: [sessionId], orgs: ['acme', 'globex'] });
+    expect({ ids: seen.ids, orgs: seen.orgs }).toEqual({
+      ids: [sessionId],
+      orgs: ['acme', 'globex'],
+    });
     expect(verified.user?.id).toBe(userId);
+    // The raw row keeps the app's bare `id` and `created_at` beside the aliased session and user.
+    const [row] = seen.rows;
+    expect(row?.['u_id']).toBe(userId);
+    expect(row?.['s_id']).toBe(sessionId);
+    expect(row?.['id']).not.toBe(userId);
+    expect(row?.['id']).not.toBe(sessionId);
+    expect(row?.['created_at']).toBeInstanceOf(Date);
     // Exactly what the adapter's own join answers: one select list, one mapper.
     expect(verified).toEqual(await verifySessionWithUser(auth.sessions, adapter, token));
   });
 
-  test('a wrong secret half is refused, and the read’s user is never handed back', async () => {
-    const { token } = await signedIn();
-    const forged = `${token.slice(0, token.indexOf('.'))}.not-the-secret`;
-    const { read } = appRead();
+  test('a wrong secret half is refused after the read found the session', async () => {
+    const { token, sessionId } = await signedIn();
+    const dot = token.indexOf('.');
+    const secret = token.slice(dot + 1);
+    // The same shape, one character changed: it parses, so the session row IS read.
+    const changed = `${secret.slice(0, -1)}${secret.endsWith('A') ? 'B' : 'A'}`;
+    const forged = `${token.slice(0, dot)}.${changed}`;
+    const { read, seen } = appRead();
     const refused = await caught(() => verifySessionWithUser(auth.sessions, adapter, forged, read));
+    expect(seen.ids).toEqual([sessionId]);
     expect(refused?.code).toBe('X_UNAUTHENTICATED');
+  });
+
+  test('past the idle slide, the session handed back is the one admission refreshed', async () => {
+    const { token } = await signedIn();
+    const before = (await verifySessionWithUser(auth.sessions, adapter, token, appRead().read))
+      .session.lastSeenAt;
+    clock.advance(auth.sessions.policy.idleTtlMs / 2);
+    const slid = await verifySessionWithUser(auth.sessions, adapter, token, appRead().read);
+    expect(slid.session.lastSeenAt.getTime()).toBe(clock.now().getTime());
+    expect(slid.session.lastSeenAt.getTime()).toBeGreaterThan(before.getTime());
+    // And the row carries it: the next read finds the slid window.
+    const again = await verifySessionWithUser(auth.sessions, adapter, token, appRead().read);
+    expect(again.session.lastSeenAt).toEqual(slid.session.lastSeenAt);
   });
 
   test('a token that does not parse reads nothing', async () => {
