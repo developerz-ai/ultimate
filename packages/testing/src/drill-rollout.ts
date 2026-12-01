@@ -81,10 +81,10 @@ export async function runRollout(options: DrillRolloutOptions): Promise<DrillRep
       ready = (await probe(role.readyz)) === 200;
       return ready;
     });
-    // Read after the wait: a role that died during migrate crash-looped all the same.
-    const exit = ready ? null : exitOf(role);
     // A role that stayed up and unready says why on `/readyz`: its body names the failing check.
-    const readyz = ready || exit !== null ? undefined : await answer(role.readyz);
+    const readyz = ready || exitOf(role) !== null ? undefined : await answer(role.readyz);
+    // Read after the wait and that read: a role that died during either crash-looped all the same.
+    const exit = ready ? null : exitOf(role);
     measured.push({
       role: role.role,
       exit,

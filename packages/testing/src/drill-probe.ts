@@ -33,31 +33,39 @@ const ANSWER_BODY_BYTES = 2_000;
 
 /**
  * One GET, read to its body: what a drill records when a role stays unready, so the evidence names
- * the check that held it. `null` status and an empty body when nothing answered within `boundMs`.
+ * the check that held it. `boundMs` is an absolute deadline on the whole read, never an idle one:
+ * a body that trickles forever is cut there, keeping the status and the bytes already read. Nothing
+ * past `ANSWER_BODY_BYTES` is kept, and the read stops once that many have arrived.
  */
 export function probeAnswer(url: string, boundMs: number): Promise<ProbeAnswer> {
   const bound = finiteCount('probeAnswer', 'boundMs', boundMs, 1);
-  const silent: ProbeAnswer = { status: null, body: '' };
   return new Promise((resolve) => {
-    const request = get(url, (response) => {
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      response.on('data', (chunk: Buffer) => {
-        if (bytes < ANSWER_BODY_BYTES) chunks.push(chunk);
-        bytes += chunk.length;
-      });
-      response.on('end', () =>
-        resolve({
-          status: response.statusCode ?? null,
-          body: Buffer.concat(chunks).toString('utf8').slice(0, ANSWER_BODY_BYTES),
-        }),
-      );
-    });
-    request.on('error', () => resolve(silent));
-    request.setTimeout(bound, () => {
+    let status: number | null = null;
+    const kept: Buffer[] = [];
+    let bytes = 0;
+    let settled = false;
+    const settle = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
       request.destroy();
-      resolve(silent);
+      resolve({ status, body: Buffer.concat(kept).toString('utf8') });
+    };
+    const request = get(url, (response) => {
+      status = response.statusCode ?? null;
+      response.on('data', (chunk: Buffer) => {
+        const room = ANSWER_BODY_BYTES - bytes;
+        const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
+        kept.push(part);
+        bytes += part.length;
+        if (bytes >= ANSWER_BODY_BYTES) settle();
+      });
+      response.on('end', settle);
+      response.on('error', settle);
     });
+    request.on('error', settle);
+    // real-clock: bounds a read from a role's own listener, which may never finish its answer
+    const deadline = setTimeout(settle, bound);
   });
 }
 

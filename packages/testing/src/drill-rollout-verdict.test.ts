@@ -93,6 +93,11 @@ describe('roll-before-migrate verdict', () => {
       { ...waited('worker'), ready: false, readyz: { status: null, body: '' } },
       { ...waited('sync'), ready: false, readyz: { status: 503, body: '{"checks":null}' } },
       { ...waited('scheduler'), ready: false, readyz: { status: 503, body: '[1]' } },
+      {
+        ...waited('replicator'),
+        ready: false,
+        readyz: { status: 503, body: '{"checks":{"db":{"toString":null}}}' },
+      },
     ]);
     const WAIT = waited('web').logTail;
     const observed = verdict.failures.find(
@@ -105,6 +110,7 @@ describe('roll-before-migrate verdict', () => {
         `ROLE=worker (/readyz null; last: ${WAIT})`,
         `ROLE=sync (/readyz 503; last: ${WAIT})`,
         `ROLE=scheduler (/readyz 503; last: ${WAIT})`,
+        `ROLE=replicator (/readyz 503; last: ${WAIT})`,
       ].join(', '),
     );
   });

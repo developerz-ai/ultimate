@@ -82,7 +82,11 @@ const failingChecks = (body: string): string | undefined => {
   if (typeof parsed !== 'object' || parsed === null || !('checks' in parsed)) return undefined;
   const checks = parsed.checks;
   if (typeof checks !== 'object' || checks === null) return undefined;
-  const failing = Object.entries(checks)
+  const entries = Object.entries(checks);
+  // A check's status is a string in every body `healthReport` writes; anything else is a body
+  // this cannot read, and formatting it could throw (`{ toString: null }`), losing the verdict.
+  if (!entries.every(([, status]) => typeof status === 'string')) return undefined;
+  const failing = entries
     .filter(([, status]) => status !== 'ok')
     .map(([name, status]) => `${name}=${String(status)}`);
   return failing.length === 0 ? 'every check ok' : failing.join(' ');

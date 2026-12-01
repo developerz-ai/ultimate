@@ -151,9 +151,18 @@ describe('runRollout', () => {
   // `/readyz` names the check that held it, so the evidence and the verdict carry that answer.
   test('a role up but never ready is read once for why: its /readyz answer and its last words', async () => {
     const { fleet, order, answer } = standIn({});
-    const report = await run(fleet, async () => 503, answer);
-    expect(order.filter((step) => step.startsWith('answer '))).toEqual(
-      ROLES.map((name) => `answer http://${name}/readyz`),
+    const unready = async (url: string): Promise<number | null> => {
+      order.push(`probe ${url}`);
+      return 503;
+    };
+    const report = await run(fleet, unready, answer);
+    // Read once, after the role's whole wait: the 1,000 ms bound at a 250 ms poll is four probes.
+    const afterMigrate = order.slice(order.indexOf('migrate') + 1);
+    expect(afterMigrate).toEqual(
+      ROLES.flatMap((name) => [
+        ...Array.from({ length: 4 }, () => `probe http://${name}/readyz`),
+        `answer http://${name}/readyz`,
+      ]),
     );
     expect(report.evidence.rollout?.roles[0]?.readyz).toEqual({ status: 503, body: UNREADY_BODY });
     expect(report.verdict.failures[0]?.observed).toBe(
@@ -161,6 +170,28 @@ describe('runRollout', () => {
         (name) => `ROLE=${name} (/readyz 503 replicator=down; last: log of ${name})`,
       ).join(', ')}`,
     );
+  });
+
+  // A role that dies while its `/readyz` is being read died during the rollout all the same.
+  test('a role that exits during the read for why is recorded with its exit', async () => {
+    const { fleet } = standIn({});
+    let died = false;
+    const rollout = fleet.rollout ?? expect.unreachable('the stand-in has a rollout');
+    const dying: DrillFleet = {
+      ...fleet,
+      rollout: { ...rollout, exitCode: (name) => (died && name === 'worker' ? 137 : null) },
+    };
+    const report = await run(
+      dying,
+      async () => 503,
+      async (url) => {
+        if (url === 'http://worker/readyz') died = true;
+        return { status: null, body: '' };
+      },
+    );
+    const worker = report.evidence.rollout?.roles.find((role) => role.role === 'worker');
+    expect(worker?.exit).toBe(137);
+    expect(report.verdict.failures.map((failure) => failure.property)).toContain('roles-wait');
   });
 
   test('a fleet started without the rollout handle measured nothing: red, not a pass', async () => {

@@ -38,16 +38,52 @@ describe('probeAnswer', () => {
     }
   });
 
-  test('a runaway body is cut, never read whole', async () => {
+  // A body that never ends, in two-byte characters: the read keeps 2,000 BYTES and returns once
+  // they are in, without waiting for an end that never comes.
+  test('a runaway body is cut at 2,000 bytes, and the read ends there', async () => {
+    const endless = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        controller.enqueue(new TextEncoder().encode('é'.repeat(3_000)));
+        await Bun.sleep(10);
+      },
+    });
     const server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: () => new Response('x'.repeat(200_000)),
+      fetch: () => new Response(endless),
     });
     try {
-      const read = await probeAnswer(`http://127.0.0.1:${String(server.port)}/`, 1_000);
+      const started = performance.now();
+      const read = await probeAnswer(`http://127.0.0.1:${String(server.port)}/`, 30_000);
+      expect(performance.now() - started).toBeLessThan(10_000);
       expect(read.status).toBe(200);
-      expect(read.body.length).toBe(2_000);
+      expect(Buffer.byteLength(read.body)).toBe(2_000);
+      expect(read.body).toBe('é'.repeat(1_000));
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  // An idle timeout never fires on a body that trickles a byte at a time: the bound is absolute.
+  test('a body that trickles forever is cut at the deadline, keeping its status and bytes', async () => {
+    const trickle = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        controller.enqueue(new TextEncoder().encode('x'));
+        await Bun.sleep(20);
+      },
+    });
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(trickle, { status: 503 }),
+    });
+    try {
+      const started = performance.now();
+      const read = await probeAnswer(`http://127.0.0.1:${String(server.port)}/`, 300);
+      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(read.status).toBe(503);
+      expect(read.body.length).toBeGreaterThan(0);
+      expect(read.body.length).toBeLessThan(2_000);
     } finally {
       server.stop(true);
     }
