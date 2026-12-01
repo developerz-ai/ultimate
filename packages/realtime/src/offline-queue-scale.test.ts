@@ -25,23 +25,28 @@ async function filled(count: number): Promise<OfflineQueue> {
 }
 
 /**
- * How many times the queue reads a field of one of its entries while settling all `count` of them
- * by key, newest first. Each stored entry's `key`, `seq` and `status` become counting accessors on
- * the object the queue itself holds, so any way of walking the queue (an iterator, an index, a
- * search) is counted, and work that never touches an entry is not. A count, never a clock: a
- * lookup per ack reads a constant number of fields per entry; a scan per ack reads the queue.
+ * How much of the queue is touched while settling all `count` entries by key, newest first, as a
+ * count, never a clock. Two things are counted:
+ * - every read of a stored entry's `key`, `seq` or `status`. They become counting accessors on the
+ *   objects the queue itself holds, so a search by index or by iterator is counted.
+ * - every walk of a Map, Set or array that holds those entries, at its size. A copy of the backing
+ *   map reads no field, but it walks the map.
+ * Work that never touches the queue's entries (a small array of statuses, a one-off read) adds a
+ * constant per ack, or nothing.
  */
-async function entryReadsSettling(count: number): Promise<number> {
+async function queueTouchedSettling(count: number): Promise<number> {
   const queue = await filled(count);
-  let reads = 0;
+  const held = new WeakSet<object>();
+  let touched = 0;
   for (let i = 0; i < count; i += 1) {
     const entry = queue.find(`k${String(i)}`);
     if (entry === undefined) return expect.unreachable('every enqueued key is held');
+    held.add(entry);
     for (const field of ['key', 'seq', 'status'] as const) {
       let value: unknown = entry[field];
       Object.defineProperty(entry, field, {
         get: () => {
-          reads += 1;
+          touched += 1;
           return value;
         },
         set: (next: unknown) => {
@@ -52,11 +57,78 @@ async function entryReadsSettling(count: number): Promise<number> {
       });
     }
   }
-  reads = 0;
-  // Newest first: a scan from the front pays the whole queue for every one of these.
-  for (let i = count - 1; i >= 0; i -= 1) await queue.ack(`k${String(i)}`);
+  const firstOf = (values: Iterator<unknown>): unknown => values.next().value;
+  const mapValues = Map.prototype.values;
+  const setValues = Set.prototype.values;
+  const holdsEntries = (first: unknown): boolean =>
+    typeof first === 'object' && first !== null && held.has(first);
+  const spies = [
+    ...(['values', 'keys', 'entries', 'forEach', Symbol.iterator] as const).map((name) =>
+      walkSpy(Map.prototype, name, (self: Map<unknown, unknown>) =>
+        holdsEntries(firstOf(mapValues.call(self))) ? self.size : 0,
+      ),
+    ),
+    ...(['values', 'keys', 'entries', 'forEach', Symbol.iterator] as const).map((name) =>
+      walkSpy(Set.prototype, name, (self: Set<unknown>) =>
+        holdsEntries(firstOf(setValues.call(self))) ? self.size : 0,
+      ),
+    ),
+    ...(
+      [
+        'find',
+        'findIndex',
+        'findLast',
+        'filter',
+        'indexOf',
+        'includes',
+        'some',
+        'every',
+        'forEach',
+        'map',
+        'reduce',
+        'slice',
+        Symbol.iterator,
+      ] as const
+    ).map((name) =>
+      walkSpy(Array.prototype, name, (self: unknown[]) =>
+        holdsEntries(self[0]) || holdsEntries(self.at(-1)) ? self.length : 0,
+      ),
+    ),
+  ];
+  const charge = (walked: number): void => {
+    touched += walked;
+  };
+  for (const spy of spies) spy.onWalk(charge);
+  touched = 0;
+  try {
+    // Newest first: a scan from the front pays the whole queue for every one of these.
+    for (let i = count - 1; i >= 0; i -= 1) await queue.ack(`k${String(i)}`);
+  } finally {
+    for (const spy of spies) spy.restore();
+  }
   expect(queue.size).toBe(0);
-  return reads;
+  return touched;
+}
+
+/** One prototype method that reports how much a call walks, and puts the original back. */
+function walkSpy<T extends object>(
+  proto: T,
+  name: PropertyKey,
+  size: (self: never) => number,
+): { onWalk(charge: (walked: number) => void): void; restore(): void } {
+  let charge: (walked: number) => void = () => undefined;
+  const original = Reflect.get(proto, name) as (...args: unknown[]) => unknown;
+  const spy = spyOn(proto as Record<PropertyKey, (...args: unknown[]) => unknown>, name as never);
+  spy.mockImplementation(function (this: never, ...args: unknown[]) {
+    charge(size(this));
+    return original.apply(this, args);
+  });
+  return {
+    onWalk: (next) => {
+      charge = next;
+    },
+    restore: () => spy.mockRestore(),
+  };
 }
 
 let sorts: ReturnType<typeof spyOn<unknown[], 'sort'>> | null = null;
@@ -67,12 +139,13 @@ afterEach(() => {
 
 describe('offline queue at scale', () => {
   test('settling by key grows linearly with the queue, not with its square', async () => {
-    const small = await entryReadsSettling(1_000);
-    const large = await entryReadsSettling(16_000);
-    // Per entry settled, a lookup reads the same few fields at both sizes. A scan per ack reads
-    // the rest of the queue for each entry, so its reads per entry grow with the queue.
-    expect(large / 16_000).toBe(small / 1_000);
+    const small = await queueTouchedSettling(1_000);
+    const large = await queueTouchedSettling(16_000);
+    // A lookup per ack touches a few fields of its own entry: the same small cap per entry at
+    // both sizes. A scan or a copy per ack touches the rest of the queue for each entry: about
+    // 500 per entry at 1,000 and 8,000 at 16,000.
     expect(small / 1_000).toBeLessThan(10);
+    expect(large / 16_000).toBeLessThan(10);
   });
 
   test('reading the queue in sequence order sorts nothing: it is held in that order', async () => {
