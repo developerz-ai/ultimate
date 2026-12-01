@@ -25,7 +25,7 @@ import {
   USERS,
   url,
   useLiveDatabase,
-} from './pg-publication-live.fixture.test';
+} from './pg-publication-fixture.live.test';
 
 describe.skipIf(!ready)('live · the replicator ensures its publication', () => {
   const { sql, members, partitioned, explicitMembers, boot } = useLiveDatabase();

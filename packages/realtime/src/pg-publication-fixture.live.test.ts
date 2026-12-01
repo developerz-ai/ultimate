@@ -2,6 +2,8 @@
 // `useLiveDatabase`, which owns each test's tables and publication so that none inherits one.
 //
 // Skips unless a server with `wal_level = logical` is configured (see `pg-publication.live.test.ts`).
+// Named `.live.test.ts` with no test of its own: the live step owns it, so the part that runs it
+// exports `TEST_REPLICATION_URL`, and coverage reads it as a suite, as it reads the two it serves.
 
 import { afterAll, beforeAll, beforeEach } from 'bun:test';
 import { type PostgresChangeFeed, postgresChangeFeed } from './changefeed';
