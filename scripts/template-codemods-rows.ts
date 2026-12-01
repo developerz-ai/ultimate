@@ -40,12 +40,12 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   {
     template: 'package.json',
     since: '31.57.0',
-    none: 'the root `@biomejs/biome` pin moves to 2.6.8, what x new writes and x doctor reads; an existing app retains its installed Biome, and its own dependency range is its to set, so x upgrade leaves it alone',
+    none: 'the root `@biomejs/biome` pin moves to 2.6.8 and `solid-js` to 1.9.19, what x new writes and x doctor reads; an existing app retains its installed versions, and its own dependency ranges are its to set, so x upgrade leaves it alone',
   },
   {
     template: 'packages/cli/src/templates/scaffold-repo.ts',
     since: '31.57.0',
-    none: 'x new now writes the 2.6.8 Biome pin and schema URL; an existing app keeps its valid Biome config and its own pin, so x upgrade leaves the app files alone',
+    none: 'x new now writes the 2.6.8 Biome pin and schema URL and the solid-js 1.9.19 pin; an existing app keeps its valid Biome config and its own pins, so x upgrade leaves the app files alone',
   },
   ...['.gitignore', 'packages/cli/src/templates/scaffold-repo.ts'].map((template) => ({
     template,
@@ -452,5 +452,15 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     template: 'apps/web/app/posts/page.test.ts',
     since: '31.53.0',
     none: "the offline shape's /posts budget moves 156kb → 157kb for a new app: the page boot keeps the live cursor's sig (+253 B, #1280). An existing app keeps its own budget; one that lands over it gets X_BUDGET_EXCEEDED naming the measured bytes, and raises its budget there with the reason",
+  },
+  {
+    template: 'docker/docker-compose.dev.yml',
+    since: '31.57.0',
+    none: 'new dev stacks use Versity Gateway v1.11.0; the app still speaks the same S3 API to existing v1.10.0 stacks, so their Compose files keep their pins',
+  },
+  {
+    template: 'docker/docker-compose.test.yml',
+    since: '31.57.0',
+    none: 'new test stacks use Versity Gateway v1.11.0; existing v1.10.0 stacks still serve the same S3 test API with the same bucket bootstrap, so no image rewrite is required',
   },
 ];
