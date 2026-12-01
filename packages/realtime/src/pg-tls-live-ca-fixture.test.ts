@@ -1,18 +1,28 @@
-// The CA path the live TLS test reads is the same from every worktree of one shared stack.
+// The CA path the live TLS test reads is the same from every worktree of one shared stack, and is
+// rebased only onto a running container that is the server the test dials.
+
 import { describe, expect, test } from 'bun:test';
+// why: Bun ships no temp-directory API; the cwd test needs a directory every platform has.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path API; the expected paths are the platform's own joins.
+import { join, resolve } from 'node:path';
 import {
+  INSPECT_FORMAT,
   type Inspect,
   resolveRootCert,
   runningComposeWorkingDir,
+  spawnInspect,
   TLS_CONTAINER,
 } from './pg-tls-live-ca-fixture';
 
-const COMPOSE_DIR = '/work/ultimate/docker';
+const ROOT = resolve('/work/ultimate');
+const COMPOSE_DIR = join(ROOT, 'docker');
+const URL_5440 = 'postgres://ultimate:ultimate@127.0.0.1:5440/postgres';
 
 describe('resolveRootCert', () => {
   test('a relative path resolves against the project the running container belongs to', () => {
     expect(resolveRootCert('docker/.tls/ca.crt', COMPOSE_DIR)).toBe(
-      '/work/ultimate/docker/.tls/ca.crt',
+      join(ROOT, 'docker/.tls/ca.crt'),
     );
   });
 
@@ -20,7 +30,7 @@ describe('resolveRootCert', () => {
   test('the answer is the same whichever directory the test runs from', () => {
     const originalCwd = process.cwd();
     try {
-      const answers = ['/', '/tmp', originalCwd].map((dir) => {
+      const answers = [tmpdir(), originalCwd].map((dir) => {
         process.chdir(dir);
         return resolveRootCert('docker/.tls/ca.crt', COMPOSE_DIR);
       });
@@ -31,10 +41,11 @@ describe('resolveRootCert', () => {
   });
 
   test('an absolute path is the operator’s own and is never rewritten', () => {
-    expect(resolveRootCert('/etc/ca.crt', COMPOSE_DIR)).toBe('/etc/ca.crt');
+    const absolute = join(tmpdir(), 'ca.crt');
+    expect(resolveRootCert(absolute, COMPOSE_DIR)).toBe(absolute);
   });
 
-  test('no running container leaves the path as written, for CI’s own checkout', () => {
+  test('no container that is this server leaves the path as written, for CI’s own checkout', () => {
     expect(resolveRootCert('docker/.tls/ca.crt', undefined)).toBe('docker/.tls/ca.crt');
     expect(resolveRootCert('docker/.tls/ca.crt', '')).toBe('docker/.tls/ca.crt');
   });
@@ -45,34 +56,75 @@ describe('resolveRootCert', () => {
   });
 });
 
+/** An inspect that answers `stdout` and records the argv it was handed. */
+const answering = (stdout: string, exitCode = 0) => {
+  const asked: string[][] = [];
+  const inspect: Inspect = (argv) => {
+    asked.push([...argv]);
+    return { exitCode, stdout };
+  };
+  return { asked, inspect };
+};
+
 describe('runningComposeWorkingDir', () => {
-  test('reads the compose working directory label of the TLS container', () => {
-    const asked: string[][] = [];
-    const inspect: Inspect = (argv) => {
-      asked.push([...argv]);
-      return { exitCode: 0, stdout: `${COMPOSE_DIR}\n` };
-    };
-    expect(runningComposeWorkingDir(inspect)).toBe(COMPOSE_DIR);
-    expect(asked[0]?.slice(0, 3)).toEqual(['docker', 'inspect', TLS_CONTAINER]);
-    expect(asked[0]?.at(-1)).toContain('com.docker.compose.project.working_dir');
+  test('a running container publishing the dialled port names its compose directory', () => {
+    const { asked, inspect } = answering(`true|${COMPOSE_DIR}|5440 5440 \n`);
+    expect(runningComposeWorkingDir(URL_5440, inspect)).toBe(COMPOSE_DIR);
+    expect(asked).toEqual([['docker', 'inspect', TLS_CONTAINER, '--format', INSPECT_FORMAT]]);
+    expect(INSPECT_FORMAT).toBe(
+      '{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|' +
+        '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostPort}} {{end}}{{end}}',
+    );
   });
 
-  test('no such container, or a container with no label, is nothing running', () => {
-    expect(runningComposeWorkingDir(() => ({ exitCode: 1, stdout: '' }))).toBeUndefined();
-    expect(runningComposeWorkingDir(() => ({ exitCode: 0, stdout: '\n' }))).toBeUndefined();
+  // A standalone server of the operator's on another port is not the shared stack's: its CA is
+  // the operator's, read as written.
+  test('a container that does not publish the dialled port is not this server', () => {
+    const { inspect } = answering(`true|${COMPOSE_DIR}|5440 \n`);
+    expect(
+      runningComposeWorkingDir('postgres://u:p@localhost:5433/postgres', inspect),
+    ).toBeUndefined();
+    expect(runningComposeWorkingDir('postgres://u:p@localhost/postgres', inspect)).toBeUndefined();
+  });
+
+  test('a URL with no port dials 5432', () => {
+    const { inspect } = answering(`true|${COMPOSE_DIR}|5432 \n`);
+    expect(runningComposeWorkingDir('postgres://u:p@localhost/postgres', inspect)).toBe(
+      COMPOSE_DIR,
+    );
+  });
+
+  // A stopped container keeps its labels and its port map: it serves nothing.
+  test('a stopped container is nothing running', () => {
+    const { inspect } = answering(`false|${COMPOSE_DIR}|5440 \n`);
+    expect(runningComposeWorkingDir(URL_5440, inspect)).toBeUndefined();
+  });
+
+  test('no such container, or one with no label, is nothing running', () => {
+    expect(runningComposeWorkingDir(URL_5440, answering('', 1).inspect)).toBeUndefined();
+    expect(runningComposeWorkingDir(URL_5440, answering('true||5440 \n').inspect)).toBeUndefined();
+    expect(runningComposeWorkingDir(URL_5440, answering('true\n').inspect)).toBeUndefined();
+  });
+
+  test('no URL, or one that does not parse, asks docker nothing', () => {
+    const { asked, inspect } = answering(`true|${COMPOSE_DIR}|5440 \n`);
+    expect(runningComposeWorkingDir(undefined, inspect)).toBeUndefined();
+    expect(runningComposeWorkingDir('', inspect)).toBeUndefined();
+    expect(runningComposeWorkingDir('not a url', inspect)).toBeUndefined();
+    expect(asked).toEqual([]);
   });
 
   // A machine with no `docker` binary: the spawn itself throws, and the path is used as written.
   test('a docker binary that cannot be spawned is nothing running', () => {
-    const missing: Inspect = () => {
-      const run = Bun.spawnSync(['x-tls-ca-no-such-binary'], { timeout: 5_000 });
-      return { exitCode: run.exitCode ?? 1, stdout: run.stdout.toString() };
-    };
-    expect(runningComposeWorkingDir(missing)).toBeUndefined();
+    const missing: Inspect = (argv) => spawnInspect(['x-tls-ca-no-such-binary', ...argv.slice(1)]);
+    expect(runningComposeWorkingDir(URL_5440, missing)).toBeUndefined();
   });
+});
 
-  test('the real docker answers a directory or nothing, never throws', () => {
-    const dir = runningComposeWorkingDir();
-    expect(dir === undefined || dir.length > 0).toBe(true);
+describe('spawnInspect', () => {
+  test('runs the argv and answers its exit code and whole stdout', () => {
+    expect(
+      spawnInspect([process.execPath, '-e', 'process.stdout.write("true|dir|5440 ")']),
+    ).toEqual({ exitCode: 0, stdout: 'true|dir|5440 ' });
   });
 });

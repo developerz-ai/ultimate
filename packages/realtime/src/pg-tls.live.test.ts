@@ -26,7 +26,7 @@ import { bunPgStream, parsePgUrl } from './pg-socket';
 import { resolveRootCert, runningComposeWorkingDir } from './pg-tls-live-ca-fixture';
 
 const base = Bun.env['TEST_TLS_REPLICATION_URL'];
-const rootCert = resolveRootCert(Bun.env['TEST_TLS_ROOT_CERT'], runningComposeWorkingDir());
+const rootCert = resolveRootCert(Bun.env['TEST_TLS_ROOT_CERT'], runningComposeWorkingDir(base));
 
 const TABLE = 'x_tls_live_posts';
 const SLOT = 'x_tls_live_slot';
