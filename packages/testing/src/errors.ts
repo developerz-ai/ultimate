@@ -491,8 +491,8 @@ export class PushNoActiveWorkerError extends UltimateError {
         : input.seen.map((one) => `${renderCauseValue(one.scopeURL)} (${one.state})`).join(', ');
     super({
       code: 'X_TEST_PUSH_NO_ACTIVE_WORKER',
-      cause: `no active service worker on ${renderCauseValue(input.origin)} within ${String(input.budgetMs)}ms; the browser reported ${reported}`,
-      fix: `register one on that origin and await navigator.serviceWorker.ready in a tab, then: await deliverPush(session, { origin: ${renderFixLiteral(input.origin, '<the origin the cause names>')}, data })`,
+      cause: `no active service worker on ${renderCauseValue(input.origin)} within ${String(input.budgetMs)}ms; the browser reported ${reported}. A page on that origin registers one, and a tab awaits navigator.serviceWorker.ready, before the push`,
+      fix: `await tab.evaluate('navigator.serviceWorker.ready.then(() => true)'); await deliverPush(session, { origin: ${renderFixLiteral(input.origin, '<the origin the cause names>')}, data })`,
     });
   }
 }

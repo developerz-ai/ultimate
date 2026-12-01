@@ -429,7 +429,7 @@ import { deliverPush, e2eBaseUrl, e2eBrowser } from '@ultimat3/testing';
 const { page, session } = e2eBrowser();
 await page.goto(`${e2eBaseUrl()}/`); // the app registers its worker
 await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
-await deliverPush(session, { origin: new URL(e2eBaseUrl()).origin, data: JSON.stringify({ title: 'Hi' }) });
+await deliverPush(session, { origin: new URL(page.url()).origin, data: JSON.stringify({ title: 'Hi' }) });
 ```
 
 A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself; without it the listener's `showNotification` rejects and no notification is listed by `registration.getNotifications()`. A free function, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
