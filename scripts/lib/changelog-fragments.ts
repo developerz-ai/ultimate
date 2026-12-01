@@ -2,8 +2,7 @@
 // `[Unreleased]`: two open PRs each adding a line there conflicted, and every merge sent the rest
 // back to rebase (#1484). A fragment is the block it would have been — `### Fixed` and its bullets —
 // and `foldFragments` puts each under its heading in `[Unreleased]`, so every rule and the release
-// read one `[Unreleased]` exactly as before. What the release checks is
-// `changelog-fragment-preflight.ts`, and what it removes `changelog-fragment-release.ts`.
+// read one `[Unreleased]` exactly as before; the release's side is `changelog-fragment-release.ts`.
 
 // why: Bun has no lstat (a symbolic link cannot be told from what it points at) and no listing.
 import { lstatSync, readdirSync, type Stats } from 'node:fs';
@@ -207,10 +206,7 @@ export const errorCode = (error: unknown): string => stringField(error, 'code') 
 const cannotRead = (error: unknown): string => `it cannot be read (${errorCode(error)})`;
 
 /** Why an entry is not read: a link, or not the kind expected (`.changes/` a directory, a note a file). */
-export function refusalOf(
-  entry: Stats,
-  kind: 'directory' | 'file' = 'directory',
-): string | undefined {
+function refusalOf(entry: Stats, kind: 'directory' | 'file' = 'directory'): string | undefined {
   if (entry.isSymbolicLink()) {
     return 'it is a symbolic link, which the release would read and delete through';
   }
@@ -219,7 +215,7 @@ export function refusalOf(
 }
 
 /** The entry at `path`, never through a link; none when it is absent or cannot be reached. */
-export const lstatSafe = (path: string): Stats | undefined => {
+const lstatSafe = (path: string): Stats | undefined => {
   try {
     return lstatSync(path);
   } catch {

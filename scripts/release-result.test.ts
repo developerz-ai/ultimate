@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { tempTree } from '../packages/testing/src/temp-tree';
 import { parseScriptArgs } from './lib/args';
-import { blobId } from './lib/changelog-fragment-preflight';
+import { blobId } from './lib/changelog-fragment-release';
 import type { RunResult } from './lib/run';
 import { type ReleaseDeps, releaseResult } from './release';
 
@@ -47,6 +47,12 @@ async function seed(root: string, input: { core?: string; index?: string } = {})
   await Bun.write(`${root}/docs/changelog/1.2.0.md`, '## 1.2.0 - 2026-08-10\n\n- first\n');
 }
 
+/** The cleanup's two git lines for one promoted note, each answered as done. */
+const removes = (path: string): Readonly<Record<string, string>> => ({
+  [`git update-index -q --no-assume-unchanged -- ${path}`]: '',
+  [`git rm -q -- ${path}`]: '',
+});
+
 /** `ls-files -z -s` for fragments committed as written. */
 const indexed = (...entries: readonly (readonly [string, string])[]): string =>
   entries.map(([path, text]) => `100644 ${blobId(text)} 0\t${path}\0`).join('');
@@ -68,7 +74,7 @@ interface Script {
   gh?: string;
   /** `git ls-files -z -s -- .changes`: the fragments git tracks, with their blob ids. */
   tracked?: string;
-  /** Any other git line, answered as written: `hash-object` and `cat-file` of a fragment. */
+  /** Any other git line, answered as written: `hash-object`, `cat-file` and `rm` of a fragment. */
   git?: Readonly<Record<string, string>>;
 }
 
@@ -265,9 +271,10 @@ describe('releaseResult · the bump', () => {
     await seed(tree.path, { core: '1.1.0' });
     // A pending note waits in .changes/ (#1484): promoted with [Unreleased], then removed.
     await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
-    const { deps } = scripted({
+    const { deps, ran } = scripted({
       ...CLEAN,
       tracked: indexed(['.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n']),
+      git: removes('.changes/7-fragment.md'),
     });
     const result = await releaseResult(parseScriptArgs(['--version', '1.3.0']), {
       ...deps,
@@ -288,10 +295,10 @@ describe('releaseResult · the bump', () => {
     const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
     expect(notes).toContain('a thing.');
     expect(notes).toContain('### Fixed\n\n- a fragment fix.');
-    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
-    // Moved, not deleted: the run names the copy it made at the root, beside .changes/.
-    const copied = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
-    expect(copied).toContain(`${tree.path}/.changes.released-v1.3.0-`);
+    // Removed by git, staged for the release commit: HEAD still holds it.
+    expect(ran).toContain('git rm -q -- .changes/7-fragment.md');
+    const removed = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
+    expect(removed).toContain('git checkout HEAD -- .changes');
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
   });
@@ -305,19 +312,20 @@ describe('releaseResult · the bump', () => {
     const committed = '### Fixed\n\n- a fix, $Id$\n';
     await Bun.write(`${tree.path}/.changes/7-fragment.md`, onDisk);
     const id = blobId(committed);
-    const { result } = await release(tree.path, ['--version', '1.3.0'], {
+    const { result, ran } = await release(tree.path, ['--version', '1.3.0'], {
       ...CLEAN,
       tracked: indexed(['.changes/7-fragment.md', committed]),
       git: {
         'git hash-object --stdin --path=.changes/7-fragment.md': id,
         [`git cat-file blob ${id}`]: committed,
+        ...removes('.changes/7-fragment.md'),
       },
     });
     expect(result.findings?.map((one) => one.code)).not.toContain('X_CHANGELOG_FRAGMENT_INVALID');
     const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
     expect(notes).toContain('- a fix, $Id$');
     expect(notes).not.toContain('as checked out');
-    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
+    expect(ran).toContain('git rm -q -- .changes/7-fragment.md');
   });
 
   // A malformed fragment is skipped by the fold: promoting the rest and deleting both lost a note.

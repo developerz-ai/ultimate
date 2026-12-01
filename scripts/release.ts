@@ -7,8 +7,6 @@
 //   bun run scripts/release.ts --bump major --security GHSA-xxxx-xxxx-xxxx   (inside the window)
 //   bun run scripts/release.ts --bump minor --rehearse   (CI: the bump minus the changelog, uncommitted)
 
-// why: Bun has no rmdir.
-import { rmdirSync } from 'node:fs';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { SEMVER } from '@ultimat3/cli';
@@ -16,9 +14,8 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
-import { fragmentRefusals, reserveArchive } from './lib/changelog-fragment-preflight';
-import { removeFragments } from './lib/changelog-fragment-release';
-import { foldFragments } from './lib/changelog-fragments';
+import { fragmentRefusals, removeFragments } from './lib/changelog-fragment-release';
+import { CHANGES_DIR, foldFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -237,7 +234,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   // Under `--dry-run` too, and before a file moves: the fold skips a fragment it cannot read, and
   // the release would then delete it unpromoted; and a fragment git does not track (ignored, or
   // never added) would be published from this machine alone and deleted with no trace. What is
-  // promoted is the text git holds for each fragment, never the bytes this checkout wrote.
+  // promoted is the text git indexes for each fragment, never the bytes this checkout wrote.
   const fragments = await fragmentRefusals(root, read.fragments, run);
   if (fragments.findings.length > 0) {
     return refusal(
@@ -294,17 +291,6 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   let kept: readonly Finding[] = [];
   let cleanup: readonly ReleaseWrite[] = [];
   if (!dryRun) {
-    // Where the promoted notes go after the bump, made before it: a release that could not keep
-    // them (no room at the root, or another filesystem than `.changes/`) must not stamp a file.
-    const archive =
-      rehearse || read.fragments.length === 0 ? undefined : reserveArchive(root, version);
-    if (archive?.findings !== undefined) {
-      return refusal(
-        'refusing to release: the promoted .changes/ fragments would have nowhere to go',
-        archive.findings,
-        { version, current, dryRun },
-      );
-    }
     // Own version for the published manifests, pins for all; then the Helm chart, which is not a
     // workspace — `appVersion` is the default `image.tag`, so a chart left behind names an image tag
     // this release never pushes (it sat at 0.0.1 through every 1.x release) — then the changelog.
@@ -350,11 +336,6 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
       ]),
     ]);
     if (stamped.findings.length > 0) {
-      try {
-        if (archive?.path !== undefined) rmdirSync(archive.path);
-      } catch {
-        // Empty, and ignored by git: one left behind holds nothing to lose.
-      }
       return {
         ...refusal(
           `refusing to continue: the bump stopped after ${stamped.written.length} file(s)`,
@@ -366,15 +347,13 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     }
     // Promoted into the release file above, so no fragment may stay to be promoted twice. A
     // rehearsal promotes nothing, so it removes nothing.
-    // A fragment edited while the release ran is kept, and said: the run goes on, not ok.
-    // Moved, never deleted: an editor's late save through an open note lands in the kept copy.
-    if (archive?.path !== undefined) {
-      const removed = await removeFragments(root, read.fragments, archive.path);
-      kept = removed.findings;
-      if (removed.keptIn !== undefined) {
-        const detail = `${String(removed.moved)} promoted fragment(s) moved to ${removed.keptIn}, recoverable from there (git ignores it: delete it once the release is merged)`;
-        cleanup = [{ kind: 'fragments', at: removed.keptIn, facts: removed.moved, detail }];
-      }
+    // A fragment edited while the release ran is kept, and said: the run goes on, not ok. The
+    // removal is `git rm`, staged for the release commit, so each removed note stays in HEAD.
+    if (!rehearse && fragments.verified.length > 0) {
+      kept = await removeFragments(root, fragments.verified, run);
+      const removed = fragments.verified.length - kept.length;
+      const detail = `${String(removed)} promoted fragment(s) removed with git rm, staged for the release commit (git checkout HEAD -- .changes brings them back until it is made)`;
+      cleanup = [{ kind: 'fragments', at: CHANGES_DIR, facts: removed, detail }];
     }
   }
 

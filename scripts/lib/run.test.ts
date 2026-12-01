@@ -51,7 +51,7 @@ describe('unit · run()', () => {
   test('stdin is the bytes the caller names, then EOF', async () => {
     const result = await run(['bun', '-e', 'process.stdout.write(await Bun.stdin.text())'], {
       cwd: repoRoot(),
-      stdin: 'a\r\nb',
+      stdin: new TextEncoder().encode('a\r\nb'),
     });
     expect(result.output).toBe('a\r\nb');
   });

@@ -27,7 +27,7 @@ export interface RunOptions {
   /** Descriptors the child inherits from fd 3 up: the machine ledger's locks. */
   readonly inheritFds?: readonly number[];
   /** Bytes the child reads on stdin, then EOF: `git hash-object --stdin`. Default: none. */
-  readonly stdin?: string;
+  readonly stdin?: Uint8Array;
 }
 
 export interface RunResult {
@@ -107,12 +107,7 @@ export async function run(
   const proc = Bun.spawn([head, ...rest], {
     cwd: options.cwd,
     env: { ...(options.env ?? Bun.env) },
-    stdio: [
-      options.stdin === undefined ? 'ignore' : new TextEncoder().encode(options.stdin),
-      'pipe',
-      'pipe',
-      ...(options.inheritFds ?? []),
-    ],
+    stdio: [options.stdin ?? 'ignore', 'pipe', 'pipe', ...(options.inheritFds ?? [])],
     signal: deadline.signal,
     killSignal: 'SIGKILL',
   });

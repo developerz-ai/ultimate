@@ -6,8 +6,6 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, symlinkSync } from 'node:fs';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
 import { rewrittenIndex } from '../changelog-index';
-import { reserveArchive } from './changelog-fragment-preflight';
-import { removeFragments } from './changelog-fragment-release';
 import {
   type Fragment,
   foldFragments,
@@ -111,7 +109,7 @@ describe('foldFragments', () => {
 });
 
 describe('on disk', () => {
-  test('the store folds what .changes/ holds, and the release removes it', async () => {
+  test('the store folds what .changes/ holds', async () => {
     const tree = { path: trees.make('changelog-fragments-') };
     await Bun.write(`${tree.path}/CHANGELOG.md`, INDEX('Nothing yet.'));
     await Bun.write(`${tree.path}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
@@ -119,9 +117,6 @@ describe('on disk', () => {
     expect(read.raw).toBe(INDEX('Nothing yet.'));
     expect(read.index).toBe(INDEX('### Fixed\n\n- a fix'));
     expect(read.fragments.map((one) => one.path)).toEqual(['.changes/1-a.md']);
-    const archive = reserveArchive(tree.path, '1.0.0').path ?? '';
-    await removeFragments(tree.path, read.fragments, archive);
-    expect(await readFragments(tree.path)).toEqual([]);
   });
 
   test('changelog-index --write starts from the file as written: a fragment is never copied in', async () => {
@@ -141,7 +136,7 @@ describe('on disk', () => {
     expect(again.split('a pending fix')).toHaveLength(2);
   });
 
-  test('a symbolic link, at .changes/ or at a file, is never read through or deleted', async () => {
+  test('a symbolic link, at .changes/ or at a file, is never read through', async () => {
     const outside = trees.make('changelog-fragments-outside-');
     await Bun.write(`${outside}/victim.md`, '### Fixed\n\n- not ours\n');
     const linkedDir = trees.make('changelog-fragments-linkdir-');
@@ -165,8 +160,6 @@ describe('on disk', () => {
         unreadable: 'it is a symbolic link, which the release would read and delete through',
       },
     ]);
-    await removeFragments(linkedFile, fileRead, reserveArchive(linkedFile, '1.0.0').path ?? '');
-    expect(await Bun.file(`${outside}/victim.md`).exists()).toBe(true);
     expect(fragmentFindings(fileRead).map((one) => one.code)).toEqual([
       'X_CHANGELOG_FRAGMENT_INVALID',
     ]);
