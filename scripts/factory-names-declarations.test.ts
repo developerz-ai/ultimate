@@ -47,8 +47,11 @@ describe('top-level declarations', () => {
         'export class Store<T extends { id: string }> extends Base<T> implements Sink<T>, Closeable {',
         '}',
         'export class Plain {}',
+        'export class Nested implements Sink<Map<string, Set<Row>>>, Closeable<A<B>> {',
+        '}',
       ].join('\n'),
     );
+    expect(found.get('Nested')?.implements).toEqual(['Sink', 'Closeable']);
     expect(found.get('AnthropicProvider')?.implements).toEqual(['Provider']);
     expect(found.get('Store')?.implements).toEqual(['Sink', 'Closeable']);
     expect(found.get('Plain')?.implements).toEqual([]);

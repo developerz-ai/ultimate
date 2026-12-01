@@ -435,7 +435,7 @@ describe('stream scripts are a closed, hashable set', () => {
     );
     first.resolve('<p>1</p>');
     second.resolve('<p>2</p>');
-    const bodies = [...(await html).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+    const bodies = [...(await html).matchAll(/<script>([\s\S]*?)<\/script\s*>/gi)].map(
       (match) => match[1],
     );
     expect(bodies.length).toBeGreaterThan(1);

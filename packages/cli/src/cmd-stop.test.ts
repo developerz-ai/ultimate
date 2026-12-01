@@ -33,13 +33,15 @@ const stateDir = (): string => {
  */
 const holder = async (dir: string, drains: boolean): Promise<Bun.Subprocess<'ignore', 'pipe'>> => {
   const onTerm = drains
-    ? `require('node:fs').rmSync(${JSON.stringify(lockPath(dir))}, { force: true }); process.exit(0);`
+    ? `require('node:fs').rmSync(process.argv[1], { force: true }); process.exit(0);`
     : '';
   const child = Bun.spawn(
     [
       process.execPath,
       '-e',
       `process.on('SIGTERM', () => { ${onTerm} }); setInterval(() => {}, 1000); console.log('ready');`,
+      // The lock's path is an argument the child reads, never text spliced into its source.
+      lockPath(dir),
     ],
     { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' },
   );
