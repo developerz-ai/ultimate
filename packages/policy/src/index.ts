@@ -44,6 +44,8 @@ export {
   restorePermissions,
 } from './permissions';
 export type {
+  ActorPolicyArgs,
+  ActorPredicate,
   Policy,
   PolicyArgs,
   PolicyDecision,
@@ -57,6 +59,7 @@ export {
   allow,
   and,
   can,
+  canActor,
   denied,
   deny,
   not,

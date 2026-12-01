@@ -5538,6 +5538,8 @@
     "@ultimat3/policy": {
       "ALLOWED": {"hash":"2a442dfee79634e9","shape":{"kind":"declaration","keyword":"const","head":"2a442dfe"}},
       "Actor": {"hash":"78e8a3df3b66b92e","shape":{"kind":"declaration","keyword":"type","head":"78e8a3df"}},
+      "ActorPolicyArgs": {"hash":"488ab5ea64be6a99","shape":{"kind":"members","head":"ec377cd5","members":{"actor":"43af3a0c","ctx":"?72df2015"}}},
+      "ActorPredicate": {"hash":"04516481316f774b","shape":{"kind":"function","head":"724703ce","params":["f9160acc"],"returns":"230566fa"}},
       "ActorStageSubject": {"hash":"0faacc8412890927","shape":{"kind":"members","head":"7a02caba","members":{"stage":"f4cc6845"}}},
       "DefinePolicyInput": {"hash":"09fe4a1098efefa4","shape":{"kind":"members","head":"fb017e54","members":{"check":"?180e47be","deny":"1fb0a448"}}},
       "DenialStatus": {"hash":"493ce806a018d6da","shape":{"kind":"literals","head":"e0d64dda","values":["d26eae87","dcaadad1"]}},
@@ -5597,6 +5599,7 @@
       "assertAllowed": {"hash":"8e0c41b04f746a2e","shape":{"kind":"function","head":"43778978","params":["004715ac","20ca446a"],"returns":"d6a2eda3"}},
       "assertPermission": {"hash":"d3c62ac67c9b2dae","shape":{"kind":"function","head":"deece909","params":["473287f8"],"returns":"473287f8"}},
       "can": {"hash":"470811f92d301548","shape":{"kind":"function","head":"6bafde8c","params":["c302f342","?07a1ea6f"],"returns":"004715ac"}},
+      "canActor": {"hash":"7c865bc16de408c2","shape":{"kind":"function","head":"21c480ab","params":["c302f342","eb8554f5"],"returns":"004715ac"}},
       "clearPermissions": {"hash":"ff70e20106e58a29","shape":{"kind":"function","head":"c0f055c5","params":[],"returns":"445be54d"}},
       "clearRoles": {"hash":"917aab17571651a8","shape":{"kind":"function","head":"dc4bfd1d","params":[],"returns":"445be54d"}},
       "codeOf": {"hash":"f7101ea34f69910e","shape":{"kind":"function","head":"20cb8919","params":["16a42212"],"returns":"5eeb3f06"}},
