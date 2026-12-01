@@ -436,7 +436,8 @@ has an entity on a table. A role left out is in `data.rolesNotPlayed[]`, `{ dril
 one line naming `X_FRAMEWORK_SCHEMA_UNAPPLIED` (`one-wait-line`), and answer `/readyz` 200 once
 migrate has run (`serves-after-migrate`). `ULTIMATE_SCHEMA_WAIT_MS` is inherited: `0` — refuse at
 once — turns it red. Its evidence is `evidence.rollout.roles[]`, each
-`{ role, exit, ready, waitLines, logTail }`.
+`{ role, exit, ready, readyz?, waitLines, logTail }`: `readyz` (`{ status, body }`) only on a role that
+stayed up but unready, whose failing checks and last coded log line `serves-after-migrate` names.
 
 Thresholds come from the app: the request deadline (`@ultimat3/http`'s default, 30 s, because
 `configureHttp` is runtime code the CLI does not run), `drain.deadlineMs` plus

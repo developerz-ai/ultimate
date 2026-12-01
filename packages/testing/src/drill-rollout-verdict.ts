@@ -11,6 +11,8 @@ export interface DrillRolloutRole {
   readonly exit: number | null;
   /** `/readyz` answered 200 once migrate had run. */
   readonly ready: boolean;
+  /** What `/readyz` last answered, read once its wait ran out: only on a role up and unready. */
+  readonly readyz?: { readonly status: number | null; readonly body: string } | undefined;
   /** Output lines naming the drill's wait code, counted as they streamed. */
   readonly waitLines: number;
   /** The last of the role's output: where a refusal is. */
@@ -55,6 +57,41 @@ export const judgeRolesWait: RolloutJudge = (evidence) => {
   };
 };
 
+/**
+ * Why a role that stayed up never answered 200: the checks its `/readyz` body reports as not `ok`,
+ * else its status, then the line it last logged with a code. Empty for a role with no answer read.
+ */
+const whyUnready = (role: DrillRolloutRole): string => {
+  if (role.readyz === undefined) return '';
+  const failing = failingChecks(role.readyz.body);
+  const said =
+    failing === undefined
+      ? `/readyz ${String(role.readyz.status)}`
+      : `/readyz ${String(role.readyz.status)} ${failing}`;
+  return ` (${said}; last: ${lastWords(role.logTail)})`;
+};
+
+/** `name=status` for every check of a `/readyz` body that is not `ok`; `undefined` if unreadable. */
+const failingChecks = (body: string): string | undefined => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== 'object' || parsed === null || !('checks' in parsed)) return undefined;
+  const checks = parsed.checks;
+  if (typeof checks !== 'object' || checks === null) return undefined;
+  const entries = Object.entries(checks);
+  // A check's status is a string in every body `healthReport` writes; anything else is a body
+  // this cannot read, and formatting it could throw (`{ toString: null }`), losing the verdict.
+  if (!entries.every(([, status]) => typeof status === 'string')) return undefined;
+  const failing = entries
+    .filter(([, status]) => status !== 'ok')
+    .map(([name, status]) => `${name}=${String(status)}`);
+  return failing.length === 0 ? 'every check ok' : failing.join(' ');
+};
+
 export const judgeServesAfterMigrate: RolloutJudge = (evidence) => {
   const expected = 'every role answers /readyz 200 once ROLE=migrate has run';
   const roles = rolesOf(evidence);
@@ -65,7 +102,7 @@ export const judgeServesAfterMigrate: RolloutJudge = (evidence) => {
   return {
     property: 'serves-after-migrate',
     expected,
-    observed: `never ready: ${unready.map((role) => `ROLE=${role.role}`).join(', ')}`,
+    observed: `never ready: ${unready.map((role) => `ROLE=${role.role}${whyUnready(role)}`).join(', ')}`,
   };
 };
 
