@@ -276,6 +276,8 @@ export async function withCheckoutLock<T>(
 
 export interface WorkerLease {
   readonly count: number;
+  /** Hold only `count` workers from now on, when the lease was narrowed after admission. */
+  readonly shrink?: (count: number) => Promise<void>;
   readonly env?: Readonly<Record<string, string>>;
   /** Locked descriptors each worker process must inherit. */
   readonly fds?: readonly number[];
@@ -308,6 +310,7 @@ export async function leaseWorkers(
     env: child.env,
     fds: child.fds,
     ...(state.on ? { dir: state.dir } : {}),
+    ...(held === undefined ? {} : { shrink: (count: number) => held.shrink(count) }),
     release: () => held?.release(),
   };
 }
