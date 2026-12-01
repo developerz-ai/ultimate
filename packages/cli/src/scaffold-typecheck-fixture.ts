@@ -3,27 +3,21 @@
 // checked — it has moved its failure from this gate to the first command the user runs.
 
 // why: `node:` and not Bun: Bun has no API for a temporary directory (`mkdtempSync` + `tmpdir`),
-// for a symlink (`symlinkSync`, how the sandbox borrows the workspace's node_modules), or for a
-// recursive delete (`rmSync`), nor a SYNC directory listing or file read (`readdirSync`,
+// or for a recursive delete (`rmSync`), nor a SYNC directory listing or file read (`readdirSync`,
 // `readFileSync`: the tsconfig overlay is built synchronously). `node:path` comes with them — `Bun.write` takes the joined path, but
 // only `resolve`/`sep` can prove that path stayed inside the sandbox.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { ScaffoldPathEscapeError } from './errors';
 import type { Runner } from './exec';
 import { exec } from './exec';
+import { linkOnce } from './link-fixture';
 import { FIXTURE_APP, scaffoldFixture } from './scaffold-fixture';
 import type { GeneratedFile } from './templates';
 
 /** Derived from this file, never from cwd, so the harness works from any working directory. */
 export const workspaceRoot = (): string => resolve(import.meta.dir, '..', '..', '..');
-
-/**
- * A directory link any account can make: a `'dir'` symlink on Windows needs Developer Mode or an
- * elevated shell (EPERM otherwise), a junction does not. POSIX ignores the type entirely.
- */
-export const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir';
 
 /**
  * The workspace's own `tsc`, resolved rather than spelled: on Windows `bun install` writes
@@ -247,7 +241,7 @@ export async function typecheckScaffold(options: TypecheckOptions = {}): Promise
     // The sandbox borrows the workspace's installed dependencies. The gate is about the
     // templates; whether a registry install succeeds is a different question, and a sealed
     // test cannot ask it.
-    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), DIR_LINK);
+    linkOnce(join(root, 'node_modules'), join(dir, 'node_modules'));
     await Bun.write(join(dir, OVERLAY), overlay(root, app));
     const result = await (options.runner ?? exec)(
       [workspaceTsc(root), '--noEmit', '--pretty', 'false', '-p', OVERLAY],

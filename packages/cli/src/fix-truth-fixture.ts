@@ -1,14 +1,15 @@
 // The scaffold `fix-truth.test.ts` breaks, on disk and in git, with `x` on PATH as a real command, so
 // a printed `fix:` runs exactly as a reader pastes it. One app per test file; a row leaves it clean.
 
-// why: Bun has no symlink API, existence check for a directory, or directory listing.
-import { existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
+// why: Bun has no existence check for a directory, or directory listing.
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 // why: Bun ships no path helpers.
 import { delimiter, dirname, join } from 'node:path';
 import { tempTree } from '@ultimat3/testing';
 import { planNewApp } from './cmd-new';
+import { linkOnce } from './link-fixture';
 import { FIXTURE_APP } from './scaffold-fixture';
-import { DIR_LINK, workspaceRoot, workspaceTsc } from './scaffold-typecheck-fixture';
+import { workspaceRoot, workspaceTsc } from './scaffold-typecheck-fixture';
 
 export interface ShellResult {
   readonly code: number;
@@ -43,7 +44,7 @@ const linkWorkspaces = async (cwd: string, target: string, glob: string): Promis
     const { name } = (await Bun.file(join(cwd, manifest)).json()) as { name: string };
     const at = join(target, name);
     mkdirSync(dirname(at), { recursive: true });
-    symlinkSync(join(cwd, dirname(manifest)), at, DIR_LINK);
+    linkOnce(join(cwd, dirname(manifest)), at);
   }
 };
 
@@ -60,7 +61,7 @@ const linkNodeModules = async (root: string): Promise<void> => {
     for (const entry of readdirSync(join(framework, directory))) {
       const at = join(target, entry);
       if (['.cache', '.bun', '@ultimat3'].includes(entry) || existsSync(at)) continue;
-      symlinkSync(join(framework, directory, entry), at, DIR_LINK);
+      linkOnce(join(framework, directory, entry), at);
     }
   }
   await linkWorkspaces(framework, target, 'packages/*/package.json');
