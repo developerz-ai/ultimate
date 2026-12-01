@@ -1,8 +1,7 @@
 // `x shot --cookie-file <path|->` — the same cookies as `--cookie`, read from a file or standard
 // input. A session cookie on argv is readable by every process of the same user for as long as the
 // browser run lasts (`ps`, `/proc/<pid>/cmdline`) and a literal command lands in shell history; a
-// 0600 file or a pipe is neither. One `name=value` per line, blank lines and `#` comments skipped.
-// Read, and refused, before anything boots.
+// 0600 file or a pipe is neither. Read and refused before anything boots; skip blank and comment lines.
 
 // why: Bun has no synchronous mode-bits read, and this runs before anything boots.
 import { readFileSync, statSync } from 'node:fs';
