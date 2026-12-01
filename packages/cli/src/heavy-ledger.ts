@@ -63,6 +63,11 @@ export interface Reservation extends Held {
   readonly units: number;
   readonly mb: number;
   readonly waitedMs: number;
+  /**
+   * Hold `units` (fewer than granted) from now on: a lease narrowed after admission gives the rest
+   * back, so a queued run is admitted against what this one really runs. Never widens.
+   */
+  shrink(units: number): Promise<void>;
 }
 
 export interface ReserveInput {
@@ -345,21 +350,38 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
             } else cpuBlockedAt = undefined;
             if (granted > 0 && verdict === 'admit') {
               const mb = baseMb + granted * unitMb;
-              const hold = createEntry(
-                dir,
-                'holds',
-                unique(),
-                { ...base, mb, at: Date.now() },
-                tryLock,
-              );
+              const entry = { ...base, at: Date.now() };
+              const hold = createEntry(dir, 'holds', unique(), { ...entry, mb }, tryLock);
               if (hold === undefined) {
                 throw new HeavyLedgerUnavailableError('a new reservation file was locked');
               }
+              let held = granted;
               return {
                 ...hold,
                 units: granted,
                 mb,
                 waitedMs: Math.round(performance.now() - started),
+                shrink: async (units) => {
+                  const next = Math.max(1, Math.trunc(units));
+                  if (next >= held) return;
+                  // Under the gate: an admission reads every hold under it, so none reads a hold
+                  // half rewritten.
+                  const gate = await lockPath(
+                    join(dir, 'gate'),
+                    input.label,
+                    tryLock,
+                    undefined,
+                    pollMs,
+                  );
+                  try {
+                    held = next;
+                    const text = JSON.stringify({ ...entry, mb: baseMb + next * unitMb });
+                    ftruncateSync(hold.fd, 0);
+                    writeSync(hold.fd, text, 0);
+                  } finally {
+                    gate.release();
+                  }
+                },
               };
             }
           } finally {

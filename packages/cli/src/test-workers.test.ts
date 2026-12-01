@@ -2,7 +2,7 @@
 // more workers than cores. Refusals first — a budget that does not parse must never mean "default".
 
 import { describe, expect, test } from 'bun:test';
-import { coreCap } from './heavy-cores';
+import { BUSY_CORE_FLOOR, coreCap, LOCAL_CORE_CAP } from './heavy-cores';
 import { CGROUP_MARGIN_BYTES } from './heavy-memory';
 import { detectMemoryLimit, parseBytes } from './memory-limit';
 import {
@@ -224,13 +224,30 @@ describe('unit · the default width is min(cpu, memory)', () => {
     );
   });
 
+  // #1468: pinned, so it cannot pass trivially on an uncapped box. A 10 GiB cgroup cap budgets
+  // 10 GiB less the margin; relabelled as a 10 GiB host's RAM it would be halved to 5 GiB.
+  test('a detected cgroup cap keeps its source when the readings are omitted', () => {
+    const cap = { bytes: 10 * GiB, source: 'cgroup' } as const;
+    const detect = { cpu: () => ({ cpus: 64, source: 'cgroup' }) as const, memory: () => cap };
+    const asCap = workerPlan({ cpu: detect.cpu(), memory: cap, coreCap: undefined, env: NO_ENV });
+    const asHost = workerPlan({
+      cpu: cores(64),
+      memory: machine(10),
+      coreCap: undefined,
+      env: NO_ENV,
+    });
+    expect(asCap.workers).toBeGreaterThan(asHost.workers);
+    expect(defaultWorkers(undefined, undefined, NO_ENV, detect)).toBe(asCap.workers);
+  });
+
   // The plan's core ceiling is the box's, not this instant's load: a burst of runnable tasks at
   // startup would otherwise cap the whole run; each batch's lease applies the live cap.
-  test('the planned core ceiling counts no runnable load', () => {
-    const p = workerPlan({ cpu: cores(64), memory: machine(256), env: NO_ENV });
-    const ceiling = coreCap(NO_ENV, undefined, 0);
-    if (ceiling === undefined) expect.unreachable('a shared box has a core ceiling');
-    expect(p.cpuWorkers).toBe(ceiling);
+  test('the planned core ceiling counts no runnable load, on a box pinned busy', () => {
+    const load = { cores: 64, runnable: 1000 };
+    const p = workerPlan({ cpu: cores(64), memory: machine(256), env: NO_ENV, load });
+    // The lease WOULD narrow on this reading: the busy floor, below the idle ceiling.
+    expect(coreCap(NO_ENV, load.cores, load.runnable)).toBe(BUSY_CORE_FLOOR);
+    expect(p.cpuWorkers).toBe(LOCAL_CORE_CAP);
   });
 
   test('the real machine answers with something runnable', () => {
