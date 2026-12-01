@@ -77,8 +77,8 @@ describe('signInWithLink over a purpose keyed per link', () => {
       id: 'v1',
       purpose: blank.name,
       identifier: 'k',
-      // The digest a keyed purpose writes: the token bound to the inbox (`addressOf`), here none.
-      tokenHash: `addr1:${sha256Hex(`${token}\n`)}`,
+      // The digest a keyed sign-in purpose writes: the token bound to the inbox (`addressOf`), here none.
+      tokenHash: `addr1s:${sha256Hex(`${token}\n`)}`,
       expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
       consumedAt: null,
       createdAt: w.clock.now(),
@@ -157,6 +157,53 @@ describe('signInWithLink over a purpose keyed per link', () => {
       );
       expect(error?.code).toBe('X_UNAUTHENTICATED');
     }
+  });
+
+  // `signIn` turned on for a keyed purpose with a link live: the address is already in its normal
+  // spelling, so the old digest would match. A link mailed for another job is no login credential.
+  test('a bound record written before the purpose became a sign-in is refused', async () => {
+    const w = world();
+    const userId = await verifiedUser(w);
+    const token = 'mailed-for-another-job';
+    await w.adapter.putVerification({
+      id: 'v-not-sign-in',
+      purpose: perLink.name,
+      identifier: `l7|${EMAIL}`,
+      tokenHash: `addr1:${sha256Hex(`${token}\n${EMAIL}`)}`,
+      expiresAt: new Date(w.clock.now().getTime() + TTL_MS),
+      consumedAt: null,
+      createdAt: w.clock.now(),
+    });
+    const error = await caught(() =>
+      signInWithLink(w.auth, { purpose: perLink.name, identifier: `l7|${EMAIL}`, token }),
+    );
+    expect(error?.code).toBe('X_UNAUTHENTICATED');
+    expect(await w.adapter.listSessions(userId)).toHaveLength(0);
+  });
+
+  // What issuance writes, not a seeded row: the tag is the separation, so a purpose that is not a
+  // sign-in stores `addr1:` and one that is stores `addr1s:`. Both on one token and address, so
+  // collapsing the two tags would show here.
+  test('issuance tags a sign-in digest apart from a non-sign-in one', async () => {
+    const w = world();
+    const stored: string[] = [];
+    const put = w.adapter.putVerification.bind(w.adapter);
+    w.adapter.putVerification = async (row) => {
+      stored.push(row.tokenHash);
+      return put(row);
+    };
+    const runtime = w.runtime;
+    const other = defineVerificationPurpose({
+      name: freshName('link-login-test-not-sign-in'),
+      template: 'auth.change-address',
+      ttlMs: TTL_MS,
+      identifier: (raw) => `${raw.slice(0, raw.indexOf('|'))}|${normaliseEmail(addressIn(raw))}`,
+      addressOf: addressIn,
+    });
+    await other.issue(runtime, { identifier: `l1|${EMAIL}`, locale: 'en' });
+    await perLink.issue(runtime, { identifier: `l1|${EMAIL}`, locale: 'en' });
+    expect(stored[0]?.startsWith('addr1:')).toBe(true);
+    expect(stored[1]?.startsWith('addr1s:')).toBe(true);
   });
 
   // A mapping that answers differently per call (a lookup, a clock) must not split the inbox mailed,
