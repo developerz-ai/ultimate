@@ -1,4 +1,4 @@
-// The one cookie header codec: `readCookie` reads a `Cookie:` request header, `serializeSetCookie`
+// The one cookie header codec: `readCookie` (and `readCookies`) reads a `Cookie:` request header, `serializeSetCookie`
 // builds a `Set-Cookie` value. At tier 0 because three packages need it — auth and http at tier 2
 // cannot import each other, i18n sits below both — and each copy had to rediscover the same thrown
 // `URIError` on its own (`bun run flight-copies` refuses a fourth).
@@ -28,14 +28,26 @@ const decodeCookieValue = (raw: string): string => {
  * a header that is not a string at all is no cookie.
  */
 export function readCookie(header: string | null | undefined, name: string): string | null {
-  if (typeof header !== 'string') return null;
+  return readCookies(header).find(([key]) => key === name)?.[1] ?? null;
+}
+
+/**
+ * Every `[name, value]` pair of a `Cookie:` header, in the order the browser sent them (older
+ * first, for one path), values decoded as `readCookie` decodes them. A part with no `=` is no
+ * cookie; a header that is not a string has none. For a reader that must see cookies it cannot
+ * name in advance (a family sharing a prefix); a known name is `readCookie`.
+ */
+export function readCookies(
+  header: string | null | undefined,
+): readonly (readonly [name: string, value: string])[] {
+  if (typeof header !== 'string') return [];
+  const pairs: (readonly [string, string])[] = [];
   for (const part of header.split(';')) {
     const equals = part.indexOf('=');
     if (equals === -1) continue;
-    if (part.slice(0, equals).trim() !== name) continue;
-    return decodeCookieValue(part.slice(equals + 1).trim());
+    pairs.push([part.slice(0, equals).trim(), decodeCookieValue(part.slice(equals + 1).trim())]);
   }
-  return null;
+  return pairs;
 }
 
 /** `SameSite`: `None` sends the cookie cross-site, so it is only accepted beside `Secure`. */

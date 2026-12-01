@@ -9,11 +9,14 @@ import { t } from '@ultimat3/schema';
 import { action } from './action';
 import type { ActionAnswer } from './action-answer';
 import {
+  ACTION_ANSWER_BUDGET,
   ACTION_ANSWER_COOKIE,
   answerIssues,
   fitAnswer,
   parseActionAnswer,
   useActionAnswer,
+  withSubmission,
+  writeActionAnswer,
 } from './action-answer';
 
 const config = defineHttpConfig({ rateLimit: { scope: 'process' } });
@@ -34,14 +37,23 @@ const refusal: ActionAnswer = {
   truncated: false,
 };
 
-const withCookie = (value: string) =>
+const ID = 'AAAAAAAAAAAA';
+const OTHER = 'BBBBBBBBBBBB';
+
+/** A page request after a submission: its URL names `id`, and the jar holds each `cookies` entry. */
+const after = (cookies: Readonly<Record<string, string>>, id: string | null = ID) =>
   requestContext({
-    url: new URL('https://example.com/posts/new'),
+    url: new URL(`https://example.com/posts/new${id === null ? '' : `?x_answer=${id}`}`),
     method: 'get',
     role: 'web',
     config,
-    requestHeaders: { cookie: `${ACTION_ANSWER_COOKIE}=${encodeURIComponent(value)}` },
+    requestHeaders: {
+      cookie: Object.entries(cookies)
+        .map(([key, value]) => `${ACTION_ANSWER_COOKIE}_${key}=${encodeURIComponent(value)}`)
+        .join('; '),
+    },
   });
+const withCookie = (value: string) => after({ [ID]: value });
 
 describe('parseActionAnswer', () => {
   test('round-trips what the writer sends', () => {
@@ -80,7 +92,71 @@ describe('fitAnswer', () => {
     const many = Array.from({ length: 200 }, (_, i) => ({ path: `field${i}`, rule: 'required' }));
     const fitted = fitAnswer({ ...refusal, issues: many });
     expect(fitted.outcome === 'refusal' && fitted.truncated).toBe(true);
-    expect(encodeURIComponent(JSON.stringify(fitted)).length).toBeLessThanOrEqual(3000);
+    expect(encodeURIComponent(JSON.stringify(fitted)).length).toBeLessThanOrEqual(1024);
+  });
+});
+
+describe('withSubmission', () => {
+  test("keeps every other byte of the target: a signed query's escapes are not rewritten", () => {
+    expect(withSubmission('/download?file=a%20b&sig=x+y#top', ID)).toBe(
+      `/download?file=a%20b&sig=x+y&x_answer=${ID}#top`,
+    );
+    expect(withSubmission('/posts', ID)).toBe(`/posts?x_answer=${ID}`);
+    expect(withSubmission('/download?file=a&&sig=s', ID)).toBe(
+      `/download?file=a&&sig=s&x_answer=${ID}`,
+    );
+  });
+
+  test('replaces an id already on the target, however its name is escaped', () => {
+    expect(withSubmission(`/posts?x_answer=${OTHER}&a=1&x%5Fanswer=z`, ID)).toBe(
+      `/posts?a=1&x_answer=${ID}`,
+    );
+  });
+
+  test('a target off this site gets no id', () => {
+    for (const to of ['https://client.example/cb', '//evil.example', '/\\evil.example']) {
+      expect(withSubmission(to, ID)).toBeUndefined();
+    }
+  });
+});
+
+describe('writeActionAnswer', () => {
+  const big: ActionAnswer = fitAnswer({
+    ...refusal,
+    issues: Array.from({ length: 200 }, (_, i) => ({ path: `field${i}`, rule: 'required' })),
+  });
+  const THIRD = 'CCCCCCCCCCCC';
+  const written = (ctx: ReturnType<typeof after>) => ctx.headers.getSetCookie().join('\n');
+
+  test('unread flashes of other submissions are kept while all of them fit the budget', () => {
+    const ctx = after({ [OTHER]: JSON.stringify(refusal) });
+    runWithContext(asCtx(ctx), () => writeActionAnswer(refusal, ID));
+    expect(written(ctx)).not.toContain(`${ACTION_ANSWER_COOKIE}_${OTHER}=`);
+    expect(written(ctx)).toContain(`${ACTION_ANSWER_COOKIE}_${ID}=`);
+  });
+
+  test('past the budget the oldest unread flashes are cleared, so the header stays bounded', () => {
+    // Oldest first, as a browser lists them: four full flashes and a small one, then a fifth full.
+    const older = ['DDDDDDDDDDDD', 'EEEEEEEEEEEE', OTHER, 'FFFFFFFFFFFF'];
+    const jar = Object.fromEntries([
+      ...older.map((id) => [id, JSON.stringify(big)]),
+      [THIRD, JSON.stringify(refusal)],
+    ]);
+    const ctx = after(jar);
+    runWithContext(asCtx(ctx), () => writeActionAnswer(big, ID));
+    const cleared = ctx.headers
+      .getSetCookie()
+      .filter((line) => line.includes('Max-Age=0'))
+      .map((line) => line.split('=')[0]);
+    expect(cleared).toEqual(older.slice(0, 2).map((id) => `${ACTION_ANSWER_COOKIE}_${id}`));
+    const pair = (id: string, answer: ActionAnswer) =>
+      `${ACTION_ANSWER_COOKIE}_${id}=${encodeURIComponent(JSON.stringify(answer))}`.length;
+    const left = [
+      ...older.slice(2).map((id) => pair(id, big)),
+      pair(THIRD, refusal),
+      pair(ID, big),
+    ];
+    expect(left.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(ACTION_ANSWER_BUDGET);
   });
 });
 
@@ -88,7 +164,7 @@ describe('useActionAnswer', () => {
   test('answers the flash once and clears it', () => {
     const ctx = withCookie(JSON.stringify(refusal));
     expect(runWithContext(asCtx(ctx), () => useActionAnswer())).toEqual(refusal);
-    expect(ctx.headers.getSetCookie().join('\n')).toContain(`${ACTION_ANSWER_COOKIE}=;`);
+    expect(ctx.headers.getSetCookie().join('\n')).toContain(`${ACTION_ANSWER_COOKIE}_${ID}=;`);
   });
 
   test("given an action, another action's answer is not this form's", () => {
@@ -103,6 +179,30 @@ describe('useActionAnswer', () => {
     expect(runWithContext(asCtx(ctx), () => useActionAnswer('deletePost'))).toBeNull();
     expect(ctx.headers.getSetCookie()).toEqual([]);
     expect(runWithContext(asCtx(ctx), () => useActionAnswer('createPost'))).toEqual(refusal);
+  });
+
+  test('two submissions before either reloads: each page reads its own answer', () => {
+    const second: ActionAnswer = { action: 'createPost', outcome: 'success' };
+    const jar = { [ID]: JSON.stringify(refusal), [OTHER]: JSON.stringify(second) };
+    expect(runWithContext(asCtx(after(jar, OTHER)), () => useActionAnswer())).toEqual(second);
+    expect(runWithContext(asCtx(after(jar, ID)), () => useActionAnswer())).toEqual(refusal);
+  });
+
+  test('a read clears only its own submission, so the other tab still has its answer', () => {
+    const jar = { [ID]: JSON.stringify(refusal), [OTHER]: JSON.stringify(refusal) };
+    const ctx = after(jar, ID);
+    runWithContext(asCtx(ctx), () => useActionAnswer());
+    const cleared = ctx.headers.getSetCookie().join('\n');
+    expect(cleared).toContain(`${ACTION_ANSWER_COOKIE}_${ID}=;`);
+    expect(cleared).not.toContain(OTHER);
+  });
+
+  test('a URL with no submission id, or one that is not an id, reads nothing', () => {
+    const jar = { [ID]: JSON.stringify(refusal) };
+    expect(runWithContext(asCtx(after(jar, null)), () => useActionAnswer())).toBeNull();
+    const short = { short: JSON.stringify(refusal) };
+    expect(runWithContext(asCtx(after(short, 'short')), () => useActionAnswer())).toBeNull();
+    expect(runWithContext(asCtx(after(jar, OTHER)), () => useActionAnswer())).toBeNull();
   });
 
   test('outside a request there is no answer: null, not X_NO_REQUEST', () => {
