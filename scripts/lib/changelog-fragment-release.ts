@@ -236,8 +236,9 @@ async function removeOne(
     return 'the index no longer holds the blob the release promoted';
   }
   const at = `${root}/${path}`;
-  // A name no earlier run left behind: a pid repeats, and a rename onto a leftover would replace it.
-  const capture = `${at}.releasing-${crypto.randomUUID()}`;
+  // A name no earlier run left behind (a pid repeats, and a rename onto a leftover would replace
+  // it), short whatever the note's own name: a filesystem caps a name at 255 bytes.
+  const capture = `${root}/${CHANGES_DIR}/.releasing-${crypto.randomUUID()}`;
   try {
     renameSync(at, capture);
   } catch (error) {

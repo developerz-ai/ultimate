@@ -279,6 +279,19 @@ describe('removeFragments, a write through an open file', () => {
   });
 });
 
+describe('removeFragments, a long note name', () => {
+  // A capture named after the note would pass the 255-byte name limit; it is named on its own.
+  // Not on Windows, where a temp root plus 240 bytes can pass its 260-character path limit.
+  test.skipIf(process.platform === 'win32')('a note with a 240-byte name is removed', async () => {
+    const name = `${'n'.repeat(237)}.md`;
+    const { root, must } = await repo('fragment-release-long-', { [name]: A });
+    await commit(must);
+    const { verified } = await fragmentRefusals(root, await readFragments(root), git);
+    expect(await removeFragments(root, verified, git)).toEqual([]);
+    expect(await Bun.file(`${root}/.changes/${name}`).exists()).toBe(false);
+  });
+});
+
 describe('removeFragments by a literal path', () => {
   // `*` is no file name on Windows.
   test.skipIf(process.platform === 'win32')(
