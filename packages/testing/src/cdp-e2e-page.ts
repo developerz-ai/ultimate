@@ -68,13 +68,16 @@ export interface E2eTab extends E2eBrowserPage {
    */
   scripting(enabled: boolean): Promise<void>;
   /**
-   * A REAL click: the pointer moved to the element's centre, pressed and released through
-   * `Input.dispatchMouseEvent`, so the browser hit-tests it as it would a person's — and anything
-   * painted over the element (a view transition's overlay, a modal) receives it instead. `click()`
-   * dispatches straight at the element and can never see that. Before pressing it scrolls the
-   * element to the middle and waits, up to the load timeout, until its rect is the same on two
-   * consecutive frames and `elementFromPoint` at its centre is the element or inside it; a target
-   * that never clears refuses with `X_CDP_TIMEOUT` naming what covers it.
+   * A REAL click: a pointer moved onto the element, pressed and released through
+   * `Input.dispatchMouseEvent`, so the browser hit-tests the press as it would a person's.
+   * `click()` dispatches straight at the element and can never see what is over it. Two things
+   * decide where the press lands, and they are different: first the ACTIONABILITY CHECK, which
+   * scrolls the element to the middle and waits, up to the load timeout, until its rect is the same
+   * on two consecutive frames and `elementFromPoint` at a point of it is the element or inside it,
+   * and presses the first point it samples that hits it (its middle when that does, else a quarter
+   * of it); then the browser's own hit test at that point. When every sampled point is covered (an
+   * overlay, a view transition, a modal) the check refuses with `X_CDP_TIMEOUT` naming what covers
+   * it, and nothing is pressed.
    *
    * Handled: a target that starts hidden, is replaced by a render, is pushed out of the window
    * again and again, wraps over lines, is taller than the window, sits in a scroll pane that clips

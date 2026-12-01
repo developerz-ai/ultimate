@@ -18,9 +18,11 @@ export interface PointerClickTab {
 }
 
 export async function pointerClickOn(selector: string, tab: PointerClickTab): Promise<void> {
-  const probeOf = async (): Promise<readonly [number, number]> => {
+  const probeOf = async (
+    prefer?: readonly [number, number],
+  ): Promise<readonly [number, number]> => {
     const probe = (await tab.evaluate(
-      pointerProbe(selector, tab.timeoutMs),
+      pointerProbe(selector, tab.timeoutMs, prefer ?? null),
     )) as PointerProbe | null;
     if (probe === null || typeof probe !== 'object' || 'missing' in probe) {
       const hidden =
@@ -57,7 +59,7 @@ export async function pointerClickOn(selector: string, tab: PointerClickTab): Pr
   let [x, y] = await probeOf();
   for (let attempt = 0; attempt < POINTER_SETTLES; attempt += 1) {
     await mouse('mouseMoved', x, y);
-    const [nextX, nextY] = await probeOf();
+    const [nextX, nextY] = await probeOf([x, y]);
     const held = nextX === x && nextY === y;
     [x, y] = [nextX, nextY];
     if (held) break;

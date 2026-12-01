@@ -16,7 +16,7 @@ export type PointerProbe =
   | { readonly blocked: string };
 
 /** Frames wait on `requestAnimationFrame`, and on a timer too: a hidden tab paints no frames. */
-const SOURCE = `(async (selector, timeoutMs) => {
+const SOURCE = `(async (selector, timeoutMs, prefer) => {
   const find = () => document.querySelector(selector);
   let el = find();
   if (!el) {
@@ -52,25 +52,40 @@ const SOURCE = `(async (selector, timeoutMs) => {
     return node.localName === 'iframe' || node.localName === 'frame'
       ? named + ' (an iframe: its content is not searched)' : named;
   };
-  // The part of a box that can be pressed: on screen, and inside every ancestor that clips its
-  // overflow. A scrolled pane shows a strip of a tall target, and the middle of the target can be
-  // far below it. Over-clipping is safe: a point is only pressed if the hit test lands on the target.
-  const clipped = (box) => {
-    let left = Math.max(box.left, 0);
-    let top = Math.max(box.top, 0);
-    let right = Math.min(box.left + box.width, vw);
-    let bottom = Math.min(box.top + box.height, vh);
-    if (typeof getComputedStyle === 'function') {
-      for (let a = el.parentElement; a; a = a.parentElement) {
-        const css = getComputedStyle(a);
-        if (css.overflowX === 'visible' && css.overflowY === 'visible') continue;
-        const ar = a.getBoundingClientRect();
-        left = Math.max(left, ar.left + (a.clientLeft || 0));
-        top = Math.max(top, ar.top + (a.clientTop || 0));
-        right = Math.min(right, ar.left + (a.clientLeft || 0) + a.clientWidth);
-        bottom = Math.min(bottom, ar.top + (a.clientTop || 0) + a.clientHeight);
+  // The bounds a press can land in, in viewport coordinates: the window, narrowed by every ancestor
+  // on each axis it clips (overflow other than visible). A scrolled pane shows a strip of a tall
+  // target, and the middle of the target can be far below it. Read once per poll, not per fragment.
+  // An ancestor's client box is scaled by how much its border box is (a transformed pane), and over-
+  // clipping is safe: a point is only pressed if the hit test lands on the target.
+  const boundsNow = () => {
+    const b = { left: 0, top: 0, right: vw, bottom: vh };
+    if (typeof getComputedStyle !== 'function') return b;
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const css = getComputedStyle(a);
+      const clipX = css.overflowX !== 'visible';
+      const clipY = css.overflowY !== 'visible';
+      if (!clipX && !clipY) continue;
+      const ar = a.getBoundingClientRect();
+      const sx = a.offsetWidth ? ar.width / a.offsetWidth : 1;
+      const sy = a.offsetHeight ? ar.height / a.offsetHeight : 1;
+      const left = ar.left + (a.clientLeft || 0) * sx;
+      const top = ar.top + (a.clientTop || 0) * sy;
+      if (clipX) {
+        b.left = Math.max(b.left, left);
+        b.right = Math.min(b.right, left + a.clientWidth * sx);
+      }
+      if (clipY) {
+        b.top = Math.max(b.top, top);
+        b.bottom = Math.min(b.bottom, top + a.clientHeight * sy);
       }
     }
+    return b;
+  };
+  const clipped = (box, b) => {
+    const left = Math.max(box.left, b.left);
+    const top = Math.max(box.top, b.top);
+    const right = Math.min(box.left + box.width, b.right);
+    const bottom = Math.min(box.top + box.height, b.bottom);
     return right > left && bottom > top
       ? { left, top, width: right - left, height: bottom - top } : null;
   };
@@ -80,7 +95,8 @@ const SOURCE = `(async (selector, timeoutMs) => {
     .map(([fx, fy]) => [part.left + part.width * fx, part.top + part.height * fy]);
   const deadline = performance.now() + timeoutMs;
   let last = '';
-  let why = 'it kept moving: its rect never held still for two frames in a row (an animation that does not end: wait for it, or turn it off in the test)';
+  const MOVING = 'it kept moving: its rect never held still for two frames in a row (an animation that does not end: wait for it, or turn it off in the test)';
+  let why = MOVING;
   for (;;) {
     // The selector is resolved again every sample: a render that replaced the node leaves the old
     // one detached and still, and measuring it would time out beside a visible, stable target.
@@ -128,13 +144,24 @@ const SOURCE = `(async (selector, timeoutMs) => {
         .concat(...fragments.map((p) => [p.left, p.top, p.width, p.height])).join();
       const still = rect === last;
       last = rect;
+      // The reason is the latest sample's: an earlier hidden or covered state must not mask a target
+      // that is now boxed and moving.
       if (!boxed) why = 'it has no layout box (display: none, or not yet rendered)';
+      else if (!still) why = MOVING;
       if (still && boxed) {
         // Each fragment's visible part, none on screen keeping the whole fragment so the answer
         // still names the point as outside the viewport; then its points in turn, the first that
         // lands on the target winning.
-        const shown = fragments.map(clipped).filter(Boolean);
+        const bounds = boundsNow();
+        const shown = fragments.map((f) => clipped(f, bounds)).filter(Boolean);
+        // Where the pointer already is wins when it still hits the target: a hover handler can
+        // cover the middle when the pointer reaches it, and picking a new point each time would
+        // chase the page's own response until the timeout.
         let covering;
+        if (prefer) {
+          const top = document.elementFromPoint(prefer[0], prefer[1]);
+          if (top && (top === el || el.contains(top))) return { at: [prefer[0], prefer[1]] };
+        }
         for (const part of shown.length > 0 ? shown : fragments) {
           for (const [x, y] of points(part)) {
             const top = document.elementFromPoint(x, y);
@@ -150,6 +177,13 @@ const SOURCE = `(async (selector, timeoutMs) => {
   }
 })`;
 
-/** The expression `Runtime.evaluate` runs; `awaitPromise` settles it. */
-export const pointerProbe = (selector: string, timeoutMs: number): string =>
-  `${SOURCE}(${JSON.stringify(selector)}, ${String(timeoutMs)})`;
+/**
+ * The expression `Runtime.evaluate` runs; `awaitPromise` settles it. `prefer` is the point the
+ * pointer is already at: answered as it is when it still hits the target.
+ */
+export const pointerProbe = (
+  selector: string,
+  timeoutMs: number,
+  prefer: readonly [number, number] | null = null,
+): string =>
+  `${SOURCE}(${JSON.stringify(selector)}, ${String(timeoutMs)}, ${JSON.stringify(prefer)})`;

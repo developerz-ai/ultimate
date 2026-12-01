@@ -397,7 +397,7 @@ An entry covers the reads after the call and ends with the test; a blank `becaus
 
 ## A real click: `pointerClick`
 
-`As of 2026-12`. `e2eBrowser().page.pointerClick(selector)` moves a real pointer to the element, presses and releases it through `Input.dispatchMouseEvent`, so the browser hit-tests it as a person's would — an overlay or a modal over the element receives it. Before pressing it scrolls the element to the middle of the window and waits, up to the load timeout, until its rect is the same on two consecutive frames and a point of it hits the element or something inside it; after the pointer's own move it checks that again (a `mouseenter` menu can open over the target). A target that never clears is `X_CDP_TIMEOUT` naming why, and nothing is pressed.
+`As of 2026-12`. `e2eBrowser().page.pointerClick(selector)` moves a real pointer onto the element, presses and releases it through `Input.dispatchMouseEvent`, so the browser hit-tests the press as a person's would. Two things decide where it lands. The actionability check comes first: it scrolls the element to the middle of the window and waits, up to the load timeout, until its rect is the same on two consecutive frames and a point of it hits the element or something inside it, and it presses the first sampled point that does (the middle when that hits, else a quarter of it). After the pointer's own move it checks again, keeping the pointer's point while it still hits (a `mouseenter` menu can open over the target). When every sampled point is covered (an overlay, a modal) it is `X_CDP_TIMEOUT` naming what covers it, and nothing is pressed; the click never reaches the overlay.
 
 | Case | What it does |
 |---|---|

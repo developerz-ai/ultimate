@@ -24,6 +24,8 @@ export interface FakeNode {
   clientTop?: number;
   clientWidth?: number;
   clientHeight?: number;
+  offsetWidth?: number;
+  offsetHeight?: number;
   getBoundingClientRect?: () => Box;
 }
 
@@ -75,7 +77,9 @@ export async function run(
   timeoutMs = 200,
   selector = '#go',
   viewport: { width: number; height: number } | undefined = undefined,
-): Promise<{ answer: PointerProbe; frames: number }> {
+  prefer: readonly [number, number] | null = null,
+): Promise<{ answer: PointerProbe; frames: number; styleReads: number }> {
+  let styleReads = 0;
   let frames = 0;
   let clock = 0;
   const { target, hit } = scene(() => frames);
@@ -101,11 +105,13 @@ export async function run(
     'innerWidth',
     'innerHeight',
     'getComputedStyle',
-    `return ${pointerProbe(selector, timeoutMs)}`,
+    `return ${pointerProbe(selector, timeoutMs, prefer)}`,
   );
   // An ancestor's overflow comes off `style` when a scene gives one: visible otherwise.
-  const computedStyle = (n: { style?: Record<string, string> }): Record<string, string> =>
-    n.style ?? { overflowX: 'visible', overflowY: 'visible' };
+  const computedStyle = (n: { style?: Record<string, string> }): Record<string, string> => {
+    styleReads += 1;
+    return n.style ?? { overflowX: 'visible', overflowY: 'visible' };
+  };
   const answer = (await probe(
     document,
     requestAnimationFrame,
@@ -114,5 +120,5 @@ export async function run(
     viewport?.height,
     computedStyle,
   )) as PointerProbe;
-  return { answer, frames };
+  return { answer, frames, styleReads };
 }

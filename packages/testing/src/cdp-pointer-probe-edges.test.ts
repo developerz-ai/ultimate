@@ -10,6 +10,26 @@ import { type Box, type FakeNode, node, run, targetWith } from './cdp-pointer-pr
 
 const WINDOW = { width: 800, height: 600 };
 
+/** An ancestor that clips: its overflow per axis, its client box and its own rect. */
+const pane = (
+  id: string,
+  rect: Box,
+  overflow: { x: string; y: string },
+  extra: Record<string, unknown> = {},
+): FakeNode => {
+  const one = node('div', id);
+  Object.assign(one, {
+    style: { overflowX: overflow.x, overflowY: overflow.y },
+    clientLeft: 0,
+    clientTop: 0,
+    clientWidth: rect.width,
+    clientHeight: rect.height,
+    getBoundingClientRect: (): Box => rect,
+    ...extra,
+  });
+  return one;
+};
+
 describe('pointerProbe edge cases', () => {
   test('two equal layout shifts to the same offscreen place are each scrolled back from', async () => {
     const shown: Box = { left: 10, top: 20, width: 100, height: 40 };
@@ -132,5 +152,182 @@ describe('pointerProbe edge cases', () => {
     expect(await probe({ querySelector: () => null, querySelectorAll: () => [] })).toEqual({
       missing: true,
     });
+  });
+
+  test('a pointer already on the target keeps its point, so a hover that covers the middle is not chased', async () => {
+    const around: Box = { left: 0, top: 0, width: 200, height: 200 };
+    const menu = node('ul', 'menu');
+    // Both the middle and the quarter the pointer reached hit the target now: the pointer's own
+    // position is answered, not the middle the first sample would have preferred.
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => around);
+        return { target: () => el, hit: () => el };
+      },
+      200,
+      '#go',
+      WINDOW,
+      [50, 50],
+    );
+    expect(answer).toEqual({ at: [50, 50] });
+    // It no longer hits: the probe picks a point that does, and names nothing else.
+    const moved = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => around);
+        return { target: () => el, hit: (_f, t, x) => (x < 90 ? menu : t) };
+      },
+      200,
+      '#go',
+      WINDOW,
+      [50, 50],
+    );
+    expect(moved.answer).toEqual({ at: [100, 100] });
+  });
+
+  test('the ancestors are read once per poll, not once per fragment', async () => {
+    const fragments: Box[] = Array.from({ length: 200 }, (_, row) => ({
+      left: 0,
+      top: row * 10,
+      width: 50,
+      height: 10,
+    }));
+    const around: Box = { left: 0, top: 0, width: 50, height: 2000 };
+    const veil = node('div', 'veil');
+    let chain: FakeNode | null = null;
+    for (let depth = 0; depth < 30; depth += 1) {
+      const up = pane(
+        `p${depth}`,
+        { left: 0, top: 0, width: 800, height: 600 },
+        { x: 'hidden', y: 'hidden' },
+      );
+      up.parentElement = chain;
+      chain = up;
+    }
+    const { frames, styleReads } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => around);
+        Object.assign(el, { getClientRects: () => fragments });
+        el.parentElement = chain;
+        return { target: () => el, hit: () => veil };
+      },
+      100,
+      '#go',
+      WINDOW,
+    );
+    // 30 ancestors a poll, however many fragments: 200 fragments x 30 would be 6,000 a poll.
+    expect(styleReads).toBeLessThanOrEqual(30 * (frames + 1));
+  });
+
+  test('only an axis the ancestor clips is clipped: overflow-x: clip leaves the target free below the pane', async () => {
+    const outer = pane(
+      'pane',
+      { left: 0, top: 0, width: 100, height: 100 },
+      { x: 'clip', y: 'visible' },
+    );
+    const veil = node('div', 'veil');
+    const long: Box = { left: 0, top: 50, width: 100, height: 200 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => long);
+        el.parentElement = outer;
+        // An overlay covers y 50..100; the target is clickable from 100 down, where only the
+        // clipping X axis would matter.
+        return { target: () => el, hit: (_f, t, _x, y) => (y < 100 ? veil : t) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [50, 150] });
+  });
+
+  test("an ancestor's clip is read in viewport coordinates when a transform scales it", async () => {
+    // A 100px pane drawn at twice the size: its rect is 200 wide, its client box 100.
+    const scaled = pane(
+      'pane',
+      { left: 0, top: 0, width: 200, height: 200 },
+      { x: 'hidden', y: 'hidden' },
+      { offsetWidth: 100, offsetHeight: 100, clientWidth: 100, clientHeight: 100 },
+    );
+    const page = node('div', 'page');
+    const tall: Box = { left: 0, top: -400, width: 200, height: 1000 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => tall);
+        el.parentElement = scaled;
+        // Only the lower half of what the pane shows is hit-testable.
+        return { target: () => el, hit: (_f, t, _x, y) => (y >= 100 ? t : page) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [100, 100] });
+  });
+
+  test('nested panes are all applied: the inner one alone would leave only points that miss', async () => {
+    const outer = pane(
+      'outer',
+      { left: 0, top: 0, width: 100, height: 100 },
+      { x: 'hidden', y: 'hidden' },
+    );
+    const inner = pane(
+      'inner',
+      { left: 0, top: 0, width: 100, height: 400 },
+      { x: 'auto', y: 'auto' },
+    );
+    inner.parentElement = outer;
+    const page = node('div', 'page');
+    const tall: Box = { left: 0, top: 0, width: 100, height: 400 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => tall);
+        el.parentElement = inner;
+        return { target: () => el, hit: (_f, t, _x, y) => (y < 100 ? t : page) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [50, 50] });
+  });
+
+  test.each([
+    ['top left', (x: number, y: number) => x < 100 && y < 100, [50, 50]],
+    ['top right', (x: number, y: number) => x > 100 && y < 100, [150, 50]],
+    ['bottom left', (x: number, y: number) => x < 100 && y > 100, [50, 150]],
+    ['bottom right', (x: number, y: number) => x > 100 && y > 100, [150, 150]],
+  ] as const)(
+    'a target hittable only in its %s quarter is pressed there',
+    async (_label, hittable, at) => {
+      const around: Box = { left: 0, top: 0, width: 200, height: 200 };
+      const page = node('div', 'page');
+      const { answer } = await run(
+        (frameOf) => {
+          const el = targetWith(frameOf, () => around);
+          return { target: () => el, hit: (_f, t, x, y) => (hittable(x, y) ? t : page) };
+        },
+        200,
+        '#go',
+        WINDOW,
+      );
+      expect(answer).toEqual({ at });
+    },
+  );
+
+  test('a target hidden at first and then animating is reported as moving, not as having no box', async () => {
+    const none: Box = { left: 0, top: 0, width: 0, height: 0 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, (frame) =>
+          frame < 3 ? none : { left: frame * 5, top: 20, width: 100, height: 40 },
+        );
+        return { target: () => el };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect('blocked' in answer && answer.blocked).toContain('kept moving');
   });
 });
