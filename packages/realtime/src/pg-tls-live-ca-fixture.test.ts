@@ -68,27 +68,51 @@ const answering = (stdout: string, exitCode = 0) => {
 
 describe('runningComposeWorkingDir', () => {
   test('a running container publishing the dialled port names its compose directory', () => {
-    const { asked, inspect } = answering(`true|${COMPOSE_DIR}|5440 5440 \n`);
+    const { asked, inspect } = answering(`true|${COMPOSE_DIR}|127.0.0.1:5440 127.0.0.2:5440 \n`);
     expect(runningComposeWorkingDir(URL_5440, inspect)).toBe(COMPOSE_DIR);
     expect(asked).toEqual([['docker', 'inspect', TLS_CONTAINER, '--format', INSPECT_FORMAT]]);
     expect(INSPECT_FORMAT).toBe(
       '{{.State.Running}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}|' +
-        '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostPort}} {{end}}{{end}}',
+        '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}',
     );
   });
 
   // A standalone server of the operator's on another port is not the shared stack's: its CA is
   // the operator's, read as written.
   test('a container that does not publish the dialled port is not this server', () => {
-    const { inspect } = answering(`true|${COMPOSE_DIR}|5440 \n`);
+    const { inspect } = answering(`true|${COMPOSE_DIR}|127.0.0.1:5440 \n`);
     expect(
       runningComposeWorkingDir('postgres://u:p@localhost:5433/postgres', inspect),
     ).toBeUndefined();
     expect(runningComposeWorkingDir('postgres://u:p@localhost/postgres', inspect)).toBeUndefined();
   });
 
+  // A remote server on the same port as the local stack is not the local stack: its CA is its own.
+  test('a host the container does not bind is not this server, whatever the port', () => {
+    const { inspect } = answering(`true|${COMPOSE_DIR}|127.0.0.1:5440 0.0.0.0:5441 \n`);
+    for (const url of [
+      'postgres://u:p@db.example.com:5440/postgres',
+      'postgres://u:p@db.example.com:5441/postgres',
+      'postgres://u:p@127.0.0.2:5440/postgres',
+    ]) {
+      expect(runningComposeWorkingDir(url, inspect)).toBeUndefined();
+    }
+  });
+
+  test('localhost reaches a loopback or wildcard binding; a loopback address, a wildcard one', () => {
+    const { inspect } = answering(`true|${COMPOSE_DIR}|127.0.0.2:5440 0.0.0.0:5441 :::5442 \n`);
+    for (const url of [
+      'postgres://u:p@localhost:5440/postgres',
+      'postgres://u:p@localhost:5441/postgres',
+      'postgres://u:p@127.0.0.1:5441/postgres',
+      'postgres://u:p@[::1]:5442/postgres',
+    ]) {
+      expect(runningComposeWorkingDir(url, inspect)).toBe(COMPOSE_DIR);
+    }
+  });
+
   test('a URL with no port dials 5432', () => {
-    const { inspect } = answering(`true|${COMPOSE_DIR}|5432 \n`);
+    const { inspect } = answering(`true|${COMPOSE_DIR}|0.0.0.0:5432 \n`);
     expect(runningComposeWorkingDir('postgres://u:p@localhost/postgres', inspect)).toBe(
       COMPOSE_DIR,
     );
@@ -96,13 +120,15 @@ describe('runningComposeWorkingDir', () => {
 
   // A stopped container keeps its labels and its port map: it serves nothing.
   test('a stopped container is nothing running', () => {
-    const { inspect } = answering(`false|${COMPOSE_DIR}|5440 \n`);
+    const { inspect } = answering(`false|${COMPOSE_DIR}|127.0.0.1:5440 \n`);
     expect(runningComposeWorkingDir(URL_5440, inspect)).toBeUndefined();
   });
 
   test('no such container, or one with no label, is nothing running', () => {
     expect(runningComposeWorkingDir(URL_5440, answering('', 1).inspect)).toBeUndefined();
-    expect(runningComposeWorkingDir(URL_5440, answering('true||5440 \n').inspect)).toBeUndefined();
+    expect(
+      runningComposeWorkingDir(URL_5440, answering('true||127.0.0.1:5440 \n').inspect),
+    ).toBeUndefined();
     expect(runningComposeWorkingDir(URL_5440, answering('true\n').inspect)).toBeUndefined();
   });
 
