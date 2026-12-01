@@ -41,7 +41,7 @@ describe('resolveRootCert', () => {
   });
 
   test('an absolute path is the operator’s own and is never rewritten', () => {
-    const absolute = join(tmpdir(), 'ca.crt');
+    const absolute = resolve('/etc/ssl/ca.crt');
     expect(resolveRootCert(absolute, COMPOSE_DIR)).toBe(absolute);
   });
 
