@@ -52,9 +52,11 @@ interface ConfirmDialogBase {
 export interface ConfirmDialogPostProps extends ConfirmDialogBase {
   action: string;
   /**
-   * The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts natively
-   * with the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was
-   * selected on. A control inside the dialog needs none.
+   * The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the
+   * form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on.
+   * With `action` the form posts natively and those controls go with the post; with `onConfirm`
+   * nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives
+   * their values in its `FormData`.
    */
   formId?: string | undefined;
   /**
@@ -75,8 +77,9 @@ export interface ConfirmDialogIslandProps extends ConfirmDialogBase {
   /**
    * The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the
    * form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on.
-   * With `onConfirm` nothing posts natively: the submit handler cancels the browser's POST and
-   * `onConfirm` receives those linked controls' values in its `FormData`.
+   * With `action` the form posts natively and those controls go with the post; with `onConfirm`
+   * nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives
+   * their values in its `FormData`.
    */
   formId?: string | undefined;
   action?: undefined;
