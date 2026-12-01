@@ -2,7 +2,7 @@
 // to a path, the outcome left in a flash (`action-answer.ts`). Read by the HTTP projection alone —
 // the same action answers `fetch`, the typed client, MCP and `.job()` exactly as it always did.
 
-import type { UltimateRequest } from '@ultimat3/http';
+import type { RedirectStatus, UltimateRequest } from '@ultimat3/http';
 import { acceptsHtml, factsOf, hostlessPath, redirect, takeRedirect } from '@ultimat3/http';
 import type { AnyAction } from './action';
 import type { ActionAnswer, ActionAnswerIssue } from './action-answer';
@@ -138,7 +138,7 @@ export async function answerNatively(
  * The redirect carrying the submission's id, with its flash. A target that is not a path on this
  * site is followed as written, with no id and no flash: no page there could read either.
  */
-function answered(to: string, id: string, status: number, answer: ActionAnswer): Response {
+function answered(to: string, id: string, status: RedirectStatus, answer: ActionAnswer): Response {
   const tagged = withSubmission(to, id);
   if (tagged === undefined) return redirect(to, status);
   writeActionAnswer(answer, id);
