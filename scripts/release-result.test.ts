@@ -47,9 +47,10 @@ async function seed(root: string, input: { core?: string; index?: string } = {})
   await Bun.write(`${root}/docs/changelog/1.2.0.md`, '## 1.2.0 - 2026-08-10\n\n- first\n');
 }
 
-/** The cleanup's two git lines for one promoted note, each answered as done. */
-const removes = (path: string): Readonly<Record<string, string>> => ({
+/** The cleanup's git lines for one promoted note, committed as `text`, each answered as done. */
+const removes = (path: string, text: string): Readonly<Record<string, string>> => ({
   [`git update-index -q --no-assume-unchanged -- ${path}`]: '',
+  [`git --literal-pathspecs ls-files -z -s -- ${path}`]: indexed([path, text]),
   [`git --literal-pathspecs rm -q -- ${path}`]: '',
 });
 
@@ -274,7 +275,7 @@ describe('releaseResult · the bump', () => {
     const { deps, ran } = scripted({
       ...CLEAN,
       tracked: indexed(['.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n']),
-      git: removes('.changes/7-fragment.md'),
+      git: removes('.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n'),
     });
     const result = await releaseResult(parseScriptArgs(['--version', '1.3.0']), {
       ...deps,
@@ -317,8 +318,8 @@ describe('releaseResult · the bump', () => {
       tracked: indexed(['.changes/7-fragment.md', committed]),
       git: {
         'git hash-object --stdin --path=.changes/7-fragment.md': id,
-        [`git cat-file blob ${id}`]: committed,
-        ...removes('.changes/7-fragment.md'),
+        [`git --no-replace-objects cat-file blob ${id}`]: committed,
+        ...removes('.changes/7-fragment.md', committed),
       },
     });
     expect(result.findings?.map((one) => one.code)).not.toContain('X_CHANGELOG_FRAGMENT_INVALID');

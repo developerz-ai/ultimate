@@ -3,8 +3,8 @@
 // cleanup `git rm`s what was promoted, keeps and names a note changed since, and HEAD keeps the rest.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-// why: Bun has no chmod.
-import { chmodSync } from 'node:fs';
+// why: Bun has no chmod, stat times or utimes.
+import { chmodSync, statSync, utimesSync } from 'node:fs';
 import {
   TEMP_TREE_GIT_ENV,
   TEMP_TREE_GIT_TIMEOUT_MS,
@@ -82,7 +82,7 @@ describe('fragmentRefusals', () => {
     expect(findings.map((one) => [one.at, one.cause])).toEqual([
       ['.changes/2-new.md', expect.stringContaining('not tracked by git')],
     ]);
-    expect(verified).toEqual([{ path: '.changes/1-a.md', text: A }]);
+    expect(verified).toEqual([{ path: '.changes/1-a.md', text: A, id: blobId(A) }]);
   });
 
   test('an edit assume-unchanged hides from a clean status is refused', async () => {
@@ -128,7 +128,9 @@ describe('fragmentRefusals', () => {
     const { findings, verified } = await fragmentRefusals(root, await readFragments(root), git);
     expect(findings).toEqual([]);
     // The blob's text, LF as committed (`run` trims the trailing line break the fold trims too).
-    expect(verified).toEqual([{ path: '.changes/1-a.md', text: A.trimEnd() }]);
+    expect(verified).toEqual([
+      { path: '.changes/1-a.md', text: A.trimEnd(), id: expect.any(String) },
+    ]);
   });
 
   test.skipIf(process.platform === 'win32')(
@@ -166,7 +168,7 @@ describe('removeFragments', () => {
     await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix, edited\n');
     const kept = await removeFragments(root, verified, git);
     expect(kept.map((one) => [one.at, one.cause])).toEqual([
-      ['.changes/2-b.md', expect.stringContaining('git rm refused it')],
+      ['.changes/2-b.md', expect.stringContaining('no longer the blob the release promoted')],
     ]);
     expect(await Bun.file(`${root}/.changes/1-a.md`).exists()).toBe(false);
     expect(await Bun.file(`${root}/.changes/2-b.md`).text()).toContain('edited');
@@ -211,6 +213,37 @@ describe('removeFragments', () => {
       ['.changes/1-a.md', expect.stringContaining('index.lock')],
     ]);
     expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toBe(A);
+  });
+});
+
+describe('removeFragments, the blob the release read', () => {
+  // git rm trusts its stat cache: a same-size edit with the old mtime looks unchanged to it.
+  test('a same-size edit that restores its mtime is kept, read byte for byte', async () => {
+    const { root, must } = await repo('fragment-release-stat-', { '1-a.md': A });
+    await must('config', 'core.trustctime', 'false');
+    await commit(must);
+    const { verified } = await fragmentRefusals(root, await readFragments(root), git);
+    const at = `${root}/.changes/1-a.md`;
+    const { atime, mtime } = statSync(at);
+    await Bun.write(at, A.replace('a fix', 'a fax'));
+    utimesSync(at, atime, mtime);
+    const kept = await removeFragments(root, verified, git);
+    expect(kept.map((one) => one.at)).toEqual(['.changes/1-a.md']);
+    expect(await Bun.file(at).text()).toContain('a fax');
+  });
+
+  // A branch switch after the check: the note on disk is clean, but not the one released.
+  test('a note the index moved to another blob is kept', async () => {
+    const { root, must } = await repo('fragment-release-moved-', { '1-a.md': A });
+    await commit(must);
+    const { verified } = await fragmentRefusals(root, await readFragments(root), git);
+    await Bun.write(`${root}/.changes/1-a.md`, B);
+    await must('commit', '--quiet', '-am', 'another note');
+    const kept = await removeFragments(root, verified, git);
+    expect(kept.map((one) => [one.at, one.cause])).toEqual([
+      ['.changes/1-a.md', expect.stringContaining('index no longer holds the blob')],
+    ]);
+    expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toBe(B);
   });
 });
 
