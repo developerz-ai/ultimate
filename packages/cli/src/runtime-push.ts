@@ -1,13 +1,15 @@
 // Web Push at boot: `pwa.push` read off the one config, the VAPID pair resolved from the boot's
 // environment (refused before any service starts), and the runtime installed over the boot's own
-// executor — so `pushSubscribe()`, `pushUnsubscribe()` and `webPush()` work in every role with no
-// line of app wiring, and a deploy with no keys never boots.
+// client, joining the open transaction — so `pushSubscribe()`, `pushUnsubscribe()` and `webPush()`
+// work in every role with no line of app wiring, and a deploy with no keys never boots.
 //
 // `@ultimat3/pwa` behind `await import()`: an app with push off — most of them — loads none of it
 // into a worker or a migrate pod (`serve-graph.test.ts`), exactly as the nats client is opened.
 
-import type { AppConfig, PgExecutor } from '@ultimat3/core';
+import type { AppConfig } from '@ultimat3/core';
 import { logger, PWA_PUSH_FIX, pushWired } from '@ultimat3/core';
+import type { DbClient } from '@ultimat3/db';
+import { baseClient, currentTx, dbExecutor } from '@ultimat3/db';
 import type { PushSubscriptionStore, ResolvedVapidKeys } from '@ultimat3/pwa';
 import type { Env } from './runtime-bindings';
 
@@ -58,12 +60,27 @@ export async function selectWebPush(
 }
 
 /**
- * Install the runtime over the boot's executor; answers its release. `store` is `runtime.ts`'s
- * `pushSubscriptionStore` port; omitted, the Postgres store over the boot's pool.
+ * The open transaction when it was opened on this boot's database — `baseClient()`, read per call:
+ * the ambient client `startDb` installed, the replicated pair when a standby is configured — else
+ * `client`. A transaction on another database (`withTransaction(fn, { client: shard })`) has no
+ * `x_push_subscriptions`, and a row saved there would be one this store never lists.
+ */
+function bootTxOr(client: DbClient): DbClient {
+  const tx = currentTx();
+  return tx !== undefined && tx.origin === baseClient() ? tx : client;
+}
+
+/**
+ * Install the runtime over the boot's client; answers its release. `store` is `runtime.ts`'s
+ * `pushSubscriptionStore` port; omitted, the Postgres store on the OPEN TRANSACTION's connection
+ * (`bootTxOr`), as the outbox beside it: a subscription saved by an action whose
+ * transaction rolls back is gone with the rows the app wrote beside it, and a send's 404/410
+ * removal inside a job's transaction commits with the job's own writes. Outside a transaction,
+ * the boot's pool.
  */
 export async function installAppWebPush(
   selection: PushSelection,
-  executor: PgExecutor,
+  client: DbClient,
   store?: PushSubscriptionStore,
 ): Promise<() => void> {
   const { installWebPush, postgresPushSubscriptionStore } = await import('@ultimat3/pwa');
@@ -76,7 +93,7 @@ export async function installAppWebPush(
     });
   }
   return installWebPush({
-    store: store ?? postgresPushSubscriptionStore({ executor }),
+    store: store ?? postgresPushSubscriptionStore({ executor: dbExecutor(() => bootTxOr(client)) }),
     keys: selection.resolved.keys,
     subject: selection.subject,
     pushHosts: selection.pushHosts,

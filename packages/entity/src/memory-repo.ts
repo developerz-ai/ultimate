@@ -26,13 +26,12 @@ import {
   returnedBound,
 } from './invariants';
 import { judgedRules } from './judged-write';
-import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
 import { memoryAggregates } from './memory-aggregates';
 import { undoingBatch } from './memory-batch';
 import { memoryJournal } from './memory-journal';
 import { memoryLatestBy } from './memory-latest-by';
 import { memoryLifecycle } from './memory-lifecycle';
-import { memoryLocks } from './memory-lock';
+import { memoryKeyLocks, memoryLocks } from './memory-lock';
 import { compareByKind, matchesPredicate } from './memory-match';
 import { observedMemoryRepo } from './memory-observed';
 import { type MemoryTables, memoryTable, sameTenantJudge } from './memory-same-tenant';
@@ -458,21 +457,7 @@ export const memoryRepo = <Row>(
         );
       })(),
 
-    // Every key through the one-key queue, sorted, each inside the last: `lockKey`'s spelling.
-    lockKeys: (keys, fn, options) =>
-      writing(async () =>
-        holdInOrder(
-          lockKeysInput(entity, keys, options),
-          (input, outer, body) => locks.run(`key:${input}`, outer, body),
-          fn,
-          options?.tx,
-        ),
-      )(),
-
-    lockKey: (key, fn, options) =>
-      writing(async () =>
-        locks.run(`key:${lockKeyInput(entity, key, options)}`, options?.tx, fn),
-      )(),
+    ...memoryKeyLocks(entity, locks),
 
     reset() {
       rows.clear();

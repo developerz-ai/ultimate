@@ -401,16 +401,34 @@ export function nextLaneLines(lane: NextLaneDecision): readonly string[] {
 }
 
 /**
+ * Every tag and nothing else. An explicit refspec, so the remote's configured one is not fetched,
+ * and `--refmap=` so it cannot map an explicitly fetched ref onto a branch either. No `+`: a local
+ * tag that differs from origin's is refused, never replaced, as `--tags` refused it. `--no-prune`:
+ * under `fetch.prune` an explicit refspec deletes every local tag origin lacks.
+ */
+export const TAGS_ONLY = [
+  '--quiet',
+  '--no-tags',
+  '--no-prune',
+  '--refmap=',
+  'origin',
+  'refs/tags/*:refs/tags/*',
+] as const;
+
+/**
  * Bring the release tags up to date before anything reads them. A maintainer session's checkout
  * fetches branches with `--no-tags` and may not run `git fetch` itself, and a stale tag list reads
- * the tree as stamped past its last tag: `awaiting_tag`, a release that is not coming.
+ * the tree as stamped past its last tag: `awaiting_tag`, a release that is not coming. Tags only:
+ * `git fetch --tags origin` also applies the configured `+refs/heads/*` refspec, which moved CI's
+ * `origin/main` from the pull request's base to main's tip mid-run, and every rule diffing against
+ * it then read other merges as this change (X_CHANGELOG_UNRELEASED_EMPTY on a lockfile bump, #1448).
  */
 export async function refreshTags(
   root: string,
   runner: GitRunner = run,
 ): Promise<Finding | undefined> {
-  const fetched = await fetchFromOrigin(root, ['--quiet', '--tags', 'origin'], runner);
-  return fetched.ok ? undefined : gitUnreadable('git fetch --tags origin', fetched.output);
+  const fetched = await fetchFromOrigin(root, TAGS_ONLY, runner);
+  return fetched.ok ? undefined : gitUnreadable(`git fetch ${TAGS_ONLY.join(' ')}`, fetched.output);
 }
 
 if (import.meta.main) {

@@ -6,6 +6,7 @@
  */
 
 import type { ResponseVerdict } from './navigation-rules';
+import { isModalReserve, type ModalReserve } from './route-navigation';
 
 /**
  * `<meta name="ultimate-presentation" content="modal">` — on the document of a route that declared
@@ -19,8 +20,9 @@ export const NAVIGATION_MODAL_ATTRIBUTE = 'data-x-modal';
 /**
  * `<meta name="ultimate-modals" content='{"routes":[…],"close":"…","loading":"…"}'>` — on every
  * opted-in document of a surface with a `navigation: 'modal'` route: the patterns of the routes
- * that present as a modal, so a click opens the dialog BEFORE their document arrives, and the
- * frame's two words in the document's own locale. Still not the router's decision: the answer's
+ * that present as a modal, so a click opens the dialog BEFORE their document arrives, the frame's
+ * two words in the document's own locale, and — `"reserve":{"<pattern>":"30rem"}`, only when a
+ * modal declared one — the height its loading frame holds. Still not the router's decision: the answer's
  * `NAVIGATION_PRESENTATION_META` is, and an answer that is no modal takes the frame down.
  */
 export const NAVIGATION_MODALS_META = 'ultimate-modals';
@@ -38,7 +40,22 @@ export interface ModalRoutes {
   readonly close: string;
   /** The busy dialog's accessible name until the modal's own heading names it. */
   readonly loading: string;
+  /** Per modal pattern that declared one, its loading frame's height. Absent: none did. */
+  readonly reserve?: Readonly<Record<string, ModalReserve>>;
 }
+
+/** A `reserve` map: every key one of `routes`' modal patterns, every value a valid reserve. */
+const isReserveMap = (
+  value: unknown,
+  routes: readonly string[],
+): value is Readonly<Record<string, ModalReserve>> =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.entries(value).every(
+    ([pattern, reserve]) =>
+      !pattern.startsWith('!') && routes.includes(pattern) && isModalReserve(reserve),
+  );
 
 /** The meta's content read back, or `undefined` for anything malformed — never a throw. */
 export function parseModalRoutes(content: string | null): ModalRoutes | undefined {
@@ -50,10 +67,12 @@ export function parseModalRoutes(content: string | null): ModalRoutes | undefine
     return undefined;
   }
   if (typeof said !== 'object' || said === null) return undefined;
-  const { routes, close, loading } = said as Record<string, unknown>;
+  const { routes, close, loading, reserve } = said as Record<string, unknown>;
   if (!Array.isArray(routes) || !routes.every((r) => typeof r === 'string')) return undefined;
   if (typeof close !== 'string' || typeof loading !== 'string') return undefined;
-  return { routes, close, loading };
+  if (reserve === undefined) return { routes, close, loading };
+  if (!isReserveMap(reserve, routes)) return undefined;
+  return { routes, close, loading, reserve };
 }
 
 /** One pattern (`/runs/:id/peek`, `/docs/*rest`) against a pathname's decoded segments. */
@@ -69,12 +88,12 @@ function patternMatches(pattern: string, segments: readonly string[]): boolean {
 }
 
 /**
- * Whether `url`'s path is a route the meta names a modal: the FIRST pattern that matches decides,
- * as the list is most specific first — a more specific page (`!/runs/new`) beats `/runs/:id`.
- * A path that does not decode is no modal: the router then waits for the answer, as before.
+ * The modal pattern `url`'s path runs, or `undefined`: the FIRST pattern that matches decides, as
+ * the list is most specific first — a more specific page (`!/runs/new`) beats `/runs/:id`, and
+ * names no modal. A path that does not decode is no modal: the router then waits for the answer.
  */
-export function declaresModal(url: string, routes: readonly string[]): boolean {
-  if (!URL.canParse(url)) return false;
+function modalPatternOf(url: string, routes: readonly string[]): string | undefined {
+  if (!URL.canParse(url)) return undefined;
   let segments: string[];
   try {
     segments = new URL(url).pathname
@@ -82,13 +101,28 @@ export function declaresModal(url: string, routes: readonly string[]): boolean {
       .filter((segment) => segment.length > 0)
       .map(decodeURIComponent);
   } catch {
-    return false;
+    return undefined;
   }
   for (const route of routes) {
     const not = route.startsWith('!');
-    if (patternMatches(not ? route.slice(1) : route, segments)) return !not;
+    if (patternMatches(not ? route.slice(1) : route, segments)) return not ? undefined : route;
   }
-  return false;
+  return undefined;
+}
+
+/** Whether `url`'s path is a route the meta names a modal (`modalPatternOf`'s first match). */
+export function declaresModal(url: string, routes: readonly string[]): boolean {
+  return modalPatternOf(url, routes) !== undefined;
+}
+
+/**
+ * The height the loading frame for `url` holds: the reserve of the modal pattern `url` runs, by
+ * the same first match as `declaresModal` — `undefined` for a page, a shadow, or a modal that
+ * declared none (the skeleton's own height then).
+ */
+export function reserveFor(url: string, modals: ModalRoutes): ModalReserve | undefined {
+  const pattern = modalPatternOf(url, modals.routes);
+  return pattern === undefined ? undefined : modals.reserve?.[pattern];
 }
 
 /**

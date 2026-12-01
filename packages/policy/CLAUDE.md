@@ -68,6 +68,13 @@ two differ, and it is why a surface that decides on input alone needs no edit.
   say it in a type (a config-driven route table, a policy resolved by name). Never default
   to allow.
 - `can()` validates its permission at declaration time, not at request time.
+- **`canActor()` is `can()`'s clause with a narrower predicate, never a second clause kind**
+  (`As of 2026-11`). Both build through `permissionClause` in `policy.ts`: one kind
+  (`'permission'`), label, permission check and recording, so introspection and `admitsAnonymous`
+  cannot tell them apart. The predicate gets `ActorPolicyArgs` — a fresh `{ actor, ctx }`, on BOTH
+  paths, so a cast cannot reach the input after the parse and make the before-input answer wrong.
+  A throw before input is undecided (the evaluation re-runs it and throws there), never a throw
+  the evaluation would not reach.
 - **Only `true` or a real decision allows** (`isDecision`, `policy.ts`). A predicate or a
   `definePolicy` `check` returning anything else — `undefined`, `1`, `{ allowed: 'yes' }` — DENIES;
   it used to reach `decision.allowed` as a bare `TypeError`, and a truthy `allowed` read as ALLOWED.
@@ -179,7 +186,7 @@ reappearing there is a failing test.
 
 | File | Job |
 |---|---|
-| `policy.ts` | `can`/`allow`/`deny`/`and`/`or`/`not` + decision recording, and `policyPermissions` |
+| `policy.ts` | `can`/`canActor`/`allow`/`deny`/`and`/`or`/`not` + decision recording, and `policyPermissions` |
 | `scope.ts` | `scoped(policy, scope)` / `policyScope` — the rule's SQL projection: a `ScopeNode` tree (condition, `or`, `and`, `via`) in entity's `PredicateNode` shape restated structurally (same tier), frozen at every depth. Not tenancy; combinators carry none |
 | `policy-anonymous.ts` | `admitsAnonymous` — the one question a SURFACE asks of a built tree, apart from the file that builds them |
 | `evaluate.ts` | the single entry point; builds the trace, emits the one decision event. `evaluateEach` is it once per row — no batch shortcut |

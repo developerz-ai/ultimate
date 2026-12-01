@@ -252,3 +252,30 @@ describe('Board selection with a callback', () => {
     expect(bound).toBe(0);
   });
 });
+
+describe('Board selection: a card the reader may not act on', () => {
+  const locked = { selectable: (item: string): boolean => item !== 'p2' };
+
+  test('a refused card draws no box, scripting off or with a callback', () => {
+    for (const extra of [{}, { onChange: () => {} }]) {
+      const nodes = board({ ...locked, ...extra });
+      const keys = byTag(nodes, 'input')
+        .filter((node) => node.props['name'] === 'ids')
+        .map((node) => node.props['value']);
+      expect(keys).toEqual(['p1', 'p3']);
+    }
+  });
+
+  test('a Shift range across it skips it', () => {
+    const seen: RowSelection[] = [];
+    const nodes = board({ ...locked, onChange: (next: RowSelection) => seen.push(next) });
+    fire(boxFor(nodes, 'p1'), 'onClick', { shiftKey: false, currentTarget: {} });
+    fire(boxFor(nodes, 'p3'), 'onClick', { shiftKey: true, currentTarget: {} });
+    expect(seen.at(-1)).toEqual({ kind: 'keys', keys: ['p1', 'p3'] });
+  });
+
+  test('absent, every card is selectable', () => {
+    const nodes = board({});
+    expect(byTag(nodes, 'input').filter((node) => node.props['name'] === 'ids')).toHaveLength(3);
+  });
+});

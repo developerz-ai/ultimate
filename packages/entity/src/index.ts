@@ -179,6 +179,7 @@ export type {
   FilteredWriteOptions,
   FindByIdOptions,
   FindManyArgs,
+  HoldOptions,
   MemoryRepo,
   Repo,
   RepoOptions,

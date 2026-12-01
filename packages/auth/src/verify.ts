@@ -10,7 +10,11 @@ import { normaliseEmail } from './email';
 import { AuthError } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
 import { randomToken, sha256Hex } from './tokens';
-import { registerVerificationPurpose, verificationPurpose } from './verification-purposes';
+import {
+  registerVerificationPurpose,
+  type VerificationPurposeDef,
+  verificationPurpose,
+} from './verification-purposes';
 
 /**
  * `locale` is required, not optional: an inferred locale is how a user gets a security email
@@ -105,13 +109,16 @@ export async function issueVerification(
   // link must reach the inbox the account is keyed by, even when an app spreads a request body in.
   const explicit = purpose.recipient === 'explicit';
   if (!explicit && input.to !== undefined) throw recipientRefused(purpose.name, 'undeclared');
-  const to = explicit ? (input.to ?? '') : identifier;
+  // `addressOf` asked ONCE: the inbox mailed and the address bound into the digest are one value,
+  // so a mapping that answers differently between two calls cannot split them.
+  const bound = explicit ? undefined : addressOfKey(purpose, identifier);
+  const to = explicit ? (input.to ?? '') : (bound ?? identifier);
   if (to.trim() === '') throw recipientRefused(purpose.name, 'blank');
   await runtime.store.putVerification({
     id: randomToken(12),
     purpose: purpose.name,
     identifier,
-    tokenHash: sha256Hex(token),
+    tokenHash: tokenDigest(token, bound, purpose.signIn === true),
     expiresAt,
     consumedAt: null,
     createdAt: now,
@@ -178,19 +185,71 @@ export async function consumeVerification(
  * `consumeVerification` without the mailer: consuming sends nothing, so a caller with no mailer in
  * hand (`signInWithLink`) needs none. Internal, so the exported signature stays as it shipped.
  */
+/** The prefix of a digest bound to an inbox (`addressOf`); a plain digest has none. */
+const BOUND_DIGEST_TAG = 'addr1:';
+/** The same, for a purpose whose link signs in: a link mailed for another job never redeems as a login. */
+const SIGN_IN_DIGEST_TAG = 'addr1s:';
+
+/**
+ * The digest a record holds. A purpose with `addressOf` binds the inbox the link was mailed to into
+ * it, so a record redeems only while `addressOf(key)` still names that inbox: a live link issued
+ * before the purpose's mapping changed (or under `recipient: 'explicit'`, to another `to`) digests
+ * differently and is refused, never read as proof of whatever address the new mapping names.
+ */
+/**
+ * The address inside a key: the inbox mailed and the digest's binding, one string. A sign-in
+ * purpose takes the spelling an account is looked up by (`normaliseEmail`), so a mixed-case answer
+ * cannot mail one mailbox and sign in another account; any other purpose keeps `addressOf`'s answer
+ * exactly, the mailbox it names, since nothing looks an account up by it.
+ */
+function addressOfKey(
+  purpose: Pick<VerificationPurposeDef, 'addressOf' | 'signIn'>,
+  key: string,
+): string | undefined {
+  if (purpose.addressOf === undefined) return undefined;
+  const address = purpose.addressOf(key);
+  return purpose.signIn === true ? normaliseEmail(address) : address;
+}
+
+function tokenDigest(token: string, bound: string | undefined, signIn: boolean): string {
+  if (bound === undefined) return sha256Hex(token);
+  // Tagged, so the formats never meet: a plain digest is 64 hex characters and can never equal a
+  // bound one, and among address-bound digests a sign-in one never equals a non-sign-in one,
+  // whichever way a purpose's `addressOf` or `signIn` was changed with links still live (a mailed
+  // address already in its normal spelling would otherwise digest the same either way). Without
+  // `addressOf` both modes are the plain digest: nothing is bound, and a sign-in purpose needs
+  // `addressOf` only when its key is more than the address.
+  const tag = signIn ? SIGN_IN_DIGEST_TAG : BOUND_DIGEST_TAG;
+  return `${tag}${sha256Hex(`${token}\n${bound}`)}`;
+}
+
+/** A consumed record and, for a purpose with `addressOf`, the address its digest proved. */
+export interface ConsumedVerification {
+  readonly record: AuthVerification;
+  /** The exact address the digest was checked against; a sign-in reads this, never `addressOf` again. */
+  readonly address: string | undefined;
+}
+
 export async function consumeWith(
   runtime: Pick<VerificationRuntime, 'store' | 'clock'>,
   input: ConsumeVerificationInput,
 ): Promise<AuthVerification> {
+  return (await consumeBound(runtime, input)).record;
+}
+
+/** `consumeWith`, answering the address it proved beside the record (`signInWithLink`). */
+export async function consumeBound(
+  runtime: Pick<VerificationRuntime, 'store' | 'clock'>,
+  input: ConsumeVerificationInput,
+): Promise<ConsumedVerification> {
   const purpose = verificationPurpose(input.purpose);
-  const tokenHash = sha256Hex(input.token);
   // Normalised on the way OUT as well as in, or a link issued for `ada@x.test` is unredeemable by
   // a form that posted `Ada@X.test` — one door, one key.
-  const record = await runtime.store.takeVerification(
-    purpose.name,
-    purpose.identifier(input.identifier),
-    tokenHash,
-  );
+  const identifier = purpose.identifier(input.identifier);
+  // Asked once, and handed back: the account a sign-in looks up is the address this digest proved.
+  const address = addressOfKey(purpose, identifier);
+  const tokenHash = tokenDigest(input.token, address, purpose.signIn === true);
+  const record = await runtime.store.takeVerification(purpose.name, identifier, tokenHash);
   if (record === null) throw verificationInvalid(input.purpose);
   // Kept for the seam, not for the blessed adapters: `VerificationStore` is implementable by an
   // app, and one that ignores the third argument would otherwise redeem any token. Constant-time
@@ -201,7 +260,7 @@ export async function consumeWith(
   if (runtime.clock.now().getTime() >= record.expiresAt.getTime()) {
     throw verificationInvalid(input.purpose);
   }
-  return record;
+  return { record, address };
 }
 
 export interface DefineVerificationPurposeInput {
@@ -224,6 +283,13 @@ export interface DefineVerificationPurposeInput {
    * Absent: `issue` refuses a `to`, so a reset link cannot be redirected by a caller's input.
    */
   readonly recipient?: 'explicit' | undefined;
+  /**
+   * Where `identifier` keys more than the address — `` `${linkId}|${email}` ``, so a second link
+   * never ends a live one — the address inside that key: the inbox the mail goes to and, with
+   * `signIn`, the account `signInWithLink` signs in. One function for both, so a link proves the
+   * inbox it reached. Not with `recipient: 'explicit'`. Absent, the key is the address.
+   */
+  readonly addressOf?: ((key: string) => string) | undefined;
 }
 
 export interface VerificationPurposeHandle {
@@ -259,6 +325,7 @@ export function defineVerificationPurpose(
     identifier: input.identifier ?? normaliseEmail,
     signIn: input.signIn === true,
     ...(input.recipient === 'explicit' ? { recipient: 'explicit' as const } : {}),
+    ...(input.addressOf === undefined ? {} : { addressOf: input.addressOf }),
   });
   const name = input.name;
   return {

@@ -166,7 +166,7 @@ describe('a locale-prefixed isr page is revalidated as its route declares', () =
     expect((await controller.serve(EN, render)).result.status).toBe(200);
 
     // The registration follows the store: an evicted prefixed page leaves the graph with it.
-    controller.store().delete(EN);
+    await controller.store().delete(EN);
     await controller.serve(ES, render);
     expect(await controller.revalidateByTags([blogTag])).toEqual([ES]);
     detach();

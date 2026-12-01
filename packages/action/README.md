@@ -386,8 +386,8 @@ no `.def`. A second authz path cannot be written without deleting that store.
 | parse output | `X_OUTPUT_INVALID` — and fields the schema never declared are dropped |
 
 **Who before what (`As of 2026-09`).** The actor half is the part of the policy that reads no
-input: `can(p)` with no predicate, `allow()`, `deny()`, their combinators, and `can(p, pred)` for
-an actor without `p`. It is decided before the parse — `decideBeforeInput` in `@ultimat3/policy`,
+input: `can(p)` with no predicate, `canActor(p, pred)` (a predicate typed to read only the actor),
+`allow()`, `deny()`, their combinators, and `can(p, pred)` for an actor without `p`. It is decided before the parse — `decideBeforeInput` in `@ultimat3/policy`,
 exact rather than a heuristic — so `can('refund:issue')` answers a customer's `{}` with 403, and a
 staff caller's `{}` with the 400 naming each missing field. A predicate over `input` or `row` still
 runs after the parse, on the parsed value. Same on HTTP, MCP (including the `invalid-args`

@@ -43,6 +43,7 @@ import { SUPERSEDED_WORKAROUNDS } from '../packages/cli/src/superseded';
 import { workaroundFinding, workaroundGaps } from './changelog-check-workarounds';
 import { parseScriptArgs } from './lib/args';
 import { CHANGELOG_PATH, UPGRADING_PATH } from './lib/changelog-format';
+import { fragmentFindings } from './lib/changelog-fragments';
 import { indexFindings } from './lib/changelog-index';
 import { checkPairing, pairingFinding } from './lib/changelog-pairing';
 import type { Changelog, ChangelogSection } from './lib/changelog-sections';
@@ -399,12 +400,14 @@ export async function changelogGaps(root: string): Promise<readonly ChangelogGap
  * (`lib/changelog-pairing.ts`), and the unreleased-claim rule.
  */
 export const changelogFindings = async (root: string): Promise<readonly Finding[]> => {
-  const { index, files } = await readChangelogFiles(root);
+  const { index, files, fragments } = await readChangelogFiles(root);
   const changelog = assembleChangelog(index, files);
   const upgrading = await Bun.file(`${root}/${UPGRADING_PATH}`).text();
   // Each file read ONCE, and every rule handed the same sections: two reads could see two versions.
   return [
     ...indexFindings(index, files),
+    // A fragment the fold cannot read never reaches [Unreleased]: refused, not skipped.
+    ...fragmentFindings(fragments),
     ...checkChangelog({ changelog, upgrading, taggedVersion: await taggedVersion(root) }).map(
       changelogFinding,
     ),

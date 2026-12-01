@@ -1,0 +1,3 @@
+### Fixed
+
+- `@ultimat3/testing`: the `{ page }` fixture of a real `x test e2e` run forwards the browser page's optional members (`viewport`, `press`, `consoleMessages`, `clearConsole`), so `setViewport(page, …)`, `pressKey(page, …)` and `consoleMessages(page)` no longer refuse with `X_TEST_FIXTURE_UNAVAILABLE` on a tab that implements them (#1453). `pointerClick` scrolls its target to the middle and waits, up to the load timeout, until the rect is the same on two consecutive frames and `elementFromPoint` at its centre is the target or inside it; one that never clears refuses with `X_CDP_TIMEOUT` naming what covers it, instead of pressing wherever the first read said (#1481).

@@ -29,7 +29,7 @@ import { verifyFloor } from './scaffold-verify-floor';
  * config as out of date on every `bun run lint`. A formatter is a build input: a floating range
  * is a `lint` step whose verdict depends on the day the app was installed.
  */
-const BIOME_VERSION = '2.6.6';
+const BIOME_VERSION = '2.6.8';
 
 /**
  * The checker a scaffolded app typechecks with, and it must not lag the one the FRAMEWORK is built
@@ -45,11 +45,11 @@ export const TYPESCRIPT_VERSION = '^7.0.2';
 
 /**
  * The Solid runtime every island and `@ultimat3/ui` component renders with, exact for the reason
- * `BIOME_VERSION` is: the CLI compiles islands with `babel-preset-solid ^1.9.16`, and a scaffold
+ * `BIOME_VERSION` is: the CLI compiles islands with the `babel-preset-solid` its manifest names, and a scaffold
  * that installed an older runtime than the compiler targets drifted as a buried literal (1.9.14
  * beside the repository's 1.9.15). `scaffold-repo.test.ts` holds it equal to the root manifest's.
  */
-const SOLID_VERSION = '1.9.18';
+const SOLID_VERSION = '1.9.19';
 
 // `engines.bun` is `REQUIRED_BUN`, the floor the SHIPPED `x` enforces
 // (`packages/cli/src/app-root.ts`), and not a second literal. It was one: `>=1.3.0`, a whole minor

@@ -13,7 +13,7 @@ import {
   type PrimitiveSurface,
 } from './guard-primitive';
 import { clearPermissions, definePermissions } from './permissions';
-import { allow, can } from './policy';
+import { allow, can, canActor, denied } from './policy';
 import { clearRoles, defineRoles } from './roles';
 import { testActor } from './test-kit';
 
@@ -157,6 +157,16 @@ describe('the before-input stage', () => {
 
   test('allow() is allowed before the parse', () => {
     expect(guardPrimitive('action', allow('public'), actorOnly(), 'mcp')).toBeUndefined();
+  });
+
+  test('canActor() is decided before the parse: its denial, code and reason, once on the sink', () => {
+    const sink = recordDecisions();
+    const notReader = canActor<Input>('post:read', ({ actor }) =>
+      actor.id === 'reader' ? denied('readers read elsewhere', 'X_APP_ACTOR_REFUSED') : true,
+    );
+    const denial = guardPrimitive('query', notReader, actorOnly(reader), 'mcp');
+    expect(denial).toMatchObject({ code: 'X_APP_ACTOR_REFUSED', reason: 'readers read elsewhere' });
+    expect(sink.events).toHaveLength(1);
   });
 });
 

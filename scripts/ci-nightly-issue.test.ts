@@ -14,19 +14,23 @@ const script = async (): Promise<string> => {
 };
 
 /**
- * A `gh` that logs each call on one line, each argument shell-quoted (`%q`, so a newline inside one
- * stays inside it), and answers the reads the step makes.
+ * A `gh` that logs each call as its arguments, each ended by a unit separator and the call by a
+ * record separator, so an argument holding a newline or a space stays one argument; it answers
+ * the reads the step makes.
  */
 const STUB_GH = `#!/usr/bin/env bash
-printf '%q ' "$@" >> "$GH_LOG"
-printf '\\n' >> "$GH_LOG"
+printf '%s\\037' "$@" >> "$GH_LOG"
+printf '\\036' >> "$GH_LOG"
 case "$1 $2" in
   "issue list") printf '12\\n34\\n' ;;
   "run view") printf '["unit"]\\n' ;;
 esac
 `;
 
-async function runAlarm(tree: TempTree, conclusion: string): Promise<readonly string[]> {
+async function runAlarm(
+  tree: TempTree,
+  conclusion: string,
+): Promise<readonly (readonly string[])[]> {
   const bin = join(tree.path, 'bin');
   const log = join(tree.path, 'gh.log');
   await Bun.write(join(bin, 'gh'), STUB_GH);
@@ -45,17 +49,20 @@ async function runAlarm(tree: TempTree, conclusion: string): Promise<readonly st
   });
   const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
   expect([code, stderr]).toEqual([0, stderr]);
-  return (await Bun.file(log).text()).trim().split('\n');
+  const calls = (await Bun.file(log).text()).split('\x1e').filter((call) => call !== '');
+  return calls.map((call) => call.split('\x1f').slice(0, -1));
 }
 
 describe('unit · ci-nightly updates one issue', () => {
   test('a red run with two open issues edits and comments on the first alone', async () => {
     await using tree = tempTree('ci-nightly-');
     const calls = await runAlarm(tree, 'failure');
-    const writes = calls.filter((call) => /^issue (?:edit|comment|create)/.test(call));
-    expect(writes.map((call) => call.split(' ').slice(0, 3).join(' '))).toEqual([
-      'issue edit 12',
-      'issue comment 12',
+    const writes = calls.filter((call) => call[0] === 'issue' && call[1] !== 'list');
+    // The whole argument list, flags and their values included: `issue edit 12 34`, `12\n34` as
+    // one argument, or an operand after a flag (`--title t 34`) each fail here.
+    expect(writes).toEqual([
+      ['issue', 'edit', '12', '--title', 'ci scheduled run: 1 job(s) red on main'],
+      ['issue', 'comment', '12', '--body', expect.stringContaining('ci.yml scheduled run failure')],
     ]);
   });
 });

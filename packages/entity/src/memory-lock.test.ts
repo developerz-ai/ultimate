@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { MEMORY_LOCK_WAIT_MS, memoryLocks } from './memory-lock';
 import { memoryTransactor } from './memory-transactor';
+import type { Tx } from './repo';
 
 // A foreign failure handed to the subject: test input, never its verdict.
 const CALLBACK_FAILED = new Error('the callback failed');
@@ -161,5 +162,51 @@ describe('unit · memoryLocks', () => {
       await locks.run('k', root, async () => undefined);
       expect(await locks.run('k', root, async () => 'again')).toBe('again');
     });
+  });
+});
+
+describe('unit · memoryLocks · hold', () => {
+  const OUTSIDE = new Error('no transaction to hold to');
+
+  test('no transaction, or a hand-written Tx that cannot say when it ends, is the refusal', async () => {
+    const locks = memoryLocks();
+    const bare = { id: 'hand-written', onRollback: () => undefined };
+    for (const outer of [undefined, bare]) {
+      const refused = await locks
+        .hold(['k'], outer, () => OUTSIDE)
+        .catch((error: unknown) => error);
+      expect(refused).toBe(OUTSIDE);
+    }
+  });
+
+  test('an ended transaction is refused before the wait, as its statement would be', async () => {
+    const locks = memoryLocks();
+    let ended: Tx | undefined;
+    await memoryTransactor().run(async (tx) => {
+      ended = tx;
+    });
+    const refused = await locks.hold(['k'], ended, () => OUTSIDE).catch((error: unknown) => error);
+    expect(isUltimateError(refused) ? refused.code : refused).toBe('X_DB_TRANSACTION_CLOSED');
+  });
+
+  test('held until the root commits, then the next holder runs', async () => {
+    const locks = memoryLocks();
+    const order: string[] = [];
+    const release = Promise.withResolvers<void>();
+    const root = memoryTransactor().run(async (tx) => {
+      await locks.hold(['a', 'b'], tx, () => OUTSIDE);
+      await locks.hold(['a'], tx, () => OUTSIDE);
+      await release.promise;
+      order.push('commit');
+    });
+    await tick();
+    const next = locks.run('b', undefined, () => {
+      order.push('next');
+    });
+    await tick();
+    expect(order).toEqual([]);
+    release.resolve();
+    await Promise.all([root, next]);
+    expect(order).toEqual(['commit', 'next']);
   });
 });

@@ -2,7 +2,7 @@
 // `x g resource` writes it): answered from the loaded app's declaration, inside the app only. The
 // scaffold's CLAUDE.md sends every printed code here, and an app code answered X_ERROR_CODE_UNKNOWN.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory API and no recursive remove; the app root is a real directory.
 import { mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { REQUIRED_BUN } from './app-root';
 import { errorsCommand } from './cmd-errors';
 import type { CommandContext } from './command';
+import { loadErrorCatalog } from './error-catalog';
+import { loadCodeFixes } from './error-fixes';
 import { exec } from './exec';
 import type { CommandResult } from './output';
 import { parseArgs } from './parse';
@@ -63,6 +65,11 @@ const rejected = async (call: Promise<unknown>): Promise<{ code: string; fix: st
   )) as { code: string; fix: string };
 
 describe('unit · x errors explain answers the app’s own codes', () => {
+  // What every `explain` loads first — every installed package's error module and source — once
+  // here, both cached for the process: paid by whichever test the order put first, it timed out the
+  // one test with no app to load and so no long timeout of its own (#1449, seed 3707573771).
+  beforeAll(() => Promise.all([loadErrorCatalog(), loadCodeFixes()]), 180_000);
+
   test('inside the app: title, status and where it is declared, from the registry', async () => {
     const result = await run(['errors', 'explain', 'X_TICKET_NOT_FOUND', '--json'], await app());
     expect(result.ok).toBe(true);

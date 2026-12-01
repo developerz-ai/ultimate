@@ -78,6 +78,16 @@ export interface UserQuery {
 export interface UserStore {
   findUserByEmail(email: string): Promise<AuthUser | null>;
   findUserById(id: string): Promise<AuthUser | null>;
+  /**
+   * Many users by id in one read — one statement on Postgres — for a screen of people found
+   * elsewhere (a membership list, an audit trail). An id nobody holds is absent, never an error;
+   * a repeated id answers once. Ordered by each id's first appearance in `ids` (`inIdOrder`).
+   * Empty in, `[]` out with no read. More than `MAX_USERS_BY_IDS` ids, duplicates counted, is
+   * `X_AUTH_USER_IDS_TOO_MANY` before any read (`distinctUserIds`). Optional until the next major,
+   * like `getSessionWithUser`: callers go through `findUsersByIds(adapter, ids)`, which answers the
+   * same from `findUserById` on an adapter without it. Both shipped adapters implement it.
+   */
+  findUsersByIds?(ids: readonly string[]): Promise<readonly AuthUser[]>;
   createUser(input: CreateUserInput): Promise<AuthUser>;
   updateUser(id: string, patch: UserPatch): Promise<AuthUser | null>;
   /**
