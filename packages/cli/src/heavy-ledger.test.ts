@@ -11,13 +11,15 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 // why: the test's scratch root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { HeavyWaitExpiredError } from './heavy-errors';
 import { flockBinding } from './heavy-flock';
-import { readLedger, rewriteInPlace, unitsThatFit } from './heavy-ledger';
+import { prepareLedger, readLedger, reserve, rewriteInPlace, unitsThatFit } from './heavy-ledger';
 
 // flock(2) does not exist on Windows, where admission is off (`heavy-flock.ts`).
 const NO_FLOCK = process.platform === 'win32';
@@ -268,6 +270,33 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
     waiter.child.kill('SIGKILL');
     await Promise.all([holder.child.exited, waiter.child.exited]);
   }, 30_000);
+
+  // A rewrite that failed part way leaves a live hold that does not parse: admission charges it the
+  // whole capacity rather than skipping it and admitting past memory it cannot see.
+  test('a live hold that does not parse is charged the whole capacity', async () => {
+    const dir = scratch();
+    const lock = await tryLock();
+    prepareLedger(dir);
+    const path = join(dir, 'holds', 'torn');
+    writeFileSync(path, '{"pid":1,"mb":768,"label":"x"');
+    const fd = openSync(path, 'r');
+    try {
+      expect(lock(fd)).toBe(true);
+      const admitted = reserve({
+        dir,
+        capacityMb: 10,
+        unitMb: 1,
+        units: 1,
+        label: 'next',
+        cwd: '/w',
+        tryLock: lock,
+        maxWaitMs: 0,
+      });
+      await expect(admitted).rejects.toBeInstanceOf(HeavyWaitExpiredError);
+    } finally {
+      closeSync(fd);
+    }
+  });
 });
 
 describe('unitsThatFit', () => {
@@ -311,5 +340,38 @@ describe('rewriteInPlace', () => {
   test('a longer document is written whole', () => {
     const after = JSON.stringify({ pid: 1, mb: 12_288, label: 'x' });
     expect(rewrite('{}', after)).toBe(after);
+  });
+
+  test('a short write is continued until the whole document is down', () => {
+    const path = join(scratch(), 'hold');
+    const before = JSON.stringify({ pid: 1, mb: 12_288, label: 'x' });
+    writeFileSync(path, before);
+    const fd = openSync(path, 'r+');
+    const calls: number[] = [];
+    try {
+      rewriteInPlace(
+        fd,
+        JSON.stringify({ pid: 1, mb: 768, label: 'x' }),
+        (to, buffer, offset, length, at) => {
+          calls.push(at);
+          return writeSync(to, buffer, offset, Math.min(length, 3), at);
+        },
+      );
+    } finally {
+      closeSync(fd);
+    }
+    expect(calls.length).toBe(Math.ceil(before.length / 3));
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ pid: 1, mb: 768, label: 'x' });
+  });
+
+  test('a write that makes no progress throws rather than reporting success', () => {
+    const path = join(scratch(), 'hold');
+    writeFileSync(path, '{}');
+    const fd = openSync(path, 'r+');
+    try {
+      expect(() => rewriteInPlace(fd, '{"mb":1}', () => 0)).toThrow('X_HEAVY_LEDGER_UNAVAILABLE');
+    } finally {
+      closeSync(fd);
+    }
   });
 });

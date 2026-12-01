@@ -144,13 +144,26 @@ const parseEntry = (text: string): LedgerEntry | undefined => {
   }
 };
 
+/** A live hold whose document does not parse, charged `mb`: its owner and size are unknown. */
+const unreadable = (mb: number): LedgerEntry => ({
+  pid: 0,
+  mb,
+  label: 'an unreadable reservation',
+  cwd: '',
+  at: 0,
+});
+
 interface Live {
   readonly name: string;
   readonly entry: LedgerEntry;
 }
 
-/** The entries whose owner still holds their lock, in name order. A dead one is dropped. */
-function liveEntries(dir: string, tryLock: TryLock, sweep: boolean): Live[] {
+/**
+ * The entries whose owner still holds their lock, in name order. A dead one is dropped. A live one
+ * that does not parse is dropped too, unless `unreadableMb` is given: admission passes the whole
+ * capacity, so a hold it cannot read is never one it admits past.
+ */
+function liveEntries(dir: string, tryLock: TryLock, sweep: boolean, unreadableMb?: number): Live[] {
   let names: string[];
   try {
     names = readdirSync(dir).sort();
@@ -175,6 +188,7 @@ function liveEntries(dir: string, tryLock: TryLock, sweep: boolean): Live[] {
       }
       const entry = parseEntry(readFileSync(fd, 'utf8'));
       if (entry !== undefined) live.push({ name, entry });
+      else if (unreadableMb !== undefined) live.push({ name, entry: unreadable(unreadableMb) });
     } finally {
       closeSync(fd);
     }
@@ -228,16 +242,34 @@ function createEntry(root: string, sub: string, name: string, entry: LedgerEntry
   };
 }
 
+/** `writeSync`'s positional form: the bytes written, which may be fewer than asked. */
+export type WriteAt = (
+  fd: number,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  at: number,
+) => number;
+
 /**
  * Overwrite a hold's document at offset 0, padded with spaces to the old length and never
  * truncated: a reader outside the gate (`x heavy status`) sees the old document or the new one,
- * never an empty file. JSON allows the trailing whitespace.
+ * never an empty file. JSON allows the trailing whitespace. A short write is continued until the
+ * whole document is down; one that throws part way leaves a hold admission charges in full
+ * (`liveEntries`), never one it skips.
  */
-export function rewriteInPlace(fd: number, text: string): void {
+export function rewriteInPlace(fd: number, text: string, write: WriteAt = writeSync): void {
   const bytes = Buffer.from(text);
   const out = Buffer.alloc(Math.max(fstatSync(fd).size, bytes.length), ' ');
   bytes.copy(out);
-  writeSync(fd, out, 0, out.length, 0);
+  let done = 0;
+  while (done < out.length) {
+    const wrote = write(fd, out, done, out.length - done, done);
+    if (wrote <= 0) {
+      throw new HeavyLedgerUnavailableError(`a reservation rewrite stopped at byte ${done}`);
+    }
+    done += wrote;
+  }
 }
 
 function sweepTemps(root: string, now: number): void {
@@ -340,14 +372,14 @@ export async function reserve(input: ReserveInput): Promise<Reservation> {
       const queue = liveEntries(join(dir, 'queue'), tryLock, true);
       const position = queue.findIndex((one) => one.name === name);
       if (position === -1) throw new HeavyLedgerUnavailableError(`${dir} was removed mid-wait`);
-      let holds = liveEntries(join(dir, 'holds'), tryLock, position === 0);
+      let holds = liveEntries(join(dir, 'holds'), tryLock, position === 0, capacityMb);
       if (position === 0) {
         const gate = tryLockPath(join(dir, 'gate'), input.label, tryLock);
         if (gate !== undefined) {
           try {
             sweepTemps(dir, Date.now());
             // Re-read under the gate: an admission may have landed since the read above.
-            holds = liveEntries(join(dir, 'holds'), tryLock, true);
+            holds = liveEntries(join(dir, 'holds'), tryLock, true, capacityMb);
             const usedMb = holds.reduce((sum, one) => sum + one.entry.mb, 0);
             const granted = unitsThatFit({ capacityMb, usedMb, unitMb, units, minUnits, baseMb });
             const reading = granted > 0 ? input.cpu?.() : undefined;
