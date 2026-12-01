@@ -43,8 +43,9 @@ const describeEntry = (path: string): string => {
 
 /**
  * `symlinkSync(target, path, DIR_LINK)`, made once. `EEXIST` over a link that resolves to `target`
- * is the link this call would have made (a relative `target` read as the link reads it); over anything else it is `X_INVARIANT`, naming both. Any
- * other error is thrown as it came: a missing parent or a refused write is not a link to judge.
+ * (a relative `target` read as the link reads it) is the link this call would have made; over
+ * anything else it is `X_INVARIANT`, naming both. Any other error is thrown as it came: a missing
+ * parent or a refused write is not a link to judge.
  */
 export function linkOnce(target: string, path: string): void {
   try {
