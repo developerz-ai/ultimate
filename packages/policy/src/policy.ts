@@ -50,6 +50,18 @@ export interface PolicyArgs<I = unknown, R = unknown> {
 
 export type PolicyPredicate<I, R = unknown> = (args: PolicyArgs<I, R>) => boolean | PolicyDecision;
 
+/**
+ * What a `canActor()` predicate sees: `PolicyArgs` narrowed to who is asking. No `input`, no
+ * `row` — reading either is a type error, and at run time the object handed over has neither key.
+ * `actor` is never `null`: the permission check refused a null actor before the predicate ran.
+ */
+export interface ActorPolicyArgs {
+  readonly actor: Actor;
+  readonly ctx?: Ctx;
+}
+
+export type ActorPredicate = (args: ActorPolicyArgs) => boolean | PolicyDecision;
+
 export type PolicyKind = 'permission' | 'allow' | 'deny' | 'and' | 'or' | 'not';
 
 export interface TraceEntry {
@@ -126,14 +138,28 @@ const asDecision = (result: unknown, label: string): PolicyDecision => {
   );
 };
 
+/** Which predicate a permission clause carries — and so what it may read. */
+type ClausePredicate<I, R> =
+  | { readonly reads: 'input'; readonly predicate: PolicyPredicate<I, R> }
+  | { readonly reads: 'actor'; readonly predicate: ActorPredicate };
+
+/** The permission check's answer: a refusal, or the actor it let through — never null. */
+type Gated =
+  | { readonly refused: PolicyDecision; readonly actor?: never }
+  | { readonly refused?: never; readonly actor: Actor };
+
+/** Built field by field: the object an actor-only predicate gets has no `input` or `row` key. */
+const actorArgs = (actor: Actor, ctx: Ctx | undefined): ActorPolicyArgs =>
+  ctx === undefined ? { actor } : { actor, ctx };
+
 /**
- * The blessed constructor. The permission is checked first and the optional
- * predicate second, so a denial reason distinguishes "you may never do this" from
- * "you may, but not to this row" — an agent can act on the difference.
+ * The one permission clause `can()` and `canActor()` both build: the same kind, label, permission
+ * check and recording, so a reader of the tree cannot tell them apart and the combinators treat
+ * them identically. Only the predicate's reach differs, and with it when the clause is decided.
  */
-export const can = <I = unknown, R = unknown>(
+const permissionClause = <I, R>(
   permission: KnownPermission,
-  predicate?: PolicyPredicate<I, R>,
+  clause: ClausePredicate<I, R> | undefined,
 ): Policy<I, R> => {
   assertPermission(permission);
   const label = permission;
@@ -151,11 +177,12 @@ export const can = <I = unknown, R = unknown>(
   // The actor half of the rule, on its own: it reads nothing the caller sent, which is what lets
   // the before-input gate (`pre-input.ts`) refuse a caller who may never call this before their
   // payload is parsed — and a 403 then says nothing about the input schema.
-  const gate = (actor: Actor | null): PolicyDecision | undefined => {
+  const gate = (actor: Actor | null): Gated => {
     vet();
-    if (actor === null) return denied(`no actor for ${label}`, 'X_UNAUTHENTICATED');
-    if (!actorHas(actor, permission as Permission)) return denied(`actor lacks ${label}`);
-    return undefined;
+    if (actor === null) return { refused: denied(`no actor for ${label}`, 'X_UNAUTHENTICATED') };
+    if (!actorHas(actor, permission as Permission))
+      return { refused: denied(`actor lacks ${label}`) };
+    return { actor };
   };
   const policy: Policy<I, R> = {
     kind: 'permission',
@@ -163,19 +190,59 @@ export const can = <I = unknown, R = unknown>(
     permissions: [permission as Permission],
     children: [],
     run(args, recorder, depth = 0) {
-      const refused = gate(args.actor);
-      if (refused !== undefined) return record(recorder, this, depth, refused);
-      if (predicate === undefined) return record(recorder, this, depth, ALLOWED);
-      return record(recorder, this, depth, asDecision(predicate(args), label));
+      const gated = gate(args.actor);
+      if (gated.refused !== undefined) return record(recorder, this, depth, gated.refused);
+      if (clause === undefined) return record(recorder, this, depth, ALLOWED);
+      const result =
+        clause.reads === 'input'
+          ? clause.predicate(args)
+          : clause.predicate(actorArgs(gated.actor, args.ctx));
+      return record(recorder, this, depth, asDecision(result, label));
     },
   };
   return markPreInput(policy, (args, recorder, depth) => {
-    const refused = gate(args.actor);
-    if (refused !== undefined) return record(recorder, policy, depth, refused);
-    // A predicate reads the input (or the row), so with one the clause is undecided until then.
-    return predicate === undefined ? record(recorder, policy, depth, ALLOWED) : undefined;
+    const gated = gate(args.actor);
+    if (gated.refused !== undefined) return record(recorder, policy, depth, gated.refused);
+    if (clause === undefined) return record(recorder, policy, depth, ALLOWED);
+    // A `can()` predicate reads the input (or the row), so the clause is undecided until then.
+    if (clause.reads === 'input') return undefined;
+    let result: boolean | PolicyDecision;
+    try {
+      result = clause.predicate(actorArgs(gated.actor, args.ctx));
+    } catch {
+      // Not swallowed: undecided, so the full evaluation runs the predicate again and its throw
+      // propagates THERE — only if that evaluation reaches this clause. Throwing here would turn
+      // `and(denies, canActor(throws))`, a 403 after the parse, into a 500 before it.
+      return undefined;
+    }
+    return record(recorder, policy, depth, asDecision(result, label));
   });
 };
+
+/**
+ * The blessed constructor. The permission is checked first and the optional
+ * predicate second, so a denial reason distinguishes "you may never do this" from
+ * "you may, but not to this row" — an agent can act on the difference.
+ */
+export const can = <I = unknown, R = unknown>(
+  permission: KnownPermission,
+  predicate?: PolicyPredicate<I, R>,
+): Policy<I, R> =>
+  permissionClause<I, R>(
+    permission,
+    predicate === undefined ? undefined : { reads: 'input', predicate },
+  );
+
+/**
+ * `can()` whose predicate reads only the actor (and ctx) — declared in its type, so the
+ * before-input gate (`decideBeforeInput`) runs it and its exact `denied(…)`, code and reason, is
+ * the answer before the payload is parsed. Same kind, label, permission check and combinator
+ * semantics as `can(p, pred)`; only the time of decision moves. Synchronous, like every predicate.
+ */
+export const canActor = <I = unknown, R = unknown>(
+  permission: KnownPermission,
+  predicate: ActorPredicate,
+): Policy<I, R> => permissionClause<I, R>(permission, { reads: 'actor', predicate });
 
 /** Explicitly public. Saying so is required; forgetting a policy is a build error. */
 export const allow = <I = unknown, R = unknown>(label = 'allow'): Policy<I, R> => {

@@ -8,10 +8,12 @@ import { registerActions } from '@ultimat3/action/loader';
 import type { Policy } from '@ultimat3/policy';
 import {
   can,
+  canActor,
   clearPermissions,
   clearRoles,
   definePermissions,
   defineRoles,
+  denied,
 } from '@ultimat3/policy';
 import { resetQueries } from '@ultimat3/query';
 import { explainPolicy, knownPolicySubjects, listPolicy } from './policy-facts';
@@ -227,6 +229,19 @@ describe('unit · x policy · explainPolicy · policies that read request input'
       ['anonymous', 'deny', false],
       ['admin', 'deny', false],
     ]);
+  });
+
+  test('a canActor() predicate is decided with no input: its denial, reason kept', () => {
+    seedPermission();
+    registerPublishPost(
+      canActor('post:publish', () => denied('not from this console', 'X_APP_ACTOR_REFUSED')),
+    );
+    const rows = explainPolicy('publishPost')?.declarations[0]?.rows;
+    expect(rows?.map((r) => [r.actor, r.verdict, r.allowed])).toEqual([
+      ['anonymous', 'deny', false],
+      ['admin', 'deny', false],
+    ]);
+    expect(rows?.find((r) => r.actor === 'admin')?.reason).toContain('not from this console');
   });
 
   test('a predicate that DEREFERENCES nested input needs input too — no throw, no deny', () => {

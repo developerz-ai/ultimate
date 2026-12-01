@@ -10,7 +10,7 @@ import {
   tag,
 } from '@ultimat3/cache';
 import { ctxOf, userActor } from '@ultimat3/core';
-import { can } from '@ultimat3/policy';
+import { can, canActor, denied } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { AnyAction } from './action';
 import { action, describeAction, isAction } from './action';
@@ -436,4 +436,22 @@ describe('the policy answers before the input is parsed', () => {
     await invoke(owner, { postId: POST_ID }, { ctx: editor });
     expect(seen).toEqual([{ postId: POST_ID }]);
   });
+
+  for (const surface of SURFACES) {
+    test(`${surface}: an actor-only predicate's denial wins over the parse, code kept`, async () => {
+      const notU1 = action({
+        input: Input,
+        output: Output,
+        policy: canActor('post:publish', ({ actor }) =>
+          actor.id === 'u1' ? denied('u1 may not publish here', 'X_APP_ACTOR_REFUSED') : true,
+        ),
+        handle: ({ input }) => ({ id: input.postId, published: true }),
+      }).named('publishPost');
+      const failure = (await invoke(notU1, { postId: 'nope' }, { ctx: editor, surface }).catch(
+        (error: unknown) => error,
+      )) as { code?: string; cause?: string };
+      expect(failure.code).toBe('X_APP_ACTOR_REFUSED');
+      expect(failure.cause).not.toContain('postId');
+    });
+  }
 });
