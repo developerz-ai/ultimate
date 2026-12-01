@@ -1,0 +1,3 @@
+### Added
+
+- `findUsersByIds(adapter, ids)` (`@ultimat3/auth`): many users by id in one read — one statement on `postgresAuthAdapter` (`where id = any($1::uuid[])`). The answer follows each id's first appearance in `ids`; an unknown id is absent, a repeated one answered once, an empty list reads nothing. More than `MAX_USERS_BY_IDS` (1000) ids, repeats counted, is `X_AUTH_USER_IDS_TOO_MANY` (500) before any read. `UserStore.findUsersByIds` is optional on the seam, as `getSessionWithUser` is: both shipped adapters implement it, `authAdapterConformance` holds it, and an adapter of your own without it is read one `findUserById` per distinct id, 8 at once, with the same answer.

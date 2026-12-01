@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { checkChangelog } from '../changelog-check';
 import { indexFindings } from './changelog-index';
 import { assembleChangelog, type ChangelogFile } from './changelog-store';
-import { commitBlock, promoteUnreleased } from './release-changelog';
+import { commitBlock, promoteUnreleased, UNRELEASED_PLACEHOLDER } from './release-changelog';
 
 describe('promoteUnreleased', () => {
   const index = [
@@ -78,7 +78,7 @@ describe('promoteUnreleased', () => {
       out.index.indexOf('## [Unreleased]'),
       out.index.indexOf('## Releases'),
     );
-    expect(head).toBe('## [Unreleased]\n\nNothing yet.\n\n');
+    expect(head).toBe(`## [Unreleased]\n\n${UNRELEASED_PLACEHOLDER}\n\n`);
     const rows = out.index.split('\n').filter((line) => line.startsWith('| ['));
     expect(rows).toEqual([
       '| [2.0.0](docs/changelog/2.0.0.md) | 2026-08-20 | Changed |',
@@ -92,11 +92,11 @@ describe('promoteUnreleased', () => {
     const once = promote(START);
     const next = {
       ...once,
-      index: once.index.replace('Nothing yet.', '- **BREAKING — the next one.** Edit.'),
+      index: once.index.replace(UNRELEASED_PLACEHOLDER, '- **BREAKING — the next one.** Edit.'),
     };
     const twice = promote(next, '2.0.1');
     const all = [twice.index, ...twice.files.map((file) => file.text)].join('\n');
-    expect(all.split('Nothing yet.').length - 1).toBe(1);
+    expect(all.split(UNRELEASED_PLACEHOLDER).length - 1).toBe(1);
     expect(fileOf(twice, '2.0.1')).toContain('the next one');
   });
 

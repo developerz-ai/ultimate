@@ -62,7 +62,10 @@ const STAMP = new RegExp(`${VERSION_FIRST.source}|${DATE_FIRST.source}`, 'g');
 
 /** `docs/plans/` is a dated record; the changelog names every past version by design. */
 export const skipStampPath = (path: string): boolean =>
-  path.startsWith('docs/plans/') || path.startsWith('docs/changelog/') || path === 'CHANGELOG.md';
+  path.startsWith('docs/plans/') ||
+  path.startsWith('docs/changelog/') ||
+  path === 'CHANGELOG.md' ||
+  path.startsWith('.changes/');
 
 export interface VersionStamp {
   readonly path: string;
