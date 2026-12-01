@@ -47,6 +47,9 @@ export interface Scene {
   readonly target: (frame: number) => FakeTarget | null;
   /** What `elementFromPoint` answers at this frame for that target. */
   readonly hit?: (frame: number, target: FakeTarget, x: number, y: number) => FakeNode | null;
+  /** The document's <body> and root element, when a scene says which ancestor is which. */
+  readonly body?: FakeNode;
+  readonly root?: FakeNode;
 }
 
 /** A target whose rect at each frame is `rectAt(frame)`; every read is counted in `reads`. */
@@ -82,9 +85,11 @@ export async function run(
   let styleReads = 0;
   let frames = 0;
   let clock = 0;
-  const { target, hit } = scene(() => frames);
+  const { target, hit, body, root } = scene(() => frames);
   const document = {
     querySelector: () => target(frames),
+    body,
+    documentElement: root,
     elementFromPoint: (x: number, y: number) => {
       const current = target(frames);
       if (current === null) return null;
@@ -122,3 +127,26 @@ export async function run(
   )) as PointerProbe;
   return { answer, frames, styleReads };
 }
+
+/** The window the scenes run in. */
+export const WINDOW = { width: 800, height: 600 };
+
+/** An ancestor that clips: its overflow per axis, its client box and its own rect. */
+export const pane = (
+  id: string,
+  rect: Box,
+  overflow: { x: string; y: string },
+  extra: Record<string, unknown> = {},
+): FakeNode => {
+  const one = node('div', id);
+  Object.assign(one, {
+    style: { overflowX: overflow.x, overflowY: overflow.y },
+    clientLeft: 0,
+    clientTop: 0,
+    clientWidth: rect.width,
+    clientHeight: rect.height,
+    getBoundingClientRect: (): Box => rect,
+    ...extra,
+  });
+  return one;
+};

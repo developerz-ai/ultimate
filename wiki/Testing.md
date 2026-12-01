@@ -406,7 +406,7 @@ An entry covers the reads after the call and ends with the test; a blank `becaus
 | inside a scroll pane or other clipping ancestor | the point is chosen inside the part the ancestors show |
 | covered | refused, naming the element that covers it (`<div#overlay.veil>`); an `<iframe>` over it is named with the limit below |
 | never stops moving (an animation) | refused: `it kept moving … (an animation that does not end: wait for it, or turn it off in the test)` |
-| inside an iframe or an open shadow root | **not supported**: a selector searches the top document only. A selector that matches nothing on a page that has either says so (`this page has an iframe and an open shadow root: a selector searches the top document only, never inside them`) |
+| inside an iframe or an open shadow root, or an iframe itself | **not supported** (a press on an iframe goes into its document, so it is refused, naming it): a selector searches the top document only. A selector that matches nothing on a page that has either says so (`this page has an iframe and an open shadow root: a selector searches the top document only, never inside them`) |
 
 Clipping is read from each ancestor's `overflow` (anything but `visible`) and its client box, which can clip more than the browser does (a `position: fixed` or absolutely positioned target is not clipped by a non-positioned ancestor). That is safe in one direction only: a point is pressed only when the hit test lands on the target, but a target whose only hittable part lies in the extra-clipped area is refused as covered, naming what the tried points hit, and a part nothing shows falls back to the whole box.
 

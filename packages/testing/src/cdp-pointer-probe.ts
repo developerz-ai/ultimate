@@ -60,7 +60,12 @@ const SOURCE = `(async (selector, timeoutMs, prefer) => {
   const boundsNow = () => {
     const b = { left: 0, top: 0, right: vw, bottom: vh };
     if (typeof getComputedStyle !== 'function') return b;
+    // With a root element whose own overflow is visible, the body's overflow belongs to the window
+    // and does not clip the body's box: that ancestor is skipped, and the ones inside it still clip.
+    const rootCss = document.documentElement ? getComputedStyle(document.documentElement) : null;
+    const bodyIsWindow = rootCss !== null && rootCss.overflowX === 'visible' && rootCss.overflowY === 'visible';
     for (let a = el.parentElement; a; a = a.parentElement) {
+      if (bodyIsWindow && a === document.body) continue;
       const css = getComputedStyle(a);
       const clipX = css.overflowX !== 'visible';
       const clipY = css.overflowY !== 'visible';
@@ -154,10 +159,10 @@ const SOURCE = `(async (selector, timeoutMs, prefer) => {
         // lands on the target winning.
         const bounds = boundsNow();
         const shown = fragments.map((f) => clipped(f, bounds)).filter(Boolean);
-        // A press lands when the hit is the target or inside it, but not inside an iframe it holds:
-        // the click would go into the frame and the target would never receive it.
-        const lands = (top) => Boolean(top) && (top === el
-          || (el.contains(top) && top.localName !== 'iframe' && top.localName !== 'frame'));
+        // A press lands when the hit is the target or inside it, but never on an iframe, held by the
+        // target or the target itself: the click goes into the frame's document.
+        const lands = (top) => Boolean(top) && top.localName !== 'iframe' && top.localName !== 'frame'
+          && (top === el || el.contains(top));
         // Where the pointer already is wins when it still hits the target: a hover handler can
         // cover the middle when the pointer reaches it, and picking a new point each time would
         // chase the page's own response until the timeout.
