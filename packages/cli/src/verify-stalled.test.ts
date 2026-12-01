@@ -1,5 +1,6 @@
 // The timeout finding names what was in flight: the file bun says a killed worker was holding,
-// read from what the stopped run printed, and a `fix:` that runs exactly that file.
+// read from what the stopped run printed, and a `fix:` that runs exactly that file — unless the
+// step was still making progress, when those files were only interrupted by the stop.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive; the fixture suite is real files in a real root.
@@ -12,7 +13,12 @@ import { exec } from './exec';
 import type { StepExpiry } from './verify-deadline';
 import { guardStep } from './verify-deadline';
 import type { StepTimeoutMeta } from './verify-stalled';
-import { stalledOutput, stalledRun, stepTimeoutFinding } from './verify-stalled';
+import {
+  failedBeforeDeadline,
+  stalledOutput,
+  stalledRun,
+  stepTimeoutFinding,
+} from './verify-stalled';
 
 const FILES = [
   'packages/a/src/a.test.ts',
@@ -282,7 +288,53 @@ describe('stepTimeoutFinding', () => {
     const meta = finding.meta as StepTimeoutMeta;
     expect(meta.finished).toEqual({ runs: 91, slowestMs: 110_000 });
     // A slice is handed its files by name: they are counted, and its age is kept.
-    expect(meta.inFlight[0]).toMatchObject({ files: 2, workers: 1, stuck: [], runningMs: 21_000 });
+    expect(meta.inFlight[0]).toMatchObject({
+      files: 2,
+      workers: 1,
+      stuck: [],
+      runningMs: 21_000,
+    });
+  });
+
+  // #1416: the gate kills a `--parallel` worker, the worker crashes holding a file, and bun names
+  // it. With runs still finishing that file was interrupted by the stop, not hung: it is not
+  // blamed in the cause, in `at` or in the fix.
+  test('a step still making progress blames none of the files its stop interrupted', () => {
+    const finding = stepTimeoutFinding(
+      'unit',
+      { ms: 3_000_000, pace: 2 },
+      {
+        killed: [{ pid: 7, command: 'bun test --test-worker' }],
+        finished: { runs: 40, slowestMs: 90_000 },
+        inFlight: [
+          {
+            command: PARALLEL,
+            output: `${printed(...FILES)}\n${crash(FILES[0] as string)}\n${crash(FILES[2] as string)}`,
+            runningMs: 60_000,
+          },
+        ],
+      },
+      'bun run verify',
+    );
+    expect(finding.code).toBe('X_VERIFY_STEP_TIMEOUT');
+    expect(finding.cause).toContain('did not finish within its 3000000 ms deadline');
+    expect(finding.cause).toContain('it was not hung');
+    expect(finding.cause).toEndWith('; the stop interrupted 2 file(s), which did not fail');
+    expect(finding.cause).not.toContain('still running when it was stopped');
+    for (const file of FILES) {
+      expect(finding.cause).not.toContain(file);
+      expect(finding.fix).not.toContain(file);
+    }
+    expect(finding.at).toBeUndefined();
+    expect(finding.fix).toStartWith(
+      'bun run verify --only unit --workers <n> --json   # it outgrew',
+    );
+    // What was interrupted is still in the record, under that name, and nothing is `stuck`.
+    expect((finding.meta as StepTimeoutMeta).inFlight[0]).toMatchObject({ stuck: [] });
+    expect((finding.meta as StepTimeoutMeta).inFlight[0]?.interrupted).toEqual([
+      FILES[0],
+      FILES[2],
+    ]);
   });
 
   test('a run in flight far longer than any that finished is still read as the hang', () => {
@@ -343,6 +395,57 @@ describe('stepTimeoutFinding', () => {
   });
 });
 
+describe('failedBeforeDeadline', () => {
+  test('a test that failed on its own is its own X_TEST_FAILED; an interrupted file is not one', () => {
+    const red = ['packages/a/src/a.test.ts:', '(pass) one [1ms]', '(fail) two [3ms]'].join('\n');
+    const killed = [
+      `::group::${FILES[1] as string}:`,
+      '(fail) three [2ms]',
+      '::endgroup::',
+      crash(FILES[3] as string),
+    ].join('\n');
+    const finding = failedBeforeDeadline(
+      'unit',
+      expiry({ failed: [red], inFlight: [{ command: PARALLEL, output: killed }] }),
+      'bun run verify',
+    );
+    expect(finding?.code).toBe('X_TEST_FAILED');
+    expect(finding?.cause).toBe(
+      'step "unit" had 2 failing test(s) before its deadline stopped it: packages/a/src/a.test.ts, packages/a/src/b.test.ts',
+    );
+    expect(finding?.at).toBe('packages/a/src/a.test.ts');
+    expect(finding?.fix).toStartWith(
+      'bun test packages/a/src/a.test.ts   # the first failing file',
+    );
+    expect(finding?.meta).toEqual({
+      step: 'unit',
+      failed: ['(fail) two [3ms]', '(fail) three [2ms]'],
+      files: ['packages/a/src/a.test.ts', 'packages/a/src/b.test.ts'],
+    });
+  });
+
+  test('a stop that interrupted files and found no failure adds no finding', () => {
+    const output = `${printed(...FILES)}\n${crash(FILES[1] as string)}`;
+    expect(
+      failedBeforeDeadline(
+        'unit',
+        expiry({ inFlight: [{ command: PARALLEL, output }] }),
+        'x verify',
+      ),
+    ).toBeUndefined();
+  });
+
+  test('a failure printed under no file header reruns the step', () => {
+    const finding = failedBeforeDeadline(
+      'unit',
+      expiry({ failed: ['(fail) two [3ms]'] }),
+      'x verify',
+    );
+    expect(finding?.fix).toBe('x verify --only unit --json');
+    expect(finding?.at).toBeUndefined();
+  });
+});
+
 describe('stalledOutput', () => {
   test('is what the killed runs had printed, clipped to its tail', () => {
     expect(stalledOutput(expiry())).toBeUndefined();
@@ -354,6 +457,14 @@ describe('stalledOutput', () => {
     );
     expect(long).toHaveLength(4_001);
     expect(long).toEndWith('END');
+  });
+
+  test('carries what the red runs printed before the deadline, ahead of the killed ones', () => {
+    expect(
+      stalledOutput(
+        expiry({ failed: ['(fail) two'], inFlight: [{ command: PARALLEL, output: 'a.test.ts:' }] }),
+      ),
+    ).toBe('(fail) two\na.test.ts:');
   });
 });
 

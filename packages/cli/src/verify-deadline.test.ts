@@ -2,19 +2,14 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import type { ExecResult, Runner } from './exec';
 import { exec } from './exec';
 import {
-  CHECK_STEP_TIMEOUT_MS,
   guardStep,
   killTagged,
   killTrees,
   psProcesses,
   raceDeadline,
-  readStepTimeouts,
   STEP_TAG_ENV,
-  SUITE_STEP_TIMEOUT_MS,
-  stepDeadline,
   taggedPids,
 } from './verify-deadline';
-import { VERIFY_STEP_NAMES } from './verify-step';
 
 const alive = (pid: number): boolean => {
   try {
@@ -49,47 +44,6 @@ const taggedSoon = async (read: () => Promise<readonly number[]>): Promise<reado
 // Every child here sleeps 20 s, never 300: each test kills it within milliseconds, and one the tag
 // scan missed under CI load used to outlive the test holding the runner's pipe, so the job hung to
 // its timeout (31.40.0's release commit, cancelled). Twenty seconds bounds that leak.
-describe('the deadline a step runs under', () => {
-  test('a suite gets the suite number, a check the check number', () => {
-    expect(stepDeadline('unit', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
-    expect(stepDeadline('e2e', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
-    expect(stepDeadline('lint', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
-    expect(stepDeadline('manifest', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
-  });
-
-  test('the first table that names the step wins, and one that does not is passed over', () => {
-    expect(stepDeadline('unit', [{ unit: 50 }, { unit: 900 }], 1)).toEqual({ ms: 50 });
-    expect(stepDeadline('unit', [undefined, { unit: 900 }], 1)).toEqual({ ms: 900 });
-    expect(stepDeadline('unit', [{ lint: 7 }, undefined], 1)).toEqual({
-      ms: SUITE_STEP_TIMEOUT_MS,
-    });
-  });
-
-  test('a slower machine stretches the declared number, never one a repo wrote down', () => {
-    expect(stepDeadline('manifest', [], 2.5)).toEqual({
-      ms: CHECK_STEP_TIMEOUT_MS * 2.5,
-      pace: 2.5,
-    });
-    expect(stepDeadline('unit', [undefined, { unit: 900 }], 2.5)).toEqual({ ms: 900 });
-  });
-
-  test('x.verify.json: a whole positive number per declared step, anything else refused', () => {
-    expect(readStepTimeouts({ stepTimeoutMs: { unit: 900_000 } }, VERIFY_STEP_NAMES)).toEqual({
-      timeouts: { unit: 900_000 },
-      problems: [],
-    });
-    expect(readStepTimeouts({}, VERIFY_STEP_NAMES)).toEqual({ problems: [] });
-    const bad = readStepTimeouts(
-      { stepTimeoutMs: { unit: '15m', units: 5, lint: 0, e2e: 1.5 } },
-      VERIFY_STEP_NAMES,
-    );
-    expect(bad.timeouts).toBeUndefined();
-    expect(bad.problems).toHaveLength(4);
-    expect(bad.problems.join('\n')).toContain('names units, which x verify does not run');
-    expect(readStepTimeouts({ stepTimeoutMs: 5 }, VERIFY_STEP_NAMES).problems).toHaveLength(1);
-  });
-});
-
 describe('raceDeadline', () => {
   test('work that finishes in time is its own value', async () => {
     expect(await raceDeadline(Promise.resolve(7), 1_000)).toEqual({ timedOut: false, value: 7 });
@@ -277,6 +231,36 @@ describe('what a guard knows of its progress', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+});
+
+describe('what a guard keeps of a run that failed before the deadline', () => {
+  test('what each red run printed, and nothing of a green one or of one that settled after', async () => {
+    const printed: Readonly<Record<string, ExecResult>> = {
+      red: {
+        command: [],
+        code: 1,
+        ok: false,
+        stdout: '(fail) adds [1ms]',
+        stderr: '',
+        durationMs: 1,
+      },
+      green: { command: [], code: 0, ok: true, stdout: '(pass) adds', stderr: '', durationMs: 1 },
+    };
+    const runner: Runner = async (command) => printed[command[0] ?? ''] ?? printed['green'];
+    const guard = guardStep(
+      runner,
+      'unit@failed',
+      {},
+      { platform: 'win32', killTree: async () => true },
+    );
+    await guard.runner(['red'], { cwd: '.' });
+    await guard.runner(['green'], { cwd: '.' });
+    const expiry = await guard.expire();
+    expect(expiry.failed).toEqual(['(fail) adds [1ms]']);
+    // Past the deadline nothing starts, so nothing more is kept either.
+    await guard.runner(['red'], { cwd: '.' });
+    expect((await guard.expire()).failed).toEqual(['(fail) adds [1ms]']);
   });
 });
 

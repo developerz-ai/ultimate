@@ -46,7 +46,7 @@ Which bus carries cache and ISR invalidations between replicas — one rule, one
 
 - an APP's `unit` step holds `coverage` in `x.verify.json` over its whole source tree, in fixed slices, never `--parallel --coverage`; `coverage-lcov.ts` is the ONE lcov reader. Full rule: `docs/history/cli.md`
 
-## `verify-deadline.ts` / `verify-stalled.ts` / `verify-progress.ts`
+## `verify-step-deadline.ts` / `verify-deadline.ts` / `verify-stalled.ts` / `verify-progress.ts`
 
 - a step past its deadline is `X_VERIFY_STEP_TIMEOUT`: its children carry `ULTIMATE_VERIFY_STEP` and are killed by that tag; the finding names the test file `bun test` had not finished. Full rule: `docs/history/cli.md`
 

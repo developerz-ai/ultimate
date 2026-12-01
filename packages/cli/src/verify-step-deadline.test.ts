@@ -1,0 +1,74 @@
+// The number a gate step runs under: declared per step class or written by the repo, at this
+// machine's pace, and always a timer that can fire.
+
+import { describe, expect, test } from 'bun:test';
+import { VERIFY_STEP_NAMES } from './verify-step';
+import {
+  CHECK_STEP_TIMEOUT_MS,
+  MAX_DEADLINE_MS,
+  readStepTimeouts,
+  SUITE_STEP_TIMEOUT_MS,
+  stepDeadline,
+} from './verify-step-deadline';
+
+describe('the deadline a step runs under', () => {
+  test('a suite gets the suite number, a check the check number', () => {
+    expect(stepDeadline('unit', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
+    expect(stepDeadline('e2e', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
+    expect(stepDeadline('lint', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
+    expect(stepDeadline('manifest', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
+  });
+
+  test('the first table that names the step wins, and one that does not is passed over', () => {
+    expect(stepDeadline('unit', [{ unit: 50 }, { unit: 900 }], 1)).toEqual({ ms: 50 });
+    expect(stepDeadline('unit', [undefined, { unit: 900 }], 1)).toEqual({ ms: 900 });
+    expect(stepDeadline('unit', [{ lint: 7 }, undefined], 1)).toEqual({
+      ms: SUITE_STEP_TIMEOUT_MS,
+    });
+  });
+
+  test('a slower machine stretches the declared number', () => {
+    expect(stepDeadline('manifest', [], 2.5)).toEqual({
+      ms: CHECK_STEP_TIMEOUT_MS * 2.5,
+      pace: 2.5,
+    });
+  });
+
+  // #1416: this repo's unit number, 1500000 ms, taken as written on a box twice as slow killed an
+  // honest unit run at 25 minutes that needed 50.
+  test('and the number a repo wrote down, measured at pace 1 like the declared ones', () => {
+    expect(stepDeadline('unit', [undefined, { unit: 1_500_000 }], 2)).toEqual({
+      ms: 3_000_000,
+      pace: 2,
+    });
+    expect(stepDeadline('unit', [{ unit: 900 }], 1)).toEqual({ ms: 900 });
+  });
+
+  test('whatever the pace, the deadline stays a finite timer that can fire', () => {
+    expect(stepDeadline('unit', [{ unit: 1_500_000 }], 1e9)).toEqual({
+      ms: MAX_DEADLINE_MS,
+      pace: 1e9,
+    });
+    expect(stepDeadline('unit', [{ unit: 2 ** 40 }], 1)).toEqual({ ms: MAX_DEADLINE_MS });
+    // A pace that is not a number stretches nothing: the deadline is the one written.
+    for (const pace of [Number.NaN, Number.POSITIVE_INFINITY, 0.5]) {
+      expect(stepDeadline('unit', [{ unit: 900 }], pace)).toEqual({ ms: 900 });
+    }
+  });
+
+  test('x.verify.json: a whole positive number per declared step, anything else refused', () => {
+    expect(readStepTimeouts({ stepTimeoutMs: { unit: 900_000 } }, VERIFY_STEP_NAMES)).toEqual({
+      timeouts: { unit: 900_000 },
+      problems: [],
+    });
+    expect(readStepTimeouts({}, VERIFY_STEP_NAMES)).toEqual({ problems: [] });
+    const bad = readStepTimeouts(
+      { stepTimeoutMs: { unit: '15m', units: 5, lint: 0, e2e: 1.5 } },
+      VERIFY_STEP_NAMES,
+    );
+    expect(bad.timeouts).toBeUndefined();
+    expect(bad.problems).toHaveLength(4);
+    expect(bad.problems.join('\n')).toContain('names units, which x verify does not run');
+    expect(readStepTimeouts({ stepTimeoutMs: 5 }, VERIFY_STEP_NAMES).problems).toHaveLength(1);
+  });
+});
