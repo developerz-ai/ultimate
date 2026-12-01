@@ -1,7 +1,7 @@
 // An entity with a partition that reaches no WAL (UNLOGGED, or a foreign table) is refused at
 // boot, whatever the publication carries, with a fix line that is safe to paste as written; an
 // entity whose table is not migrated yet reaches the CREATE or ALTER failure that names the
-// statement. Split from `pg-publication.live.test.ts`; the fixture is `pg-publication-live-fixture.ts`.
+// statement. Split from `pg-publication.live.test.ts`; the fixture is `pg-publication-live.fixture.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
 import {
@@ -11,7 +11,7 @@ import {
   PUBLICATION,
   ready,
   useLiveDatabase,
-} from './pg-publication-live-fixture';
+} from './pg-publication-live.fixture.test';
 
 describe.skipIf(!ready)('live · a partitioned entity the stream could not carry', () => {
   const { sql, partitioned, explicitMembers, boot } = useLiveDatabase();
