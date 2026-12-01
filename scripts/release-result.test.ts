@@ -289,9 +289,9 @@ describe('releaseResult · the bump', () => {
     expect(notes).toContain('a thing.');
     expect(notes).toContain('### Fixed\n\n- a fragment fix.');
     expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
-    // Moved, not deleted: the run names the copy under the git dir (no git here, so `.git/`).
+    // Moved, not deleted: the run names the copy it made at the root, beside .changes/.
     const copied = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
-    expect(copied).toContain(`${tree.path}/.git/changes-released/v1.3.0-`);
+    expect(copied).toContain(`${tree.path}/.changes.released-v1.3.0-`);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
   });
@@ -309,7 +309,7 @@ describe('releaseResult · the bump', () => {
       ...CLEAN,
       tracked: indexed(['.changes/7-fragment.md', committed]),
       git: {
-        'git hash-object -- .changes/7-fragment.md': id,
+        'git hash-object --stdin --path=.changes/7-fragment.md': id,
         [`git cat-file blob ${id}`]: committed,
       },
     });

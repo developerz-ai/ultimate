@@ -48,6 +48,14 @@ describe('unit · run()', () => {
     expect(result.durationMs).toBeGreaterThanOrEqual(0);
   });
 
+  test('stdin is the bytes the caller names, then EOF', async () => {
+    const result = await run(['bun', '-e', 'process.stdout.write(await Bun.stdin.text())'], {
+      cwd: repoRoot(),
+      stdin: 'a\r\nb',
+    });
+    expect(result.output).toBe('a\r\nb');
+  });
+
   test('a non-zero exit is reported, never thrown', async () => {
     const result = await run(['bun', '-e', 'process.exit(3)'], { cwd: repoRoot() });
     expect(result.ok).toBe(false);

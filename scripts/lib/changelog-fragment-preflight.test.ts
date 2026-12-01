@@ -1,14 +1,19 @@
 // The checks before a release moves a file: what refuses a fragment (unread, untracked, not the
 // blob git holds, or one a sticky `.changes/` would not let this user remove) and the committed
-// text each verified one folds as.
+// text each verified one folds as; and the archive the promoted notes go to, made before the bump.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun has no chmod API.
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
-import { blobId, fragmentRefusals, stickyRefusals } from './changelog-fragment-preflight';
+import {
+  blobId,
+  fragmentRefusals,
+  reserveArchive,
+  stickyRefusals,
+} from './changelog-fragment-preflight';
 import { type Fragment, readFragments } from './changelog-fragments';
-import { run } from './run';
+import { repoRoot, run } from './run';
 
 const fragment = (name: string, text: string): Fragment => ({ path: `.changes/${name}`, text });
 
@@ -83,8 +88,10 @@ describe('fragmentRefusals', () => {
 
   test('a text eol=crlf checkout is the blob git holds, and folds the committed text', async () => {
     const root = trees.make('changelog-fragments-crlf-');
-    const git = (command: readonly string[], options: { readonly cwd: string }) =>
-      run(command, { cwd: options.cwd, env: TEMP_TREE_GIT_ENV });
+    const git = (
+      command: readonly string[],
+      options: { readonly cwd: string; readonly stdin?: string },
+    ) => run(command, { ...options, env: TEMP_TREE_GIT_ENV });
     const must = async (...args: string[]) => {
       const out = await git(
         ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args],
@@ -108,6 +115,34 @@ describe('fragmentRefusals', () => {
     expect(verified.map((one) => [one.path, one.text.includes('\r')])).toEqual([
       ['.changes/1-a.md', false],
     ]);
+  });
+
+  test('git judges the text read, never the file as it is when asked', async () => {
+    const root = trees.make('changelog-fragments-snapshot-');
+    const git = (
+      command: readonly string[],
+      options: { readonly cwd: string; readonly stdin?: string },
+    ) => run(command, { ...options, env: TEMP_TREE_GIT_ENV });
+    const must = async (...args: string[]) => {
+      const out = await git(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args],
+        { cwd: root },
+      );
+      expect({ args, ok: out.ok }).toEqual({ args, ok: true });
+    };
+    await must('init', '--quiet', '-b', 'main');
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- as committed\n');
+    await must('add', '-A');
+    await must('commit', '--quiet', '-m', 'base');
+    // A hidden draft is read, then the committed text is put back before git is asked.
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- an unpublished draft\n');
+    const read = await readFragments(root);
+    await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- as committed\n');
+    const { findings, verified } = await fragmentRefusals(root, read, git);
+    expect(findings.map((one) => one.cause)).toEqual([
+      expect.stringContaining('is not the blob git holds'),
+    ]);
+    expect(verified).toEqual([]);
   });
 
   test("blobId is git's own id for the bytes", async () => {
@@ -166,6 +201,36 @@ describe('fragmentRefusals', () => {
       expect((await fragmentRefusals(root, notes, git, own)).findings).toEqual([]);
     },
   );
+});
+
+describe('reserveArchive', () => {
+  test('a fresh directory beside .changes/, on its filesystem, that git ignores', async () => {
+    const root = trees.make('changelog-fragments-archive-');
+    mkdirSync(`${root}/.changes`);
+    const { path, findings } = reserveArchive(root, '1.2.3');
+    expect(findings).toBeUndefined();
+    expect(path?.startsWith(`${root}/.changes.released-v1.2.3-`)).toBe(true);
+    const ignored = await run(
+      ['git', 'check-ignore', '-q', '--no-index', '.changes.released-v1-x/'],
+      {
+        cwd: repoRoot(),
+      },
+    );
+    expect(ignored.ok).toBe(true);
+  });
+
+  test.skipIf(noModes)('a root the archive cannot be made in refuses the release', () => {
+    const root = trees.make('changelog-fragments-archive-locked-');
+    mkdirSync(`${root}/.changes`);
+    chmodSync(root, 0o500);
+    try {
+      expect(reserveArchive(root, '1.2.3').findings?.map((one) => one.cause)).toEqual([
+        expect.stringContaining('could not keep the fragments it promotes'),
+      ]);
+    } finally {
+      chmodSync(root, 0o700);
+    }
+  });
 });
 
 describe('stickyRefusals', () => {

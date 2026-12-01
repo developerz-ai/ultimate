@@ -3,12 +3,12 @@
 // checked, never over a note written meanwhile, and never with a throw. The checks before any file
 // moves are `changelog-fragment-preflight.ts`.
 
-// why: Bun has no atomic rename, no link calls (the no-clobber move), no chmod, no temp directory.
+// why: Bun has no atomic rename, no link calls (the no-clobber move), no chmod or chown.
 import {
   chmodSync,
+  chownSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readlinkSync,
   renameSync,
@@ -16,7 +16,6 @@ import {
   rmSync,
   symlinkSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
 import { CHANGES_DIR, errorCode, type Fragment, lstatSafe, refusalOf } from './changelog-fragments';
 import type { Finding } from './log';
 
@@ -46,12 +45,13 @@ interface Pin {
   readonly dev: number;
   readonly ino: number;
   readonly mode: number;
+  readonly gid: number;
 }
 
 const pinOf = (path: string): Pin | undefined => {
   const entry = lstatSafe(path);
   if (entry === undefined || refusalOf(entry) !== undefined) return undefined;
-  return { path, dev: entry.dev, ino: entry.ino, mode: entry.mode };
+  return { path, dev: entry.dev, ino: entry.ino, mode: entry.mode, gid: entry.gid };
 };
 
 const stillPinned = (...pins: readonly Pin[]): boolean =>
@@ -69,8 +69,8 @@ const textOf = async (path: string): Promise<string | undefined> => {
 };
 
 /**
- * The release's last changelog act: the fragments it promoted leave `.changes/` for a fresh
- * directory `<keepUnder>XXXXXX` (the release names one under the git dir). Moved, not deleted: an
+ * The release's last changelog act: the fragments it promoted leave `.changes/` for `keepIn`, the
+ * empty directory `reserveArchive` made before the bump, on the same filesystem. Moved, not deleted: an
  * editor that opened a note before the claim and saves through its descriptor writes into that copy,
  * which survives. `.changes/` is first CLAIMED — renamed, one atomic step, to a name only this run
  * uses — so an editor saving a note mid-cleanup writes into a fresh `.changes/` this run never takes
@@ -81,29 +81,21 @@ const textOf = async (path: string): Promise<string | undefined> => {
 export async function removeFragments(
   root: string,
   fragments: readonly Fragment[],
-  keepUnder: string,
+  keepIn: string,
   options: RemoveOptions = {},
 ): Promise<FragmentCleanup> {
   const promoted = fragments.filter((one) => one.unreadable === undefined);
-  if (promoted.length === 0) return { findings: [], keptIn: undefined, moved: 0 };
-  let keep: Pin | undefined;
-  let made = 'it is not a directory';
-  try {
-    mkdirSync(dirname(keepUnder), { recursive: true });
-    keep = pinOf(mkdtempSync(keepUnder));
-  } catch (error) {
-    made = errorCode(error);
-  }
-  if (keep === undefined) {
-    const why = `could not be moved out: ${keepUnder}* was not made (${made})`;
+  const copies = pinOf(keepIn);
+  if (copies === undefined) {
+    const why = `could not be moved out: ${keepIn} is not the directory the release made`;
     return { findings: [keptFinding(CHANGES_DIR, why)], keptIn: undefined, moved: 0 };
   }
-  const copies = keep;
   const done = (findings: readonly Finding[], moved: number): FragmentCleanup => {
     // An empty copy directory is no record: taken when nothing went in, and left when anything did.
     if (moved === 0) removeEmpty(copies);
     return { findings, keptIn: moved > 0 ? copies.path : undefined, moved };
   };
+  if (promoted.length === 0) return done([], 0);
   const claim = claimOf(root);
   try {
     renameSync(`${root}/${CHANGES_DIR}`, claim);
@@ -161,8 +153,9 @@ export async function removeFragments(
 /**
  * What is left in the claim goes back under `.changes/`, beside anything written there meanwhile:
  * each entry moved without overwriting, so a note saved since the claim always survives, and a
- * name both hold leaves the release's copy in the claim, named. A `.changes/` this run recreates
- * takes the claim's mode, so a private directory stays private. Never throws.
+ * name both hold leaves the release's copy in the claim, named. A `.changes/` this run recreates is
+ * owner-only, and takes the claim's mode only once it holds the claim's group. A `.changes/` that
+ * grants more than the claim did gets nothing: the leftovers stay in the claim, named. Never throws.
  */
 async function restoreClaim(
   root: string,
@@ -180,9 +173,10 @@ async function restoreClaim(
   if (left.length === 0) return removeEmpty(claim);
   const dir = `${root}/${CHANGES_DIR}`;
   try {
-    // Owner-only until it is ours and checked, then the claim's own mode.
+    // Owner-only until it is ours, checked and in the claim's group; then the claim's own mode.
     mkdirSync(dir, { mode: 0o700 });
-    if (pinOf(dir) !== undefined) chmodSync(dir, claim.mode & 0o7777);
+    const made = pinOf(dir);
+    if (made !== undefined) chmodSync(dir, restoredMode(claim, inGroup(made, claim.gid)));
   } catch (error) {
     if (errorCode(error) !== 'EEXIST') {
       const why = `it could not be recreated (${errorCode(error)})`;
@@ -194,6 +188,10 @@ async function restoreClaim(
     const now = lstatSafe(dir);
     const refused = now === undefined ? 'it is gone' : refusalOf(now);
     const why = `it was replaced during the release: ${refused ?? 'it is gone'}`;
+    return [strandedFinding(CHANGES_DIR, claim.path, why)];
+  }
+  if (widens(claim, dest)) {
+    const why = `${CHANGES_DIR}/ now grants more access than the one claimed (mode ${octal(dest.mode)}, group ${String(dest.gid)}; it was ${octal(claim.mode)}, group ${String(claim.gid)})`;
     return [strandedFinding(CHANGES_DIR, claim.path, why)];
   }
   const stranded: Finding[] = [];
@@ -209,6 +207,31 @@ async function restoreClaim(
   }
   return stranded.length > 0 ? stranded : removeEmpty(claim);
 }
+
+/** `dir` given `gid`, when this user may: the group a recreated `.changes/` widens access to. */
+function inGroup(dir: Pin, gid: number): boolean {
+  if (dir.gid === gid) return true;
+  try {
+    chownSync(dir.path, -1, gid);
+  } catch {
+    // Not a member of that group (or no POSIX groups): `restoredMode` keeps it owner-only.
+    return false;
+  }
+  return stillPinned(dir) && lstatSafe(dir.path)?.gid === gid;
+}
+
+/** The claim's mode for a recreated `.changes/` in the claim's group; owner-only in any other. */
+export const restoredMode = (claim: Pick<Pin, 'mode'>, sameGroup: boolean): number =>
+  sameGroup ? claim.mode & 0o7777 : 0o700;
+
+/** `dest` lets someone in whom the claim did not: a group or other bit it lacked, or another group. */
+export const widens = (
+  claim: Pick<Pin, 'mode' | 'gid'>,
+  dest: Pick<Pin, 'mode' | 'gid'>,
+): boolean =>
+  (dest.mode & ~claim.mode & 0o077) !== 0 || (dest.gid !== claim.gid && (dest.mode & 0o070) !== 0);
+
+const octal = (mode: number): string => `0${(mode & 0o7777).toString(8)}`;
 
 /** rmdir, never a recursive remove: it can only take the claim when nothing is left in it. */
 function removeEmpty(claim: Pin): readonly Finding[] {

@@ -1,12 +1,15 @@
 // The release's cleanup of `.changes/` after the bump: promoted notes move to a recoverable copy,
 // never through a link or a directory swapped since it was checked, never over a note written
-// meanwhile, never with a throw; a recreated `.changes/` keeps the claimed one's mode.
+// meanwhile, never with a throw; a recreated `.changes/` keeps the claimed one's mode only in its
+// group, and one that grants more than the claim gets no leftover.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun has no symlink, chmod, rename, mode read or descriptor write API.
 import {
   chmodSync,
+  chownSync,
   closeSync,
+  mkdirSync,
   openSync,
   renameSync,
   rmSync,
@@ -15,7 +18,8 @@ import {
   writeSync,
 } from 'node:fs';
 import { tempTrees } from '../../packages/testing/src/temp-tree';
-import { removeFragments } from './changelog-fragment-release';
+import { reserveArchive } from './changelog-fragment-preflight';
+import { removeFragments, restoredMode, widens } from './changelog-fragment-release';
 import { readFragments } from './changelog-fragments';
 
 const trees = tempTrees();
@@ -24,8 +28,8 @@ afterAll(() => trees.dispose());
 /** Where `removeFragments` holds `.changes/` in `root` while it works. */
 const claimIn = (root: string): string => `${root}/.changes.releasing-${String(process.pid)}`;
 
-/** Where a test's release keeps the notes it promoted. */
-const copiesIn = (root: string): string => `${root}/.git/changes-released/v1.0.0-`;
+/** Where a test's release keeps the notes it promoted: made as the release makes it. */
+const copiesIn = (root: string): string => reserveArchive(root, '1.0.0').path ?? `${root}/none`;
 
 /** Root reads past a mode, and Windows has no POSIX modes. */
 const noModes = process.getuid?.() === 0 || process.platform === 'win32';
@@ -44,7 +48,7 @@ describe('removeFragments', () => {
     expect(await Bun.file(claimIn(root)).exists()).toBe(false);
     // Moved, not deleted: the promoted note is recoverable from the copy the release names.
     expect(moved).toBe(1);
-    expect(keptIn?.startsWith(copiesIn(root))).toBe(true);
+    expect(keptIn?.startsWith(`${root}/.changes.released-v1.0.0-`)).toBe(true);
     expect(await Bun.file(`${keptIn}/1-a.md`).text()).toBe('### Fixed\n\n- a fix\n');
   });
 
@@ -194,5 +198,69 @@ describe('removeFragments', () => {
     }
     expect(statSync(`${root}/.changes`).mode & 0o7777).toBe(0o700);
     expect(await Bun.file(`${root}/.changes/README.txt`).text()).toBe('kept, and private\n');
+  });
+
+  test.skipIf(noModes)(
+    'a .changes/ recreated wider than the claim gets no leftover: it stays in the claim, named',
+    async () => {
+      const root = trees.make('changelog-fragments-wider-');
+      await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+      await Bun.write(`${root}/.changes/README.txt`, 'private\n');
+      chmodSync(`${root}/.changes`, 0o700);
+      const read = await readFragments(root);
+      const { findings } = await removeFragments(root, read, copiesIn(root), {
+        // An editor recreates .changes/ world-readable while the private claim is held.
+        afterClaim: () => {
+          mkdirSync(`${root}/.changes`);
+          chmodSync(`${root}/.changes`, 0o755);
+        },
+      });
+      expect(findings.map((one) => [one.at, one.cause])).toEqual([
+        ['.changes', expect.stringContaining('grants more access than the one claimed')],
+      ]);
+      expect(await Bun.file(`${root}/.changes/README.txt`).exists()).toBe(false);
+      expect(await Bun.file(`${claimIn(root)}/README.txt`).text()).toBe('private\n');
+    },
+  );
+
+  // A second group this user belongs to: the claim's group a recreated .changes/ must take.
+  const other = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+  test.skipIf(noModes || other === undefined)(
+    "a recreated .changes/ takes the claim's group before its group-private mode",
+    async () => {
+      const root = trees.make('changelog-fragments-group-');
+      await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+      await Bun.write(`${root}/.changes/README.txt`, 'for the group\n');
+      chownSync(`${root}/.changes`, -1, other ?? -1);
+      chmodSync(`${root}/.changes`, 0o770);
+      const read = await readFragments(root);
+      expect((await removeFragments(root, read, copiesIn(root))).findings).toEqual([]);
+      const made = statSync(`${root}/.changes`);
+      expect({ gid: made.gid, mode: made.mode & 0o7777 }).toEqual({
+        gid: other ?? -1,
+        mode: 0o770,
+      });
+    },
+  );
+});
+
+describe('restoredMode', () => {
+  test("the claim's mode in its group, owner-only in any other", () => {
+    expect(restoredMode({ mode: 0o42770 }, true)).toBe(0o2770);
+    expect(restoredMode({ mode: 0o42770 }, false)).toBe(0o700);
+  });
+});
+
+describe('widens', () => {
+  test.each([
+    ['the same mode and group', 0o700, 1, 0o700, 1, false],
+    ['an other bit the claim lacked', 0o750, 1, 0o755, 1, true],
+    ['a group bit the claim lacked', 0o700, 1, 0o740, 1, true],
+    ['group access for another group', 0o770, 1, 0o770, 2, true],
+    ['another group with no group access', 0o700, 1, 0o700, 2, false],
+    ['narrower than the claim', 0o755, 1, 0o700, 1, false],
+  ] as const)('%s', (_, claimMode, claimGid, destMode, destGid, wider) => {
+    const claim = { mode: claimMode, gid: claimGid };
+    expect(widens(claim, { mode: destMode, gid: destGid })).toBe(wider);
   });
 });

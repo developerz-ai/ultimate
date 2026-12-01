@@ -2,15 +2,21 @@
 // untracked, not the blob git holds, or one this user could not remove after the bump) and the
 // committed text each verified one folds as. `changelog-fragment-release.ts` is the second act.
 
-// why: Bun has no access check.
-import { accessSync, constants, type Stats } from 'node:fs';
-import { CHANGES_DIR, type Fragment, fragmentFindings, lstatSafe } from './changelog-fragments';
+// why: Bun has no access check, no temp directory, no rmdir.
+import { accessSync, constants, mkdtempSync, rmdirSync, type Stats } from 'node:fs';
+import {
+  CHANGES_DIR,
+  errorCode,
+  type Fragment,
+  fragmentFindings,
+  lstatSafe,
+} from './changelog-fragments';
 import type { Finding } from './log';
 
 /** How a git command is run: `run`'s shape, so the release's scripted runner answers it. */
 type Git = (
   command: readonly string[],
-  options: { readonly cwd: string },
+  options: { readonly cwd: string; readonly stdin?: string },
 ) => Promise<{ readonly ok: boolean; readonly output: string }>;
 
 /** Git's object id for `text`'s bytes as a blob: what `ls-files -s` names for its committed copy. */
@@ -35,9 +41,10 @@ const indexedIds = (output: string): ReadonlyMap<string, string> =>
   );
 
 /**
- * The committed text of `fragment`, when its file on disk is the blob git indexed for it: by its
- * bytes, or else by git's clean conversion of the file (a `text eol=crlf` checkout holds CRLF over
- * an LF blob), whose indexed text is then read back from git. None when they differ.
+ * The committed text of `fragment`, when the text read from disk is the blob git indexed for it: by
+ * its bytes, or else by git's clean conversion of those same bytes, fed on stdin under the note's
+ * path (a `text eol=crlf` checkout holds CRLF over an LF blob), whose indexed text is then read
+ * back from git. Never the live file: the verdict and what cleanup compares are one snapshot.
  */
 async function committedText(
   root: string,
@@ -46,7 +53,10 @@ async function committedText(
   git: Git,
 ): Promise<string | undefined> {
   if (blobId(fragment.text) === id) return fragment.text;
-  const hashed = await git(['git', 'hash-object', '--', fragment.path], { cwd: root });
+  const hashed = await git(['git', 'hash-object', '--stdin', `--path=${fragment.path}`], {
+    cwd: root,
+    stdin: fragment.text,
+  });
   if (!hashed.ok || hashed.output.trim() !== id) return undefined;
   const blob = await git(['git', 'cat-file', 'blob', id], { cwd: root });
   return blob.ok ? blob.output : undefined;
@@ -184,4 +194,43 @@ function ownershipRefusals(
     return entry === undefined ? [] : [[one.path, entry] as const];
   });
   return [...stickyRefusals(top, [[CHANGES_DIR, dir]], uid), ...stickyRefusals(dir, notes, uid)];
+}
+
+/** Where a release keeps the notes it promotes, or why it cannot: made before a file is stamped. */
+export type FragmentArchive =
+  | { readonly path: string; readonly findings?: undefined }
+  | { readonly path?: undefined; readonly findings: readonly Finding[] };
+
+/**
+ * A fresh `.changes.released-v<version>-XXXXXX` at the root, on `.changes/`'s own filesystem, so
+ * cleanup moves each promoted note there by rename (never a copy, which an editor's open descriptor
+ * would not follow). Made before the bump stamps a file: a release that cannot keep its notes does
+ * not start. Git ignores the name; the release prints it for the maintainer to delete.
+ */
+export function reserveArchive(root: string, version: string): FragmentArchive {
+  const refused = (why: string): FragmentArchive => ({
+    findings: [
+      refusalFinding(
+        CHANGES_DIR,
+        `the release could not keep the fragments it promotes: ${why}, so it would strand them after the bump`,
+        'ls -ld . .changes   # make the root writable and .changes/ a plain directory on its filesystem, then run the release again',
+      ),
+    ],
+  });
+  let path: string;
+  try {
+    path = mkdtempSync(`${root}/${CHANGES_DIR}.released-v${version}-`);
+  } catch (error) {
+    return refused(`${CHANGES_DIR}.released-v${version}-* was not made (${errorCode(error)})`);
+  }
+  const made = lstatSafe(path);
+  const notes = lstatSafe(`${root}/${CHANGES_DIR}`);
+  if (made?.isDirectory() === true && notes !== undefined && made.dev === notes.dev)
+    return { path };
+  try {
+    rmdirSync(path);
+  } catch {
+    // Empty, and named in the refusal: nothing is lost if it stays.
+  }
+  return refused(`${path} is not on the filesystem ${CHANGES_DIR}/ is on`);
 }

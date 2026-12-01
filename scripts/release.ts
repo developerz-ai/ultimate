@@ -7,14 +7,16 @@
 //   bun run scripts/release.ts --bump major --security GHSA-xxxx-xxxx-xxxx   (inside the window)
 //   bun run scripts/release.ts --bump minor --rehearse   (CI: the bump minus the changelog, uncommitted)
 
+// why: Bun has no rmdir.
+import { rmdirSync } from 'node:fs';
 // why: Bun ships no path joiner.
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { SEMVER } from '@ultimat3/cli';
 import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
-import { fragmentRefusals } from './lib/changelog-fragment-preflight';
+import { fragmentRefusals, reserveArchive } from './lib/changelog-fragment-preflight';
 import { removeFragments } from './lib/changelog-fragment-release';
 import { foldFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
@@ -292,6 +294,17 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   let kept: readonly Finding[] = [];
   let cleanup: readonly ReleaseWrite[] = [];
   if (!dryRun) {
+    // Where the promoted notes go after the bump, made before it: a release that could not keep
+    // them (no room at the root, or another filesystem than `.changes/`) must not stamp a file.
+    const archive =
+      rehearse || read.fragments.length === 0 ? undefined : reserveArchive(root, version);
+    if (archive?.findings !== undefined) {
+      return refusal(
+        'refusing to release: the promoted .changes/ fragments would have nowhere to go',
+        archive.findings,
+        { version, current, dryRun },
+      );
+    }
     // Own version for the published manifests, pins for all; then the Helm chart, which is not a
     // workspace — `appVersion` is the default `image.tag`, so a chart left behind names an image tag
     // this release never pushes (it sat at 0.0.1 through every 1.x release) — then the changelog.
@@ -337,6 +350,11 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
       ]),
     ]);
     if (stamped.findings.length > 0) {
+      try {
+        if (archive?.path !== undefined) rmdirSync(archive.path);
+      } catch {
+        // Empty, and ignored by git: one left behind holds nothing to lose.
+      }
       return {
         ...refusal(
           `refusing to continue: the bump stopped after ${stamped.written.length} file(s)`,
@@ -350,15 +368,11 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     // rehearsal promotes nothing, so it removes nothing.
     // A fragment edited while the release ran is kept, and said: the run goes on, not ok.
     // Moved, never deleted: an editor's late save through an open note lands in the kept copy.
-    if (!rehearse) {
-      const removed = await removeFragments(
-        root,
-        read.fragments,
-        await fragmentCopies(root, run, version),
-      );
+    if (archive?.path !== undefined) {
+      const removed = await removeFragments(root, read.fragments, archive.path);
       kept = removed.findings;
       if (removed.keptIn !== undefined) {
-        const detail = `${String(removed.moved)} promoted fragment(s) moved to ${removed.keptIn}, recoverable from there`;
+        const detail = `${String(removed.moved)} promoted fragment(s) moved to ${removed.keptIn}, recoverable from there (git ignores it: delete it once the release is merged)`;
         cleanup = [{ kind: 'fragments', at: removed.keptIn, facts: removed.moved, detail }];
       }
     }
@@ -398,20 +412,6 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     security,
   };
   return releaseDoneResult(done, rehearse ? undefined : (argv) => run(argv, { cwd: root }));
-}
-
-/**
- * Where this release keeps the fragments it promoted: a fresh directory under the git dir (a
- * worktree's own), so the copies sit outside the tree and no status lists them.
- */
-async function fragmentCopies(
-  root: string,
-  run: ReleaseDeps['run'],
-  version: string,
-): Promise<string> {
-  const path = await run(['git', 'rev-parse', '--git-path', 'changes-released'], { cwd: root });
-  const base = path.ok ? path.output.trim() : '.git/changes-released';
-  return `${isAbsolute(base) ? base : join(root, base)}/v${version}-`;
 }
 
 /** A flag this script does not declare: refused before anything is decided, `--check` included. */

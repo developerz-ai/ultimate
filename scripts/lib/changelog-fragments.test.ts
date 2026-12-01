@@ -6,6 +6,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, symlinkSync } from 'node:fs';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
 import { rewrittenIndex } from '../changelog-index';
+import { reserveArchive } from './changelog-fragment-preflight';
 import { removeFragments } from './changelog-fragment-release';
 import {
   type Fragment,
@@ -118,7 +119,8 @@ describe('on disk', () => {
     expect(read.raw).toBe(INDEX('Nothing yet.'));
     expect(read.index).toBe(INDEX('### Fixed\n\n- a fix'));
     expect(read.fragments.map((one) => one.path)).toEqual(['.changes/1-a.md']);
-    await removeFragments(tree.path, read.fragments, `${tree.path}/.git/changes-released/v-`);
+    const archive = reserveArchive(tree.path, '1.0.0').path ?? '';
+    await removeFragments(tree.path, read.fragments, archive);
     expect(await readFragments(tree.path)).toEqual([]);
   });
 
@@ -163,7 +165,7 @@ describe('on disk', () => {
         unreadable: 'it is a symbolic link, which the release would read and delete through',
       },
     ]);
-    await removeFragments(linkedFile, fileRead, `${linkedFile}/.git/changes-released/v-`);
+    await removeFragments(linkedFile, fileRead, reserveArchive(linkedFile, '1.0.0').path ?? '');
     expect(await Bun.file(`${outside}/victim.md`).exists()).toBe(true);
     expect(fragmentFindings(fileRead).map((one) => one.code)).toEqual([
       'X_CHANGELOG_FRAGMENT_INVALID',
