@@ -47,9 +47,12 @@ export async function subscribeChannelEvents<K extends string>(
 }
 
 export interface NextChannelEventOptions {
-  /** How long to wait, from the call. `0` or less answers `null` once the listen is open. */
+  /**
+   * How long to wait once the listen is open — opening it is not counted. `0` or less (or `NaN`)
+   * answers `null` as soon as it is open, never an event that raced the open.
+   */
   readonly timeoutMs: number;
-  /** Aborting rejects with the signal's `reason`, like any other abortable wait. */
+  /** Aborting rejects with the signal's `reason`, like any other abortable wait — even mid-open. */
   readonly signal?: AbortSignal;
   /** Only an event this accepts settles the wait — a feed carries other records' events too. */
   readonly match?: (event: JsonObject) => boolean;
@@ -57,37 +60,58 @@ export interface NextChannelEventOptions {
 
 /**
  * The next event on `declared`'s topic for `params` that `match` accepts, or `null` when
- * `timeoutMs` passes first. The listen opens before the clock starts and is closed however the
- * wait ends. Read the state once more after it answers, either way: `null` is not "nothing
- * happened" (delivery is at-most-once), and an event is "re-read", never the state itself.
+ * `timeoutMs` passes first. The first outcome wins — an event, the deadline, an abort, a refused
+ * open, a `match` that throws — and the listen is closed however the wait ends, a listen that
+ * opens after it ended included. Read the state once more after it answers, either way: `null` is
+ * not "nothing happened" (delivery is at-most-once), and an event is "re-read", never the state.
  */
-export async function nextChannelEvent<K extends string>(
+export function nextChannelEvent<K extends string>(
   declared: Channel<K>,
   params: Readonly<Record<K, string>>,
   options: NextChannelEventOptions,
 ): Promise<JsonObject | null> {
-  const { signal, match } = options;
-  signal?.throwIfAborted();
-  let settle: (event: JsonObject | null) => void = () => undefined;
-  const settled = new Promise<JsonObject | null>((resolve) => {
-    settle = resolve;
+  const { signal, match, timeoutMs } = options;
+  return new Promise<JsonObject | null>((resolve, reject) => {
+    let done = false;
+    let sub: ChannelEventSubscription | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (settle: () => void): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      sub?.unsubscribe();
+      settle();
+    };
+    const onAbort = (): void => finish(() => reject(signal?.reason));
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const heard = (event: JsonObject): void => {
+      // A deadline of none answers null: nothing heard while opening counts.
+      if (!(timeoutMs > 0)) return;
+      let accepted: boolean;
+      try {
+        accepted = match === undefined || match(event);
+      } catch (error) {
+        finish(() => reject(error));
+        return;
+      }
+      if (accepted) finish(() => resolve(event));
+    };
+    subscribeChannelEvents(declared, params, heard).then(
+      (opened) => {
+        if (done) {
+          opened.unsubscribe();
+          return;
+        }
+        sub = opened;
+        if (timeoutMs > 0) timer = setTimeout(() => finish(() => resolve(null)), timeoutMs);
+        else finish(() => resolve(null));
+      },
+      (error: unknown) => finish(() => reject(error)),
+    );
   });
-  const sub = await subscribeChannelEvents(declared, params, (event) => {
-    if (match === undefined || match(event)) settle(event);
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort = (): void => undefined;
-  try {
-    const aborted = new Promise<never>((_, reject) => {
-      onAbort = () => reject(signal?.reason);
-      if (signal?.aborted) onAbort();
-      else signal?.addEventListener('abort', onAbort, { once: true });
-    });
-    timer = setTimeout(() => settle(null), Math.max(0, options.timeoutMs));
-    return await Promise.race([settled, aborted]);
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-    sub.unsubscribe();
-  }
 }

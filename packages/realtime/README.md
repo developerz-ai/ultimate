@@ -230,7 +230,7 @@ export const awaitOperation = (orgId: string, operationId: string, signal: Abort
 | Fact | Rule |
 |---|---|
 | `subscribeChannelEvents(decl, params, handler)` | resolves once the bus HOLDS the subscription, so a publish after the await is heard; answers `{ unsubscribe(), [Symbol.dispose] }` — `using sub = await …` ends it with the scope. Nothing is delivered after `unsubscribe()` |
-| `nextChannelEvent(decl, params, { timeoutMs, signal?, match? })` | the first event `match` accepts (every event without one), else `null` at `timeoutMs` (`0` or less: at once). Its listen opens before the deadline starts and closes however the wait ends |
+| `nextChannelEvent(decl, params, { timeoutMs, signal?, match? })` | the first event `match` accepts (every event without one), else `null` at `timeoutMs`, counted from the open (`0` or less: `null` as soon as it is open). An abort — even mid-open — rejects with the signal's reason, a throwing `match` with its error; the first outcome wins and the listen closes however the wait ends |
 | race-free waits | subscribe first, read the state, then wait — a change between the read and the subscribe is otherwise missed |
 | refusals | the publish's own: `X_CHANNEL_DECLARATION_INVALID` on a channel without `events: true`, `X_TOPIC_FORBIDDEN` on a param that is no topic segment |
 | at-most-once | an event published while nothing listened, or during a bus reconnect, is never heard: the caller's deadline and re-read are what make the wait correct, the event only makes it fast |

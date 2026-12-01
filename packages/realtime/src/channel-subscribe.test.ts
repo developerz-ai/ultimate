@@ -25,6 +25,31 @@ const install = (bus: InProcessTransport): void => {
   installed.push(installChannelTransport(bus));
 };
 
+/**
+ * A bus that counts the subscriptions opened and closed ON THE TRANSPORT — not the wrapper's own
+ * flag — and, given a `gate`, holds each open until the test releases it.
+ */
+function countingBus(gate?: Promise<void>): {
+  bus: InProcessTransport;
+  counts: { subscribed: number; closed: number };
+} {
+  const bus = new InProcessTransport();
+  const counts = { subscribed: 0, closed: 0 };
+  const subscribe = bus.subscribe.bind(bus);
+  bus.subscribe = async (subject, handler) => {
+    counts.subscribed += 1;
+    await gate;
+    const sub = await subscribe(subject, handler);
+    const unsubscribe = (): void => {
+      counts.closed += 1;
+      sub.unsubscribe();
+    };
+    return { subject, unsubscribe };
+  };
+  install(bus);
+  return { bus, counts };
+}
+
 afterEach(() => {
   for (const release of installed.splice(0).reverse()) release();
 });
@@ -55,25 +80,26 @@ describe('subscribeChannelEvents', () => {
     expect(heard).toEqual([{ from: 'peer' }]);
   });
 
-  test('nothing is delivered after unsubscribe, and a second unsubscribe is a no-op', async () => {
-    const bus = new InProcessTransport();
-    install(bus);
+  test('nothing is delivered after unsubscribe, and a second one closes nothing more', async () => {
+    const { counts } = countingBus();
     const heard: JsonObject[] = [];
     const sub = await subscribeChannelEvents(feed, { orgId: 'o1' }, (event) => heard.push(event));
     sub.unsubscribe();
     sub.unsubscribe();
     await publishChannelEvent(feed, { orgId: 'o1' }, { n: 1 });
     expect(heard).toEqual([]);
+    expect(counts).toEqual({ subscribed: 1, closed: 1 });
   });
 
-  test('a scope ending disposes it', async () => {
-    install(new InProcessTransport());
+  test('a scope ending disposes it, on the transport', async () => {
+    const { counts } = countingBus();
     const heard: JsonObject[] = [];
     {
       using _sub = await subscribeChannelEvents(feed, { orgId: 'o1' }, (e) => heard.push(e));
     }
     await publishChannelEvent(feed, { orgId: 'o1' }, { n: 1 });
     expect(heard).toEqual([]);
+    expect(counts).toEqual({ subscribed: 1, closed: 1 });
   });
 
   test('a channel declared without events refuses, as the publish does', async () => {
@@ -115,31 +141,50 @@ describe('nextChannelEvent', () => {
   });
 
   test('answers null at its deadline, and closes its listen', async () => {
-    const bus = new InProcessTransport();
-    install(bus);
-    let subscribed = 0;
-    let closed = 0;
-    const subscribe = bus.subscribe.bind(bus);
-    bus.subscribe = async (subject, handler) => {
-      subscribed += 1;
-      const sub = await subscribe(subject, handler);
-      const unsubscribe = (): void => {
-        closed += 1;
-        sub.unsubscribe();
-      };
-      return { subject, unsubscribe };
-    };
+    const { counts } = countingBus();
     expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: 10 })).toBeNull();
-    expect({ subscribed, closed }).toEqual({ subscribed: 1, closed: 1 });
+    expect(counts).toEqual({ subscribed: 1, closed: 1 });
   });
 
-  test('a deadline of zero or less answers null', async () => {
-    install(new InProcessTransport());
-    expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: -5 })).toBeNull();
+  test('a deadline of zero or less answers null once open, arming no timer', async () => {
+    const { counts } = countingBus();
+    const realSetTimeout = globalThis.setTimeout;
+    let armed = 0;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      armed += 1;
+      return realSetTimeout(fn, ms);
+    }) as unknown as typeof setTimeout;
+    try {
+      expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: 0 })).toBeNull();
+      expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: -5 })).toBeNull();
+      expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: Number.NaN })).toBeNull();
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    expect(armed).toBe(0);
+    expect(counts).toEqual({ subscribed: 3, closed: 3 });
   });
 
-  test('an abort rejects with the signal reason and closes the listen', async () => {
-    install(new InProcessTransport());
+  test('an event heard while the bus is opening: a zero deadline still answers null', async () => {
+    const bus = new InProcessTransport();
+    const subscribe = bus.subscribe.bind(bus);
+    // The open answers only after an event already reached the handler — a server delivering
+    // before its flush returns.
+    bus.subscribe = async (subject, handler) => {
+      const sub = await subscribe(subject, handler);
+      await sendChannelEvent(bus, feed.topic({ orgId: 'o1' }), { early: true });
+      return sub;
+    };
+    install(bus);
+    expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: 0 })).toBeNull();
+    // With a deadline the same early event wins, and the late open is closed behind it.
+    expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: 5_000 })).toEqual({
+      early: true,
+    });
+  });
+
+  test('an abort rejects with the signal reason and closes the listen once', async () => {
+    const { counts } = countingBus();
     const controller = new AbortController();
     const reason = new DOMException('caller left', 'AbortError');
     const waiting = nextChannelEvent(
@@ -153,25 +198,75 @@ describe('nextChannelEvent', () => {
     await Bun.sleep(0);
     controller.abort(reason);
     await expect(waiting).rejects.toBe(reason);
+    expect(counts).toEqual({ subscribed: 1, closed: 1 });
+  });
+
+  test('an abort while the bus is still opening rejects at once, and closes the late listen', async () => {
+    let release = (): void => undefined;
+    const { counts } = countingBus(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const controller = new AbortController();
+    const reason = new DOMException('caller left', 'AbortError');
+    const waiting = nextChannelEvent(
+      feed,
+      { orgId: 'o1' },
+      {
+        timeoutMs: 5_000,
+        signal: controller.signal,
+      },
+    );
+    controller.abort(reason);
+    // Rejected while the open is still held: the gate has not been released.
+    await expect(waiting).rejects.toBe(reason);
+    expect(counts).toEqual({ subscribed: 1, closed: 0 });
+    release();
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+    expect(counts).toEqual({ subscribed: 1, closed: 1 });
+    await publishChannelEvent(feed, { orgId: 'o1' }, { n: 1 });
   });
 
   test('a signal already aborted rejects before it subscribes', async () => {
-    const bus = new InProcessTransport();
-    install(bus);
-    let subscribed = 0;
-    const subscribe = bus.subscribe.bind(bus);
-    bus.subscribe = (subject, handler) => {
-      subscribed += 1;
-      return subscribe(subject, handler);
-    };
+    const { counts } = countingBus();
     const reason = new DOMException('gone', 'AbortError');
     await expect(
       nextChannelEvent(
         feed,
         { orgId: 'o1' },
-        { timeoutMs: 5_000, signal: AbortSignal.abort(reason) },
+        {
+          timeoutMs: 5_000,
+          signal: AbortSignal.abort(reason),
+        },
       ),
     ).rejects.toBe(reason);
-    expect(subscribed).toBe(0);
+    expect(counts.subscribed).toBe(0);
+  });
+
+  test('a match that throws rejects the wait with its error and closes the listen', async () => {
+    const { counts } = countingBus();
+    const thrown = new TypeError('bad event');
+    const waiting = nextChannelEvent(
+      feed,
+      { orgId: 'o1' },
+      {
+        timeoutMs: 5_000,
+        match: () => {
+          throw thrown;
+        },
+      },
+    );
+    await Bun.sleep(0);
+    await publishChannelEvent(feed, { orgId: 'o1' }, { n: 1 });
+    await expect(waiting).rejects.toBe(thrown);
+    expect(counts).toEqual({ subscribed: 1, closed: 1 });
+  });
+
+  test('a refused open rejects the wait', async () => {
+    await expect(
+      nextChannelEvent(feed, { orgId: 'o1.>' }, { timeoutMs: 5_000 }),
+    ).rejects.toMatchObject({ code: 'X_TOPIC_FORBIDDEN' });
   });
 });
