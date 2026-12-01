@@ -346,5 +346,7 @@
  * `auth/src/users-by-ids.ts`; the web role adds none of its own.
  * raised 1801 → 1808, measured 1808 (2026-11-30, row security framing, #1473): the seven db modules
  * named on `MIGRATE_CEILING`, reached through the same barrel.
+ * raised 1808 → 1809, measured 1809 (2026-12-01, #1586): `mcp/src/recipe-target.ts`, the one rule a
+ * recipe step is checked and shown by on the surface served, doors included.
  */
-export const WEB_ROLE_CEILING = 1808;
+export const WEB_ROLE_CEILING = 1809;

@@ -77,6 +77,28 @@ function signatureAt(text: string, from: number): Signature {
   };
 }
 
+/**
+ * `text` with every `<…>` group removed, nested ones included: one pass over `A<B<C>>` takes only
+ * the innermost group and leaves `A<B>`, whose `B` would read as a second implemented name.
+ */
+function withoutTypeArguments(text: string): string {
+  let depth = 0;
+  let out = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i] ?? '';
+    if (char === '"' || char === "'" || char === '`') {
+      // A quoted literal type holds `<` and `>` as text, never as brackets.
+      const close = text.indexOf(char, i + 1);
+      const end = close === -1 ? text.length : close + 1;
+      if (depth === 0) out += text.slice(i, end);
+      i = end - 1;
+    } else if (char === '<') depth += 1;
+    else if (char === '>' && text[i - 1] !== '=' && depth > 0) depth -= 1;
+    else if (depth === 0) out += char;
+  }
+  return out;
+}
+
 /** `class X<…> extends Y<…> implements A<…>, B {` → `['A', 'B']`. */
 function implementsAt(text: string, from: number): readonly string[] {
   let at = skipSpace(text, from);
@@ -86,7 +108,7 @@ function implementsAt(text: string, from: number): readonly string[] {
   const head = text.slice(at, body);
   const clause = /\bimplements\s+([\s\S]+)$/.exec(head)?.[1];
   if (clause === undefined) return [];
-  return [...clause.replace(/<[^<>]*>/g, '').matchAll(/[A-Za-z_$][\w$.]*/g)].map((m) => m[0]);
+  return [...withoutTypeArguments(clause).matchAll(/[A-Za-z_$][\w$.]*/g)].map((m) => m[0]);
 }
 
 /** Every top-level declaration in one module's text, by name. */

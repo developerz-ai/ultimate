@@ -83,3 +83,16 @@ describe('unit · a route that leaves the origin is not a route', () => {
     ]);
   });
 });
+
+describe('unit · shotSlug stays linear', () => {
+  test('trims dashes and keeps the ordinary slug', () => {
+    expect(shotSlug('/Orgs/Acme-Corp/')).toBe('orgs-acme-corp');
+    expect(shotSlug('///')).toBe('root');
+  });
+
+  test('a long hostile route is cheap', () => {
+    const started = performance.now();
+    shotSlug(`${'-'.repeat(200_000)}a${'!-'.repeat(100_000)}`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});
