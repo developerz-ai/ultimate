@@ -196,4 +196,30 @@ describe('unit · the sender reports and conditions what it removes', () => {
     expect(await pushToActor('ana', MESSAGE).catch((error: unknown) => error)).toBe(broken);
     expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([`${BASE}/next-b`]);
   });
+
+  test('removedEndpoints comes from what was deleted, even from a store that mutates its listing', async () => {
+    const inner = memoryPushSubscriptionStore();
+    let listing: PushSubscriptionRecord[] = [];
+    const store: PushSubscriptionStore = {
+      save: (row) => inner.save(row),
+      listFor: async (actorId) => {
+        listing = [...(await inner.listFor(actorId))];
+        return listing;
+      },
+      remove: (endpoint, actorId) => inner.remove(endpoint, actorId),
+      removeExact: async (row) => {
+        listing.splice(
+          listing.findIndex((each) => each.endpoint === row.endpoint),
+          1,
+        );
+        return (await inner.removeExact?.(row)) ?? false;
+      },
+    };
+    await store.save(record('gone', await browserKeys()));
+    await install(store, async () => undefined);
+    expect(await pushToActor('ana', MESSAGE)).toMatchObject({
+      removed: 1,
+      removedEndpoints: [`${BASE}/gone`],
+    });
+  });
 });

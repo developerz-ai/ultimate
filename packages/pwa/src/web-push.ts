@@ -43,7 +43,9 @@ export interface PushReport {
  * Each delete names the row as it was read (`removeExact`: actor, keys, expiry), so a browser that
  * re-subscribed meanwhile keeps its subscription; a store without `removeExact` is sent
  * `remove(endpoint, actorId)`, which spares another person's row but not a re-subscribe of the
- * same person. A rethrown `X_PWA_PUSH_FAILED` carries no report: the rows were still deleted, so a
+ * same person. Inside one transaction, push to several people in a stable order (sorted ids), or
+ * from a job, where none is open: two transactions deleting each other's rows in opposite orders
+ * deadlock, and Postgres aborts one (`40P01`). A rethrown `X_PWA_PUSH_FAILED` carries no report: the rows were still deleted, so a
  * caller keeping rows beside subscriptions reconciles them by listing, outside the transaction.
  */
 export async function pushToActor(
@@ -132,9 +134,9 @@ export async function pushToActor(
   }
   await cleanUp();
   if (retry !== undefined) throw retry;
-  const removedEndpoints = subscriptions
-    .map((row) => row.endpoint)
-    .filter((endpoint) => deleted.has(endpoint));
+  // Filled in endpoint order by `cleanUp`, never re-read from `subscriptions`: a store may hand
+  // back an array it mutates on delete.
+  const removedEndpoints = [...deleted];
   return { delivered, removed, refused, removedEndpoints };
 }
 
