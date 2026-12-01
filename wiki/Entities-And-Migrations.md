@@ -384,6 +384,7 @@ export async function promote(id: string, role: string): Promise<void> {
 |---|---|---|
 | Postgres | `lockKey`'s statement, alone, in the caller's transaction | `lockKeys`' statement: every key, sorted, in one. Two transactions whose only overlapping keys are these never deadlock; keys held from earlier calls in the same transaction are outside that order |
 | Scope, tenancy, blank key, empty list, more than 64 | as `lockKey` | as `lockKeys` |
+| `options` | `HoldOptions`: `RepoOptions` without `tx` (the tenant, `orgId`). A hold is taken in the transaction the call runs in, never one it names | the same |
 | Held | to the ROOT transaction's COMMIT or ROLLBACK. A savepoint it was taken in keeps it when released and releases it when rolled back to, as Postgres does for every lock taken after a savepoint | the same |
 | Answers | `void` | `void` |
 | No open transaction | `X_LOCK_HOLD_OUTSIDE_TX`: an autocommit transaction-scoped lock would be released at once. Wrap the work in `withTransaction`, or use `lockKey(key, fn)`, which opens its own | the same |

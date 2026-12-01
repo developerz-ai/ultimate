@@ -149,8 +149,15 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       byName.delete(name);
       held.release();
     };
-    onCommit.call(outer, end);
-    outer.onRollback(end);
+    // A scope that ended while the key was waited for refuses the registration: the reference is
+    // dropped at once, so a key no scope can release is never left held.
+    try {
+      onCommit.call(outer, end);
+      outer.onRollback(end);
+    } catch (error) {
+      end();
+      throw error;
+    }
   };
 
   /**
@@ -278,7 +285,7 @@ export const memoryKeyLocks = <Row>(
   // The same queue's keys, held to the open transaction's end instead of for a callback.
   holdKey: async (key, options) => {
     refuseAbandoned();
-    return locks.hold([`key:${lockKeyInput(entity, key, options)}`], options?.tx, () =>
+    return locks.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
       lockHeldOutsideTx(entity.$name, 'holdKey'),
     );
   },
@@ -287,7 +294,7 @@ export const memoryKeyLocks = <Row>(
     refuseAbandoned();
     return locks.hold(
       lockKeysInput(entity, keys, options).map((input) => `key:${input}`),
-      options?.tx,
+      undefined,
       () => lockHeldOutsideTx(entity.$name, 'holdKeys'),
     );
   },

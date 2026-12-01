@@ -101,23 +101,30 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
         order.push('commit');
       }),
     );
+    let waiters: Promise<void>[] = [];
     try {
       // A holder that fails before it holds ends the wait with its own error.
       const pid = await Promise.race([held.promise, holder.then(() => Number.NaN)]);
-      const waiters = keys.map((key) =>
+      waiters = keys.map((key) =>
         inOrg(() =>
           db().ledgers.lockKey(key, () => {
             order.push(key);
           }),
         ),
       );
-      expect(await blockedBy(pid, keys.length)).toBe(keys.length);
+      // A contender that fails, or finishes unblocked, ends the wait at once: -1 is never a count.
+      const blocked = await Promise.race([
+        blockedBy(pid, keys.length),
+        ...waiters.map((waiter) => waiter.then(() => -1)),
+      ]);
+      expect(blocked).toBe(keys.length);
       expect(order).toEqual([]);
       release.resolve();
       await Promise.all([holder, ...waiters]);
     } finally {
       release.resolve();
-      await holder.catch(() => undefined);
+      // Every session this test started is drained, whatever failed first.
+      await Promise.allSettled([holder, ...waiters]);
     }
     return order;
   };
@@ -150,9 +157,13 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
           expect(await blockedBy(pid, 1)).toBe(1);
           throw CALLBACK_FAILED;
         }).catch((error: unknown) => error);
-        expect(caught).toBe(CALLBACK_FAILED);
-        // The root is still open, and the blocked session now has the key.
-        expect(await other).toBe('free');
+        try {
+          expect(caught).toBe(CALLBACK_FAILED);
+          // The root is still open, and the blocked session now has the key.
+          expect(await other).toBe('free');
+        } finally {
+          await other?.catch(() => undefined);
+        }
       }),
     );
   });

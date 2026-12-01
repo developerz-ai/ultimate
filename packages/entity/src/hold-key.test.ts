@@ -370,6 +370,32 @@ describe('unit · memory · holdKey', () => {
     expect(order).toEqual(['b taken', 'callback ends']);
   });
 
+  test('a hold still waiting when its root rolls back leaves the key free, never stranded', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const release = Promise.withResolvers<void>();
+    const failed = new Error('a sibling failed');
+    const other = inOrg(() =>
+      memoryTransactor().run(async () => {
+        await db.things.holdKey('k');
+        await release.promise;
+      }),
+    );
+    await turn();
+    let hold: Promise<unknown> = Promise.resolve();
+    const rolledBack = await inOrg(() =>
+      memoryTransactor().run(async () => {
+        hold = db.things.holdKey('k').catch((error: unknown) => error);
+        await Promise.all([hold, Promise.reject(failed)]);
+      }),
+    ).catch((error: unknown) => error);
+    expect(rolledBack).toBe(failed);
+    release.resolve();
+    await other;
+    // The wait ends after its root did: refused as a statement on it would be, and the key free.
+    expect(codeOf(await hold)).toBe('X_DB_TRANSACTION_CLOSED');
+    expect(await inOrg(() => db.things.lockKey('k', () => 'free'))).toBe('free');
+  });
+
   test('outside a transaction both are refused', async () => {
     const db = database({ things }, { driver: memoryDriver() });
     const refused = await inOrg(() =>
@@ -398,6 +424,14 @@ describe('unit · memory · holdKey', () => {
 });
 
 describe('unit · the typed handle', () => {
+  test('a hold names no transaction: tx is not one of its options', () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const tx = { id: 'named', onRollback: () => undefined };
+    // @ts-expect-error a hold is taken in the transaction the call runs in, never one it names
+    const named = (): Promise<void> => db.things.holdKey('k', { tx });
+    expect(typeof named).toBe('function');
+  });
+
   test('a hand-written Repo without them answers X_LOCK_UNSUPPORTED', async () => {
     const { holdKey: _holdKey, holdKeys: _holdKeys, ...bare } = memoryRepo(things);
     const table = tableFor(things, bare as Repo<typeof things.$row>);

@@ -3,7 +3,7 @@
 // this layer can say so.
 
 import { lockUnsupported } from './lock-unsupported';
-import type { Repo, RepoOptions, Tx } from './repo';
+import type { HoldOptions, Repo, RepoOptions, Tx } from './repo';
 import type { IdOf } from './types';
 
 export interface TableLocks<Row> {
@@ -54,7 +54,7 @@ export interface TableLocks<Row> {
    * });                                     // BEGIN, lock, update, COMMIT
    * ```
    */
-  holdKey(key: string, options?: RepoOptions): Promise<void>;
+  holdKey(key: string, options?: HoldOptions): Promise<void>;
   /**
    * `holdKey` over several keys, taken in `lockKeys`' sorted order in one statement, so two
    * transactions whose only overlapping keys are these never deadlock, in whatever order they name
@@ -62,7 +62,7 @@ export interface TableLocks<Row> {
    * transactions holding `a` and `b` apiece still wait on each other. An empty list and more than
    * 64 keys are refused.
    */
-  holdKeys(keys: readonly string[], options?: RepoOptions): Promise<void>;
+  holdKeys(keys: readonly string[], options?: HoldOptions): Promise<void>;
 }
 
 /** Called as methods and refused in an `async` body, so a class-shaped driver keeps its `this`. */
