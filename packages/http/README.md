@@ -650,8 +650,13 @@ used to run a regex over `cause`.
 
 A framework code's public keys are not an app's call: they are one reviewed table,
 `problem-meta-framework.ts`, held by its test to a 4xx code and keys an app's declaration could
-carry, none secret-shaped. One row, `As of 2026-11`: `X_METER_EXCEEDED` carries
-`meta: { meter, limit, resetsAt }` (its delay is the `Retry-After` header).
+carry, none secret-shaped. Three rows: `X_METER_EXCEEDED` carries
+`meta: { meter, limit, resetsAt }` (`As of 2026-11`; its delay is the `Retry-After` header), and
+`@ultimat3/mcp`'s two refusals that tell the caller what to send next (`As of 2026-12`, #1588):
+`X_MCP_USER_CONFIRMATION_REQUIRED` carries `meta: { resource, action, retry_with }` and
+`X_MCP_WRONG_TOOL` carries `meta: { resource, action, called, use_tool }`. Every other framework
+code carries nothing, and the redaction rules above hold on these rows too: an undeclared key, a
+value JSON cannot carry, an oversize `meta` and an unclassified 5xx are all dropped.
 
 ### Error classes
 

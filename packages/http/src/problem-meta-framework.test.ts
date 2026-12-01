@@ -56,6 +56,33 @@ describe('FRAMEWORK_PROBLEM_META', () => {
     expect(problemMetaKeysFor('X_METER_EXCEEDED')).toEqual(['meter', 'limit', 'resetsAt']);
   });
 
+  test('names the MCP refusals’ recovery call: the caller’s own call, echoed back', () => {
+    expect(FRAMEWORK_PROBLEM_META.get('X_MCP_USER_CONFIRMATION_REQUIRED')).toEqual([
+      'resource',
+      'action',
+      'retry_with',
+    ]);
+    expect(FRAMEWORK_PROBLEM_META.get('X_MCP_WRONG_TOOL')).toEqual([
+      'resource',
+      'action',
+      'called',
+      'use_tool',
+    ]);
+    expect(problemMetaKeysFor('X_MCP_USER_CONFIRMATION_REQUIRED')).toEqual([
+      'resource',
+      'action',
+      'retry_with',
+    ]);
+  });
+
+  test('only the reviewed rows exist: nothing else a framework package throws carries meta', () => {
+    expect([...FRAMEWORK_PROBLEM_META.keys()].sort()).toEqual([
+      'X_MCP_USER_CONFIRMATION_REQUIRED',
+      'X_MCP_WRONG_TOOL',
+      'X_METER_EXCEEDED',
+    ]);
+  });
+
   test('every other framework code still carries nothing', () => {
     expect(problemMetaKeysFor('X_RATE_LIMITED')).toBeUndefined();
     expect(problemMetaKeysFor('X_BODY_INVALID')).toBeUndefined();
@@ -91,5 +118,50 @@ describe('toProblem, for a framework row', () => {
     });
     expect(JSON.stringify(problem)).not.toContain('tenant-secret-id');
     expect(JSON.stringify(problem)).not.toContain('retryAfterSeconds');
+  });
+
+  const confirmation = (meta: Record<string, unknown>) =>
+    new UltimateError({
+      code: 'X_MCP_USER_CONFIRMATION_REQUIRED',
+      cause: 'crm.update commits only with confirmed_by_user: true; nothing ran',
+      fix: 'delete_resource({ ... confirmed_by_user: true })',
+      meta,
+    });
+
+  test('a confirmation refusal carries the call to retry, and only its declared keys', () => {
+    const retryWith = {
+      resource: 'crm',
+      action: 'update',
+      params: { id: 'c1' },
+      live: true,
+      confirmed_by_user: true,
+    };
+    const doc = toProblem(
+      confirmation({ resource: 'crm', action: 'update', retry_with: retryWith, internal: 'x' }),
+    );
+    expect(doc.status).toBe(428);
+    expect(doc.meta).toEqual({ resource: 'crm', action: 'update', retry_with: retryWith });
+    expect(JSON.stringify(doc)).not.toContain('internal');
+  });
+
+  test('the redaction rules still hold on a framework row: non-JSON and oversize drop the whole meta', () => {
+    const withFunction = toProblem(
+      confirmation({ resource: 'crm', action: 'update', retry_with: { run: () => 1 } }),
+    );
+    expect(withFunction.meta).toBeUndefined();
+    const oversize = toProblem(
+      confirmation({ resource: 'crm', action: 'update', retry_with: { blob: 'x'.repeat(5000) } }),
+    );
+    expect(oversize.meta).toBeUndefined();
+  });
+
+  test('another framework code that carries the same key publishes nothing', () => {
+    const other = new UltimateError({
+      code: 'X_RATE_LIMITED',
+      cause: 'too many requests',
+      fix: 'wait',
+      meta: { retry_with: { confirmed_by_user: true }, resource: 'crm' },
+    });
+    expect(toProblem(other).meta).toBeUndefined();
   });
 });

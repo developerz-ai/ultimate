@@ -215,7 +215,15 @@ confirmed_by_user }` — without `live: true` it answers a preview (the framewor
 only on `confirmed_by_user: true`) replace `manage_resource`, for clients and directories that
 refuse a dispatcher which both reads and writes. A grouped write without an effect fails boot
 (`X_MCP_EFFECT_UNDECLARED`); an action called on the wrong dispatcher is `X_MCP_WRONG_TOOL`
-naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED`.
+naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED`. Both carry the call to make next as
+`meta` (`As of 2026-12`, #1588), in `structuredContent` on the MCP wire and in the problem document
+of an HTTP door that re-raises them: `X_MCP_WRONG_TOOL` has `{ resource, action, called, use_tool }`,
+and `X_MCP_USER_CONFIRMATION_REQUIRED` has `{ resource, action, retry_with }`, where `retry_with` is
+exactly the `delete_resource` arguments to send back (the original call plus
+`confirmed_by_user: true`) and runs as it is. `retry_with` echoes only the caller's own input, and
+leaves `params` out when they hold a field the framework redacts anywhere (`password`, `token`,
+`currentPassword`, ...), are not plain JSON, or exceed 2 KiB: the call is then named without them,
+and the refusal's text says to resend the same params.
 `delete_resource` is the stricter door (`As of 2026-11`): a `write` action sent to it is previewed
 and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter }`
 adds the app's own string fields to the dispatcher envelopes (a `reason`: validated there, handed

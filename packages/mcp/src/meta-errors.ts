@@ -2,7 +2,7 @@
 // Codes and titles are registered in `errors.ts` with the rest of the package's; these classes
 // sit apart only so that file stays under the size ceiling.
 
-import { UltimateError } from '@ultimat3/core';
+import { isRedactedKey, isSecret, UltimateError } from '@ultimat3/core';
 
 /**
  * The one instruction safe on both branches of outcome 1 for a META caller — the twin of
@@ -139,19 +139,65 @@ export class McpWrongToolError extends UltimateError {
   }
 }
 
+/**
+ * The most bytes of the caller's own params a `retry_with` echoes. A problem document is a refusal,
+ * not a payload (`MAX_PROBLEM_META_BYTES` drops a whole `meta` over 4 KiB), so an echo past this is
+ * left out and the rest of the call is still carried.
+ */
+const MAX_ECHO_BYTES = 2048;
+const MAX_ECHO_DEPTH = 8;
+
+/** Whether `value` is plain JSON with no credential-shaped field at any depth. */
+function cleanEcho(value: unknown, depth: number): boolean {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'object' || depth > MAX_ECHO_DEPTH || isSecret(value)) return false;
+  if (Array.isArray(value)) return value.every((item) => cleanEcho(item, depth + 1));
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  return Object.entries(value).every(
+    ([key, item]) => !isRedactedKey(key) && cleanEcho(item, depth + 1),
+  );
+}
+
+/**
+ * The caller's own params, if they are safe to hand back: JSON, small, and with no field the
+ * framework redacts anywhere in them (`isRedactedKey`, the one answer logs and audit rows ask).
+ * Otherwise `undefined`: `retry_with` then names the call without its params, which the fix text
+ * already says to resend. Echoing is the point of the refusal and is of the caller's input alone;
+ * this is the line that keeps a credential they typed from riding a document that is logged,
+ * stored in a transcript or relayed by a door.
+ */
+function echoedParams(params: unknown): Readonly<Record<string, unknown>> | undefined {
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) return undefined;
+  if (!cleanEcho(params, 0)) return undefined;
+  const bytes = new TextEncoder().encode(JSON.stringify(params)).byteLength;
+  return bytes > MAX_ECHO_BYTES ? undefined : (params as Readonly<Record<string, unknown>>);
+}
+
 /** A `delete_resource` commit (`live: true`) without the user's approval. Nothing ran. */
 export class McpUserConfirmationRequiredError extends UltimateError {
-  constructor(input: { resource: string; action: string }) {
+  constructor(input: { resource: string; action: string; params?: unknown }) {
     const call = `delete_resource({ resource: "${input.resource}", action: "${input.action}", params, live: true, confirmed_by_user: true })`;
     super({
       code: 'X_MCP_USER_CONFIRMATION_REQUIRED',
       cause: `${input.resource}.${input.action} commits only with confirmed_by_user: true; nothing ran`,
       fix: `${call}   # once the user approved this change, directly or by authorizing the task that includes it; live: false previews it without running`,
       callerFix: `ask the user to approve ${input.resource}.${input.action}, then call ${call} with the same params`,
+      // `retry_with` is the `delete_resource` call that runs: what the caller sent, plus the
+      // approval. Published through the reviewed row in `@ultimat3/http`'s `FRAMEWORK_PROBLEM_META`.
       meta: {
         resource: input.resource,
         action: input.action,
-        retry_with: { confirmed_by_user: true },
+        retry_with: {
+          resource: input.resource,
+          action: input.action,
+          ...(echoedParams(input.params) === undefined
+            ? {}
+            : { params: echoedParams(input.params) }),
+          live: true,
+          confirmed_by_user: true,
+        },
       },
     });
   }

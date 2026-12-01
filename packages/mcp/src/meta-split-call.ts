@@ -106,7 +106,7 @@ export async function splitCall(
     return host.refuse(
       id,
       action,
-      new McpUserConfirmationRequiredError({ resource, action }),
+      new McpUserConfirmationRequiredError({ resource, action, params: lifted.params }),
       caller,
     );
   }
