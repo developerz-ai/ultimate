@@ -90,6 +90,16 @@ describe('PostgresAuthAdapter — users', () => {
     expect(lastValues()).toEqual([ID]);
   });
 
+  test('findUsersByIds binds the distinct ids as one array and answers in their order', async () => {
+    setup();
+    const other = '00000000-0000-7000-8000-000000000102';
+    client.on('select', { rows: [userRow(), userRow({ id: other, email: 'b@example.test' })] });
+    const users = await adapter.findUsersByIds([other, ID, other]);
+    expect(lastText()).toContain('select * from x_users where id = any($1::uuid[])');
+    expect(lastValues()).toEqual([[other, ID]]);
+    expect(users.map((user) => user.id)).toEqual([other, ID]);
+  });
+
   test('createUser inserts every column and returns the row Postgres stored', async () => {
     setup();
     client.on('insert into x_users', { rows: [userRow({ roles: ['owner'] })] });

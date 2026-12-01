@@ -393,5 +393,7 @@
  * raised 1594 → 1595, measured 1595 (2026-11-28, x design research, metafile walk): `cli/src/messages-design.ts`,
  * the design-research and `x shot --against` rows `messages.ts` spreads into its one catalog, which
  * every role's boot lines read through.
+ * raised 1595 → 1596, measured 1596 (2026-11-30, #1461, serve-graph.test.ts): `auth/src/users-by-ids.ts`,
+ * `findUsersByIds` and its bound, which both shipped auth adapters import through the auth barrel.
  */
-export const SERVING_ROLE_CEILING = 1595;
+export const SERVING_ROLE_CEILING = 1596;

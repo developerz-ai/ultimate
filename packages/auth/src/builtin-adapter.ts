@@ -33,6 +33,7 @@ import {
 import { usersUniqueViolation } from './builtin-adapter-violation';
 import { authWriteFailed } from './errors';
 import { postgresPasskeyStore } from './passkey-postgres';
+import { distinctUserIds, inIdOrder } from './users-by-ids';
 
 /**
  * A patch column is written as `case when <set> then <value> else <column> end` rather than
@@ -94,6 +95,16 @@ export class PostgresAuthAdapter implements AuthAdapter {
   async findUserById(id: string): Promise<AuthUser | null> {
     const row = await this.#db.one<Row>(sql`select * from x_users where id = ${id}`);
     return row === null ? null : toUser(row);
+  }
+
+  /** `= any($1)`: one statement and one parameter however many ids, served by the primary key. */
+  async findUsersByIds(ids: readonly string[]): Promise<readonly AuthUser[]> {
+    const distinct = distinctUserIds(ids);
+    if (distinct.length === 0) return [];
+    const rows = await this.#db.query<Row>(
+      sql`select * from x_users where id = any(${[...distinct]}::uuid[])`,
+    );
+    return inIdOrder(distinct, rows.map(toUser));
   }
 
   async createUser(input: CreateUserInput): Promise<AuthUser> {

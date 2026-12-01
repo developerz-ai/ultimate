@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "70c77f04922cb96d3ddf852e3b24664dbeabb672dbe4f68ad2f227f68cfb63c8",
+  "buildId": "3726f9bd13a3d5063ecb9452b55e46079eebfccb9147f9681d2de70f65675613",
   "tiers": {
     "0": [
       "core",
@@ -713,6 +713,11 @@
     },
     {
       "code": "X_AUTH_SIGN_IN_UNCONFIGURED",
+      "owner": "auth",
+      "at": "packages/auth/src/errors.ts"
+    },
+    {
+      "code": "X_AUTH_USER_IDS_TOO_MANY",
       "owner": "auth",
       "at": "packages/auth/src/errors.ts"
     },
