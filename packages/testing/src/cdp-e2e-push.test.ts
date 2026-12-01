@@ -410,6 +410,47 @@ describe('deliverPush', () => {
     expect(pushes(calls).map((call) => call.params['data'])).toEqual(['long']);
   });
 
+  test('a worker deleted between the wait settling and the send is not pushed to', async () => {
+    const { connection, calls, emit, reported } = fake({
+      serviceWorkers: {
+        registrations: [registration('2', `${ORIGIN}/`)],
+        versions: [version('12', '2', 'activating')],
+      },
+    });
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 2_000 });
+    await session.newTab();
+
+    const delivered = deliverPush(session, { origin: ORIGIN, data: 'x' });
+    await reported('tab-session');
+    // Activated, which settles the wait, then deleted in the same turn, before the call resumes.
+    emit(
+      'ServiceWorker.workerVersionUpdated',
+      { versions: [version('12', '2', 'activated')] },
+      'tab-session',
+    );
+    emit(
+      'ServiceWorker.workerRegistrationUpdated',
+      { registrations: [registration('2', `${ORIGIN}/`, true)] },
+      'tab-session',
+    );
+    await drained();
+    expect(pushes(calls)).toEqual([]);
+    // Its replacement is what the push lands on.
+    emit(
+      'ServiceWorker.workerRegistrationUpdated',
+      { registrations: [registration('5', `${ORIGIN}/`)] },
+      'tab-session',
+    );
+    emit(
+      'ServiceWorker.workerVersionUpdated',
+      { versions: [version('15', '5', 'activated')] },
+      'tab-session',
+    );
+    await delivered;
+
+    expect(pushes(calls).map((call) => call.params['registrationId'])).toEqual(['5']);
+  });
+
   test('a worker found only after the deadline passed is not pushed to', async () => {
     const { connection, calls } = fake({ serviceWorkers: MIXED });
     let clock = 0;

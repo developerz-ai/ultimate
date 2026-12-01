@@ -277,7 +277,17 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
         ? await firstWatcher(deadline, budgetMs)
         : await watcherOn(tabSession, deadline, budgetMs);
     if (watcher === undefined) throw new PushNoActiveWorkerError({ reason: 'no-tab' });
-    const ids = await resolved(watcher, origin, scope, deadline);
+    let ids = await resolved(watcher, origin, scope, deadline);
+    // An update can land between the wait settling and this line running — the worker found may be
+    // deleted or replaced by then. What is sent is what is current; a match gone is waited for again.
+    while (ids.length > 0 && now() <= deadline) {
+      const current = activeOn(watcher, origin, scope);
+      if (current.length > 0) {
+        ids = current;
+        break;
+      }
+      ids = await resolved(watcher, origin, scope, deadline);
+    }
     if (ids.length > 1) {
       const scopes = ids.map((id) => shown(watcher.scopes.get(id) ?? ''));
       throw new PushWorkerAmbiguousError({ origin, scopes });
