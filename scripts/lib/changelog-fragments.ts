@@ -5,7 +5,7 @@
 // read one `[Unreleased]` exactly as before. The release deletes the fragments it promoted.
 
 // why: Bun has no lstat (a symbolic link cannot be told from what it points at) and no listing.
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, type Stats } from 'node:fs';
 // why: Bun has no file-delete API.
 import { rm } from 'node:fs/promises';
 import { CHANGELOG_PATH, isUnreleasedPlaceholder } from './changelog-format';
@@ -170,7 +170,7 @@ export function foldFragments(index: string, fragments: readonly Fragment[]): st
  */
 export async function readFragments(root: string): Promise<readonly Fragment[]> {
   const dir = `${root}/${CHANGES_DIR}`;
-  let entry: ReturnType<typeof lstatSync>;
+  let entry: Stats;
   try {
     entry = lstatSync(dir);
   } catch {
@@ -194,10 +194,7 @@ export async function readFragments(root: string): Promise<readonly Fragment[]> 
 }
 
 /** Why an entry is not read: a link, or not the kind expected (`.changes/` a directory, a note a file). */
-function refusalOf(
-  entry: ReturnType<typeof lstatSync>,
-  kind: 'directory' | 'file' = 'directory',
-): string | undefined {
+function refusalOf(entry: Stats, kind: 'directory' | 'file' = 'directory'): string | undefined {
   if (entry.isSymbolicLink()) {
     return 'it is a symbolic link, which the release would read and delete through';
   }
@@ -236,7 +233,7 @@ export async function removeFragments(
   return kept;
 }
 
-const lstatSafe = (path: string): ReturnType<typeof lstatSync> | undefined => {
+const lstatSafe = (path: string): Stats | undefined => {
   try {
     return lstatSync(path);
   } catch {
