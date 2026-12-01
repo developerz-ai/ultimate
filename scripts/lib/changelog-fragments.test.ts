@@ -1,0 +1,138 @@
+// `.changes/` fragments: one file per change, folded into `[Unreleased]` as the block it would have
+// been, so two pull requests that each add a note never touch one line (#1484).
+
+import { afterAll, describe, expect, test } from 'bun:test';
+import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
+import {
+  type Fragment,
+  foldFragments,
+  fragmentFindings,
+  isFragment,
+  parseFragment,
+  readFragments,
+  removeFragments,
+} from './changelog-fragments';
+import { readChangelogFiles } from './changelog-store';
+import { run } from './run';
+
+const INDEX = (body: string) =>
+  `# Changelog\n\nPreamble.\n\n## [Unreleased]\n\n${body}\n\n## Releases\n\n| Version |\n`;
+
+const fragment = (name: string, text: string): Fragment => ({ path: `.changes/${name}`, text });
+
+const trees = tempTrees();
+afterAll(() => trees.dispose());
+
+describe('parseFragment', () => {
+  test('one heading and its bullets is a fragment', () => {
+    expect(parseFragment(fragment('1-a.md', '### Fixed\n\n- a\n  wrapped\n- b\n'))).toEqual({
+      type: 'Fixed',
+      body: '- a\n  wrapped\n- b',
+    });
+  });
+
+  test.each([
+    ['- no heading\n', 'first line'],
+    ['### Fixes\n\n- a typo in the type\n', 'first line'],
+    ['### Fixed\n\nprose, no bullet\n', 'no `- ` bullet'],
+    ['### Fixed\n\n- a\n\n### Added\n\n- b\n', 'second heading'],
+    ['### Fixed\n\n- a\n\n## 1.0.0\n', 'second heading'],
+  ])('%j is refused: %s', (text, problem) => {
+    const one = parseFragment(fragment('1-a.md', text));
+    expect('problem' in one && one.problem).toContain(problem);
+    const [finding] = fragmentFindings([fragment('1-a.md', text)]);
+    expect(finding?.code).toBe('X_CHANGELOG_FRAGMENT_INVALID');
+    expect(finding?.at).toBe('.changes/1-a.md:1');
+  });
+
+  test('only a markdown file directly under .changes/ is a fragment', () => {
+    expect(isFragment('.changes/1484-x.md')).toBe(true);
+    expect(isFragment('.changes/a/b.md')).toBe(false);
+    expect(isFragment('.changes/README.txt')).toBe(false);
+    expect(isFragment('docs/.changes/x.md')).toBe(false);
+  });
+});
+
+describe('foldFragments', () => {
+  test('no fragment is the index byte for byte', () => {
+    const index = INDEX('### Fixed\n\n- kept   as written');
+    expect(foldFragments(index, [])).toBe(index);
+    expect(foldFragments(index, [fragment('1.md', 'not one')])).toBe(index);
+  });
+
+  test('each under its heading, after what the section held, headings in their order', () => {
+    const folded = foldFragments(INDEX('### Fixed\n\n- held'), [
+      fragment('20-b.md', '### Fixed\n\n- second fix\n'),
+      fragment('3-a.md', '### Fixed\n\n- first fix\n'),
+      fragment('9-c.md', '### Added\n\n- an addition\n'),
+    ]);
+    expect(folded).toBe(
+      INDEX('### Added\n\n- an addition\n\n### Fixed\n\n- held\n- first fix\n- second fix'),
+    );
+  });
+
+  test('the placeholder goes once a fragment is in; prose and other headings stay', () => {
+    expect(
+      foldFragments(INDEX('Nothing yet.'), [fragment('1.md', '### Changed\n\n- a change\n')]),
+    ).toBe(INDEX('### Changed\n\n- a change'));
+    expect(
+      foldFragments(INDEX('Intro line.\n\n### Known\n\n- a gap'), [
+        fragment('1.md', '### Fixed\n\n- a fix\n'),
+      ]),
+    ).toBe(INDEX('Intro line.\n\n### Fixed\n\n- a fix\n\n### Known\n\n- a gap'));
+  });
+
+  test('an index with no [Unreleased] is left alone', () => {
+    expect(foldFragments('# Changelog\n', [fragment('1.md', '### Fixed\n\n- a\n')])).toBe(
+      '# Changelog\n',
+    );
+  });
+});
+
+describe('on disk', () => {
+  test('the store folds what .changes/ holds, and the release removes it', async () => {
+    const tree = { path: trees.make('changelog-fragments-') };
+    await Bun.write(`${tree.path}/CHANGELOG.md`, INDEX('Nothing yet.'));
+    await Bun.write(`${tree.path}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+    const read = await readChangelogFiles(tree.path);
+    expect(read.raw).toBe(INDEX('Nothing yet.'));
+    expect(read.index).toBe(INDEX('### Fixed\n\n- a fix'));
+    expect(read.fragments.map((one) => one.path)).toEqual(['.changes/1-a.md']);
+    await removeFragments(tree.path, read.fragments);
+    expect(await readFragments(tree.path)).toEqual([]);
+  });
+
+  // The acceptance: two branches that each add a note merge with no conflict, and both notes fold.
+  test('two branches that each add a note merge cleanly, and both reach [Unreleased]', async () => {
+    const tree = { path: trees.make('changelog-fragments-git-') };
+    const git = async (...args: string[]): Promise<string> => {
+      const out = await run(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args],
+        {
+          cwd: tree.path,
+          env: TEMP_TREE_GIT_ENV,
+        },
+      );
+      expect({ args, ok: out.ok }).toEqual({ args, ok: true });
+      return out.output;
+    };
+    await git('init', '--quiet', '-b', 'main');
+    await Bun.write(`${tree.path}/CHANGELOG.md`, INDEX('Nothing yet.'));
+    await git('add', '-A');
+    await git('commit', '--quiet', '-m', 'base');
+    for (const [branch, name, line] of [
+      ['left', '10-left.md', '- left fix'],
+      ['right', '11-right.md', '- right fix'],
+    ] as const) {
+      await git('checkout', '--quiet', '-b', branch, 'main');
+      await Bun.write(`${tree.path}/.changes/${name}`, `### Fixed\n\n${line}\n`);
+      await git('add', '-A');
+      await git('commit', '--quiet', '-m', branch);
+    }
+    await git('checkout', '--quiet', 'left');
+    await git('rebase', '--quiet', 'right');
+    expect((await readChangelogFiles(tree.path)).index).toBe(
+      INDEX('### Fixed\n\n- left fix\n- right fix'),
+    );
+  });
+});

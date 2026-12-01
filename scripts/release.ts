@@ -14,6 +14,7 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
+import { removeFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -323,6 +324,9 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
         lines: stamped.written.map((path) => `  wrote     ${path}`),
       };
     }
+    // Promoted into the release file above, so no fragment may stay to be promoted twice. A
+    // rehearsal promotes nothing, so it removes nothing.
+    if (!rehearse) await removeFragments(root, read.fragments);
   }
 
   // AFTER the manifests, never before: all three of these are derived from what the loop above

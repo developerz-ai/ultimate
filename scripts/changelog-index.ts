@@ -19,20 +19,21 @@ if (import.meta.main) {
   const root = repoRoot();
   const read = await readChangelogFiles(root);
   if (flagBool(args, 'write')) {
-    const move = moveReleasedSections(read.index, read.files);
+    // From the file as written: a fragment folded into it would be copied in and then read twice.
+    const move = moveReleasedSections(read.raw, read.files);
     const files = [...read.files, ...move.moved];
     const index = withReleaseTable(move.index, assembleChangelog(move.index, files));
     // Release files first: an index row never links a file that is not there yet.
     for (const file of move.moved) await Bun.write(`${root}/${file.path}`, file.text);
-    if (index !== read.index) await Bun.write(`${root}/${CHANGELOG_PATH}`, index);
+    if (index !== read.raw) await Bun.write(`${root}/${CHANGELOG_PATH}`, index);
     const findings = [...move.findings, ...indexFindings(index, files)];
     report(
       {
         ok: findings.length === 0,
         script: SCRIPT,
-        summary: `${move.moved.length} section(s) moved to docs/changelog/, ${CHANGELOG_PATH} ${index === read.index ? 'unchanged' : 'rewritten'}`,
+        summary: `${move.moved.length} section(s) moved to docs/changelog/, ${CHANGELOG_PATH} ${index === read.raw ? 'unchanged' : 'rewritten'}`,
         findings,
-        data: { moved: move.moved.map((file) => file.path), indexWritten: index !== read.index },
+        data: { moved: move.moved.map((file) => file.path), indexWritten: index !== read.raw },
       },
       args.json,
     );

@@ -353,8 +353,12 @@ appears in the real list by existing on disk, whether or not anyone updates this
 
 ## Ongoing releases (automated)
 
-**`## [Unreleased]` in `CHANGELOG.md` IS the release notes.** Write them there as each change
-lands; step 1 moves that body to `docs/changelog/<version>.md`, adds its row to the index table in
+**`## [Unreleased]` in `CHANGELOG.md` IS the release notes.** Each change writes its note as one
+file, `.changes/<issue>-<slug>.md`: a `### Added`, `### Changed`, `### Deprecated`, `### Removed`,
+`### Fixed`, `### Security` or `### Highlights` line, a blank line, then its bullets — the block it
+would have been under `[Unreleased]`, so two open pull requests never edit one line (#1484). Every
+rule and the release read `[Unreleased]` with the fragments folded in, each under its heading in
+file-name order; one the fold cannot read is `X_CHANGELOG_FRAGMENT_INVALID`. Step 1 moves that body to `docs/changelog/<version>.md`, adds its row to the index table in
 `CHANGELOG.md` and opens a fresh empty `[Unreleased]`. `CHANGELOG.md` is the index, one file per
 release holds its notes; a release section written into the index, or a table row out of step with
 its file, is `X_DOC_CHANGELOG_SECTION_INVALID`, fixed by `bun run scripts/changelog-index.ts --write`.
@@ -417,7 +421,8 @@ up (`X_MAINT_LANE_EXPIRED`).
    `bun run scripts/changelog-check.ts --json`.
 1. `bun run scripts/release.ts --bump patch|minor|major` — bumps every package in lockstep and
    **promotes** `## [Unreleased]` to `docs/changelog/<version>.md`, headed `## X.Y.Z - <date>`, with its
-   row in the `CHANGELOG.md` index and a fresh empty `[Unreleased]`. Commit subjects since the
+   row in the `CHANGELOG.md` index and a fresh empty `[Unreleased]`, and deletes the `.changes/`
+   fragments it promoted. Commit subjects since the
    previous tag are appended **inside** that file under
    `### Commits`. Dry it first: `--bump patch --dry-run --json` computes the promotion, refuses on
    the same findings, names the three writes below, and writes nothing.

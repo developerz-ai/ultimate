@@ -252,6 +252,8 @@ describe('releaseResult · the bump', () => {
   test('the real bump stamps every manifest, repins exact siblings only, and promotes the changelog', async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path, { core: '1.1.0' });
+    // A pending note waits in .changes/ (#1484): promoted with [Unreleased], then removed.
+    await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
     const { deps } = scripted(CLEAN);
     const result = await releaseResult(parseScriptArgs(['--version', '1.3.0']), {
       ...deps,
@@ -269,7 +271,10 @@ describe('releaseResult · the bump', () => {
     const schema = await Bun.file(`${tree.path}/packages/schema/package.json`).json();
     expect(core.version).toBe('1.3.0');
     expect(schema.dependencies).toEqual({ '@ultimat3/core': '1.3.0', other: '^3.0.0' });
-    expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text()).toContain('a thing.');
+    const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
+    expect(notes).toContain('a thing.');
+    expect(notes).toContain('### Fixed\n\n- a fragment fix.');
+    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(false);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
   });
@@ -277,6 +282,7 @@ describe('releaseResult · the bump', () => {
   test('a derived write that fails makes the bump fail, and a rehearsal leaves the changelog alone', async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
+    await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
     const { deps, ran } = scripted(CLEAN);
     const finding = { code: 'X_LOCKFILE_STALE', cause: 'no lockfile', fix: 'bun install' };
     const result = await releaseResult(parseScriptArgs(['--bump', 'minor', '--rehearse']), {
@@ -290,6 +296,7 @@ describe('releaseResult · the bump', () => {
     expect(result.findings).toEqual([finding, finding]);
     expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).exists()).toBe(false);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toBe(INDEX);
+    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(true);
     expect(ran.some((line) => line.startsWith('gh '))).toBe(false);
     const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
     expect(core.version).toBe('1.3.0');

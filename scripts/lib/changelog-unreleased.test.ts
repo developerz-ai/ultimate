@@ -40,6 +40,12 @@ describe('unreleasedGap', () => {
     expect(input({ headIndex: WRITTEN })).toBeUndefined();
   });
 
+  test('a .changes/ fragment this change added answers it, and the fix asks for one', () => {
+    expect(input({ added: ['.changes/1484-cache-bus.md'] })).toBeUndefined();
+    expect(input({ added: ['.changes/nested/x.md'] })?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    expect(input({})?.fix).toContain('add .changes/<issue>-<slug>.md');
+  });
+
   test('a line the base already had is not this change writing one', () => {
     expect(input({ baseIndex: WRITTEN, headIndex: WRITTEN })?.code).toBe(
       'X_CHANGELOG_UNRELEASED_EMPTY',

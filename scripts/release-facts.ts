@@ -74,7 +74,10 @@ export function foldStatPairs(text: string): string {
  * work. Both are history: a rule that read them would demand that the past be rewritten.
  */
 export const skipFactPath = (path: string): boolean =>
-  path.startsWith('docs/plans/') || path.startsWith('docs/changelog/') || path === 'CHANGELOG.md';
+  path.startsWith('docs/plans/') ||
+  path.startsWith('docs/changelog/') ||
+  path === 'CHANGELOG.md' ||
+  path.startsWith('.changes/');
 
 /** A line that pins an OLDER release names its own count — "1.0.0 shipped the 28 packages". */
 const HISTORICAL = /\b\d+\.\d+\.\d+\s+(?:shipped|published|carried|went out|had)\b|\bup from\b/;
