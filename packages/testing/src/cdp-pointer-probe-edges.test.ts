@@ -330,4 +330,121 @@ describe('pointerProbe edge cases', () => {
     );
     expect('blocked' in answer && answer.blocked).toContain('kept moving');
   });
+
+  test('a body whose overflow belongs to the window is not a clip: the page below an overlay is pressed', async () => {
+    // overflow: hidden on <body> propagates to the viewport, but the estimate reads the body's own
+    // 100px box; every point of that estimate is under the overlay, the window's samples are not.
+    const body = pane(
+      'body',
+      { left: 0, top: 0, width: 800, height: 100 },
+      { x: 'hidden', y: 'hidden' },
+    );
+    const veil = node('div', 'veil');
+    const tall: Box = { left: 0, top: 0, width: 100, height: 300 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => tall);
+        el.parentElement = body;
+        return { target: () => el, hit: (_f, t, _x, y) => (y < 100 ? veil : t) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [50, 150] });
+  });
+
+  test('a clip that does not match what the browser shows (a transformed border box) falls back to the window', async () => {
+    // The estimate keeps x 80..120; the overlay is over that strip and the target is clickable at 50.
+    const mirrored = pane(
+      'pane',
+      { left: 80, top: 0, width: 40, height: 100 },
+      { x: 'hidden', y: 'hidden' },
+    );
+    const veil = node('div', 'veil');
+    const around: Box = { left: 0, top: 0, width: 200, height: 40 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => around);
+        el.parentElement = mirrored;
+        return { target: () => el, hit: (_f, t, x) => (x >= 80 ? veil : t) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [50, 10] });
+  });
+
+  test('overflow-clip-margin lets the target show past the pane: the centre outside the estimate is pressed', async () => {
+    const clipped = pane(
+      'pane',
+      { left: 0, top: 0, width: 100, height: 100 },
+      { x: 'clip', y: 'clip' },
+    );
+    const veil = node('div', 'veil');
+    const wide: Box = { left: 0, top: 0, width: 200, height: 40 };
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => wide);
+        el.parentElement = clipped;
+        // Under the overlay everywhere the 100px estimate reaches; the margin shows x >= 90 only.
+        return { target: () => el, hit: (_f, t, x) => (x < 90 ? veil : t) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer).toEqual({ at: [100, 20] });
+  });
+
+  test('a point inside an iframe that is a descendant of the target is not a hit: the click would go into the frame', async () => {
+    const around: Box = { left: 0, top: 0, width: 200, height: 200 };
+    const veil = node('div', 'veil');
+    const frame = node('iframe', 'embed');
+    // The wrapper's middle is covered, its top-left quarter is the iframe, its top-right is the wrapper.
+    const hit = (target: FakeNode, x: number, y: number): FakeNode =>
+      x < 100 && y < 100 ? frame : x > 100 && y < 100 ? target : veil;
+    const answer = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => around);
+        el.contains = (other) => other === el || other === frame;
+        return { target: () => el, hit: (_f, t, x, y) => hit(t, x, y) };
+      },
+      200,
+      '#go',
+      WINDOW,
+    );
+    expect(answer.answer).toEqual({ at: [150, 50] });
+    // The pointer already on the iframe's point does not keep it either.
+    const kept = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => around);
+        el.contains = (other) => other === el || other === frame;
+        return { target: () => el, hit: (_f, t, x, y) => hit(t, x, y) };
+      },
+      200,
+      '#go',
+      WINDOW,
+      [50, 50],
+    );
+    expect(kept.answer).toEqual({ at: [150, 50] });
+  });
+
+  test('when only an iframe is under every point, it is named with the limit', async () => {
+    const around: Box = { left: 0, top: 0, width: 200, height: 200 };
+    const frame = node('iframe', 'embed');
+    const { answer } = await run(
+      (frameOf) => {
+        const el = targetWith(frameOf, () => around);
+        el.contains = (other) => other === el || other === frame;
+        return { target: () => el, hit: () => frame };
+      },
+      100,
+      '#go',
+      WINDOW,
+    );
+    expect('blocked' in answer && answer.blocked).toContain('<iframe#embed>');
+    expect('blocked' in answer && answer.blocked).toContain('not searched');
+  });
 });

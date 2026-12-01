@@ -154,19 +154,31 @@ const SOURCE = `(async (selector, timeoutMs, prefer) => {
         // lands on the target winning.
         const bounds = boundsNow();
         const shown = fragments.map((f) => clipped(f, bounds)).filter(Boolean);
+        // A press lands when the hit is the target or inside it, but not inside an iframe it holds:
+        // the click would go into the frame and the target would never receive it.
+        const lands = (top) => Boolean(top) && (top === el
+          || (el.contains(top) && top.localName !== 'iframe' && top.localName !== 'frame'));
         // Where the pointer already is wins when it still hits the target: a hover handler can
         // cover the middle when the pointer reaches it, and picking a new point each time would
         // chase the page's own response until the timeout.
         let covering;
         if (prefer) {
           const top = document.elementFromPoint(prefer[0], prefer[1]);
-          if (top && (top === el || el.contains(top))) return { at: [prefer[0], prefer[1]] };
+          if (lands(top)) return { at: [prefer[0], prefer[1]] };
         }
-        for (const part of shown.length > 0 ? shown : fragments) {
-          for (const [x, y] of points(part)) {
-            const top = document.elementFromPoint(x, y);
-            if (top && (top === el || el.contains(top))) return { at: [x, y] };
-            if (covering === undefined) covering = top;
+        // The parts are tried clipped by the ancestors first. That clip is an estimate (a body's
+        // overflow belongs to the window, a border box can be transformed, overflow-clip-margin
+        // shows more), so when every point of it misses, the parts clipped by the window alone are
+        // tried too: the hit test, not the estimate, decides what is pressed.
+        const inWindow = fragments.map((f) => clipped(f, { left: 0, top: 0, right: vw, bottom: vh })).filter(Boolean);
+        const passes = shown.length > 0 ? [shown, inWindow] : [fragments];
+        for (const parts of passes) {
+          for (const part of parts) {
+            for (const [x, y] of points(part)) {
+              const top = document.elementFromPoint(x, y);
+              if (lands(top)) return { at: [x, y] };
+              if (covering === undefined) covering = top;
+            }
           }
         }
         why = 'covered by ' + describe(covering);
