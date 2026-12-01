@@ -1,6 +1,11 @@
 // The CA path the live TLS test reads is the same from every worktree of one shared stack.
 import { describe, expect, test } from 'bun:test';
-import { resolveRootCert } from './pg-tls-live-ca';
+import {
+  type Inspect,
+  resolveRootCert,
+  runningComposeWorkingDir,
+  TLS_CONTAINER,
+} from './pg-tls-live-ca-fixture';
 
 const COMPOSE_DIR = '/work/ultimate/docker';
 
@@ -37,5 +42,37 @@ describe('resolveRootCert', () => {
   test('an unset path stays unset', () => {
     expect(resolveRootCert(undefined, COMPOSE_DIR)).toBeUndefined();
     expect(resolveRootCert('', COMPOSE_DIR)).toBe('');
+  });
+});
+
+describe('runningComposeWorkingDir', () => {
+  test('reads the compose working directory label of the TLS container', () => {
+    const asked: string[][] = [];
+    const inspect: Inspect = (argv) => {
+      asked.push([...argv]);
+      return { exitCode: 0, stdout: `${COMPOSE_DIR}\n` };
+    };
+    expect(runningComposeWorkingDir(inspect)).toBe(COMPOSE_DIR);
+    expect(asked[0]?.slice(0, 3)).toEqual(['docker', 'inspect', TLS_CONTAINER]);
+    expect(asked[0]?.at(-1)).toContain('com.docker.compose.project.working_dir');
+  });
+
+  test('no such container, or a container with no label, is nothing running', () => {
+    expect(runningComposeWorkingDir(() => ({ exitCode: 1, stdout: '' }))).toBeUndefined();
+    expect(runningComposeWorkingDir(() => ({ exitCode: 0, stdout: '\n' }))).toBeUndefined();
+  });
+
+  // A machine with no `docker` binary: the spawn itself throws, and the path is used as written.
+  test('a docker binary that cannot be spawned is nothing running', () => {
+    const missing: Inspect = () => {
+      const run = Bun.spawnSync(['x-tls-ca-no-such-binary']);
+      return { exitCode: run.exitCode ?? 1, stdout: run.stdout.toString() };
+    };
+    expect(runningComposeWorkingDir(missing)).toBeUndefined();
+  });
+
+  test('the real docker answers a directory or nothing, never throws', () => {
+    const dir = runningComposeWorkingDir();
+    expect(dir === undefined || dir.length > 0).toBe(true);
   });
 });
