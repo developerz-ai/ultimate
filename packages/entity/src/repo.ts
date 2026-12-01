@@ -30,7 +30,7 @@ export interface Tx {
  * A hold's options: `RepoOptions` without `tx`. A hold is taken in the transaction the call runs
  * in, never one it names, so no driver can lock in one scope and release with another.
  */
-export type HoldOptions = Omit<RepoOptions, 'tx'>;
+export type HoldOptions = Omit<RepoOptions, 'tx'> & { readonly tx?: never };
 
 export interface RepoOptions {
   readonly tx?: Tx;

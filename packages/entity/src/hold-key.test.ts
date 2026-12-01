@@ -17,7 +17,7 @@ import { memoryTransactor } from './memory-transactor';
 import { postgresDriver } from './pg-driver';
 import { tableFor } from './query';
 import { clearRegistry } from './registry';
-import type { Repo } from './repo';
+import type { Repo, RepoOptions } from './repo';
 
 afterAll(() => {
   clearRegistry();
@@ -382,18 +382,23 @@ describe('unit · memory · holdKey', () => {
     );
     await turn();
     let hold: Promise<unknown> = Promise.resolve();
-    const rolledBack = await inOrg(() =>
-      memoryTransactor().run(async () => {
-        hold = db.things.holdKey('k').catch((error: unknown) => error);
-        await Promise.all([hold, Promise.reject(failed)]);
-      }),
-    ).catch((error: unknown) => error);
-    expect(rolledBack).toBe(failed);
-    release.resolve();
-    await other;
-    // The wait ends after its root did: refused as a statement on it would be, and the key free.
-    expect(codeOf(await hold)).toBe('X_DB_TRANSACTION_CLOSED');
-    expect(await inOrg(() => db.things.lockKey('k', () => 'free'))).toBe('free');
+    try {
+      const rolledBack = await inOrg(() =>
+        memoryTransactor().run(async () => {
+          hold = db.things.holdKey('k').catch((error: unknown) => error);
+          await Promise.all([hold, Promise.reject(failed)]);
+        }),
+      ).catch((error: unknown) => error);
+      expect(rolledBack).toBe(failed);
+      release.resolve();
+      await other;
+      // The wait ends after its root did: refused as a statement on it would be, and the key free.
+      expect(codeOf(await hold)).toBe('X_DB_TRANSACTION_CLOSED');
+      expect(await inOrg(() => db.things.lockKey('k', () => 'free'))).toBe('free');
+    } finally {
+      release.resolve();
+      await Promise.allSettled([other, hold]);
+    }
   });
 
   test('outside a transaction both are refused', async () => {
@@ -429,7 +434,17 @@ describe('unit · the typed handle', () => {
     const tx = { id: 'named', onRollback: () => undefined };
     // @ts-expect-error a hold is taken in the transaction the call runs in, never one it names
     const named = (): Promise<void> => db.things.holdKey('k', { tx });
-    expect(typeof named).toBe('function');
+    // Not only a fresh literal: options built as `RepoOptions` with a `tx` are refused too.
+    const options: RepoOptions = { orgId: ORG, tx };
+    // @ts-expect-error a `tx` carried in a variable is refused as a literal one is
+    const carried = (): Promise<void> => db.things.holdKey('k', options);
+    // @ts-expect-error the same for every key at once
+    const carriedKeys = (): Promise<void> => db.things.holdKeys(['k'], options);
+    expect([named, carried, carriedKeys].map((call) => typeof call)).toEqual([
+      'function',
+      'function',
+      'function',
+    ]);
   });
 
   test('a hand-written Repo without them answers X_LOCK_UNSUPPORTED', async () => {

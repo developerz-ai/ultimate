@@ -71,10 +71,14 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
    * cannot count. The budget is an escape so a lock nobody waits on fails by name, never the
    * verdict.
    */
-  const blockedBy = async (holder: number, count: number): Promise<number> => {
+  const blockedBy = async (
+    holder: number,
+    count: number,
+    stop: AbortSignal = new AbortController().signal,
+  ): Promise<number> => {
     const deadline = performance.now() + 5_000;
     let blocked = 0;
-    while (performance.now() < deadline) {
+    while (performance.now() < deadline && !stop.aborted) {
       const rows = await client.query<{ n: number }>(
         sql`select count(*)::int as n from pg_stat_activity
             where ${holder}::int = any(pg_blocking_pids(pid))`,
@@ -102,6 +106,9 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
       }),
     );
     let waiters: Promise<void>[] = [];
+    // Stops the poller when a contender wins the race, so it never queries during teardown.
+    const polling = new AbortController();
+    let poller: Promise<number> = Promise.resolve(0);
     try {
       // A holder that fails before it holds ends the wait with its own error.
       const pid = await Promise.race([held.promise, holder.then(() => Number.NaN)]);
@@ -113,8 +120,9 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
         ),
       );
       // A contender that fails, or finishes unblocked, ends the wait at once: -1 is never a count.
+      poller = blockedBy(pid, keys.length, polling.signal);
       const blocked = await Promise.race([
-        blockedBy(pid, keys.length),
+        poller,
         ...waiters.map((waiter) => waiter.then(() => -1)),
       ]);
       expect(blocked).toBe(keys.length);
@@ -122,9 +130,10 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
       release.resolve();
       await Promise.all([holder, ...waiters]);
     } finally {
+      polling.abort();
       release.resolve();
-      // Every session this test started is drained, whatever failed first.
-      await Promise.allSettled([holder, ...waiters]);
+      // Every session and query this test started is drained, whatever failed first.
+      await Promise.allSettled([poller, holder, ...waiters]);
     }
     return order;
   };
@@ -144,28 +153,36 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
   });
 
   test('taken in a savepoint: held while it runs, released by its rollback, root open', async () => {
-    await inOrg(() =>
-      withTransaction(async () => {
-        let other: Promise<string> | undefined;
-        const caught = await withTransaction(async () => {
-          await db().ledgers.holdKey('undone');
-          const pid = await backendPid();
-          other = outsideTransaction(() =>
-            inOrg(() => db().ledgers.lockKey('undone', () => 'free')),
-          );
-          // Another session is blocked on the key while the savepoint holds it.
-          expect(await blockedBy(pid, 1)).toBe(1);
-          throw CALLBACK_FAILED;
-        }).catch((error: unknown) => error);
-        try {
+    let other: Promise<string> | undefined;
+    try {
+      await inOrg(() =>
+        withTransaction(async () => {
+          const caught = await withTransaction(async () => {
+            await db().ledgers.holdKey('undone');
+            const pid = await backendPid();
+            other = outsideTransaction(() =>
+              inOrg(() => db().ledgers.lockKey('undone', () => 'free')),
+            );
+            // Another session is blocked on the key while the savepoint holds it.
+            expect(await blockedBy(pid, 1)).toBe(1);
+            throw CALLBACK_FAILED;
+          }).catch((error: unknown) => error);
           expect(caught).toBe(CALLBACK_FAILED);
-          // The root is still open, and the blocked session now has the key.
-          expect(await other).toBe('free');
-        } finally {
-          await other?.catch(() => undefined);
-        }
-      }),
-    );
+          // The root is still open, and the blocked session now has the key — within a bound, so a
+          // key the rollback kept fails here instead of hanging on a root that still holds it.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const bound = new Promise<string>((resolve) => {
+            // real-clock: a session parked on a lock this root still holds has no event to wait on.
+            timer = setTimeout(() => resolve('still blocked after the rollback'), 5_000);
+          });
+          expect(await Promise.race([other ?? bound, bound])).toBe('free');
+          clearTimeout(timer);
+        }),
+      );
+    } finally {
+      // Drained once the root has ended, whatever it held.
+      await other?.catch(() => undefined);
+    }
   });
 
   test("a nested lockKey still rolls back a caught throw's writes; the root commits the rest", async () => {

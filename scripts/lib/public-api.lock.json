@@ -3503,7 +3503,7 @@
       "HistoryInit": {"hash":"4f988f3519dbd821","shape":{"kind":"declaration","keyword":"type","head":"4f988f35"}},
       "HistoryRecord": {"hash":"6f0c1347853ce80c","shape":{"kind":"declaration","keyword":"type","head":"6f0c1347"}},
       "HistoryVersion": {"hash":"2f6556106ef4139b","shape":{"kind":"members","head":"9947b3b6","members":{"version":"4e57c805"}}},
-      "HoldOptions": {"hash":"e2d91ab6331d9850","shape":{"kind":"declaration","keyword":"type","head":"e2d91ab6"}},
+      "HoldOptions": {"hash":"cda2b3274d615e67","shape":{"kind":"members","head":"d70b3a51","members":{"tx":"?4099ac89"}}},
       "IdOf": {"hash":"4491a4fe4513119b","shape":{"kind":"declaration","keyword":"type","head":"4491a4fe"}},
       "IndexDef": {"hash":"6cc2f1425d7c7941","shape":{"kind":"members","head":"1f387880","members":{"columns":"f8639a23","concurrently":"?a001763a","expression":"?1fb0a448","include":"?f8639a23","name":"1fb0a448","operatorClass":"?f6c6b38c","order":"?b7c8291d","orders":"?0a71890a","unique":"a001763a","using":"?31ec0415","where":"?1fb0a448"}}},
       "IndexDescription": {"hash":"94a8a22c53fb4657","shape":{"kind":"members","head":"ed153c1a","members":{"columns":"f8639a23","concurrently":"?f4af6dab","expression":"?6c665e22","include":"?abd1b7dc","name":"1fb0a448","operatorClass":"?6ef6ef94","order":"6ddffd0a","orders":"?c9a80a8b","unique":"a001763a","using":"?8f9dc093","where":"c380b02d"}}},
