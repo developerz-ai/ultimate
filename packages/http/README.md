@@ -650,8 +650,20 @@ used to run a regex over `cause`.
 
 A framework code's public keys are not an app's call: they are one reviewed table,
 `problem-meta-framework.ts`, held by its test to a 4xx code and keys an app's declaration could
-carry, none secret-shaped. One row, `As of 2026-11`: `X_METER_EXCEEDED` carries
-`meta: { meter, limit, resetsAt }` (its delay is the `Retry-After` header).
+carry, none secret-shaped. Three rows: `X_METER_EXCEEDED` carries
+`meta: { meter, limit, resetsAt }` (`As of 2026-11`; its delay is the `Retry-After` header), and
+`@ultimat3/mcp`'s two refusals that tell the caller what to send next (`As of 2026-12`, #1588):
+`X_MCP_USER_CONFIRMATION_REQUIRED` carries `meta: { resource, action, retry_with }` and
+`X_MCP_WRONG_TOOL` carries `meta: { resource, action, called, use_tool }`. Every other framework
+code carries nothing. `retry_with` is the caller's own COMPLETE call back: every top-level argument it sent (the
+envelope fields an app's dispatcher declares, a required `ticket` or `project` included), its
+`params`, `live: true` and `confirmed_by_user: true`, so it runs as it is. Each part is left out
+when it holds a field the framework redacts by name at any depth, is not plain JSON, nests deeper
+than eight levels, or pushes the envelope fields and params past 2,048 UTF-8 bytes together
+(params go first); the screen reads names and shapes, never free-text values
+(the preview already returns the same params to the same caller). The redaction rules above hold on
+these rows too: an undeclared key, a
+value JSON cannot carry, an oversize `meta` and an unclassified 5xx are all dropped.
 
 ### Error classes
 

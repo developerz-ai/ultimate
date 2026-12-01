@@ -215,7 +215,21 @@ confirmed_by_user }` — without `live: true` it answers a preview (the framewor
 only on `confirmed_by_user: true`) replace `manage_resource`, for clients and directories that
 refuse a dispatcher which both reads and writes. A grouped write without an effect fails boot
 (`X_MCP_EFFECT_UNDECLARED`); an action called on the wrong dispatcher is `X_MCP_WRONG_TOOL`
-naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED`.
+naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED`. Both carry the call to make next as
+`meta` (`As of 2026-12`, #1588), in `structuredContent` on the MCP wire and in the problem document
+of an HTTP door that re-raises them: `X_MCP_WRONG_TOOL` has `{ resource, action, called, use_tool }`,
+and `X_MCP_USER_CONFIRMATION_REQUIRED` has `{ resource, action, retry_with }`, where `retry_with` is
+exactly the `delete_resource` arguments to send back and runs as it is: every top-level argument
+the caller sent (the envelope fields an app's dispatcher declares with `split.fields`, a required
+`ticket` or `project` included), its `params`, `live: true` and `confirmed_by_user: true`. `retry_with` echoes only the caller's own input. Each part of it (the envelope fields, the params)
+is left out when it holds a field the framework redacts BY NAME anywhere (`password`, `token`,
+`currentPassword`, ...), is not plain JSON, nests deeper than eight levels, or when the envelope
+fields and the params together exceed 2,048 UTF-8 bytes (the params go first): the call is then
+named without it, and the refusal's text says to resend the same
+params. The screen reads names and shapes, never free-text values: a credential typed into a field
+that is not named like one (a `note`) is echoed back to the caller who sent it, as the preview's
+`params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that
+nested field set to `true` in the echo, because the dispatcher reads the nested one first.
 `delete_resource` is the stricter door (`As of 2026-11`): a `write` action sent to it is previewed
 and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter }`
 adds the app's own string fields to the dispatcher envelopes (a `reason`: validated there, handed
