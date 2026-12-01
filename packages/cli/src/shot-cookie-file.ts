@@ -4,7 +4,7 @@
 // 0600 file or a pipe is neither. Read and refused before anything boots; skip blank and `# ` lines.
 
 // why: Bun has no synchronous open, fstat or mode-bits read, and this runs before anything boots.
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { stringField } from '@ultimat3/core';
 import { BadFlagError } from './errors';
 import { quoteArg } from './shell-quote';
@@ -128,8 +128,18 @@ function readOwnerOnly(path: string, io: CookieFileIo): string {
       );
     }
     if (stat.size > MAX_COOKIE_BYTES) return tooLarge(path, fileFix(path));
+    // `ls` reads a path, not this descriptor: the path must name this very file (device and
+    // inode) both before and after it runs, so the list read is the opened file's.
+    const named = (): boolean => {
+      try {
+        const now = lstatSync(path);
+        return now.dev === stat.dev && now.ino === stat.ino;
+      } catch {
+        return false;
+      }
+    };
     // On macOS an access list can grant another user read access to a 0600 file.
-    if (io.hasAcl(path, stat.ino)) {
+    if (!named() || io.hasAcl(path, stat.ino) || !named()) {
       return refuse(
         `${path} has an access list that may grant others read access, or changed since it was opened`,
         aclFix(path),

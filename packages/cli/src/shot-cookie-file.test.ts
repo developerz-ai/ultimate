@@ -2,13 +2,14 @@
 // never sits in the process list. Refusals happen before anything boots and never print a value.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun has no chmod, mkdtemp, recursive remove, symlink, open or read by descriptor.
+// why: Bun has no chmod, mkdtemp, rename, recursive remove, symlink, open or read by descriptor.
 import {
   chmodSync,
   closeSync,
   mkdtempSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -179,6 +180,35 @@ describe('unit · readCookieSources', () => {
     expect(lsShowsAcl('', 42)).toBe(true);
     expect(aclListing('darwin', '-f')).toEqual(['ls', '-ledi', '--', '-f']);
     expect(aclListing('linux', '-f')).toEqual(['ls', '-ldi', '--', '-f']);
+  });
+
+  test('a path that names another file while its access list is read is refused', async () => {
+    const path = fileWith('swapped.txt', `s=${SECRET}\n`);
+    const other = fileWith('other.txt', 'o=1\n');
+    const io = {
+      ...countingReads(),
+      hasAcl: (checked: string) => {
+        renameSync(other, checked);
+        return false;
+      },
+    };
+    const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }, io));
+    expect(error['code']).toBe('X_CLI_BAD_FLAG');
+    expect(String(error['cause'])).toContain('changed since it was opened');
+    const gone = fileWith('gone.txt', `s=${SECRET}\n`);
+    const removed = await thrownBy(() =>
+      readCookieSources(
+        { cookie: undefined, file: gone },
+        {
+          ...countingReads(),
+          hasAcl: (checked: string) => {
+            rmSync(checked);
+            return false;
+          },
+        },
+      ),
+    );
+    expect(String(removed['cause'])).toContain('changed since it was opened');
   });
 
   test('a symbolic link is refused, so the file checked is the file read', async () => {
