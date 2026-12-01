@@ -144,15 +144,23 @@ describe('meta-split: a step that names a door is refused when the call it docum
     expect(codeOf(() => serve([manage]))).toBe('X_MCP_RECIPE_TOOL_UNKNOWN');
   });
 
-  test('a grouped tool by its own name: no meta caller can make that call', () => {
+  test('a grouped tool by its own name still boots, and no meta caller is shown it', async () => {
     const inner = recipe('inner', [step('whoami', {})]);
-    expect(codeOf(() => serve([inner]))).toBe('X_MCP_RECIPE_TOOL_UNKNOWN');
-    expect(causeOf(() => serve([inner]))).toContain('only through read_resource');
+    const viaDoor = recipe('via-door', [
+      step('read_resource', { resource: 'hub', action: 'whoami' }),
+    ]);
+    expect(codeOf(() => serve([inner]))).toBe('booted');
+    expect(codeOf(() => serve([recipe('bad', [step('renameHub', { title: 'x' })])]))).toBe(
+      'X_MCP_RECIPE_EXAMPLE_INVALID',
+    );
+    expect(await listed(serve([inner, viaDoor]), caller('staff'))).toEqual(['via-door']);
   });
 
-  test('a resource describe_resource cannot find', () => {
+  test('a resource describe_resource cannot find, a placeholder beside it or not', () => {
     const lost = recipe('lost', [step('describe_resource', { resources: ['nope'] })]);
     expect(codeOf(() => serve([lost]))).toBe('X_MCP_RECIPE_EXAMPLE_INVALID');
+    const mixed = recipe('mixed', [step('describe_resource', { resources: ['nope', '<other>'] })]);
+    expect(codeOf(() => serve([mixed]))).toBe('X_MCP_RECIPE_EXAMPLE_INVALID');
   });
 });
 
@@ -257,9 +265,15 @@ describe('a per-caller surface: each caller sees the recipes it can follow', () 
 });
 
 describe('the edges of the boot check', () => {
-  test('meta names manage_resource as the way to a grouped tool', () => {
-    const inner = recipe('inner', [step('renameHub', { title: 'Lobby' })]);
-    expect(causeOf(() => serve([inner], 'meta'))).toContain('only through manage_resource');
+  test('a caller’s own recipe through the wrong door is not shown', async () => {
+    const wrong = recipe('wrong', [
+      step('read_resource', { resource: 'hub', action: 'renameHub', params: { title: 'Lobby' } }),
+    ]);
+    const right = recipe('right', [
+      step('write_resource', { resource: 'hub', action: 'renameHub', params: { title: 'Lobby' } }),
+    ]);
+    const server = serve([], 'meta-split', { extraRecipes: () => [wrong, right] });
+    expect(await listed(server, caller('staff'))).toEqual(['right']);
   });
 
   test('a per-caller catalog may add the action or resource the boot lacks', () => {
@@ -273,9 +287,27 @@ describe('the edges of the boot check', () => {
     );
   });
 
-  test('describe_resource is shown to a caller who can see the resource', async () => {
-    const look = recipe('look', [step('describe_resource', { resources: ['hub'] })]);
-    const server = serve([look]);
+  test('describe_resource is shown only to a caller who can see every literal resource', async () => {
+    const staffOnly = {
+      ...tools,
+      audit: {
+        description: 'Staff audit.',
+        input: t.object({}),
+        policy: 'hub:read',
+        destructive: false,
+        visibleTo: ['staff'],
+        handle: () => ({ ok: true }),
+      },
+    } as const;
+    const look = recipe('look', [step('describe_resource', { resources: ['staff', '<other>'] })]);
+    const server = defineAppMcp({
+      name: 'hub',
+      tools: staffOnly,
+      groups: { ...groups, staff: { description: 'Staff.', tools: ['audit'] } },
+      surface: 'meta-split',
+      recipes: [look],
+    }).server;
     expect(await listed(server, caller('staff'))).toEqual(['look']);
+    expect(await listed(server, caller('customer'))).toEqual([]);
   });
 });

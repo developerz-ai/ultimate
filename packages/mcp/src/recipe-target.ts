@@ -3,6 +3,10 @@
  * name, or, on a `'meta'` / `'meta-split'` surface, a door (`list_resources`, `read_resource`, …)
  * whose example is checked against the door's published schema and, when it addresses a boot
  * resource and action, against that action's. Boot checks and per-caller visibility read one rule.
+ * A grouped tool named by itself still boots, as before doors were checked, and is hidden from a
+ * meta caller, who cannot make that call. An address only a per-caller `catalog:` may hold is not
+ * resolved here: listing would run the app's resolver on every `docs` and `resources/list`; the
+ * call itself is still gated, and `replayRecipes` proves it.
  */
 
 import { isJsonObject } from '@ultimat3/core';
@@ -67,10 +71,7 @@ export class RecipeTarget {
 
   /** Every name a step may use, sorted: what an unknown-tool refusal lists. */
   names(): readonly string[] {
-    return [
-      ...this.#doors.keys(),
-      ...[...this.#tools.keys()].filter((n) => this.#byName(n)),
-    ].sort();
+    return [...this.#doors.keys(), ...this.#tools.keys()].sort();
   }
 
   /** The boot verdict on one step's name and example: `undefined` when it holds. */
@@ -82,12 +83,6 @@ export class RecipeTarget {
     if (door !== undefined) return this.#checkDoor(door, example);
     const flat = this.#tools.get(tool);
     if (flat === undefined) return { kind: 'unknown', detail: `names "${tool}"` };
-    if (this.#meta !== undefined && !this.#byName(tool)) {
-      return {
-        kind: 'unknown',
-        detail: `names "${tool}", which this surface runs only through ${doorFor(flat, this.#meta)}`,
-      };
-    }
     if (example === undefined) return undefined;
     return invalid(tool, issuesOf(this.#published(flat.inputSchema), example));
   }
@@ -103,20 +98,16 @@ export class RecipeTarget {
     if (meta !== undefined && surface !== 'flat' && this.#doors.has(tool)) {
       if (!meta.entries(surface).some((entry) => entry.name === tool)) return false;
       if (tool === DESCRIBE_RESOURCE) {
-        const named = staticNames(example?.['resources']);
-        return named === undefined || this.#dynamic || meta.describe(named, caller).ok;
+        const named = literalNames(example?.['resources']);
+        return named.length === 0 || this.#dynamic || meta.describe(named, caller).ok;
       }
       const target = addressed(meta, example);
-      return target === undefined || reachable(target, caller);
+      if (target === undefined) return true;
+      return reachable(target, caller) && wrongDoor(tool, target, meta) === undefined;
     }
     const flat = this.#tools.get(tool);
     if (flat === undefined || !reachable(flat, caller)) return false;
     return surface === 'flat' || meta === undefined || !meta.isGrouped(tool);
-  }
-
-  /** A caller reaches `name` itself on some surface: a flat caller always, a meta one if ungrouped. */
-  #byName(name: string): boolean {
-    return this.#servesFlat || this.#meta === undefined || !this.#meta.isGrouped(name);
   }
 
   #checkDoor(
@@ -129,7 +120,7 @@ export class RecipeTarget {
     const meta = this.#meta;
     if (meta === undefined || door.name === LIST_RESOURCES) return undefined;
     if (door.name === DESCRIBE_RESOURCE) {
-      const named = staticNames(example['resources']) ?? [];
+      const named = literalNames(example['resources']);
       const missing = named.filter((name) => !meta.hasResource(name));
       return missing.length === 0 || this.#dynamic
         ? undefined
@@ -164,14 +155,6 @@ export class RecipeTarget {
     if (arg === undefined || Object.hasOwn(schema.properties ?? {}, arg)) return schema;
     return { ...schema, properties: { ...schema.properties, [arg]: { type: 'string' } } };
   }
-}
-
-/** The door a meta caller reaches a grouped tool through, for the refusal's wording. */
-function doorFor(tool: AnyMcpTool, meta: MetaSurface): string {
-  const effect = effectOf(tool);
-  return meta.servable().includes('meta-split') && effect !== undefined
-    ? toolForEffect(effect)
-    : 'manage_resource';
 }
 
 /** The tool a door step addresses with a literal resource and action, when the boot holds it. */
@@ -223,11 +206,10 @@ function withoutFlags(
 const literal = (value: unknown): string | undefined =>
   typeof value === 'string' && !PLACEHOLDER.test(value) ? value : undefined;
 
-/** A `resources` list of literals, or `undefined` when any entry is a placeholder or not a name. */
-function staticNames(value: unknown): readonly string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const names = value.map(literal);
-  return names.every((name) => name !== undefined) ? (names as string[]) : undefined;
+/** The literal names of a `resources` list: a `"<name>"` placeholder is deferred, never a reason to skip the rest. */
+function literalNames(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(literal).filter((name): name is string => name !== undefined);
 }
 
 /** The schema's refusals of `example`, less those at a `"<name>"` placeholder (any value). */

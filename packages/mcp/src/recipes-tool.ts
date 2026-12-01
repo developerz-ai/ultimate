@@ -1,10 +1,11 @@
 /**
  * `docs` — recipes for clients that ignore resources: `{}` lists (JSON, or a text map grouped by
  * section), `{ name }` / `{ uri }` reads one, `{ q }` inlines the best match or names the nearest.
- * Gated per recipe by the tools it names, so hidden and unknown are one miss, answered with the
- * closest URIs; a caller's own recipes are marked `source: 'caller'`.
+ * Gated per recipe by the tools it names, so hidden and unknown are one miss (an error, or with
+ * `miss: 'closest'` the nearest URIs); a caller's own recipes are marked `source: 'caller'`.
  */
 
+import { renderCauseValue, UltimateError } from '@ultimat3/core';
 import { MAX_QUERY_LENGTH, rankRecipes } from './recipe-search';
 import type { RecipeTarget } from './recipe-target';
 import type { McpRecipe } from './recipes';
@@ -38,6 +39,12 @@ export interface DocsToolOptions {
    * text, one `# <section>` heading per section, then one `<uri>  <title>` line per recipe.
    */
   readonly index?: 'json' | 'map';
+  /**
+   * A `{ name }` / `{ uri }` miss. `'error'` (default): `X_MCP_TOOL_UNKNOWN`, pointing at `docs({})`.
+   * `'closest'`: a text answer, `No doc at that URI. Closest:` (`No doc named "<name>".` for a
+   * name) with up to three URIs this caller can read, then `Full list: docs({})`.
+   */
+  readonly miss?: 'error' | 'closest';
 }
 
 /** One recipe this caller may follow, and where it came from. */
@@ -109,8 +116,10 @@ export function recipesTool(
       if (named !== undefined) {
         const uri = uriOfKey(named);
         const found = visible.find((entry) => uriOf(entry.recipe) === uri);
-        if (found === undefined)
+        if (found === undefined) {
+          if (options.miss !== 'closest') throw notFound(named);
           return text(missed(visible, named, typeof args['name'] === 'string'));
+        }
         return text(renderRecipe(found.recipe));
       }
       if (typeof args['q'] === 'string' && args['q'].trim() !== '') {
@@ -177,8 +186,18 @@ function answerQuery(visible: readonly SourcedRecipe[], q: string): string {
 
 const text = (body: string): McpToolResult => ({ content: [{ type: 'text', text: body }] });
 
+/** One answer for hidden and unknown, so a name cannot be probed into existence. */
+function notFound(name: string): UltimateError {
+  return new UltimateError({
+    code: 'X_MCP_TOOL_UNKNOWN',
+    cause: `no recipe named ${renderCauseValue(name)} for this caller`,
+    fix: 'docs({})   # lists the recipes this caller can follow',
+    callerFix: 'docs({})   # lists the recipes this caller can follow',
+  });
+}
+
 /**
- * A miss is an answer, not an error: the closest URIs this caller can read, then the full list.
+ * `miss: 'closest'`: a miss is an answer, not an error — the closest URIs this caller can read, then the full list.
  * Ranked over the visible recipes only, so hidden and unknown are one answer and nothing is probed.
  */
 function missed(visible: readonly SourcedRecipe[], asked: string, byName: boolean): string {

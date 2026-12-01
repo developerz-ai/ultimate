@@ -109,8 +109,8 @@ describe('docs({ uri }) matches the URI as written', () => {
   test('docs://recipes/<section>/<name> is not another section’s recipe', async () => {
     const server = serve([errors]);
     expect(await docsText(server, { uri: 'docs://ref/errors' })).toStartWith('# Errors');
-    expect(await docsText(server, { uri: 'docs://recipes/ref/errors' })).toBe(
-      'No doc at that URI. Closest:\n- docs://ref/errors  Errors\nFull list: docs({})\n',
+    expect(await docsText(server, { uri: 'docs://recipes/ref/errors' })).toContain(
+      'X_MCP_TOOL_UNKNOWN',
     );
   });
 
@@ -207,7 +207,7 @@ describe('the reserved-URI fix', () => {
   });
 });
 
-describe('docs: a miss answers the closest URIs, never an error', () => {
+describe("docs({ miss: 'closest' }): a miss answers the closest URIs, never an error", () => {
   const named = (name: string, title: string): McpRecipe =>
     recipeFromMarkdown(name, `# ${title}\n\nAbout ${title}.\n`);
   const many = [
@@ -216,9 +216,10 @@ describe('docs: a miss answers the closest URIs, never an error', () => {
     named('void-an-invoice', 'Void an invoice'),
     named('rename-a-team', 'Rename a team'),
   ];
+  const closest = { miss: 'closest' } as const;
 
   test('at most three, then the full list, by URI and by name alike', async () => {
-    const server = serve(many);
+    const server = serve(many, closest);
     const byUri = await docsText(server, { uri: 'docs://recipes/an-invoice' });
     expect(byUri).toStartWith('No doc at that URI. Closest:\n- docs://recipes/');
     expect(byUri.split('\n').filter((line) => line.startsWith('- '))).toHaveLength(3);
@@ -229,20 +230,59 @@ describe('docs: a miss answers the closest URIs, never an error', () => {
     );
   });
 
-  test('with nothing visible, only the full list', async () => {
-    const hidden = (who: McpCaller) =>
-      runWithContext(ctxOf({}), () =>
-        defineAppMcp({ tools, extraRecipes: () => [] }).server.handle(
-          {
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: { name: 'docs', arguments: { uri: 'docs://recipes/x' } },
-          },
-          who,
-        ),
-      );
-    const answer = await hidden(caller('a2'));
+  test('never offers a recipe hidden from the caller', async () => {
+    const gated = {
+      ...tools,
+      voidInvoice: {
+        description: 'Void an invoice.',
+        input: t.object({ number: t.string }),
+        policy: 'invoice:void',
+        effect: 'delete',
+        handle: () => ({ ok: true }),
+      },
+    } as const;
+    const hidden: McpRecipe = {
+      name: 'void-an-invoice',
+      title: 'Void an invoice',
+      description: 'Staff only.',
+      steps: [{ tool: 'voidInvoice', why: 'void it' }],
+    };
+    const server = defineAppMcp({
+      tools: gated,
+      scopes: { 'invoice:read': ['findInvoice'], 'invoice:void': ['voidInvoice'] },
+      recipes: [hidden, named('read-an-invoice', 'Read an invoice')],
+      docsTool: closest,
+    }).server;
+    const answer = await runWithContext(ctxOf({}), () =>
+      server.handle(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'docs', arguments: { uri: 'docs://recipes/void-an-invoice' } },
+        },
+        { ...caller('a1'), scopes: new Set(['invoice:read']) },
+      ),
+    );
+    const text =
+      (answer?.result as { content: { text: string }[] } | undefined)?.content[0]?.text ?? '';
+    expect(text).toBe(
+      'No doc at that URI. Closest:\n- docs://recipes/read-an-invoice  Read an invoice\nFull list: docs({})\n',
+    );
+  });
+
+  test('with nothing visible, only the full list, as a result', async () => {
+    const answer = await runWithContext(ctxOf({}), () =>
+      defineAppMcp({ tools, extraRecipes: () => [], docsTool: closest }).server.handle(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'docs', arguments: { uri: 'docs://recipes/x' } },
+        },
+        caller('a2'),
+      ),
+    );
     const result = answer?.result as { content: { text: string }[]; isError?: boolean };
     expect(result.isError).toBeUndefined();
     expect(result.content[0]?.text).toBe('No doc at that URI.\nFull list: docs({})\n');
@@ -257,13 +297,16 @@ describe('docs: a caller’s own recipe carries its source label', () => {
     label: 'from ben',
     steps: [],
   };
-  const mine: McpRecipe = { ...theirs, name: 'my-runbook', title: 'My runbook' };
-  const { label: _dropped, ...unlabelled } = mine;
+  const mine: McpRecipe = {
+    name: 'my-runbook',
+    title: 'My runbook',
+    description: 'Mine.',
+    steps: [],
+  };
   const server = (docsTool: DocsToolOptions) =>
-    defineAppMcp({ tools, recipes: [errors], extraRecipes: () => [theirs, unlabelled], docsTool })
-      .server;
+    defineAppMcp({ tools, recipes: [errors], extraRecipes: () => [theirs, mine], docsTool }).server;
 
-  test('in the map, the JSON index and a search', async () => {
+  test('in the map, the JSON index, a miss and a search', async () => {
     const map = await docsText(server({ index: 'map' }), {});
     expect(map).toContain('docs://recipes/team-runbook  Team runbook (from ben)');
     expect(map).toContain('docs://recipes/my-runbook  My runbook (yours)');
@@ -275,8 +318,10 @@ describe('docs: a caller’s own recipe carries its source label', () => {
       label: 'from ben',
     });
     expect(rows.find((row) => row['name'] === 'my-runbook')).not.toHaveProperty('label');
-    expect(await docsText(server({}), { uri: 'docs://recipes/runbook' })).toContain(
-      'Team runbook (from ben)',
-    );
+    expect(
+      await docsText(server({ miss: 'closest' }), { uri: 'docs://recipes/runbook' }),
+    ).toContain('Team runbook (from ben)');
+    const search = await docsText(server({}), { q: 'runbook' });
+    expect(search).toContain("- docs({ name: 'team-runbook' }) — Team runbook (from ben)");
   });
 });

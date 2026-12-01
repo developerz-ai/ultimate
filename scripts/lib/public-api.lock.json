@@ -5049,7 +5049,7 @@
       "DevHost": {"hash":"b2d6f4329b5e4705","shape":{"kind":"declaration","keyword":"type","head":"b2d6f432"}},
       "DevIntrospection": {"hash":"53b0259da540af2c","shape":{"kind":"members","head":"48879ee6","members":{"actions":"87d27dd5","entities":"87d27dd5","jobInspect":"08f590a7","jobs":"87d27dd5","policies":"87d27dd5","queries":"87d27dd5","routes":"87d27dd5"}}},
       "DevMcpServerInput": {"hash":"b3b58ff8b4feed61","shape":{"kind":"members","head":"c81dd745","members":{"host":"1067a16f","resources":"?5f191b96"}}},
-      "DocsToolOptions": {"hash":"ee832d57a5746b0c","shape":{"kind":"members","head":"10bfccd4","members":{"description":"?1fb0a448","index":"?8a6a5fa4"}}},
+      "DocsToolOptions": {"hash":"51bac62ac9a5aac4","shape":{"kind":"members","head":"10bfccd4","members":{"description":"?1fb0a448","index":"?8a6a5fa4","miss":"?d65d9655"}}},
       "ErrorExplanation": {"hash":"df84b894946d26cd","shape":{"kind":"members","head":"8c4d8500","members":{"cause":"1fb0a448","code":"1fb0a448","docs":"1fb0a448","fix":"1fb0a448"}}},
       "ExtraRecipes": {"hash":"5626497c2aed0946","shape":{"kind":"function","head":"21dbe4ee","params":["2e947f74"],"returns":"83552e31"}},
       "FrameworkResourceProviders": {"hash":"c4385bcc28cb5f07","shape":{"kind":"members","head":"b0d81423","members":{"manifest":"?1a1ba788","openapi":"?1a1ba788","routes":"?1a1ba788","schema":"?1a1ba788","scope":"?1fb0a448","visibleTo":"?c5f4dce7"}}},
