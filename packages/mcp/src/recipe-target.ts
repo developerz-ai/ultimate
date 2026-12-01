@@ -1,12 +1,6 @@
 /**
- * What a recipe step may name, on the surface this server SERVES: a tool a caller reaches by its
- * name, or, on a `'meta'` / `'meta-split'` surface, a door (`list_resources`, `read_resource`, …)
- * whose example is checked against the door's published schema and, when it addresses a boot
- * resource and action, against that action's. Boot checks and per-caller visibility read one rule.
- * A grouped tool named by itself still boots, as before doors were checked, and is hidden from a
- * meta caller, who cannot make that call. An address only a per-caller `catalog:` may hold is not
- * resolved here: listing would run the app's resolver on every `docs` and `resources/list`; the
- * call itself is still gated, and `replayRecipes` proves it.
+ * What a recipe step may name, on the surface the server SERVES: a tool by name, or a meta door
+ * checked against its published schema and, for a literal resource and action, that action's.
  */
 
 import { isJsonObject } from '@ultimat3/core';
@@ -45,6 +39,12 @@ export interface RecipeTargetInput {
 /** `live` and `confirmed_by_user` ride `delete_resource`'s params too, and are lifted off them. */
 const DOOR_FLAGS: readonly string[] = ['live', 'confirmed_by_user'];
 
+/**
+ * Boot checks and per-caller visibility read this one rule. A grouped tool named by itself still
+ * boots, as before doors were checked, and is hidden from a meta caller, who cannot make that call.
+ * An address only a per-caller `catalog:` may hold is not resolved: listing would run the app's
+ * resolver on every `docs` and `resources/list`; the call is still gated, `replayRecipes` proves it.
+ */
 export class RecipeTarget {
   readonly #tools: ReadonlyMap<string, AnyMcpTool>;
   readonly #meta: MetaSurface | undefined;
