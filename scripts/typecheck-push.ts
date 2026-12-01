@@ -6,11 +6,12 @@
 // `bun.lock` — changes what every project compiles to, so it runs the whole check, as does a push
 // lefthook could name no files for.
 //
-//   bun run scripts/typecheck-push.ts [<pushed file>…]
+//   bun run scripts/typecheck-push.ts              # as the pre-push hook: git's push lines on stdin
+//   bun run scripts/typecheck-push.ts <file>…      # by hand: these files
 
 import { readWorkspaceGraph, type WorkspaceNode } from '../packages/cli/src/workspace-graph';
 import { writeErrorLine } from '../packages/cli/src/write-line';
-import { repoRoot } from './lib/run';
+import { repoRoot, run } from './lib/run';
 
 /** `typecheck-locked.ts`'s own bound on a cold `tsc -b`, and a minute for its lock and ledger. */
 const PUSH_TYPECHECK_TIMEOUT_MS = 31 * 60_000;
@@ -60,11 +61,13 @@ export function pushTypecheck(
   const seeds = new Set<string>();
   const looseHit = new Set<string>();
   for (const path of files) {
+    // Prose and config first: a workspace's README is still no source of its project.
+    if (OUTSIDE_BUILD.test(path)) continue;
     const node = owner(graph, path);
     const project = loose.find((dir) => path.startsWith(`${dir}/`));
     if (node !== undefined) seeds.add(node.name);
     else if (project !== undefined) looseHit.add(project);
-    else if (!OUTSIDE_BUILD.test(path)) return { mode: 'full', why: `${path} is a root file` };
+    else return { mode: 'full', why: `${path} is a root file` };
   }
   const reached = withDependents(graph, seeds);
   // A nested workspace (an app's `apps/web`) is built by the referenced project it sits in.
@@ -84,6 +87,47 @@ export function pushTypecheck(
   return projects.length === 0 ? { mode: 'none' } : { mode: 'scoped', projects };
 }
 
+/** A tsconfig's text as tsc reads it: comments and trailing commas allowed; unreadable is none. */
+export function readTsconfig(text: string): unknown {
+  try {
+    return Bun.JSONC.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** All-zero: the remote side of a pre-push line for a branch the remote does not have yet. */
+const NO_COMMIT = /^0+$/;
+
+/** How a git command is run here: argv in, its output and whether it succeeded out. */
+export type Git = (
+  argv: readonly string[],
+) => Promise<{ readonly ok: boolean; readonly output: string }>;
+
+/**
+ * The files a push carries, from the lines git hands a pre-push hook on stdin
+ * (`<local ref> <local sha> <remote ref> <remote sha>`): each pushed tip diffed against what the
+ * remote holds, or against its merge base with `origin/main` for a branch the remote lacks. A
+ * deletion carries nothing. `undefined` when a diff cannot be read: the caller then builds all.
+ */
+export async function pushedFiles(stdin: string, git: Git): Promise<readonly string[] | undefined> {
+  const files = new Set<string>();
+  for (const line of stdin.split('\n')) {
+    const [, local, , remote] = line.trim().split(/\s+/);
+    if (local === undefined || remote === undefined || NO_COMMIT.test(local)) continue;
+    let base = remote;
+    if (NO_COMMIT.test(remote)) {
+      const merge = await git(['git', 'merge-base', local, 'origin/main']);
+      if (!merge.ok) return undefined;
+      base = merge.output.trim();
+    }
+    const diff = await git(['git', 'diff', '--name-only', '--no-renames', base, local]);
+    if (!diff.ok) return undefined;
+    for (const path of diff.output.split('\n')) if (path.trim() !== '') files.add(path.trim());
+  }
+  return [...files];
+}
+
 /** The project directories the root `tsconfig.json` references, `./` dropped. */
 export function referencedProjects(tsconfig: unknown): readonly string[] {
   if (typeof tsconfig !== 'object' || tsconfig === null) return [];
@@ -98,10 +142,18 @@ export function referencedProjects(tsconfig: unknown): readonly string[] {
 
 if (import.meta.main) {
   const root = repoRoot();
+  // lefthook hands git's pre-push lines on stdin (`use_stdin`): never a `{push_files}` argument,
+  // which lefthook drops the whole command for when it is empty — a push with no named file.
+  const named = Bun.argv.slice(2);
+  // A terminal is a person, not git: with nothing named and nothing piped, the whole build.
+  const stdin =
+    named.length > 0 || process.stdin.isTTY ? '' : await new Response(Bun.stdin.stream()).text();
+  const files =
+    named.length > 0 ? named : await pushedFiles(stdin, (argv) => run(argv, { cwd: root }));
   const plan = pushTypecheck(
     await readWorkspaceGraph(root),
-    referencedProjects(await Bun.file(`${root}/tsconfig.json`).json()),
-    Bun.argv.slice(2),
+    referencedProjects(readTsconfig(await Bun.file(`${root}/tsconfig.json`).text())),
+    files ?? [],
   );
   if (plan.mode === 'none') {
     writeErrorLine('typecheck-push: no tsc project reads the pushed files; CI runs the full check');

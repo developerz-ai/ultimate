@@ -22,7 +22,8 @@ pre-push:
     # Scoped to the pushed files' projects and their dependents; a root file runs the whole build,
     # and CI's full typecheck is the verdict either way (`scripts/typecheck-push.ts`, #1486).
     typecheck:
-      run: bun run scripts/typecheck-push.ts {push_files}
+      run: bun run scripts/typecheck-push.ts
+      use_stdin: true
       skip: [merge, rebase]
     test-typecheck:
       run: bun run scripts/test-typecheck-gate.ts

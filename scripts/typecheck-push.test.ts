@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readWorkspaceGraph } from '../packages/cli/src/workspace-graph';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
-import { pushTypecheck, referencedProjects } from './typecheck-push';
+import { pushedFiles, pushTypecheck, readTsconfig, referencedProjects } from './typecheck-push';
 
 const node = (name: string, dir: string, dependencies: readonly string[] = []) => ({
   name,
@@ -87,6 +87,11 @@ describe('pushTypecheck', () => {
     ).toEqual({ mode: 'none' });
   });
 
+  test('a README or doc inside a workspace, or in scripts/, builds nothing', () => {
+    expect(pushTypecheck(GRAPH, REFERENCED, ['packages/db/README.md'])).toEqual({ mode: 'none' });
+    expect(pushTypecheck(GRAPH, REFERENCED, ['scripts/README.md'])).toEqual({ mode: 'none' });
+  });
+
   test('a root script builds the scripts project alone', () => {
     expect(pushTypecheck(GRAPH, REFERENCED, ['scripts/x.ts', 'wiki/B.md'])).toEqual({
       mode: 'scoped',
@@ -95,12 +100,82 @@ describe('pushTypecheck', () => {
   });
 });
 
+describe("the pushed files, from git's pre-push lines", () => {
+  const ZERO = '0'.repeat(40);
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  const answering =
+    (answers: Readonly<Record<string, string | undefined>>, asked: string[] = []) =>
+    async (argv: readonly string[]) => {
+      const line = argv.join(' ');
+      asked.push(line);
+      const output = answers[line];
+      return { ok: output !== undefined, output: output ?? 'fatal' };
+    };
+
+  test('an update is diffed against the remote tip', async () => {
+    const git = answering({
+      [`git diff --name-only --no-renames ${B} ${A}`]: 'packages/db/a.ts\n',
+    });
+    expect(await pushedFiles(`refs/heads/x ${A} refs/heads/x ${B}\n`, git)).toEqual([
+      'packages/db/a.ts',
+    ]);
+  });
+
+  test('a new branch is diffed against its merge base with origin/main', async () => {
+    const git = answering({
+      [`git merge-base ${A} origin/main`]: `${B}\n`,
+      [`git diff --name-only --no-renames ${B} ${A}`]: 'scripts/x.ts\n',
+    });
+    expect(await pushedFiles(`refs/heads/x ${A} refs/heads/x ${ZERO}\n`, git)).toEqual([
+      'scripts/x.ts',
+    ]);
+  });
+
+  test('a deletion carries nothing; no line names no file, which is the whole build', async () => {
+    const asked: string[] = [];
+    expect(await pushedFiles(`(delete) ${ZERO} refs/heads/x ${B}\n`, answering({}, asked))).toEqual(
+      [],
+    );
+    expect(asked).toEqual([]);
+    expect(pushTypecheck(GRAPH, REFERENCED, [])).toMatchObject({ mode: 'full' });
+  });
+
+  test('a diff git cannot read is undefined, and the caller builds everything', async () => {
+    expect(await pushedFiles(`refs/heads/x ${A} refs/heads/x ${B}\n`, answering({}))).toBe(
+      undefined,
+    );
+  });
+});
+
+describe('the hook', () => {
+  // lefthook drops a command whose `{push_files}` expands to nothing, so the planner's "no file
+  // named is the whole build" would never run: the hook reads git's lines on stdin instead.
+  test('runs the planner with no file placeholder, on stdin', async () => {
+    const text = await Bun.file(`${repoRoot()}/lefthook.yml`).text();
+    const block = text.slice(text.indexOf('    typecheck:'), text.indexOf('    test-typecheck:'));
+    expect(block).toContain('run: bun run scripts/typecheck-push.ts\n');
+    expect(block).toContain('use_stdin: true');
+    expect(block).not.toContain('{push_files}');
+  });
+});
+
+describe('the root tsconfig, read as tsc reads it', () => {
+  test('a comment and a trailing comma are tsconfig, not an error', () => {
+    const text = '{\n  // why\n  "references": [{ "path": "./packages/core" },],\n}\n';
+    expect(referencedProjects(readTsconfig(text))).toEqual(['packages/core']);
+    expect(readTsconfig('{ not json')).toBeUndefined();
+  });
+});
+
 describe('on this repository', () => {
   test(
     'every referenced project but scripts/ is a workspace, and a change to core is not the whole build',
     async () => {
       const root = repoRoot();
-      const referenced = referencedProjects(await Bun.file(`${root}/tsconfig.json`).json());
+      const referenced = referencedProjects(
+        readTsconfig(await Bun.file(`${root}/tsconfig.json`).text()),
+      );
       const graph = await readWorkspaceGraph(root);
       expect(referenced.length).toBeGreaterThan(20);
       const loose = referenced.filter((dir) => !graph.some((one) => one.dir === dir));
