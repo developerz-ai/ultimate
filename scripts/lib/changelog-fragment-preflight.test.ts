@@ -2,7 +2,7 @@
 // blob git holds, or one a sticky `.changes/` would not let this user remove) and the committed
 // text each verified one folds as; and the archive the promoted notes go to, made before the bump.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun has no chmod API.
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
@@ -13,7 +13,9 @@ import {
   stickyRefusals,
 } from './changelog-fragment-preflight';
 import { type Fragment, readFragments } from './changelog-fragments';
-import { repoRoot, run } from './run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from './run';
+
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const fragment = (name: string, text: string): Fragment => ({ path: `.changes/${name}`, text });
 

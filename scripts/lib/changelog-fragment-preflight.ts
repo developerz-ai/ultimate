@@ -3,7 +3,7 @@
 // committed text each verified one folds as. `changelog-fragment-release.ts` is the second act.
 
 // why: Bun has no access check, no temp directory, no rmdir.
-import { accessSync, constants, mkdtempSync, rmdirSync, type Stats } from 'node:fs';
+import { accessSync, constants, mkdirSync, rmdirSync, type Stats } from 'node:fs';
 import {
   CHANGES_DIR,
   errorCode,
@@ -217,9 +217,10 @@ export function reserveArchive(root: string, version: string): FragmentArchive {
       ),
     ],
   });
-  let path: string;
+  // A name of its own, made exclusively: `mkdirSync` fails on one already there, never reuses it.
+  const path = `${root}/${CHANGES_DIR}.released-v${version}-${String(process.pid)}-${String(Date.now())}`;
   try {
-    path = mkdtempSync(`${root}/${CHANGES_DIR}.released-v${version}-`);
+    mkdirSync(path, { mode: 0o700 });
   } catch (error) {
     return refused(`${CHANGES_DIR}.released-v${version}-* was not made (${errorCode(error)})`);
   }
