@@ -63,7 +63,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | repository scripts | [Error-Codes-scripts](Error-Codes-scripts) | 364 |
 | `@ultimat3/seo` | [Error-Codes-seo](Error-Codes-seo) | 11 |
 | `@ultimat3/storage` | [Error-Codes-storage](Error-Codes-storage) | 31 |
-| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 83 |
+| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 85 |
 | `@ultimat3/time` | [Error-Codes-time](Error-Codes-time) | 8 |
 | `@ultimat3/ui` | [Error-Codes-ui](Error-Codes-ui) | 7 |
 
@@ -1375,6 +1375,8 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_TEST_PORT_PROBED | [scripts](Error-Codes-scripts) |
 | X_TEST_PORT_PROBE_PIN_STALE | [scripts](Error-Codes-scripts) |
 | X_TEST_PROPERTY_FAILED | [testing](Error-Codes-testing) |
+| X_TEST_PUSH_NO_ACTIVE_WORKER | [testing](Error-Codes-testing) |
+| X_TEST_PUSH_WORKER_AMBIGUOUS | [testing](Error-Codes-testing) |
 | X_TEST_REAL_SLEEP | [scripts](Error-Codes-scripts) |
 | X_TEST_REAL_SLEEP_PIN_STALE | [scripts](Error-Codes-scripts) |
 | X_TEST_REAL_SLEEP_UNSCANNED | [scripts](Error-Codes-scripts) |

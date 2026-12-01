@@ -80,7 +80,10 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
   // Reading order is the order on screen: the controller's view, a pending move's preview included.
   const select = selectionControls<T>(
     selectionOf,
-    () => controller.view().flatMap((group) => group.items.map(input.itemKey)),
+    () =>
+      controller
+        .view()
+        .flatMap((group) => group.items.map((item) => ({ key: input.itemKey(item), item }))),
     () => true,
   );
   /**

@@ -7,6 +7,7 @@ import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { E2eTab } from './cdp-e2e-page';
 import { cdpE2eTab } from './cdp-e2e-page';
+import { pushDelivery } from './cdp-e2e-push';
 import { isNetworkProbe, networkAgrees } from './cdp-network-probe';
 import { offlineScripts } from './cdp-offline-script';
 import { registerSessionPort } from './cdp-ports';
@@ -99,6 +100,14 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     // The switch's own proof, not the app's traffic: a test that counts requests never sees it.
     if (isNetworkProbe(field(request, 'url') ?? '')) return;
     requests.push(`${field(request, 'method') ?? '?'} ${field(request, 'url') ?? ''}`);
+  });
+  // A closed tab is forgotten when the browser says so: every later call would probe it for nothing.
+  connection.on('Target.detachedFromTarget', (params) => {
+    const session = field(params, 'sessionId');
+    if (session === undefined) return;
+    sessions.delete(session);
+    pageSessions.delete(session);
+    for (const [targetId, known] of pages) if (known === session) pages.delete(targetId);
   });
   connection.on('Target.attachedToTarget', (params) => {
     const session = field(params, 'sessionId');
@@ -365,10 +374,16 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     sockets: () => [...sockets],
     requests: () => [...requests],
   };
-  // What `newBrowserContext(session)` drives: a tab opened into another profile, attached as these.
+  // What `newBrowserContext(session)` drives: a tab opened into another profile, attached as these;
+  // and what `deliverPush(session, { origin, data })` does, watching registrations from its first call.
   registerSessionPort(handle, {
     connection,
     openTab: (browserContextId) => openTab(browserContextId),
+    deliverPush: pushDelivery({
+      connection,
+      pageSessions: () => [...pages.values()],
+      timeoutMs: options.loadTimeoutMs,
+    }),
   });
   return handle;
 }
