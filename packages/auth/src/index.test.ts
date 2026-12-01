@@ -38,6 +38,12 @@ describe('@ultimat3/auth public surface', () => {
     expect(typeof auth.verifySessionWithUser).toBe('function');
   });
 
+  // An app that joins rows of its own to that read: the select list and mapper the adapter uses.
+  test('re-exports SESSION_WITH_USER_COLUMNS and sessionWithUserOf', () => {
+    expect(typeof auth.sessionWithUserOf).toBe('function');
+    expect(auth.SESSION_WITH_USER_COLUMNS).toBeDefined();
+  });
+
   test('v31: the app API only — no error factory, code list, schema or internal default', () => {
     const internal = [
       'API_KEY_NAMESPACE',
