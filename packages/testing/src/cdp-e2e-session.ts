@@ -101,6 +101,14 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     if (isNetworkProbe(field(request, 'url') ?? '')) return;
     requests.push(`${field(request, 'method') ?? '?'} ${field(request, 'url') ?? ''}`);
   });
+  // A closed tab is forgotten when the browser says so: every later call would probe it for nothing.
+  connection.on('Target.detachedFromTarget', (params) => {
+    const session = field(params, 'sessionId');
+    if (session === undefined) return;
+    sessions.delete(session);
+    pageSessions.delete(session);
+    for (const [targetId, known] of pages) if (known === session) pages.delete(targetId);
+  });
   connection.on('Target.attachedToTarget', (params) => {
     const session = field(params, 'sessionId');
     if (session === undefined) return;
@@ -367,7 +375,7 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     requests: () => [...requests],
   };
   // What `newBrowserContext(session)` drives: a tab opened into another profile, attached as these;
-  // and what `deliverPush(session)` does, watching the registrations from its first call.
+  // and what `deliverPush(session, { origin, data })` does, watching registrations from its first call.
   registerSessionPort(handle, {
     connection,
     openTab: (browserContextId) => openTab(browserContextId),

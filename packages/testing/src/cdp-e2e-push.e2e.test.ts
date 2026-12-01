@@ -11,6 +11,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { findChrome } from '@ultimat3/scraping/cdp';
 import type { E2eBrowser } from './cdp-browser';
 import { E2E_BROWSER_OPEN_MS, openE2eBrowser } from './cdp-browser';
+import { newBrowserContext } from './cdp-e2e-context';
+import type { E2eTab } from './cdp-e2e-page';
 import { deliverPush } from './cdp-e2e-push';
 import { sessionPortOf } from './cdp-ports';
 
@@ -20,16 +22,17 @@ window.__pushes = [];
 navigator.serviceWorker.addEventListener('message', (event) => window.__pushes.push(event.data));
 </script></main></body></html>`;
 
-// Claims its page, so the `message` it posts reaches the tab that registered it.
+// Claims its page, so the `message` it posts reaches the tab that registered it. It tells its pages
+// first, so a profile with no notification permission still reports the push.
 const WORKER = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener('push', (event) => {
   const data = event.data ? event.data.text() : null;
   event.waitUntil(
-    self.registration
-      .showNotification('pushed', { body: data ?? '', tag: 'e2e' })
-      .then(() => self.clients.matchAll())
-      .then((clients) => clients.forEach((client) => client.postMessage(data))),
+    self.clients
+      .matchAll()
+      .then((clients) => clients.forEach((client) => client.postMessage(data)))
+      .then(() => self.registration.showNotification('pushed', { body: data ?? '', tag: 'e2e' })),
   );
 });`;
 
@@ -66,6 +69,15 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
 
   const opened = (): E2eBrowser => browser ?? expect.unreachable('no browser');
 
+  /** A tab on the origin, its worker registered, activated and controlling it. */
+  const registered = async (tab: E2eTab): Promise<E2eTab> => {
+    await tab.goto(`${origin()}/`);
+    await tab.evaluate(
+      `navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => 'ready')`,
+    );
+    return tab;
+  };
+
   test(
     "a push runs the worker's listener, which shows a notification and reads the data unchanged",
     async () => {
@@ -75,11 +87,7 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
         origin: origin(),
         permissions: ['notifications'],
       });
-      const tab = await session.newTab();
-      await tab.goto(`${origin()}/`);
-      await tab.evaluate(
-        `navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => 'ready')`,
-      );
+      const tab = await registered(await session.newTab());
       const data = '{"title":"héllo","n":1}';
 
       await deliverPush(session, { origin: origin(), data });
@@ -98,6 +106,21 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
   );
 
   test(
+    "a tab of a second context reaches that context's worker",
+    async () => {
+      const context = await newBrowserContext(opened().session);
+      const tab = await registered(await context.newTab());
+
+      await deliverPush(opened().session, { origin: origin(), data: 'second profile', tab });
+
+      await tab.waitFor('window.__pushes.length === 1', 'the context worker to report', 10_000);
+      expect(await tab.evaluate('window.__pushes')).toEqual(['second profile']);
+      await context.close();
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  test(
     'a push to an origin with no worker is X_TEST_PUSH_NO_ACTIVE_WORKER',
     async () => {
       const elsewhere = 'http://localhost:1';
@@ -111,6 +134,22 @@ describe.skipIf(noBrowser)('deliverPush in a real browser', () => {
       );
       expect(refused).toMatchObject({ code: 'X_TEST_PUSH_NO_ACTIVE_WORKER' });
       expect(String((refused as { cause: unknown }).cause)).toContain(`"${elsewhere}"`);
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
+
+  // Last: it closes the first tab, the one every push with no `tab` has been watching.
+  test(
+    'once the watched tab is closed, a push is read from and delivered on a tab still open',
+    async () => {
+      const { page, session } = opened();
+      await page.close();
+      const tab = await registered(await session.newTab());
+
+      await deliverPush(session, { origin: origin(), data: 'after close' });
+
+      await tab.waitFor('window.__pushes.length === 1', 'the worker to report the push', 10_000);
+      expect(await tab.evaluate('window.__pushes')).toEqual(['after close']);
     },
     E2E_BROWSER_OPEN_MS,
   );

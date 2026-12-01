@@ -5,7 +5,7 @@
 
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import type { E2eTab } from './cdp-e2e-page';
-import type { DeliverPushOptions } from './cdp-e2e-push';
+import type { PushDelivery } from './cdp-e2e-push';
 import type { E2eSession } from './cdp-e2e-session';
 import { FixtureUnavailableError } from './errors';
 
@@ -19,7 +19,7 @@ export interface SessionPort {
   /** A tab in `browserContextId`'s profile, attached and audited as `newTab()`'s is. */
   openTab(browserContextId: string): Promise<E2eTab>;
   /** `deliverPush(session, options)`: one per session, so the registrations it watched are kept. */
-  deliverPush(options: DeliverPushOptions): Promise<void>;
+  readonly deliverPush: PushDelivery;
 }
 
 const tabs = new WeakMap<object, TabPort>();

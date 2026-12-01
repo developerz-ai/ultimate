@@ -158,6 +158,7 @@ export {
   NetworkSealedError,
   NondeterministicError,
   PushNoActiveWorkerError,
+  PushWorkerAmbiguousError,
   RegistryLeakError,
   TestDatabaseUnavailableError,
 } from './errors';

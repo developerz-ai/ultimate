@@ -1,11 +1,13 @@
-// `deliverPush(session, …)` over the fake connection: the registration it resolves from what the browser
-// reported — active, on the origin, not deleted — the data sent unchanged, the wait for a worker
-// still activating, and the refusal that sends nothing. The real browser run is
-// `cdp-e2e-push.e2e.test.ts`.
+// `deliverPush(session, …)` over the fake connection: the registration it resolves from what the
+// browser reported — active, on the origin and scope, not deleted — the data sent unchanged, the
+// one deadline from the call, the shared enable, and the refusals that send nothing. The real
+// browser run is `cdp-e2e-push.e2e.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
-import type { CdpConnection } from '@ultimat3/scraping/cdp';
-import { deliverPush } from './cdp-e2e-push';
+import { isUltimateError } from '@ultimat3/core';
+import type { CdpConnection, CdpResult } from '@ultimat3/scraping/cdp';
+import { deliverPush, pushDelivery, RETIRED_KEPT } from './cdp-e2e-push';
+import type { E2eSession } from './cdp-e2e-session';
 import { cdpE2eSession } from './cdp-e2e-session';
 import { type Call, fake } from './cdp-e2e-session-fake-fixture';
 
@@ -23,14 +25,14 @@ const version = (versionId: string, registrationId: string, status: string) => (
   status,
 });
 
-/** What Chrome reports for a profile where only registration `3` is an active worker on the origin. */
+/** A profile where only registration `3` is an active worker on the origin. */
 const MIXED = {
   registrations: [
     registration('0', `${ORIGIN}/`, true),
     registration('1', 'http://other.test/'),
     registration('2', `${ORIGIN}/drafts/`),
     registration('3', `${ORIGIN}/app/`),
-    registration('4', 'http://installing.test/'),
+    registration('4', `${ORIGIN}/x/?token=secret#frag`),
     // Malformed entries are skipped, never a registration named `undefined`.
     { scopeURL: `${ORIGIN}/` },
   ],
@@ -46,11 +48,31 @@ const MIXED = {
 const pushes = (calls: readonly Call[]): Call[] =>
   calls.filter((call) => call.method === 'ServiceWorker.deliverPushMessage');
 
-const refusal = async (pending: Promise<void>): Promise<unknown> =>
+const enables = (calls: readonly Call[]): Call[] =>
+  calls.filter((call) => call.method === 'ServiceWorker.enable');
+
+/** Every continuation queued so far runs: a timer of 0 fires after the microtasks before it. */
+const drained = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+const refusal = async (
+  pending: Promise<void>,
+): Promise<{ code: string; cause: string; fix: string }> =>
   pending.then(
     () => expect.unreachable('the push was delivered'),
-    (error: unknown) => error,
+    (error: unknown) => {
+      if (!isUltimateError(error)) throw error;
+      return { code: error.code, cause: String(error.cause), fix: String(error.fix) };
+    },
   );
+
+/** One answer the test hands out by hand. */
+const held = () => {
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  return { answered, answer };
+};
 
 describe('deliverPush', () => {
   test('delivers to the active registration on the origin, the data unchanged', async () => {
@@ -61,8 +83,7 @@ describe('deliverPush', () => {
 
     await deliverPush(session, { origin: `${ORIGIN}/`, data });
 
-    const enable = calls.findIndex((call) => call.method === 'ServiceWorker.enable');
-    expect(calls[enable]?.sessionId).toBe('tab-session');
+    expect(enables(calls).map((call) => call.sessionId)).toEqual(['tab-session']);
     expect(pushes(calls)).toEqual([
       {
         method: 'ServiceWorker.deliverPushMessage',
@@ -70,10 +91,9 @@ describe('deliverPush', () => {
         sessionId: 'tab-session',
       },
     ]);
-    expect(calls.indexOf(pushes(calls)[0] as Call)).toBeGreaterThan(enable);
   });
 
-  test('waits for a worker still activating, and enables the domain once', async () => {
+  test('waits for a worker still activating, hears only the tab watched, enables once', async () => {
     const { connection, calls, emit, reported } = fake({
       serviceWorkers: {
         registrations: [registration('2', `${ORIGIN}/`)],
@@ -85,13 +105,12 @@ describe('deliverPush', () => {
 
     const delivered = deliverPush(session, { origin: ORIGIN, data: 'first' });
     await reported('tab-session');
-    expect(pushes(calls)).toEqual([]);
-    // Another session's report is not the profile watched: it activates nothing.
     emit(
       'ServiceWorker.workerVersionUpdated',
       { versions: [version('12', '2', 'activated')] },
       'other-session',
     );
+    await drained();
     expect(pushes(calls)).toEqual([]);
     emit(
       'ServiceWorker.workerVersionUpdated',
@@ -105,74 +124,233 @@ describe('deliverPush', () => {
       { origin: ORIGIN, registrationId: '2', data: 'first' },
       { origin: ORIGIN, registrationId: '2', data: 'second' },
     ]);
-    expect(calls.filter((call) => call.method === 'ServiceWorker.enable')).toHaveLength(1);
+    expect(enables(calls)).toHaveLength(1);
   });
 
-  test('no active worker on the origin is X_TEST_PUSH_NO_ACTIVE_WORKER, and nothing is sent', async () => {
+  test('none active is X_TEST_PUSH_NO_ACTIVE_WORKER naming only that origin, stripped', async () => {
     const { connection, calls } = fake({ serviceWorkers: MIXED });
     const session = await cdpE2eSession({ connection, loadTimeoutMs: 2_000 });
     await session.newTab();
 
-    const refused = await refusal(
-      deliverPush(session, { origin: 'http://nowhere.test', data: 'x', timeoutMs: 20 }),
+    const scoped = await refusal(
+      deliverPush(session, {
+        origin: ORIGIN,
+        scope: `${ORIGIN}/drafts/`,
+        data: 'x',
+        timeoutMs: 20,
+      }),
     );
+    expect(scoped.code).toBe('X_TEST_PUSH_NO_ACTIVE_WORKER');
+    expect(scoped.cause).toContain(
+      '"http://app.test" at scope "http://app.test/drafts/" within 20ms',
+    );
+    expect(scoped.cause).toContain('"http://app.test/drafts/" (activating)');
+    expect(scoped.cause).toContain('"http://app.test/x/" (no version)');
+    expect(scoped.cause).toContain('"http://app.test/" (deleted)');
+    expect(scoped.cause).not.toContain('other.test');
+    expect(scoped.cause).not.toContain('token');
+    expect(scoped.fix).toStartWith('await tab.evaluate(');
 
-    expect(refused).toMatchObject({ code: 'X_TEST_PUSH_NO_ACTIVE_WORKER' });
-    const cause = String((refused as { cause: unknown }).cause);
-    expect(cause).toContain('"http://nowhere.test" within 20ms');
-    expect(cause).toContain('"http://app.test/" (deleted)');
-    expect(cause).toContain('"http://app.test/drafts/" (activating)');
-    expect(cause).toContain('"http://installing.test/" (no version)');
-    expect(String((refused as { fix: unknown }).fix)).toContain(
-      'deliverPush(session, { origin: "http://nowhere.test", data })',
+    const elsewhere = await refusal(
+      deliverPush(session, { origin: 'http://nowhere.test', data: 'x', timeoutMs: 5 }),
     );
+    expect(elsewhere.cause).toContain('reported no registration on that origin');
     expect(pushes(calls)).toEqual([]);
   });
 
-  test('a browser that reported nothing says so', async () => {
-    const { connection, calls } = fake();
-    const session = await cdpE2eSession({ connection, loadTimeoutMs: 2_000 });
+  test('two active on the origin with no scope is X_TEST_PUSH_WORKER_AMBIGUOUS; a scope picks', async () => {
+    const { connection, calls } = fake({
+      serviceWorkers: {
+        registrations: [registration('1', `${ORIGIN}/`), registration('2', `${ORIGIN}/app/`)],
+        versions: [version('11', '1', 'activated'), version('12', '2', 'activated')],
+      },
+    });
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
     await session.newTab();
 
-    const refused = await refusal(
-      deliverPush(session, { origin: ORIGIN, data: 'x', timeoutMs: 5 }),
-    );
-
-    expect(String((refused as { cause: unknown }).cause)).toContain('reported no registration');
+    const ambiguous = await refusal(deliverPush(session, { origin: ORIGIN, data: 'x' }));
+    expect(ambiguous.code).toBe('X_TEST_PUSH_WORKER_AMBIGUOUS');
+    expect(ambiguous.cause).toContain('"http://app.test/", "http://app.test/app/"');
     expect(pushes(calls)).toEqual([]);
+
+    await deliverPush(session, { origin: ORIGIN, scope: `${ORIGIN}/app/`, data: 'x' });
+    expect(pushes(calls).map((call) => call.params['registrationId'])).toEqual(['2']);
   });
 
-  test('no open tab, or an origin that is not one, is refused at once', async () => {
+  test('a bad origin or scope, or no open tab, is refused at once and enables nothing', async () => {
     const { connection, calls } = fake({ serviceWorkers: MIXED });
     const session = await cdpE2eSession({ connection, loadTimeoutMs: 60_000 });
 
-    const untabbed = await refusal(deliverPush(session, { origin: ORIGIN, data: 'x' }));
-    expect(String((untabbed as { cause: unknown }).cause)).toContain('within 0ms');
+    expect((await refusal(deliverPush(session, { origin: ORIGIN, data: 'x' }))).cause).toContain(
+      'no open tab',
+    );
     await session.newTab();
-    const unparsed = await refusal(deliverPush(session, { origin: 'app.test', data: 'x' }));
-    expect(unparsed).toMatchObject({ code: 'X_TEST_PUSH_NO_ACTIVE_WORKER' });
-    expect(String((unparsed as { cause: unknown }).cause)).toContain('within 0ms');
+    for (const bad of [
+      { origin: 'app.test', data: 'x' },
+      { origin: 'data:text/plain,x', data: 'x' },
+      { origin: ORIGIN, scope: '/app/', data: 'x' },
+    ]) {
+      const refused = await refusal(deliverPush(session, bad));
+      expect(refused.code).toBe('X_TEST_PUSH_NO_ACTIVE_WORKER');
+      expect(refused.cause).toContain('not a URL origin');
+    }
+    expect(enables(calls)).toEqual([]);
     expect(pushes(calls)).toEqual([]);
   });
 
   test('a tab that refuses the domain is passed over; every tab refusing is that refusal', async () => {
     const { connection, calls } = fake({ serviceWorkers: MIXED });
-    const closed = new Set(['tab-session']);
     const refusing: CdpConnection = {
       ...connection,
       send: (method, params, sessionId, deadlineMs) =>
-        method === 'ServiceWorker.enable' && sessionId !== undefined && closed.has(sessionId)
+        method === 'ServiceWorker.enable' && sessionId === 'tab-session'
           ? Promise.reject(new TypeError(`refused ${method} on ${sessionId}`))
           : connection.send(method, params, sessionId, deadlineMs),
     };
     const session = await cdpE2eSession({ connection: refusing, loadTimeoutMs: 500 });
     await session.newTab();
 
-    const alone = await refusal(deliverPush(session, { origin: ORIGIN, data: 'x' }));
-    expect(String(alone)).toContain('refused ServiceWorker.enable on tab-session');
+    const alone = await deliverPush(session, { origin: ORIGIN, data: 'x' }).catch(String);
+    expect(alone).toContain('refused ServiceWorker.enable on tab-session');
 
     await session.newTab();
     await deliverPush(session, { origin: ORIGIN, data: 'x' });
     expect(pushes(calls).map((call) => call.sessionId)).toEqual(['tab-session-2']);
+  });
+
+  test('pushes that arrive while an enable is in flight share it, and its outcome', async () => {
+    const { connection, calls } = fake({ serviceWorkers: MIXED });
+    const first = held();
+    const slow: CdpConnection = {
+      ...connection,
+      send: (method, params, sessionId, deadlineMs) => {
+        const sent = connection.send(method, params, sessionId, deadlineMs);
+        if (method !== 'ServiceWorker.enable' || sessionId !== 'tab-session') return sent;
+        return first.answered.then(() => Promise.reject(new TypeError('tab closed')));
+      },
+    };
+    const session = await cdpE2eSession({ connection: slow, loadTimeoutMs: 500 });
+    await session.newTab();
+    await session.newTab();
+
+    const both = Promise.all([
+      deliverPush(session, { origin: ORIGIN, data: 'a' }),
+      deliverPush(session, { origin: ORIGIN, data: 'b' }),
+    ]);
+    first.answer();
+    await both;
+
+    expect(enables(calls).map((call) => call.sessionId)).toEqual(['tab-session', 'tab-session-2']);
+    expect(pushes(calls).map((call) => call.sessionId)).toEqual(['tab-session-2', 'tab-session-2']);
+  });
+
+  test('a tab given is the profile read and the session delivered on', async () => {
+    const { connection, calls } = fake({ serviceWorkers: MIXED });
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
+    await session.newTab();
+    const other = await session.newTab();
+
+    await deliverPush(session, { origin: ORIGIN, data: 'x', tab: other });
+
+    expect(enables(calls).map((call) => call.sessionId)).toEqual(['tab-session-2']);
+    expect(pushes(calls).map((call) => call.sessionId)).toEqual(['tab-session-2']);
+  });
+
+  test('a closed tab is forgotten: the push asks the open one', async () => {
+    const { connection, calls, emit } = fake({ serviceWorkers: MIXED });
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
+    await session.newTab();
+    await session.newTab();
+    emit('Target.detachedFromTarget', { sessionId: 'tab-session' });
+
+    await deliverPush(session, { origin: ORIGIN, data: 'x' });
+
+    expect(enables(calls).map((call) => call.sessionId)).toEqual(['tab-session-2']);
+  });
+
+  test('deleted registrations and redundant versions leave the lookup; history is bounded', async () => {
+    const { connection, emit, reported } = fake({ serviceWorkers: MIXED });
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
+    await session.newTab();
+    await deliverPush(session, { origin: ORIGIN, data: 'x' });
+    await reported('tab-session');
+    emit(
+      'ServiceWorker.workerRegistrationUpdated',
+      {
+        registrations: Array.from({ length: 20 }, (_, n) =>
+          registration(`d${String(n)}`, `${ORIGIN}/gone-${String(n)}/`, true),
+        ),
+      },
+      'tab-session',
+    );
+    emit(
+      'ServiceWorker.workerVersionUpdated',
+      { versions: [version('13', '3', 'redundant')] },
+      'tab-session',
+    );
+
+    const refused = await refusal(
+      deliverPush(session, { origin: ORIGIN, data: 'x', timeoutMs: 5 }),
+    );
+
+    expect(refused.cause).toContain('"http://app.test/app/" (no version)');
+    expect(refused.cause.match(/\(deleted\)/g)).toHaveLength(RETIRED_KEPT);
+    expect(refused.cause).toContain('gone-19');
+    expect(refused.cause).not.toContain('gone-0/');
+  });
+
+  test('one deadline from the call: a slow enable spends it, and the wait gets what is left', async () => {
+    const { connection, calls, emit } = fake({
+      serviceWorkers: {
+        registrations: [registration('2', `${ORIGIN}/`)],
+        versions: [version('12', '2', 'activating')],
+      },
+    });
+    let clock = 0;
+    let enableDeadline: number | undefined;
+    const enable = held();
+    const slow: CdpConnection = {
+      ...connection,
+      send: (method, params, sessionId, deadlineMs): Promise<CdpResult> => {
+        if (method !== 'ServiceWorker.enable') {
+          return connection.send(method, params, sessionId, deadlineMs);
+        }
+        enableDeadline = deadlineMs;
+        return enable.answered.then(() => connection.send(method, params, sessionId, deadlineMs));
+      },
+    };
+    const deliver = pushDelivery({
+      connection: slow,
+      pageSessions: () => ['tab-session'],
+      timeoutMs: 500,
+      now: () => clock,
+    });
+
+    const pending = refusal(deliver({ origin: ORIGIN, data: 'x', timeoutMs: 50 }, undefined));
+    clock = 60;
+    enable.answer();
+    // Activated well inside a fresh 50 ms, so a wait that restarted after the enable would deliver.
+    setTimeout(() => {
+      emit(
+        'ServiceWorker.workerVersionUpdated',
+        { versions: [version('12', '2', 'activated')] },
+        'tab-session',
+      );
+    }, 10);
+    const refused = await pending;
+
+    expect(refused.cause).toContain('within 50ms');
+    expect(enableDeadline).toBe(50);
+    expect(pushes(calls)).toEqual([]);
+  });
+
+  test('a session the harness did not build rejects through the promise', async () => {
+    const pending = deliverPush({} as E2eSession, { origin: ORIGIN, data: 'x' });
+    expect(
+      await pending.then(
+        () => 'sent',
+        (error: unknown) => (error as { code: string }).code,
+      ),
+    ).toBe('X_TEST_FIXTURE_UNAVAILABLE');
   });
 });

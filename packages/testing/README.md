@@ -1393,6 +1393,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `PropertyAsyncError` | `X_TEST_PROPERTY_FAILED` | `src/property.ts` |
 | `PropertyFailedError` | `X_TEST_PROPERTY_FAILED` | `src/property.ts` |
 | `PushNoActiveWorkerError` | `X_TEST_PUSH_NO_ACTIVE_WORKER` | `src/errors.ts` |
+| `PushWorkerAmbiguousError` | `X_TEST_PUSH_WORKER_AMBIGUOUS` | `src/errors.ts` |
 | `RegistryLeakError` | `X_TEST_REGISTRY_LEAK` | `src/errors.ts` |
 | `SeedGraphUnsatisfiedError` | `X_SEED_GRAPH_UNSATISFIED` | `src/seed-graph-error.ts` |
 | `SoakHeapGrowthError` | `X_TEST_SOAK_HEAP_GROWTH` | `src/soak.ts` |
