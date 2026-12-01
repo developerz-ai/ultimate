@@ -127,6 +127,19 @@ export async function pushedFiles(stdin: string, git: Git): Promise<readonly str
   return [...files];
 }
 
+/**
+ * The pushed refs whose tip is not the checked-out commit. The typecheck reads the working tree, so
+ * a push of another branch would check this checkout's code and pass on it: such a push is refused.
+ * A deletion carries no tip.
+ */
+export function foreignTips(stdin: string, head: string): readonly string[] {
+  return stdin.split('\n').flatMap((line) => {
+    const [ref, local] = line.trim().split(/\s+/);
+    if (ref === undefined || local === undefined || NO_COMMIT.test(local)) return [];
+    return local === head ? [] : [ref];
+  });
+}
+
 /** The project directories the root `tsconfig.json` references, `./` dropped. */
 export function referencedProjects(tsconfig: unknown): readonly string[] {
   if (typeof tsconfig !== 'object' || tsconfig === null) return [];
@@ -147,8 +160,16 @@ if (import.meta.main) {
   // A terminal is a person, not git: with nothing named and nothing piped, the whole build.
   const stdin =
     named.length > 0 || process.stdin.isTTY ? '' : await new Response(Bun.stdin.stream()).text();
-  const files =
-    named.length > 0 ? named : await pushedFiles(stdin, (argv) => run(argv, { cwd: root }));
+  const git: Git = (argv) => run(argv, { cwd: root });
+  const head = await git(['git', 'rev-parse', 'HEAD']);
+  const foreign = foreignTips(stdin, head.output.trim());
+  if (!head.ok || foreign.length > 0) {
+    writeErrorLine(
+      `typecheck-push: ${foreign.join(', ') || 'the push'} is not the checked-out commit, and the typecheck reads this checkout. Check the branch out, then push it from there.`,
+    );
+    process.exit(1);
+  }
+  const files = named.length > 0 ? named : await pushedFiles(stdin, git);
   const plan = pushTypecheck(
     await readWorkspaceGraph(root),
     referencedProjects(readTsconfig(await Bun.file(`${root}/tsconfig.json`).text())),

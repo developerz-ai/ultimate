@@ -4,7 +4,13 @@
 import { describe, expect, test } from 'bun:test';
 import { readWorkspaceGraph } from '../packages/cli/src/workspace-graph';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
-import { pushedFiles, pushTypecheck, readTsconfig, referencedProjects } from './typecheck-push';
+import {
+  foreignTips,
+  pushedFiles,
+  pushTypecheck,
+  readTsconfig,
+  referencedProjects,
+} from './typecheck-push';
 
 const node = (name: string, dir: string, dependencies: readonly string[] = []) => ({
   name,
@@ -158,6 +164,28 @@ describe("the pushed files, from git's pre-push lines", () => {
     expect(await pushedFiles(`refs/heads/x ${A} refs/heads/x ${B}\n`, answering({}))).toBe(
       undefined,
     );
+  });
+});
+
+describe('a push of a commit that is not checked out', () => {
+  const ZERO = '0'.repeat(40);
+  const HEAD = 'a'.repeat(40);
+  const OTHER = 'b'.repeat(40);
+
+  // With main checked out, `git push origin other` would typecheck main's tree and pass.
+  test('is named, so the hook refuses it rather than check the wrong tree', () => {
+    const stdin = [
+      `refs/heads/main ${HEAD} refs/heads/main ${ZERO}`,
+      `refs/heads/other ${OTHER} refs/heads/other ${ZERO}`,
+      '',
+    ].join('\n');
+    expect(foreignTips(stdin, HEAD)).toEqual(['refs/heads/other']);
+  });
+
+  test('the checked-out tip and a deletion are not', () => {
+    const stdin = `refs/heads/x ${HEAD} refs/heads/x ${OTHER}\n(delete) ${ZERO} refs/heads/y ${OTHER}\n`;
+    expect(foreignTips(stdin, HEAD)).toEqual([]);
+    expect(foreignTips('', HEAD)).toEqual([]);
   });
 });
 
