@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { readWorkspaceGraph } from '../packages/cli/src/workspace-graph';
-import { repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { pushTypecheck, referencedProjects } from './typecheck-push';
 
 const node = (name: string, dir: string, dependencies: readonly string[] = []) => ({
@@ -96,16 +96,20 @@ describe('pushTypecheck', () => {
 });
 
 describe('on this repository', () => {
-  test('every referenced project but scripts/ is a workspace, and a change to core is not the whole build', async () => {
-    const root = repoRoot();
-    const referenced = referencedProjects(await Bun.file(`${root}/tsconfig.json`).json());
-    const graph = await readWorkspaceGraph(root);
-    expect(referenced.length).toBeGreaterThan(20);
-    const loose = referenced.filter((dir) => !graph.some((one) => one.dir === dir));
-    expect(loose).toEqual(['scripts']);
-    const plan = pushTypecheck(graph, referenced, ['packages/money/src/index.ts']);
-    if (plan.mode !== 'scoped') return expect.unreachable('a package change is scoped');
-    expect(plan.projects).toContain('packages/money');
-    expect(plan.projects.length).toBeLessThan(referenced.length);
-  });
+  test(
+    'every referenced project but scripts/ is a workspace, and a change to core is not the whole build',
+    async () => {
+      const root = repoRoot();
+      const referenced = referencedProjects(await Bun.file(`${root}/tsconfig.json`).json());
+      const graph = await readWorkspaceGraph(root);
+      expect(referenced.length).toBeGreaterThan(20);
+      const loose = referenced.filter((dir) => !graph.some((one) => one.dir === dir));
+      expect(loose).toEqual(['scripts']);
+      const plan = pushTypecheck(graph, referenced, ['packages/money/src/index.ts']);
+      if (plan.mode !== 'scoped') return expect.unreachable('a package change is scoped');
+      expect(plan.projects).toContain('packages/money');
+      expect(plan.projects.length).toBeLessThan(referenced.length);
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 });
