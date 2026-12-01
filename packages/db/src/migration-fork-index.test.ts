@@ -258,3 +258,38 @@ describe('migrationForked: a name read off a file', () => {
     expect(cause.split('\n').some((line) => line.startsWith('fix:'))).toBe(false);
   });
 });
+
+describe('migrationFork: a bare-name drop no sidecar can place', () => {
+  // `3_drop` branched before `2_billing`: its sidecar records neither `idx`, so the drop could mean
+  // audit's or billing's. A merge would keep audit's; the fork refuses until the drop names it.
+  test('is unresolved, and the merge is refused with the schema to write', () => {
+    const fork = migrationFork([
+      step('1_a', 'create table events (id text);', schema(table('events', ['idx'], 'audit'))),
+      step(
+        '2_billing',
+        'create table ledger (id text); create index idx on ledger (id);',
+        schema(table('events', ['idx'], 'audit'), table('ledger', ['idx'], 'billing')),
+      ),
+      step('3_drop', 'drop index idx;', schema(table('events', [], 'audit'))),
+    ]);
+    expect(fork?.unresolvedIndexes).toEqual([{ name: 'idx', by: '3_drop' }]);
+    if (fork === undefined) return expect.unreachable('the chain forks');
+    const { cause, fix } = migrationForked(fork);
+    expect(cause).toContain('3_drop drops index "idx" by its bare name');
+    expect(fix).toContain('drop index <schema>.<name>');
+  });
+
+  test('a qualified drop is placed, and nothing is unresolved', () => {
+    const fork = migrationFork([
+      step('1_a', 'create table events (id text);', schema(table('events', ['idx'], 'audit'))),
+      step(
+        '2_billing',
+        'create table ledger (id text); create index idx on ledger (id);',
+        schema(table('events', ['idx'], 'audit'), table('ledger', ['idx'], 'billing')),
+      ),
+      step('3_drop', 'drop index audit.idx;', schema(table('events', [], 'audit'))),
+    ]);
+    expect(fork?.unresolvedIndexes).toBeUndefined();
+    expect(fork?.lost.map((entry) => entry.name)).toEqual(['ledger']);
+  });
+});

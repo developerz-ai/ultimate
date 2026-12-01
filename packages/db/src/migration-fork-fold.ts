@@ -11,7 +11,7 @@ import type {
   TableDescription,
   ViewDescription,
 } from './introspect';
-import type { ForkCollision, ForkObjectKind } from './migration-fork';
+import type { ForkCollision, ForkObjectKind, ForkUnresolvedIndex } from './migration-fork';
 import type { ForkEvent } from './migration-fork-sql';
 import { nameOf, tokensOf } from './rolling';
 
@@ -34,6 +34,8 @@ export interface Fold {
    */
   readonly gone: Map<string, string>;
   readonly collisions: ForkCollision[];
+  /** Bare-name index drops and renames more than one schema could mean: no merge can pick one. */
+  readonly unresolved: ForkUnresolvedIndex[];
 }
 
 export interface BuiltIndex {
@@ -139,8 +141,9 @@ const records = (snapshot: SchemaDescription, schema: string, name: string): boo
  * The schema an unqualified `drop index` or `alter index` reaches. The default `search_path` reads
  * `public` first, so a `public` index wins; one schema holding the name is that one. Among two
  * others, the one the statement's own sidecar no longer records; when it cannot tell (it records
- * both, or neither, after a rebuild) the target is unknown: `null`, and the statement marks nothing
- * rather than every schema or a guessed one.
+ * both, or neither: after a rebuild, or beside a sibling branch's index it never saw) the target is
+ * unknown: `null`. The statement marks nothing, and the fork it is part of cannot be merged until
+ * the statement names its schema (`unresolved`).
  */
 function targetSchema(
   fold: Fold,
@@ -196,7 +199,10 @@ type NamedIndex = { readonly name: string; readonly schema: string | undefined }
 
 function dropIndex(fold: Fold, event: NamedIndex, id: string, snapshot: SchemaDescription): void {
   const schema = event.schema ?? targetSchema(fold, event.name, snapshot);
-  if (schema === null) return;
+  if (schema === null) {
+    fold.unresolved.push({ name: event.name, by: id });
+    return;
+  }
   fold.gone.set(indexKey(schema, event.name), id);
   changeIndexes(fold, schema, event.name, () => undefined);
 }
@@ -213,6 +219,7 @@ function renameIndex(
   snapshot: SchemaDescription,
 ): void {
   const schema = event.schema ?? targetSchema(fold, event.name, snapshot);
+  if (schema === null) fold.unresolved.push({ name: event.name, by: id });
   // An unqualified name no schema holds resolves to `undefined`: nothing to rename either.
   const table = schema == null ? undefined : tableOf(fold, schema, event.name);
   if (schema == null || table === undefined) return;

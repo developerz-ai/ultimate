@@ -159,6 +159,10 @@ function forkCauseLines(fork: MigrationFork): readonly string[] {
       (entry) =>
         `${fork.newest}.snapshot.json still records ${label(entry.kind, entry.table, entry.name)}, which ${entry.droppedBy} removed`,
     ),
+    ...(fork.unresolvedIndexes ?? []).map(
+      (entry) =>
+        `${entry.by} drops index "${entry.name}" by its bare name, which more than one schema holds, so no merge can tell which one is gone`,
+    ),
     ...(fork.staleIndexes ?? []).map(
       (entry) =>
         `${fork.newest}.snapshot.json still records ${label('index', entry.table, entry.name)}, which ${entry.droppedBy} dropped`,
@@ -191,6 +195,7 @@ export const migrationForked = (fork: MigrationFork): DbError => {
   const causes = forkCauses(fork);
   const hidden = causes.length - FORK_CAUSES_SHOWN;
   const collision = fork.collisions[0];
+  const unresolved = fork.unresolvedIndexes?.[0];
   return new DbError({
     code: 'X_MIGRATION_FORKED',
     cause:
@@ -198,14 +203,17 @@ export const migrationForked = (fork: MigrationFork): DbError => {
       causes.slice(0, FORK_CAUSES_SHOWN).join('; ') +
       (hidden > 0 ? `; and ${hidden} more` : ''),
     fix:
-      collision === undefined
-        ? 'x db gen --merge-fork   # records in the newest .snapshot.json what the merged migrations really build; no SQL changes and no migration is deleted, so it is safe after either was applied'
-        : forkCollisionFix(collision.first, collision.again),
+      unresolved !== undefined && collision === undefined
+        ? 'git grep -n "index" -- packages/db/migrations   # write the schema into the bare-name drop index or alter index this error names (drop index <schema>.<name>), then run x db gen --merge-fork'
+        : collision === undefined
+          ? 'x db gen --merge-fork   # records in the newest .snapshot.json what the merged migrations really build; no SQL changes and no migration is deleted, so it is safe after either was applied'
+          : forkCollisionFix(collision.first, collision.again),
     meta: {
       newest: fork.newest,
       lost: fork.lost.length,
       stale: fork.stale.length + (fork.staleIndexes?.length ?? 0),
       collisions: fork.collisions.length,
+      unresolved: fork.unresolvedIndexes?.length ?? 0,
     },
   });
 };

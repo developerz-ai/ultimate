@@ -144,7 +144,9 @@ async function settleFork(
 ): Promise<SettledChain> {
   const fork = migrationFork(migrations);
   if (fork === undefined) return { migrations, files: [], repairs: 0 };
-  if (!mergeFork || fork.collisions.length > 0) throw migrationForked(fork);
+  if (!mergeFork || fork.collisions.length > 0 || fork.unresolvedIndexes !== undefined) {
+    throw migrationForked(fork);
+  }
   const file = `${MIGRATIONS_DIR}/${snapshotFileName(fork.newest)}`;
   await Bun.write(join(root, file), snapshotJson(fork.merged));
   return {

@@ -43,6 +43,13 @@ export interface ForkStaleIndex {
   readonly droppedBy: string;
 }
 
+/** A bare-name `drop index` or `alter index` that more than one schema's index could answer. */
+export interface ForkUnresolvedIndex {
+  readonly name: string;
+  /** The migration whose `up` names it. */
+  readonly by: string;
+}
+
 /** Created twice with no guard: `again` fails on any database that ran `first`. */
 export interface ForkCollision {
   readonly kind: 'table' | 'column';
@@ -60,6 +67,8 @@ export interface MigrationFork {
   readonly stale: readonly ForkStale[];
   /** Always set by `migrationFork`; optional so a `MigrationFork` built before it still types. */
   readonly staleIndexes?: readonly ForkStaleIndex[];
+  /** Set by `migrationFork` when non-empty: a merge cannot tell which index these statements drop. */
+  readonly unresolvedIndexes?: readonly ForkUnresolvedIndex[];
   readonly collisions: readonly ForkCollision[];
 }
 
@@ -149,6 +158,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     recordedBy: new Map(),
     gone: new Map(),
     collisions: [],
+    unresolved: [],
   };
   for (const migration of ordered) {
     if (migration.snapshot === undefined) {
@@ -179,6 +189,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     lost,
     stale,
     staleIndexes,
+    ...(fold.unresolved.length === 0 ? {} : { unresolvedIndexes: fold.unresolved }),
     collisions: fold.collisions,
   };
 }
