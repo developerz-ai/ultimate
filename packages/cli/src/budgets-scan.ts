@@ -4,9 +4,10 @@
 
 import { SPECULATION_RULES_TYPE } from '@ultimat3/render';
 
-export const SCRIPT_TAG = /<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script>/g;
-export const SRC_ATTR = /\ssrc="(?<src>[^"]*)"/;
-const TYPE_ATTR = /\stype="(?<type>[^"]*)"/;
+// Case-insensitive: HTML names its tags and attributes in any case, and a `<SCRIPT>` is code too.
+export const SCRIPT_TAG = /<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script\s*>/gi;
+export const SRC_ATTR = /\ssrc="(?<src>[^"]*)"/i;
+const TYPE_ATTR = /\stype="(?<type>[^"]*)"/i;
 
 /**
  * `application/ld+json`, `application/json`, any `…+json`: the body is data, not code — the rule
