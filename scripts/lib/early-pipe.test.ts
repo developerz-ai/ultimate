@@ -29,7 +29,7 @@ describe('pipesIntoHead', () => {
     expect(pipesIntoHead('yes | "head" -n 1')).toBe(true);
     expect(pipesIntoHead("yes | head'' -n 1")).toBe(true);
     expect(pipesIntoHead('echo $# | head -n 1')).toBe(true);
-    expect(pipesIntoHead('seq ${#items[@]} | head -n 1')).toBe(true);
+    expect(pipesIntoHead(`seq \${#items[@]} | head -n 1`)).toBe(true);
   });
 
   test('arithmetic, a case pattern, a here-string and a substitution word are read as such', () => {
