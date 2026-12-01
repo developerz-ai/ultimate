@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import type { PushSubscriptionKeys, PushSubscriptionRecord } from './push';
 import { encodeBase64Url } from './push-bytes';
-import { installWebPush, resetWebPush } from './push-runtime';
+import { installWebPush, resetWebPush, webPushRuntime } from './push-runtime';
 import type { PushSubscriptionStore } from './push-store';
 import { memoryPushSubscriptionStore } from './push-store';
 import { generateVapidKeys } from './vapid';
@@ -171,5 +171,29 @@ describe('unit · the sender reports and conditions what it removes', () => {
       'delete gone-a',
       'delete gone-b',
     ]);
+  });
+
+  test('a throw after a 410 still deletes the dead row, and rethrows the original error', async () => {
+    const store = memoryPushSubscriptionStore();
+    await store.save(record('gone-a', await browserKeys()));
+    await store.save({ ...record('next-b', await browserKeys()), locale: 'de' });
+    await install(store, async () => undefined);
+    const broken = new RangeError('the catalog for de failed to load');
+    // The translator for the second device throws, after the first device answered 410.
+    const runtime = webPushRuntime('test');
+    await installWebPush({
+      pushHosts: ['push.example.test'],
+      store,
+      keys: await generateVapidKeys(),
+      subject: 'mailto:ops@example.test',
+      clock: frozenClock(NOW),
+      fetch: runtime.fetch,
+      translate: (locale) => {
+        if (locale === 'de') throw broken;
+        return (key) => key;
+      },
+    });
+    expect(await pushToActor('ana', MESSAGE).catch((error: unknown) => error)).toBe(broken);
+    expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([`${BASE}/next-b`]);
   });
 });

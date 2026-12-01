@@ -6,7 +6,7 @@
 // structurally (notify cannot import this package: same tier), so `notify(user, …)` reaches every
 // subscription that user holds with no glue in the app.
 
-import { isUltimateError, logger } from '@ultimat3/core';
+import { isUltimateError, logger, renderThrowable } from '@ultimat3/core';
 import type { PushPayload, PushSubscriptionRecord } from './push';
 import { renderPushPayload, serializePushMessage, subscriptionState } from './push';
 import { webPushRuntime } from './push-runtime';
@@ -56,54 +56,8 @@ export async function pushToActor(
   let delivered = 0;
   let refused = 0;
   /** Dead as read — counted in `removed` — or unsendable, to delete once every send is done. */
-  const dead: PushSubscriptionRecord[] = [];
+  const dead = new Set<PushSubscriptionRecord>();
   const unsendable: PushSubscriptionRecord[] = [];
-  let retry: unknown;
-  for (const subscription of subscriptions) {
-    if (subscriptionState(subscription, null, runtime.clock) === 'expired') {
-      dead.push(subscription);
-      continue;
-    }
-    const rendered = renderPushPayload(
-      notification,
-      subscription.locale,
-      runtime.translate(subscription.locale),
-    );
-    for (const warning of rendered.warnings) logger.warn('pwa.push.render', { warning });
-    try {
-      const outcome = await sendPushMessage({
-        target: subscription,
-        plaintext: new TextEncoder().encode(serializePushMessage(rendered)),
-        vapid: runtime.signer,
-        delivery: notification,
-        fetch: runtime.fetch,
-        clock: runtime.clock,
-        signal,
-        pushHosts: runtime.pushHosts,
-      });
-      if (outcome.kind === 'gone') dead.push(subscription);
-      else delivered += 1;
-    } catch (error) {
-      if (isUltimateError(error) && error.code === 'X_PWA_PUSH_FAILED') {
-        retry ??= error;
-        continue;
-      }
-      if (!isUltimateError(error)) throw error;
-      refused += 1;
-      // A stored subscription no send will ever reach is deleted, so the next notification does
-      // not pay for it again: a malformed key, a host this app does not send to. A 401/403 is NOT
-      // one: it is what a push service answers a fault in OUR token (a `subject` it refuses, a
-      // skewed clock) as well as a rotated key, and deleting on it unsubscribed every device a
-      // send reached. Kept; a browser under an old key replaces its own (`subscribeToPush`).
-      if (
-        error.code === 'X_PWA_PUSH_SUBSCRIPTION_INVALID' ||
-        error.code === 'X_PWA_PUSH_HOST_UNLISTED'
-      ) {
-        unsendable.push(subscription);
-      }
-      logger.error('pwa.push.refused', { code: error.code, cause: error.cause, fix: error.fix });
-    }
-  }
   const { store } = runtime;
   const removeAsRead = (row: PushSubscriptionRecord): Promise<boolean> =>
     store.removeExact === undefined
@@ -113,11 +67,70 @@ export async function pushToActor(
   let removed = 0;
   // One at a time, in endpoint order: the same lock order on every call, so two senders never
   // deadlock on each other's rows.
-  for (const row of [...dead, ...unsendable].sort(byEndpoint)) {
-    if (!(await removeAsRead(row))) continue;
-    deleted.add(row.endpoint);
-    if (dead.includes(row)) removed += 1;
+  const cleanUp = async (): Promise<void> => {
+    for (const row of [...dead, ...unsendable].sort(byEndpoint)) {
+      if (!(await removeAsRead(row))) continue;
+      deleted.add(row.endpoint);
+      if (dead.has(row)) removed += 1;
+    }
+  };
+  let retry: unknown;
+  try {
+    for (const subscription of subscriptions) {
+      if (subscriptionState(subscription, null, runtime.clock) === 'expired') {
+        dead.add(subscription);
+        continue;
+      }
+      const rendered = renderPushPayload(
+        notification,
+        subscription.locale,
+        runtime.translate(subscription.locale),
+      );
+      for (const warning of rendered.warnings) logger.warn('pwa.push.render', { warning });
+      try {
+        const outcome = await sendPushMessage({
+          target: subscription,
+          plaintext: new TextEncoder().encode(serializePushMessage(rendered)),
+          vapid: runtime.signer,
+          delivery: notification,
+          fetch: runtime.fetch,
+          clock: runtime.clock,
+          signal,
+          pushHosts: runtime.pushHosts,
+        });
+        if (outcome.kind === 'gone') dead.add(subscription);
+        else delivered += 1;
+      } catch (error) {
+        if (isUltimateError(error) && error.code === 'X_PWA_PUSH_FAILED') {
+          retry ??= error;
+          continue;
+        }
+        if (!isUltimateError(error)) throw error;
+        refused += 1;
+        // A stored subscription no send will ever reach is deleted, so the next notification does
+        // not pay for it again: a malformed key, a host this app does not send to. A 401/403 is NOT
+        // one: it is what a push service answers a fault in OUR token (a `subject` it refuses, a
+        // skewed clock) as well as a rotated key, and deleting on it unsubscribed every device a
+        // send reached. Kept; a browser under an old key replaces its own (`subscribeToPush`).
+        if (
+          error.code === 'X_PWA_PUSH_SUBSCRIPTION_INVALID' ||
+          error.code === 'X_PWA_PUSH_HOST_UNLISTED'
+        ) {
+          unsendable.push(subscription);
+        }
+        logger.error('pwa.push.refused', { code: error.code, cause: error.cause, fix: error.fix });
+      }
+    }
+  } catch (error) {
+    // An unexpected throw (a translator, the caller's abort) still deletes what was found dead,
+    // as every row was deleted where it was found before cleanup moved after the sends. The
+    // original error is the one rethrown; a cleanup failure beside it is logged, never masks it.
+    await cleanUp().catch((cleanup: unknown) => {
+      logger.error('pwa.push.cleanup', { detail: renderThrowable(cleanup) });
+    });
+    throw error;
   }
+  await cleanUp();
   if (retry !== undefined) throw retry;
   const removedEndpoints = subscriptions
     .map((row) => row.endpoint)
