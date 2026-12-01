@@ -19,9 +19,13 @@ export const SCHEMA_CHANGE_AFTER_FAILURE = 'failed';
  * sent then, and a serving process keeps its reading until it restarts (`Policies-And-Authz`).
  */
 export async function announceSchemaChange(client: DbClient, payload = ''): Promise<void> {
-  await client.execute(sql`select case
-    when has_function_privilege('pg_catalog.pg_notify(text, text)', 'execute')
-    then pg_notify(${SCHEMA_CHANGED_CHANNEL}, ${payload}) end`);
+  // Its own statement: Postgres checks a function's privilege when it plans the statement naming
+  // it, so a `case` around the call would still fail the migration.
+  const allowed = await client.one<{ allowed: boolean }>(
+    sql`select has_function_privilege('pg_catalog.pg_notify(text, text)', 'execute') as allowed`,
+  );
+  if (allowed?.allowed !== true) return;
+  await client.execute(sql`select pg_catalog.pg_notify(${SCHEMA_CHANGED_CHANNEL}, ${payload})`);
 }
 
 /**

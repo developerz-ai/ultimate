@@ -48,10 +48,15 @@ interface Sent<T> {
   readonly error?: unknown;
 }
 
+const CATALOG_READ = /\bfrom pg_(?:class|proc|operator|constraint)\b/;
+
 /** Every statement `run` sent, kept whether it answered or threw. */
 async function sent<T>(run: () => Promise<T>): Promise<Sent<T>> {
   const seen: DbStatementEvent[] = [];
-  const off = subscribe('db.statement', (event) => void seen.push(event.payload));
+  // A watch's catalog reading in the background is no statement of `run`'s.
+  const off = subscribe('db.statement', (event) => {
+    if (!CATALOG_READ.test(event.payload.text)) seen.push(event.payload);
+  });
   const shape = () => ({
     texts: seen.map((one) => one.text.replace(/\s+/g, ' ').trim()),
     values: seen.map((one) => one.values),
@@ -391,7 +396,8 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       // table, its schema spelled quoted.
       await db().execute(
         raw(
-          'create /* shadow */ or replace view "pg_temp".x_rsc_open as select id, org_id::text as name from x_rsc_guarded',
+          // Inside a `do` block, by dynamic SQL: no statement text spells the creation.
+          `do $$ begin execute 'create view "pg_temp".x_rsc_open as select id, org_id::text as name from x_rsc_guarded'; end $$`,
         ),
       );
       expect((await rowSecurityReachOf(own)).guarded.has('x_rsc_open')).toBe(true);

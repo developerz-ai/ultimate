@@ -236,6 +236,7 @@ describe('a multi-statement migration', () => {
   test('a script with nothing to run sends nothing, and still records the ledger row', async () => {
     client.on(/from x_migrations/, { rows: [] });
     client.on('insert into x_migrations', { affected: 1 });
+    client.on(/has_function_privilege/, { rows: [{ allowed: true }] });
     // `generateMigration` answers `''` for a no-op, and its `-- backfill …;` note is a whole
     // chunk on its own. Either reaching a driver on the extended protocol is an empty query.
     const empty: Migration = { ...addPosts, up: '  \n-- nothing to do here\n' };
@@ -251,10 +252,12 @@ describe('a multi-statement migration', () => {
     const inside = client.texts
       .slice(client.texts.indexOf('BEGIN') + 1, client.texts.indexOf('COMMIT'))
       .filter((text) => !text.includes('lock_timeout'));
-    // The ledger row, and the schema announcement delivered when this migration commits.
-    expect(inside).toHaveLength(2);
+    // The ledger row, and the schema announcement delivered when this migration commits: its
+    // privilege asked first, in a statement of its own.
+    expect(inside).toHaveLength(3);
     expect(inside[0]).toContain('insert into x_migrations');
-    expect(inside[1]).toContain('pg_notify');
+    expect(inside[1]).toContain('has_function_privilege');
+    expect(inside[2]).toContain('select pg_catalog.pg_notify(');
   });
 
   test('rollback splits the down script the same way', async () => {

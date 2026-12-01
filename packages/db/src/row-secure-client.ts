@@ -8,18 +8,17 @@ import { isPlainRead } from './replica-route';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
 import { type RowSecurityReach, reachesRowSecurity } from './row-security-reach';
 import type { SqlFragment } from './sql';
-import { stripSqlNoiseKeepingIdentifiers } from './sql-noise';
 import { statementVerb } from './statement-shape';
 import { currentTx, withTransaction } from './transaction';
 import { transactionSettings } from './transaction-settings';
 
 /**
- * A statement creating a temporary relation (`create temp view`, `create or replace temporary
- * view`, `create view pg_temp.x`, `select … into temp t`), read with comments and literals blanked.
+ * A statement that may create a temporary relation: anything but a plain read that names `temp`,
+ * `temporary` or `pg_temp` anywhere in its raw text, a `do` block's body or a dynamic string
+ * included (`create temp view`, `create view "pg_temp".x`, `select … into temp t`,
+ * `do $$ … execute 'create temp table …' $$`). Read wide on purpose: a false match only frames.
  */
-const TEMPORARY =
-  /\bcreate\s+(?:or\s+replace\s+)?(?:(?:global|local)\s+)?temp(?:orary)?\b|\bcreate\b[^;]*(?:\bpg_temp\b|"pg_temp")|\binto\s+(?:(?:global|local)\s+)?temp(?:orary)?\b/i;
-const MAY_BE_TEMPORARY = /temp/i;
+const MAY_CREATE_TEMPORARY = /\b(?:temp|temporary|pg_temp)\b/i;
 
 /**
  * The only settings a skipped framing loses that it may lose: row security's own, which a read of
@@ -68,13 +67,7 @@ export function rowSecureClientWithReach<C extends DbClient>(
   // created through this client, the catalog reading is never trusted again by it.
   let temporary = false;
   const wrapped = <T>(text: string, send: (client: DbClient) => Promise<T>): Promise<T> => {
-    if (
-      !temporary &&
-      MAY_BE_TEMPORARY.test(text) &&
-      TEMPORARY.test(stripSqlNoiseKeepingIdentifiers(text))
-    ) {
-      temporary = true;
-    }
+    if (!temporary && MAY_CREATE_TEMPORARY.test(text) && !isPlainRead(text)) temporary = true;
     if (currentTx() !== undefined) return send(inner);
     const settings = transactionSettings();
     if (settings === undefined) return send(inner);
