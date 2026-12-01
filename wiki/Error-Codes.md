@@ -37,7 +37,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/action` | [Error-Codes-action](Error-Codes-action) | 34 |
 | `@ultimat3/admin` | [Error-Codes-admin](Error-Codes-admin) | 16 |
 | `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
-| `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 33 |
+| `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 34 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 8 |
 | `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 244 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
@@ -166,6 +166,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_AUTH_LIMITER_POLICY_MISMATCH | [auth](Error-Codes-auth) |
 | X_AUTH_SERVER_INVALID | [auth](Error-Codes-auth) |
 | X_AUTH_SIGN_IN_UNCONFIGURED | [auth](Error-Codes-auth) |
+| X_AUTH_USER_IDS_TOO_MANY | [auth](Error-Codes-auth) |
 | X_AUTH_WRITE_FAILED | [auth](Error-Codes-auth) |
 | X_BACKFILL_APPLIED | [jobs](Error-Codes-jobs) |
 | X_BACKFILL_ENVIRONMENT | [jobs](Error-Codes-jobs) |

@@ -39,6 +39,13 @@ user share one id: `register(auth, { id, email, password })` creates the auth us
 login on an app that declared no `handles` is `X_CONFIG_INVALID`. The deployed demo
 (`dummy/social-media-clone/apps/web/app/auth/`) signs in this way.
 
+**Many users by id** (`As of 2026-11`): `findUsersByIds(auth.adapter, ids)` reads the people a page
+found elsewhere — a membership list, an audit trail — in one statement on `postgresAuthAdapter`.
+The answer follows each id's first appearance in `ids`; an unknown id is absent, a repeated one
+answered once, `[]` reads nothing. More than `MAX_USERS_BY_IDS` (1000) ids, repeats counted, is
+`X_AUTH_USER_IDS_TOO_MANY` before any read. The adapter member is optional: an adapter of your own
+without it is read one `findUserById` per distinct id, the same answer.
+
 ## Sessions
 
 | Property | How |
