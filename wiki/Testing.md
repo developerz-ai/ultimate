@@ -1707,7 +1707,7 @@ $ x verify
 
 | Step | Deadline | Past it |
 |---|---|---|
-| `unit` `contract` `live` `job` `e2e` `eval` | 8 minutes | `X_VERIFY_STEP_TIMEOUT` on that step; every process it started is killed and the test file still running is named; the steps after it still run |
+| `unit` `contract` `live` `job` `e2e` `eval` | 8 minutes | `X_VERIFY_STEP_TIMEOUT` on that step; every process it started is killed, the test file still running is named unless the step was still finishing runs (then the stop interrupted it and nothing is blamed), and a test that failed before the stop is its own `X_TEST_FAILED`; the steps after it still run |
 | every other step | 5 minutes | the same |
 | one you name | `"stepTimeoutMs": { "unit": 900000 }` in `x.verify.json` | the same |
 
@@ -1715,7 +1715,8 @@ $ x verify
 any step — its cores against 4, a short single-threaded probe against the runner's — and multiplies
 every declared deadline by that pace: each step's above, Bun's 5 s per test (`--timeout`), and a
 test's own `{ timeoutMs }` or `paced(ms)` (`ULTIMATE_TEST_PACE`; `import { paced } from '@ultimat3/core/test-pace'`). A faster machine is pace 1, never
-a tighter number. A number in `x.verify.json` is taken as written. `--json` carries the reading as
+a tighter number. A number in `x.verify.json` is stretched the same way: write it as the step
+needs at pace 1. A deadline never passes 2^31 - 1 ms, the longest timer that fires. `--json` carries the reading as
 `data.pace` — `{ factor, cpus, probeMs }` — and a timed-out step whose deadline was stretched says
 by how much.
 
