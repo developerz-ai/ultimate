@@ -3,7 +3,7 @@
 // progress, when the stop only interrupted those files and none is blamed. Tests that failed on
 // their own before the stop stay a finding of their own.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { InFlightRun, StepExpiry, StepProgress } from './verify-deadline';
@@ -72,8 +72,10 @@ const bare = (path: string): string => (path.startsWith('./') ? path.slice(2) : 
  * A test file as one `bun test` argv word that names THAT file: bun reads a bare relative path as
  * a substring filter, which at a monorepo root also runs every file whose path merely contains it.
  */
-const testFileArg = (path: string): string =>
-  quoteArg(/^(?:\.{1,2}\/|\/|[A-Za-z]:[\\/])/.test(path) ? path : `./${path}`);
+const ROOTED = /^(?:\.{1,2}\/|\/|[A-Za-z]:[\\/])/;
+const asPath = (path: string): string => (ROOTED.test(path) ? path : `./${path}`);
+
+const testFileArg = (path: string): string => quoteArg(asPath(path));
 
 /**
  * A parallel run names the files the stop interrupted itself, one crash line per killed worker. A
@@ -279,7 +281,7 @@ export function failedBeforeDeadline(
     fix:
       first === undefined
         ? `${command} --only ${step} --json`
-        : `bun test ${testFileArg(first)}   # the first failing file, alone; the whole step: ${command} --only ${step} --json`,
+        : `${ROOTED.test(first) ? 'bun test ' : 'bun test ./'}${renderFixShellArg(first, '<the first failing file>')}   # the first failing file, alone; the whole step: ${command} --only ${step} --json`,
     docs: ERROR_DOCS_URL,
     ...(first === undefined ? {} : { at: first }),
     meta: { step, count, failed: lines, files },
