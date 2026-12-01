@@ -54,6 +54,12 @@ describe('armRowSecurity · embedded', () => {
   test(
     'armed, a statement through the client inside a transaction joins it: one session, no wait',
     async () => {
+      // A table of its own, so the test runs alone too.
+      await client.execute(raw('create table joins (id int primary key, org_id uuid not null)'));
+      for (const statement of enableRowSecuritySql('joins', 'org_id', 'uuid')) {
+        await client.execute(raw(statement));
+      }
+      await client.execute(raw(`insert into joins values (1, '${A}'), (2, '${B}')`));
       setDbClient(client);
       const undo = await armRowSecurity(true, { embedded: true });
       setTransactionSettings(() => ({ 'x.tenant': A }));
@@ -62,7 +68,7 @@ describe('armRowSecurity · embedded', () => {
       try {
         const counted = withTransaction(async (tx) => {
           await tx.execute(sql`select pg_advisory_xact_lock(${1})`);
-          return (await held.one<{ n: number }>(sql`select count(*)::int as n from posts`))?.n;
+          return (await held.one<{ n: number }>(sql`select count(*)::int as n from joins`))?.n;
         });
         // A statement queued behind the transaction holding the one session never answers: on
         // that regression this test ends at its own timeout.
