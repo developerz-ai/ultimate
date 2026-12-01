@@ -6,7 +6,7 @@
 // `invariant-errors.ts` was: every code below is still declared, titled and registered there, and
 // `DbError` is still the one class. One direction only — nothing here is imported back.
 
-import { renderFixShellArg } from '@ultimat3/core';
+import { renderFixShellArg, singleLine } from '@ultimat3/core';
 import { DESTRUCTIVE_CAUSE, DESTRUCTIVE_MARKER, type DestructiveStatement } from './destructive';
 import { DbError } from './errors';
 import type { MigrationFork } from './migration-fork';
@@ -138,7 +138,12 @@ export const migrationSnapshotMissing = (id: string, file: string): DbError => {
 /** A refusal stays readable however far the branches diverged; `meta` carries the counts. */
 const FORK_CAUSES_SHOWN = 3;
 
+/** Each cause on one line: a name or id read off a file never adds a line of its own (`fix:`). */
 function forkCauses(fork: MigrationFork): readonly string[] {
+  return forkCauseLines(fork).map(singleLine);
+}
+
+function forkCauseLines(fork: MigrationFork): readonly string[] {
   const label = (kind: string, table: string, name: string): string =>
     kind === 'table' || kind === 'view' ? `${kind} "${name}"` : `${kind} "${table}"."${name}"`;
   return [
@@ -153,6 +158,14 @@ function forkCauses(fork: MigrationFork): readonly string[] {
     ...fork.stale.map(
       (entry) =>
         `${fork.newest}.snapshot.json still records ${label(entry.kind, entry.table, entry.name)}, which ${entry.droppedBy} removed`,
+    ),
+    ...(fork.unresolvedIndexes ?? []).map(
+      (entry) =>
+        `${entry.by} drops index "${entry.name}" by its bare name, which more than one schema holds, so no merge can tell which one is gone`,
+    ),
+    ...(fork.staleIndexes ?? []).map(
+      (entry) =>
+        `${fork.newest}.snapshot.json still records ${label('index', entry.table, entry.name)}, which ${entry.droppedBy} dropped`,
     ),
   ];
 }
@@ -182,6 +195,7 @@ export const migrationForked = (fork: MigrationFork): DbError => {
   const causes = forkCauses(fork);
   const hidden = causes.length - FORK_CAUSES_SHOWN;
   const collision = fork.collisions[0];
+  const unresolved = fork.unresolvedIndexes?.[0];
   return new DbError({
     code: 'X_MIGRATION_FORKED',
     cause:
@@ -189,14 +203,17 @@ export const migrationForked = (fork: MigrationFork): DbError => {
       causes.slice(0, FORK_CAUSES_SHOWN).join('; ') +
       (hidden > 0 ? `; and ${hidden} more` : ''),
     fix:
-      collision === undefined
-        ? 'x db gen --merge-fork   # records in the newest .snapshot.json what the merged migrations really build; no SQL changes and no migration is deleted, so it is safe after either was applied'
-        : forkCollisionFix(collision.first, collision.again),
+      unresolved !== undefined && collision === undefined
+        ? "x db status --json   # on every database: if data.pending lists the migration this error names on all of them, write the schema into its bare-name drop index or alter index (drop index <schema>.<name>). If any applied it, keep its SQL (its checksum covers it) and add the index of the schema it did NOT drop to that migration's .snapshot.json, which no checksum covers. Then run x db gen --merge-fork"
+        : collision === undefined
+          ? 'x db gen --merge-fork   # records in the newest .snapshot.json what the merged migrations really build; no SQL changes and no migration is deleted, so it is safe after either was applied'
+          : forkCollisionFix(collision.first, collision.again),
     meta: {
       newest: fork.newest,
       lost: fork.lost.length,
-      stale: fork.stale.length,
+      stale: fork.stale.length + (fork.staleIndexes?.length ?? 0),
       collisions: fork.collisions.length,
+      unresolved: fork.unresolvedIndexes?.length ?? 0,
     },
   });
 };

@@ -397,8 +397,15 @@
  * `core/src/outbound-default-proxy.ts` (`outbound: { proxy, direct }`, the app-wide egress proxy
  * every `outbound()` call reads), and `jobs/src/job-status{,-memory,-pg}.ts` (`jobStatusFor` /
  * `cancelJobFor` and the drivers' `tenantJobs`, on the jobs barrel).
+ * raised 1022 → 1029, measured 1029 (2026-11-30, row security framing, #1473): on the db barrel,
+ * `db/src/row-security-reach.ts` (may a bare statement skip the tenant framing),
+ * `db/src/row-security-calls.ts` (the pure built-ins such a statement may call),
+ * `db/src/row-security-reach-catalog.ts` (the catalog it is judged against),
+ * `db/src/row-security-reach-live.ts` (that reading kept current), `db/src/schema-changed.ts` (the
+ * announcement `migrate()` sends with each migration), `db/src/statement-shown.ts` (the BEGIN
+ * batch's bound twin telemetry reads) and `db/src/sql-tables.ts` (moved down from `testing`).
  */
-export const MIGRATE_CEILING = 1022;
+export const MIGRATE_CEILING = 1029;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

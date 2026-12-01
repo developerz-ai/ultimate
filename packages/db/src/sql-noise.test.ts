@@ -2,7 +2,7 @@
 // contract. The ordering cases are the ones that matter: a marker inside a literal is data.
 
 import { describe, expect, test } from 'bun:test';
-import { stripSqlNoise } from './sql-noise';
+import { stripSqlNoise, stripSqlNoiseKeepingIdentifiers } from './sql-noise';
 
 describe('stripSqlNoise', () => {
   test('a comment marker inside a literal does not erase the statement after it', () => {
@@ -48,5 +48,13 @@ describe('a dollar tag carrying a digit after its first character', () => {
     expect(stripSqlNoise("select $a1$'$a1$, pg_sleep(2), $a1$'$a1$")).toBe(
       'select  , pg_sleep(2),  ',
     );
+  });
+});
+
+describe('stripSqlNoiseKeepingIdentifiers', () => {
+  test('a quoted identifier stays as written; literals and comments are still blanked', () => {
+    expect(
+      stripSqlNoiseKeepingIdentifiers(`select "id" from "Posts" where a = 'from x' -- from y`),
+    ).toBe(`select "id" from "Posts" where a =  ''   `);
   });
 });

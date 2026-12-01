@@ -18,6 +18,7 @@ import {
   migrationConcurrentInTransaction,
   migrationConcurrentPartitioned,
 } from './migration-errors';
+import { announceCommitted, announceSchemaChange } from './schema-changed';
 import { raw, sql } from './sql';
 import { statementsOf } from './statement-split';
 import { withTransaction } from './transaction';
@@ -140,12 +141,14 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
         }
         throw error;
       });
+      await announceCommitted(session);
       continue;
     }
     // Postgres refuses these inside a transaction (25001): autocommitted, as the marker promises.
     const bare = withoutLeadingComments(statement);
     if (AUTOCOMMIT_ONLY.test(bare) || BARE_CLUSTER.test(bare)) {
       await session.execute(raw(statement));
+      await announceCommitted(session);
       continue;
     }
     // This statement and no earlier one: what already ran stays run. From the top would re-swap
@@ -155,6 +158,9 @@ async function applyOutsideTransaction(session: DbClient, step: MigrationStep): 
         async (tx) => {
           await setLockTimeout(tx, step.lockTimeoutMs);
           await tx.execute(raw(statement));
+          // Committed with it: a serving process re-reads row security's catalog before the next
+          // statement, which may run as long as an index build.
+          await announceSchemaChange(tx);
         },
         { client: session },
       ),

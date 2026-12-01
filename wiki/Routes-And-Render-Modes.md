@@ -388,13 +388,15 @@ export const Frame = (props: { children: unknown }) => [Palette({ label: 'Search
 
 ## Budgets
 
-Per route, and one key: `budget.js`, in bytes. `budget.lcp` is deleted — nothing in the build observes a paint, so it was declared and never weighed.
+Per route: `budget.js`, in bytes, and `budget.params`, the values a route with path params is weighed at. `budget.lcp` is deleted — nothing in the build observes a paint, so it was declared and never weighed.
 
 **`budget.js` counts raw minified bytes on disk — uncompressed**, `As of 2026-09-05`: what the
 browser parses and executes, never the gzip or brotli size it transfers. A 350 kB library is 350 kB
 against the budget however well it compresses, because the number bounds execution cost, not
 bandwidth. `measureDocumentJs` in `packages/cli/src/budgets.ts` is the one reader, and the
 `X_BUDGET_EXCEEDED` line says `(minified, uncompressed)` so the unit is never inferred.
+
+**`budget.params`, `As of 2026-11`.** A route with path params is weighed at the paths its `prerender()` lists. One that cannot list any (`render: 'ssr'` or `'stream'` on `app/`, where `prerender` is `X_ROUTE_MODE_INVALID`) was never weighed, so its budget was never checked: give the build one value per param, `budget: { js: '60kb', params: { slug: 'x' } }`. `x build --target static` renders the route there in memory as the measurement actor and throws the page away; nothing is written, served or listed in a sitemap. Exactly one non-empty string for each param the path names, and not beside `prerender` (`X_ROUTE_MODE_INVALID`). Without it such a route is reported unweighable, and the report names this edit.
 
 | Check | Source of truth |
 |---|---|
