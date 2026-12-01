@@ -343,7 +343,7 @@ A destructive confirmation, the one way: a trigger that opens a modal `<dialog>`
 | `id` | `string` | — |  |
 | `class` | `string` | — |  |
 | `action` | `string` | — |  |
-| `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — posts with the confirm through `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. A control inside the dialog needs none. |
+| `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. With `action` the form posts natively and those controls go with the post; with `onConfirm` nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives their values in its `FormData`. |
 | `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. Only where the form posts natively: with `onConfirm` an island runs the act and nothing submits, so there is no load to ask for. |
 | `onConfirm` | `(data: FormData) => Promise<string \| undefined>` | — |  |
 
