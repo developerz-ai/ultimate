@@ -64,14 +64,9 @@ describe('armRowSecurity · embedded', () => {
           await tx.execute(sql`select pg_advisory_xact_lock(${1})`);
           return (await held.one<{ n: number }>(sql`select count(*)::int as n from posts`))?.n;
         });
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        // real-clock: a statement queued behind the transaction holding the one session never
-        // answers, so the race is the only way this test ends on the regression.
-        const waited = new Promise<string>((resolve) => {
-          timer = setTimeout(() => resolve('waited'), 3_000);
-        });
-        expect(await Promise.race([counted, waited])).toBe(1);
-        clearTimeout(timer);
+        // A statement queued behind the transaction holding the one session never answers: on
+        // that regression this test ends at its own timeout.
+        expect(await counted).toBe(1);
       } finally {
         await undo();
       }
