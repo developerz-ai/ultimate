@@ -17,6 +17,18 @@ describe('pipesIntoHead', () => {
     expect(pipesIntoHead('x="$(git log | head -1)"')).toBe(true);
     expect(pipesIntoHead(`x="$(printf '%s\\n' "$open" | head -n 1)"`)).toBe(true);
     expect(pipesIntoHead('x="a $(echo "$(seq 9 | head -1)") b"')).toBe(true);
+    // A subshell closing after an inner substitution keeps the outer one's depth.
+    expect(pipesIntoHead('x="$( (echo "$(true)"); seq 1000000 | head -n 1 )"')).toBe(true);
+    expect(pipesIntoHead('x="$( (echo "$(echo ok)"); yes | head -n 1)"')).toBe(true);
+    // A backtick substitution is code, inside double quotes too.
+    expect(pipesIntoHead('x="`seq 1000000 | head -n 1`"')).toBe(true);
+    expect(pipesIntoHead('x=`seq 9 | head -1`')).toBe(true);
+  });
+
+  test('a heredoc body is text, and the line after it is code again', () => {
+    expect(pipesIntoHead("cat <<'EOF'\n\"\nEOF\nyes | head -n 1")).toBe(true);
+    expect(pipesIntoHead('cat <<EOF\nseq 9 | head -1\nEOF\necho done')).toBe(false);
+    expect(pipesIntoHead('cat <<-EOF\n\tx | head\n\tEOF\nyes | head -1')).toBe(true);
   });
 
   test('quoted text, a comment and `||` are no pipe into head', () => {
@@ -25,6 +37,10 @@ describe('pipesIntoHead', () => {
     expect(pipesIntoHead('echo "a \\" | head"')).toBe(false);
     expect(pipesIntoHead('# never `| head` under pipefail')).toBe(false);
     expect(pipesIntoHead('run || head -1 file')).toBe(false);
+    expect(pipesIntoHead('echo \\| head')).toBe(false);
+    expect(pipesIntoHead('true;# | head')).toBe(false);
+    expect(pipesIntoHead('echo foo | "grep" head')).toBe(false);
+    expect(pipesIntoHead('echo $# | wc -l')).toBe(false);
     expect(pipesIntoHead(`first="\${all%%$'\\n'*}"`)).toBe(false);
   });
 });

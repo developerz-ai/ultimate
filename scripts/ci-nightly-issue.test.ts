@@ -58,16 +58,11 @@ describe('unit · ci-nightly updates one issue', () => {
     await using tree = tempTree('ci-nightly-');
     const calls = await runAlarm(tree, 'failure');
     const writes = calls.filter((call) => call[0] === 'issue' && call[1] !== 'list');
-    // Every operand before the first flag: `issue edit 12 34`, or `12\n34` as one, fails here.
-    const operands = writes.map((call) =>
-      call.slice(
-        0,
-        call.findIndex((arg) => arg.startsWith('--')),
-      ),
-    );
-    expect(operands).toEqual([
-      ['issue', 'edit', '12'],
-      ['issue', 'comment', '12'],
+    // The whole argument list, flags and their values included: `issue edit 12 34`, `12\n34` as
+    // one argument, or an operand after a flag (`--title t 34`) each fail here.
+    expect(writes).toEqual([
+      ['issue', 'edit', '12', '--title', 'ci scheduled run: 1 job(s) red on main'],
+      ['issue', 'comment', '12', '--body', expect.stringContaining('ci.yml scheduled run failure')],
     ]);
   });
 });
