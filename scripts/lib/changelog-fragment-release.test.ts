@@ -38,6 +38,9 @@ async function repo(
     return out.output;
   };
   await must('init', '--quiet', '-b', 'main');
+  // A Windows runner's global `core.autocrlf` would check the notes out as CRLF: the bytes these
+  // tests compare are the ones written, unless a case's `.gitattributes` asks for a conversion.
+  await must('config', 'core.autocrlf', 'false');
   if (attributes !== undefined) await Bun.write(`${root}/.gitattributes`, attributes);
   for (const [name, text] of Object.entries(notes))
     await Bun.write(`${root}/.changes/${name}`, text);
