@@ -5,8 +5,8 @@
 
 // why: Bun has no symlink, lstat or realpath API.
 import { lstatSync, realpathSync, symlinkSync } from 'node:fs';
-import { stringField } from '@ultimat3/core';
-import { ScaffoldLinkConflictError } from './scaffold-link-errors';
+import { assert, stringField } from '@ultimat3/core';
+import { quoteArg } from './shell-quote';
 
 /**
  * A directory link any account can make: a `'dir'` symlink on Windows needs Developer Mode or an
@@ -33,7 +33,7 @@ const describeEntry = (path: string): string => {
 
 /**
  * `symlinkSync(target, path, DIR_LINK)`, made once. `EEXIST` over a link that resolves to `target`
- * is the link this call would have made; over anything else it is `X_SCAFFOLD_LINK_CONFLICT`. Any
+ * is the link this call would have made; over anything else it is `X_INVARIANT`, naming both. Any
  * other error is thrown as it came: a missing parent or a refused write is not a link to judge.
  */
 export function linkOnce(target: string, path: string): void {
@@ -42,7 +42,10 @@ export function linkOnce(target: string, path: string): void {
   } catch (error) {
     if (stringField(error, 'code') !== 'EEXIST') throw error;
     const at = lstatSync(path).isSymbolicLink() ? resolved(path) : undefined;
-    if (at !== undefined && at === resolved(target)) return;
-    throw new ScaffoldLinkConflictError({ path, target, found: describeEntry(path) });
+    assert(
+      at !== undefined && at === resolved(target),
+      `a fixture links ${path} to ${target}, and that path already holds ${describeEntry(path)}`,
+      `rm -rf ${quoteArg(path)}   # then rerun the test that set the fixture up`,
+    );
   }
 }

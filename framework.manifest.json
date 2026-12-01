@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "ee71603c4935351eaa919dbb1933c843603e029cba624ca2897e3202df52c6b9",
+  "buildId": "70dfe55f2d9f79e69b6cede67760a7b8b31120a461351f09f023dcfeebbc432d",
   "tiers": {
     "0": [
       "core",
@@ -5415,11 +5415,6 @@
       "code": "X_SCAFFOLD_GATE_RED",
       "owner": "scripts",
       "at": "scripts/scaffold-gate.ts"
-    },
-    {
-      "code": "X_SCAFFOLD_LINK_CONFLICT",
-      "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
     },
     {
       "code": "X_SCAFFOLD_OVERRIDES_EMPTY",

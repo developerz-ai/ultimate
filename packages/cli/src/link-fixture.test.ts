@@ -63,7 +63,7 @@ describe('linkOnce', () => {
     const other = pair().target;
     symlinkSync(other, path, DIR_LINK);
     const error = refusal(() => linkOnce(target, path));
-    expect(error.code).toBe('X_SCAFFOLD_LINK_CONFLICT');
+    expect(error.code).toBe('X_INVARIANT');
     expect(error.cause).toContain(path);
     expect(error.cause).toContain(`a link to ${realpathSync(other)}`);
     expect(error.fix).toStartWith(`rm -rf ${path}`);

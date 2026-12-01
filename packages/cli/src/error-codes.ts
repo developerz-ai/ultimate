@@ -240,7 +240,6 @@ export const CLI_OWNED_ERROR_CODES = [
   'X_GUARD_BUILT_IN',
   'X_APP_MIGRATIONS_UNAPPLIED',
   'X_TASK_RUN_PRODUCTION',
-  'X_SCAFFOLD_LINK_CONFLICT',
 ] as const;
 
 /**
@@ -472,7 +471,6 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_APP_MIGRATIONS_UNAPPLIED:
     'a serving role booted over a database missing migrations this build ships',
   X_TASK_RUN_PRODUCTION: 'x tasks run refused to fire a task in production unasked',
-  X_SCAFFOLD_LINK_CONFLICT: 'a fixture link is already taken by something else',
 };
 
 // One unconditional call, so a second package claiming one of the CLI's codes throws
