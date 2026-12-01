@@ -11,6 +11,7 @@ import { database, memoryDriver } from './database';
 import { entity } from './entity';
 import { lockKeyInput, lockKeysInput } from './lock-key';
 import { outsideMemoryJournal } from './memory-journal';
+import { memoryLockWaiters } from './memory-lock';
 import { memoryRepo } from './memory-repo';
 import { memoryTransactor } from './memory-transactor';
 import { postgresDriver } from './pg-driver';
@@ -222,25 +223,107 @@ describe('unit · memory · holdKey', () => {
     expect(await inOrg(() => db.things.lockKeys(['j', 'k'], () => 'free'))).toBe('free');
   });
 
-  test('taken in a savepoint scope that rolls back, the key goes with it', async () => {
+  test('taken in a savepoint scope: held while it runs, released by its rollback, root open', async () => {
     const db = database({ things }, { driver: memoryDriver() });
     const failed = new Error('the scope failed');
+    const order: string[] = [];
     await inOrg(() =>
       memoryTransactor().run(async () => {
+        let other: Promise<void> | undefined;
         const caught = await memoryTransactor()
           .run(async () => {
             await db.things.holdKey('undone');
+            other = outsideMemoryJournal(() =>
+              inOrg(() =>
+                db.things.lockKey('undone', () => {
+                  order.push('other');
+                }),
+              ),
+            );
+            await turn();
+            // Another unit of work is parked on the key while the savepoint holds it.
+            expect(memoryLockWaiters()).toBe(1);
             throw failed;
           })
           .catch((error: unknown) => error);
         expect(caught).toBe(failed);
-        // The root is still open; another unit of work takes the key at once.
-        const other = await outsideMemoryJournal(() =>
-          inOrg(() => db.things.lockKey('undone', () => 'free')),
-        );
-        expect(other).toBe('free');
+        // The root is still open, and the parked unit of work now has the key.
+        await other;
+        expect(order).toEqual(['other']);
       }),
     );
+  });
+
+  test('a lockKey waiting first and a holdKey after it, in one transaction, share one wait', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const release = Promise.withResolvers<void>();
+    const other = inOrg(() =>
+      memoryTransactor().run(async () => {
+        await db.things.holdKey('k');
+        await release.promise;
+      }),
+    );
+    await turn();
+    const order: string[] = [];
+    const mine = inOrg(() =>
+      memoryTransactor().run(async () => {
+        const first = db.things.lockKey('k', () => {
+          order.push('lockKey');
+        });
+        await turn();
+        await Promise.all([first, db.things.holdKey('k')]);
+        order.push('holdKey');
+      }),
+    );
+    await turn();
+    release.resolve();
+    await Promise.all([other, mine]);
+    expect(order).toEqual(['lockKey', 'holdKey']);
+  });
+
+  test('a root that joined a savepoint’s hold keeps the key when that savepoint rolls back', async () => {
+    const db = database({ things }, { driver: memoryDriver() });
+    const release = Promise.withResolvers<void>();
+    const failed = new Error('the savepoint failed');
+    const holder = inOrg(() =>
+      memoryTransactor().run(async () => {
+        await db.things.holdKey('k');
+        await release.promise;
+      }),
+    );
+    await turn();
+    const order: string[] = [];
+    const mine = inOrg(() =>
+      memoryTransactor().run(async () => {
+        const savepoint = memoryTransactor()
+          .run(async () => {
+            await db.things.holdKey('k');
+            throw failed;
+          })
+          .catch((error: unknown) => error);
+        await turn();
+        const rootHold = db.things.holdKey('k');
+        release.resolve();
+        expect(await savepoint).toBe(failed);
+        await rootHold;
+        const third = outsideMemoryJournal(() =>
+          inOrg(() =>
+            db.things.lockKey('k', () => {
+              order.push('third');
+            }),
+          ),
+        );
+        await turn();
+        // The savepoint rolled back, and the root still holds the key it joined.
+        expect(memoryLockWaiters()).toBe(1);
+        order.push('root ends');
+        return { third };
+      }),
+    );
+    await holder;
+    const { third } = await mine;
+    await third;
+    expect(order).toEqual(['root ends', 'third']);
   });
 
   test('outside a transaction both are refused', async () => {

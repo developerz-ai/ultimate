@@ -6,12 +6,14 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
 import {
+  db as ambient,
   generateMigration,
   outsideTransaction,
   type PostgresClient,
   postgresClient,
   raw,
   setDbClient,
+  sql,
   statementsOf,
   withTransaction,
 } from '@ultimat3/db';
@@ -57,24 +59,30 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
     await client.close();
   });
 
+  /** The backend this transaction runs on: the one a contender's wait names as its blocker. */
+  const backendPid = async (): Promise<number> => {
+    const [row] = await ambient().query<{ pid: number }>(raw('select pg_backend_pid() as pid'));
+    return row?.pid ?? Number.NaN;
+  };
+
   /**
-   * Until the server reports `count` backends of this database parked on an advisory lock — the
-   * database fact, polled one round trip at a time. The budget is an escape so a lock nobody
-   * waits on fails by name; it is never the verdict.
+   * Until the server reports `count` backends blocked by `holder` — the database fact, polled one
+   * round trip at a time, and only this holder's contenders, so another suite's advisory waiter
+   * cannot count. The budget is an escape so a lock nobody waits on fails by name, never the
+   * verdict.
    */
-  const parkedOnLock = async (count: number): Promise<number> => {
+  const blockedBy = async (holder: number, count: number): Promise<number> => {
     const deadline = performance.now() + 5_000;
-    let parked = 0;
+    let blocked = 0;
     while (performance.now() < deadline) {
       const rows = await client.query<{ n: number }>(
-        raw(`select count(*)::int as n from pg_stat_activity
-              where wait_event_type = 'Lock' and wait_event = 'advisory'
-                and datname = current_database()`),
+        sql`select count(*)::int as n from pg_stat_activity
+            where ${holder}::int = any(pg_blocking_pids(pid))`,
       );
-      parked = rows[0]?.n ?? 0;
-      if (parked >= count) return parked;
+      blocked = rows[0]?.n ?? 0;
+      if (blocked >= count) return blocked;
     }
-    return parked;
+    return blocked;
   };
 
   /** `hold` in a root transaction; each contender a second session's `lockKey` on one key. */
@@ -83,18 +91,19 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
     keys: readonly string[],
   ): Promise<readonly string[]> => {
     const release = Promise.withResolvers<void>();
-    const held = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<number>();
     const order: string[] = [];
     const holder = inOrg(() =>
       withTransaction(async () => {
         await hold();
-        held.resolve();
+        held.resolve(await backendPid());
         await release.promise;
         order.push('commit');
       }),
     );
     try {
-      await held.promise;
+      // A holder that fails before it holds ends the wait with its own error.
+      const pid = await Promise.race([held.promise, holder.then(() => Number.NaN)]);
       const waiters = keys.map((key) =>
         inOrg(() =>
           db().ledgers.lockKey(key, () => {
@@ -102,7 +111,7 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
           }),
         ),
       );
-      expect(await parkedOnLock(keys.length)).toBe(keys.length);
+      expect(await blockedBy(pid, keys.length)).toBe(keys.length);
       expect(order).toEqual([]);
       release.resolve();
       await Promise.all([holder, ...waiters]);
@@ -127,19 +136,23 @@ describe.skipIf(!hasPostgres)('live · postgres · holdKey', () => {
     expect([...order.slice(1)].sort()).toEqual(['acct:1', 'acct:2']);
   });
 
-  test('taken inside a savepoint that rolls back, the key goes with it', async () => {
+  test('taken in a savepoint: held while it runs, released by its rollback, root open', async () => {
     await inOrg(() =>
       withTransaction(async () => {
+        let other: Promise<string> | undefined;
         const caught = await withTransaction(async () => {
           await db().ledgers.holdKey('undone');
+          const pid = await backendPid();
+          other = outsideTransaction(() =>
+            inOrg(() => db().ledgers.lockKey('undone', () => 'free')),
+          );
+          // Another session is blocked on the key while the savepoint holds it.
+          expect(await blockedBy(pid, 1)).toBe(1);
           throw CALLBACK_FAILED;
         }).catch((error: unknown) => error);
         expect(caught).toBe(CALLBACK_FAILED);
-        // The root is still open, and another session takes the key at once.
-        const other = await outsideTransaction(() =>
-          inOrg(() => db().ledgers.lockKey('undone', () => 'free')),
-        );
-        expect(other).toBe('free');
+        // The root is still open, and the blocked session now has the key.
+        expect(await other).toBe('free');
       }),
     );
   });
