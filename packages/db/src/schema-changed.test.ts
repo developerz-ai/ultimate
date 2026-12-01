@@ -1,20 +1,20 @@
-// The announcement asks its privilege in a statement of its own, and sends nothing without it: a
-// `case` around the call would still fail, since Postgres checks the privilege when it plans.
+// The announcement is `NOTIFY`, a command no function privilege gates (`pg_notify` is), its payload
+// a constant spelled as a literal: `NOTIFY` binds no parameter.
 
 import { describe, expect, test } from 'bun:test';
 import { recordingClient } from './fake';
 import { announceSchemaChange } from './schema-changed';
 
 describe('announceSchemaChange', () => {
-  test('a role without EXECUTE on pg_notify sends no notification, and nothing fails', async () => {
-    const client = recordingClient().on(/has_function_privilege/, { rows: [{ allowed: false }] });
+  test('notifies the one channel, asking no privilege first', async () => {
+    const client = recordingClient();
     await announceSchemaChange(client);
-    expect(client.texts.some((text) => text.includes('select pg_catalog.pg_notify('))).toBe(false);
+    expect(client.texts).toEqual(['NOTIFY x_schema_changed']);
   });
 
-  test('a role that may notifies on the one channel', async () => {
-    const client = recordingClient().on(/has_function_privilege/, { rows: [{ allowed: true }] });
+  test('a failure carries its payload', async () => {
+    const client = recordingClient();
     await announceSchemaChange(client, 'failed');
-    expect(client.statements.at(-1)?.values).toEqual(['x_schema_changed', 'failed']);
+    expect(client.texts).toEqual(["NOTIFY x_schema_changed, 'failed'"]);
   });
 });

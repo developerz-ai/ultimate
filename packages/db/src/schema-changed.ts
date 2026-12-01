@@ -5,7 +5,7 @@
 
 import { logger, renderThrowable } from '@ultimat3/core';
 import type { DbClient } from './client';
-import { sql } from './sql';
+import { raw } from './sql';
 
 /** The one channel. An identifier, so `LISTEN` takes it unquoted (`listen.ts`). */
 export const SCHEMA_CHANGED_CHANNEL = 'x_schema_changed';
@@ -14,18 +14,21 @@ export const SCHEMA_CHANGED_CHANNEL = 'x_schema_changed';
 export const SCHEMA_CHANGE_AFTER_FAILURE = 'failed';
 
 /**
- * `pg_notify` on `client`, the session that changed the schema. Asked only where the role may
- * execute it, so a migrator whose `EXECUTE` on `pg_notify` was revoked still migrates: nothing is
- * sent then, and a serving process keeps its reading until it restarts (`Policies-And-Authz`).
+ * `NOTIFY` on `client`, the session that changed the schema: a command, not a call, so no
+ * `EXECUTE` privilege on `pg_notify` gates it and a migrator always may. Its payload is one of two
+ * constants, spelled as literals: `NOTIFY` binds no parameter.
  */
-export async function announceSchemaChange(client: DbClient, payload = ''): Promise<void> {
-  // Its own statement: Postgres checks a function's privilege when it plans the statement naming
-  // it, so a `case` around the call would still fail the migration.
-  const allowed = await client.one<{ allowed: boolean }>(
-    sql`select has_function_privilege('pg_catalog.pg_notify(text, text)', 'execute') as allowed`,
+export async function announceSchemaChange(
+  client: DbClient,
+  payload: '' | typeof SCHEMA_CHANGE_AFTER_FAILURE = '',
+): Promise<void> {
+  await client.execute(
+    raw(
+      payload === ''
+        ? `NOTIFY ${SCHEMA_CHANGED_CHANNEL}`
+        : `NOTIFY ${SCHEMA_CHANGED_CHANNEL}, '${SCHEMA_CHANGE_AFTER_FAILURE}'`,
+    ),
   );
-  if (allowed?.allowed !== true) return;
-  await client.execute(sql`select pg_catalog.pg_notify(${SCHEMA_CHANGED_CHANNEL}, ${payload})`);
 }
 
 /**

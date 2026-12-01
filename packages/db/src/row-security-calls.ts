@@ -24,6 +24,29 @@ export const UNFRAMED_CALLS: ReadonlySet<string> = new Set([
   ...KEYWORDS.split(' '),
 ]);
 
+/**
+ * Built-ins that read or change data, never how a name resolves: no SQL from text, no setting
+ * written, no relation created. A raw write calling only these and the pure ones leaves its
+ * session as it found it (`row-secure-client.ts`'s temporary-relation guard).
+ */
+const SESSION_INERT_CALLS =
+  'pg_notify nextval currval setval lastval gen_random_uuid random clock_timestamp ' +
+  'statement_timestamp transaction_timestamp current_setting pg_advisory_lock pg_advisory_unlock ' +
+  'pg_advisory_xact_lock pg_try_advisory_lock pg_try_advisory_xact_lock pg_advisory_lock_shared ' +
+  'pg_advisory_unlock_shared pg_advisory_xact_lock_shared hashtext hashtextextended unnest ' +
+  'array_remove array_append array_prepend array_cat sign div to_regclass has_function_privilege ' +
+  'has_table_privilege pg_logical_emit_message websearch_to_tsquery plainto_tsquery to_tsquery ' +
+  'to_tsvector ts_rank setweight jsonb_set jsonb_insert jsonb_strip_nulls generate_series ' +
+  'to_timestamp date_bin pg_backend_pid';
+
+const SESSION_INERT: ReadonlySet<string> = new Set([
+  ...UNFRAMED_CALLS,
+  ...SESSION_INERT_CALLS.split(' '),
+]);
+
+/** Words after which a name and `(` are a relation and its columns. */
+const COLUMN_LIST_LEADS: ReadonlySet<string> = new Set(['into', 'copy', 'as']);
+
 /** One token at a time, each consumed once: a quoted identifier, a word, or one other character. */
 const TOKEN = /"(?:[^"]|"")*"?|[A-Za-z_][A-Za-z0-9_$]*|\s+|[\s\S]/y;
 
@@ -33,20 +56,36 @@ const TOKEN = /"(?:[^"]|"")*"?|[A-Za-z_][A-Za-z0-9_$]*|\s+|[\s\S]/y;
  * a name is judged when the next token that is not whitespace is `(`.
  */
 export function callsBeyondPure(scanned: string): boolean {
+  return callsBeyond(scanned, UNFRAMED_CALLS);
+}
+
+/**
+ * Whether `scanned` calls anything that may change how its session resolves a name: off both
+ * lists, or schema-qualified. `set_config`, `query_to_xml` and every app function are off them.
+ */
+export function callsBeyondSessionInert(scanned: string): boolean {
+  return callsBeyond(scanned, SESSION_INERT);
+}
+
+function callsBeyond(scanned: string, allowed: ReadonlySet<string>): boolean {
   let name: string | undefined;
   let qualified = false;
+  // The word before the name, or before its qualifier: after `into`, `copy` or `as`, a `(` opens
+  // a column list (`insert into t (id)`, `as u(id)`), not a call.
+  let lead = '';
   let previous = '';
   TOKEN.lastIndex = 0;
   while (TOKEN.lastIndex < scanned.length) {
     const token = TOKEN.exec(scanned)?.[0] ?? '';
     if (/^\s/.test(token)) continue;
-    if (token === '(' && name !== undefined) {
-      if (qualified || !UNFRAMED_CALLS.has(name)) return true;
+    if (token === '(' && name !== undefined && !COLUMN_LIST_LEADS.has(lead)) {
+      if (qualified || !allowed.has(name)) return true;
     }
     const word = token.startsWith('"') ? token.slice(1, -1).replaceAll('""', '"') : token;
     const isName = token.startsWith('"') || /^[A-Za-z_]/.test(token);
     name = isName ? word.toLowerCase() : undefined;
     qualified = isName && previous === '.';
+    if (isName && !qualified) lead = previous.toLowerCase();
     previous = token;
   }
   return false;

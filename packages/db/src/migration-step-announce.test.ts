@@ -8,7 +8,7 @@ import { applyMigrationStep } from './migration-step';
 
 describe('unit · a migration outside a transaction announces each statement', () => {
   test('the announcement follows each statement, before the next one runs', async () => {
-    const client = recordingClient().on(/has_function_privilege/, { rows: [{ allowed: true }] });
+    const client = recordingClient();
     const up =
       '-- transaction: false\nalter table notes enable row level security;\ncreate index concurrently if not exists notes_at on notes (at);';
     await applyMigrationStep(client, {
@@ -22,7 +22,7 @@ describe('unit · a migration outside a transaction announces each statement', (
     const enable = texts.findIndex((text) => text.includes('enable row level security'));
     const build = texts.findIndex((text) => text.includes('create index concurrently'));
     const notify = texts.findIndex(
-      (text, at) => at > enable && text.startsWith('select pg_catalog.pg_notify('),
+      (text, at) => at > enable && text.startsWith('NOTIFY x_schema_changed'),
     );
     // Inside the ALTER's own transaction: the news commits with the change, never after it.
     const commit = texts.findIndex((text, at) => at > enable && text === 'COMMIT');
@@ -32,7 +32,7 @@ describe('unit · a migration outside a transaction announces each statement', (
       true,
       true,
     ]);
-    expect(texts.slice(build).some((text) => text.startsWith('select pg_catalog.pg_notify('))).toBe(
+    expect(texts.slice(build).some((text) => text.startsWith('NOTIFY x_schema_changed'))).toBe(
       true,
     );
   });

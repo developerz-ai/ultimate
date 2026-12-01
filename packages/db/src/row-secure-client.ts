@@ -4,31 +4,16 @@
 // statement, COMMIT. One `reachesRowSecurity` proves reads nothing guarded goes as it came.
 
 import { statementAttribution } from './attribution';
-import type { DbClient } from './client';
+import { type DbClient, type DbConnection, isReservable } from './client';
 import { isPlainRead } from './replica-route';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
+import { callsBeyondSessionInert } from './row-security-calls';
 import { type RowSecurityReach, reachesRowSecurity } from './row-security-reach';
 import type { SqlFragment } from './sql';
+import { stripSqlNoiseKeepingIdentifiers } from './sql-noise';
 import { statementVerb } from './statement-shape';
 import { currentTx, withTransaction } from './transaction';
 import { transactionSettings } from './transaction-settings';
-
-/**
- * A statement that may create a temporary relation: anything but a plain read that names `temp`,
- * `temporary` or `pg_temp` anywhere in its raw text, a `do` block's body or a dynamic string
- * included (`create temp view`, `create view "pg_temp".x`, `select … into temp t`,
- * `do $$ … execute 'create temp table …' $$`). Read wide on purpose: a false match only frames.
- */
-const MAY_CREATE_TEMPORARY = /\b(?:temp|temporary|pg_temp)\b/i;
-
-/**
- * The only settings a skipped framing loses that it may lose: row security's own, which a read of
- * open tables never consults. Any other setting a provider adds (`search_path`, …) can change what
- * a bare read answers, so a statement is framed whenever the provider sets one.
- */
-const ROW_SECURITY_SETTINGS: ReadonlySet<string> = new Set([TENANT_SETTING, CROSS_TENANT_SETTING]);
-
-const SENDS: ReadonlySet<PropertyKey> = new Set(['query', 'one', 'execute']);
 
 /**
  * A transaction's own control statements, sent by `withTransaction` on a client it could not pin
@@ -42,6 +27,70 @@ const CONTROL: ReadonlySet<string> = new Set([
   'savepoint',
   'release',
 ]);
+
+/** Words that may name a temporary relation, in a `do` body or a dynamic string too. */
+const MAY_CREATE_TEMPORARY = /\b(?:temp|temporary|pg_temp)\b/i;
+
+/**
+ * Verbs that read or write rows, or maintain them, and create nothing a name resolves to: a
+ * `refresh` runs its view's query as a security-restricted operation, where Postgres refuses a
+ * temporary relation. Any other (`call`, `do`, `set`, `reset`, DDL) may change a session.
+ */
+const DATA_VERBS: ReadonlySet<string> = new Set([
+  'select',
+  'insert',
+  'update',
+  'delete',
+  'merge',
+  'with',
+  'values',
+  'table',
+  'copy',
+  'truncate',
+  'lock',
+  'notify',
+  'refresh',
+  'analyze',
+  'vacuum',
+]);
+
+/** `set local …`: gone with the transaction it is sent in, so no later bare read sees it. */
+const SET_LOCAL = /^\s*set\s+local\s/i;
+
+/** The framework's own statements in a transaction: settings local to it, and their reading. */
+const OWN_STATEMENTS: ReadonlySet<string> = new Set([
+  'select set_config($1, $2, true)',
+  'select current_setting($1, true) as value',
+]);
+
+const NOT_ASCII = /[^\t\n\r -~]/;
+
+/**
+ * May `text` leave its session resolving a name differently (a temporary relation, a
+ * `search_path`): any statement naming `temp`, `temporary` or `pg_temp`; any verb but a row read or
+ * write or a `set local`; in raw `sql`, any call off the session-inert list (`row-security-calls.ts`),
+ * since an app function, a `call` or a `do` block runs DDL it need not spell. A trigger a write
+ * fires is not read: the one way left, deny-only (the policy answers no row). Read wide on purpose.
+ */
+function mayChangeSession(text: string): boolean {
+  if (MAY_CREATE_TEMPORARY.test(text)) return true;
+  const verb = statementVerb(text);
+  if (CONTROL.has(verb) || OWN_STATEMENTS.has(text)) return false;
+  if (!DATA_VERBS.has(verb)) return !SET_LOCAL.test(text);
+  // The repository compiles only built-ins it chose (`pg_advisory_xact_lock`, `now`, …).
+  if (statementAttribution() !== undefined) return false;
+  const scanned = stripSqlNoiseKeepingIdentifiers(text);
+  return NOT_ASCII.test(scanned) || callsBeyondSessionInert(scanned);
+}
+
+/**
+ * The only settings a skipped framing loses that it may lose: row security's own, which a read of
+ * open tables never consults. Any other setting a provider adds (`search_path`, …) can change what
+ * a bare read answers, so a statement is framed whenever the provider sets one.
+ */
+const ROW_SECURITY_SETTINGS: ReadonlySet<string> = new Set([TENANT_SETTING, CROSS_TENANT_SETTING]);
+
+const SENDS: ReadonlySet<PropertyKey> = new Set(['query', 'one', 'execute']);
 
 /**
  * `inner`, every other member untouched (`close`, `listen`, `profile`, `reserve`), with its three
@@ -64,11 +113,15 @@ export function rowSecureClientWithReach<C extends DbClient>(
   inner: C,
   reach: () => RowSecurityReach | undefined,
 ): C {
-  // A temporary relation shadows a public name in its session, and none is announced: once one is
-  // created through this client, the catalog reading is never trusted again by it.
+  // A temporary relation shadows a public name in its session, and none is announced: once a
+  // statement that may create one goes through this client or a connection it reserved, bare or
+  // in a transaction, the catalog reading is never trusted again by it.
   let temporary = false;
+  const observe = (text: string): void => {
+    if (!temporary && mayChangeSession(text)) temporary = true;
+  };
   const wrapped = <T>(text: string, send: (client: DbClient) => Promise<T>): Promise<T> => {
-    if (!temporary && MAY_CREATE_TEMPORARY.test(text) && !isPlainRead(text)) temporary = true;
+    observe(text);
     if (currentTx() !== undefined) return send(inner);
     const settings = transactionSettings();
     if (settings === undefined) return send(inner);
@@ -93,7 +146,25 @@ export function rowSecureClientWithReach<C extends DbClient>(
   return new Proxy(inner, {
     get(target, property, receiver) {
       if (SENDS.has(property)) return Reflect.get(sends, property);
+      if (property === 'reserve' && isReservable(target)) {
+        // A transaction's pinned connection: its sends are seen too, then sent as they came.
+        return async (): Promise<DbConnection> => observed(await target.reserve(), observe);
+      }
       return Reflect.get(target, property, receiver);
+    },
+  });
+}
+
+/** A reserved connection whose every send is shown to `observe` first, then sent as it came. */
+function observed(connection: DbConnection, observe: (text: string) => void): DbConnection {
+  return new Proxy(connection, {
+    get(target, property, receiver) {
+      const member = Reflect.get(target, property, receiver);
+      if (!SENDS.has(property) || typeof member !== 'function') return member;
+      return (fragment: SqlFragment) => {
+        observe(fragment.text);
+        return Reflect.apply(member, target, [fragment]);
+      };
     },
   });
 }

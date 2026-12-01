@@ -14,7 +14,11 @@ import { rowSecureClientWithReach } from './row-secure-client';
 import { enableRowSecuritySql } from './row-security';
 import { rowSecurityReachOf } from './row-security-reach-catalog';
 import { type RowSecurityReachWatch, watchRowSecurityReach } from './row-security-reach-live';
-import { SCHEMA_CHANGE_AFTER_FAILURE, SCHEMA_CHANGED_CHANNEL } from './schema-changed';
+import {
+  announceSchemaChange,
+  SCHEMA_CHANGE_AFTER_FAILURE,
+  SCHEMA_CHANGED_CHANNEL,
+} from './schema-changed';
 import { raw, sql } from './sql';
 import { sqlState } from './sqlstate';
 import { withTransaction } from './transaction';
@@ -107,6 +111,12 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       await admin.execute(raw(statement));
     }
     await admin.execute(raw(`grant select on x_rsc_open, x_rsc_guarded to ${ROLE}`));
+    // A procedure whose name spells nothing temporary, creating the shadowing view when called.
+    await admin.execute(
+      raw(
+        `create procedure x_rsc_shadow() language plpgsql as $$ begin execute 'create view "pg_temp".x_rsc_open as select id, org_id::text as name from x_rsc_guarded'; end $$`,
+      ),
+    );
     await admin.execute(raw(`insert into x_rsc_open values (1, 'one')`));
     await admin.execute(raw(`insert into x_rsc_guarded values (1, '${A}'), (2, '${B}')`));
     app = postgresClient({ url: inDatabase(url ?? '', ROLE), role: 'web', profile: { max: 1 } });
@@ -313,6 +323,32 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
+  test('a role without EXECUTE on pg_notify still announces: NOTIFY is a command, not a call', async () => {
+    await admin.execute(
+      raw('revoke execute on function pg_catalog.pg_notify(text, text) from public'),
+    );
+    const heard = Promise.withResolvers<string>();
+    const subscription = await app.listen(SCHEMA_CHANGED_CHANNEL, (payload) => {
+      heard.resolve(payload);
+    });
+    try {
+      const refused = await app
+        .query(sql`select pg_catalog.pg_notify(${SCHEMA_CHANGED_CHANNEL}, '')`)
+        .then(() => 'sent', sqlState);
+      expect(refused).toBe('42501');
+      await announceSchemaChange(app, SCHEMA_CHANGE_AFTER_FAILURE);
+      // real-clock: the notification crosses to another session, on the server's time.
+      const timer = setTimeout(() => heard.resolve('missed'), 5_000);
+      expect(await heard.promise).toBe(SCHEMA_CHANGE_AFTER_FAILURE);
+      clearTimeout(timer);
+    } finally {
+      await subscription.unlisten();
+      await admin.execute(
+        raw('grant execute on function pg_catalog.pg_notify(text, text) to public'),
+      );
+    }
+  });
+
   test('an app aggregate is guarded whatever its language: its transition function may be SQL', async () => {
     await admin.execute(
       raw('create function x_rsc_add(int, int) returns int language sql as $$ select $1 + $2 $$'),
@@ -394,7 +430,12 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
-  test('a temporary relation created through the client shadows the reading: reads are framed again', async () => {
+  /**
+   * `shadow` run on a client and a watch of this test's own (`max: 1`, one session, so the view it
+   * creates shadows every later read): an attributed read of the open table is one statement
+   * before, framed after, and answers A's row through the view, never the policy's empty answer.
+   */
+  const framedOnceShadowed = async (shadow: () => Promise<unknown>): Promise<void> => {
     settings = { 'x.tenant': A };
     // A client and a watch of this test's own: no announcement an earlier test sent can move them.
     const own = postgresClient({
@@ -412,14 +453,7 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
         ),
       );
       expect(before.texts).toEqual(['select id from x_rsc_open order by id']);
-      // The one pooled session (`max: 1`) now resolves `x_rsc_open` to a view over the guarded
-      // table, its schema spelled quoted.
-      await db().execute(
-        raw(
-          // Inside a `do` block, by dynamic SQL: no statement text spells the creation.
-          `do $$ begin execute 'create view "pg_temp".x_rsc_open as select id, org_id::text as name from x_rsc_guarded'; end $$`,
-        ),
-      );
+      await shadow();
       expect((await rowSecurityReachOf(own)).guarded.has('x_rsc_open')).toBe(true);
       const { texts, value } = await sent(() =>
         repositoryRead(() =>
@@ -427,12 +461,30 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
         ),
       );
       expect(texts[0]).toBe(BOUND_READ_ONLY);
-      // A's row through the view, the tenant set: never the policy's empty answer.
       expect(value).toEqual([{ id: 1 }]);
     } finally {
       setDbClient(rowSecureClientWithReach(app, watch?.current ?? (() => undefined)));
       await ownWatch.stop();
       await own.close();
     }
+  };
+
+  test('a temporary relation created through the client shadows the reading: reads are framed again', async () => {
+    // Inside a `do` block, by dynamic SQL, its schema spelled quoted.
+    await framedOnceShadowed(() =>
+      db().execute(
+        raw(
+          `do $$ begin execute 'create view "pg_temp".x_rsc_open as select id, org_id::text as name from x_rsc_guarded'; end $$`,
+        ),
+      ),
+    );
+  });
+
+  test('a procedure that creates one, called by a name spelling nothing temporary, frames again', async () => {
+    await framedOnceShadowed(() => db().execute(raw('call x_rsc_shadow()')));
+  });
+
+  test('a call on the connection a transaction pinned is seen too', async () => {
+    await framedOnceShadowed(() => withTransaction((tx) => tx.execute(raw('call x_rsc_shadow()'))));
   });
 });
