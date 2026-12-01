@@ -72,6 +72,22 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
     click: (selector) => browser.page.click(selector),
     offline: (enabled) => browser.page.offline(enabled),
     accessibilityTree: (request) => browser.page.accessibilityTree(request),
+    // The members the port declares OPTIONAL are read through getters, off whichever browser is
+    // current: one this browser's page lacks stays absent here too, so `setViewport` and
+    // `pressKey` refuse by name instead of calling a no-op, and a relaunch switches pages under
+    // tests already bound to this one.
+    get press() {
+      return browser.page.press?.bind(browser.page);
+    },
+    get viewport() {
+      return browser.page.viewport?.bind(browser.page);
+    },
+    get consoleMessages() {
+      return browser.page.consoleMessages?.bind(browser.page);
+    },
+    get clearConsole() {
+      return browser.page.clearConsole?.bind(browser.page);
+    },
   };
   const uninstall = deps.install({ page: current, baseUrl: app.base, newBuild });
 

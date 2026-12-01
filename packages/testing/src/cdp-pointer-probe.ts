@@ -1,0 +1,50 @@
+// One responsibility: the in-page half of `pointerClick` — the actionability wait. Scroll the
+// target to the middle of the viewport, then hold until its rect is the same on two consecutive
+// frames and `elementFromPoint` at its centre is the target or inside it, so the press lands where
+// the target is NOW and on the target, not on whatever a late reflow or an overlay put there.
+
+/** What the probe answers, by value: a point to press, no such element, or what never cleared. */
+export type PointerProbe =
+  | { readonly at: readonly [number, number] }
+  | { readonly missing: true }
+  | { readonly blocked: string };
+
+/** Frames wait on `requestAnimationFrame`, and on a timer too: a hidden tab paints no frames. */
+const SOURCE = `(async (selector, timeoutMs) => {
+  const el = document.querySelector(selector);
+  if (!el) return { missing: true };
+  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const frame = () => new Promise((done) => {
+    const timer = setTimeout(done, 50);
+    requestAnimationFrame(() => { clearTimeout(timer); done(undefined); });
+  });
+  const describe = (node) => {
+    if (!node) return 'nothing (the point is outside the viewport)';
+    const id = node.id ? '#' + node.id : '';
+    const cls = typeof node.className === 'string' && node.className.trim()
+      ? '.' + node.className.trim().split(/\\s+/).join('.') : '';
+    return '<' + node.localName + id + cls + '>';
+  };
+  const deadline = performance.now() + timeoutMs;
+  let last = '';
+  let why = 'its rect never held still for two frames';
+  for (;;) {
+    const r = el.getBoundingClientRect();
+    const now = [r.left, r.top, r.width, r.height].join();
+    const still = now === last;
+    last = now;
+    if (still) {
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const top = document.elementFromPoint(x, y);
+      if (top && (top === el || el.contains(top))) return { at: [x, y] };
+      why = 'covered by ' + describe(top);
+    }
+    if (performance.now() >= deadline) return { blocked: why };
+    await frame();
+  }
+})`;
+
+/** The expression `Runtime.evaluate` runs; `awaitPromise` settles it. */
+export const pointerProbe = (selector: string, timeoutMs: number): string =>
+  `${SOURCE}(${JSON.stringify(selector)}, ${String(timeoutMs)})`;

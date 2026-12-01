@@ -8,6 +8,7 @@ import type { CdpConnection, CdpResult } from '@ultimat3/scraping/cdp';
 import { CdpCallFailedError } from '@ultimat3/scraping/cdp';
 import type { E2eTab } from './cdp-e2e-page';
 import { cdpE2eTab, FULL_AX_TREE } from './cdp-e2e-page';
+import { pointerProbe } from './cdp-pointer-probe';
 
 interface Call {
   readonly method: string;
@@ -181,9 +182,9 @@ describe('cdpE2eTab', () => {
   });
 
   test('pointerClick moves, presses and releases at the element centre; a missing one refuses', async () => {
-    const box =
-      '(() => { const el = document.querySelector("#go"); if (!el) return null; const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()';
-    const { connection, calls } = fakeConnection({ [`Runtime.evaluate:${box}`]: value([40, 12]) });
+    const { connection, calls } = fakeConnection({
+      [`Runtime.evaluate:${pointerProbe('#go', 100)}`]: value({ at: [40, 12] }),
+    });
     const page = tabOn(connection);
     await page.pointerClick('#go');
     expect(
@@ -202,6 +203,20 @@ describe('cdpE2eTab', () => {
     ]);
     const thrown = await page.pointerClick('#missing').catch((error: unknown) => error);
     expect((thrown as { code?: string }).code).toBe('X_CDP_CALL_FAILED');
+  });
+
+  test('pointerClick presses nothing for a target that never clears, and names what covers it', async () => {
+    const { connection, calls } = fakeConnection({
+      [`Runtime.evaluate:${pointerProbe('#go', 100)}`]: value({
+        blocked: 'covered by <div#overlay.veil>',
+      }),
+    });
+    const thrown = await tabOn(connection)
+      .pointerClick('#go')
+      .catch((error: unknown) => error);
+    expect((thrown as { code?: string }).code).toBe('X_CDP_TIMEOUT');
+    expect(String(thrown)).toContain('covered by <div#overlay.veil>');
+    expect(calls.some((call) => call.method === 'Input.dispatchMouseEvent')).toBe(false);
   });
 
   test('touchDrag is one finger: touch on once, a start, every step, an end — trusted input', async () => {

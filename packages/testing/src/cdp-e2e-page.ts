@@ -13,6 +13,7 @@ import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { keyEvents } from './cdp-key-press';
+import { type PointerProbe, pointerProbe } from './cdp-pointer-probe';
 import { registerTabPort } from './cdp-ports';
 import type { AxTreeRequest, E2eBrowserPage, TabViewport } from './e2e-page';
 
@@ -70,7 +71,10 @@ export interface E2eTab extends E2eBrowserPage {
    * A REAL click: the pointer moved to the element's centre, pressed and released through
    * `Input.dispatchMouseEvent`, so the browser hit-tests it as it would a person's — and anything
    * painted over the element (a view transition's overlay, a modal) receives it instead. `click()`
-   * dispatches straight at the element and can never see that.
+   * dispatches straight at the element and can never see that. Before pressing it scrolls the
+   * element to the middle and waits, up to the load timeout, until its rect is the same on two
+   * consecutive frames and `elementFromPoint` at its centre is the element or inside it; a target
+   * that never clears refuses with `X_CDP_TIMEOUT` naming what covers it.
    */
   pointerClick(selector: string): Promise<void>;
   /**
@@ -325,16 +329,22 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       }
     },
     async pointerClick(selector: string): Promise<void> {
-      const at = await evaluate(
-        `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`,
-      );
-      if (!Array.isArray(at) || typeof at[0] !== 'number' || typeof at[1] !== 'number') {
+      const probe = (await evaluate(
+        pointerProbe(selector, options.loadTimeoutMs),
+      )) as PointerProbe | null;
+      if (probe === null || typeof probe !== 'object' || 'missing' in probe) {
         throw new CdpCallFailedError({
           method: `pointerClick(${selector})`,
           detail: 'no element in the page matches that selector',
         });
       }
-      const [x, y] = at;
+      if ('blocked' in probe) {
+        throw new CdpTimeoutError({
+          method: `pointerClick(${selector}) was not actionable: ${probe.blocked}`,
+          timeoutMs: options.loadTimeoutMs,
+        });
+      }
+      const [x, y] = probe.at;
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'] as const) {
         const pressed = type !== 'mouseMoved';
         await send(
