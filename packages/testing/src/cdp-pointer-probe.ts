@@ -52,21 +52,34 @@ const SOURCE = `(async (selector, timeoutMs) => {
       }
       const r = el.getBoundingClientRect();
       const boxed = r.width > 0 || r.height > 0;
+      // Whenever the node loses its box, the next time it has one it is scrolled to again: it may
+      // come back somewhere else (display: none, then shown below the fold).
+      if (!boxed) revealedBoxed = false;
       if (boxed && !revealedBoxed) {
         revealedBoxed = true;
         if (!justRevealed) reveal(el);
       }
       justRevealed = false;
-      const rect = [r.left, r.top, r.width, r.height].join();
+      // A wrapped inline element is several boxes, and the centre of the box around them can be
+      // empty space: each fragment's own centre is tried, the first that lands on the target wins.
+      const pieces = typeof el.getClientRects === 'function'
+        ? Array.from(el.getClientRects()).filter((p) => p.width > 0 || p.height > 0) : [];
+      const fragments = pieces.length > 0 ? pieces : [r];
+      const rect = [r.left, r.top, r.width, r.height]
+        .concat(...fragments.map((p) => [p.left, p.top, p.width, p.height])).join();
       const still = rect === last;
       last = rect;
       if (!boxed) why = 'it has no layout box (display: none, or not yet rendered)';
       if (still && boxed) {
-        const x = r.left + r.width / 2;
-        const y = r.top + r.height / 2;
-        const top = document.elementFromPoint(x, y);
-        if (top && (top === el || el.contains(top))) return { at: [x, y] };
-        why = 'covered by ' + describe(top);
+        let covering;
+        for (const part of fragments) {
+          const x = part.left + part.width / 2;
+          const y = part.top + part.height / 2;
+          const top = document.elementFromPoint(x, y);
+          if (top && (top === el || el.contains(top))) return { at: [x, y] };
+          if (covering === undefined) covering = top;
+        }
+        why = 'covered by ' + describe(covering);
       }
     }
     if (performance.now() >= deadline) return { blocked: why };

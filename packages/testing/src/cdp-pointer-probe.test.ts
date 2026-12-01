@@ -134,6 +134,56 @@ describe('pointerProbe', () => {
     expect(el?.scrolls).toBe(2);
   });
 
+  test('a target hidden again and shown below the fold is scrolled to again', async () => {
+    const shown: Box = { left: 10, top: 20, width: 100, height: 40 };
+    const hidden: Box = { left: 0, top: 0, width: 0, height: 0 };
+    const below: Box = { left: 10, top: 1500, width: 100, height: 40 };
+    const veil = node('div', 'veil');
+    let el: ReturnType<typeof targetWith> | undefined;
+    const { answer } = await run((frameOf) => {
+      // Visible but covered, then gone, then back somewhere else and free.
+      el = targetWith(frameOf, (frame) => (frame < 2 ? shown : frame < 4 ? hidden : below));
+      return {
+        target: () => el ?? null,
+        hit: (frame, target) => (frame < 2 ? veil : target),
+      };
+    });
+    expect(answer).toEqual({ at: [60, 1520] });
+    // The start, then the return from no box: two scrolls, the second after it came back.
+    expect(el?.scrolls).toBe(2);
+  });
+
+  test('a wrapped inline target is hit-tested on its own fragments, not the empty middle of the box around them', async () => {
+    const long: Box = { left: 0, top: 0, width: 400, height: 20 };
+    const short: Box = { left: 0, top: 20, width: 40, height: 20 };
+    const around: Box = { left: 0, top: 0, width: 400, height: 40 };
+    const emptiness = node('div', 'page');
+    const { answer } = await run((frameOf) => {
+      const el = targetWith(frameOf, () => around);
+      Object.assign(el, { getClientRects: () => [long, short] });
+      // The centre of the box around both (200, 20) is blank page; each fragment's own centre is the link.
+      return {
+        target: () => el,
+        hit: (_frame, target) => target,
+      };
+    });
+    expect(answer).toEqual({ at: [200, 10] });
+    const blankCentre = await run((frameOf) => {
+      const el = targetWith(frameOf, () => around);
+      Object.assign(el, { getClientRects: () => [long, short] });
+      // Only the SECOND fragment is really the link: the first fragment's centre is covered.
+      let probed = 0;
+      return {
+        target: () => el,
+        hit: () => {
+          probed += 1;
+          return probed % 2 === 1 ? emptiness : el;
+        },
+      };
+    });
+    expect(blankCentre.answer).toEqual({ at: [20, 30] });
+  });
+
   test('an overlay that clears on a later frame does not fail the click', async () => {
     const veil = node('div', 'overlay', 'veil');
     const { answer, frames } = await run((frameOf) => {
