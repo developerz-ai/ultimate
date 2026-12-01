@@ -27,7 +27,11 @@ test('overlapping transforms, one of them failing, leave Error.prepareStackTrace
     new Response(child.stderr).text(),
   ]);
   expect({ exit: await child.exited, err: err.trim() }).toEqual({ exit: 0, err: '' });
-  const result = JSON.parse(out.trim().split('\n').at(-1) ?? '{}') as { parse: string };
+  const result = JSON.parse(out.trim().split('\n').at(-1) ?? '{}') as {
+    parse: string;
+    restored: boolean;
+    header: string;
+  };
   // The malformed JSX must fail as a syntax error, or the probe never exercised Babel's error path.
   expect(result.parse).toContain('c.island.tsx');
   expect(result.parse).toContain('Unexpected token');
