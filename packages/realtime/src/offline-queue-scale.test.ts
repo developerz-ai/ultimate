@@ -24,18 +24,71 @@ async function filled(count: number): Promise<OfflineQueue> {
   return queue;
 }
 
-/** Settling every entry by key, best of three: the median-free floor is the stable number. */
-async function ackAll(count: number): Promise<number> {
-  let best = Number.POSITIVE_INFINITY;
-  for (let round = 0; round < 3; round += 1) {
-    const queue = await filled(count);
-    const started = performance.now();
+/**
+ * Every collection the queue walks while settling all `count` entries by key, counted by size: a
+ * Map, Set or array iterated (spread, `for…of`, `values()`, `find`, `filter`, `indexOf`, …)
+ * adds its length. A deterministic count, never a clock: a lookup per ack adds nothing for the
+ * queue, a scan per ack adds the queue's length for every one of them.
+ */
+async function walkedSettling(count: number): Promise<number> {
+  const queue = await filled(count);
+  let walked = 0;
+  const spies: { mockRestore(): void }[] = [];
+  const countWalks = <T extends object>(
+    proto: T,
+    names: readonly PropertyKey[],
+    size: (self: T) => number,
+  ) => {
+    for (const name of names) {
+      const original = Reflect.get(proto, name) as (...args: unknown[]) => unknown;
+      const spy = spyOn(
+        proto as Record<PropertyKey, (...args: unknown[]) => unknown>,
+        name as never,
+      );
+      spy.mockImplementation(function (this: T, ...args: unknown[]) {
+        walked += size(this);
+        return original.apply(this, args);
+      });
+      spies.push(spy);
+    }
+  };
+  countWalks(
+    Map.prototype,
+    ['values', 'keys', 'entries', 'forEach', Symbol.iterator],
+    (self) => self.size,
+  );
+  countWalks(
+    Set.prototype,
+    ['values', 'keys', 'entries', 'forEach', Symbol.iterator],
+    (self) => self.size,
+  );
+  countWalks(
+    Array.prototype,
+    [
+      'find',
+      'findIndex',
+      'findLast',
+      'filter',
+      'indexOf',
+      'includes',
+      'some',
+      'every',
+      'splice',
+      'forEach',
+      'map',
+      'reduce',
+      Symbol.iterator,
+    ],
+    (self) => self.length,
+  );
+  try {
     // Newest first: a scan from the front pays the whole queue for every one of these.
     for (let i = count - 1; i >= 0; i -= 1) await queue.ack(`k${String(i)}`);
-    best = Math.min(best, performance.now() - started);
-    expect(queue.size).toBe(0);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
   }
-  return best;
+  expect(queue.size).toBe(0);
+  return walked;
 }
 
 let sorts: ReturnType<typeof spyOn<unknown[], 'sort'>> | null = null;
@@ -45,12 +98,13 @@ afterEach(() => {
 });
 
 describe('offline queue at scale', () => {
-  test('settling by key grows linearly with the queue, not with its square', async () => {
-    const small = await ackAll(1_000);
-    const large = await ackAll(16_000);
-    // 16× the entries: linear is ~16×, a scan per ack is ~256×. The bound sits between with room
-    // for a noisy runner either way.
-    expect(large / Math.max(small, 0.05)).toBeLessThan(64);
+  test('settling by key walks the same at any size: a lookup per ack, never a scan', async () => {
+    const small = await walkedSettling(1_000);
+    const large = await walkedSettling(16_000);
+    // A lookup per ack walks nothing of the queue, so the total is the same small constant at both
+    // sizes. A scan per ack walks the queue for each entry: ~n²/2, half a million at 1,000.
+    expect(large).toBe(small);
+    expect(small).toBeLessThan(1_000);
   });
 
   test('reading the queue in sequence order sorts nothing: it is held in that order', async () => {
