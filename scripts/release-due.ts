@@ -400,8 +400,20 @@ export function nextLaneLines(lane: NextLaneDecision): readonly string[] {
   ];
 }
 
-/** Every tag and nothing else: an explicit refspec, so the remote's configured one never applies. */
-export const TAGS_ONLY = ['--quiet', '--no-tags', 'origin', '+refs/tags/*:refs/tags/*'] as const;
+/**
+ * Every tag and nothing else. An explicit refspec, so the remote's configured one is not fetched,
+ * and `--refmap=` so it cannot map an explicitly fetched ref onto a branch either. No `+`: a local
+ * tag that differs from origin's is refused, never replaced, as `--tags` refused it. `--no-prune`:
+ * under `fetch.prune` an explicit refspec deletes every local tag origin lacks.
+ */
+export const TAGS_ONLY = [
+  '--quiet',
+  '--no-tags',
+  '--no-prune',
+  '--refmap=',
+  'origin',
+  'refs/tags/*:refs/tags/*',
+] as const;
 
 /**
  * Bring the release tags up to date before anything reads them. A maintainer session's checkout

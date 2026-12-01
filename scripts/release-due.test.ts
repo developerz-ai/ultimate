@@ -465,8 +465,10 @@ describe('unit · release-due · refreshTags', () => {
       'fetch',
       '--quiet',
       '--no-tags',
+      '--no-prune',
+      '--refmap=',
       'origin',
-      '+refs/tags/*:refs/tags/*',
+      'refs/tags/*:refs/tags/*',
     ]);
   });
 

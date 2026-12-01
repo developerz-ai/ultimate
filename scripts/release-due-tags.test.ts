@@ -210,9 +210,28 @@ describe('unit · release-due · refreshing tags moves no branch', () => {
     await git(['push', '--quiet', 'origin', 'later:refs/heads/main', 'v1.1.0']);
     await git(['tag', '-d', 'v1.1.0']);
     await git(['update-ref', 'refs/remotes/origin/main', base]);
+    // A tag only this clone has, under a maintainer's `fetch.prune`: an explicit refspec prunes it.
+    await git(['tag', 'local-only']);
+    await git(['config', 'fetch.prune', 'true']);
 
     expect(await refreshTags((await git(['rev-parse', '--show-toplevel'])).trim())).toBeUndefined();
     expect((await git(['rev-parse', 'refs/remotes/origin/main'])).trim()).toBe(base);
-    expect((await git(['tag', '--list', 'v1.1.0'])).trim()).toBe('v1.1.0');
+    expect((await git(['tag', '--list', 'v1.1.0', 'local-only'])).trim().split('\n')).toEqual([
+      'local-only',
+      'v1.1.0',
+    ]);
+  });
+
+  test('a local tag that differs from origin’s is refused, never replaced', async () => {
+    const { git, land } = await released();
+    const ours = (await git(['rev-parse', 'v1.0.0^{commit}'])).trim();
+    await land({ 'packages/core/src/c.ts': 'export const c = 3;\n' }, 'feat: c (#3)');
+    await git(['tag', '-f', '-a', 'v1.0.0', '-m', 'moved']);
+    await git(['push', '--quiet', '--force', 'origin', 'v1.0.0']);
+    await git(['tag', '-f', '-a', 'v1.0.0', '-m', 'ours', ours]);
+
+    const finding = await refreshTags((await git(['rev-parse', '--show-toplevel'])).trim());
+    expect(finding?.code).toBe('X_RELEASE_WINDOW_UNREADABLE');
+    expect((await git(['rev-parse', 'v1.0.0^{commit}'])).trim()).toBe(ours);
   });
 });
