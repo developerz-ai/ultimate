@@ -1,3 +1,4 @@
 ### Changed
 
 - `@ultimat3/mcp`: a `docs({ uri })` or `docs({ name })` miss answers `No doc at that URI. Closest:` with up to three URIs the caller can read, then `Full list: docs({})`, instead of `X_MCP_TOOL_UNKNOWN`. A caller's own recipe (`extraRecipes`) may set `label`, shown as `(<label>)` in place of `(yours)` and as `label` on the JSON row (#1586).
+- `@ultimat3/mcp`: behaviour change — on a surface that is `'meta'` or `'meta-split'` for every caller, a recipe step naming a grouped tool by its own name (a call no meta caller can make) now refuses boot with `X_MCP_RECIPE_TOOL_UNKNOWN`; the cause names the door to use. Migration: name the door instead, e.g. `{ tool: 'read_resource', example: { resource: '<resource>', action: '<tool>', params: { … } } }` (`manage_resource` on `'meta'`) (#1586).
