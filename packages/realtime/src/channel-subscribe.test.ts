@@ -170,10 +170,15 @@ describe('nextChannelEvent', () => {
     const subscribe = bus.subscribe.bind(bus);
     // The open answers only after an event already reached the handler — a server delivering
     // before its flush returns.
+    let closed = 0;
     bus.subscribe = async (subject, handler) => {
       const sub = await subscribe(subject, handler);
       await sendChannelEvent(bus, feed.topic({ orgId: 'o1' }), { early: true });
-      return sub;
+      const unsubscribe = (): void => {
+        closed += 1;
+        sub.unsubscribe();
+      };
+      return { subject, unsubscribe };
     };
     install(bus);
     expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: 0 })).toBeNull();
@@ -181,6 +186,53 @@ describe('nextChannelEvent', () => {
     expect(await nextChannelEvent(feed, { orgId: 'o1' }, { timeoutMs: 5_000 })).toEqual({
       early: true,
     });
+    // The wait answered inside the open; its close follows on the open's own answer.
+    await Bun.sleep(0);
+    expect(closed).toBe(2);
+  });
+
+  test('an event heard after an abort, while the open finishes, never reaches match', async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const bus = new InProcessTransport();
+    const subscribe = bus.subscribe.bind(bus);
+    let closed = 0;
+    // Registered on the bus at once; only the answer to the open waits for the gate.
+    bus.subscribe = async (subject, handler) => {
+      const sub = await subscribe(subject, handler);
+      await gate;
+      const unsubscribe = (): void => {
+        closed += 1;
+        sub.unsubscribe();
+      };
+      return { subject, unsubscribe };
+    };
+    install(bus);
+    let matched = 0;
+    const controller = new AbortController();
+    const reason = new DOMException('caller left', 'AbortError');
+    const waiting = nextChannelEvent(
+      feed,
+      { orgId: 'o1' },
+      {
+        timeoutMs: 5_000,
+        signal: controller.signal,
+        match: () => {
+          matched += 1;
+          return true;
+        },
+      },
+    );
+    await Bun.sleep(0);
+    controller.abort(reason);
+    await expect(waiting).rejects.toBe(reason);
+    await sendChannelEvent(bus, feed.topic({ orgId: 'o1' }), { late: true });
+    release();
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+    expect({ matched, closed }).toEqual({ matched: 0, closed: 1 });
   });
 
   test('an abort rejects with the signal reason and closes the listen once', async () => {

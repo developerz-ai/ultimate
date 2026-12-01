@@ -90,8 +90,9 @@ export function nextChannelEvent<K extends string>(
     }
     signal?.addEventListener('abort', onAbort, { once: true });
     const heard = (event: JsonObject): void => {
-      // A deadline of none answers null: nothing heard while opening counts.
-      if (!(timeoutMs > 0)) return;
+      // A settled wait hears nothing more while its open finishes; a deadline of none answers
+      // null, so nothing heard while opening counts.
+      if (done || !(timeoutMs > 0)) return;
       let accepted: boolean;
       try {
         accepted = match === undefined || match(event);
