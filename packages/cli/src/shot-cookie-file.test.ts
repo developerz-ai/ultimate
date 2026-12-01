@@ -14,7 +14,13 @@ import type { ShotDriver, ShotSessionInit } from './browser-launcher-port';
 import { runShotCommand, shotCommand } from './cmd-shot';
 import { DEV_LOCK_FILE } from './dev-lock';
 import { parseArgs } from './parse';
-import { parseCookieLines, readCookieSources } from './shot-cookie-file';
+import {
+  lsShowsAcl,
+  MAX_COOKIE_BYTES,
+  parseCookieLines,
+  readCapped,
+  readCookieSources,
+} from './shot-cookie-file';
 
 const dir = mkdtempSync(join(tmpdir(), 'x-shot-cookie-file-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -29,12 +35,14 @@ const fileWith = (name: string, text: string, mode = 0o600): string => {
 const noStdin = {
   readStdin: () => Promise.reject(new Error('stdin was read')),
   readFile: (fd: number) => readFileSync(fd, 'utf8'),
+  hasAcl: () => false,
 };
 /** Counts each read of a file's content, so a refusal can prove it read none. */
 const countingReads = () => {
   const io = {
     reads: 0,
     readStdin: noStdin.readStdin,
+    hasAcl: noStdin.hasAcl,
     readFile: (fd: number) => {
       io.reads += 1;
       return readFileSync(fd, 'utf8');
@@ -76,6 +84,7 @@ describe('unit · readCookieSources', () => {
           return `s=${SECRET}\n`;
         },
         readFile: () => expect.unreachable('a file was read'),
+        hasAcl: () => expect.unreachable('a file was checked'),
       },
     );
     expect(pairs).toEqual([{ name: 's', value: SECRET }]);
@@ -108,6 +117,55 @@ describe('unit · readCookieSources', () => {
     expect(error['code']).toBe('X_CLI_BAD_FLAG');
     expect(String(error['cause'])).toContain('is not a regular file');
     expect(io.reads).toBe(0);
+  });
+
+  test('a file over the cap is refused by its size, before it is read', async () => {
+    const path = fileWith('huge.txt', 'a'.repeat(MAX_COOKIE_BYTES + 1));
+    const io = countingReads();
+    const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }, io));
+    expect(error['code']).toBe('X_CLI_BAD_FLAG');
+    expect(String(error['cause'])).toContain(`over ${String(MAX_COOKIE_BYTES)} bytes`);
+    expect(io.reads).toBe(0);
+  });
+
+  test('standard input is read in chunks and refused once it passes the cap', async () => {
+    const streamOf = (...chunks: Uint8Array[]) =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        },
+      });
+    const euro = new TextEncoder().encode('s=\u20ac\n');
+    // A character split across two chunks still decodes whole.
+    expect(await readCapped(streamOf(euro.slice(0, 3), euro.slice(3)))).toBe('s=\u20ac\n');
+    const half = new Uint8Array(MAX_COOKIE_BYTES / 2 + 1);
+    const error = await thrownBy(() => readCapped(streamOf(half, half)));
+    expect(error['code']).toBe('X_CLI_BAD_FLAG');
+    expect(String(error['cause'])).toContain('standard input is over');
+  });
+
+  test('a file with an access list is refused, since its mode bits do not tell who reads it', async () => {
+    const path = fileWith('acl.txt', `s=${SECRET}\n`);
+    const io = { ...countingReads(), hasAcl: (checked: string) => checked === path };
+    const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }, io));
+    expect(error['code']).toBe('X_CLI_BAD_FLAG');
+    expect(String(error['cause'])).toContain('access list');
+    expect(String(error['fix'])).toMatch(new RegExp(`^(chmod -N|setfacl -b) -- ${path}$`));
+    expect(JSON.stringify(error)).not.toContain(SECRET);
+  });
+
+  test("ls -ld's trailing + is what marks an access list", () => {
+    expect(lsShowsAcl('-rw-------+ 1 me staff 12 Dec  1 10:00 c.txt')).toBe(true);
+    expect(lsShowsAcl('-rw-------@ 1 me staff 12 Dec  1 10:00 c.txt')).toBe(false);
+    expect(lsShowsAcl('-rw-------. 1 me me 12 Dec  1 10:00 c.txt')).toBe(false);
+    expect(lsShowsAcl('-rw------- 1 me me 12 Dec  1 10:00 c.txt')).toBe(false);
+  });
+
+  test('"# " starts a comment, and a name that begins with # is a cookie', () => {
+    expect(parseCookieLines(`#\n# note=x\n#session=${SECRET}\n`, FILE_FIX)).toEqual([
+      { name: '#session', value: SECRET },
+    ]);
   });
 
   test('an empty value is refused, never read as the flag left out', async () => {
