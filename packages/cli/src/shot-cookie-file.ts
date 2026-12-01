@@ -5,6 +5,7 @@
 
 // why: Bun has no synchronous open, fstat or mode-bits read, and this runs before anything boots.
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
+import { stringField } from '@ultimat3/core';
 import { BadFlagError } from './errors';
 import { quoteArg } from './shell-quote';
 import { readCookieFlag, readCookiePair, type ShotCookiePair } from './shot-cookie';
@@ -112,7 +113,7 @@ function readOwnerOnly(path: string, io: CookieFileIo): string {
     // O_NOFOLLOW: a symbolic link is refused, so the file opened is the file `ls` reports on.
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   } catch (error) {
-    if ((error as { code?: unknown }).code === 'ELOOP') {
+    if (stringField(error, 'code') === 'ELOOP') {
       return refuse(`${path} is a symbolic link`, fileFix('<the file it points to>'));
     }
     return refuse(`${path} cannot be read`, 'x shot / --cookie-file <path>   # a file that exists');
