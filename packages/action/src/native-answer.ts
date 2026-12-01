@@ -2,7 +2,6 @@
 // to a path, the outcome left in a flash (`action-answer.ts`). Read by the HTTP projection alone —
 // the same action answers `fetch`, the typed client, MCP and `.job()` exactly as it always did.
 
-import { withChildContext } from '@ultimat3/core';
 import type { RedirectStatus, UltimateRequest } from '@ultimat3/http';
 import { acceptsHtml, factsOf, hostlessPath, redirect, takeRedirect } from '@ultimat3/http';
 import type { AnyAction } from './action';
@@ -113,9 +112,11 @@ export async function answerNatively(
   let output: unknown;
   try {
     // The handler runs as an answer to THIS post: `ctx.submission.id` is the id the redirect will
-    // carry. A child scope, so the request's own context (and every call that is not a native
-    // post) is left as it was.
-    output = await withChildContext({ submission: { id } }, call);
+    // carry. Set on the request's own context, which the handler reads, and not on a derived child:
+    // a child does not carry the request's slots, and `setRedirect()`, a cookie and a header read
+    // would all refuse inside one. Every call that is not a native post never reaches this line.
+    req.ctx.submission = { id };
+    output = await call();
   } catch (error) {
     const facts = factsOf(error);
     if (!isRefusal(facts)) throw error;

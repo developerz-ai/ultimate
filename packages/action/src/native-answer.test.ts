@@ -4,7 +4,14 @@
 import { describe, expect, test } from 'bun:test';
 import { defineError, userActor } from '@ultimat3/core';
 import type { HttpConfig } from '@ultimat3/http';
-import { defineHttpConfig, httpServer, unauthenticated } from '@ultimat3/http';
+import {
+  defineHttpConfig,
+  httpServer,
+  setCookie,
+  setRedirect,
+  unauthenticated,
+  useRequestHeader,
+} from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import type { AnyAction } from './action';
@@ -293,6 +300,31 @@ describe('native: the submission id reaches the handler and the refusal path', (
       submissionOf(second) ?? undefined,
     ]);
     expect(seen.handler[0]).not.toBe(seen.handler[1]);
+  });
+
+  test('the handler keeps the request: setRedirect, setCookie and a header read still work beside ctx.submission', async () => {
+    let seenId: string | undefined;
+    let referer: string | null = null;
+    const target = action({
+      input: t.object({ title: t.string.min(3) }),
+      output: t.object({ id: t.string }),
+      policy: allow(),
+      native: { success: () => '/ignored' },
+      handle: ({ input, ctx }) => {
+        seenId = ctx.submission?.id;
+        referer = useRequestHeader('referer');
+        setCookie('seen', 'yes');
+        // The sign-in's `next`: the one thing success(output) cannot see.
+        setRedirect('/next?x=1');
+        return { id: input.title };
+      },
+    }).named('createPost');
+    const response = await post(target, 'title=hello', FORM);
+    expect(response.status).toBe(303);
+    expect(locationOf(response)).toBe('/next?x=1');
+    expect(submissionOf(response)).toBe(seenId ?? null);
+    expect(referer).toBe('http://dev.test/posts/new');
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('seen=yes'))).toBe(true);
   });
 
   test('a JSON call to the same action has no submission, nor does a direct call', async () => {
