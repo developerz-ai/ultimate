@@ -3,10 +3,11 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun has no symlink API.
-import { mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
 import { rewrittenIndex } from '../changelog-index';
 import {
+  blobId,
   type Fragment,
   foldFragments,
   fragmentFindings,
@@ -211,28 +212,94 @@ describe('on disk', () => {
     expect(await Bun.file(`${outside}/1-a.md`).exists()).toBe(true);
   });
 
+  /** `ls-files -z -s` as git prints it, for fragments committed with exactly `text`. */
+  const indexedAs = (entries: readonly (readonly [string, string])[]): string =>
+    entries.map(([path, text]) => `100644 ${blobId(text)} 0\t${path}\0`).join('');
+
   test('a release refuses a fragment git does not track, and asks git nothing over none', async () => {
+    const root = trees.make('changelog-fragments-tracked-');
+    mkdirSync(`${root}/.changes`);
     const asked: string[] = [];
+    const tracked = '### Fixed\n\n- tracked\n';
+    const accented = '### Fixed\n\n- tracked, non-ASCII\n';
     const git = async (command: readonly string[]) => {
       asked.push(command.join(' '));
-      return { ok: true, output: '.changes/1-tracked.md\0.changes/2-café.md\0' };
+      return {
+        ok: true,
+        output: indexedAs([
+          ['.changes/1-tracked.md', tracked],
+          ['.changes/2-café.md', accented],
+        ]),
+      };
     };
-    expect(await fragmentRefusals('/repo', [], git)).toEqual([]);
+    expect(await fragmentRefusals(root, [], git)).toEqual([]);
     expect(asked).toEqual([]);
     const refused = await fragmentRefusals(
-      '/repo',
+      root,
       [
-        fragment('1-tracked.md', '### Fixed\n\n- tracked\n'),
+        fragment('1-tracked.md', tracked),
         // Git's line output would quote this name; the NUL-delimited listing names it as written.
-        fragment('2-café.md', '### Fixed\n\n- tracked, non-ASCII\n'),
+        fragment('2-café.md', accented),
         fragment('2-ignored.md', '### Fixed\n\n- only on this machine\n'),
       ],
       git,
     );
     expect(refused.map((one) => one.at)).toEqual(['.changes/2-ignored.md']);
-    expect(asked).toEqual(['git ls-files -z -- .changes']);
+    expect(asked).toEqual(['git ls-files -z -s -- .changes']);
     expect(refused[0]?.cause).toContain('not tracked by git');
   });
+
+  test('a tracked fragment whose bytes are not its committed blob is refused (assume-unchanged)', async () => {
+    const root = trees.make('changelog-fragments-blob-');
+    mkdirSync(`${root}/.changes`);
+    const git = async () => ({
+      ok: true,
+      output: indexedAs([['.changes/1-a.md', '### Fixed\n\n- as committed\n']]),
+    });
+    const refused = await fragmentRefusals(
+      root,
+      [fragment('1-a.md', '### Fixed\n\n- edited locally, hidden from status\n')],
+      git,
+    );
+    expect(refused.map((one) => one.cause)).toEqual([
+      expect.stringContaining('is not the blob git holds'),
+    ]);
+  });
+
+  test("blobId is git's own id for the bytes", async () => {
+    const dir = trees.make('changelog-fragments-hash-');
+    const text = '### Fixed\n\n- café, über\n';
+    await Bun.write(`${dir}/a.md`, text);
+    const hashed = await run(['git', 'hash-object', `${dir}/a.md`], { cwd: dir });
+    expect(hashed.output.trim()).toBe(blobId(text));
+  });
+
+  test.skipIf(process.getuid?.() === 0)(
+    'a .changes/ this user cannot write, or a note it cannot read, is a finding and never a throw',
+    async () => {
+      const root = trees.make('changelog-fragments-perm-');
+      await Bun.write(`${root}/.changes/1-a.md`, '### Fixed\n\n- a fix\n');
+      await Bun.write(`${root}/.changes/2-b.md`, '### Fixed\n\n- b fix\n');
+      chmodSync(`${root}/.changes/2-b.md`, 0o000);
+      const read = await readFragments(root);
+      expect(read.map((one) => one.unreadable ?? 'read')).toEqual([
+        'read',
+        'it cannot be read (EACCES)',
+      ]);
+      chmodSync(`${root}/.changes`, 0o500);
+      try {
+        const git = async () => ({
+          ok: true,
+          output: indexedAs([['.changes/1-a.md', '### Fixed\n\n- a fix\n']]),
+        });
+        const refused = await fragmentRefusals(root, read.slice(0, 1), git);
+        expect(refused.map((one) => one.cause)).toEqual([expect.stringContaining('not writable')]);
+      } finally {
+        chmodSync(`${root}/.changes`, 0o700);
+        chmodSync(`${root}/.changes/2-b.md`, 0o600);
+      }
+    },
+  );
 
   // The acceptance: two branches that each add a note merge with no conflict, and both notes fold.
   test('two branches that each add a note merge cleanly, and both reach [Unreleased]', async () => {

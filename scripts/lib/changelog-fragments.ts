@@ -4,10 +4,18 @@
 // and `foldFragments` puts each under its heading in `[Unreleased]`, so every rule and the release
 // read one `[Unreleased]` exactly as before. The release deletes the fragments it promoted.
 
-// why: Bun has no lstat (a symbolic link cannot be told from what it points at) and no listing.
-import { lstatSync, readdirSync, type Stats } from 'node:fs';
-// why: Bun has no file-delete API.
-import { rm } from 'node:fs/promises';
+// why: Bun has no lstat (a symbolic link cannot be told from what it points at), no listing, no
+// atomic rename and no delete.
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  type Stats,
+} from 'node:fs';
+import { stringField } from '@ultimat3/core';
 import { CHANGELOG_PATH, isUnreleasedPlaceholder } from './changelog-format';
 import type { Finding } from './log';
 import { toPosix } from './posix-path';
@@ -170,28 +178,39 @@ export function foldFragments(index: string, fragments: readonly Fragment[]): st
  */
 export async function readFragments(root: string): Promise<readonly Fragment[]> {
   const dir = `${root}/${CHANGES_DIR}`;
-  let entry: Stats;
-  try {
-    entry = lstatSync(dir);
-  } catch {
-    return [];
-  }
+  const entry = lstatSafe(dir);
+  if (entry === undefined) return [];
   const refused = refusalOf(entry);
   if (refused !== undefined) return [{ path: CHANGES_DIR, text: '', unreadable: refused }];
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    return [{ path: CHANGES_DIR, text: '', unreadable: cannotRead(error) }];
+  }
   const fragments: Fragment[] = [];
   // A listing, never a glob: a glob skips a link to a file, and that link is what must be refused.
-  for (const name of readdirSync(dir)) {
+  for (const name of names) {
     const path = `${CHANGES_DIR}/${toPosix(name)}`;
     if (!isFragment(path)) continue;
-    const unreadable = refusalOf(lstatSync(`${root}/${path}`), 'file');
-    fragments.push(
-      unreadable === undefined
-        ? { path, text: await Bun.file(`${root}/${path}`).text() }
-        : { path, text: '', unreadable },
-    );
+    const at = lstatSafe(`${root}/${path}`);
+    const unreadable = at === undefined ? 'it is gone' : refusalOf(at, 'file');
+    if (unreadable !== undefined) {
+      fragments.push({ path, text: '', unreadable });
+      continue;
+    }
+    try {
+      fragments.push({ path, text: await Bun.file(`${root}/${path}`).text() });
+    } catch (error) {
+      // A file this user may not read is a finding, never a throw that takes changelog-check down.
+      fragments.push({ path, text: '', unreadable: cannotRead(error) });
+    }
   }
   return fragments.sort(byName);
 }
+
+const cannotRead = (error: unknown): string =>
+  `it cannot be read (${stringField(error, 'code') ?? 'unknown error'})`;
 
 /** Why an entry is not read: a link, or not the kind expected (`.changes/` a directory, a note a file). */
 function refusalOf(entry: Stats, kind: 'directory' | 'file' = 'directory'): string | undefined {
@@ -202,35 +221,89 @@ function refusalOf(entry: Stats, kind: 'directory' | 'file' = 'directory'): stri
   return fits ? undefined : `it is not a regular ${kind}`;
 }
 
+/** Where the release holds `.changes/` while it removes what it promoted: beside it, by this pid. */
+const claimOf = (root: string): string => `${root}/${CHANGES_DIR}.releasing-${String(process.pid)}`;
+
 /**
- * The release's last changelog act: the fragments it promoted are gone with it. Each is checked
- * again first — `.changes/` still the directory read, the entry still a file, its text still the
- * text promoted — and one that changed while the release ran is kept, and named: deleting it
- * would lose an edit the release notes never carried.
+ * The release's last changelog act: the fragments it promoted are gone with it. `.changes/` is
+ * first CLAIMED — renamed, one atomic step, to a name only this run uses — so nothing resolves the
+ * path again between a check and a delete: a `.changes` swapped for a link is moved as the link
+ * and restored untouched, and an editor saving a note mid-cleanup writes into a fresh `.changes/`
+ * this run never deletes from. In the claim, a fragment whose text is still the text promoted is
+ * removed; one that differs is kept and named, back in `.changes/`. Nothing here throws: a removal
+ * the filesystem refuses is a finding too.
  */
 export async function removeFragments(
   root: string,
   fragments: readonly Fragment[],
 ): Promise<readonly Finding[]> {
-  const kept: Finding[] = [];
-  const dir = lstatSafe(`${root}/${CHANGES_DIR}`);
-  if (dir === undefined || refusalOf(dir) !== undefined) {
-    return fragments.length === 0
-      ? []
-      : [keptFinding(CHANGES_DIR, 'is no longer the directory the release read')];
+  const promoted = fragments.filter((one) => one.unreadable === undefined);
+  if (promoted.length === 0) return [];
+  const claim = claimOf(root);
+  try {
+    renameSync(`${root}/${CHANGES_DIR}`, claim);
+  } catch (error) {
+    return [
+      keptFinding(
+        CHANGES_DIR,
+        `could not be claimed for cleanup (${stringField(error, 'code') ?? 'error'})`,
+      ),
+    ];
   }
-  for (const fragment of fragments) {
-    if (fragment.unreadable !== undefined) continue;
-    const path = `${root}/${fragment.path}`;
-    const entry = lstatSafe(path);
+  const claimed = lstatSafe(claim);
+  if (claimed === undefined || refusalOf(claimed) !== undefined) {
+    renameSync(claim, `${root}/${CHANGES_DIR}`);
+    return [keptFinding(CHANGES_DIR, 'is no longer the directory the release read')];
+  }
+  const kept: Finding[] = [];
+  for (const fragment of promoted) {
+    const at = `${claim}/${fragment.path.slice(CHANGES_DIR.length + 1)}`;
+    const entry = lstatSafe(at);
     if (entry === undefined) continue;
-    if (refusalOf(entry, 'file') !== undefined || (await Bun.file(path).text()) !== fragment.text) {
-      kept.push(keptFinding(fragment.path, 'changed while the release ran'));
+    let same = false;
+    try {
+      same =
+        refusalOf(entry, 'file') === undefined && (await Bun.file(at).text()) === fragment.text;
+      if (same) rmSync(at);
+    } catch (error) {
+      kept.push(
+        keptFinding(
+          fragment.path,
+          `could not be removed (${stringField(error, 'code') ?? 'error'})`,
+        ),
+      );
       continue;
     }
-    await rm(path, { force: true });
+    if (!same) kept.push(keptFinding(fragment.path, 'changed while the release ran'));
   }
-  return kept;
+  return [...kept, ...restoreClaim(root, claim)];
+}
+
+/** What is left in the claim goes back under `.changes/`, beside anything written there meanwhile. */
+function restoreClaim(root: string, claim: string): readonly Finding[] {
+  const left = readdirSync(claim);
+  if (left.length === 0) {
+    rmSync(claim, { recursive: true, force: true });
+    return [];
+  }
+  const dir = `${root}/${CHANGES_DIR}`;
+  if (lstatSafe(dir) === undefined) {
+    renameSync(claim, dir);
+    return [];
+  }
+  const stranded: Finding[] = [];
+  for (const name of left) {
+    if (lstatSafe(`${dir}/${name}`) === undefined) renameSync(`${claim}/${name}`, `${dir}/${name}`);
+    else
+      stranded.push(
+        keptFinding(
+          `${CHANGES_DIR}/${name}`,
+          `was written again during the release; the release's copy is in ${claim}`,
+        ),
+      );
+  }
+  if (readdirSync(claim).length === 0) rmSync(claim, { recursive: true, force: true });
+  return stranded;
 }
 
 const lstatSafe = (path: string): Stats | undefined => {
@@ -270,10 +343,37 @@ type Git = (
   options: { readonly cwd: string },
 ) => Promise<{ readonly ok: boolean; readonly output: string }>;
 
+/** Git's object id for `text`'s bytes as a blob: what `ls-files -s` names for its committed copy. */
+export function blobId(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  const hasher = new Bun.CryptoHasher('sha1');
+  hasher.update(`blob ${String(bytes.length)}\0`);
+  hasher.update(bytes);
+  return hasher.digest('hex');
+}
+
+/** `ls-files -z -s` records, `<mode> <id> <stage>\t<path>`: each path's indexed blob id. */
+const indexedIds = (output: string): ReadonlyMap<string, string> =>
+  new Map(
+    output.split('\0').flatMap((record) => {
+      const match = /^\d+ ([0-9a-f]+) \d+\t(.+)$/.exec(record);
+      return match === null ? [] : [[match[2] ?? '', match[1] ?? ''] as const];
+    }),
+  );
+
+const refusalFinding = (path: string, cause: string, fix: string): Finding => ({
+  code: 'X_CHANGELOG_FRAGMENT_INVALID',
+  cause,
+  fix,
+  at: path,
+});
+
 /**
- * What stops a release from promoting `fragments`: each one the fold cannot read, and each one git
- * does not track — read from disk, it would ship notes no commit holds, then be deleted. No git
- * is asked when there is no fragment.
+ * What stops a release from promoting `fragments`, all before a file moves: each one the fold
+ * cannot read; each one git does not track, or whose bytes are not its indexed blob (an ignored
+ * note, or a local edit `assume-unchanged` hides from a clean status, would be published from this
+ * machine alone); and a `.changes/` this user could not clean up after the bump. No git is asked,
+ * and nothing checked, when there is no fragment.
  */
 export async function fragmentRefusals(
   root: string,
@@ -283,18 +383,45 @@ export async function fragmentRefusals(
   const invalid = fragmentFindings(fragments);
   if (fragments.length === 0) return invalid;
   // NUL-delimited and untrimmed: git quotes a path with a non-ASCII byte in its line output.
-  const listed = await git(['git', 'ls-files', '-z', '--', CHANGES_DIR], { cwd: root });
-  const tracked = new Set(listed.ok ? listed.output.split('\0').filter((one) => one !== '') : []);
-  const untracked = fragments.filter(
-    (one) => one.unreadable === undefined && !tracked.has(one.path),
+  const listed = await git(['git', 'ls-files', '-z', '-s', '--', CHANGES_DIR], { cwd: root });
+  const indexed = listed.ok ? indexedIds(listed.output) : new Map<string, string>();
+  const readable = fragments.filter((one) => one.unreadable === undefined);
+  const untracked = readable.filter((one) => !indexed.has(one.path));
+  const edited = readable.filter(
+    (one) => indexed.has(one.path) && indexed.get(one.path) !== blobId(one.text),
   );
+  const writable = [root, `${root}/${CHANGES_DIR}`].every((dir) => {
+    try {
+      accessSync(dir, constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
   return [
     ...invalid,
-    ...untracked.map((one) => ({
-      code: 'X_CHANGELOG_FRAGMENT_INVALID',
-      cause: `${one.path} is not tracked by git, so the release would publish a note no commit holds and then delete it`,
-      fix: 'git status --ignored -- .changes   # commit the fragment the cause names, or delete it, then run the release again',
-      at: one.path,
-    })),
+    ...untracked.map((one) =>
+      refusalFinding(
+        one.path,
+        `${one.path} is not tracked by git, so the release would publish a note no commit holds and then delete it`,
+        'git status --ignored -- .changes   # commit the fragment the cause names, or delete it, then run the release again',
+      ),
+    ),
+    ...edited.map((one) =>
+      refusalFinding(
+        one.path,
+        `${one.path} on disk is not the blob git holds for it (a local edit, perhaps hidden by assume-unchanged), so the release would publish text no commit holds`,
+        'git ls-files -v -- .changes   # lowercase h marks assume-unchanged; commit the edit or restore the file, then run the release again',
+      ),
+    ),
+    ...(writable
+      ? []
+      : [
+          refusalFinding(
+            CHANGES_DIR,
+            '.changes/ or the directory holding it is not writable by this user, so the release could not remove the fragments it promotes',
+            'ls -ld . .changes   # make both writable for the user running the release, then run it again',
+          ),
+        ]),
   ];
 }
