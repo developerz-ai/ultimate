@@ -2,8 +2,8 @@
 // never sits in the process list. Refusals happen before anything boots and never print a value.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun has no chmod, mkdtemp or recursive remove.
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+// why: Bun has no chmod, mkdtemp, recursive remove or read by descriptor.
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { REQUIRED_BUN } from './app-root';
 import { fakeShotDriver } from './browser-launcher-fake-fixture';
 import type { ShotDriver, ShotSessionInit } from './browser-launcher-port';
-import { runShot, shotCommand } from './cmd-shot';
+import { runShotCommand, shotCommand } from './cmd-shot';
 import { DEV_LOCK_FILE } from './dev-lock';
 import { parseArgs } from './parse';
 import { parseCookieLines, readCookieSources } from './shot-cookie-file';
@@ -26,7 +26,23 @@ const fileWith = (name: string, text: string, mode = 0o600): string => {
   chmodSync(path, mode);
   return path;
 };
-const noStdin = { readStdin: () => Promise.reject(new Error('stdin was read')) };
+const noStdin = {
+  readStdin: () => Promise.reject(new Error('stdin was read')),
+  readFile: (fd: number) => readFileSync(fd, 'utf8'),
+};
+/** Counts each read of a file's content, so a refusal can prove it read none. */
+const countingReads = () => {
+  const io = {
+    reads: 0,
+    readStdin: noStdin.readStdin,
+    readFile: (fd: number) => {
+      io.reads += 1;
+      return readFileSync(fd, 'utf8');
+    },
+  };
+  return io;
+};
+const FILE_FIX = 'x shot / --cookie-file f   # one name=value per line in that file';
 
 const thrownBy = async (run: () => Promise<unknown>): Promise<Record<string, unknown>> => {
   try {
@@ -59,6 +75,7 @@ describe('unit · readCookieSources', () => {
           reads += 1;
           return `s=${SECRET}\n`;
         },
+        readFile: () => expect.unreachable('a file was read'),
       },
     );
     expect(pairs).toEqual([{ name: 's', value: SECRET }]);
@@ -68,11 +85,35 @@ describe('unit · readCookieSources', () => {
   test('a file group or other can read is refused with the chmod, before it is read', async () => {
     for (const mode of [0o644, 0o640, 0o604]) {
       const path = fileWith(`open-${mode.toString(8)}.txt`, `s=${SECRET}\n`, mode);
-      const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }));
+      const io = countingReads();
+      const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }, io));
       expect(error['code']).toBe('X_CLI_BAD_FLAG');
-      expect(String(error['fix'])).toBe(`chmod 600 ${path}`); // a plain path needs no quoting
+      expect(String(error['fix'])).toBe(`chmod 600 -- ${path}`); // a plain path needs no quoting
       expect(JSON.stringify(error)).not.toContain(SECRET);
+      expect(io.reads).toBe(0);
     }
+  });
+
+  test('a path that starts with "-" is not read as an option by the chmod fix', async () => {
+    const path = fileWith('-R', `s=${SECRET}\n`, 0o644);
+    const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }));
+    expect(String(error['fix'])).toBe(`chmod 600 -- ${path}`);
+  });
+
+  test('a FIFO is refused as not a regular file instead of blocking on a writer', async () => {
+    const path = join(dir, 'pipe');
+    expect(Bun.spawnSync(['mkfifo', '-m', '600', path]).exitCode).toBe(0);
+    const io = countingReads();
+    const error = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }, io));
+    expect(error['code']).toBe('X_CLI_BAD_FLAG');
+    expect(String(error['cause'])).toContain('is not a regular file');
+    expect(io.reads).toBe(0);
+  });
+
+  test('an empty value is refused, never read as the flag left out', async () => {
+    const error = await thrownBy(() => readCookieSources({ cookie: 'a=1', file: '' }, noStdin));
+    expect(error['code']).toBe('X_CLI_BAD_FLAG');
+    expect(String(error['cause'])).toContain('is empty');
   });
 
   test('a missing file is refused by path', async () => {
@@ -83,11 +124,11 @@ describe('unit · readCookieSources', () => {
     expect(String(error['cause'])).toContain('nope.txt');
   });
 
-  test('a malformed line is refused by its line number and never shows a value', () => {
+  test('a malformed line is refused by its line number and never shows a value', async () => {
     const text = `ok=1\n# note\nno-equals-${SECRET}\n`;
     const error = (() => {
       try {
-        parseCookieLines(text);
+        parseCookieLines(text, FILE_FIX);
       } catch (thrown) {
         return thrown as unknown as Record<string, unknown>;
       }
@@ -96,15 +137,33 @@ describe('unit · readCookieSources', () => {
     expect(error['code']).toBe('X_CLI_BAD_FLAG');
     expect(String(error['cause'])).toContain('line 3');
     expect(JSON.stringify(error)).not.toContain(SECRET);
-    expect(() => parseCookieLines(`bad name=${SECRET}`)).toThrow('line 1');
-    expect(() => parseCookieLines(`a=b;${SECRET}`)).toThrow('line 1');
     for (const text of [`bad name=${SECRET}`, `a=b;${SECRET}`, `=${SECRET}`]) {
-      try {
-        parseCookieLines(text);
-      } catch (thrown) {
-        expect(String((thrown as Error).message)).not.toContain(SECRET);
-        expect(JSON.stringify(thrown)).not.toContain(SECRET);
-      }
+      const refused = await thrownBy(async () => parseCookieLines(text, FILE_FIX));
+      expect(refused['code']).toBe('X_CLI_BAD_FLAG');
+      expect(String(refused['cause'])).toContain('line 1');
+      expect(String(refused['message'])).not.toContain(SECRET);
+      expect(JSON.stringify(refused)).not.toContain(SECRET);
+    }
+  });
+
+  test('a bad line keeps the fix in its own channel, never on argv as --cookie', async () => {
+    const path = fileWith('bad.txt', `no-equals-${SECRET}\n`);
+    const fromFile = await thrownBy(() => readCookieSources({ cookie: undefined, file: path }));
+    expect(String(fromFile['fix'])).toBe(
+      `x shot / --cookie-file ${path}   # one name=value per line in that file`,
+    );
+    const fromStdin = await thrownBy(() =>
+      readCookieSources(
+        { cookie: undefined, file: '-' },
+        { ...noStdin, readStdin: async () => `no-equals-${SECRET}\n` },
+      ),
+    );
+    expect(String(fromStdin['fix'])).toBe(
+      'x shot / --cookie-file -   # one name=value per line on standard input',
+    );
+    for (const error of [fromFile, fromStdin]) {
+      expect(String(error['fix'])).not.toContain('--cookie ');
+      expect(JSON.stringify(error)).not.toContain(SECRET);
     }
   });
 });
@@ -136,9 +195,8 @@ describe('unit · x shot --cookie-file', () => {
     expect(args.positionals).toEqual(['/']);
   });
 
-  test('a cookie from the file reaches the session before the first request, scoped to the app', async () => {
+  test('a cookie from the file reaches the session through x shot, scoped to the app', async () => {
     const path = fileWith('session.txt', `__Host-session=${SECRET}\n`);
-    const cookies = await readCookieSources({ cookie: undefined, file: path });
     const seen: ShotSessionInit[] = [];
     const inner = fakeShotDriver([{ url: 'http://localhost:4321/', html: '<main>ok</main>' }]);
     const driver: ShotDriver = {
@@ -148,16 +206,10 @@ describe('unit · x shot --cookie-file', () => {
         return inner.open(init);
       },
     };
-    await runShot({
-      route: '/',
-      outDir: join(dir, 'out'),
-      driver,
-      boot: () =>
-        Promise.resolve({ url: 'http://localhost:4321', origin: 'reused', stop: async () => {} }),
-      settleMs: 0,
-      timeoutMs: 1_000,
-      fullPage: true,
-      cookies,
+    const argv = ['shot', '/', '--cookie-file', path, '--cdp-url', 'ws://127.0.0.1:9222/x'];
+    await runShotCommand(contextFor(argv), {
+      browser: async () => driver,
+      boot: async () => ({ url: 'http://localhost:4321', origin: 'reused', stop: async () => {} }),
     });
     expect(seen[0]?.cookies).toEqual([
       {
