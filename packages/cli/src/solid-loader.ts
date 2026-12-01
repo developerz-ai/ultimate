@@ -74,10 +74,6 @@ interface CacheEntry {
  */
 const cache = new Map<string, CacheEntry>();
 
-/** Transforms running now, and the `prepareStackTrace` the first of them found (see below). */
-let inFlight = 0;
-let foundStackTrace: typeof Error.prepareStackTrace;
-
 /** Test seam: the cache is process-global because the dev server it serves is too. */
 export function clearIslandTransformCache(): void {
   cache.clear();
@@ -104,35 +100,21 @@ export async function transformIslandTsx(
   const hit = cache.get(path);
   if (hit !== undefined && hit.hash === hash && hit.retainLines === retainLines) return hit.code;
 
-  // Babel installs its own `prepareStackTrace` on the first TRANSFORM — not on import, which is
-  // where this guard was first put — and leaving it installed makes `Error.captureStackTrace`
-  // strict for every unrelated module loaded later in the same process, and names every error in
-  // it `Error` (a `TypeError`'s stack then opens `Error: …`). Saved by the FIRST transform in
-  // flight and restored by the LAST: `Bun.build` loads a second `.tsx` while the first compiles,
-  // and a per-call save taken inside that window saved Babel's own rewriter and restored it last.
-  if (inFlight === 0) foundStackTrace = Error.prepareStackTrace;
-  inFlight += 1;
-  let code: string | null | undefined;
-  try {
-    // `transformAsync` and never `transformFileAsync`: the latter is gated behind `@babel/core`'s
-    // `browser` export condition and throws "Transforming files is not supported in browsers"
-    // under `bun --conditions=browser`, which is the condition Solid work runs in.
-    const { transformAsync, solidPreset } = await babel();
-    const result = await transformAsync(source, {
-      filename: path,
-      // The app's own Babel config is not this transform's business, and an app that happens to
-      // have one must not change what its islands compile to.
-      babelrc: false,
-      configFile: false,
-      retainLines,
-      parserOpts: { plugins: [...PARSER_PLUGINS] },
-      presets: [[solidPreset, PRESET_OPTIONS]],
-    });
-    code = result?.code;
-  } finally {
-    inFlight -= 1;
-    if (inFlight === 0) Error.prepareStackTrace = foundStackTrace;
-  }
+  // `transformAsync` and never `transformFileAsync`: the latter is gated behind `@babel/core`'s
+  // `browser` export condition and throws "Transforming files is not supported in browsers"
+  // under `bun --conditions=browser`, which is the condition Solid work runs in.
+  const { transformAsync, solidPreset } = await babel();
+  const result = await transformAsync(source, {
+    filename: path,
+    // The app's own Babel config is not this transform's business, and an app that happens to
+    // have one must not change what its islands compile to.
+    babelrc: false,
+    configFile: false,
+    retainLines,
+    parserOpts: { plugins: [...PARSER_PLUGINS] },
+    presets: [[solidPreset, PRESET_OPTIONS]],
+  });
+  const code = result?.code;
   // A parse error is NOT caught here: Babel's own message already names the file, the line and the
   // column ("a.island.tsx: Unexpected token (2:23)"), and `buildOne` wraps whatever escapes in
   // `X_BUILD_FAILED` naming the island. Re-wrapping it here would only bury that.
