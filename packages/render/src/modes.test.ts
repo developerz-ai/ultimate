@@ -4,7 +4,7 @@ import type { RenderMode } from '@ultimat3/core';
 import { RENDER_MODES } from '@ultimat3/core';
 import { RouteModeInvalidError } from './errors';
 import { assertModeInvariants, defaultHydrate, MODE_SPECS } from './modes';
-import { clearRoutes, registerRoute } from './registry';
+import { clearRoutes, describePages, registerRoute } from './registry';
 import type { RouteConfig, RouteGuard, RouteMetaFn } from './route';
 import { defineRoute } from './route';
 import { SURFACE_SPECS } from './surfaces';
@@ -249,6 +249,13 @@ describe('surface-level mode rules', () => {
 
     test('one string per param of the path registers, on an ssr route that cannot prerender', () => {
       expect(register(POST, { js: '10kb', params: { slug: 'x' } })).toBeUndefined();
+    });
+
+    test('the descriptor carries the values when declared and omits the key otherwise', () => {
+      register(POST, { js: '10kb', params: { slug: 'x' } });
+      expect(describePages()[0]?.budgetParams).toEqual({ slug: 'x' });
+      register(POST, { js: '10kb' });
+      expect(describePages()[0]).not.toHaveProperty('budgetParams');
     });
 
     test.each([

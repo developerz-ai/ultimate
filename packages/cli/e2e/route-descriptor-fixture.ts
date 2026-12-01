@@ -35,5 +35,4 @@ export const routeDescriptor = (fixture: RouteFixture): RouteDescriptor => ({
   islands: [],
   islandSources: fixture.islandSources ?? [],
   budgetJs: null,
-  budgetParams: null,
 });
