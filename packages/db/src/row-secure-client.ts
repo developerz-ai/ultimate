@@ -65,6 +65,9 @@ const OWN_STATEMENTS: ReadonlySet<string> = new Set([
 
 const NOT_ASCII = /[^\t\n\r -~]/;
 
+/** Distinct function names one client keeps to judge against the reading: an app calls far fewer. */
+const MAX_CALLED = 256;
+
 /**
  * May `text` leave its session resolving a name differently (a temporary relation, a
  * `search_path`): any statement naming `temp`, `temporary` or `pg_temp`; any verb but a row read or
@@ -126,7 +129,10 @@ export function rowSecureClientWithReach<C extends DbClient>(
   const called = new Set<string>();
   let checked: { reading: RowSecurityReach; size: number } | undefined;
   const observe = (text: string): void => {
-    if (!temporary && mayChangeSession(text, called)) temporary = true;
+    if (temporary) return;
+    // Past the cap (an alias with a column list reads as a call: `from plans p1(id)`) the names
+    // are not kept, and none forgotten may vouch: the skipping is off for good.
+    if (mayChangeSession(text, called) || called.size > MAX_CALLED) temporary = true;
   };
   const trusted = (reading: RowSecurityReach | undefined): RowSecurityReach | undefined => {
     if (reading === undefined || temporary) return undefined;

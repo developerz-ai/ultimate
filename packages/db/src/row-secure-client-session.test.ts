@@ -66,4 +66,18 @@ describe('rowSecureClientWithReach · a statement that may change its session', 
     setTransactionSettings(() => ({ 'x.tenant': 'a' }));
     expect(await framedAfter(statement)).toBe(false);
   });
+
+  test('past the cap on distinct names called, the skipping is off for good', async () => {
+    setTransactionSettings(() => ({ 'x.tenant': 'a' }));
+    const inner = recordingClient();
+    const client = rowSecureClientWithReach(inner, () => READING);
+    for (let n = 0; n <= 256; n += 1) {
+      await withStatementAttribution('plans', 'findMany', () =>
+        client.query(raw(`select id from plans p${n}(id)`)),
+      );
+    }
+    const before = inner.texts.length;
+    await withStatementAttribution('plans', 'findMany', () => client.query(raw(OPEN_READ)));
+    expect(inner.texts.slice(before)[0]).not.toBe(OPEN_READ);
+  });
 });
