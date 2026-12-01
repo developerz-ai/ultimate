@@ -25,70 +25,38 @@ async function filled(count: number): Promise<OfflineQueue> {
 }
 
 /**
- * Every collection the queue walks while settling all `count` entries by key, counted by size: a
- * Map, Set or array iterated (spread, `for…of`, `values()`, `find`, `filter`, `indexOf`, …)
- * adds its length. A deterministic count, never a clock: a lookup per ack adds nothing for the
- * queue, a scan per ack adds the queue's length for every one of them.
+ * How many times the queue reads a field of one of its entries while settling all `count` of them
+ * by key, newest first. Each stored entry's `key`, `seq` and `status` become counting accessors on
+ * the object the queue itself holds, so any way of walking the queue (an iterator, an index, a
+ * search) is counted, and work that never touches an entry is not. A count, never a clock: a
+ * lookup per ack reads a constant number of fields per entry; a scan per ack reads the queue.
  */
-async function walkedSettling(count: number): Promise<number> {
+async function entryReadsSettling(count: number): Promise<number> {
   const queue = await filled(count);
-  let walked = 0;
-  const spies: { mockRestore(): void }[] = [];
-  const countWalks = <T extends object>(
-    proto: T,
-    names: readonly PropertyKey[],
-    size: (self: T) => number,
-  ) => {
-    for (const name of names) {
-      const original = Reflect.get(proto, name) as (...args: unknown[]) => unknown;
-      const spy = spyOn(
-        proto as Record<PropertyKey, (...args: unknown[]) => unknown>,
-        name as never,
-      );
-      spy.mockImplementation(function (this: T, ...args: unknown[]) {
-        walked += size(this);
-        return original.apply(this, args);
+  let reads = 0;
+  for (let i = 0; i < count; i += 1) {
+    const entry = queue.find(`k${String(i)}`);
+    if (entry === undefined) return expect.unreachable('every enqueued key is held');
+    for (const field of ['key', 'seq', 'status'] as const) {
+      let value: unknown = entry[field];
+      Object.defineProperty(entry, field, {
+        get: () => {
+          reads += 1;
+          return value;
+        },
+        set: (next: unknown) => {
+          value = next;
+        },
+        enumerable: true,
+        configurable: true,
       });
-      spies.push(spy);
     }
-  };
-  countWalks(
-    Map.prototype,
-    ['values', 'keys', 'entries', 'forEach', Symbol.iterator],
-    (self) => self.size,
-  );
-  countWalks(
-    Set.prototype,
-    ['values', 'keys', 'entries', 'forEach', Symbol.iterator],
-    (self) => self.size,
-  );
-  countWalks(
-    Array.prototype,
-    [
-      'find',
-      'findIndex',
-      'findLast',
-      'filter',
-      'indexOf',
-      'includes',
-      'some',
-      'every',
-      'splice',
-      'forEach',
-      'map',
-      'reduce',
-      Symbol.iterator,
-    ],
-    (self) => self.length,
-  );
-  try {
-    // Newest first: a scan from the front pays the whole queue for every one of these.
-    for (let i = count - 1; i >= 0; i -= 1) await queue.ack(`k${String(i)}`);
-  } finally {
-    for (const spy of spies) spy.mockRestore();
   }
+  reads = 0;
+  // Newest first: a scan from the front pays the whole queue for every one of these.
+  for (let i = count - 1; i >= 0; i -= 1) await queue.ack(`k${String(i)}`);
   expect(queue.size).toBe(0);
-  return walked;
+  return reads;
 }
 
 let sorts: ReturnType<typeof spyOn<unknown[], 'sort'>> | null = null;
@@ -99,12 +67,12 @@ afterEach(() => {
 
 describe('offline queue at scale', () => {
   test('settling by key grows linearly with the queue, not with its square', async () => {
-    const small = await walkedSettling(1_000);
-    const large = await walkedSettling(16_000);
-    // A lookup per ack walks nothing of the queue, so the total is the same small constant at both
-    // sizes. A scan per ack walks the queue for each entry: ~n²/2, half a million at 1,000.
-    expect(large).toBe(small);
-    expect(small).toBeLessThan(1_000);
+    const small = await entryReadsSettling(1_000);
+    const large = await entryReadsSettling(16_000);
+    // Per entry settled, a lookup reads the same few fields at both sizes. A scan per ack reads
+    // the rest of the queue for each entry, so its reads per entry grow with the queue.
+    expect(large / 16_000).toBe(small / 1_000);
+    expect(small / 1_000).toBeLessThan(10);
   });
 
   test('reading the queue in sequence order sorts nothing: it is held in that order', async () => {
