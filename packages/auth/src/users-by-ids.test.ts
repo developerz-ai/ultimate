@@ -165,6 +165,15 @@ describe('findUsersByIds on an adapter without the member', () => {
     expect(users.map((user) => user.id)).toEqual([stored, other]);
   });
 
+  test('a non-uuid id in the batch is absent over Postgres findUserById, as in the native batch', async () => {
+    const postgres = postgresAuthAdapter(counted, frozenClock(NOW.getTime()));
+    const [stored = ''] = await seeded(postgres, 1);
+    const legacy = { findUserById: (id: string) => postgres.findUserById(id) };
+    const users = await findUsersByIds(legacy, [stored, 'missing']);
+    expect(users.map((user) => user.id)).toEqual([stored]);
+    expect(statements).toBe(1);
+  });
+
   test('one findUserById per distinct id, never more than 8 in flight', async () => {
     const base = memoryAuthAdapter(frozenClock(NOW.getTime()));
     const ids = await seeded(base, 12);

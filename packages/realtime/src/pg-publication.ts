@@ -127,7 +127,9 @@ const membersSql = (publication: string, schemas: boolean, entities: readonly st
 const unloggedBelowSql = (entities: readonly string[]): string =>
   "SELECT tree.relid::regclass::text, CASE WHEN part.relkind = 'f' THEN 'x' ELSE 'u' END FROM unnest(ARRAY[" +
   entities.map((name) => `'${name}'`).join(', ') +
-  ']::regclass[]) added, pg_partition_tree(added) tree ' +
+  // `to_regclass`, not a cast: an entity whose table is not migrated yet reaches the CREATE or
+  // ALTER below, whose failure `attempt` explains, instead of dying here as a raw cast error.
+  ']::text[]) added, pg_partition_tree(to_regclass(added)) tree ' +
   'JOIN pg_class part ON part.oid = tree.relid ' +
   'WHERE tree.level > 0 AND NOT pg_relation_is_publishable(tree.relid)';
 
@@ -135,12 +137,12 @@ const unloggedBelowSql = (entities: readonly string[]): string =>
 const descendantsSql = (tables: readonly string[]): string =>
   'SELECT tree.relid::regclass::text FROM unnest(ARRAY[' +
   tables.map((name) => `'${name}'`).join(', ') +
-  ']::regclass[]) added, pg_partition_tree(added) tree WHERE tree.level > 0';
+  ']::text[]) added, pg_partition_tree(to_regclass(added)) tree WHERE tree.level > 0';
 
 /**
  * A partitioned entity with a partition that reaches no WAL: no publication change fixes it. An
  * UNLOGGED one can be made logged; a foreign table cannot (`SET LOGGED` is refused for it), so it
- * is replaced.
+ * is dropped and replaced.
  */
 const unpublishablePartitions = (
   rows: readonly (readonly (string | null)[])[],
@@ -151,14 +153,18 @@ const unpublishablePartitions = (
     ...(unlogged.length > 0 ? [`UNLOGGED partitions (${unlogged.join(', ')})`] : []),
     ...(foreign.length > 0 ? [`foreign-table partitions (${foreign.join(', ')})`] : []),
   ];
-  const fixes = [
-    ...unlogged.map((name) => `ALTER TABLE ${name} SET LOGGED;`),
-    ...foreign.map((name) => `replace the foreign table ${name} with a regular partition;`),
-  ];
+  // An UNLOGGED partition is made logged in place. A foreign table cannot be, and dropping it
+  // first would leave its range with no partition, so no statement is emitted for it: the
+  // replacement is a reviewed migration.
+  const fixes = unlogged.map((name) => `ALTER TABLE ${name} SET LOGGED;`);
+  const replace =
+    foreign.length > 0
+      ? `replace ${foreign.join(', ')} with a regular partition of the same bounds in a reviewed migration (a bare DROP leaves its range with no partition), then `
+      : '';
   return new ReplicationFailedError({
     stage: 'preflight',
     detail: `an entity table has ${parts.join(' and ')}: their writes reach no WAL, so no change to them ever streams`,
-    fix: `${fixes.join(' ')} -- as its owner, then restart the replicator`,
+    fix: `${fixes.join(' ')} -- ${replace}as its owner, restart the replicator`.trimStart(),
   });
 };
 
