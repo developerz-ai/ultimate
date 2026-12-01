@@ -82,6 +82,12 @@ describe('PostgresAuthAdapter — users', () => {
     expect(user).toBeNull();
   });
 
+  test('findUserById answers null for a string the uuid type refuses, with no statement', async () => {
+    setup();
+    expect(await adapter.findUserById('missing')).toBeNull();
+    expect(client.statements).toHaveLength(0);
+  });
+
   test('findUserById selects by id', async () => {
     setup();
     client.on('select', { rows: [userRow()] });

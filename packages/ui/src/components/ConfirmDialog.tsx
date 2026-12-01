@@ -51,6 +51,20 @@ interface ConfirmDialogBase {
 /** Without script: the form posts natively to the action's route. */
 export interface ConfirmDialogPostProps extends ConfirmDialogBase {
   action: string;
+  /**
+   * The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the
+   * form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on.
+   * With `action` the form posts natively and those controls go with the post; with `onConfirm`
+   * nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives
+   * their values in its `FormData`.
+   */
+  formId?: string | undefined;
+  /**
+   * Post as a full document load (`data-x-reload` on the form), for a result that must reload.
+   * Only where the form posts natively: with `onConfirm` an island runs the act and nothing
+   * submits, so there is no load to ask for.
+   */
+  reload?: boolean | undefined;
   onConfirm?: undefined;
 }
 
@@ -60,7 +74,16 @@ export interface ConfirmDialogPostProps extends ConfirmDialogBase {
  */
 export interface ConfirmDialogIslandProps extends ConfirmDialogBase {
   onConfirm: (data: FormData) => Promise<string | undefined>;
+  /**
+   * The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the
+   * form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on.
+   * With `action` the form posts natively and those controls go with the post; with `onConfirm`
+   * nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives
+   * their values in its `FormData`.
+   */
+  formId?: string | undefined;
   action?: undefined;
+  reload?: undefined;
 }
 
 export type ConfirmDialogProps = ConfirmDialogPostProps | ConfirmDialogIslandProps;
@@ -142,7 +165,9 @@ export function ConfirmDialog(props: ConfirmDialogProps): JSX.Element {
           </header>
           <div class={dialogStyles['body']}>
             <Form
+              id={props.formId}
               method="post"
+              reload={props.reload}
               action={props.action}
               error={message()}
               busy={state().kind === 'busy'}
