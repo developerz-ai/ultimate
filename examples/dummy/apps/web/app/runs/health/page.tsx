@@ -102,7 +102,9 @@ export const config = defineRoute({
   // Raised 86.5kb → 87kb.
   // measured: 89365 B (2026-11-30; x build --target static) — why: the client router reads a modal
   // route's declared `reserve` and sizes its loading skeleton to it. Raised 87kb → 87.5kb.
-  budget: { js: '87.5kb' },
+  // measured: 89913 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
+  // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 87.5kb → 88kb.
+  budget: { js: '88kb' },
   load: async ({ url }): Promise<RunHealthData> => {
     // The kill switch first: switched off, the page does not exist and neither read is sent.
     assertCoded(
