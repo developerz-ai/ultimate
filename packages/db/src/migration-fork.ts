@@ -144,6 +144,8 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
   const fold: Fold = {
     tables: new Map(),
     views: new Map(),
+    viewSchemas: new Map(),
+    built: new Map(),
     recordedBy: new Map(),
     gone: new Map(),
     collisions: [],
@@ -152,12 +154,15 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     if (migration.snapshot === undefined) {
       fold.tables.clear();
       fold.views.clear();
+      fold.viewSchemas.clear();
+      fold.built.clear();
       fold.gone.clear();
       fold.recordedBy.clear();
       continue;
     }
-    for (const event of forkEventsOf(migration.up)) apply(fold, event, migration.id);
-    overlay(fold, migration.snapshot, migration.id);
+    const { snapshot } = migration;
+    for (const event of forkEventsOf(migration.up)) apply(fold, event, migration.id, snapshot);
+    overlay(fold, snapshot, migration.id);
   }
   const lost = lostFrom(fold, newest.snapshot, newest.id);
   const stale = staleFrom(fold, newest.snapshot);

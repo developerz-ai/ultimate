@@ -131,6 +131,16 @@ describe('migrationFork: an index belongs to its schema', () => {
     ).toBeUndefined();
   });
 
+  // `a` is absent, so `alter index if exists` does nothing: the drop of `b` stands.
+  test('a rename of an index the chain does not hold builds nothing', () => {
+    const fork = migrationFork([
+      step('1_a', 'create table base (id text);', schema(table('base', ['b']))),
+      step('2_drop', 'drop index public.b;', schema(table('base'))),
+      step('3_rename', 'alter index if exists public.a rename to b;', schema(table('base', ['b']))),
+    ]);
+    expect(fork?.staleIndexes).toEqual([{ table: 'base', name: 'b', droppedBy: '2_drop' }]);
+  });
+
   test.each([
     ['create index on base using btree (lower(id), (id || id));', 'base_lower_expr_idx'],
     ['create unique index concurrently on only public.base ("id" desc);', 'base_id_idx'],
@@ -165,8 +175,32 @@ describe('migrationFork: an unqualified drop reaches one schema', () => {
     expect(indexesOf(fork?.merged, 'b')).toEqual(['idx']);
   });
 
-  // Two schemas besides public hold `idx`: which one the drop reached is unknown, so none is stale.
-  test('a name two other schemas hold is ambiguous and marks neither', () => {
+  // Two schemas besides public hold `idx`: the dropping migration's own sidecar names the one that lost it.
+  test("a name two other schemas hold is resolved by the drop's own sidecar", () => {
+    const fork = migrationFork([
+      step(
+        '1_a',
+        'create table b (id text);',
+        schema(table('b', ['idx'], 'audit'), table('d', ['idx'], 'billing')),
+      ),
+      step(
+        '2_left',
+        'drop index idx;',
+        schema(table('b', [], 'audit'), table('d', ['idx'], 'billing')),
+      ),
+      step(
+        '3_right',
+        'create table c (id text);',
+        schema(table('b', ['idx'], 'audit'), table('d', ['idx'], 'billing'), table('c')),
+      ),
+    ]);
+    expect(fork?.staleIndexes).toEqual([{ table: 'b', name: 'idx', droppedBy: '2_left' }]);
+    expect(indexesOf(fork?.merged, 'b')).toEqual([]);
+    expect(indexesOf(fork?.merged, 'd')).toEqual(['idx']);
+  });
+
+  // Its sidecar still records both (a concurrent follow-up rebuilt one): unknown, so neither is stale.
+  test('a drop its own sidecar cannot resolve marks neither', () => {
     expect(
       migrationFork([
         step(
@@ -177,7 +211,7 @@ describe('migrationFork: an unqualified drop reaches one schema', () => {
         step(
           '2_left',
           'drop index idx;',
-          schema(table('b', [], 'audit'), table('d', ['idx'], 'billing')),
+          schema(table('b', ['idx'], 'audit'), table('d', ['idx'], 'billing')),
         ),
         step(
           '3_right',

@@ -18,6 +18,13 @@ import { nameOf, tokensOf } from './rolling';
 export interface Fold {
   readonly tables: Map<string, TableDescription>;
   readonly views: Map<string, ViewDescription>;
+  /** Each view's schema: the one its sidecar describes, since a view records no schema. */
+  readonly viewSchemas: Map<string, string>;
+  /**
+   * The indexes the `up` being applied has built so far, by `indexKey`: each holds its name before
+   * the next unnamed build is named. Its sidecar records them, so `overlay` empties it.
+   */
+  readonly built: Map<string, BuiltIndex>;
   readonly recordedBy: Map<string, string>;
   /**
    * What an `up` removed, by the migration that removed it. An index is keyed by its schema and name
@@ -27,6 +34,12 @@ export interface Fold {
    */
   readonly gone: Map<string, string>;
   readonly collisions: ForkCollision[];
+}
+
+export interface BuiltIndex {
+  readonly schema: string | undefined;
+  readonly table: string;
+  readonly name: string;
 }
 
 export const key = (kind: ForkObjectKind, table: string, name: string): string =>
@@ -40,12 +53,12 @@ const indexKey = (schema: string | undefined, name: string): string =>
 export const indexDroppedBy = (fold: Fold, schema: string, name: string): string | undefined =>
   fold.gone.get(indexKey(schema, name)) ?? fold.gone.get(indexKey(undefined, name));
 
-/** Whether a table the drop or build names can hold the index: an unqualified name, any schema. */
-const inSchema = (table: TableDescription, schema: string | undefined): boolean =>
-  schema === undefined || table.schema === schema;
+/** Whether a relation in `held` is in `schema`: an unqualified name, any schema. */
+const inSchema = (held: { readonly schema?: string | undefined }, schema: string | undefined) =>
+  schema === undefined || held.schema === undefined || held.schema === schema;
 
-/** Postgres' identifier limit: a longer name is truncated in a way not modelled here. */
-const MAX_IDENTIFIER = 63;
+/** The schema a sidecar describes: a view in it records none of its own. */
+const schemaOf = (snapshot: SchemaDescription): string => snapshot.tables[0]?.schema ?? 'public';
 
 /** Every relation name the fold holds in `schema`: an index's name is unique among them. */
 function relationsIn(fold: Fold, schema: string | undefined): Set<string> {
@@ -55,70 +68,157 @@ function relationsIn(fold: Fold, schema: string | undefined): Set<string> {
     names.add(table.name);
     for (const index of table.indexes) names.add(index.name);
   }
+  for (const view of fold.views.keys()) {
+    if (inSchema({ schema: fold.viewSchemas.get(view) }, schema)) names.add(view);
+  }
+  for (const index of fold.built.values()) if (inSchema(index, schema)) names.add(index.name);
   return names;
 }
 
-/** `base`, else `base1`, `base2`, … the first free one, as `ChooseRelationName` picks. */
-function freeName(taken: Set<string>, base: string): string | undefined {
+/** Postgres' identifier limit, `NAMEDATALEN - 1`, in bytes. */
+const MAX_IDENTIFIER = 63;
+
+/** The longest prefix of `name` within `bytes` bytes that cuts no character (`pg_mbcliplen`). */
+function clip(name: string, bytes: number): string {
+  let used = 0;
+  let kept = '';
+  for (const char of name) {
+    used += new TextEncoder().encode(char).length;
+    if (used > bytes) return kept;
+    kept += char;
+  }
+  return kept;
+}
+
+/** `makeObjectName`: `name1_name2_label`, the longer of the two parts cut until it fits 63 bytes. */
+function objectName(name1: string, name2: string, label: string): string {
+  const available = MAX_IDENTIFIER - 1 - (label.length + 1);
+  let first = new TextEncoder().encode(name1).length;
+  let second = new TextEncoder().encode(name2).length;
+  while (first + second > available) {
+    if (first > second) first -= 1;
+    else second -= 1;
+  }
+  return `${clip(name1, first)}_${clip(name2, second)}_${label}`;
+}
+
+/** `t_keys_idx`, else `t_keys_idx1`, `t_keys_idx2`, … the first free one, as `ChooseRelationName`. */
+function freeName(taken: Set<string>, table: string, keys: string): string {
   for (let pass = 0; ; pass += 1) {
-    const name = pass === 0 ? base : `${base}${pass}`;
-    if (new TextEncoder().encode(name).length > MAX_IDENTIFIER) return undefined;
+    const name = objectName(table, keys, pass === 0 ? 'idx' : `idx${pass}`);
     if (!taken.has(name)) return name;
   }
 }
 
+type CreateIndex = Extract<ForkEvent, { op: 'create-index' }>;
+
 /** A build's schema: the one its table is qualified with, else the one the fold holds that table in. */
-const buildSchema = (fold: Fold, event: Extract<ForkEvent, { op: 'create-index' }>) =>
+const buildSchema = (fold: Fold, event: CreateIndex) =>
   event.schema ?? fold.tables.get(event.table)?.schema;
 
-function builtIndex(fold: Fold, schema: string | undefined, name: string): void {
-  fold.gone.delete(indexKey(schema, name));
-  fold.gone.delete(indexKey(undefined, name));
+function builtIndex(fold: Fold, index: BuiltIndex): void {
+  fold.gone.delete(indexKey(index.schema, index.name));
+  fold.gone.delete(indexKey(undefined, index.name));
+  fold.built.set(indexKey(index.schema, index.name), index);
 }
 
-function createIndex(fold: Fold, event: Extract<ForkEvent, { op: 'create-index' }>): void {
+function createIndex(fold: Fold, event: CreateIndex): void {
   const schema = buildSchema(fold, event);
-  // Postgres names an unnamed build anew when its default name is taken: `t_id_idx1`, and so on.
-  const name = event.generated ? freeName(relationsIn(fold, schema), event.name) : event.name;
-  if (name !== undefined) builtIndex(fold, schema, name);
+  const name =
+    'name' in event ? event.name : freeName(relationsIn(fold, schema), event.table, event.keys);
+  builtIndex(fold, { schema, table: event.table, name });
 }
+
+/** Whether `snapshot` records an index `name` on a table of `schema`. */
+const records = (snapshot: SchemaDescription, schema: string, name: string): boolean =>
+  snapshot.tables.some(
+    (table) => table.schema === schema && table.indexes.some((index) => index.name === name),
+  );
 
 /**
- * The schema an unqualified `drop index` reaches. The default `search_path` reads `public` first,
- * so a `public` index wins; one schema holding the name is that one. Two others are ambiguous:
- * `null`, and the drop marks nothing rather than every schema.
+ * The schema an unqualified `drop index` or `alter index` reaches. The default `search_path` reads
+ * `public` first, so a `public` index wins; one schema holding the name is that one. Among two
+ * others, the one the statement's own sidecar no longer records; when it cannot tell (it records
+ * both, or neither, after a rebuild) the target is unknown: `null`, and the statement marks nothing
+ * rather than every schema or a guessed one.
  */
-function dropSchema(fold: Fold, name: string): string | undefined | null {
+function targetSchema(
+  fold: Fold,
+  name: string,
+  snapshot: SchemaDescription,
+): string | undefined | null {
   const holders = new Set(
     [...fold.tables.values()]
       .filter((table) => table.indexes.some((index) => index.name === name))
       .map((table) => table.schema),
   );
+  for (const index of fold.built.values()) {
+    if (index.name === name && index.schema !== undefined) holders.add(index.schema);
+  }
   if (holders.has('public')) return 'public';
   if (holders.size <= 1) return [...holders][0];
-  return null;
+  const lost = [...holders].filter((schema) => !records(snapshot, schema, name));
+  return lost.length === 1 ? lost[0] : null;
 }
 
-function dropIndex(
+/** The table of the index `name` the fold holds in `schema`: built by this `up`, or recorded before. */
+const tableOf = (fold: Fold, schema: string, name: string): string | undefined =>
+  fold.built.get(indexKey(schema, name))?.table ??
+  [...fold.tables.values()].find(
+    (table) => table.schema === schema && table.indexes.some((index) => index.name === name),
+  )?.name;
+
+/** Every index of `schema` named `name` renamed by `rename`, or dropped when it answers `undefined`. */
+function changeIndexes(
   fold: Fold,
-  event: { readonly name: string; readonly schema: string | undefined },
-  id: string,
-): string | undefined | null {
-  const schema = event.schema ?? dropSchema(fold, event.name);
-  if (schema === null) return null;
-  fold.gone.set(indexKey(schema, event.name), id);
+  schema: string | undefined,
+  name: string,
+  rename: (index: IndexDescription) => IndexDescription | undefined,
+): void {
   mapTables(fold, (table) =>
     inSchema(table, schema)
-      ? { ...table, indexes: withoutNamed(table.indexes, event.name) }
+      ? {
+          ...table,
+          indexes: table.indexes.flatMap((index) => {
+            if (index.name !== name) return [index];
+            const kept = rename(index);
+            return kept === undefined ? [] : [kept];
+          }),
+        }
       : table,
   );
-  return schema;
+  for (const [held, index] of fold.built) {
+    if (index.name === name && inSchema(index, schema)) fold.built.delete(held);
+  }
 }
 
-/** A rename drops the old name and builds the new one, in the old one's schema. */
-function renameIndex(fold: Fold, event: Extract<ForkEvent, { op: 'rename-index' }>, id: string) {
-  const schema = dropIndex(fold, event, id);
-  if (schema !== null) builtIndex(fold, schema, event.to);
+type NamedIndex = { readonly name: string; readonly schema: string | undefined };
+
+function dropIndex(fold: Fold, event: NamedIndex, id: string, snapshot: SchemaDescription): void {
+  const schema = event.schema ?? targetSchema(fold, event.name, snapshot);
+  if (schema === null) return;
+  fold.gone.set(indexKey(schema, event.name), id);
+  changeIndexes(fold, schema, event.name, () => undefined);
+}
+
+/**
+ * A rename drops the old name and builds the new one, in the old one's schema. With no index of the
+ * old name held, `alter index if exists` does nothing (and without the guard the file fails), so
+ * no drop of the new name is undone.
+ */
+function renameIndex(
+  fold: Fold,
+  event: Extract<ForkEvent, { op: 'rename-index' }>,
+  id: string,
+  snapshot: SchemaDescription,
+): void {
+  const schema = event.schema ?? targetSchema(fold, event.name, snapshot);
+  // An unqualified name no schema holds resolves to `undefined`: nothing to rename either.
+  const table = schema == null ? undefined : tableOf(fold, schema, event.name);
+  if (schema == null || table === undefined) return;
+  fold.gone.set(indexKey(schema, event.name), id);
+  changeIndexes(fold, schema, event.name, (index) => ({ ...index, name: event.to }));
+  builtIndex(fold, { schema, table, name: event.to });
 }
 
 export const byName = <T extends { readonly name: string }>(a: T, b: T): number =>
@@ -157,6 +257,7 @@ function dropColumn(table: TableDescription, column: string): TableDescription {
 
 function dropTable(fold: Fold, table: string, id: string): void {
   fold.tables.delete(table);
+  for (const [held, index] of fold.built) if (index.table === table) fold.built.delete(held);
   fold.gone.set(key('table', table, table), id);
   for (const [name, other] of fold.tables) {
     fold.tables.set(name, {
@@ -206,7 +307,8 @@ function mapTables(fold: Fold, change: (table: TableDescription) => TableDescrip
   for (const [name, table] of fold.tables) fold.tables.set(name, change(table));
 }
 
-export function apply(fold: Fold, event: ForkEvent, id: string): void {
+/** One event of the `up` of migration `id`, whose sidecar is `snapshot`. */
+export function apply(fold: Fold, event: ForkEvent, id: string, snapshot: SchemaDescription): void {
   const altered = 'table' in event ? fold.tables.get(event.table) : undefined;
   switch (event.op) {
     case 'create-table':
@@ -232,13 +334,14 @@ export function apply(fold: Fold, event: ForkEvent, id: string): void {
       createIndex(fold, event);
       return;
     case 'drop-index':
-      dropIndex(fold, event, id);
+      dropIndex(fold, event, id, snapshot);
       return;
     case 'rename-index':
-      renameIndex(fold, event, id);
+      renameIndex(fold, event, id, snapshot);
       return;
     case 'drop-view':
       fold.views.delete(event.name);
+      fold.viewSchemas.delete(event.name);
   }
 }
 
@@ -314,8 +417,10 @@ export function overlay(fold: Fold, snapshot: SchemaDescription, id: string): vo
       }
     }
   }
+  fold.built.clear();
   for (const view of snapshot.views ?? []) {
     fold.views.set(view.name, view);
+    fold.viewSchemas.set(view.name, schemaOf(snapshot));
     const viewKey = key('view', view.name, view.name);
     if (!fold.recordedBy.has(viewKey)) fold.recordedBy.set(viewKey, id);
   }
