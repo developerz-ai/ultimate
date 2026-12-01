@@ -1,0 +1,48 @@
+// TEST-ONLY. The one way a fixture links a dependency into its sandbox: a link that is already
+// there and already points where this one would is the setup done, by a repeat or by another
+// worker that got there first (#1417). Anything else at that path is refused by name, never read
+// as success.
+
+// why: Bun has no symlink, lstat or realpath API.
+import { lstatSync, realpathSync, symlinkSync } from 'node:fs';
+import { stringField } from '@ultimat3/core';
+import { ScaffoldLinkConflictError } from './scaffold-link-errors';
+
+/**
+ * A directory link any account can make: a `'dir'` symlink on Windows needs Developer Mode or an
+ * elevated shell (EPERM otherwise), a junction does not. POSIX ignores the type entirely.
+ */
+export const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir';
+
+/** What `path` resolves to, or `undefined` when it does not resolve (a dangling link). */
+const resolved = (path: string): string | undefined => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+/** What already sits at `path`, said for the refusal: a link elsewhere, or not a link at all. */
+const describeEntry = (path: string): string => {
+  const entry = lstatSync(path);
+  if (!entry.isSymbolicLink()) return entry.isDirectory() ? 'a directory' : 'a file';
+  const at = resolved(path);
+  return at === undefined ? 'a link that resolves nowhere' : `a link to ${at}`;
+};
+
+/**
+ * `symlinkSync(target, path, DIR_LINK)`, made once. `EEXIST` over a link that resolves to `target`
+ * is the link this call would have made; over anything else it is `X_SCAFFOLD_LINK_CONFLICT`. Any
+ * other error is thrown as it came: a missing parent or a refused write is not a link to judge.
+ */
+export function linkOnce(target: string, path: string): void {
+  try {
+    symlinkSync(target, path, DIR_LINK);
+  } catch (error) {
+    if (stringField(error, 'code') !== 'EEXIST') throw error;
+    const at = lstatSync(path).isSymbolicLink() ? resolved(path) : undefined;
+    if (at !== undefined && at === resolved(target)) return;
+    throw new ScaffoldLinkConflictError({ path, target, found: describeEntry(path) });
+  }
+}

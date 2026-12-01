@@ -39,7 +39,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 34 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 8 |
-| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 244 |
+| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 245 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
 | `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 42 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
@@ -1106,6 +1106,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_SAML_RESPONSE_INVALID | [auth](Error-Codes-auth) |
 | X_SCAFFOLD_FIRST_RUN_FAILED | [scripts](Error-Codes-scripts) |
 | X_SCAFFOLD_GATE_RED | [scripts](Error-Codes-scripts) |
+| X_SCAFFOLD_LINK_CONFLICT | [cli](Error-Codes-cli) |
 | X_SCAFFOLD_OVERRIDES_EMPTY | [scripts](Error-Codes-scripts) |
 | X_SCAFFOLD_PATH_ESCAPE | [cli](Error-Codes-cli) |
 | X_SCAFFOLD_VERIFY_UNREADABLE | [scripts](Error-Codes-scripts) |

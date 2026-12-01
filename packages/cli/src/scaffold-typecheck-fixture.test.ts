@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import { ScaffoldPathEscapeError } from './errors';
 import type { ExecResult, Runner } from './exec';
 import {
-  DIR_LINK,
   sandboxPath,
   subpathPaths,
   typecheckScaffold,
@@ -26,12 +25,6 @@ describe('workspaceTsc', () => {
   test('a root with no install answers the path bun install would write', () => {
     const root = join(workspaceRoot(), 'no-such-dir');
     expect(workspaceTsc(root)).toBe(join(root, 'node_modules', '.bin', 'tsc'));
-  });
-});
-
-describe('DIR_LINK', () => {
-  test('is a junction on Windows, where a dir symlink needs Developer Mode', () => {
-    expect(DIR_LINK).toBe(process.platform === 'win32' ? 'junction' : 'dir');
   });
 });
 

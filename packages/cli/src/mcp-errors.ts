@@ -401,6 +401,8 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_KIT_DRIFT: 'bunx x kit',
   X_KIT_SHADOWED: 'bunx x kit',
   X_TYPECHECK_REFERENCE_INCOMPLETE: 'x verify --only typecheck --json',
+  X_SCAFFOLD_LINK_CONFLICT:
+    'bun test ./packages/cli/src/link-fixture.test.ts   # the finding names the path: remove it, then rerun the test that set the fixture up',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>

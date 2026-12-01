@@ -16,6 +16,22 @@ const dir = mkdtempSync(join(tmpdir(), 'x-link-workspace-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('linkWorkspace', () => {
+  // #1417: a second setup over the same app — a repeat, or another worker's — met the first one's
+  // links and died on EEXIST. Both shapes, on one directory: in turn, then at once.
+  test('a repeat and two setups at once over one directory both succeed', async () => {
+    const shared = mkdtempSync(join(tmpdir(), 'x-link-workspace-twice-'));
+    try {
+      await linkWorkspace(shared);
+      await linkWorkspace(shared);
+      await Promise.all([linkWorkspace(shared), linkWorkspace(shared)]);
+      expect(realpathSync(join(shared, 'node_modules', '@ultimat3', 'core'))).toBe(
+        realpathSync(join(workspaceRoot(), 'packages', 'core')),
+      );
+    } finally {
+      rmSync(shared, { recursive: true, force: true });
+    }
+  });
+
   test('every root dependency and every @ultimat3 package resolves to the checkout', async () => {
     await linkWorkspace(dir);
     const root = workspaceRoot();
