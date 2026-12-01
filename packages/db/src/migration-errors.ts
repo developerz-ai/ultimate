@@ -6,7 +6,7 @@
 // `invariant-errors.ts` was: every code below is still declared, titled and registered there, and
 // `DbError` is still the one class. One direction only — nothing here is imported back.
 
-import { renderFixShellArg } from '@ultimat3/core';
+import { renderFixShellArg, singleLine } from '@ultimat3/core';
 import { DESTRUCTIVE_CAUSE, DESTRUCTIVE_MARKER, type DestructiveStatement } from './destructive';
 import { DbError } from './errors';
 import type { MigrationFork } from './migration-fork';
@@ -138,7 +138,12 @@ export const migrationSnapshotMissing = (id: string, file: string): DbError => {
 /** A refusal stays readable however far the branches diverged; `meta` carries the counts. */
 const FORK_CAUSES_SHOWN = 3;
 
+/** Each cause on one line: a name or id read off a file never adds a line of its own (`fix:`). */
 function forkCauses(fork: MigrationFork): readonly string[] {
+  return forkCauseLines(fork).map(singleLine);
+}
+
+function forkCauseLines(fork: MigrationFork): readonly string[] {
   const label = (kind: string, table: string, name: string): string =>
     kind === 'table' || kind === 'view' ? `${kind} "${name}"` : `${kind} "${table}"."${name}"`;
   return [

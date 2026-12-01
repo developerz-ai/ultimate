@@ -6,7 +6,15 @@
 // sidecar is wrong. Taking it at its word made `drift` ask for a second `create table`.
 
 import type { SchemaDescription } from './introspect';
-import { apply, byName, type Fold, indexKey, key, overlay, partsOf } from './migration-fork-fold';
+import {
+  apply,
+  byName,
+  type Fold,
+  indexDroppedBy,
+  key,
+  overlay,
+  partsOf,
+} from './migration-fork-fold';
 import { forkEventsOf } from './migration-fork-sql';
 import type { Migration } from './migration-ledger';
 
@@ -112,7 +120,7 @@ function staleIndexesFrom(
 ): readonly ForkStaleIndex[] {
   return newest.tables.flatMap((table) =>
     table.indexes.flatMap((index) => {
-      const droppedBy = fold.gone.get(indexKey(index.name));
+      const droppedBy = indexDroppedBy(fold, table.schema, index.name);
       return droppedBy === undefined || droppedBy === newestId
         ? []
         : [{ table: table.name, name: index.name, droppedBy }];

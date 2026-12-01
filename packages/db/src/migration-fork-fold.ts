@@ -20,9 +20,10 @@ export interface Fold {
   readonly views: Map<string, ViewDescription>;
   readonly recordedBy: Map<string, string>;
   /**
-   * What an `up` removed, by the migration that removed it. An index is keyed by name alone (unique
-   * per schema, and `drop index` names no table), and its own migration's sidecar may still record
-   * it — rebuilt by a `create` in a later concurrent step — so only a LATER sidecar is held to it.
+   * What an `up` removed, by the migration that removed it. An index is keyed by its schema and name
+   * (unique per schema, and `drop index` names no table; an unqualified drop is schema `''`), and its
+   * own migration's sidecar may still record it — rebuilt by a `create` in a later concurrent step —
+   * so only a LATER sidecar is held to it.
    */
   readonly gone: Map<string, string>;
   readonly collisions: ForkCollision[];
@@ -31,8 +32,28 @@ export interface Fold {
 export const key = (kind: ForkObjectKind, table: string, name: string): string =>
   `${kind}\0${table}\0${name}`;
 
-/** An index's `gone` key: by name, since `drop index` names no table. */
-export const indexKey = (name: string): string => key('index', '', name);
+/** An index's `gone` key: its schema and name, since `drop index` names no table. */
+const indexKey = (schema: string | undefined, name: string): string =>
+  key('index', schema ?? '', name);
+
+/** Which migration dropped the index `name` of a table in `schema`, if one did. */
+export const indexDroppedBy = (fold: Fold, schema: string, name: string): string | undefined =>
+  fold.gone.get(indexKey(schema, name)) ?? fold.gone.get(indexKey(undefined, name));
+
+/** Whether a table the drop or build names can hold the index: an unqualified name, any schema. */
+const inSchema = (table: TableDescription, schema: string | undefined): boolean =>
+  schema === undefined || table.schema === schema;
+
+function createIndex(fold: Fold, event: Extract<ForkEvent, { op: 'create-index' }>): void {
+  // Postgres names an unnamed build anew when its default name is taken: then it rebuilt nothing.
+  const taken = [...fold.tables.values()].some(
+    (table) =>
+      inSchema(table, event.schema) && table.indexes.some((index) => index.name === event.name),
+  );
+  if (event.generated && taken) return;
+  fold.gone.delete(indexKey(event.schema, event.name));
+  fold.gone.delete(indexKey(undefined, event.name));
+}
 
 export const byName = <T extends { readonly name: string }>(a: T, b: T): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
@@ -142,14 +163,15 @@ export function apply(fold: Fold, event: ForkEvent, id: string): void {
       if (altered !== undefined) fold.tables.set(event.table, dropConstraint(altered, event.name));
       return;
     case 'create-index':
-      fold.gone.delete(indexKey(event.name));
+      createIndex(fold, event);
       return;
     case 'drop-index':
-      fold.gone.set(indexKey(event.name), id);
-      mapTables(fold, (table) => ({
-        ...table,
-        indexes: withoutNamed(table.indexes, event.name),
-      }));
+      fold.gone.set(indexKey(event.schema, event.name), id);
+      mapTables(fold, (table) =>
+        inSchema(table, event.schema)
+          ? { ...table, indexes: withoutNamed(table.indexes, event.name) }
+          : table,
+      );
       return;
     case 'drop-view':
       fold.views.delete(event.name);
@@ -178,8 +200,8 @@ function mergedColumns(
 }
 
 /** An index an earlier migration dropped and no `create` since rebuilt: this sidecar predates it. */
-const droppedBefore = (fold: Fold, name: string, id: string): boolean => {
-  const by = fold.gone.get(indexKey(name));
+const droppedBefore = (fold: Fold, schema: string, name: string, id: string): boolean => {
+  const by = indexDroppedBy(fold, schema, name);
   return by !== undefined && by !== id;
 };
 
@@ -187,7 +209,7 @@ function overlayTable(fold: Fold, next: TableDescription, id: string): TableDesc
   const kept = next.columns.filter(
     (column) => !fold.gone.has(key('column', next.name, column.name)),
   );
-  const built = next.indexes.filter((index) => !droppedBefore(fold, index.name, id));
+  const built = next.indexes.filter((index) => !droppedBefore(fold, next.schema, index.name, id));
   const stated =
     kept.length === next.columns.length && built.length === next.indexes.length
       ? next

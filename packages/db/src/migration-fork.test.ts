@@ -280,13 +280,24 @@ describe('migrationFork: two branches', () => {
     ).toBeUndefined();
   });
 
-  test('an unnamed build rebuilds nothing by name', () => {
+  // Postgres names `create index on base (id)` `base_id_idx` while that name is free.
+  test('an unnamed build is the index its generated name names', () => {
+    expect(
+      migrationFork([
+        step('1_a', 'create table "base" (id text);', schema(indexOn('base_id_idx'))),
+        step('2_drop', 'drop index "base_id_idx";', schema(table('base'))),
+        step('3_on', 'create index on "base" ("id");', schema(indexOn('base_id_idx'))),
+      ]),
+    ).toBeUndefined();
+  });
+
+  test('an unnamed build under another name does not replace a dropped index', () => {
     const fork = migrationFork([
-      step('1_a', 'create table "base" (id text);', schema(indexOn('base_id_idx'))),
-      step('2_drop', 'drop index "base_id_idx";', schema(table('base'))),
-      step('3_on', 'create index on "base" ("id");', schema(indexOn('base_id_idx'))),
+      step('1_a', 'create table "base" (id text);', schema(indexOn('base_lookup'))),
+      step('2_drop', 'drop index "base_lookup";', schema(table('base'))),
+      step('3_on', 'create index on "base" ("id");', schema(indexOn('base_lookup'))),
     ]);
-    expect(fork?.staleIndexes?.map((entry) => entry.name)).toEqual(['base_id_idx']);
+    expect(fork?.staleIndexes?.map((entry) => entry.name)).toEqual(['base_lookup']);
   });
 
   test('a sidecar that records the index its own migration dropped is its rebuild, not stale', () => {
