@@ -4,7 +4,7 @@
 // note stays recoverable from HEAD. The fragment format and the disk read are `changelog-fragments.ts`.
 
 // why: Bun has no access check.
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, lstatSync } from 'node:fs';
 import { CHANGES_DIR, errorCode, type Fragment, fragmentFindings } from './changelog-fragments';
 import type { Finding } from './log';
 
@@ -118,7 +118,30 @@ export async function fragmentRefusals(
     else verified.push(promoted);
   }
   if (!writable(`${root}/${CHANGES_DIR}`)) findings.push(unwritable());
+  const uid = process.getuid?.();
+  if (uid !== undefined) {
+    for (const one of verified) {
+      if (!unlinkable(`${root}/${CHANGES_DIR}`, `${root}/${one.path}`, uid))
+        findings.push(stuck(one.path));
+    }
+  }
   return { findings, verified };
+}
+
+const STICKY = 0o1000;
+
+/**
+ * Whether `uid` may unlink `file` from `dir`. A sticky directory lets only root, the directory's
+ * owner and the file's owner do it, whatever its write bits say; `W_OK` alone answers yes.
+ */
+export function unlinkable(dir: string, file: string, uid: number): boolean {
+  try {
+    const held = lstatSync(dir);
+    if ((held.mode & STICKY) === 0 || uid === 0 || held.uid === uid) return true;
+    return lstatSync(file).uid === uid;
+  } catch {
+    return false;
+  }
 }
 
 const unreadable = (error: unknown): string => `it cannot be read (${errorCode(error)})`;
@@ -146,6 +169,13 @@ const edited = (path: string): Finding =>
     'git ls-files -v -- .changes   # lowercase h marks assume-unchanged; commit the edit or restore the file, then run the release again',
   );
 
+const stuck = (path: string): Finding =>
+  refused(
+    path,
+    `${path} sits in a sticky .changes/ and belongs to another user, so the release could not remove it after the bump`,
+    'ls -ln .changes   # run the release as the owner of the note or of .changes/, or clear the sticky bit, then run it again',
+  );
+
 const unwritable = (): Finding =>
   refused(
     CHANGES_DIR,
@@ -156,8 +186,9 @@ const unwritable = (): Finding =>
 /**
  * The release's last changelog act: `git rm` of each promoted note, staged for the release commit.
  * Git refuses to remove a file whose content differs from its index entry, so a note edited since
- * the check is kept and named; `assume-unchanged` is cleared first, or git would not look. Every
- * note removed stays in HEAD: `git checkout HEAD -- .changes` brings them back.
+ * the check is kept and named; `assume-unchanged` is cleared first, or git would not look, and when
+ * that fails nothing is removed. Every note removed stays in HEAD: `git checkout HEAD -- <path>`
+ * brings one back without touching a note that was kept.
  */
 export async function removeFragments(
   root: string,
@@ -166,7 +197,14 @@ export async function removeFragments(
 ): Promise<readonly Finding[]> {
   if (promoted.length === 0) return [];
   const paths = promoted.map((one) => one.path);
-  await git(['git', 'update-index', '-q', '--no-assume-unchanged', '--', ...paths], { cwd: root });
+  const cleared = await git(
+    ['git', 'update-index', '-q', '--no-assume-unchanged', '--', ...paths],
+    {
+      cwd: root,
+    },
+  );
+  // Uncleared, git would not look at a hidden edit before removing the note: remove nothing.
+  if (!cleared.ok) return paths.map((path) => keptFinding(path, cleared.output));
   const kept: Finding[] = [];
   // One at a time: git refuses a whole `rm` over one changed file, and only that one is kept.
   for (const path of paths) {
@@ -180,5 +218,5 @@ const keptFinding = (path: string, said: string): Finding =>
   refused(
     path,
     `${path} was kept: git rm refused it (${said.trim().split('\n')[0] ?? 'no reason given'}), most likely an edit made while the release ran; the release notes hold the text git indexed before it`,
-    'git diff -- .changes   # carry the edit into the release file the bump wrote, then git rm the note; one the release removed comes back with git checkout HEAD -- .changes',
+    'git diff -- .changes   # carry the edit into the release file the bump wrote, then git rm the note',
   );

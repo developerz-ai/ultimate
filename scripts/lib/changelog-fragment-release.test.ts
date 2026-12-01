@@ -3,12 +3,19 @@
 // cleanup `git rm`s what was promoted, keeps and names a note changed since, and HEAD keeps the rest.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+// why: Bun has no chmod.
+import { chmodSync } from 'node:fs';
 import {
   TEMP_TREE_GIT_ENV,
   TEMP_TREE_GIT_TIMEOUT_MS,
   tempTrees,
 } from '../../packages/testing/src/temp-tree';
-import { blobId, fragmentRefusals, removeFragments } from './changelog-fragment-release';
+import {
+  blobId,
+  fragmentRefusals,
+  removeFragments,
+  unlinkable,
+} from './changelog-fragment-release';
 import { readFragments } from './changelog-fragments';
 import { run } from './run';
 
@@ -182,4 +189,45 @@ describe('removeFragments', () => {
     expect(kept.map((one) => one.at)).toEqual(['.changes/1-a.md']);
     expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toContain('edited');
   });
+
+  // Another git command held the index lock: the flag stays set, and git rm would not look.
+  test('a flag that cannot be cleared removes nothing, and says so', async () => {
+    const { root, must } = await repo('fragment-release-rm-locked-', { '1-a.md': A });
+    await commit(must);
+    const { verified } = await fragmentRefusals(root, await readFragments(root), git);
+    const locked: typeof git = (command, options) =>
+      command[1] === 'update-index'
+        ? Promise.resolve({
+            command,
+            code: 128,
+            ok: false,
+            output: 'fatal: Unable to create index.lock: File exists',
+            durationMs: 0,
+            timedOut: false,
+          })
+        : git(command, options);
+    const kept = await removeFragments(root, verified, locked);
+    expect(kept.map((one) => [one.at, one.cause])).toEqual([
+      ['.changes/1-a.md', expect.stringContaining('index.lock')],
+    ]);
+    expect(await Bun.file(`${root}/.changes/1-a.md`).text()).toBe(A);
+  });
+});
+
+describe('unlinkable', () => {
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a sticky directory another user owns keeps a note only its own owner may remove',
+    async () => {
+      const { root } = await repo('fragment-release-sticky-', { '1-a.md': A });
+      const uid = process.getuid?.() ?? 0;
+      chmodSync(`${root}/.changes`, 0o1777);
+      // This user owns both: the sticky bit takes nothing from it.
+      expect(unlinkable(`${root}/.changes`, `${root}/.changes/1-a.md`, uid)).toBe(true);
+      // Another user, owning neither, may not; without the bit, write access is the whole answer.
+      expect(unlinkable(`${root}/.changes`, `${root}/.changes/1-a.md`, uid + 1)).toBe(false);
+      chmodSync(`${root}/.changes`, 0o777);
+      expect(unlinkable(`${root}/.changes`, `${root}/.changes/1-a.md`, uid + 1)).toBe(true);
+      expect(unlinkable(`${root}/.changes`, `${root}/.changes/1-a.md`, 0)).toBe(true);
+    },
+  );
 });

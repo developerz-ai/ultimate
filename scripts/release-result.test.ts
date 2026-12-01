@@ -298,7 +298,7 @@ describe('releaseResult · the bump', () => {
     // Removed by git, staged for the release commit: HEAD still holds it.
     expect(ran).toContain('git rm -q -- .changes/7-fragment.md');
     const removed = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
-    expect(removed).toContain('git checkout HEAD -- .changes');
+    expect(removed).toContain('git checkout HEAD -- <path>');
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
   });
