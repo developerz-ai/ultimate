@@ -2,7 +2,7 @@
 // lands back with its code readable by the next render, and a fetch of the same action is unchanged.
 
 import { describe, expect, test } from 'bun:test';
-import { defineError } from '@ultimat3/core';
+import { defineError, userActor } from '@ultimat3/core';
 import type { HttpConfig } from '@ultimat3/http';
 import { defineHttpConfig, httpServer, unauthenticated } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
@@ -234,6 +234,76 @@ describe('native: never a 303 off this origin', () => {
       FORM,
     );
     expect(locationOf(response)).toBe('/posts/new');
+  });
+});
+
+describe('native: the submission id reaches the handler and the refusal path', () => {
+  /** An action whose handler and refusal() record the submission id they were handed. */
+  const recording = (seen: { handler: (string | undefined)[]; refusal: (string | undefined)[] }) =>
+    action({
+      input: t.object({ title: t.string.min(3) }),
+      output: t.object({ id: t.string }),
+      policy: allow(),
+      native: {
+        success: () => '/done',
+        refusal: (refusal) => {
+          seen.refusal.push(refusal.submission);
+          return '/posts/new';
+        },
+      },
+      handle: ({ input, ctx }) => {
+        seen.handler.push(ctx.submission?.id);
+        if (input.title === 'taken') throw new TakenError();
+        return { id: input.title };
+      },
+    }).named('createPost');
+
+  test('a success: the handler sees the id the redirect and the cookie name carry', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const response = await post(recording(seen), 'title=hello', FORM);
+    const id = submissionOf(response);
+    expect(id).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    expect(seen.handler).toEqual([id ?? undefined]);
+    expect(
+      response.headers.getSetCookie().some((c) => c.startsWith(`${ACTION_ANSWER_COOKIE}_${id}=`)),
+    ).toBe(true);
+  });
+
+  test('a refusal by the handler: the handler and refusal() see that same id', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const response = await post(recording(seen), 'title=taken', FORM);
+    const id = submissionOf(response) ?? undefined;
+    expect(seen.handler).toEqual([id]);
+    expect(seen.refusal).toEqual([id]);
+  });
+
+  test('a refusal by the input schema runs no handler, and refusal() still sees the id', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const response = await post(recording(seen), 'title=no', FORM);
+    expect(seen.handler).toEqual([]);
+    expect(seen.refusal).toEqual([submissionOf(response) ?? undefined]);
+  });
+
+  test('two submissions each see their own id', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const first = await post(recording(seen), 'title=one', FORM);
+    const second = await post(recording(seen), 'title=two', FORM);
+    expect(seen.handler).toEqual([
+      submissionOf(first) ?? undefined,
+      submissionOf(second) ?? undefined,
+    ]);
+    expect(seen.handler[0]).not.toBe(seen.handler[1]);
+  });
+
+  test('a JSON call to the same action has no submission, nor does a direct call', async () => {
+    const seen = { handler: [] as (string | undefined)[], refusal: [] as (string | undefined)[] };
+    const target = recording(seen);
+    const json = await post(target, JSON.stringify({ title: 'hello' }), {
+      'content-type': 'application/json',
+    });
+    expect(json.status).toBe(200);
+    await target.as(userActor({ id: 'u1' }), { title: 'direct' });
+    expect(seen.handler).toEqual([undefined, undefined]);
   });
 });
 

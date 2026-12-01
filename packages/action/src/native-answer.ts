@@ -2,6 +2,7 @@
 // to a path, the outcome left in a flash (`action-answer.ts`). Read by the HTTP projection alone —
 // the same action answers `fetch`, the typed client, MCP and `.job()` exactly as it always did.
 
+import { withChildContext } from '@ultimat3/core';
 import type { RedirectStatus, UltimateRequest } from '@ultimat3/http';
 import { acceptsHtml, factsOf, hostlessPath, redirect, takeRedirect } from '@ultimat3/http';
 import type { AnyAction } from './action';
@@ -14,6 +15,14 @@ export interface ActionRefusal {
   readonly code: string;
   readonly status: number;
   readonly issues: readonly ActionAnswerIssue[];
+  /**
+   * This post's submission id: the one `ctx.submission.id` holds in the handler, the redirect
+   * carries as `?x_answer=`, the flash cookie ends in, and `useSubmissionId()` reads on the page
+   * that follows. Always set by the framework; typed optional so an `ActionRefusal` built by hand
+   * (a test) need not carry one. A refusal by the input schema runs no handler, so this is the one
+   * place such a refusal can learn it.
+   */
+  readonly submission?: string;
 }
 
 /**
@@ -103,7 +112,10 @@ export async function answerNatively(
   const id = newSubmissionId();
   let output: unknown;
   try {
-    output = await call();
+    // The handler runs as an answer to THIS post: `ctx.submission.id` is the id the redirect will
+    // carry. A child scope, so the request's own context (and every call that is not a native
+    // post) is left as it was.
+    output = await withChildContext({ submission: { id } }, call);
   } catch (error) {
     const facts = factsOf(error);
     if (!isRefusal(facts)) throw error;
@@ -111,7 +123,12 @@ export async function answerNatively(
     takeRedirect(req.ctx);
     const issues =
       typeof error === 'object' && error !== null ? answerIssues(Reflect.get(error, 'issues')) : [];
-    const chosen = native.refusal?.({ code: facts.code, status: facts.status, issues });
+    const chosen = native.refusal?.({
+      code: facts.code,
+      status: facts.status,
+      issues,
+      submission: id,
+    });
     const to = chosen === undefined ? formPage(req) : landing(chosen, req.url);
     if (to === undefined) throw error;
     return answered(to, id, 303, {
