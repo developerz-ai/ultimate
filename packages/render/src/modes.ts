@@ -237,12 +237,14 @@ function assertBudgetParams(config: RouteShape, ctx: ModeCheckContext): void {
   const given: unknown = config.budget.params;
   if (given === undefined) return;
   const names = paramsOfPath(ctx.path);
+  // The fix keeps the ceiling the route declared: only `params` is the edit.
+  const js = config.budget.js ?? '…';
   const example = names.map((name) => `${name}: 'a-real-${name}'`).join(', ');
-  const fix = `budget: { js: '…', params: { ${example} } }   // in ${ctx.file}: one string per param of ${ctx.path}`;
+  const fix = `budget: { js: '${js}', params: { ${example} } }   // in ${ctx.file}: one string per param of ${ctx.path}`;
   if (names.length === 0) {
     throw new RouteModeInvalidError(
       `${ctx.file} declares budget.params, but ${ctx.path} has no path params to give a value to`,
-      `budget: { js: '10kb' }   // in ${ctx.file}: delete params`,
+      `budget: { js: '${js}' }   // in ${ctx.file}: delete params, keep js`,
     );
   }
   const record = typeof given === 'object' && given !== null && !Array.isArray(given);
@@ -262,7 +264,7 @@ function assertBudgetParams(config: RouteShape, ctx: ModeCheckContext): void {
   if (config.prerender !== undefined) {
     throw new RouteModeInvalidError(
       `${ctx.file} declares both prerender and budget.params: prerender already lists the paths the build renders, and the build weighs those`,
-      `budget: { js: '…' }   // in ${ctx.file}: delete params and keep prerender — or delete prerender and keep params`,
+      `budget: { js: '${js}' }   // in ${ctx.file}: delete params and keep prerender — or delete prerender and keep params`,
     );
   }
 }

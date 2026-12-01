@@ -144,13 +144,14 @@ export function registerRoute<TData = RouteData>(
   const path = input.path ?? derived.path;
   // Explicit `<TData>`: `isRouteConfig` is a guard over the default `RouteData`, so inference off
   // the narrowed argument would resolve the route's own data generic away here.
-  const config = withIslandBudget<TData>(input.config, derived.surface);
+  const budgeted = withIslandBudget<TData>(input.config, derived.surface);
 
-  assertModeInvariants(config, {
+  assertModeInvariants(budgeted, {
     file: input.file,
     path,
     surface: derived.surface,
   });
+  const config = withParamsSnapshot(budgeted);
 
   assertPurgeableTags(input.file, config.revalidate?.tags);
 
@@ -188,6 +189,17 @@ export function registerRoute<TData = RouteData>(
   declaredConfigs.set(path, input.config as RouteConfig);
   described = undefined;
   return entry;
+}
+
+/**
+ * `budget.params` copied and frozen once validated: the caller's object stays theirs to mutate,
+ * and the build weighs, and the descriptor reports, exactly the values registration checked.
+ */
+function withParamsSnapshot<TData>(config: RouteConfig<TData>): RouteConfig<TData> {
+  const params = config.budget.params;
+  if (params === undefined) return config;
+  const budget = Object.freeze({ ...config.budget, params: Object.freeze({ ...params }) });
+  return Object.freeze({ ...config, budget });
 }
 
 /**

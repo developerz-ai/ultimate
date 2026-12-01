@@ -7,6 +7,7 @@
 // dressed as a gap in the build.
 
 import type { PrerenderEntry, RouteEntry } from '@ultimat3/render';
+import { MODE_SPECS } from '@ultimat3/render';
 import { enumeratePrerenderEntries } from '@ultimat3/render/server';
 import { quoteArg } from './shell-quote';
 import type { UnmeasuredRoute } from './static-report';
@@ -54,14 +55,14 @@ export type MeasurePlan =
   | { readonly unmeasured: UnmeasuredRoute };
 
 /**
- * A `render: 'ssr'` route with params and no `budget.params`: it may not declare `prerender()`
+ * A per-request route (`render: 'ssr'` or `'stream'`) with params and no `budget.params`: it may not declare `prerender()`
  * (`X_ROUTE_MODE_INVALID`), so the build holds no value to render it at. Reported as unweighable,
  * never as a finding — an app with many such routes would go red on upgrade — and the reason names
  * the opt-in.
  */
 export const perRequestParams = (entry: RouteEntry): UnmeasuredRoute => ({
   path: entry.path,
-  reason: `${entry.path} renders per request with params (${entry.pattern.keys.join(', ')}) and render: 'ssr' may not declare prerender(), so no build has a value to render it at — its budget is not enforced by x verify. To weigh it, give the build one: budget: { js, params: { ${entry.pattern.keys.map((key) => `${key}: 'a-real-${key}'`).join(', ')} } }`,
+  reason: `${entry.path} renders per request with params (${entry.pattern.keys.join(', ')}) and render: '${entry.config.render}' may not declare prerender(), so no build has a value to render it at — its budget is not enforced by x verify. To weigh it, give the build one: budget: { js, params: { ${entry.pattern.keys.map((key) => `${key}: 'a-real-${key}'`).join(', ')} } }`,
   weighable: false,
 });
 
@@ -80,7 +81,10 @@ export async function measurePaths(
   const weighAt = entry.config.budget.params;
   if (weighAt !== undefined)
     return { paths: [{ path: fillPath(entry.pattern.source, weighAt), params: weighAt }] };
-  if (entry.config.render === 'ssr') return { unmeasured: perRequestParams(entry) };
+  // Every mode that may not list paths, not only `ssr`: a `stream` route sent to the
+  // missing-prerender finding would be told to declare what its mode refuses.
+  if (!MODE_SPECS[entry.config.render].prerenderable)
+    return { unmeasured: perRequestParams(entry) };
   if (entry.config.prerender === undefined) return { unmeasured: paramsUndeclared(entry, false) };
   const sets = (await enumerate(entry)).map((page) => page.params);
   if (sets.length === 0) return { unmeasured: paramsUndeclared(entry, true) };

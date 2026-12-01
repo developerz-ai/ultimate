@@ -4,7 +4,7 @@ import type { RenderMode } from '@ultimat3/core';
 import { RENDER_MODES } from '@ultimat3/core';
 import { RouteModeInvalidError } from './errors';
 import { assertModeInvariants, defaultHydrate, MODE_SPECS } from './modes';
-import { clearRoutes, describePages, registerRoute } from './registry';
+import { clearRoutes, describePages, registerRoute, routeEntries } from './registry';
 import type { RouteConfig, RouteGuard, RouteMetaFn } from './route';
 import { defineRoute } from './route';
 import { SURFACE_SPECS } from './surfaces';
@@ -251,6 +251,16 @@ describe('surface-level mode rules', () => {
       expect(register(POST, { js: '10kb', params: { slug: 'x' } })).toBeUndefined();
     });
 
+    test('registration keeps its own frozen copy: a later edit to the caller`s object changes nothing', () => {
+      const params: Record<string, string> = { slug: 'x' };
+      register(POST, { js: '10kb', params });
+      delete params['slug'];
+      params['other'] = 'y';
+      expect(routeEntries()[0]?.config.budget.params).toEqual({ slug: 'x' });
+      expect(Object.isFrozen(routeEntries()[0]?.config.budget.params)).toBe(true);
+      expect(describePages()[0]?.budgetParams).toEqual({ slug: 'x' });
+    });
+
     test('the descriptor carries the values when declared and omits the key otherwise', () => {
       register(POST, { js: '10kb', params: { slug: 'x' } });
       expect(describePages()[0]?.budgetParams).toEqual({ slug: 'x' });
@@ -271,9 +281,11 @@ describe('surface-level mode rules', () => {
     });
 
     test('a path with no params has nothing to give a value to', () => {
-      const thrown = register('apps/web/app/posts/page.tsx', { js: '10kb', params: { a: 'b' } });
+      const thrown = register('apps/web/app/posts/page.tsx', { js: '60kb', params: { a: 'b' } });
       expect(thrown).toBeInstanceOf(RouteModeInvalidError);
       expect(String((thrown as { cause?: unknown }).cause)).toContain('no path params');
+      // The fix removes params and nothing else: the declared ceiling stays.
+      expect(fixOf(thrown)).toStartWith("budget: { js: '60kb' }");
     });
 
     test('beside prerender it is refused: the build weighs what prerender lists', () => {
