@@ -1,0 +1,3 @@
+### Fixed
+
+- `x verify`'s step deadline from `stepTimeoutMs` in `x.verify.json` is stretched by the machine's measured pace, like the declared numbers (#1416): taken as written, a unit step given 25 minutes was killed on a box twice as slow as the CI runner it was measured on. No deadline passes 2^31 - 1 ms, the longest timer that fires. A step stopped at its deadline while its runs were still finishing (it outgrew its deadline) no longer blames the files the stop interrupted: `X_VERIFY_STEP_TIMEOUT` names none in its cause, `at` or `fix`, and lists them as `meta.inFlight[].interrupted` with `stuck` empty. A test that failed before the stop is reported beside it as `X_TEST_FAILED`, naming its file, and its output is kept in the step's output.
