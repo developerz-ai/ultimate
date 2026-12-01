@@ -9,13 +9,13 @@
 
 import { githubSlug as slugOf } from '@ultimat3/manifest';
 import { flagString, parseScriptArgs } from './lib/args';
+import { isUnreleasedPlaceholder } from './lib/changelog-format';
 import { HIGHLIGHTS_HEADING, releaseHighlights } from './lib/changelog-highlights';
 import type { Changelog } from './lib/changelog-sections';
 import { loadChangelog, versionFile } from './lib/changelog-store';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { majorOf } from './lib/major-window';
-import { UNRELEASED_PLACEHOLDER } from './lib/release-changelog';
 import { repoRoot } from './lib/run';
 
 const SCRIPT = 'release-notes';
@@ -33,7 +33,7 @@ export function sectionBody(changelog: Changelog, version: string): string | und
   const section = changelog.find((one) => one.version === version);
   if (section === undefined) return undefined;
   return section.lines
-    .filter((line) => version !== UNRELEASED_VERSION || line.trim() !== UNRELEASED_PLACEHOLDER)
+    .filter((line) => version !== UNRELEASED_VERSION || !isUnreleasedPlaceholder(line))
     .join('\n')
     .trim();
 }

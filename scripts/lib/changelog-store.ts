@@ -1,8 +1,10 @@
 // Where the changelog LIVES, read as one list: `CHANGELOG.md` is the index and holds `[Unreleased]`,
-// and each release's notes are `docs/changelog/X.Y.Z.md`. Every rule reads `loadChangelog`, so no
-// rule can read one place while the release writes the other.
+// each pending change's note is a `.changes/*.md` fragment folded into it, and each release's notes
+// are `docs/changelog/X.Y.Z.md`. Every rule reads `loadChangelog`, so no rule can read one place
+// while the release writes the other.
 
 import { CHANGELOG_PATH } from './changelog-format';
+import { type Fragment, foldFragments, readFragments } from './changelog-fragments';
 import { type Changelog, parseChangelog, UNRELEASED } from './changelog-sections';
 import { toPosix } from './posix-path';
 
@@ -50,13 +52,21 @@ export function assembleChangelog(index: string, files: readonly ChangelogFile[]
   return [...unreleased, ...released];
 }
 
-/** The index's text (empty when absent) and every `docs/changelog/*.md`, as read from disk. */
-export async function readChangelogFiles(
-  root: string,
-): Promise<{ readonly index: string; readonly files: readonly ChangelogFile[] }> {
-  const index = await Bun.file(`${root}/${CHANGELOG_PATH}`)
+export interface ChangelogRead {
+  /** CHANGELOG.md with every fragment folded into `[Unreleased]`: what every rule reads. */
+  readonly index: string;
+  /** CHANGELOG.md as it is on disk (empty when absent): what a script that rewrites it starts from. */
+  readonly raw: string;
+  readonly fragments: readonly Fragment[];
+  readonly files: readonly ChangelogFile[];
+}
+
+/** The index (folded and on disk), the fragments and every `docs/changelog/*.md`, from disk. */
+export async function readChangelogFiles(root: string): Promise<ChangelogRead> {
+  const raw = await Bun.file(`${root}/${CHANGELOG_PATH}`)
     .text()
     .catch(() => '');
+  const fragments = await readFragments(root);
   const files: ChangelogFile[] = [];
   const scanned = (() => {
     try {
@@ -70,7 +80,12 @@ export async function readChangelogFiles(
     const path = `${CHANGELOG_DIR}/${toPosix(name)}`;
     files.push({ path, text: await Bun.file(`${root}/${path}`).text() });
   }
-  return { index, files: files.sort((a, b) => newestFirst(a.path, b.path)) };
+  return {
+    index: foldFragments(raw, fragments),
+    raw,
+    fragments,
+    files: files.sort((a, b) => newestFirst(a.path, b.path)),
+  };
 }
 
 /** Every changelog section in the repository at `root`, newest first. */
