@@ -1,0 +1,3 @@
+### Added
+
+- `@ultimat3/mcp`: `split.miss` on a `'meta-split'` surface — asked when a `read_resource`, `write_resource` or `delete_resource` call's `{ resource, action }` locates no tool the caller can see, after the tenant step, with `McpSplitMiss` `{ caller, tool, resource, action, params }` (`params` as sent, unvalidated, `{}` when absent). Returning keeps the hidden not-found byte for byte; a throw is the call's answer, rendered and audited once as a thrown refusal, so a coded error's status, `meta`, `callerFix` and docs reach the agent. A `miss` that is not a function is `X_MCP_SPLIT_INVALID` at boot.
