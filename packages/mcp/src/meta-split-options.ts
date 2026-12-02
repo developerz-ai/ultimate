@@ -1,6 +1,6 @@
 // `split:` — what an app adds to the `'meta-split'` dispatchers: string fields of its own on their
-// envelopes (a `reason`, a change ticket), and a `stricter` hook that sends one call to
-// `delete_resource` by its arguments.
+// envelopes (a `reason`, a change ticket), a `stricter` hook that sends one call to
+// `delete_resource` by its arguments, and a `miss` hook that answers a call locating nothing.
 //
 // A field belongs to the CALL, never to the action: it is validated on the envelope and handed on
 // as `caller.door.fields`, so no action input ever carries it. Boot check and the published
@@ -43,6 +43,18 @@ export interface McpSplitCall {
   readonly fields: Readonly<Record<string, string>>;
 }
 
+/** One call, as the `miss` hook is asked about it: its `{ resource, action }` located nothing. */
+export interface McpSplitMiss {
+  /** The tenant actor on a `tenant` server: the tenant step ran before the call was located. */
+  readonly caller: McpCaller;
+  /** The dispatcher the call came through. */
+  readonly tool: string;
+  readonly resource: string;
+  readonly action: string;
+  /** The envelope's `params` object as sent, UNVALIDATED: no tool, no schema. `{}` when absent. */
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
 export interface McpSplitOptions {
   /** Field name → its declaration. A name the envelope already owns is refused at boot. */
   readonly fields?: Readonly<Record<string, McpSplitField>>;
@@ -56,6 +68,19 @@ export interface McpSplitOptions {
    * `write_resource` or `read_resource`.
    */
   readonly stricter?: (call: McpSplitCall) => boolean | Promise<boolean>;
+  /**
+   * Asked when a dispatcher's `{ resource, action }` locates no tool THIS caller can see — after
+   * the tenant step, so `caller` is the tenant actor. Returning (any value) keeps the hidden
+   * answer, byte for byte the not-found of a tool that does not exist. A throw is the call's
+   * answer instead, rendered and audited as a thrown refusal: a coded error's status, meta, fix
+   * (its `callerFix` under `errorAudience: 'caller'`) and docs, on MCP and on any door that
+   * forwards a `tools/call`.
+   *
+   * Decide ONLY from what this caller may already see plus public data. An answer that depends on
+   * another tenant's rows, or on a tool this caller cannot see, turns the refusal into an oracle
+   * across tenants: never reveal that a hidden tool exists.
+   */
+  readonly miss?: (call: McpSplitMiss) => void | Promise<void>;
 }
 
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -83,6 +108,10 @@ export function assertSplit(split: McpSplitOptions, canSplit: boolean): void {
   const stricter: unknown = split.stricter;
   if (stricter !== undefined && typeof stricter !== 'function') {
     refuse(`split.stricter is ${renderCauseValue(stricter)}, and it has to be a function`);
+  }
+  const miss: unknown = split.miss;
+  if (miss !== undefined && typeof miss !== 'function') {
+    refuse(`split.miss is ${renderCauseValue(miss)}, and it has to be a function`);
   }
   for (const [name, field] of Object.entries(split.fields ?? {})) {
     const shown = renderCauseValue(name);
@@ -177,4 +206,21 @@ export async function demandsStricter(
 ): Promise<boolean> {
   if (split?.stricter === undefined) return false;
   return (await split.stricter(call)) !== false;
+}
+
+/**
+ * Ask the `miss` hook. `undefined`: keep the hidden not-found. Otherwise what it threw, boxed, so
+ * a thrown `undefined` is still a refusal and never the hidden answer.
+ */
+export async function missRefusal(
+  split: McpSplitOptions | undefined,
+  call: McpSplitMiss,
+): Promise<{ readonly thrown: unknown } | undefined> {
+  if (split?.miss === undefined) return undefined;
+  try {
+    await split.miss(call);
+    return undefined;
+  } catch (thrown) {
+    return { thrown };
+  }
 }

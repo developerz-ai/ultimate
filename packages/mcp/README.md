@@ -332,23 +332,44 @@ defineAppMcp({
   dispatcher: the audit line carries `door: '<dispatcher>'`, `onAudit` reads `event.caller.door`,
   and a hand-written tool or a `runtimeTool` is handed `door` beside `input` and `ctx`.
 
-#### `split:` — envelope fields and the `stricter` hook
+#### `split:` — envelope fields, the `stricter` hook and the `miss` hook
 
-`As of 2026-11`. Two things an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
-a surface that is never `'meta-split'`, a field name the envelope owns, a `stricter` that is not a
-function):
+`As of 2026-12`. Three things an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
+a surface that is never `'meta-split'`, a field name the envelope owns, a `stricter` or `miss` that
+is not a function):
 
 | `split.` | What it is | Refusal |
 |---|---|---|
 | `fields: { <name>: { description, tools?, required?, maxLength? } }` | a string field of the app's own on the envelope of the named dispatchers (default: all three): a `reason`, a change ticket. Published by `tools/list`, validated on the envelope, handed on as `door.fields`. **Never part of the action input** | undeclared, mistyped, too long, or a required one missing: invalid arguments, as for any other |
 | `stricter: (call) => boolean` | whether THIS call must come through `delete_resource`, decided from `{ caller, tool, resource, action, effect, params, fields }` — `params` already validated, the caller already in scope and admitted | demanded on `read_resource` / `write_resource`: `X_MCP_WRONG_TOOL` naming `delete_resource`, nothing ran. On `delete_resource` it is what lets a read run there, behind preview and `confirmed_by_user` |
+| `miss: (call) => void` | asked when `{ resource, action }` locates no tool this caller can see, on any of the three, with `McpSplitMiss` `{ caller, tool, resource, action, params }` — after the tenant step (`caller` is the tenant actor), `params` the envelope's object as sent, unvalidated (`{}` when absent) | returning (any value): the hidden not-found, byte for byte. A throw is the answer, rendered and audited once as a thrown refusal: a coded error's status, `meta` and docs, and its `callerFix` under `errorAudience: 'caller'` (`fix` under the default developer audience), as on any door that forwards the `tools/call` |
 
 `stricter` fails closed: anything but the literal `false` demands the stricter door, and a throw
 fails the call. It is not asked for a `delete` action, nor for a `write` already on
 `delete_resource`.
 
+`miss` turns "not found" into the app's own refusal — `X_..._NOT_CONNECTED` for a connector this
+project never added. **Decide only from what this caller may already see plus public data**: an
+answer that depends on another tenant's rows, or on a tool this caller cannot see, makes the
+refusal an oracle across tenants. It must never reveal that a hidden tool exists.
+
 ```ts
+import { defineError } from '@ultimat3/core';
+import type { McpCaller } from '@ultimat3/mcp';
 import { defineAppMcp } from '@ultimat3/mcp';
+
+/** Whether THIS caller's project holds a connector of that kind: its own rows, nobody else's. */
+declare function projectHasConnector(caller: McpCaller, kind: string): Promise<boolean>;
+/** Public: every connector kind the product offers, the same for every caller. */
+const PUBLIC_CONNECTOR_KINDS = new Set(['github', 'linear']);
+const ConnectorNotConnectedError = defineError({
+  code: 'X_CONNECTOR_NOT_CONNECTED',
+  title: 'this project has no connector of that kind',
+  status: 409,
+  cause: 'the resource names a connector kind this project never added',
+  fix: 'connect it in the project settings',
+  callerFix: 'Do not retry. Ask the user to connect it.',
+});
 
 defineAppMcp({
   include: 'exposed',
@@ -359,6 +380,12 @@ defineAppMcp({
     // A large refund is confirmed by the user, a small one is not.
     stricter: ({ action, params }) =>
       action === 'refundPayment' && Number(params['amountMinor']) > 10_000,
+    // A connector kind from the PUBLIC catalog this project never added: say so, coded. Anything
+    // else — an unknown name, a typo'd action on a connected one — stays the hidden not-found.
+    miss: async ({ caller, resource }) => {
+      if (!PUBLIC_CONNECTOR_KINDS.has(resource)) return;
+      if (!(await projectHasConnector(caller, resource))) throw new ConnectorNotConnectedError();
+    },
   },
 });
 ```

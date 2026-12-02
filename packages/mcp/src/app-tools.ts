@@ -126,7 +126,8 @@ export interface DefineAppMcpInput<TSchemas extends AppToolSchemas = AppToolSche
    * What this app adds to the `'meta-split'` dispatchers. `fields`: string fields of its own on
    * their envelopes (a `reason`), validated there and handed to a tool as `door.fields`, never
    * as input. `stricter`: sends one call to `delete_resource` by its arguments — preview, then
-   * `confirmed_by_user`. `X_MCP_SPLIT_INVALID` at boot on a surface that is never `'meta-split'`.
+   * `confirmed_by_user`. `miss`: answers a call that locates nothing with the app's own refusal.
+   * `X_MCP_SPLIT_INVALID` at boot on a surface that is never `'meta-split'`.
    */
   readonly split?: McpSplitOptions;
   /**
