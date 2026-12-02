@@ -238,7 +238,7 @@ to a tool as `door.fields`, never in the action input) and a hook that sends one
 way a read runs there. `split.miss` (`As of 2026-12`) is asked when `{ resource, action }` locates
 nothing this caller can see, after the tenant step, with `McpSplitMiss` `{ caller, tool, resource,
 action, params }`: returning keeps the hidden not-found byte for byte, a throw is the answer,
-rendered and audited as a thrown refusal. It decides only from what the caller may already see plus
+rendered and audited as a thrown refusal (its `callerFix` under `errorAudience: 'caller'`). It decides only from what the caller may already see plus
 public data, or the answer becomes an oracle across tenants. The audit line carries `door`. `X_MCP_SPLIT_INVALID` at boot. Full contract:
 [`packages/mcp/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/mcp/README.md).
 

@@ -342,7 +342,7 @@ is not a function):
 |---|---|---|
 | `fields: { <name>: { description, tools?, required?, maxLength? } }` | a string field of the app's own on the envelope of the named dispatchers (default: all three): a `reason`, a change ticket. Published by `tools/list`, validated on the envelope, handed on as `door.fields`. **Never part of the action input** | undeclared, mistyped, too long, or a required one missing: invalid arguments, as for any other |
 | `stricter: (call) => boolean` | whether THIS call must come through `delete_resource`, decided from `{ caller, tool, resource, action, effect, params, fields }` — `params` already validated, the caller already in scope and admitted | demanded on `read_resource` / `write_resource`: `X_MCP_WRONG_TOOL` naming `delete_resource`, nothing ran. On `delete_resource` it is what lets a read run there, behind preview and `confirmed_by_user` |
-| `miss: (call) => void` | asked when `{ resource, action }` locates no tool this caller can see, on any of the three, with `McpSplitMiss` `{ caller, tool, resource, action, params }` — after the tenant step (`caller` is the tenant actor), `params` the envelope's object as sent, unvalidated (`{}` when absent) | returning (any value): the hidden not-found, byte for byte. A throw is the answer, rendered and audited once as a thrown refusal: a coded error's status, `meta`, `callerFix` and docs, as on any door that forwards the `tools/call` |
+| `miss: (call) => void` | asked when `{ resource, action }` locates no tool this caller can see, on any of the three, with `McpSplitMiss` `{ caller, tool, resource, action, params }` — after the tenant step (`caller` is the tenant actor), `params` the envelope's object as sent, unvalidated (`{}` when absent) | returning (any value): the hidden not-found, byte for byte. A throw is the answer, rendered and audited once as a thrown refusal: a coded error's status, `meta` and docs, and its `callerFix` under `errorAudience: 'caller'` (`fix` under the default developer audience), as on any door that forwards the `tools/call` |
 
 `stricter` fails closed: anything but the literal `false` demands the stricter door, and a throw
 fails the call. It is not asked for a `delete` action, nor for a `write` already on
@@ -355,8 +355,11 @@ refusal an oracle across tenants. It must never reveal that a hidden tool exists
 
 ```ts
 import { defineError } from '@ultimat3/core';
+import type { McpCaller } from '@ultimat3/mcp';
 import { defineAppMcp } from '@ultimat3/mcp';
 
+/** Whether THIS caller's project holds a connector of that kind: its own rows, nobody else's. */
+declare function projectHasConnector(caller: McpCaller, kind: string): Promise<boolean>;
 /** Public: every connector kind the product offers, the same for every caller. */
 const PUBLIC_CONNECTOR_KINDS = new Set(['github', 'linear']);
 const ConnectorNotConnectedError = defineError({
@@ -378,9 +381,10 @@ defineAppMcp({
     stricter: ({ action, params }) =>
       action === 'refundPayment' && Number(params['amountMinor']) > 10_000,
     // A connector kind from the PUBLIC catalog this project never added: say so, coded. Anything
-    // else — an unknown name, another tenant's connector — stays the hidden not-found.
-    miss: ({ resource }) => {
-      if (PUBLIC_CONNECTOR_KINDS.has(resource)) throw new ConnectorNotConnectedError();
+    // else — an unknown name, a typo'd action on a connected one — stays the hidden not-found.
+    miss: async ({ caller, resource }) => {
+      if (!PUBLIC_CONNECTOR_KINDS.has(resource)) return;
+      if (!(await projectHasConnector(caller, resource))) throw new ConnectorNotConnectedError();
     },
   },
 });

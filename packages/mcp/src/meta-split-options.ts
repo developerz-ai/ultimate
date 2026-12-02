@@ -73,7 +73,8 @@ export interface McpSplitOptions {
    * the tenant step, so `caller` is the tenant actor. Returning (any value) keeps the hidden
    * answer, byte for byte the not-found of a tool that does not exist. A throw is the call's
    * answer instead, rendered and audited as a thrown refusal: a coded error's status, meta, fix
-   * and docs, on MCP and on any door that forwards a `tools/call`.
+   * (its `callerFix` under `errorAudience: 'caller'`) and docs, on MCP and on any door that
+   * forwards a `tools/call`.
    *
    * Decide ONLY from what this caller may already see plus public data. An answer that depends on
    * another tenant's rows, or on a tool this caller cannot see, turns the refusal into an oracle

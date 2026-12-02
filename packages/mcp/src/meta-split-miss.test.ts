@@ -53,12 +53,14 @@ const find: AnyMcpTool = {
     return jsonResult({ ok: 'find' });
   },
 };
+/** In the group, and hidden from `agent`, who holds no `admin` role. */
+const secret: AnyMcpTool = { ...find, name: 'secret', visibleTo: ['admin'] };
 
 const server = (split?: McpSplitOptions, extra: Partial<McpServerInput> = {}) =>
   mcpServer({
     surface: 'meta-split',
-    groups: { crm: { description: 'The CRM', tools: ['find'] } },
-    tools: [find],
+    groups: { crm: { description: 'The CRM', tools: ['find', 'secret'] } },
+    tools: [find, secret],
     onAudit: (event) => {
       audits.push(event);
     },
@@ -120,24 +122,46 @@ describe('a call that locates nothing', () => {
     ]);
   });
 
-  test("a throw is the call's answer: the coded refusal, its meta, audited once", async () => {
-    // The caller audience: the agent reads the error's `callerFix`, as for any thrown refusal.
-    const mcp = server({ miss: refusing }, { errorAudience: 'caller' });
-    const answer = await via(mcp, 'read_resource', MISSES[0][1]);
-    const result = answer?.result as {
-      isError?: boolean;
-      structuredContent?: Record<string, unknown>;
-    };
-    expect(result.isError).toBe(true);
-    expect(text(answer)).toStartWith('X_MCP_SPLIT_MISS_TEST_NOT_CONNECTED: ');
-    expect(text(answer)).toContain('Ask the user to connect it.');
-    expect(JSON.stringify(result.structuredContent)).toContain('"connect":"github"');
-    expect(audits).toHaveLength(1);
-    expect(audits[0]).toMatchObject({
-      kind: 'tool-call',
-      tool: 'list_issues',
-      code: 'X_MCP_SPLIT_MISS_TEST_NOT_CONNECTED',
-    });
+  const rejecting = async (missed: McpSplitMiss): Promise<void> => {
+    await Promise.resolve();
+    refusing(missed);
+  };
+
+  test.each([
+    ['throws', refusing],
+    ['rejects', rejecting],
+  ] as const)(
+    'a hook that %s answers the call: the coded refusal, its meta, audited once',
+    async (_, miss) => {
+      audits = [];
+      // The caller audience: the agent reads the error's `callerFix`, as for any thrown refusal.
+      const mcp = server({ miss }, { errorAudience: 'caller' });
+      const answer = await via(mcp, 'read_resource', MISSES[0][1]);
+      const result = answer?.result as {
+        isError?: boolean;
+        structuredContent?: Record<string, unknown>;
+      };
+      expect(result.isError).toBe(true);
+      expect(text(answer)).toStartWith('X_MCP_SPLIT_MISS_TEST_NOT_CONNECTED: ');
+      expect(text(answer)).toContain('Ask the user to connect it.');
+      expect(JSON.stringify(result.structuredContent)).toContain('"connect":"github"');
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        kind: 'tool-call',
+        tool: 'list_issues',
+        code: 'X_MCP_SPLIT_MISS_TEST_NOT_CONNECTED',
+      });
+      expect(ran).toEqual([]);
+    },
+  );
+
+  test('a grouped tool hidden from the caller is a miss: asked, never run, hidden when it returns', async () => {
+    const address = { resource: 'crm', action: 'secret', params: { id: 'c1' } };
+    const plain = await via(server(), 'read_resource', address);
+    const hooked = await via(server({ miss: asking }), 'read_resource', address);
+    expect(JSON.stringify(hooked)).toBe(JSON.stringify(plain));
+    expect(plain?.error?.message).toContain('not found');
+    expect(asked.map((one) => one.action)).toEqual(['secret']);
     expect(ran).toEqual([]);
   });
 
