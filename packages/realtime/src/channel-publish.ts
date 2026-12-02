@@ -48,6 +48,9 @@ export function installChannelTransport(transport: Transport): () => void {
   return installed.install(transport);
 }
 
+/** The bus a publish goes out on right now — and so the one `subscribeChannelEvents` listens on. */
+export const channelTransport = (): Transport => installed.current();
+
 /**
  * An ephemeral event to every member of `declared`'s topic for `params`, on every node — from any
  * process the framework booted. Never stored and never replayed: a member that was offline does not

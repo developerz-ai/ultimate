@@ -7,17 +7,47 @@
 // and root compare the same way on every host.
 import { posix } from 'node:path';
 
-/**
- * The location at the END of a frame — `at fn (<path>:<line>:<col>)` or `at <path>:<line>:<col>` —
- * read lazily from the first place a path can start, so a `(` INSIDE the path (`/srv/shop (copy)/`)
- * is part of it, and a drive letter (`C:\…`) is a path start too. Anchored at the end because a
- * frame's location is always its last token, and the function name before it is not a path.
- */
-const FRAME_LOCATION = /(?:^|[\s(])((?:[A-Za-z]:)?[\\/].*?\.[cm]?tsx?)(?::\d+){0,2}\)?\s*$/;
+const SOURCE_EXTENSION = /\.[cm]?tsx?$/;
+const isPathStart = (text: string, at: number): boolean => {
+  const c = text[at];
+  if (c === '/' || c === '\\') return true;
+  return /[A-Za-z]/.test(c ?? '') && text[at + 1] === ':' && /[\\/]/.test(text[at + 2] ?? '');
+};
 
-/** The absolute source path a frame names, exactly as written, or `undefined`. */
-export function frameFile(site: string): string | undefined {
-  return FRAME_LOCATION.exec(site)?.[1];
+/**
+ * The absolute source path a frame names, exactly as written, or `undefined`. The location is the
+ * END of a frame — `at fn (<path>:<line>:<col>)` or `at <path>:<line>:<col>` — so the closing
+ * `)`, the `:line:col` and the trailing space are peeled off the end, and the path starts at the
+ * FIRST place one can start: the text's start or after a space or `(`, so a `(` INSIDE the path
+ * (`/srv/shop (copy)/`) is part of it, and a drive letter (`C:\…`) is a path start too. One pass
+ * each way: this reads a stack's text, and a backtracking pattern over it was quadratic.
+ */
+export function frameFile(frame: string): string | undefined {
+  const site = frame.trimEnd();
+  const lineStart =
+    Math.max(
+      site.lastIndexOf('\n'),
+      site.lastIndexOf('\r'),
+      site.lastIndexOf('\u2028'),
+      site.lastIndexOf('\u2029'),
+    ) + 1;
+  let end = site.length;
+  if (site[end - 1] === ')') end -= 1;
+  for (let groups = 0; groups < 2; groups += 1) {
+    let digits = end;
+    while (digits > lineStart && /\d/.test(site[digits - 1] ?? '')) digits -= 1;
+    if (digits === end || site[digits - 1] !== ':') break;
+    end = digits - 1;
+  }
+  for (let at = lineStart; at < end; at += 1) {
+    const before = site[at - 1];
+    const startsHere = at === lineStart || before === '(' || /\s/.test(before ?? '');
+    if (startsHere && isPathStart(site, at)) {
+      const path = site.slice(at, end);
+      return SOURCE_EXTENSION.test(path) ? path : undefined;
+    }
+  }
+  return undefined;
 }
 
 /**

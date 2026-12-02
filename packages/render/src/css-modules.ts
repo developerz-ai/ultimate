@@ -83,8 +83,60 @@ const partialCandidates = (target: string): readonly string[] => {
   ];
 };
 
-/** Strings, `url()` payloads and comments may contain a `.` that is not a class selector. */
-const PROTECTED = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|url\([^)]*\)|\/\*[\s\S]*?\*\//g;
+/**
+ * Where the string, `url()` or comment opening at `at` ends (exclusive), or -1 when it never
+ * closes. One scan per opener, never a backtracking match: an unclosed opener repeated across a
+ * stylesheet made the regex this replaces rescan to the end for each one.
+ */
+function protectedEnd(css: string, at: number): number {
+  const first = css[at];
+  if (first === '"' || first === "'") {
+    for (let i = at + 1; i < css.length; i += 1) {
+      if (css[i] === '\\') i += 1;
+      else if (css[i] === first) return i + 1;
+    }
+    return -1;
+  }
+  if (first === '/' && css[at + 1] === '*') {
+    const close = css.indexOf('*/', at + 2);
+    return close === -1 ? -1 : close + 2;
+  }
+  if (first === 'u' && css.startsWith('url(', at)) {
+    const close = css.indexOf(')', at + 4);
+    return close === -1 ? -1 : close + 1;
+  }
+  return -1;
+}
+
+/**
+ * Strings, `url()` payloads and comments may contain a `.` that is not a class selector: each is
+ * replaced by `mask(text)`. Linear in the stylesheet — an opener that never closes is passed over
+ * once, and a later opener of the same kind cannot close either, so it is not searched again.
+ */
+function maskProtected(css: string, mask: (text: string) => string): string {
+  const unclosed = new Set<string>();
+  const openerAt = (i: number): string | undefined => {
+    const c = css[i];
+    if (c === '"' || c === "'") return c;
+    if (c === '/' && css[i + 1] === '*') return '/*';
+    return c === 'u' && css.startsWith('url(', i) ? 'url(' : undefined;
+  };
+  let out = '';
+  let from = 0;
+  for (let i = 0; i < css.length; i += 1) {
+    const kind = openerAt(i);
+    if (kind === undefined || unclosed.has(kind)) continue;
+    const end = protectedEnd(css, i);
+    if (end === -1) {
+      unclosed.add(kind);
+      continue;
+    }
+    out += css.slice(from, i) + mask(css.slice(i, end));
+    from = end;
+    i = end - 1;
+  }
+  return out + css.slice(from);
+}
 /** One CSS escape: up to six hex digits and the whitespace that ends them, or any other char. */
 const ESCAPE = String.raw`\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n\r\f0-9a-fA-F]`;
 const NAME_START = String.raw`(?:[A-Za-z_\u0080-\uffff]|${ESCAPE})`;
@@ -168,7 +220,7 @@ export function scopeClasses(
   };
   // Strings and `url()` first, so a `:global(` inside a `content:` string is never unwrapped;
   // then each `:global()` payload joins the same mask and comes back unscoped.
-  const masked = unwrapGlobal(css.replace(PROTECTED, mask), mask);
+  const masked = unwrapGlobal(maskProtected(css, mask), mask);
   const scoped = inPreludes(masked, scopeSelector);
   // Recursive: a `:global()` payload is masked AFTER the strings inside it were, so its literal
   // holds their placeholders — one pass restored `html[data-theme='light']` as

@@ -317,7 +317,8 @@ export function defineAppMcp<TSchemas extends AppToolSchemas>(
   // Scopes, then the gate: the gate wraps `handle`, which every resolve reaches last.
   const exempt = new Set(status.map((tool) => tool.name));
   const confirmed = withConfirmations(withScopes(named, input.scopes, exempt), input.confirmations);
-  // Recipes last, over the FINAL catalog: a step is checked against what a caller can call.
+  // Recipes last, over the FINAL catalog and the surface served: a step is checked against what a
+  // caller can call, a door on a meta surface included.
   const {
     tools: projected,
     resources,
@@ -328,6 +329,13 @@ export function defineAppMcp<TSchemas extends AppToolSchemas>(
     input.recipes,
     input.extraRecipes,
     input.docsTool,
+    {
+      surface: input.surface,
+      groups: input.groups,
+      split: input.split,
+      tenant: input.tenant,
+      dynamic: input.catalog !== undefined,
+    },
   );
 
   const config: McpServerInput = {

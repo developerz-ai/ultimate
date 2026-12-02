@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "31.59.0",
+  "version": "31.60.0",
   "entries": {
     "@ultimat3/action": {
       "ACTION_ANSWER_COOKIE": {"hash":"0e5d26d4d453af41","shape":{"kind":"declaration","keyword":"const","head":"0e5d26d4"}},
@@ -1116,6 +1116,7 @@
       "ResolvedGrant": {"hash":"34fdbbb45ec7051a","shape":{"kind":"members","head":"82205e27","members":{"clientId":"1fb0a448","grantId":"?6c665e22","resource":"c380b02d","scopes":"47132e93","subject":"1fb0a448"}}},
       "RevokeInviteInput": {"hash":"19ceb465a57e69a1","shape":{"kind":"members","head":"66eeef1b","members":{"email":"1fb0a448","orgId":"1fb0a448","reason":"1fb0a448"}}},
       "RevokedInvite": {"hash":"f3b4d42dd117c708","shape":{"kind":"members","head":"a6cdd020","members":{"memberRemoved":"a001763a","sessionsRevoked":"4e57c805"}}},
+      "SESSION_WITH_USER_COLUMNS": {"hash":"0ebfcbd3eb5ef73c","shape":{"kind":"declaration","keyword":"const","head":"0ebfcbd3"}},
       "SIGN_OUT_CLEAR_SITE_DATA": {"hash":"9ca3e4da679217cb","shape":{"kind":"declaration","keyword":"const","head":"9ca3e4da"}},
       "SQL_AUTH_LIMIT_TABLES": {"hash":"e9715902297f1358","shape":{"kind":"declaration","keyword":"const","head":"e9715902"}},
       "SQL_AUTH_SERVER_TABLES": {"hash":"4751d0e789cbab6a","shape":{"kind":"declaration","keyword":"const","head":"4751d0e7"}},
@@ -1131,6 +1132,7 @@
       "SessionRuntime": {"hash":"c0109b205542a322","shape":{"kind":"members","head":"a0bdbc6d","members":{"clock":"5a6c9eb0","policy":"38ee8b2e","store":"5e6f8e0a"}}},
       "SessionStore": {"hash":"06f1532863bc17c0","shape":{"kind":"members","head":"a109514b","members":{"createSession":"952226f5","deleteOtherSessions":"724f68fc","deleteSession":"8242a76e","deleteSessionsCreatedBefore":"b459b92a","deleteSessionsForUser":"9f75fe38","getSession":"29f918ac","listSessions":"317965a8","updateSession":"c7ddc507"}}},
       "SessionWithUser": {"hash":"7e1741c3f2c815f7","shape":{"kind":"members","head":"0a7576f9","members":{"session":"b35bd983","user":"e56cf2d9"}}},
+      "SessionWithUserRead": {"hash":"36aa7c96af55ddbf","shape":{"kind":"function","head":"3ce49e68","params":["473287f8"],"returns":"4ffbc30a"}},
       "SignOutHeadersOptions": {"hash":"e49f754627b178e0","shape":{"kind":"members","head":"f04d9091","members":{"cookieName":"?6c665e22","session":"?0be828a0"}}},
       "StoredMfaSecret": {"hash":"769fdd2df3c53c3a","shape":{"kind":"members","head":"025eef75","members":{"mfaSecret":"1fb0a448","userId":"1fb0a448"}}},
       "StrengthOptions": {"hash":"6e2c8c40891f7b94","shape":{"kind":"members","head":"1770d5a9","members":{"extraDenyList":"?20be566f","policy":"?38b0aa58"}}},
@@ -1301,6 +1303,7 @@
       "sessionExpired": {"hash":"86c3098710b3698b","shape":{"kind":"function","head":"56976bb9","params":["2d99de0a|7d124c1a","473287f8"],"returns":"4e84b1da"}},
       "sessionExpiry": {"hash":"86e750b4b6ed7ed0","shape":{"kind":"function","head":"a437ede7","params":["240eccca","462abff3","99c40ab4"],"returns":"9f6bc11c"}},
       "sessionUnknown": {"hash":"73a462d957a33d5a","shape":{"kind":"function","head":"b08e22a7","params":[],"returns":"4e84b1da"}},
+      "sessionWithUserOf": {"hash":"d4dc9e77b36cb143","shape":{"kind":"function","head":"159893d9","params":["95110d74"],"returns":"b8d3d996"}},
       "sha256Hex": {"hash":"b2af40078a473ff9","shape":{"kind":"function","head":"7d0061e3","params":["473287f8"],"returns":"473287f8"}},
       "signInUnconfigured": {"hash":"c643ff59d794f21d","shape":{"kind":"function","head":"084f1a8d","params":["473287f8","21c248b4"],"returns":"4e84b1da"}},
       "signInWithIdentity": {"hash":"fa205cb293e79722","shape":{"kind":"function","head":"376067e6","params":["8eb3ea9b","f0d3dac7","?56b55293"],"returns":"506e8d0a"}},
@@ -1316,7 +1319,7 @@
       "verifyPasskeyEvidence": {"hash":"4ccd9b5eb6554d8a","shape":{"kind":"function","head":"181ff374","params":["e714d1bb","43150741"],"returns":"67f20f9f"}},
       "verifyPassword": {"hash":"f5ea84e2a1dacccb","shape":{"kind":"function","head":"a9c6e164","params":["f6a6e899"],"returns":"9cbef94b"}},
       "verifySession": {"hash":"10fbeeb44f109452","shape":{"kind":"function","head":"6b0a2d06","params":["944eeb20","473287f8","?{ip=?979e9397,userAgent=?c380b02d}"],"returns":"6049c65c"}},
-      "verifySessionWithUser": {"hash":"58a41d306247ea0a","shape":{"kind":"function","head":"3ea78c6a","params":["944eeb20","51767d98","473287f8"],"returns":"2bfda709"}},
+      "verifySessionWithUser": {"hash":"02426186761d6d0d","shape":{"kind":"function","head":"3ea78c6a","params":["944eeb20","51767d98","473287f8","?a3de9091"],"returns":"2bfda709"}},
       "verifyTotp": {"hash":"7fd6dae05011d6ad","shape":{"kind":"function","head":"5f918515","params":["7f6251d3"],"returns":"4bba717e"}},
       "verifyWorkloadToken": {"hash":"0ee557033b66b5a3","shape":{"kind":"function","head":"6b004438","params":["20bc23a8"],"returns":"51eeca52"}}
     },
@@ -5046,7 +5049,7 @@
       "DevHost": {"hash":"b2d6f4329b5e4705","shape":{"kind":"declaration","keyword":"type","head":"b2d6f432"}},
       "DevIntrospection": {"hash":"53b0259da540af2c","shape":{"kind":"members","head":"48879ee6","members":{"actions":"87d27dd5","entities":"87d27dd5","jobInspect":"08f590a7","jobs":"87d27dd5","policies":"87d27dd5","queries":"87d27dd5","routes":"87d27dd5"}}},
       "DevMcpServerInput": {"hash":"b3b58ff8b4feed61","shape":{"kind":"members","head":"c81dd745","members":{"host":"1067a16f","resources":"?5f191b96"}}},
-      "DocsToolOptions": {"hash":"ee832d57a5746b0c","shape":{"kind":"members","head":"10bfccd4","members":{"description":"?1fb0a448","index":"?8a6a5fa4"}}},
+      "DocsToolOptions": {"hash":"51bac62ac9a5aac4","shape":{"kind":"members","head":"10bfccd4","members":{"description":"?1fb0a448","index":"?8a6a5fa4","miss":"?d65d9655"}}},
       "ErrorExplanation": {"hash":"df84b894946d26cd","shape":{"kind":"members","head":"8c4d8500","members":{"cause":"1fb0a448","code":"1fb0a448","docs":"1fb0a448","fix":"1fb0a448"}}},
       "ExtraRecipes": {"hash":"5626497c2aed0946","shape":{"kind":"function","head":"21dbe4ee","params":["2e947f74"],"returns":"83552e31"}},
       "FrameworkResourceProviders": {"hash":"c4385bcc28cb5f07","shape":{"kind":"members","head":"b0d81423","members":{"manifest":"?1a1ba788","openapi":"?1a1ba788","routes":"?1a1ba788","schema":"?1a1ba788","scope":"?1fb0a448","visibleTo":"?c5f4dce7"}}},
@@ -5144,7 +5147,7 @@
       "McpQueryRejectedError": {"hash":"c8c81c3a43722330","shape":{"kind":"class","head":"2d573047","members":{},"ctor":["{cause=119ef915,fix=119ef915}"]}},
       "McpRateLimitedError": {"hash":"8ee7d029d7f9610d","shape":{"kind":"class","head":"2d864c0e","members":{},"ctor":["{limit=f1117367,retryAfterSeconds=f1117367,verbClass=119ef915}"]}},
       "McpRateLimits": {"hash":"bcc1ffc9ddd9ab2c","shape":{"kind":"members","head":"091d3909","members":{"unauthenticated":"?5d7469a7"}}},
-      "McpRecipe": {"hash":"74e8d811c268a716","shape":{"kind":"members","head":"f8e05128","members":{"aliases":"?f8639a23","body":"?1fb0a448","description":"1fb0a448","name":"1fb0a448","notes":"?1fb0a448","section":"?1fb0a448","steps":"43d83b17","title":"1fb0a448"}}},
+      "McpRecipe": {"hash":"969fb9b9fdb80232","shape":{"kind":"members","head":"f8e05128","members":{"aliases":"?f8639a23","body":"?1fb0a448","description":"1fb0a448","label":"?1fb0a448","name":"1fb0a448","notes":"?1fb0a448","section":"?1fb0a448","steps":"43d83b17","title":"1fb0a448"}}},
       "McpRecipeStep": {"hash":"cc71b564aad8304d","shape":{"kind":"members","head":"368a49b2","members":{"example":"?e76f4b1f","tool":"1fb0a448","why":"1fb0a448"}}},
       "McpRemoteAuthRequiredError": {"hash":"40f8c98878d40038","shape":{"kind":"class","head":"6e5fd4e6","members":{},"ctor":["{resourceMetadata=?1fb0a448,server=1fb0a448,url=1fb0a448}"]}},
       "McpRemoteFailure": {"hash":"9d91dfc6c3396957","shape":{"kind":"literals","head":"82a8f4ba","values":["5fb5b855","b12a2a78","b44b7535","cfc31bcc"]}},

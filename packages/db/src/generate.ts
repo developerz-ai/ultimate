@@ -284,10 +284,12 @@ export function migrationStamp(now: Date): string {
 }
 
 export function slugify(name: string): string {
+  // Split and join, never a trim regex: linear whatever the name holds.
   return name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== '')
+    .join('_');
 }
 
 export function generateMigration(given: GenerateOptions): GeneratedMigration {
