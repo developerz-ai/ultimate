@@ -16,6 +16,7 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
+| [31.62.0](docs/changelog/31.62.0.md) | 2026-12-02 | **A split surface can answer an unlocated call with the app's own refusal:** `split.miss` on a `'meta-split'` surface is asked when `{ resource, action }` locates nothing the caller can see; returning keeps the hidden not-found, a thrown coded error becomes the answer. |
 | [31.61.1](docs/changelog/31.61.1.md) | 2026-12-02 | **Validators are per request:** a declared read's ETag now hashes the request target as well as the actor and the body, so a validator for one input never revalidates another. |
 | [31.61.0](docs/changelog/31.61.0.md) | 2026-12-02 | **Server code hears channel events:** `subscribeChannelEvents` and `nextChannelEvent` in `@ultimat3/realtime/server` read a channel on the bus the boot installed, from any process, at most once. |
 | [31.60.0](docs/changelog/31.60.0.md) | 2026-12-01 | **An app's own statement can carry the session:** `verifySessionWithUser` takes the app's read, so the session, its user and the app's own rows (the memberships an actor is built from) arrive in one statement; `SESSION_WITH_USER_COLUMNS` and `sessionWithUserOf` are the select list and mapper the builtin adapter uses. |
