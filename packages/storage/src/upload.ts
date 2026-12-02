@@ -208,6 +208,8 @@ const decodeCharacterReferences = (text: string): string =>
   });
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+/** The namespace must be a whole `xmlns` value, not a URI that merely contains the SVG path. */
+const SVG_XMLNS = /\sxmlns(?::[\w.-]+)?\s*=\s*(['"])http:\/\/www\.w3\.org\/2000\/svg\1/;
 /** XHTML elements and XSLT output are pages; a DTD's entities can assemble either out of parts. */
 const PAGE_MARKERS = [
   'http://www.w3.org/1999/xhtml',
@@ -228,7 +230,9 @@ const PAGE_MARKERS = [
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
   const scanned = decodeCharacterReferences(text).toLowerCase();
   if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
-  return scanned.includes(SVG_NAMESPACE) ? 'image/svg+xml' : undefined;
+  // Prefilter, then prove the whole attribute: a lookalike passes the first, not the second.
+  if (!scanned.includes(SVG_NAMESPACE)) return undefined;
+  return SVG_XMLNS.test(scanned) ? 'image/svg+xml' : undefined;
 }
 
 function sniffBytes(bytes: Uint8Array, truncated: boolean): string | undefined {

@@ -71,6 +71,50 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
     expect(upload(body)).toBe('X_STORAGE_TYPE_REJECTED');
   });
 
+  // The namespace is an identity, not a substring: only the whole `xmlns` value decides. A host
+  // that merely contains the SVG URI is another namespace and stays an ordinary XML document.
+  test.each([
+    ['an unprefixed xmlns', '<doc><g xmlns="http://www.w3.org/2000/svg" onload="1"/></doc>'],
+    ['an xmlns:prefix', '<doc><s:g xmlns:s="http://www.w3.org/2000/svg" onload="1"/></doc>'],
+    [
+      'a character reference in the URI',
+      '<doc><g xmlns="http&#58;//www.w3.org/2000/svg" onload="1"/></doc>',
+    ],
+    [
+      'a character reference in the attribute name',
+      '<doc><g xmlns&#58;s="http://www.w3.org/2000/svg" onload="1"/></doc>',
+    ],
+    [
+      'single quotes and whitespace around the equals sign',
+      "<doc><g xmlns:s = 'http://www.w3.org/2000/svg' onload='1'/></doc>",
+    ],
+    [
+      'a declaration past the first 512 bytes',
+      `<?xml version="1.0"?><feed>${' '.repeat(600)}<g xmlns="http://www.w3.org/2000/svg" onload="1"/></feed>`,
+    ],
+  ])('the exact SVG namespace still sniffs as svg with %s', (_label, body) => {
+    expect(sniffContentType(bytesOf(body))).toBe('image/svg+xml');
+    expect(upload(body)).toBe('X_STORAGE_TYPE_REJECTED');
+  });
+
+  test.each([
+    [
+      'a longer URI that contains the namespace path',
+      '<doc><g xmlns="http://www.w3.org/2000/svg.evil.example" onload="1"/></doc>',
+    ],
+    [
+      'a URI carrying the namespace as a query parameter',
+      '<doc xmlns:other="https://evil.example/?ns=http://www.w3.org/2000/svg"><g/></doc>',
+    ],
+    [
+      'a value with trailing text after the namespace',
+      '<doc><g xmlns="http://www.w3.org/2000/svg ">data</g></doc>',
+    ],
+  ])('%s is not classified as svg', (_label, body) => {
+    expect(sniffContentType(bytesOf(body))).toBe('text/plain');
+    expect(upload(body)).toBe('no-error-thrown');
+  });
+
   // Zero padding is legal in an XML character reference and a browser decodes it, so a scan that
   // capped the digit count read `&#x000000003a;` as text while the parser read `:`.
   test.each([
