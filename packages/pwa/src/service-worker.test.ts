@@ -55,8 +55,8 @@ describe('generateServiceWorker', () => {
 
   /**
    * The build id is interpolated into a generated line comment. A raw line terminator (including
-   * the two a JS parser treats as one) or a terminal control would end that comment and become
-   * worker syntax; the value must be escaped before it reaches the emitted source.
+   * CRLF, which a JS parser treats as one) would end the comment and become worker syntax.
+   * Terminal controls are escaped too, to keep the generated header readable.
    */
   test('a hostile build id stays data inside the generated comment', () => {
     const hostile = 'build\r\nself.__injected=true;\u2028\u2029\u001b[31m';
@@ -64,8 +64,8 @@ describe('generateServiceWorker', () => {
     const lines = source.split(/\r\n|[\n\r\u2028\u2029]/);
     const buildLines = lines.filter((line) => line.includes('// build:'));
 
-    // Without escaping, the injected statement becomes its own line and the control escapes
-    // split this further, so both assertions fail on the unfixed generator.
+    // Without escaping, the statement appears on its own line and the build line is truncated.
+    // The standalone-statement and exact-header assertions catch both regressions.
     expect(buildLines).toHaveLength(1);
     expect(lines.some((line) => line.trim() === 'self.__injected=true;')).toBe(false);
     expect(buildLines[0]).toBe(
