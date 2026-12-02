@@ -1,3 +1,0 @@
-### Added
-
-- `@ultimat3/realtime/server`: `subscribeChannelEvents(declared, params, handler)` hears the events of a channel that declares `events: true` (any other declaration is rejected) on the bus the boot installed, from any process — under NATS every node's publish — and resolves once the bus holds the subscription; `nextChannelEvent(declared, params, { timeoutMs, signal?, match? })` waits for one, with `timeoutMs` counted from the moment the listen is open (opening it is not part of the wait), answering the event, `null` at the deadline, or rejecting with the signal's reason, or with the error a throwing `match` raised. Same subject and frame as `publishChannelEvent`; at-most-once, so a caller reads again after either answer (#1594).
