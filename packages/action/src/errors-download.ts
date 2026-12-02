@@ -6,7 +6,7 @@ import './error-titles-server';
 import { UltimateError } from '@ultimat3/core/page';
 
 const FIX =
-  "download: (output) => ({ filename: 'codes.txt', type: 'text/plain', body: output.codes.join('\\n') }) — a string of at most NATIVE_DOWNLOAD_MAX_BYTES bytes";
+  "download: (output) => undefined   // lands on success(output); or return { filename, type: 'text/plain', body } with type in NATIVE_DOWNLOAD_TYPES and body a string of at most NATIVE_DOWNLOAD_MAX_BYTES UTF-8 bytes";
 
 export class ActionDownloadInvalidError extends UltimateError {
   constructor(action: string, reason: string) {

@@ -57,9 +57,17 @@ const FORM = {
   referer: 'http://dev.test/settings/security',
 };
 
+/** The codes the app's `onError` hook saw: what a 500 was, past the pipeline's opaque answer. */
+const faults: string[] = [];
+
 const send = (target: AnyAction, init: RequestInit) => {
   const route = toRoute(target);
-  return httpServer({ routes: [route], config: oneProcess() }).fetch(
+  const hooks = {
+    onError: (error: unknown) => {
+      faults.push(String(Reflect.get(Object(error), 'code')));
+    },
+  };
+  return httpServer({ routes: [route], config: oneProcess(), hooks }).fetch(
     new Request(`http://dev.test${route.path}`, { method: 'POST', ...init }),
   );
 };
@@ -81,6 +89,8 @@ describe('native download: a form POST', () => {
     );
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     expect(answerCookies(response)).toEqual([]);
     expect(await response.text()).toBe('aaaa-1111\nbbbb-2222\n');
   });
@@ -115,10 +125,16 @@ describe('native download: a form POST', () => {
     expect(exact).toBe('_.._etc__passwd___Set-Cookie_ x=1__.._txt.exe');
   });
 
-  test('a setRedirect() inside handle still wins, as it does for success', async () => {
-    const response = await post(recoveryCodes(asText), 'label=redirect', FORM);
+  test('a setRedirect() inside handle still wins, as it does for success, and download never runs', async () => {
+    let ran = 0;
+    const counted = recoveryCodes((codes) => {
+      ran += 1;
+      return asText(codes);
+    });
+    const response = await post(counted, 'label=redirect', FORM);
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toStartWith('/elsewhere');
+    expect(ran).toBe(0);
   });
 
   test('download answering undefined lands on success(output), with its flash, as without it', async () => {
@@ -135,11 +151,19 @@ describe('native download: a form POST', () => {
     expect(answerCookies(response)).toHaveLength(1);
   });
 
-  test('a refusal lands on refusal() with its flash, never a file', async () => {
-    const response = await post(recoveryCodes(asText), 'label=locked', FORM);
+  test('a refusal lands on refusal() with its flash, never a file, and download never runs', async () => {
+    let ran = 0;
+    const counted = recoveryCodes((codes) => {
+      ran += 1;
+      return asText(codes);
+    });
+    const response = await post(counted, 'label=locked', FORM);
     expect(response.status).toBe(303);
+    expect(ran).toBe(0);
     const to = new URL(response.headers.get('location') ?? '', 'http://dev.test');
     expect(to.pathname).toBe('/settings/security');
+    // `again=1` is refusal()'s own target: the Referer fallback has the same path and no query.
+    expect(to.searchParams.get('again')).toBe('1');
     expect(to.searchParams.get(ACTION_ANSWER_PARAM)).toMatch(/^[A-Za-z0-9_-]{12}$/);
     expect(answerCookies(response)).toHaveLength(1);
     expect(response.headers.get('content-disposition')).toBeNull();
@@ -154,8 +178,10 @@ describe('native download: a form POST', () => {
     const response = await post(huge, 'label=phone', { ...FORM, accept: 'application/json' });
     // `accept: application/json` with a form body is not a native post: the output answers as JSON.
     expect(response.status).toBe(200);
+    faults.length = 0;
     const native = await post(huge, 'label=phone', FORM);
     expect(native.status).toBe(500);
+    expect(faults).toEqual(['X_ACTION_DOWNLOAD_INVALID']);
     expect(native.headers.get('content-disposition')).toBeNull();
   });
 
@@ -163,11 +189,13 @@ describe('native download: a form POST', () => {
     const html = recoveryCodes(
       () => ({ filename: 'x.html', type: 'text/html', body: '<p>' }) as unknown as NativeDownload,
     );
+    faults.length = 0;
     const response = await post(html, 'label=phone', {
       ...FORM,
       accept: 'application/json, text/html',
     });
     expect(response.status).toBe(500);
+    expect(faults).toEqual(['X_ACTION_DOWNLOAD_INVALID']);
     expect(response.headers.get('content-disposition')).toBeNull();
   });
 });
@@ -219,6 +247,30 @@ describe('safeDownloadName', () => {
     expect([...name]).toHaveLength(120);
     expect(name).toEndWith('.txt');
   });
+
+  test('a cut name never ends in a space or a dot', () => {
+    expect(safeDownloadName(`${'a'.repeat(119)} b`, 'text/plain')).toBe('a'.repeat(119));
+    for (const name of [`${'a'.repeat(118)}. b`, `${'a'.repeat(119)}. `, `${'a '.repeat(80)}`]) {
+      const cut = safeDownloadName(name, 'text/plain');
+      expect([...cut].length).toBeLessThanOrEqual(120);
+      expect(cut).not.toMatch(/[\s.]$/);
+    }
+  });
+
+  test('an extension longer than 16 code points is part of the stem, never copied into it', () => {
+    const name = safeDownloadName(`ab.${'e'.repeat(130)}`, 'text/plain');
+    expect(name).toBe(`ab.${'e'.repeat(117)}`);
+  });
+
+  test('a name that is only _ after the cut, however long, is the fallback', () => {
+    expect(safeDownloadName('/'.repeat(121), 'text/csv')).toBe('download.csv');
+  });
+
+  test('a long run of spaces is trimmed in linear time', () => {
+    const started = performance.now();
+    expect(safeDownloadName(`a${' '.repeat(200_000)}`, 'text/plain')).toBe('a');
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe('downloadResponse', () => {
@@ -233,6 +285,8 @@ describe('downloadResponse', () => {
 
   test('each file it will not send is X_ACTION_DOWNLOAD_INVALID naming the action', () => {
     for (const file of [
+      null,
+      { filename: 'a.txt', type: 1n, body: '' },
       { filename: 'a.html', type: 'text/html', body: '' },
       { filename: 'a.txt', type: 'text/plain', body: new Uint8Array(1) },
       { filename: 'a.txt', type: 'text/plain', body: 'x'.repeat(NATIVE_DOWNLOAD_MAX_BYTES + 1) },
@@ -252,5 +306,22 @@ describe('downloadResponse', () => {
     });
     expect(response.headers.get('content-length')).toBe(String(NATIVE_DOWNLOAD_MAX_BYTES));
     expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8');
+  });
+});
+
+describe('downloadResponse: a refused value is never echoed', () => {
+  test('the cause names the kind of a refused type, never its contents', () => {
+    try {
+      downloadResponse('regenerateCodes', {
+        filename: 'a.txt',
+        type: { token: 'sk_live_secret' },
+        body: '',
+      } as unknown as NativeDownload);
+    } catch (error) {
+      expect(String(Reflect.get(Object(error), 'cause'))).not.toContain('sk_live_secret');
+      expect(String(Reflect.get(Object(error), 'cause'))).toContain('(object)');
+      return;
+    }
+    expect.unreachable('the file was sent');
   });
 });

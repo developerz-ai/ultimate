@@ -13,8 +13,11 @@ export type NativeDownloadType = (typeof NATIVE_DOWNLOAD_TYPES)[number];
 /** The most a native download's body may be, in UTF-8 bytes: 1 MiB, answered from memory. */
 export const NATIVE_DOWNLOAD_MAX_BYTES = 1_048_576;
 
-/** The longest saved name, in code points, before its extension is kept and the stem cut. */
+/** The longest saved name, in code points: the stem is cut to fit, the extension kept. */
 const MAX_NAME_CHARS = 120;
+
+/** The longest extension kept, in code points, its dot included: a longer tail is part of the stem. */
+const MAX_EXTENSION_CHARS = 16;
 
 /** What `download(output)` answers. `filename` is neutralised, never refused. */
 export interface NativeDownload {
@@ -32,22 +35,36 @@ const fallbackName = (type: NativeDownloadType): string =>
 const isDownloadType = (type: unknown): type is NativeDownloadType =>
   (NATIVE_DOWNLOAD_TYPES as readonly unknown[]).includes(type);
 
+/** Whitespace, or a dot: what a saved name may not start or end with. */
+const isEdge = (char: string): boolean => char === '.' || /^\s$/u.test(char);
+
+/** `chars` without edge characters at either end: two index walks, linear whatever the input. */
+function trimEdges(chars: readonly string[]): readonly string[] {
+  let start = 0;
+  let end = chars.length;
+  while (start < end && isEdge(chars[start] ?? '')) start += 1;
+  while (end > start && isEdge(chars[end - 1] ?? '')) end -= 1;
+  return chars.slice(start, end);
+}
+
 /**
  * A name that is only a name: no directory (`/`, `\`), no quote, no control or format character
  * (CR/LF, a bidi override), no lone surrogate, no leading dot (a hidden file) and no trailing dot
- * or space (dropped by Windows). Nothing left is `download.<ext>` for the type.
+ * or space (dropped by Windows). Past `MAX_NAME_CHARS` the stem is cut and an extension of at most
+ * `MAX_EXTENSION_CHARS` (its dot included) kept. Nothing left, or only `_`, is `download.<ext>`.
  */
 export function safeDownloadName(filename: string, type: NativeDownloadType): string {
-  const cleaned = filename
-    .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}/\\"'`;:*?<>|]/gu, '_')
-    .replace(/^[\s.]+|[\s.]+$/gu, '');
-  const chars = [...cleaned];
+  const chars = trimEdges([
+    ...filename.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}/\\"'`;:*?<>|]/gu, '_'),
+  ]);
+  let kept = chars;
   if (chars.length > MAX_NAME_CHARS) {
-    const dot = cleaned.lastIndexOf('.');
-    const ext = dot > 0 ? [...cleaned.slice(dot)].slice(0, 16) : [];
-    return [...chars.slice(0, MAX_NAME_CHARS - ext.length), ...ext].join('');
+    const dot = chars.lastIndexOf('.');
+    const extension = dot > 0 && chars.length - dot <= MAX_EXTENSION_CHARS ? chars.slice(dot) : [];
+    const stem = chars.slice(0, chars.length - extension.length);
+    kept = trimEdges([...stem.slice(0, MAX_NAME_CHARS - extension.length), ...extension]);
   }
-  return cleaned === '' || /^_+$/u.test(cleaned) ? fallbackName(type) : cleaned;
+  return kept.every((char) => char === '_') ? fallbackName(type) : kept.join('');
 }
 
 /**
@@ -56,25 +73,36 @@ export function safeDownloadName(filename: string, type: NativeDownloadType): st
  * An answer the framework will not send is `X_ACTION_DOWNLOAD_INVALID`: a defect of the app.
  */
 export function downloadResponse(action: string, file: NativeDownload): Response {
-  const type: unknown = file.type;
+  const answered: unknown = file;
+  if (typeof answered !== 'object' || answered === null) {
+    throw new ActionDownloadInvalidError(
+      action,
+      `answered ${answered === null ? 'null' : typeof answered}, not a file`,
+    );
+  }
+  // Only the KIND of a refused value is named: the cause is logged, and the value is the app's.
+  const type: unknown = Reflect.get(answered, 'type');
   if (!isDownloadType(type)) {
     throw new ActionDownloadInvalidError(
       action,
-      `answered type ${JSON.stringify(type)}, not one of ${NATIVE_DOWNLOAD_TYPES.join(', ')}`,
+      `answered an unsupported type (${typeof type}), not one of ${NATIVE_DOWNLOAD_TYPES.join(', ')}`,
     );
   }
-  const body: unknown = file.body;
+  const body: unknown = Reflect.get(answered, 'body');
   if (typeof body !== 'string') {
     throw new ActionDownloadInvalidError(action, `answered a body that is ${typeof body}`);
   }
-  const bytes = new TextEncoder().encode(body);
-  if (bytes.byteLength > NATIVE_DOWNLOAD_MAX_BYTES) {
+  // Every UTF-16 unit is at least one UTF-8 byte: a string longer than the limit is refused
+  // before it is encoded, so an oversized body costs no second copy of itself.
+  const bytes =
+    body.length > NATIVE_DOWNLOAD_MAX_BYTES ? undefined : new TextEncoder().encode(body);
+  if (bytes === undefined || bytes.byteLength > NATIVE_DOWNLOAD_MAX_BYTES) {
     throw new ActionDownloadInvalidError(
       action,
-      `answered ${bytes.byteLength} bytes, over NATIVE_DOWNLOAD_MAX_BYTES (${NATIVE_DOWNLOAD_MAX_BYTES})`,
+      `answered a body over NATIVE_DOWNLOAD_MAX_BYTES (${NATIVE_DOWNLOAD_MAX_BYTES}) UTF-8 bytes`,
     );
   }
-  const name: unknown = file.filename;
+  const name: unknown = Reflect.get(answered, 'filename');
   const filename = safeDownloadName(typeof name === 'string' ? name : '', type);
   return new Response(bytes, {
     status: 200,

@@ -2,6 +2,7 @@
 // prefetch cache, real input, history, a failed swap, `stop()`. Chrome: `client-navigation-*.e2e`.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { notifyClientWrite, rescope } from '@ultimat3/core/page';
+import { contentDisposition } from '@ultimat3/http';
 import { startNavigation } from './navigation';
 import {
   answers,
@@ -233,6 +234,51 @@ describe('forms', () => {
     expect(calls).toEqual(['POST /send soft', 'GET /done soft']);
     expect(body).toBe('name=ada&go=1');
     expect(doc.title).toBe('Done');
+  });
+
+  // The answer `@ultimat3/action`'s `native.download` sends a form post: a text attachment named by
+  // http's one `contentDisposition` writer. Saved from the bytes received, the POST never re-sent.
+  test('a POST answered with a text attachment saves it under its name, from one POST', async () => {
+    const saved: FakeElement[] = [];
+    const { win, calls } = tab(
+      {
+        '/codes': () =>
+          new Response('aaaa-1111\nbbbb-2222\n', {
+            headers: {
+              'content-type': 'text/plain; charset=utf-8',
+              'content-disposition': contentDisposition('códigos de recuperación.txt'),
+              'cache-control': 'no-store',
+            },
+          }),
+      },
+      page('A', {}, [form({ method: 'post', action: '/codes' }, [['label', 'phone']])]),
+    );
+    const make = win.document.createElement.bind(win.document);
+    win.document.createElement = (tag: string) => {
+      const made = make(tag);
+      saved.push(made);
+      return made;
+    };
+    const blobs: Blob[] = [];
+    const objectUrl = URL.createObjectURL;
+    URL.createObjectURL = (blob: Blob) => {
+      blobs.push(blob);
+      return objectUrl(blob);
+    };
+    try {
+      submit(win);
+      await settle();
+    } finally {
+      URL.createObjectURL = objectUrl;
+    }
+    expect(calls).toEqual(['POST /codes soft']);
+    const link = saved.find((made) => made.tagName === 'A');
+    expect(link?.getAttribute('download')).toBe('códigos de recuperación.txt');
+    expect(link?.clicks).toBe(1);
+    expect(String(link?.getAttribute('href'))).toStartWith('blob:');
+    expect(blobs).toHaveLength(1);
+    expect(await blobs[0]?.text()).toBe('aaaa-1111\nbbbb-2222\n');
+    expect(win.assigned).toEqual([]);
   });
 
   test('a multipart POST sends the FormData itself', async () => {
