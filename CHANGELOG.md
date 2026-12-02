@@ -12,6 +12,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 Pending notes are the files in `.changes/`, one per change.
 
+### Fixed
+
+- Storage upload sniffing no longer treats XML namespace URIs that merely contain the SVG namespace as SVG, so those data documents can be accepted as XML.
+
 ## Releases
 
 | Version | Date | Summary |
