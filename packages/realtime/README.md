@@ -98,7 +98,7 @@ class — stay on `.`.
 
 | Concern | Entry | Export |
 |---|---|---|
-| tier 1 | `./server` | `ChannelHub`, `PresenceRegistry`, `SyncSocket`, `SocketRegistry`; `publishChannelEvent` — a channel event from a job or an action, on the bus the boot installed |
+| tier 1 | `./server` | `ChannelHub`, `PresenceRegistry`, `SyncSocket`, `SocketRegistry`; `publishChannelEvent` — a channel event from a job or an action, on the bus the boot installed; `subscribeChannelEvents`, `nextChannelEvent` — server code hearing one |
 | a bus driver | `./adapter` | `Transport` and its parts (`TransportHandler`, `TransportSet`, `TransportSetEntry`, `TransportSubscription`), the errors a driver throws (`TransportUnavailableError`, also on `.`; `TransportProtocolError`, only on this entry), and `installChannelTransport` — the boot's installer and `@ultimat3/testing`'s seam, on no other entry. The offline stores (`LocalStore` / `openLocalStore` / `pageLocalStore` / `memoryLocalStore()`, `QueueStore` / `memoryQueueStore()`, `RecordStoreOptions`, `SignalFactory`) are on `.`: no `runtime.ts` field takes one. An app hands its bus to `transport` in `apps/<app>/runtime.ts`, never to the installer |
 | tier 2 | `./server` | `LiveQueryRegistry`, its resume-cursor events `CursorDistrusted` / `CursorTrustOptions` (`onUnsignedCursor`, `onCursorRefused`), `memoryChangeFeed()`, `postgresChangeFeed()`, `selectChangeFeed`, `changeFeedReplicator`, `postgresAdvisoryLock()`, `matcherFor` |
 | replication | `./server` | `parsePgUrl`, `bunPgStream`, `entityRow`, `changeLsn`, `commitPositionOf` |
@@ -196,8 +196,44 @@ export const announce = (orgId: string, id: string): Promise<void> =>
 | who delivers | every `sync` node bridged to that topic, to its members' `onEvent`. Under `x dev` the node is in this process and shares the bus; across processes the bus is NATS (`NATS_URL` set) or the app's own (`transport` in `apps/<app>/runtime.ts`) |
 | after COMMIT | nothing here can see a transaction: an event sent from inside one is on every page before a rollback |
 | at-most-once | never stored, never replayed — a member that was offline does not get it. Send "re-read", never state. A bus that refuses the send rejects (`X_TRANSPORT_UNAVAILABLE`); catch it where an event is not worth failing the write for |
-| nothing booted | a unit test or a bare script publishes onto a heap bus nobody hears, and does not throw. A test that wants delivery swaps the bus through `@ultimat3/testing`'s override seam, which installs the bus its `ChannelHub` holds and releases it after |
+| nothing booted | a unit test or a bare script publishes onto a heap bus no node hears (only a `subscribeChannelEvents` in the same process), and does not throw. A test that wants delivery swaps the bus through `@ultimat3/testing`'s override seam, which installs the bus its `ChannelHub` holds and releases it after |
 | `realtime.enabled: false` | still safe to call: the bus exists, no node subscribes |
+
+### Waiting for an event in server code
+
+`subscribeChannelEvents` hears the same frames on the same bus, in any role: an action that holds a
+call open until a worker in another process moves what it waits on. Under NATS every node hears
+every publish; under `x dev` the bus is the process's own.
+
+```ts
+import { allow } from '@ultimat3/policy';
+import { channel } from '@ultimat3/realtime';
+import { nextChannelEvent } from '@ultimat3/realtime/server';
+
+const opsFeed = channel('ops-feed', {
+  params: ['orgId'],
+  catchUp: { name: 'opsFeed' },
+  events: true,
+  policy: allow('public'),
+});
+
+// Answers the event, or null once 2 s pass; aborting rejects with the signal's reason.
+// Either way, read the state again: an event says "re-read", and null is not "nothing changed".
+export const awaitOperation = (orgId: string, operationId: string, signal: AbortSignal) =>
+  nextChannelEvent(opsFeed, { orgId }, {
+    timeoutMs: 2_000,
+    signal,
+    match: (event) => event['id'] === operationId,
+  });
+```
+
+| Fact | Rule |
+|---|---|
+| `subscribeChannelEvents(decl, params, handler)` | resolves once the bus HOLDS the subscription, so a publish after the await is heard; answers `{ unsubscribe(), [Symbol.dispose] }` — `using sub = await …` ends it with the scope. Nothing is delivered after `unsubscribe()` |
+| `nextChannelEvent(decl, params, { timeoutMs, signal?, match? })` | the first event `match` accepts (every event without one), else `null` at `timeoutMs`, counted from the open (`0` or less: `null` as soon as it is open). An abort — even mid-open — rejects with the signal's reason, a throwing `match` with its error; the first outcome wins and the listen closes however the wait ends |
+| race-free waits | subscribe first, read the state, then wait — a change between the read and the subscribe is otherwise missed |
+| refusals | the publish's own: `X_CHANNEL_DECLARATION_INVALID` on a channel without `events: true`, `X_TOPIC_FORBIDDEN` on a param that is no topic segment |
+| at-most-once | an event published while nothing listened, or during a bus reconnect, is never heard: the caller's deadline and re-read are what make the wait correct, the event only makes it fast |
 | refusals | `X_CHANNEL_DECLARATION_INVALID` on a channel declared without `events: true`; `X_TOPIC_FORBIDDEN` for a param that is no topic segment |
 | no replicator | a node that serves no `live: true` query and no `records` channel reads no change, boots `live=none` on a real database, and is never `X_REALTIME_TOPOLOGY` |
 
