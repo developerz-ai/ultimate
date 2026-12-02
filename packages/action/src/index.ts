@@ -220,6 +220,8 @@ export type { ActionPath } from './naming';
 export { derivePath, inputSchemaName } from './naming';
 export type { ActionRefusal, NativeAnswer } from './native-answer';
 export { answersNatively } from './native-answer';
+export type { NativeDownload, NativeDownloadType } from './native-download';
+export { NATIVE_DOWNLOAD_MAX_BYTES, NATIVE_DOWNLOAD_TYPES } from './native-download';
 export type { BuildOpenApiOptions, OpenApiDocument, OpenApiInfo } from './openapi';
 export { buildOpenApi, serializeOpenApi } from './openapi';
 export { completeOpenApi, mountOpenApi } from './openapi-complete';
