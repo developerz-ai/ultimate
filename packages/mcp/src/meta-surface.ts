@@ -152,7 +152,7 @@ export class MetaSurface {
   readonly #tools: ReadonlyMap<string, AnyMcpTool>;
   /** Every grouped tool's effect was checked at boot, so `'meta-split'` may be served. */
   readonly #split: boolean;
-  /** The app's `split:` — its envelope fields and `stricter` hook. Read by the split dispatch. */
+  /** The app's `split:` — its envelope fields, `stricter` and `miss` hooks. Read by the split dispatch. */
   readonly split: McpSplitOptions | undefined;
 
   private constructor(
