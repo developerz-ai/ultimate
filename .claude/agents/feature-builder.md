@@ -30,6 +30,13 @@ wasted. Never block waiting for an answer that cannot arrive.
 - **Tiers 0–5, imports only go down.** Never sideways within a tier unless the edge is already
   declared in `scripts/lib/tiers.ts`. A cross-package change lands **lowest tier first**, with its
   first real caller; consumers adopt after. Run `bun run boundaries` before you report.
+- **A cross-process wait or read asks the driver, never the process-local default.** A wait parked
+  on storage the publishing process cannot reach can only time out, so check the driver's stored or
+  durable flag FIRST and refuse the local-only bus outside development and test
+  (`isLocal({ fallback: 'production' })`), never `!stored`: only a bus that SAYS it is not stored is
+  refused, so no stored path or cursor behaviour changes. Reuse an existing code for it rather than
+  minting one, and ship it with a reverting test that fails on the pre-repair behaviour (the wait
+  parking to its timeout) plus a `cause:` that names the silent consequence, not the symptom.
 - **Enforced, not documented.** Every convention your slice introduces names the build error that
   enforces it. "We'll remember to" is not a step. If you cannot make it a build error, say so in your
   report rather than writing a doc and calling it done.
