@@ -7,6 +7,7 @@ import { clearPermissions, clearRoles, definePermissions, defineRoles } from '@u
 import { t } from '@ultimat3/schema';
 import type { McpRuntimeCatalog } from './app-catalog';
 import { defineAppMcp } from './app-tools';
+import { McpCatalogToolDuplicateError } from './catalog-errors';
 import type { McpCaller } from './registry';
 import { runtimeTool } from './runtime-tool';
 import type { JsonRpcResponse } from './wire';
@@ -136,6 +137,63 @@ describe('a per-caller catalog', () => {
     expect(textOf(await inRequest(() => server.handle(call('acme_crm'), ada)))).toContain(
       'X_MCP_CATALOG_TOOL_DUPLICATE',
     );
+  });
+
+  test('a colliding name is data in cause, never code in the fix', async () => {
+    // A catalog row's name is app data. A tool name's alphabet rules out quotes and script tags,
+    // but a group key reaches this error straight from a resolved row, with no such check.
+    const hostile = `evil") {}); ${'{process.exit(1)}'}; </script>`;
+    const clash = new McpCatalogToolDuplicateError({
+      name: hostile,
+      kind: 'resource',
+      first: 'groups:',
+    });
+    expect(clash.code).toBe('X_MCP_CATALOG_TOOL_DUPLICATE');
+    // The name is still there for the author, as DATA in the cause (JSON-quoted there).
+    expect(clash.cause).toContain(JSON.stringify(hostile));
+    expect(clash.cause).toContain('process.exit(1)');
+    expect(clash.cause).toContain('</script>');
+    // Nothing from the row reaches the code an agent is told to paste.
+    expect(clash.fix).not.toContain(hostile);
+    expect(clash.fix).not.toContain('evil');
+    expect(clash.fix).not.toContain('process.exit');
+    expect(clash.fix).not.toContain('</script>');
+    // The remedy is a static, pasteable snippet with a placeholder for the new name.
+    expect(clash.fix).toContain("name: '<unique-name>'");
+    expect(clash.fix).toContain('rename the conflicting runtime entry');
+    expect(clash.fix).toContain('x mcp tools --json lists the static names');
+    // The fix is code: it must not depend on the colliding value or on its kind. No catalog
+    // value, not even one of the controlled literals, gets to change the snippet an agent pastes.
+    const asTool = new McpCatalogToolDuplicateError({
+      name: 'seatReport',
+      kind: 'tool',
+      first: 'catalog',
+    });
+    const asResource = new McpCatalogToolDuplicateError({
+      name: 'seatReport',
+      kind: 'resource',
+      first: 'groups:',
+    });
+    expect(asTool.fix).toBe(asResource.fix);
+    expect(asTool.fix).toBe(clash.fix);
+
+    // And the same code, reached through a real catalog conflict, still answers a caller.
+    const { server } = defineAppMcp({
+      tools: { seatReport },
+      catalog: () => ({
+        tools: [
+          runtimeTool({
+            name: 'seatReport',
+            description: 'x',
+            inputSchema: { type: 'object' },
+            permission: 'connector:call',
+            run: () => null,
+          }),
+        ],
+      }),
+    });
+    const listed = errorData(await server.handle(list, ada));
+    expect(listed['code']).toBe('X_MCP_CATALOG_TOOL_DUPLICATE');
   });
 
   test('two runtime tools of one name, or one named like a meta tool, fail the request', async () => {

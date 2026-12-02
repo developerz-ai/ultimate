@@ -2,9 +2,10 @@
 // (`defineAppMcp({ tenant })`). Codes and titles are registered in `errors.ts` with the rest of the
 // package's; these classes sit apart so that file stays under the size ceiling.
 //
-// A runtime name came out of a row, so it is rendered (`renderCauseValue`/`renderFixLiteral`), never spliced.
+// A runtime name came out of a row, so it stays DATA in `cause:` (`renderCauseValue`). A `fix:`
+// is code an agent pastes; it carries only static text, never a catalog value.
 
-import { renderCauseValue, renderFixLiteral, renderThrowable, UltimateError } from '@ultimat3/core';
+import { renderCauseValue, renderThrowable, UltimateError } from '@ultimat3/core';
 
 /** Where a name the resolved catalog collided with came from. */
 export type McpCatalogNameSource =
@@ -29,7 +30,7 @@ export class McpCatalogToolDuplicateError extends UltimateError {
     super({
       code: 'X_MCP_CATALOG_TOOL_DUPLICATE',
       cause: `the catalog resolved a ${input.kind} named ${renderCauseValue(input.name)}, and ${input.first} already answers to that name`,
-      fix: `defineAppMcp({ catalog: (caller) => ({ tools: [runtimeTool({ name: '<unique-name>', … })] }) }) — rename the runtime ${input.kind} now called ${renderFixLiteral(input.name, '<its name>')}; x mcp tools --json lists the static names`,
+      fix: `defineAppMcp({ catalog: (caller) => ({ tools: [runtimeTool({ name: '<unique-name>', … })] }) }) — rename the conflicting runtime entry; x mcp tools --json lists the static names`,
     });
   }
 }
