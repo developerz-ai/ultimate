@@ -7,7 +7,7 @@ import { isUltimateError } from '@ultimat3/core';
 import { currentTx, dbExecutor, postgresClient, raw, withTransaction } from '@ultimat3/db';
 import type { PushSubscriptionRecord } from '@ultimat3/pwa';
 import { postgresPushSubscriptionStore } from '@ultimat3/pwa';
-import { SQL_PUSH_SUBSCRIPTIONS_TABLE } from '@ultimat3/pwa/schema';
+import { SQL_PUSH_SUBSCRIPTIONS_SESSION, SQL_PUSH_SUBSCRIPTIONS_TABLE } from '@ultimat3/pwa/schema';
 import { CONFORMANCE_ADMIN_URL, conformanceDatabase } from './notify-conformance-pg-fixture';
 import { pushSubscriptionStoreConformance } from './push-subscription-conformance';
 import { behavesLike } from './shared-examples';
@@ -28,6 +28,7 @@ describe.skipIf(CONFORMANCE_ADMIN_URL === '')(
   () => {
     const pg = conformanceDatabase('ultimate_push_subscription_conformance', [
       SQL_PUSH_SUBSCRIPTIONS_TABLE,
+      SQL_PUSH_SUBSCRIPTIONS_SESSION,
     ]);
     behavesLike(pushSubscriptionStoreConformance, () =>
       postgresPushSubscriptionStore({ executor: pg.executor }),
@@ -75,6 +76,47 @@ describe.skipIf(CONFORMANCE_ADMIN_URL === '')(
         await first.execute(raw('delete from x_push_subscriptions'));
         await first.close();
         await observer.close();
+      }
+    }, 30_000);
+
+    // The upgrade: a table created before `session_id`, holding a row, gains the column and keeps
+    // the row, which reads back with no session and goes with its holder's next sign-out.
+    test('a row stored before the session column survives the upgrade, sessionless', async () => {
+      const legacy = postgresClient({ url: pg.url() });
+      try {
+        const store = postgresPushSubscriptionStore({
+          executor: dbExecutor(() => currentTx() ?? legacy),
+        });
+        const rows = await withTransaction(
+          async () => {
+            const tx = currentTx() ?? legacy;
+            await tx.execute(raw('create schema legacy_push'));
+            await tx.execute(raw('set local search_path to legacy_push'));
+            for (const ddl of [SQL_PUSH_SUBSCRIPTIONS_TABLE, SQL_PUSH_SUBSCRIPTIONS_SESSION]) {
+              for (const statement of ddl.split(';')) {
+                if (statement.trim().length === 0) continue;
+                await tx.execute(raw(statement));
+                // The row lands between the two: stored by a build that had no column.
+                if (statement.includes('create index')) {
+                  await tx.execute(
+                    raw(`insert into x_push_subscriptions (endpoint, actor_id, p256dh, auth, locale, time_zone)
+                         values ('https://push.test/legacy/a', 'ana', 'p', 'a', 'en', 'UTC')`),
+                  );
+                }
+              }
+            }
+            const before = await store.listFor('ana');
+            const removed = await store.removeForSession?.({ actorId: 'ana', sessionId: 's1' });
+            await tx.execute(raw('drop schema legacy_push cascade'));
+            return { before, removed };
+          },
+          { client: legacy },
+        );
+        expect(rows.before.map((row) => row.endpoint)).toEqual(['https://push.test/legacy/a']);
+        expect(rows.before.every((row) => !('sessionId' in row))).toBe(true);
+        expect(rows.removed).toBe(1);
+      } finally {
+        await legacy.close();
       }
     }, 30_000);
   },

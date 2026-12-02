@@ -8,7 +8,8 @@
 //   export const unsubscribePush = pushUnsubscribe({ permission: 'push:subscribe' });
 //
 // The subscription is stored against `ctx.actor.id`, the person the request ran as — never an id
-// the body names, so a caller can subscribe only themselves and unsubscribe only their own device.
+// the body names, so a caller can subscribe only themselves and unsubscribe only their own device —
+// and against `ctx.actor.sessionId`, the sign-in that made it, which removes it when it ends.
 
 import type { Action } from '@ultimat3/action';
 import { action } from '@ultimat3/action';
@@ -87,6 +88,8 @@ export function pushSubscribe(
         locale: input.locale,
         timeZone: input.timeZone,
         actorId: ctx.actor.id,
+        // The sign-in this device belongs to: it is removed when that session ends.
+        ...(ctx.actor.sessionId === undefined ? {} : { sessionId: ctx.actor.sessionId }),
         createdAt: ctx.now().getTime(),
         expirationTime: storableExpiry(input.expirationTime),
       });

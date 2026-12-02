@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { isUltimateError } from '@ultimat3/core';
 import type { PushSubscriptionRecord } from './push';
-import { SQL_PUSH_SUBSCRIPTIONS_TABLE } from './push-schema';
+import { SQL_PUSH_SUBSCRIPTIONS_SESSION, SQL_PUSH_SUBSCRIPTIONS_TABLE } from './push-schema';
 import type { PushSubscriptionStore } from './push-store';
 import { memoryPushSubscriptionStore } from './push-store';
 import { postgresPushSubscriptionStore } from './push-store-pg';
@@ -102,7 +102,31 @@ describe('unit · postgres push subscription store', () => {
       'Europe/Berlin',
       null,
       AT,
+      null,
     ]);
+  });
+
+  test('the session column is added to a table stored before it, and saved and moved with the row', async () => {
+    expect(SQL_PUSH_SUBSCRIPTIONS_SESSION).toContain(
+      'alter table x_push_subscriptions add column if not exists session_id text',
+    );
+    const calls: Call[] = [];
+    const store = postgresPushSubscriptionStore({
+      executor: recording([{ endpoint: 'https://p/a' }], calls),
+    });
+    await store.save({ ...record('https://p/a', 'ana'), sessionId: 's1' });
+    expect(calls[0]?.sql).toContain('session_id = excluded.session_id');
+    expect(calls[0]?.params.at(-1)).toBe('s1');
+    expect(await store.removeForSession?.({ actorId: 'ana', sessionId: 's1' })).toBe(1);
+    expect(await store.removeForSession?.({ actorId: 'ana', keepSessionId: null })).toBe(1);
+    expect(await store.moveSession?.('ana', 's1', 's2')).toBe(1);
+    expect(calls.slice(1).map((call) => call.params)).toEqual([
+      ['ana', 's1', null],
+      ['ana', null, null],
+      ['ana', 's1', 's2'],
+    ]);
+    expect(calls[1]?.sql).toContain('session_id is null');
+    expect(calls[3]?.sql).toContain('set session_id = $3');
   });
 
   test('a save the conflict clause wrote nothing for is X_PWA_PUSH_ENDPOINT_HELD', async () => {

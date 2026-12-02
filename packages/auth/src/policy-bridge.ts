@@ -63,6 +63,9 @@ const withPermissions = (actor: Actor, permissions: readonly string[]): PolicyAc
  * A session that has not satisfied an enrolled second factor resolves to an actor with no
  * roles, no permissions and no scopes rather than an error, so a half-authenticated request can
  * still reach the "finish MFA" route and nothing else. Login throws `X_MFA_REQUIRED` separately.
+ *
+ * `sessionId` is the session's own id, so what a sign-in owns (a push device) can name it and end
+ * with it (`onSessionEvent`).
  */
 export function actorFromUser(user: AuthUser, session: AuthSession): PolicyActor {
   const mfaPending = user.mfaSecret !== null && !session.mfaSatisfied;
@@ -72,6 +75,7 @@ export function actorFromUser(user: AuthUser, session: AuthSession): PolicyActor
       orgId: user.orgId ?? undefined,
       roles: mfaPending ? [] : user.roles,
       scopes: mfaPending ? [] : user.scopes,
+      sessionId: session.id,
     }),
     mfaPending ? [] : user.permissions,
   );

@@ -160,6 +160,41 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
       expect(await store.listFor(s.ana)).toEqual([]);
     },
   },
+  {
+    name: 'removeForSession takes the ended session’s devices and the holder’s sessionless rows, nobody else’s',
+    async run(store) {
+      if (store.removeForSession === undefined) return; // optional: the listener lists and removes
+      const s = scope();
+      await store.save(s.record('a', s.ana, { sessionId: 's1' }));
+      await store.save(s.record('b', s.ana, { sessionId: 's2' }));
+      await store.save(s.record('c', s.ana));
+      await store.save(s.record('d', s.ben, { sessionId: 's1' }));
+      expect(await store.removeForSession({ actorId: s.ana, sessionId: 's1' })).toBe(2);
+      expect(await store.listFor(s.ana)).toEqual([s.record('b', s.ana, { sessionId: 's2' })]);
+      await store.save(s.record('e', s.ana, { sessionId: 's3' }));
+      await store.save(s.record('f', s.ana));
+      expect(await store.removeForSession({ actorId: s.ana, keepSessionId: 's3' })).toBe(2);
+      expect(await store.listFor(s.ana)).toEqual([s.record('e', s.ana, { sessionId: 's3' })]);
+      await store.save(s.record('g', s.ana));
+      expect(await store.removeForSession({ actorId: s.ana, keepSessionId: null })).toBe(2);
+      expect(await store.listFor(s.ana)).toEqual([]);
+      expect(await store.listFor(s.ben)).toEqual([s.record('d', s.ben, { sessionId: 's1' })]);
+    },
+  },
+  {
+    name: 'moveSession moves one holder’s devices to the new session id, and a re-save takes the saver’s',
+    async run(store) {
+      if (store.moveSession === undefined) return; // optional: the listener re-saves each row
+      const s = scope();
+      await store.save(s.record('a', s.ana, { sessionId: 's1' }));
+      await store.save(s.record('b', s.ben, { sessionId: 's1' }));
+      expect(await store.moveSession(s.ana, 's1', 's2')).toBe(1);
+      expect(await store.listFor(s.ana)).toEqual([s.record('a', s.ana, { sessionId: 's2' })]);
+      expect(await store.listFor(s.ben)).toEqual([s.record('b', s.ben, { sessionId: 's1' })]);
+      await store.save(s.record('a', s.ana));
+      expect(await store.listFor(s.ana)).toEqual([s.record('a', s.ana)]);
+    },
+  },
 ];
 
 export const pushSubscriptionStoreConformance: SharedExamples<

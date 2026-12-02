@@ -10,6 +10,7 @@ import { logger } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
+import { announceSessionEvent, endUserSessions, hasSessionListeners } from './session-events';
 
 /**
  * Every revocation is logged before it runs, with the reason the caller gave. An incident review
@@ -27,7 +28,7 @@ export async function revokeUserSessions(
   reason: string,
 ): Promise<number> {
   record('revokeUserSessions', userId, reason);
-  return await auth.adapter.deleteSessionsForUser(userId);
+  return await endUserSessions(auth.adapter, userId, null);
 }
 
 /**
@@ -40,6 +41,15 @@ export async function revokeOrgSessions(
   reason: string,
 ): Promise<number> {
   record('revokeOrgSessions', orgId, reason);
+  if (hasSessionListeners()) {
+    // Read only when someone listens: the sweep itself joins through `x_users` in one statement.
+    const members = await auth.adapter.listUsersByOrg(orgId, { includeDisabled: true });
+    await announceSessionEvent({
+      kind: 'ended-for-org',
+      orgId,
+      userIds: members.map((member) => member.id),
+    });
+  }
   return await auth.adapter.deleteSessionsForOrg(orgId);
 }
 
@@ -54,6 +64,7 @@ export async function revokeSessionsCreatedBefore(
   reason: string,
 ): Promise<number> {
   record('revokeSessionsCreatedBefore', before.toISOString(), reason);
+  await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
   return await auth.adapter.deleteSessionsCreatedBefore(before);
 }
 
@@ -87,7 +98,7 @@ export async function disableUser(
   // No row came back: either there is no such user, or the adapter did not return the update.
   // Both mean the account is not known to be disabled, and reporting success would be a lie.
   if (user === null) throw authWriteFailed('updateUser', 'x_users');
-  const sessionsRevoked = await auth.adapter.deleteSessionsForUser(userId);
+  const sessionsRevoked = await endUserSessions(auth.adapter, userId, null);
   let apiKeysRevoked = 0;
   for (const key of await auth.adapter.listApiKeys(userId)) {
     if (key.revokedAt !== null) continue;
