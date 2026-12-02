@@ -15,6 +15,7 @@ import {
   PwaPushFailedError,
   PwaPushHostUnlistedError,
   PwaPushRejectedError,
+  PwaPushSubscriptionConflictError,
   PwaPushSubscriptionInvalidError,
 } from './errors';
 import { encodeBase64Url } from './push-bytes';
@@ -35,12 +36,6 @@ export interface PushDelivery {
   /** Seconds the push service holds the message for an offline device. 0 = now or never. */
   readonly ttlSeconds?: number | undefined;
   readonly urgency?: PushUrgency | undefined;
-  /**
-   * Collapse key AT THE PUSH SERVICE: a newer message with the same topic replaces one still
-   * queued for an offline device. Any string — it is sent as the first 32 characters of its
-   * SHA-256 in base64url, because the header admits exactly 32 URL-safe characters.
-   */
-  readonly topic?: string | undefined;
 }
 
 /** The signing half, resolved once per process: `push-runtime.ts` holds it. */
@@ -70,7 +65,7 @@ export interface PushSendInput {
 
 export type PushSendOutcome =
   | { readonly kind: 'delivered'; readonly status: number }
-  /** 404/410: the subscription is dead. Delete it; never retry it. */
+/** 404/410: the subscription is dead. Delete it; never retry it. */
   | { readonly kind: 'gone'; readonly status: 404 | 410 };
 
 /** How long one push service may take to answer before the fan-out moves on (retryable). */
@@ -178,6 +173,19 @@ export async function sendPushMessage(input: PushSendInput): Promise<PushSendOut
   }
   if (response.status === 404 || response.status === 410) {
     await response.body?.cancel();
+    // Only remove what the keys still match: a refreshed subscription survives a 404/410 on an
+    // older row it replaced — its keys differ from the message this deliver tried. Reading
+    // before deleting keeps `removed` counting endpoints actually removed, never a row this
+    // send did not touch.
+    const held = await input.store.get(input.target.endpoint);
+    if (
+      held !== undefined &&
+      held.keys.p256dh === input.target.keys.p256dh &&
+      held.keys.auth === input.target.keys.auth &&
+      (await input.store.remove(input.target.endpoint))
+    ) {
+      // Keys matched and row was removed
+    }
     return { kind: 'gone', status: response.status };
   }
   if (isRetryableStatus(response.status)) {

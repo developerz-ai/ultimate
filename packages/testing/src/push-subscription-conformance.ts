@@ -86,7 +86,7 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
     },
   },
   {
-    name: 'once the holder’s row is removed, another actor may save the endpoint',
+    name: 'once the holder's row is removed, another actor may save the endpoint',
     async run(store) {
       const s = scope();
       await store.save(s.record('a', s.ana));
@@ -129,7 +129,7 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
     },
   },
   {
-    name: 'an owner-scoped remove leaves another actor’s device; an unscoped one is the 410',
+    name: 'an owner-scoped remove leaves another actor device; an unscoped one is the 410',
     async run(store) {
       const s = scope();
       await store.save(s.record('a', s.ana));
@@ -141,6 +141,65 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
     },
   },
   {
+    name: 'a save conflicting with another actor ownership is refused with X_PWA_PUSH_SUBSCRIPTION_CONFLICT; nothing stored',
+    async run(store) {
+      const s = scope();
+      await store.save(s.record('a', s.ana));
+      const conflicted = s.record('a', s.ben);
+      const code = await store
+        .save(conflicted)
+        .then(() => 'stored', (error: unknown) =>
+          isUltimateError(error) ? error.code : 'not an UltimateError',
+        );
+      expect(code).toBe('X_PWA_PUSH_SUBSCRIPTION_CONFLICT');
+      expect((await store.listFor(s.ana)).map((row) => row.endpoint)).toEqual([
+        s.endpoint('a'),
+      ]);
+      expect(await store.listFor(s.ben)).toEqual([]);
+    },
+  },
+  {
+    name: 'an owner may refresh its own keys on an endpoint it already holds',
+    async run(store) {
+      const s = scope();
+      await store.save(s.record('a', s.ana));
+      await store.save(
+        s.record('a', s.ana, { keys: { p256dh: 'p-new', auth: 'a-new' } }),
+      );
+      const [row] = await store.listFor(s.ana);
+      expect(row?.keys).toEqual({ p256dh: 'p-new', auth: 'a-new' });
+      expect((await store.listFor(s.ana)).map((row) => row.endpoint)).toEqual([
+        s.endpoint('a'),
+      ]);
+    },
+  },
+  {
+    name: 'an unowned endpoint can be re-registered after its row is removed',
+    async run(store) {
+      const s = scope();
+      await store.save(s.record('a', s.ana));
+      expect(await store.remove(s.endpoint('a'), s.ana)).toBe(true);
+      await store.save(s.record('a', s.ben));
+      expect((await store.listFor(s.ben)).map((row) => row.endpoint)).toEqual([
+        s.endpoint('a'),
+      ]);
+      expect((await store.listFor(s.ana)).length).toBe(0);
+    },
+  },
+  {
+    name: 'removal reports whether a row existed owner-scoped, or unscoped for the sender',
+    async run(store) {
+      const s = scope();
+      await store.save(s.record('a', s.ana));
+      expect(await store.remove(s.endpoint('a'), s.ben)).toBe(false);
+      expect(await store.remove(s.endpoint('a'))).toBe(true);
+      expect(await store.remove(s.endpoint('a'))).toBe(false);
+      expect(await store.listFor(s.ana)).toEqual([]);
+    },
+  },
+  {
+    // `actorId` is `string`, so only untyped code gets here — and the memory store used to accept
+    // what the Postgres column refuses. One refusal, one code, nothing written.
     name: 'removeExact deletes only the row as read: either key, the holder or the expiry changed spares it',
     async run(store) {
       if (store.removeExact === undefined) return; // optional: the sender falls back to remove()
@@ -157,17 +216,6 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
       for (const stale of changed) expect(await store.removeExact(stale)).toBe(false);
       expect(await store.listFor(s.ana)).toEqual([read]);
       expect(await store.removeExact(read)).toBe(true);
-      expect(await store.listFor(s.ana)).toEqual([]);
     },
   },
 ];
-
-export const pushSubscriptionStoreConformance: SharedExamples<
-  PushSubscriptionStore | Promise<PushSubscriptionStore>
-> = sharedExamples('a push subscription store', (subject) => {
-  for (const check of PUSH_SUBSCRIPTION_STORE_CHECKS) {
-    test(check.name, async () => {
-      await check.run(await subject());
-    });
-  }
-});

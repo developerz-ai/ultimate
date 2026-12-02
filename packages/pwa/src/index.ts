@@ -20,6 +20,7 @@ export {
 export type { PwaErrorCode } from './errors';
 export {
   PwaIconMissingError,
+  PwaPushSubscriptionConflictError,
   PwaStrategyExhaustedError,
 } from './errors';
 export type {
