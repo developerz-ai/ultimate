@@ -7,7 +7,7 @@ import { isUltimateError } from '@ultimat3/core';
 import { currentTx, dbExecutor, postgresClient, raw, withTransaction } from '@ultimat3/db';
 import type { PushSubscriptionRecord } from '@ultimat3/pwa';
 import { postgresPushSubscriptionStore } from '@ultimat3/pwa';
-import { SQL_PUSH_SUBSCRIPTIONS_TABLE } from '@ultimat3/pwa/schema';
+import { SQL_PUSH_SUBSCRIPTIONS_SESSION, SQL_PUSH_SUBSCRIPTIONS_TABLE } from '@ultimat3/pwa/schema';
 import { CONFORMANCE_ADMIN_URL, conformanceDatabase } from './notify-conformance-pg-fixture';
 import { pushSubscriptionStoreConformance } from './push-subscription-conformance';
 import { behavesLike } from './shared-examples';
@@ -28,6 +28,7 @@ describe.skipIf(CONFORMANCE_ADMIN_URL === '')(
   () => {
     const pg = conformanceDatabase('ultimate_push_subscription_conformance', [
       SQL_PUSH_SUBSCRIPTIONS_TABLE,
+      SQL_PUSH_SUBSCRIPTIONS_SESSION,
     ]);
     behavesLike(pushSubscriptionStoreConformance, () =>
       postgresPushSubscriptionStore({ executor: pg.executor }),

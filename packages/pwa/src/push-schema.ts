@@ -10,12 +10,6 @@ export const PUSH_SUBSCRIPTIONS_TABLE = 'x_push_subscriptions';
  * Applied by the boot, never by an app migration; `if not exists` throughout, so every boot can.
  * `endpoint` is the key (`push-store.ts` says why). `actor_id` is indexed because the one hot read
  * is "every device of this person", once per notification sent.
- *
- * `session_id` is the sign-in that subscribed, added by `alter table … add column if not exists`
- * and never by editing the `create`, so a table stored before it gains the column on the next
- * migrate. Nullable: a row stored before it, or by an actor with no session, has none — and goes
- * on its holder's next sign-out. No index of its own: every statement that reads it also names
- * `actor_id`, and one person's devices are a handful.
  */
 export const SQL_PUSH_SUBSCRIPTIONS_TABLE = `
 create table if not exists x_push_subscriptions (
@@ -30,6 +24,16 @@ create table if not exists x_push_subscriptions (
 );
 
 create index if not exists x_push_subscriptions_actor_idx on x_push_subscriptions (actor_id);
+`;
 
+/**
+ * `session_id`, the sign-in that subscribed — its own constant, applied after the table, because
+ * the table's text is published (`scripts/lib/public-api.lock.json`) and a column is added by
+ * `alter table … add column if not exists`, never by editing the `create`: a table stored before it
+ * gains the column on the next migrate. Nullable: a row stored before it, or by an actor with no
+ * session, has none — and goes on its holder's next sign-out. No index of its own: every statement
+ * that reads it also names `actor_id`, and one person's devices are a handful.
+ */
+export const SQL_PUSH_SUBSCRIPTIONS_SESSION = `
 alter table x_push_subscriptions add column if not exists session_id text;
 `;
