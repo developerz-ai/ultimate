@@ -45,6 +45,9 @@ const PATHNAME = /^\s*\.\s*pathname\b/;
 const DESTRUCTURED = /\b(?:const|let|var)\s*\{[^{}]*\bpathname\b[^{}]*\}\s*=\s*$/;
 const FILE_STRING = /`file:\/\/[^`]*\$\{|(['"])file:\/\/[^'"]*\1\s*\+/;
 
+/** A source-derived name is inserted into a RegExp below; escape every metacharacter, `\` included. */
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export interface UrlPathnameSite {
   readonly path: string;
   readonly line: number;
@@ -96,7 +99,7 @@ export function scanUrlPathname(path: string, source: string): readonly UrlPathn
     if (bound !== undefined) names.add(bound);
   }
   for (const name of names) {
-    const read = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*\\.\\s*pathname\\b`, 'g');
+    const read = new RegExp(`(?<![\\w$.])${escapeRegExp(name)}\\s*\\.\\s*pathname\\b`, 'g');
     for (const match of text.matchAll(read)) found.push({ at: match.index, kind: 'pathname' });
   }
   return found
