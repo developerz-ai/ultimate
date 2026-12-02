@@ -1130,7 +1130,7 @@
       "SealMfaSecretsReport": {"hash":"955f1e81986a14e1","shape":{"kind":"members","head":"9031449a","members":{"alreadySealed":"4e57c805","sealed":"4e57c805","skipped":"4e57c805"}}},
       "ServiceIdentity": {"hash":"b5778ec9f2f376cf","shape":{"kind":"members","head":"127026fe","members":{"id":"1fb0a448","orgId":"?979e9397","scopes":"f8639a23"}}},
       "SessionCookieOptions": {"hash":"17dad1badc781f0e","shape":{"kind":"members","head":"c20a7f1c","members":{"maxAgeSeconds":"?5d7469a7","name":"?6c665e22"}}},
-      "SessionEvent": {"hash":"9fa0a7c8dbdcfcf2","shape":{"kind":"declaration","keyword":"type","head":"9fa0a7c8"}},
+      "SessionEvent": {"hash":"38579524d6f6efd5","shape":{"kind":"declaration","keyword":"type","head":"38579524"}},
       "SessionEventListener": {"hash":"729fc3868f05f8ed","shape":{"kind":"function","head":"0a8f5ee1","params":["cd108bde"],"returns":"54e48ac8"}},
       "SessionExpiry": {"hash":"a322ba11a7ef69e7","shape":{"kind":"members","head":"893783cf","members":{"absoluteExpired":"a001763a","idleExpired":"a001763a"}}},
       "SessionPatch": {"hash":"647efc3f99022230","shape":{"kind":"members","head":"1054ba51","members":{"ip":"?979e9397","lastSeenAt":"?601f9f24","mfaSatisfied":"?f4af6dab","userAgent":"?979e9397"}}},
