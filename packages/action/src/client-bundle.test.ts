@@ -15,13 +15,17 @@ import { join } from 'node:path';
 const FIXTURE_DIR = join(import.meta.dir, '..', '.tmp', `client-bundle-${process.pid}`);
 
 /**
- * measured: 25,281 B (2026-11-19, Bun 1.4.4), 24,978 B before this change, against 25,000. why:
+ * measured: 25,357 B (2026-12-02, Bun 1.4.4), 25,267 B before this change, against 25,303. why:
+ * +90 B — the title of `X_ACTION_DOWNLOAD_INVALID` (a native download's one refusal), registered
+ * with every other action code by `error-titles.ts`, which the barrel evaluates whole. The ceiling
+ * moves by the measured growth: 25,303 + 90.
+ * was: 25,281 B (2026-11-19, Bun 1.4.4), 24,978 B before that change, against 25,000. why:
  * +303 B — +272 B, core's `clientStream` revives a chunk frame's `dates:` line as the done frame's
  * is and codes a stream cut mid-body as `X_CLIENT_TRANSPORT_FAILED`; +31 B, `clientTransport` sends
  * a write with no Idempotency-Key once. The ceiling moves by the measured growth: 25,000 + 303.
  * was: 24,473 B (2026-11-09), 29,972 B while it read the core barrel.
  */
-const RPC_MINIFIED_BYTES_MAX = 25_303;
+const RPC_MINIFIED_BYTES_MAX = 25_393;
 
 /** The client module itself, and what an island writes. */
 const CLIENT_MODULE = join(import.meta.dir, 'client.ts');

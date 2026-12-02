@@ -404,8 +404,13 @@
  * `db/src/row-security-reach-live.ts` (that reading kept current), `db/src/schema-changed.ts` (the
  * announcement `migrate()` sends with each migration), `db/src/statement-shown.ts` (the BEGIN
  * batch's bound twin telemetry reads) and `db/src/sql-tables.ts` (moved down from `testing`).
+ * raised 1029 → 1032, measured 1032 (2026-12-02, a native form post answered a text file):
+ * `action/src/native-download.ts` (the file, its headers and the name neutralised),
+ * `action/src/errors-download.ts` (`X_ACTION_DOWNLOAD_INVALID`) on the action barrel, and
+ * `http/src/content-disposition.ts` (the one header naming a saved file, moved out of query's
+ * `download-http.ts` so both share it) on the http barrel.
  */
-export const MIGRATE_CEILING = 1029;
+export const MIGRATE_CEILING = 1032;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';
