@@ -20,6 +20,18 @@ export type PushSubscriptionRef = Pick<
   'endpoint' | 'actorId' | 'keys' | 'expirationTime'
 >;
 
+/**
+ * Which devices a sign-in's end takes, always of one actor. Either form also takes the actor's rows
+ * with no `sessionId`: such a row belongs to no sign-in, so no narrower end could ever find it.
+ *
+ * - `{ sessionId }`: that session's devices — one session signed out or revoked.
+ * - `{ keepSessionId }`: every device but that session's; `null` keeps none — sign out everywhere
+ *   else, every session revoked, the account disabled.
+ */
+export type PushSessionEnd =
+  | { readonly actorId: string; readonly sessionId: string }
+  | { readonly actorId: string; readonly keepSessionId: string | null };
+
 export interface PushSubscriptionStore {
   /**
    * Insert, or update the holder's own endpoint with its new keys and locale. An endpoint another
@@ -43,6 +55,24 @@ export interface PushSubscriptionStore {
    * from the sender, as before it existed.
    */
   removeExact?(subscription: PushSubscriptionRef): Promise<boolean>;
+  /**
+   * Delete the devices a sign-in's end takes (`PushSessionEnd`) in one statement; answers how many.
+   * Both built-in stores implement it; for a store without it the session listener lists the
+   * actor's devices and removes each.
+   */
+  removeForSession?(end: PushSessionEnd): Promise<number>;
+  /**
+   * Move one actor's devices from a session id to its replacement — `rotateSession` gave the same
+   * sign-in a new id. Answers how many moved. A store without it is read and re-saved instead.
+   */
+  moveSession?(actorId: string, from: string, to: string): Promise<number>;
+}
+
+/** Whether `end` takes this row of its actor. One rule, read by the memory store and the fallback. */
+export function sessionEndTakes(end: PushSessionEnd, row: PushSubscriptionRecord): boolean {
+  if (row.actorId !== end.actorId) return false;
+  if (row.sessionId === undefined) return true;
+  return 'sessionId' in end ? row.sessionId === end.sessionId : row.sessionId !== end.keepSessionId;
 }
 
 /**
@@ -111,6 +141,24 @@ export function memoryPushSubscriptionStore(): PushSubscriptionStore {
       }
       rows.delete(endpoint);
       return Promise.resolve(true);
+    },
+    removeForSession(end) {
+      let removed = 0;
+      for (const row of [...rows.values()]) {
+        if (!sessionEndTakes(end, row)) continue;
+        rows.delete(row.endpoint);
+        removed += 1;
+      }
+      return Promise.resolve(removed);
+    },
+    moveSession(actorId, from, to) {
+      let moved = 0;
+      for (const row of [...rows.values()]) {
+        if (row.actorId !== actorId || row.sessionId !== from) continue;
+        rows.set(row.endpoint, { ...row, sessionId: to });
+        moved += 1;
+      }
+      return Promise.resolve(moved);
     },
   };
 }

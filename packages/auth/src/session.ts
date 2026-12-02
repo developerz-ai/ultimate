@@ -7,10 +7,16 @@
 // package importing it (same-tier packages must not depend on each other).
 
 import type { Clock } from '@ultimat3/core';
-import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
+import { logger, readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
+import {
+  announceSessionEvent,
+  endSession,
+  endUserSessions,
+  hasSessionListeners,
+} from './session-events';
 import { randomToken, sha256Hex } from './tokens';
 
 export interface SessionPolicy {
@@ -209,7 +215,7 @@ export async function admitSession(
   const now = runtime.clock.now();
   const expiry = sessionExpiry(session, runtime.policy, now);
   if (expiry.absoluteExpired || expiry.idleExpired) {
-    await runtime.store.deleteSession(session.id);
+    await endSession(runtime.store, session);
     throw sessionExpired(expiry.absoluteExpired ? 'absolute' : 'idle', session.id);
   }
 
@@ -250,11 +256,9 @@ export async function rotateSession(
   session: AuthSession,
   patch?: { readonly mfaSatisfied?: boolean | undefined },
 ): Promise<IssuedSession> {
-  // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
-  // answer resurrected a session revoked between verify and rotate, and let two concurrent
-  // rotations fork one session into two live ones. Only the caller whose delete landed mints S'.
-  if (!(await runtime.store.deleteSession(session.id))) throw sessionUnknown();
-  return await createSession(runtime, {
+  // S' is minted first so `rotated` is announced while S still stands: a listener that throws (a
+  // push device not moved) leaves S live and S' gone, so the caller retries with what it holds.
+  const issued = await createSession(runtime, {
     userId: session.userId,
     ip: session.ip,
     userAgent: session.userAgent,
@@ -262,6 +266,35 @@ export async function rotateSession(
     createdAt: session.createdAt,
     absoluteExpiresAt: session.absoluteExpiresAt,
   });
+  const moved = { kind: 'rotated', userId: session.userId, from: session.id } as const;
+  try {
+    // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
+    // a privilege change would orphan it where no sign-out can find it.
+    await announceSessionEvent({ ...moved, to: issued.session.id });
+  } catch (thrown) {
+    // A listener before the one that threw may already have moved its rows to S': moved back, so
+    // S — the session that stays — still owns them. The first failure is the one reported.
+    let undo: unknown;
+    try {
+      await announceSessionEvent({ ...moved, from: issued.session.id, to: session.id });
+    } catch (failed) {
+      undo = failed;
+    }
+    await runtime.store.deleteSession(issued.session.id);
+    if (undo !== undefined) {
+      logger.warn('auth.rotation-undo-failed', { sessionId: session.id, cause: String(undo) });
+    }
+    throw thrown;
+  }
+  // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
+  // answer resurrected a session revoked between verify and rotate, and let two concurrent
+  // rotations fork one session into two live ones. The caller whose delete did not land ends its
+  // S' — and with it what the announce moved there — so only one replacement survives.
+  if (!(await runtime.store.deleteSession(session.id))) {
+    await endSession(runtime.store, issued.session);
+    throw sessionUnknown();
+  }
+  return issued;
 }
 
 /**
@@ -273,7 +306,13 @@ export function remainingMaxAgeSeconds(session: AuthSession, now: Date): number 
   return Math.max(0, Math.floor((session.absoluteExpiresAt.getTime() - now.getTime()) / 1000));
 }
 
+/**
+ * The row is read first only when something listens (`onSessionEvent`): the event names the user,
+ * and an id alone does not.
+ */
 export async function revokeSession(runtime: SessionRuntime, sessionId: string): Promise<boolean> {
+  const session = hasSessionListeners() ? await runtime.store.getSession(sessionId) : null;
+  if (session !== null) return await endSession(runtime.store, session);
   return await runtime.store.deleteSession(sessionId);
 }
 
@@ -282,7 +321,7 @@ export async function revokeOtherSessions(
   userId: string,
   keepSessionId: string,
 ): Promise<number> {
-  return await runtime.store.deleteOtherSessions(userId, keepSessionId);
+  return await endUserSessions(runtime.store, userId, keepSessionId);
 }
 
 /** What the "your devices" screen renders. Never includes the token hash. */
