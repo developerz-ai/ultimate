@@ -354,7 +354,19 @@ answer that depends on another tenant's rows, or on a tool this caller cannot se
 refusal an oracle across tenants. It must never reveal that a hidden tool exists.
 
 ```ts
+import { defineError } from '@ultimat3/core';
 import { defineAppMcp } from '@ultimat3/mcp';
+
+/** Public: every connector kind the product offers, the same for every caller. */
+const PUBLIC_CONNECTOR_KINDS = new Set(['github', 'linear']);
+const ConnectorNotConnectedError = defineError({
+  code: 'X_CONNECTOR_NOT_CONNECTED',
+  title: 'this project has no connector of that kind',
+  status: 409,
+  cause: 'the resource names a connector kind this project never added',
+  fix: 'connect it in the project settings',
+  callerFix: 'Do not retry. Ask the user to connect it.',
+});
 
 defineAppMcp({
   include: 'exposed',
@@ -368,7 +380,7 @@ defineAppMcp({
     // A connector kind from the PUBLIC catalog this project never added: say so, coded. Anything
     // else — an unknown name, another tenant's connector — stays the hidden not-found.
     miss: ({ resource }) => {
-      if (PUBLIC_CONNECTOR_KINDS.has(resource)) throw new ConnectorNotConnectedError({ resource });
+      if (PUBLIC_CONNECTOR_KINDS.has(resource)) throw new ConnectorNotConnectedError();
     },
   },
 });
