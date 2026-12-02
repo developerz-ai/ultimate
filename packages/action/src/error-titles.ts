@@ -54,7 +54,6 @@ export const ACTION_ERROR_TITLES: Readonly<Record<string, string>> = {
   X_METER_INVALID: 'a usage meter cannot be counted against',
   X_REPLAY_PRINCIPAL_MISMATCH:
     'a queued offline write was replayed under a session that did not queue it',
-  X_ACTION_DOWNLOAD_INVALID: 'a native download answered a file the framework will not send',
 };
 
 // One unconditional call: a presence guard would turn "another package claims one of these codes"

@@ -2,6 +2,7 @@
 // answered a file the framework will not send — a defect of the app, so a 500, never a 4xx a form
 // shows.
 
+import './error-titles-server';
 import { UltimateError } from '@ultimat3/core/page';
 
 const FIX =
