@@ -7,7 +7,7 @@
 // package importing it (same-tier packages must not depend on each other).
 
 import type { Clock } from '@ultimat3/core';
-import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
+import { logger, readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
@@ -272,7 +272,18 @@ export async function rotateSession(
     // a privilege change would orphan it where no sign-out can find it.
     await announceSessionEvent({ ...moved, to: issued.session.id });
   } catch (thrown) {
+    // A listener before the one that threw may already have moved its rows to S': moved back, so
+    // S — the session that stays — still owns them. The first failure is the one reported.
+    let undo: unknown;
+    try {
+      await announceSessionEvent({ ...moved, from: issued.session.id, to: session.id });
+    } catch (failed) {
+      undo = failed;
+    }
     await runtime.store.deleteSession(issued.session.id);
+    if (undo !== undefined) {
+      logger.warn('auth.rotation-undo-failed', { sessionId: session.id, cause: String(undo) });
+    }
     throw thrown;
   }
   // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its

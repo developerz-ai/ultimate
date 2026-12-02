@@ -145,15 +145,41 @@ describe('session events', () => {
     expect(event.before).not.toBe(before);
   });
 
-  test('a rotation whose listener throws keeps the old session and leaves no replacement', async () => {
+  test('a rotation a later listener refuses moves back what an earlier one moved, and keeps the old session', async () => {
     const { auth, adapter } = await setup();
     const own = await createSession(auth.sessions, { userId: 'alice' });
+    // A device's owner, moved as pwa's listener moves it — registered before the one that throws.
+    let owner = own.session.id;
     releases.push(
-      onSessionEvent(() => {
+      onSessionEvent((event) => {
+        if (event.kind === 'rotated' && event.from === owner) owner = event.to;
+      }),
+    );
+    let refused = false;
+    releases.push(
+      onSessionEvent((event) => {
+        if (event.kind !== 'rotated' || refused) return;
+        refused = true;
         throw authWriteFailed('moveSession', 'a listener');
       }),
     );
     await expect(rotateSession(auth.sessions, own.session)).rejects.toBeInstanceOf(AuthError);
+    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([own.session.id]);
+    expect(owner).toBe(own.session.id);
+  });
+
+  test('a rotation whose undo fails too still deletes the replacement and reports the first failure', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+    const first = authWriteFailed('moveSession', 'the first call');
+    let calls = 0;
+    releases.push(
+      onSessionEvent(() => {
+        calls += 1;
+        throw calls === 1 ? first : authWriteFailed('moveSession', 'the undo');
+      }),
+    );
+    await expect(rotateSession(auth.sessions, own.session)).rejects.toBe(first);
     expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([own.session.id]);
   });
 
