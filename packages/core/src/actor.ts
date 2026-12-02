@@ -113,6 +113,14 @@ export interface Actor {
    */
   readonly locale?: string | undefined;
   readonly tz?: string | undefined;
+  /**
+   * The id of the sign-in session this request authenticated with — set by `@ultimat3/auth` for a
+   * user signed in by cookie, absent for every other actor (an api key, an agent, a service, a
+   * test's `userActor`). Not a credential: it is the public half of the cookie, the id a device list
+   * and `revokeSession` already name. What a sign-in OWNS hangs off it — a push device is removed
+   * when this session ends.
+   */
+  readonly sessionId?: string | undefined;
 }
 
 export interface ActorInit {
@@ -128,6 +136,8 @@ export interface ActorInit {
   /** Saved preferences — see `Actor.locale`. */
   readonly locale?: string | undefined;
   readonly tz?: string | undefined;
+  /** The sign-in session — see `Actor.sessionId`. */
+  readonly sessionId?: string | undefined;
 }
 
 const NO_FACTS: ActorFactMap = Object.freeze({});
@@ -157,6 +167,7 @@ function build(kind: ActorKind, init: ActorInit): Actor {
     // Absent keys, not `undefined` ones: an actor is compared and serialised in tests and logs.
     ...(init.locale === undefined ? {} : { locale: init.locale }),
     ...(init.tz === undefined ? {} : { tz: init.tz }),
+    ...(init.sessionId === undefined ? {} : { sessionId: init.sessionId }),
   });
 }
 

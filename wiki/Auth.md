@@ -66,6 +66,17 @@ service worker and cached pages. Revocation at scale is `revokeUserSessions`, `r
 user's live API keys. A `passwordHash` change through `updatePrivileges` ends every other session
 of that user — all of them when no session of theirs is passed, as in a reset.
 
+**What a sign-in owns ends with it**, `As of 2026-12`. A cookie sign-in's actor carries
+`sessionId` (absent on an api key's, an agent's or a service's). `onSessionEvent(listener)` hears
+every session this package ends or re-ids, BEFORE the delete — a throw fails the revocation and
+leaves the session, so a retry ends both — and answers its release. Events: `ended`
+`{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
+`authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
+`revokeUserSessions`, `disableUser`, a password change, a member removed; `null` keeps none),
+`rotated` `{ userId, from, to }` (`rotateSession`), and `ended-for-org` / `ended-before` for the two
+sweeps that name no user. `@ultimat3/pwa` registers one so a push device ends with its sign-in
+([PWA](PWA-And-Offline#push)); an app registers its own for a per-sign-in row of its own.
+
 **A sign-in page is one command**, `As of 2026-11`: `x g sign-in --password` (a native form over
 `login()`, its second leg over `completeMfa()`) or `x g sign-in --oidc <provider>` (an OpenID Connect
 issuer, discovered on the first sign-in). Both write the sign-in page, the `destroySession` action,

@@ -32,6 +32,14 @@ export interface PushSubscriptionRecord {
    * one with `X_PWA_PUSH_SUBSCRIPTION_INVALID` (`assertSubscriber`).
    */
   readonly actorId: string;
+  /**
+   * The sign-in session that subscribed — `ctx.actor.sessionId`, which `@ultimat3/auth` sets for a
+   * cookie sign-in. The device ends with it: signing that session out, revoking it, or disabling
+   * the account removes the row (`onSessionEvent`). Absent for an actor with no session (an api
+   * key's user, a test's `userActor`) and on a row stored before the column: such a row belongs to
+   * no sign-in, so it goes on its holder's next sign-out of ANY session.
+   */
+  readonly sessionId?: string | undefined;
   readonly createdAt: number;
   readonly expirationTime: number | null;
 }

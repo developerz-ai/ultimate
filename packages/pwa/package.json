@@ -46,6 +46,7 @@
   },
   "dependencies": {
     "@ultimat3/action": "31.62.0",
+    "@ultimat3/auth": "31.62.0",
     "@ultimat3/core": "31.62.0",
     "@ultimat3/i18n": "31.62.0",
     "@ultimat3/policy": "31.62.0",

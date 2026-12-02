@@ -1,0 +1,241 @@
+// A push device ends with the sign-in that made it, through the real seams: `@ultimat3/auth`'s
+// sessions and revocations, `pushSubscribe()` called as the actor `authenticate` resolved, and
+// `pushToActor` POSTing to a stub push service. Run over the memory store and over a store with
+// neither `removeForSession` nor `moveSession`, which the listener serves by reading and removing.
+
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { resetActions } from '@ultimat3/action';
+import { registerAction } from '@ultimat3/action/loader';
+import {
+  type Auth,
+  authenticate,
+  createSession,
+  defineAuth,
+  disableUser,
+  logout,
+  memoryAuthAdapter,
+  revokeOtherSessions,
+  revokeSession,
+  rotateSession,
+} from '@ultimat3/auth';
+import type { Actor } from '@ultimat3/core';
+import {
+  definePermissions,
+  knownPermissions,
+  permissionDeclarationSites,
+  restorePermissions,
+} from '@ultimat3/policy';
+import { pushSubscribe } from './push-actions';
+import { encodeBase64Url } from './push-bytes';
+import { installWebPush, resetWebPush } from './push-runtime';
+import type { PushSubscriptionStore } from './push-store';
+import { memoryPushSubscriptionStore } from './push-store';
+import { DEV_VAPID_KEYS } from './vapid-keys';
+import { pushToActor } from './web-push';
+
+// The push-actions suite's reason: `can()` asserts the permission when the policy is built.
+let ambientPermissions: readonly string[] = [];
+let ambientSites: Readonly<Record<string, readonly string[]>> = {};
+
+beforeAll(() => {
+  ambientPermissions = knownPermissions();
+  ambientSites = permissionDeclarationSites();
+  definePermissions(['push:subscribe']);
+});
+
+afterAll(() => {
+  restorePermissions(ambientPermissions, ambientSites);
+});
+
+afterEach(() => {
+  resetActions();
+  resetWebPush();
+});
+
+const HOST = 'https://push.example.test';
+
+/** The built-in store's two statements hidden: what an app's own store without them offers. */
+const withoutSessionStatements = (): PushSubscriptionStore => {
+  const inner = memoryPushSubscriptionStore();
+  return {
+    save: (record) => inner.save(record),
+    listFor: (actorId) => inner.listFor(actorId),
+    remove: (endpoint, actorId) => inner.remove(endpoint, actorId),
+  };
+};
+
+const keys = async () => {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
+    'deriveBits',
+  ]);
+  return {
+    p256dh: encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))),
+    auth: encodeBase64Url(new Uint8Array(16).fill(7)),
+  };
+};
+
+interface World {
+  readonly auth: Auth;
+  readonly store: PushSubscriptionStore;
+  /** Endpoints the stub push service was POSTed to, in order. */
+  readonly posted: string[];
+  signIn(): Promise<{ readonly token: string; readonly id: string; readonly actor: Actor }>;
+  subscribe(actor: Actor, device: string): Promise<void>;
+  /** The endpoints one notification to ana reaches. */
+  receivers(): Promise<readonly string[]>;
+  devices(): Promise<readonly string[]>;
+}
+
+async function world(store: PushSubscriptionStore): Promise<World> {
+  const adapter = memoryAuthAdapter();
+  const auth = defineAuth({ adapter });
+  await adapter.createUser({
+    id: 'ana',
+    email: 'ana@corp.test',
+    passwordHash: null,
+    orgId: 'o1',
+    roles: [],
+    createdAt: new Date(0),
+  });
+  await adapter.updateUser('ana', { permissions: ['push:subscribe'] });
+  const posted: string[] = [];
+  await installWebPush({
+    store,
+    keys: DEV_VAPID_KEYS,
+    subject: 'mailto:ops@example.test',
+    pushHosts: ['push.example.test'],
+    translate: () => (key) => key,
+    fetch: (async (input: string | URL | Request) => {
+      posted.push(new Request(input).url);
+      return new Response(null, { status: 201 });
+    }) as typeof fetch,
+  });
+  const subscribeAction = registerAction(
+    'subscribePush',
+    pushSubscribe({ permission: 'push:subscribe' }),
+  );
+  return {
+    auth,
+    store,
+    posted,
+    async signIn() {
+      const issued = await createSession(auth.sessions, { userId: 'ana' });
+      return {
+        token: issued.token,
+        id: issued.session.id,
+        actor: await authenticate(auth, issued.token),
+      };
+    },
+    async subscribe(actor, device) {
+      await subscribeAction.as(actor, {
+        endpoint: `${HOST}/${device}`,
+        expirationTime: null,
+        keys: await keys(),
+        locale: 'en',
+        timeZone: 'Europe/Berlin',
+      });
+    },
+    async receivers() {
+      posted.length = 0;
+      await pushToActor('ana', { titleKey: 'push.title', bodyKey: 'push.body', url: '/' });
+      return [...posted];
+    },
+    async devices() {
+      return (await store.listFor('ana')).map((row) => row.endpoint);
+    },
+  };
+}
+
+const STORES = [
+  ['the memory store', memoryPushSubscriptionStore],
+  ['a store with no session statements', withoutSessionStatements],
+] as const;
+
+describe.each(STORES)('unit · a push device and its sign-in, over %s', (_, makeStore) => {
+  test('one user, two sessions, a device each: signing out of one removes only its device, and disabling the account removes the other', async () => {
+    const w = await world(makeStore());
+    const laptop = await w.signIn();
+    const phone = await w.signIn();
+    expect(laptop.actor.sessionId).toBe(laptop.id);
+    await w.subscribe(laptop.actor, 'laptop');
+    await w.subscribe(phone.actor, 'phone');
+    expect(await w.store.listFor('ana')).toMatchObject([
+      { endpoint: `${HOST}/laptop`, sessionId: laptop.id },
+      { endpoint: `${HOST}/phone`, sessionId: phone.id },
+    ]);
+
+    expect(await logout(w.auth, laptop.token)).toBe(true);
+    expect(await w.devices()).toEqual([`${HOST}/phone`]);
+    expect(await w.receivers()).toEqual([`${HOST}/phone`]);
+
+    await disableUser(w.auth, 'ana', 'offboarded');
+    expect(await w.devices()).toEqual([]);
+    expect(await w.receivers()).toEqual([]);
+  });
+
+  test('a row stored with no session receives nothing once its holder signs out of any session', async () => {
+    const w = await world(makeStore());
+    // As a row stored before `session_id` existed reads: no `sessionId` at all.
+    await w.store.save({
+      endpoint: `${HOST}/before`,
+      keys: await keys(),
+      locale: 'en',
+      timeZone: 'Europe/Berlin',
+      actorId: 'ana',
+      createdAt: 0,
+      expirationTime: null,
+    });
+    const laptop = await w.signIn();
+    const other = await w.signIn();
+    await w.subscribe(laptop.actor, 'laptop');
+    expect(await w.receivers()).toEqual([`${HOST}/before`, `${HOST}/laptop`]);
+
+    // A session that subscribed nothing: the sessionless row still goes, the laptop's stays.
+    expect(await revokeSession(w.auth.sessions, other.id)).toBe(true);
+    expect(await w.receivers()).toEqual([`${HOST}/laptop`]);
+  });
+
+  test('a rotated session keeps its device, and signing out of the new id removes it', async () => {
+    const w = await world(makeStore());
+    const laptop = await w.signIn();
+    await w.subscribe(laptop.actor, 'laptop');
+    const session = await w.auth.adapter.getSession(laptop.id);
+    if (session === null) return expect.unreachable('the session was not stored');
+    const rotated = await rotateSession(w.auth.sessions, session);
+    expect(await w.store.listFor('ana')).toMatchObject([{ sessionId: rotated.session.id }]);
+
+    expect(await logout(w.auth, rotated.token)).toBe(true);
+    expect(await w.devices()).toEqual([]);
+  });
+
+  test('signing out everywhere else keeps the current device only', async () => {
+    const w = await world(makeStore());
+    const laptop = await w.signIn();
+    const phone = await w.signIn();
+    await w.subscribe(laptop.actor, 'laptop');
+    await w.subscribe(phone.actor, 'phone');
+    expect(await revokeOtherSessions(w.auth.sessions, 'ana', phone.id)).toBe(1);
+    expect(await w.devices()).toEqual([`${HOST}/phone`]);
+  });
+});
+
+describe('unit · the session listener and the runtime', () => {
+  test('a released runtime no longer hears sign-outs', async () => {
+    const store = memoryPushSubscriptionStore();
+    const w = await world(store);
+    const laptop = await w.signIn();
+    await w.subscribe(laptop.actor, 'laptop');
+    resetWebPush();
+    expect(await logout(w.auth, laptop.token)).toBe(true);
+    expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([`${HOST}/laptop`]);
+  });
+
+  test('an actor with no session stores a device with no session', async () => {
+    const w = await world(memoryPushSubscriptionStore());
+    const laptop = await w.signIn();
+    const { sessionId: _, ...sessionless } = laptop.actor;
+    await w.subscribe(sessionless as Actor, 'laptop');
+    const [row] = await w.store.listFor('ana');
+    expect(row !== undefined && 'sessionId' in row).toBe(false);
+  });
+});

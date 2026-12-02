@@ -43,6 +43,7 @@ import {
   type SessionRuntime,
   sessionCookie,
 } from './session';
+import { endSession } from './session-events';
 import { verifySessionWithUser } from './session-user';
 import { sha256Hex } from './tokens';
 
@@ -398,7 +399,7 @@ export async function authenticate(auth: Auth, token: string | null): Promise<Po
   if (token === null || token.length === 0) return resolveActor({ kind: 'anonymous' });
   const { session, user } = await verifySessionWithUser(auth.sessions, auth.adapter, token);
   if (user === null || user.disabledAt !== null) {
-    await auth.adapter.deleteSession(session.id);
+    await endSession(auth.adapter, session);
     throw sessionUnknown();
   }
   return resolveActor({ kind: 'user', user, session });
@@ -416,5 +417,5 @@ export async function logout(auth: Auth, token: string): Promise<boolean> {
   const session = await auth.adapter.getSession(parsed.id);
   if (session === null) return false;
   if (!timingSafeEqual(sha256Hex(parsed.secret), session.tokenHash)) return false;
-  return await auth.adapter.deleteSession(parsed.id);
+  return await endSession(auth.adapter, session);
 }
