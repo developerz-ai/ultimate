@@ -1,7 +1,7 @@
 // The data fences of a prompt template: which XML-style tag pairs enclose each `{{slot}}`, and the
-// neutraliser `render` applies to the prompt those values were assembled into. A fence is the template's declaration
-// that a slot is DATA; a value that writes the fence's own closer would end it early and speak as
-// the prompt (#689), so that closer is broken — never deleted, the model still reads every word.
+// neutraliser `render` applies to the prompt those values were assembled into. A fence is the
+// template's declaration that a slot is DATA; a value that writes the fence's own closer would end
+// it early and speak as the prompt (#689), so that closer is broken, never deleted.
 
 /** `<name>` or `<name attr="…">` — a fence opener. Self-closing and closing tags are not openers. */
 const OPEN = /<([A-Za-z_][\w.-]*)(?:\s[^<>]*)?(?<!\/)>/g;
@@ -81,7 +81,8 @@ export function promptFences(template: string): Readonly<Record<string, readonly
   return out;
 }
 
-const escapeName = (name: string): string => name.replace(/[.-]/g, '\\$&');
+// A fence name is literal data in the closer pattern: it may contain any regex metacharacter.
+const escapeName = (name: string): string => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Where a fenced slot's value landed in the rendered prompt: `[start, end)`. */
 export interface FencedSpan {
