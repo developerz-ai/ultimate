@@ -321,7 +321,7 @@ input. The tenant is a fact about the work, so the job declares it.
 | `step.run(name, fn, { once: true })` | at most once: `started` persisted before `fn`; a replay without `completed` is terminal `X_STEP_OUTCOME_UNKNOWN` |
 | `step.sleep(name, '3d')` | suspends the run, requeues it for the wake time |
 | `step.sleep('3d')` | same, step name derived from the duration |
-| `step.waitForEvent(name, event, { schema, match, timeout })` | suspends until `publishEvent()` matches; answers the payload parsed by the required `schema` |
+| `step.waitForEvent(name, event, { schema, match, timeout })` | suspends until `publishEvent()` matches; answers the payload parsed by the required `schema`. **Needs a stored bus outside development and test:** the in-memory bus (`memoryEventBus()`, `stored: false`) keeps every event in ONE process's heap, so a wait on it fails with `X_DRIVER_UNAVAILABLE` when `isLocal()` is false. A wait that instead parked there would sit to its 24 h timeout and resolve `undefined`, silently, because another process's publish can never reach this heap. Under `isLocal()`, and on any bus with `stored: true`, it parks and resolves as it always has. Install the durable bus as `runtime.ts`'s `eventBus: postgresEventBus({ executor })` (what boot installs over its own `postgresJobDriver`), or pass `events: postgresEventBus({ executor })` to `executeJob()` |
 
 | A step answer | Is |
 |---|---|
@@ -2148,7 +2148,7 @@ FOR a user takes that user's id in its input and re-authorises it in the body.
 | `X_JOB_TIMEOUT` | job or required `waitForEvent` exceeded its timeout |
 | `X_JOB_MAX_ATTEMPTS` | retries exhausted, job dead-lettered |
 | `X_OUTBOX_NO_TX` | enqueue outside a transaction with `mode: 'required'` |
-| `X_DRIVER_UNAVAILABLE` | no `DATABASE_URL` / executor for the pg driver |
+| `X_DRIVER_UNAVAILABLE` | no `DATABASE_URL` / executor for the pg driver, or a `step.waitForEvent` on a bus that says it keeps events nowhere but its own heap (`stored: false`) outside development and test |
 | `X_ABORTED` | a cancelled attempt tried to write a step — core's code, not a second name for it |
 | `X_JOB_LEASE_LOST` | the job was cancelled, or its lease lapsed and the queue re-delivered it, while this worker was still running it |
 | `X_JOB_SLOT_LOST` | the fleet `concurrency` slot this run held was taken by another worker — a different row on a different clock from the lease above |

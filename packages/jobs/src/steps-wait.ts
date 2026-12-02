@@ -2,12 +2,13 @@
 // on the bus's clock, and the park. Split from `steps.ts` at the file-size ceiling — that file is
 // the runner; this is one of its three step kinds, over the `RunnerCore` it shares.
 
-import { logger, renderThrowable } from '@ultimat3/core';
+import { isLocal, logger, renderThrowable } from '@ultimat3/core';
 import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import { formatIssues, validateAsync } from '@ultimat3/schema';
 import { finiteDurationMs } from './clock';
-import { JobTimeoutError } from './errors';
+import { DriverUnavailableError, JobTimeoutError } from './errors';
 import { JobEventInvalidError } from './errors-steps';
+import type { EventBus } from './events';
 import { eventBefore } from './events-cursor';
 import type { WaitForEventOptions } from './steps-api';
 import type { RunnerCore } from './steps-core';
@@ -53,6 +54,23 @@ export function waitForEventStep(core: RunnerCore) {
       return isWaitTimedOut(existing.output) ? undefined : answer(existing.output);
     }
     await core.forwardOnly(name);
+
+    // The stored flag, asked before the FIRST find. A bus that says it keeps events nowhere but
+    // its own process's heap (`stored: false`, the memory bus) is one this process alone can ever
+    // publish into: a wait on it would sit for its 24 h timeout and then resolve `undefined`,
+    // silent because nothing is written before the timeout. That aging cohort is refused here,
+    // outside `isLocal()`, where a worker in another process publishes the event being waited on.
+    // `=== false`, never `!stored`: only a bus that SAYS it is not stored is refused, so a stored
+    // bus, and every wait under `isLocal()` (dev and test), park and resolve exactly as they did.
+    const bus = core.events as EventBus | undefined;
+    if (bus?.stored === false && !isLocal({ fallback: 'production' })) {
+      throw new DriverUnavailableError({
+        driver: 'event bus',
+        cause:
+          "step.waitForEvent was asked on the in-memory event bus, which keeps every event in ONE process's heap: an event published by another process can never reach it, so this wait is the aging cohort, parked to its 24 h timeout and then resolving undefined, silent because nothing is written before the timeout. Cross-process waits need the stored bus",
+        fix: 'export const runtime = { eventBus: postgresEventBus({ executor }) }   # apps/<app>/runtime.ts; or delete that line: x dev and the served roles install it; or pass events: postgresEventBus({ executor }) to executeJob()',
+      });
+    }
 
     const at = core.now();
     // A NEW wait is stamped by the bus, whose clock stamps every `publishedAt` it is compared

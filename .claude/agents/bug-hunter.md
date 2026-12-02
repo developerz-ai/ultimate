@@ -39,6 +39,12 @@ under Falsified and move on.
 - prototype-chain walks on user input (`Object.hasOwn` is the discriminator this repo uses)
 - two implementations of one interface answering one call differently — memory vs postgres, local vs
   s3, client vs server. **Driver parity is where this repo's bugs concentrate.**
+- a wait or a cross-process read that trusts the process-local default instead of the driver's
+  stored flag: `step.waitForEvent` on an `EventBus` with `stored === false` parks a run on a heap
+  another process publishes into, so it silently resolves `undefined` at its timeout. Ask what the
+  driver SAYS before the first read, and refuse the local-only bus outside development and test
+  (`packages/jobs/src/steps-wait.ts:66`; one file over, the mirror that got it right:
+  `eventPrompt()` in `packages/scraping/src/event-prompt.ts:71`)
 - exported-but-never-wired code, and documented API that does not exist
 
 ## Method
