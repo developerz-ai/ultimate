@@ -198,9 +198,13 @@ describe('a fence name is literal data in the closer pattern', () => {
     expect(neutraliseFenced(value, [{ start: 0, end: value.length }], [name])).toBe(
       'x<\\/' + name + '>y',
     );
-    // A name that is a pattern (not a literal) would also match this different, shorter tag.
-    const other = 'x</a>y';
-    expect(neutraliseFenced(other, [{ start: 0, end: other.length }], [name])).toBe(other);
+  });
+
+  test('a pipe in a name does not introduce alternatives', () => {
+    const value = '</left|right> </left> </right>';
+    expect(neutraliseFenced(value, [{ start: 0, end: value.length }], ['left|right'])).toBe(
+      '<\\/left|right> </left> </right>',
+    );
   });
 
   test('a fenced value containing backslashes stays literal inside the fence boundary', () => {
@@ -228,10 +232,19 @@ describe('a fence name is literal data in the closer pattern', () => {
     expect(rendered.startsWith('Summarise. Locale `' + String.raw`D:\docs\x` + '`.')).toBe(true);
     expect(inside(rendered, 'post_title')).toBe('\n' + String.raw`C:\path\to` + '\n');
     expect(inside(rendered, 'post_body')).toBe('\nplain\n');
-    // Closers broken, never deleted; hash and template untouched.
-    expect(fenced.template).toContain('<post_body>\n{{body}}\n</post_body>');
-    expect(promptHash({ id: fenced.id, version: fenced.version, template: fenced.template })).toBe(
-      fenced.hash,
+    expect(fenced.template).toBe(
+      [
+        'Summarise. Locale `{{locale}}`.',
+        '<post_title>',
+        '{{title}}',
+        '</post_title>',
+        '<post_body>',
+        '{{body}}',
+        '</post_body>',
+        '## Rules',
+        '- be terse',
+      ].join('\n'),
     );
+    expect(fenced.hash).toBe('1fd31c9b894a2aefd5d7a79513ee7e1b');
   });
 });
