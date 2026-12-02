@@ -33,6 +33,7 @@ export type { Precoding } from './compress-precode';
 export { PRECODERS, PRECODINGS } from './compress-precode';
 export type { HttpConfig, HttpConfigInput } from './config';
 export { defineHttpConfig, MAX_PROXY_HOPS } from './config';
+export { contentDisposition } from './content-disposition';
 export type { ActorView, RequestContext, RequestContextInit } from './context';
 export {
   actorView,

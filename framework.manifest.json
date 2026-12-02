@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "0c44fa340a9c045cca6dc27151fa2b4a9220377191e4e299b883647c8c134d4e",
+  "buildId": "cfc13b7386eba9992b54a3ec795aa59144ec2ee1b8e69e3855898c15e85ef5f2",
   "tiers": {
     "0": [
       "core",
@@ -255,6 +255,11 @@
       "code": "X_ACTION_DEPRECATION_INVALID",
       "owner": "action",
       "at": "packages/action/src/error-titles.ts"
+    },
+    {
+      "code": "X_ACTION_DOWNLOAD_INVALID",
+      "owner": "action",
+      "at": "packages/action/src/error-titles-server.ts"
     },
     {
       "code": "X_ACTION_DUPLICATE",

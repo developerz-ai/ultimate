@@ -896,3 +896,9 @@ Moved 2026-11-09 to hold `packages/action/CLAUDE.md` under its size ceiling; eac
 - **The memory store is bounded; `in-flight` records are the last evicted.** Never an LRU.
 - **`postgresIdempotencyStore` is the shared store** over `@ultimat3/core`'s structural `PgExecutor`; the
   reservation is ONE `insert … on conflict` statement. The CLI boot installs it.
+
+### `meter:` (moved from CLAUDE.md)
+
+Moved 2026-12-02 to hold `packages/action/CLAUDE.md` under its size ceiling; still a rule.
+
+- **`meter:` is drawn ONCE, inside `invoke`, on every surface (`server` too)**, after the policy, before `handle`; under a key only in `beforeRun`, so a replay draws nothing. One conditional increment, never read-then-write. Periods are UTC. `meter-surfaces.test.ts`. Subject: org, else actor, else `job:unattributed` inside a job frame (`inJobFrame()`, `rate-limit-gate.ts` — the limiter's split, one answer), else `anonymous`. `meter-memory.ts` evicts a counter whose period ENDED before a live one, then oldest start.
