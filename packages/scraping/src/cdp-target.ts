@@ -89,9 +89,8 @@ const isStructuralRefusal = (thrown: unknown): boolean =>
 
 /**
  * Serialized page data as a JavaScript literal safe to embed in an `evaluate()` expression.
- * JSON's own escaping leaves `<` and the two line separators raw; a stored key/value is the
- * site's text, so `</script` can end the surrounding script and U+2028/U+2029 can break a line.
- * The escapes decode back to the same characters on the page.
+ * JSON's own escaping leaves `<` and the two line separators raw. Escape them as a source text
+ * guarantee; the escapes decode back to the same characters on the page.
  */
 const escapedLiteral = (text: string): string =>
   text.replaceAll('<', '\\u003c').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');

@@ -29,8 +29,8 @@ const storagePage = (): {
     goto: () => Promise.resolve(undefined),
     content: () => Promise.resolve(''),
     // The page's own engine, standing in for the browser's: the language rule under test (what
-    // an object literal does with `"__proto__"`) is the same in both. `new Function` also PARSES
-    // the expression, so a raw line separator or `</script` in it fails here before any write.
+    // an object literal does with `"__proto__"`) is the same in both. Execution checks that values
+    // round-trip, while assertions on the captured source check that the characters are escaped.
     evaluate: (expression: string) => {
       expressions.push(expression);
       return Promise.resolve(new Function('localStorage', `return ${expression};`)(localStorage));
@@ -108,7 +108,7 @@ describe('unit · restore() writes every stored key back, whatever it is called'
     expect(writes).toHaveLength(1);
     expect(writes[0]).not.toContain('\u2028');
     expect(writes[0]).not.toContain('\u2029');
-    expect(writes[0]).not.toContain('</script');
+    expect(writes[0]).not.toContain('<');
     expect(writes[0]).toContain('\\u003c');
     expect(writes[0]).toContain('\\u2028');
     expect(writes[0]).toContain('\\u2029');
