@@ -208,6 +208,11 @@ const decodeCharacterReferences = (text: string): string =>
   });
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+/** An `xmlns` or `xmlns:prefix` attribute and its quoted value. The backreference closes with the
+ * same quote the value opened with, so a URI that only CONTAINS a namespace cannot borrow another
+ * attribute's closing quote. The captured value is compared to SVG_NAMESPACE by equality. */
+const XMLNS_DECLARATION = /\bxmlns(?::[\w.-]+)?\s*=\s*(["'])(.*?)\1/g;
+
 /** XHTML elements and XSLT output are pages; a DTD's entities can assemble either out of parts. */
 const PAGE_MARKERS = [
   'http://www.w3.org/1999/xhtml',
@@ -228,7 +233,12 @@ const PAGE_MARKERS = [
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
   const scanned = decodeCharacterReferences(text).toLowerCase();
   if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
-  return scanned.includes(SVG_NAMESPACE) ? 'image/svg+xml' : undefined;
+  // Identity, not containment: a URI that merely CONTAINS the SVG namespace is a different
+  // namespace and must not make this document SVG. Compare the whole quoted xmlns value.
+  for (const declaration of scanned.matchAll(XMLNS_DECLARATION)) {
+    if (declaration[2] === SVG_NAMESPACE) return 'image/svg+xml';
+  }
+  return undefined;
 }
 
 function sniffBytes(bytes: Uint8Array, truncated: boolean): string | undefined {

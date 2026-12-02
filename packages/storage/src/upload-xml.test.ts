@@ -71,6 +71,29 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
     expect(upload(body)).toBe('X_STORAGE_TYPE_REJECTED');
   });
 
+  // A namespace is identified by its WHOLE value. A URI that contains the SVG namespace is a
+  // different namespace, so a containment test would turn any data document into executable SVG.
+  test.each([
+    ['unprefixed, single-quoted', "<svg xmlns='http://www.w3.org/2000/svg'/>"],
+    ['prefixed', '<s:svg xmlns:s="http://www.w3.org/2000/svg"/>'],
+    ['character-referenced colon', '<svg xmlns="http&#58;//www.w3.org/2000/svg"/>'],
+  ])('the exact SVG namespace (%s) still sniffs as svg', (_label, body) => {
+    expect(sniffContentType(bytesOf(body))).toBe('image/svg+xml');
+    expect(upload(body)).toBe('X_STORAGE_TYPE_REJECTED');
+  });
+
+  test.each([
+    ['a lookalike URI', 'http://www.w3.org/2000/svg.evil.example'],
+    ['a path prefix', 'http://www.w3.org/2000/svg/extra'],
+  ])('a namespace that only contains the SVG URI (%s) is not svg', (_label, namespace) => {
+    const body = `<doc xmlns="${namespace}"><data/></doc>`;
+    expect(sniffContentType(bytesOf(body))).toBe('text/plain');
+    // Not SVG: the XML policy accepts it as a plain data document instead of refusing it as an
+    // active markup type. A containment check would have sniffed image/svg+xml here.
+    expect(upload(body)).toBe('no-error-thrown');
+    expect(upload(body, 'text/xml')).toBe('no-error-thrown');
+  });
+
   // Zero padding is legal in an XML character reference and a browser decodes it, so a scan that
   // capped the digit count read `&#x000000003a;` as text while the parser read `:`.
   test.each([
