@@ -3,8 +3,11 @@
 // signing out everywhere else and disabling an account each remove the devices they took — before
 // the sessions are deleted, so a failure here fails the revocation instead of leaving a device on.
 //
-// The two sweeps that never name a user (`revokeOrgSessions`, `revokeSessionsCreatedBefore`) are
-// not acted on: a stored device knows its holder and its session, neither an org nor an instant.
+// `revokeOrgSessions` names its members, and each one's devices go. `revokeSessionsCreatedBefore`
+// names no user and no session, and a stored device records neither its session's creation nor an
+// org: its devices stay until their holder's next sign-out. An expired session's devices go when
+// the expired cookie is presented again (`authenticate`); a cookie never presented again ends
+// nothing this listener hears.
 
 import type { SessionEvent, SessionEventListener } from '@ultimat3/auth';
 import { mapBounded } from '@ultimat3/core';
@@ -48,6 +51,12 @@ export function pushSessionListener(store: PushSubscriptionStore): SessionEventL
       case 'rotated':
         return await move(store, event);
       case 'ended-for-org':
+        await mapBounded(
+          event.userIds,
+          (actorId) => removeFor(store, { actorId, keepSessionId: null }),
+          { width: 4 },
+        );
+        return;
       case 'ended-before':
         return;
     }

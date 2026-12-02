@@ -14,6 +14,7 @@ import {
   disableUser,
   logout,
   memoryAuthAdapter,
+  revokeOrgSessions,
   revokeOtherSessions,
   revokeSession,
   rotateSession,
@@ -79,6 +80,8 @@ interface World {
   readonly store: PushSubscriptionStore;
   /** Endpoints the stub push service was POSTed to, in order. */
   readonly posted: string[];
+  /** What `installWebPush` answered. */
+  readonly release: () => void;
   signIn(): Promise<{ readonly token: string; readonly id: string; readonly actor: Actor }>;
   subscribe(actor: Actor, device: string): Promise<void>;
   /** The endpoints one notification to ana reaches. */
@@ -99,7 +102,7 @@ async function world(store: PushSubscriptionStore): Promise<World> {
   });
   await adapter.updateUser('ana', { permissions: ['push:subscribe'] });
   const posted: string[] = [];
-  await installWebPush({
+  const release = await installWebPush({
     store,
     keys: DEV_VAPID_KEYS,
     subject: 'mailto:ops@example.test',
@@ -118,6 +121,7 @@ async function world(store: PushSubscriptionStore): Promise<World> {
     auth,
     store,
     posted,
+    release,
     async signIn() {
       const issued = await createSession(auth.sessions, { userId: 'ana' });
       return {
@@ -220,14 +224,18 @@ describe.each(STORES)('unit · a push device and its sign-in, over %s', (_, make
 });
 
 describe('unit · the session listener and the runtime', () => {
-  test('a released runtime no longer hears sign-outs', async () => {
-    const store = memoryPushSubscriptionStore();
-    const w = await world(store);
-    const laptop = await w.signIn();
-    await w.subscribe(laptop.actor, 'laptop');
-    resetWebPush();
-    expect(await logout(w.auth, laptop.token)).toBe(true);
-    expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([`${HOST}/laptop`]);
+  test('the release installWebPush answered stops hearing sign-outs, and so does a reset', async () => {
+    for (const stop of ['release', 'reset'] as const) {
+      const store = memoryPushSubscriptionStore();
+      const w = await world(store);
+      const laptop = await w.signIn();
+      await w.subscribe(laptop.actor, 'laptop');
+      if (stop === 'release') w.release();
+      else resetWebPush();
+      expect(await logout(w.auth, laptop.token)).toBe(true);
+      expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([`${HOST}/laptop`]);
+      resetActions();
+    }
   });
 
   test('an actor with no session stores a device with no session', async () => {
@@ -236,6 +244,15 @@ describe('unit · the session listener and the runtime', () => {
     const { sessionId: _, ...sessionless } = laptop.actor;
     await w.subscribe(sessionless as Actor, 'laptop');
     const [row] = await w.store.listFor('ana');
+    expect(row?.endpoint).toBe(`${HOST}/laptop`);
     expect(row !== undefined && 'sessionId' in row).toBe(false);
+  });
+
+  test("an org sweep removes every member's devices", async () => {
+    const w = await world(memoryPushSubscriptionStore());
+    const laptop = await w.signIn();
+    await w.subscribe(laptop.actor, 'laptop');
+    expect(await revokeOrgSessions(w.auth, 'o1', 'IR')).toBe(1);
+    expect(await w.devices()).toEqual([]);
   });
 });

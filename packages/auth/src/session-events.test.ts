@@ -102,16 +102,71 @@ describe('session events', () => {
     ]);
   });
 
-  test('the two sweeps announce the org and the instant they delete by', async () => {
-    const { auth } = await setup();
+  test('the org sweep names its members, the cutoff sweep a copy of its instant, and each deletes only its own', async () => {
+    const { auth, adapter, clock } = await setup();
+    await adapter.createUser({
+      id: 'bob',
+      email: 'bob@corp.test',
+      passwordHash: null,
+      orgId: 'org-2',
+      roles: [],
+      createdAt: new Date(START),
+    });
+    await createSession(auth.sessions, { userId: 'alice' });
+    await createSession(auth.sessions, { userId: 'bob' });
+    const live: Record<string, number>[] = [];
+    const count = async () => ({
+      alice: (await adapter.listSessions('alice')).length,
+      bob: (await adapter.listSessions('bob')).length,
+    });
+    // What each listener saw still standing: it runs before the delete.
+    releases.push(onSessionEvent(async () => void live.push(await count())));
     const events = heard();
-    const before = new Date(START);
-    await revokeOrgSessions(auth, 'org-1', 'IR');
-    await revokeSessionsCreatedBefore(auth, before, 'secret rotated');
+    expect(await revokeOrgSessions(auth, 'org-1', 'IR')).toBe(1);
+    expect(await count()).toEqual({ alice: 0, bob: 1 });
+
+    clock.advance(1_000);
+    const later = await createSession(auth.sessions, { userId: 'bob' });
+    const before = new Date(START + 1);
+    expect(await revokeSessionsCreatedBefore(auth, before, 'secret rotated')).toBe(1);
+    expect((await adapter.listSessions('bob')).map((row) => row.id)).toEqual([later.session.id]);
+
     expect(events).toEqual([
-      { kind: 'ended-for-org', orgId: 'org-1' },
+      { kind: 'ended-for-org', orgId: 'org-1', userIds: ['alice'] },
       { kind: 'ended-before', before },
     ]);
+    expect(live).toEqual([
+      { alice: 1, bob: 1 },
+      { alice: 0, bob: 2 },
+    ]);
+    // A listener rewriting its copy moves no cutoff.
+    const event = events[1];
+    if (event?.kind !== 'ended-before') return expect.unreachable('no ended-before event');
+    expect(event.before).not.toBe(before);
+  });
+
+  test('a rotation whose listener throws keeps the old session and leaves no replacement', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+    releases.push(
+      onSessionEvent(() => {
+        throw authWriteFailed('moveSession', 'a listener');
+      }),
+    );
+    await expect(rotateSession(auth.sessions, own.session)).rejects.toBeInstanceOf(AuthError);
+    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([own.session.id]);
+  });
+
+  test('of two rotations of one session, the loser ends its replacement and announces it', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+    const events = heard();
+    const first = await rotateSession(auth.sessions, own.session);
+    await expect(rotateSession(auth.sessions, own.session)).rejects.toBeInstanceOf(AuthError);
+    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([first.session.id]);
+    const loser = events[1];
+    if (loser?.kind !== 'rotated') return expect.unreachable('no second rotation announced');
+    expect(events[2]).toEqual({ kind: 'ended', userId: 'alice', sessionId: loser.to });
   });
 
   test('a rotation announces the old id and the new one; a password change ends the others first', async () => {

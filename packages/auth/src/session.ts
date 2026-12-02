@@ -256,10 +256,8 @@ export async function rotateSession(
   session: AuthSession,
   patch?: { readonly mfaSatisfied?: boolean | undefined },
 ): Promise<IssuedSession> {
-  // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
-  // answer resurrected a session revoked between verify and rotate, and let two concurrent
-  // rotations fork one session into two live ones. Only the caller whose delete landed mints S'.
-  if (!(await runtime.store.deleteSession(session.id))) throw sessionUnknown();
+  // S' is minted first so `rotated` is announced while S still stands: a listener that throws (a
+  // push device not moved) leaves S live and S' gone, so the caller retries with what it holds.
   const issued = await createSession(runtime, {
     userId: session.userId,
     ip: session.ip,
@@ -268,14 +266,23 @@ export async function rotateSession(
     createdAt: session.createdAt,
     absoluteExpiresAt: session.absoluteExpiresAt,
   });
-  // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or a
-  // privilege change would orphan it where no sign-out can find it.
-  await announceSessionEvent({
-    kind: 'rotated',
-    userId: session.userId,
-    from: session.id,
-    to: issued.session.id,
-  });
+  const moved = { kind: 'rotated', userId: session.userId, from: session.id } as const;
+  try {
+    // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
+    // a privilege change would orphan it where no sign-out can find it.
+    await announceSessionEvent({ ...moved, to: issued.session.id });
+  } catch (thrown) {
+    await runtime.store.deleteSession(issued.session.id);
+    throw thrown;
+  }
+  // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
+  // answer resurrected a session revoked between verify and rotate, and let two concurrent
+  // rotations fork one session into two live ones. The caller whose delete did not land ends its
+  // S' — and with it what the announce moved there — so only one replacement survives.
+  if (!(await runtime.store.deleteSession(session.id))) {
+    await endSession(runtime.store, issued.session);
+    throw sessionUnknown();
+  }
   return issued;
 }
 

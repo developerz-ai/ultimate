@@ -172,9 +172,11 @@ export const PUSH_SUBSCRIPTION_STORE_CHECKS: readonly PushSubscriptionStoreCheck
       expect(await store.removeForSession({ actorId: s.ana, sessionId: 's1' })).toBe(2);
       expect(await store.listFor(s.ana)).toEqual([s.record('b', s.ana, { sessionId: 's2' })]);
       await store.save(s.record('e', s.ana, { sessionId: 's3' }));
-      expect(await store.removeForSession({ actorId: s.ana, keepSessionId: 's3' })).toBe(1);
+      await store.save(s.record('f', s.ana));
+      expect(await store.removeForSession({ actorId: s.ana, keepSessionId: 's3' })).toBe(2);
       expect(await store.listFor(s.ana)).toEqual([s.record('e', s.ana, { sessionId: 's3' })]);
-      expect(await store.removeForSession({ actorId: s.ana, keepSessionId: null })).toBe(1);
+      await store.save(s.record('g', s.ana));
+      expect(await store.removeForSession({ actorId: s.ana, keepSessionId: null })).toBe(2);
       expect(await store.listFor(s.ana)).toEqual([]);
       expect(await store.listFor(s.ben)).toEqual([s.record('d', s.ben, { sessionId: 's1' })]);
     },

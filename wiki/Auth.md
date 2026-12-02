@@ -67,14 +67,17 @@ user's live API keys. A `passwordHash` change through `updatePrivileges` ends ev
 of that user — all of them when no session of theirs is passed, as in a reset.
 
 **What a sign-in owns ends with it**, `As of 2026-12`. A cookie sign-in's actor carries
-`sessionId` (absent on an api key's, an agent's or a service's). `onSessionEvent(listener)` hears
-every session this package ends or re-ids, BEFORE the delete — a throw fails the revocation and
-leaves the session, so a retry ends both — and answers its release. Events: `ended`
+`sessionId` (auth sets it on no api key's, agent's or service's actor; a constructor keeps one a
+caller passes). `onSessionEvent(listener)` hears every session this package ends or re-ids, BEFORE
+the delete — a throw fails the revocation and leaves the session, so a retry ends both — and answers
+its release. A rotation announces after minting the new session and before deleting the old: a throw
+there deletes the new one and the old one stays. The set is process-wide. Events: `ended`
 `{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
 `revokeUserSessions`, `disableUser`, a password change, a member removed; `null` keeps none),
-`rotated` `{ userId, from, to }` (`rotateSession`), and `ended-for-org` / `ended-before` for the two
-sweeps that name no user. `@ultimat3/pwa` registers one so a push device ends with its sign-in
+`rotated` `{ userId, from, to }` (`rotateSession`), `ended-for-org` `{ orgId, userIds }`
+(`revokeOrgSessions`, every member read just before the delete) and `ended-before` `{ before }`
+(`revokeSessionsCreatedBefore`, a copy of the cutoff; it names no user). `@ultimat3/pwa` registers one so a push device ends with its sign-in
 ([PWA](PWA-And-Offline#push)); an app registers its own for a per-sign-in row of its own.
 
 **A sign-in page is one command**, `As of 2026-11`: `x g sign-in --password` (a native form over

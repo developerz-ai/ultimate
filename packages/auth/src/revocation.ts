@@ -10,7 +10,7 @@ import { logger } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
-import { announceSessionEvent, endUserSessions } from './session-events';
+import { announceSessionEvent, endUserSessions, hasSessionListeners } from './session-events';
 
 /**
  * Every revocation is logged before it runs, with the reason the caller gave. An incident review
@@ -41,7 +41,15 @@ export async function revokeOrgSessions(
   reason: string,
 ): Promise<number> {
   record('revokeOrgSessions', orgId, reason);
-  await announceSessionEvent({ kind: 'ended-for-org', orgId });
+  if (hasSessionListeners()) {
+    // Read only when someone listens: the sweep itself joins through `x_users` in one statement.
+    const members = await auth.adapter.listUsersByOrg(orgId, { includeDisabled: true });
+    await announceSessionEvent({
+      kind: 'ended-for-org',
+      orgId,
+      userIds: members.map((member) => member.id),
+    });
+  }
   return await auth.adapter.deleteSessionsForOrg(orgId);
 }
 
@@ -56,7 +64,7 @@ export async function revokeSessionsCreatedBefore(
   reason: string,
 ): Promise<number> {
   record('revokeSessionsCreatedBefore', before.toISOString(), reason);
-  await announceSessionEvent({ kind: 'ended-before', before });
+  await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
   return await auth.adapter.deleteSessionsCreatedBefore(before);
 }
 

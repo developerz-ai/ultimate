@@ -5,6 +5,12 @@
 //
 // A listener runs BEFORE the delete it announces: when it throws, the session is still there and
 // the call that ended it fails, so retrying it ends both — never a session gone and a device left.
+// `rotateSession` announces after minting the replacement and before deleting the old id; a throw
+// there deletes the replacement instead, so the old session is what survives.
+//
+// The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
+// one push store per process): a process running two `defineAuth` over two user tables whose ids
+// collide hears both, and its listeners must tell them apart themselves.
 
 import type { SessionStore } from './adapter';
 
@@ -15,9 +21,10 @@ import type { SessionStore } from './adapter';
  * - `ended-for-user`: every session of the user but `keepSessionId` (`null`: every one) —
  *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, a member removed.
  * - `rotated`: `rotateSession` gave the session a new id; what hung off `from` belongs to `to`.
- * - `ended-for-org`, `ended-before`: the two sweeps that delete in one statement without naming the
- *   users (`revokeOrgSessions`, `revokeSessionsCreatedBefore`). Announced so a listener holding its
- *   own copy of the org or the instant can act on it.
+ * - `ended-for-org`: `revokeOrgSessions`, with `userIds`, every member (disabled ones included) as
+ *   `listUsersByOrg` read them just before the delete: each one's sessions all end.
+ * - `ended-before`: `revokeSessionsCreatedBefore`, which deletes by creation instant without naming
+ *   a user or a session. `before` is a copy; the cutoff the delete uses is the caller's.
  */
 export type SessionEvent =
   | { readonly kind: 'ended'; readonly userId: string; readonly sessionId: string }
@@ -32,7 +39,11 @@ export type SessionEvent =
       readonly from: string;
       readonly to: string;
     }
-  | { readonly kind: 'ended-for-org'; readonly orgId: string }
+  | {
+      readonly kind: 'ended-for-org';
+      readonly orgId: string;
+      readonly userIds: readonly string[];
+    }
   | { readonly kind: 'ended-before'; readonly before: Date };
 
 export type SessionEventListener = (event: SessionEvent) => void | Promise<void>;

@@ -114,11 +114,12 @@ export interface Actor {
   readonly locale?: string | undefined;
   readonly tz?: string | undefined;
   /**
-   * The id of the sign-in session this request authenticated with — set by `@ultimat3/auth` for a
-   * user signed in by cookie, absent for every other actor (an api key, an agent, a service, a
-   * test's `userActor`). Not a credential: it is the public half of the cookie, the id a device list
-   * and `revokeSession` already name. What a sign-in OWNS hangs off it — a push device is removed
-   * when this session ends.
+   * The id of the sign-in session this request authenticated with. `@ultimat3/auth` sets it on the
+   * actor of a cookie sign-in (`authenticate`, `login`, `completeMfa`, a link, passkey or OAuth
+   * sign-in) and on no other actor it builds — an api key's, an agent's, a service's. The
+   * constructors keep an explicit value, as a test passing one wants. Not a credential: it is the
+   * public half of the cookie, the id a device list and `revokeSession` already name. What a
+   * sign-in OWNS hangs off it — a push device is removed when this session ends.
    */
   readonly sessionId?: string | undefined;
 }
