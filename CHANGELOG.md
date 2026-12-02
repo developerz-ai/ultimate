@@ -16,7 +16,7 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
-| [31.63.0](docs/changelog/31.63.0.md) | 2026-12-02 | **A push device belongs to the sign-in that made it:** `pushSubscribe()` records the session, and signing out, revoking a session or disabling the account removes that session's devices through `@ultimat3/auth`'s new `onSessionEvent`; a rotation moves them. |
+| [31.63.0](docs/changelog/31.63.0.md) | 2026-12-02 | **A push device belongs to the sign-in that made it:** `pushSubscribe()` records the session of a cookie sign-in (an actor with no session stores none), and signing out, revoking a session or disabling the account removes that session's devices through `@ultimat3/auth`'s new `onSessionEvent`; a rotation moves them. |
 | [31.62.0](docs/changelog/31.62.0.md) | 2026-12-02 | **A split surface can answer an unlocated call with the app's own refusal:** `split.miss` on a `'meta-split'` surface is asked when `{ resource, action }` locates nothing the caller can see; returning keeps the hidden not-found, a thrown coded error becomes the answer. |
 | [31.61.1](docs/changelog/31.61.1.md) | 2026-12-02 | **Validators are per request:** a declared read's ETag now hashes the request target as well as the actor and the body, so a validator for one input never revalidates another. |
 | [31.61.0](docs/changelog/31.61.0.md) | 2026-12-02 | **Server code hears channel events:** `subscribeChannelEvents` and `nextChannelEvent` in `@ultimat3/realtime/server` read a channel on the bus the boot installed, from any process, at most once. |
