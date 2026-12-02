@@ -57,6 +57,35 @@ describe('unit · the two directions of a branch name', () => {
     expect(branchNameOf('postly')).toBeNull();
   });
 
+  test('the first marker wins, and a marker with no suffix is not a branch', () => {
+    // The question is about any database on the server, not one named source: the first marker
+    // splits `a_branch_b` and `analytics_branch_feat` into the name a reader is handed.
+    expect(branchNameOf('postly_branch_a_branch_b')).toBe('a_branch_b');
+    expect(branchNameOf('postly_branch_')).toBeNull();
+    expect(branchNameOf('_branch_')).toBeNull();
+    expect(branchNameOf('postly')).toBeNull();
+  });
+
+  test('a long name with many markers is split once, not scanned per marker', () => {
+    // The old `/_branch_(.+)$/` walk backtracked once for every marker whose line ended early.
+    // This input has thousands of them, so restoring that walk blows the test deadline while the
+    // first-occurrence split answers immediately. `([\s\S]+)` is the same first-marker,
+    // all-remainder read written as a linear oracle, so the expected value is not copied from the
+    // function under test.
+    const pieces: string[] = [];
+    for (let i = 0; i < 5000; i++) pieces.push(`_branch_${'x'.repeat(400)}\n`);
+    const database = `postly${pieces.join('')}`;
+    const oracle = (value: string): string | null => /_branch_([\s\S]+)$/.exec(value)?.[1] ?? null;
+
+    expect(database.length).toBeGreaterThan(2_000_000);
+    expect(branchNameOf(database)).toBe(oracle(database));
+    expect(branchNameOf(database)).toStartWith(`x${'x'.repeat(399)}\n`);
+    // Same answer on a single long marker, where the old regex was linear and can serve as an
+    // oracle directly: the split is byte-for-byte the suffix, not a truncated or escaped copy.
+    const single = `postly_branch_${'x'.repeat(100_000)}`;
+    expect(branchNameOf(single)).toBe(/_branch_(.+)$/.exec(single)?.[1] ?? null);
+  });
+
   test('asked of ONE source, a name is the exact inverse of the database it names', () => {
     // What `list` shows is what `delete` derives its target from, so the two must be inverses or the
     // listing is a set of names the command cannot act on.
