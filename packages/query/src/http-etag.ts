@@ -6,13 +6,18 @@ import { notModified, PRIVATE_REVALIDATE, type UltimateRequest } from '@ultimat3
 import { readAuthority } from './cache';
 
 /**
- * `"<sha-256, base64url>"` over the actor's authority and the body. The authority is in the hash so
- * one actor's validator never confirms that another's rows are unchanged: two callers seeing the
- * same bytes still hold two validators.
+ * `"<sha-256, base64url>"` over the actor's authority, the request target and the body. The
+ * authority is in the hash so one actor's validator never confirms that another's rows are
+ * unchanged: two callers seeing the same bytes still hold two validators. The target (method, path
+ * and query string, so the read's input) is in it for the same reason across inputs: one caller's
+ * validator for one tenant's or one project's answer never confirms another's, even when the two
+ * answers are the same bytes.
  */
-function etagOf(authority: string, body: ArrayBuffer): string {
+function etagOf(authority: string, target: string, body: ArrayBuffer): string {
   const hasher = new Bun.CryptoHasher('sha256');
   hasher.update(authority);
+  hasher.update('\0');
+  hasher.update(target);
   hasher.update('\0');
   hasher.update(body);
   return `"${hasher.digest('base64url')}"`;
@@ -29,7 +34,8 @@ export async function withValidator(
 ): Promise<Response> {
   if (response.status !== 200) return response;
   const body = await response.arrayBuffer();
-  const etag = etagOf(readAuthority(request.ctx.actor, 'actor'), body);
+  const target = `${request.method} ${request.url.pathname}${request.url.search}`;
+  const etag = etagOf(readAuthority(request.ctx.actor, 'actor'), target, body);
   const headers = new Headers(response.headers);
   headers.set('cache-control', PRIVATE_REVALIDATE);
   headers.set('etag', etag);
