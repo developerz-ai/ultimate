@@ -41,7 +41,7 @@ export type {
 } from './action';
 export { action, describeAction, isAction } from './action';
 export type { ActionAnswer, ActionAnswerIssue } from './action-answer';
-export { ACTION_ANSWER_COOKIE, useActionAnswer } from './action-answer';
+export { ACTION_ANSWER_COOKIE, useActionAnswer, useSubmissionId } from './action-answer';
 export type { ActionDecide, ActionDecision, ActionRowDenial } from './action-decide';
 export type {
   ActionDecideArgs,

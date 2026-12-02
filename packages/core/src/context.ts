@@ -69,6 +69,12 @@ export interface ServiceBag {
   readonly [service: string]: unknown;
 }
 
+/** What a context knows of the native form submission it answers. */
+export interface SubmissionFacts {
+  /** 12 base64url characters, minted per post: two tabs' posts never share one. */
+  readonly id: string;
+}
+
 /**
  * Every member the FRAMEWORK sets on a context — core's `Ctx` with the app's `CtxServices`
  * augmentation removed. It exists because a framework function cannot type-check an object literal
@@ -108,6 +114,15 @@ export interface CtxFacts {
    * job, a task and a CLI command, none of which has a caller waiting on a socket.
    */
   readonly deadlineAt: number | null;
+  /**
+   * The native form submission this call answers. When the post lands on a path on this site, it
+   * is the same id the redirect carries as `?x_answer=<id>`, that names the flash cookie, and that
+   * a page reads with `useSubmissionId()` (`@ultimat3/action`); a landing on another origin carries
+   * neither, so only the handler and `native.refusal` see the id then. Key per-submission app state (a typed-values echo) to it. Absent, as a
+   * key, for a JSON, MCP or job call, and for any call that is not a browser's own form post to an
+   * action declaring `native`.
+   */
+  readonly submission?: SubmissionFacts;
   /** Late-bound services, for anything not worth a type augmentation. */
   readonly services: ServiceBag;
 }
@@ -132,6 +147,8 @@ export interface CtxInit {
   readonly signal?: AbortSignal | undefined;
   /** Epoch ms. `@ultimat3/http`'s `startDeadline` is the one production writer. */
   readonly deadlineAt?: number | undefined;
+  /** See `CtxFacts.submission`. Written by `@ultimat3/action`'s native answer, and by nothing else. */
+  readonly submission?: SubmissionFacts | undefined;
   readonly services?: ServiceBag | undefined;
   /**
    * `false` installs no `defineService` factory — only `services` — and leaves the registered
@@ -178,6 +195,9 @@ export function ctxOf(init: CtxInit = {}): Ctx {
     logger: base.child({ requestId, traceId: trace }),
     signal: init.signal ?? neverAborted,
     deadlineAt: screenDeadline(init.deadlineAt),
+    // A key only when there is a submission: an absent one reads `undefined` and is not `in` the
+    // context, which an exactOptionalPropertyTypes consumer and a JSON dump both rely on.
+    ...(init.submission === undefined ? {} : { submission: Object.freeze({ ...init.submission }) }),
   };
   // A registered service (`defineService`) closes over the ctx it is built for — actor, clock,
   // tz — so it has to run HERE, against this exact call's fields, rather than once at boot and
@@ -344,6 +364,9 @@ function derivedContext(
     logger: patch.logger ?? parent.logger,
     deadlineAt: lifetime.deadlineAt,
     signal: lifetime.signal,
+    // The same submission unless the scope names its own: work derived inside a native post (an
+    // impersonated step, a `runToCompletion`) is still answering that post.
+    submission: patch.submission ?? parent.submission,
     services: { ...carried, ...(patch.services ?? {}) },
   });
   parents.set(child, parent);

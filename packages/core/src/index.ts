@@ -266,6 +266,7 @@ export type {
   CtxPatch,
   CtxServices,
   ServiceBag,
+  SubmissionFacts,
 } from './context';
 export {
   abandonment,

@@ -195,4 +195,55 @@ describe('unreleasedCheck, over a real repository', () => {
     await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
     expect((await unreleasedCheck(dir, {})).finding?.cause).toContain('no origin/main');
   });
+
+  /**
+   * A checkout whose `origin` remote has `main` but whose `origin/main` remote-tracking
+   * ref was never fetched: a CI depth-1 checkout whose `fetch-base` step was skipped.
+   */
+  async function repoWithOrigin(): Promise<string> {
+    const origin = trees.make('changelog-origin-');
+    await git(origin, 'init', '-q', '-b', 'main');
+    await Bun.write(`${origin}/CHANGELOG.md`, EMPTY);
+    await Bun.write(`${origin}/packages/cache/src/bus.ts`, 'export const a = 1;\n');
+    await git(origin, 'add', '.');
+    await git(origin, 'commit', '-q', '-m', 'origin base');
+    await Bun.write(`${origin}/packages/cache/src/bus.ts`, 'export const a = 2;\n');
+    await git(origin, 'add', '.');
+    await git(origin, 'commit', '-q', '-m', 'origin tip');
+
+    const dir = trees.make('changelog-unreleased-no-origin-');
+    await git(dir, 'clone', '-q', '--depth=1', `file://${origin}`, '.');
+    await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
+    return dir;
+  }
+
+  test('origin/main missing but fetchable: a clean checkout diffs against main instead of refusing', async () => {
+    const dir = await repoWithOrigin();
+    const commands: string[][] = [];
+    const result = await unreleasedCheck(dir, {}, async (command, options) => {
+      commands.push([...command]);
+      return run(command, options);
+    });
+    expect(result.finding).toBeUndefined();
+    expect(commands).toContainEqual([
+      'git',
+      'fetch',
+      '--depth=1',
+      '--no-tags',
+      'origin',
+      '+refs/heads/main:refs/remotes/origin/main',
+    ]);
+  });
+
+  test('origin/main missing but fetchable: a shipped source change with no line still raises', async () => {
+    const dir = await repoWithOrigin();
+    await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 3;\n');
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'shipped change');
+    const result = await unreleasedCheck(dir, {});
+    expect(result.finding?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    expect(result.finding?.cause).toContain('packages/cache/src/bus.ts');
+    expect(result.finding?.fix).toStartWith('git diff --name-only origin/main');
+    expect(result.blocking).toBe(false);
+  });
 });

@@ -31,6 +31,20 @@ describe('unit · frameFile reads every frame shape', () => {
     );
   });
 
+  test('a frame after a line break is read from its own line, with or without a location', () => {
+    expect(frameFile('Error\n    at f (/app/a.mts:1:2)\n')).toBe('/app/a.mts');
+    expect(frameFile('at /app/b.cts')).toBe('/app/b.cts');
+    expect(frameFile('at /app/c.ts:1:2:3')).toBeUndefined();
+  });
+
+  test('hostile text costs linear time', () => {
+    for (const text of ['at ('.repeat(30_000), `at ${'/'.repeat(30_000)}`, ' /a'.repeat(30_000)]) {
+      const started = performance.now();
+      expect(frameFile(text)).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
+
   test('a frame naming no source file answers undefined', () => {
     expect(frameFile('unknown site')).toBeUndefined();
     expect(frameFile('at native code')).toBeUndefined();

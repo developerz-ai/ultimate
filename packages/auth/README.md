@@ -937,6 +937,49 @@ rather than an actor calls the same read: `verifySessionWithUser(auth.sessions, 
 answers `{ session, user }` (`user: null` when the session outlived its user — delete the session and
 refuse), one join on an adapter with `getSessionWithUser`, else `verifySession` then `findUserById`.
 
+An app that needs rows of its own beside the session (the memberships its actor is built from)
+reads them in the same statement and passes that read as a fourth argument. It selects
+`SESSION_WITH_USER_COLUMNS` (every column aliased `s_*` or `u_*`, so alias your own apart) over
+`x_sessions s left join x_users u on u.id = s.user_id`, and reads the row with `sessionWithUserOf`:
+
+```ts
+import {
+  type Auth,
+  SESSION_WITH_USER_COLUMNS,
+  sessionWithUserOf,
+  verifySessionWithUser,
+} from '@ultimat3/auth';
+import { type DbClient, sql } from '@ultimat3/db';
+
+type Row = Readonly<Record<string, unknown>>;
+
+// `client` is the one the adapter was built over (`postgresAuthAdapter(client)`), so the read
+// finds the sessions the adapter wrote.
+export async function sessionWithOrgs(auth: Auth, client: DbClient, token: string) {
+  let rows: readonly Row[] = [];
+  const { session, user } = await verifySessionWithUser(
+    auth.sessions,
+    auth.adapter,
+    token,
+    async (id) => {
+      rows = await client.query<Row>(sql`
+        select ${SESSION_WITH_USER_COLUMNS}, m.org_id as m_org_id
+          from x_sessions s left join x_users u on u.id = s.user_id
+          left join memberships m on m.user_id = s.user_id
+         where s.id = ${id}`);
+      return rows[0] === undefined ? null : sessionWithUserOf(rows[0]);
+    },
+  );
+  // `rows` may be trusted only now: the session was admitted above.
+  // A person with no membership still has one row, its `m_org_id` null.
+  const orgIds = rows.map((row) => row['m_org_id']).filter((id) => id !== null);
+  return { session, user, orgIds };
+}
+```
+
+The builtin adapter's own `getSessionWithUser` selects the same list, so the two never drift.
+Nothing the read returns is handed back before the session is admitted.
+
 **Revocation is unaffected, and deliberately so.** `authenticate` re-reads the *user* row on every
 request — in that same join — so a revoked role takes effect on the very next one with no token-expiry lag — a better
 property than any claims-in-a-JWT design. Throttling the session write is safe; caching the user

@@ -1,12 +1,13 @@
 /**
  * `docs` — recipes for clients that ignore resources: `{}` lists (JSON, or a text map grouped by
  * section), `{ name }` / `{ uri }` reads one, `{ q }` inlines the best match or names the nearest.
- * Gated per recipe by the tools it names, so hidden and unknown are one not-found; a caller's own
- * recipes are marked `source: 'caller'`.
+ * Gated per recipe by the tools it names, so hidden and unknown are one miss (an error, or with
+ * `miss: 'closest'` the nearest URIs); a caller's own recipes are marked `source: 'caller'`.
  */
 
 import { renderCauseValue, UltimateError } from '@ultimat3/core';
 import { MAX_QUERY_LENGTH, rankRecipes } from './recipe-search';
+import type { RecipeTarget } from './recipe-target';
 import type { McpRecipe } from './recipes';
 import {
   assertSection,
@@ -20,6 +21,8 @@ import {
 import type { AnyMcpTool, McpCaller, McpToolResult } from './registry';
 
 export const DOCS_TOOL = 'docs';
+/** How many URIs a missed `docs({ name })` / `docs({ uri })` offers. */
+const CLOSEST = 3;
 
 /** A caller's own recipes, asked per call — a tenant's runbooks beside the app's. */
 export type ExtraRecipes = (
@@ -36,6 +39,12 @@ export interface DocsToolOptions {
    * text, one `# <section>` heading per section, then one `<uri>  <title>` line per recipe.
    */
   readonly index?: 'json' | 'map';
+  /**
+   * A `{ name }` / `{ uri }` miss. `'error'` (default): `X_MCP_TOOL_UNKNOWN`, pointing at `docs({})`.
+   * `'closest'`: a text answer, `No doc at that URI. Closest:` (`No doc named "<name>".` for a
+   * name) with up to three URIs this caller can read, then `Full list: docs({})`.
+   */
+  readonly miss?: 'error' | 'closest';
 }
 
 /** One recipe this caller may follow, and where it came from. */
@@ -48,10 +57,9 @@ export interface SourcedRecipe {
 export async function recipesFor(
   recipes: readonly McpRecipe[],
   extra: ExtraRecipes | undefined,
-  catalog: readonly AnyMcpTool[],
+  target: RecipeTarget,
   caller: McpCaller,
 ): Promise<readonly SourcedRecipe[]> {
-  const tools = new Map(catalog.map((tool) => [tool.name, tool]));
   const taken = new Set(recipes.map(uriOf));
   const own = extra === undefined ? [] : await extra(caller);
   for (const recipe of own) assertSection(recipe);
@@ -60,12 +68,12 @@ export async function recipesFor(
     ...own
       .filter((recipe) => !taken.has(uriOf(recipe)))
       .map((recipe) => ({ recipe, source: 'caller' as const })),
-  ].filter((entry) => recipeVisible(entry.recipe, tools, caller));
+  ].filter((entry) => recipeVisible(entry.recipe, target, caller));
 }
 
 export function recipesTool(
   recipes: readonly McpRecipe[],
-  catalog: () => readonly AnyMcpTool[],
+  target: () => RecipeTarget,
   extra?: ExtraRecipes,
   options: DocsToolOptions = {},
 ): AnyMcpTool {
@@ -98,7 +106,7 @@ export function recipesTool(
     annotations: { readOnlyHint: true },
     destructive: false,
     async handle(args, caller: McpCaller): Promise<McpToolResult> {
-      const visible = await recipesFor(recipes, extra, catalog(), caller);
+      const visible = await recipesFor(recipes, extra, target(), caller);
       const named =
         typeof args['name'] === 'string'
           ? args['name']
@@ -108,7 +116,10 @@ export function recipesTool(
       if (named !== undefined) {
         const uri = uriOfKey(named);
         const found = visible.find((entry) => uriOf(entry.recipe) === uri);
-        if (found === undefined) throw notFound(named);
+        if (found === undefined) {
+          if (options.miss !== 'closest') throw notFound(named);
+          return text(missed(visible, named, typeof args['name'] === 'string'));
+        }
         return text(renderRecipe(found.recipe));
       }
       if (typeof args['q'] === 'string' && args['q'].trim() !== '') {
@@ -126,6 +137,9 @@ const row = (entry: SourcedRecipe) => ({
   description: entry.recipe.description,
   uri: uriOf(entry.recipe),
   source: entry.source,
+  ...(entry.source === 'caller' && entry.recipe.label !== undefined
+    ? { label: entry.recipe.label }
+    : {}),
 });
 
 /** A line-per-entry answer: a title's own line breaks would split its entry. */
@@ -134,7 +148,9 @@ const oneLine = (title: string): string =>
     /[\r\n\v\f\u0085\u2028\u2029]/.test(space) ? ' ' : space,
   );
 
-const yours = (entry: SourcedRecipe): string => (entry.source === 'caller' ? ' (yours)' : '');
+/** A caller's own recipe is marked `(yours)`, or by the label its source gave it. */
+const yours = (entry: SourcedRecipe | undefined): string =>
+  entry?.source === 'caller' ? ` (${oneLine(entry.recipe.label ?? 'yours')})` : '';
 
 /** Sections in first-seen order, each its `<uri>  <title>` lines: no tables, no nesting. */
 function renderMap(visible: readonly SourcedRecipe[]): string {
@@ -150,13 +166,13 @@ function renderMap(visible: readonly SourcedRecipe[]): string {
 
 /** The best match inlined, with the runners-up named; a miss names the nearest instead. */
 function answerQuery(visible: readonly SourcedRecipe[], q: string): string {
-  const sources = new Map(visible.map((entry) => [uriOf(entry.recipe), entry.source]));
+  const sources = new Map(visible.map((entry) => [uriOf(entry.recipe), entry]));
   const { matches, nearest } = rankRecipes(
     visible.map((entry) => entry.recipe),
     q,
   );
   const line = (recipe: McpRecipe) =>
-    `- docs({ name: '${recipeKey(recipe)}' }) — ${oneLine(recipe.title)}${sources.get(uriOf(recipe)) === 'caller' ? ' (yours)' : ''}`;
+    `- docs({ name: '${recipeKey(recipe)}' }) — ${oneLine(recipe.title)}${yours(sources.get(uriOf(recipe)))}`;
   const [best, ...rest] = matches;
   if (best !== undefined) {
     const related = rest.slice(0, 4);
@@ -179,3 +195,24 @@ function notFound(name: string): UltimateError {
     callerFix: 'docs({})   # lists the recipes this caller can follow',
   });
 }
+
+/**
+ * `miss: 'closest'`: a miss is an answer, not an error — the closest URIs this caller can read, then the full list.
+ * Ranked over the visible recipes only, so hidden and unknown are one answer and nothing is probed.
+ */
+function missed(visible: readonly SourcedRecipe[], asked: string, byName: boolean): string {
+  const head = byName ? `No doc named ${JSON.stringify(asked)}.` : 'No doc at that URI.';
+  const { matches, nearest } = rankRecipes(
+    visible.map((entry) => entry.recipe),
+    asked.replace(/^docs:\/\//, ''),
+  );
+  const closest = (matches.length > 0 ? matches : nearest).slice(0, CLOSEST);
+  if (closest.length === 0) return `${head}\nFull list: docs({})\n`;
+  const lines = closest.map(
+    (recipe) => `- ${uriOf(recipe)}  ${oneLine(recipe.title)}${yours(sourced(visible, recipe))}`,
+  );
+  return `${head} Closest:\n${lines.join('\n')}\nFull list: docs({})\n`;
+}
+
+const sourced = (visible: readonly SourcedRecipe[], recipe: McpRecipe): SourcedRecipe | undefined =>
+  visible.find((entry) => entry.recipe === recipe);

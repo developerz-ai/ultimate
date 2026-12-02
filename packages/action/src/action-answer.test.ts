@@ -15,6 +15,7 @@ import {
   fitAnswer,
   parseActionAnswer,
   useActionAnswer,
+  useSubmissionId,
   withSubmission,
   writeActionAnswer,
 } from './action-answer';
@@ -222,6 +223,46 @@ describe('useActionAnswer', () => {
         withChildContext({ actor: userActor({ id: 'u1' }) }, () => useActionAnswer('createPost')),
       );
     expect(read).toThrow(expect.objectContaining({ code: 'X_NO_REQUEST' }));
+    expect(ctx.headers.getSetCookie()).toEqual([]);
+  });
+});
+
+describe('useSubmissionId', () => {
+  test('is the id the page URL names, read by the page that follows the submission', () => {
+    expect(runWithContext(asCtx(after({}, ID)), () => useSubmissionId())).toBe(ID);
+  });
+
+  test('is the same id useActionAnswer clears the cookie of', () => {
+    const ctx = after({ [ID]: JSON.stringify(refusal) }, ID);
+    runWithContext(asCtx(ctx), () => useActionAnswer());
+    expect(ctx.headers.getSetCookie().join('\n')).toContain(`${ACTION_ANSWER_COOKIE}_${ID}=;`);
+    // On the SAME request, right after the flash was consumed: the id is the URL's, not the cookie's.
+    expect(runWithContext(asCtx(ctx), () => useSubmissionId())).toBe(ID);
+  });
+
+  test('inside a scope derived from the request it is X_NO_REQUEST, as useActionAnswer is', () => {
+    const read = () =>
+      runWithContext(asCtx(after({}, ID)), () =>
+        withChildContext({ actor: userActor({ id: 'u1' }) }, () => useSubmissionId()),
+      );
+    expect(read).toThrow(expect.objectContaining({ code: 'X_NO_REQUEST' }));
+  });
+
+  test('is null for a URL with no id, one that is not an id, and outside a request', () => {
+    expect(runWithContext(asCtx(after({}, null)), () => useSubmissionId())).toBeNull();
+    expect(runWithContext(asCtx(after({}, 'short')), () => useSubmissionId())).toBeNull();
+    expect(
+      runWithContext(ctxOf({ role: 'web', locale: 'en' }), () => useSubmissionId()),
+    ).toBeNull();
+    expect(useSubmissionId()).toBeNull();
+  });
+
+  test('reads the id without clearing anything: a page may ask more than once', () => {
+    const ctx = after({ [ID]: JSON.stringify(refusal) }, ID);
+    runWithContext(asCtx(ctx), () => {
+      expect(useSubmissionId()).toBe(ID);
+      expect(useSubmissionId()).toBe(ID);
+    });
     expect(ctx.headers.getSetCookie()).toEqual([]);
   });
 });
