@@ -139,6 +139,65 @@ describe('timeoutScheduler', () => {
     await nextTick();
     expect(fired).toEqual(['a', 'c']);
   });
+
+  /**
+   * The bound is load-bearing: past a signed 32-bit ms count `setTimeout` arms ~1 ms, so a remote
+   * `reconnect.afterMs` of Infinity or 2^31 would otherwise redial the instant it arrived. Capture
+   * the delay instead of sleeping, and release the timer we arm so it cannot fire after the test.
+   */
+  test('supported delays reach setTimeout unchanged, and out-of-range delays are clamped', () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const delays: number[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms: number) => {
+      delays.push(ms);
+      return realSetTimeout(fn, 0);
+    }) as typeof setTimeout;
+    const MAX_TIMER_MS = 2_147_483_647;
+    try {
+      const cancel = [
+        timeoutScheduler(() => {}, 4_000),
+        timeoutScheduler(() => {}, MAX_TIMER_MS),
+        timeoutScheduler(() => {}, MAX_TIMER_MS + 1),
+        timeoutScheduler(() => {}, Number.POSITIVE_INFINITY),
+        // Non-finite and negative wire values must not arm an immediate/unbounded timer either.
+        timeoutScheduler(() => {}, Number.NaN),
+        timeoutScheduler(() => {}, Number.NEGATIVE_INFINITY),
+        timeoutScheduler(() => {}, -1),
+      ];
+      for (const stop of cancel) stop();
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    expect(delays).toEqual([
+      4_000,
+      MAX_TIMER_MS,
+      MAX_TIMER_MS,
+      MAX_TIMER_MS,
+      MAX_TIMER_MS,
+      MAX_TIMER_MS,
+      0,
+    ]);
+  });
+
+  test('the canceller still clears a clamped timer', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void) => {
+      // Arm the real timer at 0 only so a leak surfaces immediately, then cancel it below.
+      return realSetTimeout(fn, 0);
+    }) as typeof setTimeout;
+    let fired = 0;
+    let cancel = (): void => expect.unreachable('the scheduler armed no timer');
+    try {
+      cancel = timeoutScheduler(() => {
+        fired += 1;
+      }, Number.POSITIVE_INFINITY);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    cancel();
+    await nextTick();
+    expect(fired).toBe(0);
+  });
 });
 
 describe('a budget built on a number that is not a number', () => {
