@@ -136,7 +136,10 @@ export const config = defineRoute({
   // route's declared `reserve` and sizes its loading skeleton to it. Raised 130.5kb → 131kb.
   // measured: 134355 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
   // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 131kb → 131.5kb.
-  budget: { js: '131.5kb' },
+  // measured: 134678 B (2026-12-02; x build --target static) — why: the action barrel the island
+  // imports registers one more error title, `X_ACTION_DOWNLOAD_INVALID` (a native form post
+  // answered with a text file). Raised 131.5kb → 132kb.
+  budget: { js: '132kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });
