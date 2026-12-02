@@ -153,4 +153,6 @@ export const TIER_3_ERROR_STATUS = {
   X_QUERY_LIVE_UNBOUNDED: 500,
   // @ultimat3/action — a queued offline write was replayed under a session that did not queue it
   X_REPLAY_PRINCIPAL_MISMATCH: 409,
+  // @ultimat3/action — a native download answered a file the framework will not send
+  X_ACTION_DOWNLOAD_INVALID: 500,
 } satisfies Readonly<Record<string, number>>;
