@@ -2,7 +2,6 @@
 // what a consent page may show, or the refusal it must show instead. Pure over the client it is
 // handed. An unknown client or an unregistered redirect is SHOWN and never redirected to
 // (RFC 6749 §4.1.2.1); every later refusal goes back to the registered redirect with `iss`.
-// A redirect matches byte for byte, but for the port of a loopback IP one (RFC 8252 §7.3).
 
 import type { ResolvedAuthServerConfig } from './authorization-server-config';
 import type { AuthorizationRequest, AuthServerClient } from './authorization-server-types';
