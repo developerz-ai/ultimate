@@ -88,7 +88,7 @@ describe('@ultimat3/query/client in a browser', () => {
   // `reviveWireDates` refuses a terminal `__proto__` assignment, so a wire-date header cannot mutate
   // an answer's prototype during revival. This is a stated raise, not a new budget: the ceiling
   // moves by the measured growth, 16,186 + 17.
-  test('stays under 16.2 kB minified (16,199 B as of 2026-12-02)', async () => {
+  test('stays under 16.2 kB minified (16,170 B as of 2026-11-16)', async () => {
     const { bytes } = await build(true);
     expect(bytes).toBeLessThan(16_203);
   }, 60_000);
