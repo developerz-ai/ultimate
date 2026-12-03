@@ -19,6 +19,40 @@ export type ReadRequestResult =
 /** RFC 7636 §4.2: 43–128 characters of the unreserved set, base64url of a SHA-256 in practice. */
 const CODE_CHALLENGE = /^[A-Za-z0-9\-._~]{43,128}$/;
 
+/**
+ * `http://127.0.0.1` or `http://[::1]`, an optional port, then the rest. Read off the raw string,
+ * never a parsed URL: nothing is normalised, and userinfo (`http://127.0.0.1:80@evil.test/`) or a
+ * longer host (`http://127.0.0.1.evil.test/`) cannot pass, since the rest starts a path or query.
+ * `localhost` is absent on purpose: a name is resolved by the machine (RFC 8252 §8.3), so it keeps
+ * the exact match.
+ */
+const LOOPBACK_IP_REDIRECT = /^(http:\/\/(?:127\.0\.0\.1|\[::1\]))(?::(\d+))?((?:[/?].*)?)$/s;
+
+interface LoopbackRedirect {
+  readonly origin: string;
+  readonly rest: string;
+}
+
+function loopbackRedirect(uri: string): LoopbackRedirect | null {
+  const match = LOOPBACK_IP_REDIRECT.exec(uri);
+  if (match === null) return null;
+  const [, origin = '', port, rest = ''] = match;
+  if (port !== undefined && Number(port) > 65_535) return null;
+  return { origin, rest };
+}
+
+/** Whether `requested` is in `registered`: exact, or a loopback IP redirect differing only by port. */
+export function isRegisteredRedirect(registered: readonly string[], requested: string): boolean {
+  // Not a secret, so `===`.
+  if (registered.includes(requested)) return true;
+  const asked = loopbackRedirect(requested);
+  if (asked === null) return false;
+  return registered.some((uri) => {
+    const known = loopbackRedirect(uri);
+    return known !== null && known.origin === asked.origin && known.rest === asked.rest;
+  });
+}
+
 /** `redirectUri` plus the params, an existing query kept (RFC 6749 §3.1.2). */
 export function redirectWith(
   redirectUri: string,
@@ -81,8 +115,9 @@ export function screenAuthorization(
   }
   if (client === null) return shown('invalid_client', 'the client is not known to this server');
   const redirectUri = single.get('redirect_uri');
-  // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Not a secret, so `===`.
-  if (redirectUri === undefined || !client.redirectUris.includes(redirectUri)) {
+  // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Only the port of a
+  // loopback IP redirect is free (RFC 8252 §7.3).
+  if (redirectUri === undefined || !isRegisteredRedirect(client.redirectUris, redirectUri)) {
     return shown('invalid_request', 'the redirect_uri is not one this client registered');
   }
   const state = single.get('state') ?? null;
