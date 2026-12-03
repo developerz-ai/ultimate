@@ -111,18 +111,20 @@ describe('readRequest', () => {
     ).rejects.toMatchObject({ code: 'X_AUTH_CONSENT_INVALID' });
   });
 
-  test('a native client on an ephemeral loopback port signs in (RFC 8252 §7.3)', async () => {
+  test.each([
+    ['http://127.0.0.1/callback', 'http://127.0.0.1:49152/callback'],
+    ['http://localhost/callback', 'http://localhost:49152/callback'],
+  ])('a native client on an ephemeral loopback port signs in: %s', async (registered, bound) => {
     const docId = 'https://client.example/oauth/client.json';
     const { server } = await serverFixture({
       fetch: async () =>
         Response.json({
           client_id: docId,
-          redirect_uris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
+          redirect_uris: [registered],
         }),
       resolveHost: async () => ['93.184.216.34'],
     });
     const { verifier, challenge } = pkce();
-    const bound = 'http://127.0.0.1:49152/callback';
     const read = await server.readRequest(
       authorizeUrl(docId, challenge, { redirect_uri: bound, scope: 'read' }),
     );
@@ -139,11 +141,11 @@ describe('readRequest', () => {
         client_id: docId,
       });
     // The exchange names the URI the code was issued for, port and all (RFC 6749 §4.1.3).
-    expect(await redeem('http://127.0.0.1/callback')).toMatchObject({
+    expect(await redeem(registered)).toMatchObject({
       status: 400,
       body: { error: 'invalid_grant' },
     });
-    expect(await redeem('http://127.0.0.1:49153/callback')).toMatchObject({ status: 400 });
+    expect(await redeem(bound.replace('49152', '49153'))).toMatchObject({ status: 400 });
     expect((await redeem(bound)).status).toBe(200);
   });
 
@@ -160,7 +162,9 @@ describe('readRequest', () => {
       'http://127.0.0.1:49152/callback?x=1',
       'http://[::1]:49152/callback',
       'https://127.0.0.1:49152/callback',
-      'http://localhost:49152/callback',
+      'https://localhost:49152/callback',
+      'http://localhost:49152/other',
+      'http://localhost.evil.test:49152/callback',
       'http://127.0.0.1:49152@evil.test/callback',
       'http://127.0.0.1:99999/callback',
     ]) {
@@ -234,11 +238,57 @@ describe('isRegisteredRedirect', () => {
     );
   });
 
-  test('localhost is a name, not a loopback IP: exact match only (RFC 8252 §8.3)', () => {
+  test('an http localhost redirect matches its registration on any port', () => {
     const registered = ['http://localhost/callback'];
     expect(isRegisteredRedirect(registered, 'http://localhost/callback')).toBe(true);
-    expect(isRegisteredRedirect(registered, 'http://localhost:49152/callback')).toBe(false);
-    expect(isRegisteredRedirect(registered, 'http://127.0.0.1:49152/callback')).toBe(false);
+    expect(isRegisteredRedirect(registered, 'http://localhost:49152/callback')).toBe(true);
+    expect(
+      isRegisteredRedirect(['http://localhost:8080/callback'], 'http://localhost:1/callback'),
+    ).toBe(true);
+    expect(isRegisteredRedirect(['http://localhost?a=1'], 'http://localhost:5000?a=1')).toBe(true);
+  });
+
+  test('localhost and a loopback IP never stand in for each other', () => {
+    expect(
+      isRegisteredRedirect(['http://localhost/callback'], 'http://127.0.0.1:49152/callback'),
+    ).toBe(false);
+    expect(isRegisteredRedirect(['http://localhost/callback'], 'http://[::1]:49152/callback')).toBe(
+      false,
+    );
+    expect(isRegisteredRedirect([V4, V6], 'http://localhost:49152/callback')).toBe(false);
+    expect(isRegisteredRedirect([V4], 'http://localhost/callback')).toBe(false);
+  });
+
+  test('a localhost redirect frees the port only: the rest is bytes', () => {
+    const registered = ['http://localhost/callback'];
+    for (const requested of [
+      'http://localhost:49152/other',
+      'http://localhost:49152/callback/',
+      'http://localhost:49152/callback?x=1',
+      'http://localhost:49152/callback#frag',
+      'http://LOCALHOST:49152/callback',
+      'http://localhost.:49152/callback',
+      'http://localhost.evil.test:49152/callback',
+      'http://localhost:49152@evil.test/callback',
+      'http://user@localhost:49152/callback',
+      'http://localhost:65536/callback',
+      'http://localhost:/callback',
+      'https://localhost:49152/callback',
+    ]) {
+      expect(isRegisteredRedirect(registered, requested), requested).toBe(false);
+    }
+    const query = ['http://localhost/callback?a=1&b=2'];
+    expect(isRegisteredRedirect(query, 'http://localhost:49152/callback?a=1&b=2')).toBe(true);
+    expect(isRegisteredRedirect(query, 'http://localhost:49152/callback?b=2&a=1')).toBe(false);
+  });
+
+  test('an https localhost redirect keeps the exact match', () => {
+    const registered = ['https://localhost/callback'];
+    expect(isRegisteredRedirect(registered, 'https://localhost/callback')).toBe(true);
+    expect(isRegisteredRedirect(registered, 'https://localhost:8443/callback')).toBe(false);
+    expect(
+      isRegisteredRedirect(['https://localhost:8443/callback'], 'https://localhost/callback'),
+    ).toBe(false);
   });
 
   test('https and a non-loopback host keep the byte for byte match, port included', () => {
