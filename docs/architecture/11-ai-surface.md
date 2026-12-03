@@ -140,7 +140,7 @@ x db branch create feat-new-billing --json
  "preview":"http://feat-new-billing.localhost:3000","mode":"external"}}
 ```
 
-**The test is the database's own name, and nothing else** (`databaseTarget`, `packages/cli/src/mcp-db-target.ts:18`). `DatabaseTarget.branch` is `branchNameOf(<database>)`, which finds the first `_branch_` with a linear `indexOf` scan and takes everything after that marker, or null when the marker is absent or nothing follows it. The check is the database's own name, not an embedded directory pattern such as `<stateDir>/pgdata-<name>` versus `<stateDir>/pgdata`. Null means refuse.
+**The test is the database's own name, and nothing else** (`databaseTarget`, `packages/cli/src/mcp-db-target.ts:18`). `DatabaseTarget.branch` is `branchNameOf(<database>)`, which finds the first `_branch_` after the last JavaScript line terminator with a linear scan and takes everything after that marker, or null when the marker is absent or nothing follows it. The check is the database's own name, not an embedded directory pattern such as `<stateDir>/pgdata-<name>` versus `<stateDir>/pgdata`. Null means refuse.
 
 | Check | Detail | `As of 2026-08` |
 |---|---|---|

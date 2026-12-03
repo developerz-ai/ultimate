@@ -66,24 +66,32 @@ describe('unit · the two directions of a branch name', () => {
     expect(branchNameOf('postly')).toBeNull();
   });
 
-  test('a long name with many markers is split once, not scanned per marker', () => {
-    // The old `/_branch_(.+)$/` walk backtracked once for every marker whose line ended early.
-    // This input has thousands of them, so restoring that walk blows the test deadline while the
-    // first-occurrence split answers immediately. `([\s\S]+)` is the same first-marker,
-    // all-remainder read written as a linear oracle, so the expected value is not copied from the
-    // function under test.
-    const pieces: string[] = [];
-    for (let i = 0; i < 5000; i++) pieces.push(`_branch_${'x'.repeat(400)}\n`);
-    const database = `postly${pieces.join('')}`;
-    const oracle = (value: string): string | null => /_branch_([\s\S]+)$/.exec(value)?.[1] ?? null;
+  test('matches the legacy expression across JavaScript line terminators', () => {
+    for (const terminator of ['\n', '\r', '\u2028', '\u2029', '\r\n']) {
+      for (const database of [
+        `postly_branch_feat${terminator}notes`,
+        `postly_branch_feat${terminator}`,
+        `postly_branch_old${terminator}next_branch_new_branch_tail`,
+        `postly${terminator}_branch_`,
+        `postly${terminator}_branch_x`,
+      ]) {
+        expect(branchNameOf(database)).toBe(/_branch_(.+)$/.exec(database)?.[1] ?? null);
+      }
+    }
+  });
 
-    expect(database.length).toBeGreaterThan(2_000_000);
-    expect(branchNameOf(database)).toBe(oracle(database));
-    expect(branchNameOf(database)).toStartWith(`x${'x'.repeat(399)}\n`);
-    // Same answer on a single long marker, where the old regex was linear and can serve as an
-    // oracle directly: the split is byte-for-byte the suffix, not a truncated or escaped copy.
-    const single = `postly_branch_${'x'.repeat(100_000)}`;
-    expect(branchNameOf(single)).toBe(/_branch_(.+)$/.exec(single)?.[1] ?? null);
+  test('a long name with many markers retains the legacy null result', () => {
+    const short = `postly${'_branch_x'.repeat(10)}\n`;
+    expect(/_branch_(.+)$/.exec(short)).toBeNull();
+    const database = `postly${`_branch_${'x'.repeat(400)}`.repeat(5000)}\n`;
+    expect(branchNameOf(database)).toBeNull();
+  });
+
+  test('a long name with many markers is processed within a fixed bound', () => {
+    const database = `postly${`_branch_${'x'.repeat(400)}`.repeat(5000)}\n`;
+    const start = performance.now();
+    branchNameOf(database);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   test('asked of ONE source, a name is the exact inverse of the database it names', () => {

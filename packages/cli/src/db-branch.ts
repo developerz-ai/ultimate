@@ -94,9 +94,15 @@ export function branchDatabaseName(source: string, branch: string): string {
  * a client asks `branchNameIn` instead, which is the question `list` and `delete` need.
  */
 export const branchNameOf = (database: string): string | null => {
-  // A linear first-occurrence split: a backtracking `$` match against a name with many markers is
-  // quadratic, and this reads a URL from an untrusted caller.
-  const marker = database.indexOf('_branch_');
+  // The legacy dot cannot cross a JavaScript line terminator, and `$` requires the true end.
+  // Search only the final line to avoid quadratic backtracking on untrusted names.
+  const lastTerminator = Math.max(
+    database.lastIndexOf('\n'),
+    database.lastIndexOf('\r'),
+    database.lastIndexOf('\u2028'),
+    database.lastIndexOf('\u2029'),
+  );
+  const marker = database.indexOf('_branch_', lastTerminator + 1);
   if (marker < 0) return null;
   const start = marker + '_branch_'.length;
   return start < database.length ? database.slice(start) : null;
