@@ -1,3 +1,3 @@
 ### Fixed
 
-- `@ultimat3/core` `reviveWireDates` no longer assigns through a caller-named `__proto__` path segment, so a wire-date header cannot mutate an answer's prototype during revival.
+- `@ultimat3/core` `reviveWireDates` adds a terminal `__proto__` assignment check as defense in depth; the existing traversal guard already rejects that segment, including at the end of a path.

@@ -95,8 +95,8 @@ export function reviveWireDates<T>(value: T, header: string | null): T {
 }
 
 function revive(parent: object, key: string | number, path: readonly unknown[], depth: number) {
-  // The key can be caller-named `__proto__` at the terminal segment, so the assignment below would
-  // set the prototype; the traversal guard blocks nesting, this blocks the terminal assignment.
+  // Defense in depth: the traversal guard already rejects `__proto__`, including terminal segments;
+  // the assignment check preserves that invariant if traversal changes.
   const node: unknown = (parent as Record<string | number, unknown>)[key];
   if (depth === path.length) {
     if (typeof node !== 'string') return;
@@ -111,7 +111,7 @@ function revive(parent: object, key: string | number, path: readonly unknown[], 
     else if (typeof segment === 'number' && segment < node.length)
       revive(node, segment, path, depth + 1);
   } else if (typeof node === 'object' && node !== null && typeof segment === 'string') {
-    // `JSON.parse` mints `__proto__` as an own key, and assigning through it sets the prototype.
+    // `JSON.parse` can mint `__proto__` as an own key, so ownership alone is not sufficient.
     if (segment !== '__proto__' && Object.hasOwn(node, segment)) {
       revive(node, segment, path, depth + 1);
     }
