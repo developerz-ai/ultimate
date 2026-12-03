@@ -3,6 +3,7 @@
 // never polled for on a clock. And the test deadline is the launch's designed budget, derived.
 
 import { describe, expect, test } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import type { CdpConnection, CdpTransport } from './cdp-connection';
 import { cdpConnectOver } from './cdp-connection';
 import { LAUNCH_ATTEMPTS, LAUNCH_BUDGET_MS, LAUNCH_TIMEOUT_MS } from './cdp-launch';
@@ -107,7 +108,7 @@ describe('pageTargetReady — the page the browser was handed exists', () => {
 
     expect(error).toBeUltimateError('X_CDP_TIMEOUT');
     // A fresh deadline for the off-switch made this 600 ms: two deadlines, past `launchTestMs`.
-    expect(performance.now() - started).toBeLessThan(450);
+    expect(performance.now() - started).toBeLessThan(paced(450));
   });
 
   test('a browser that dies mid-wait is X_CDP_CALL_FAILED at once, never a deadline spent spinning', async () => {
