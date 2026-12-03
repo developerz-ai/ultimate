@@ -11,6 +11,17 @@ import { browserRecord } from './browser-record';
 import type { ElementSnapshot, QueryOptions } from './target';
 
 /**
+ * A page selector becomes a JavaScript string literal in three expressions below. JSON's escapes
+ * leave `<` and the two line separators raw. Escape all three in the generated source text;
+ * decoding on the page still hands `querySelector` the selector unchanged.
+ */
+const literalOf = (selector: string): string =>
+  JSON.stringify(selector)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
+/**
  * Returns JSON TEXT, not an object: a CDP round trip serialises the result anyway, and a string
  * has one deserialiser here — `parse` against the schema below — instead of an implicit one in
  * the library plus a cast.
@@ -23,7 +34,7 @@ export const snapshotExpression = (
   options: QueryOptions = {},
 ): string => `(() => {
   const out = [];
-  const matches = document.querySelectorAll(${JSON.stringify(selector)});
+  const matches = document.querySelectorAll(${literalOf(selector)});
   ${options.reveal === true ? "matches[0]?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });" : ''}
   for (const el of matches) {
     const style = getComputedStyle(el);
@@ -55,7 +66,7 @@ export const snapshotExpression = (
  * frame's kept its value and a `fill` appended to it.
  */
 export const clearExpression = (selector: string): string =>
-  `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } })()`;
+  `(() => { const el = document.querySelector(${literalOf(selector)}); if (el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } })()`;
 
 /**
  * `t.string` refuses an empty string, and an element's `text` and `value` are legitimately empty
@@ -110,4 +121,4 @@ export function parseSnapshots(raw: unknown): readonly ElementSnapshot[] {
  * frame's rejection the same way it re-labels any other page throw.
  */
 export const focusExpression = (selector: string): string =>
-  `(() => { document.querySelector(${JSON.stringify(selector)}).focus(); })()`;
+  `(() => { document.querySelector(${literalOf(selector)}).focus(); })()`;
