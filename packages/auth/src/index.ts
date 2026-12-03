@@ -433,6 +433,8 @@ export {
   sessionExpiry,
   verifySession,
 } from './session';
+export type { SessionEvent, SessionEventListener } from './session-events';
+export { onSessionEvent } from './session-events';
 export type { SessionWithUserRead, VerifiedSession } from './session-user';
 export { verifySessionWithUser } from './session-user';
 /** A sign-out response's headers: the session cookie expired, and `Clear-Site-Data`. */

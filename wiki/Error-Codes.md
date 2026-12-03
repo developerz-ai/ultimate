@@ -36,7 +36,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 
 | Package | Page | Codes |
 |---|---|---|
-| `@ultimat3/action` | [Error-Codes-action](Error-Codes-action) | 34 |
+| `@ultimat3/action` | [Error-Codes-action](Error-Codes-action) | 35 |
 | `@ultimat3/admin` | [Error-Codes-admin](Error-Codes-admin) | 16 |
 | `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 34 |
@@ -78,6 +78,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_ACTIONS_CACHE_API_FAILED | [scripts](Error-Codes-scripts) |
 | X_ACTIONS_CACHE_OVER_BUDGET | [scripts](Error-Codes-scripts) |
 | X_ACTION_DEPRECATION_INVALID | [action](Error-Codes-action) |
+| X_ACTION_DOWNLOAD_INVALID | [action](Error-Codes-action) |
 | X_ACTION_DUPLICATE | [action](Error-Codes-action) |
 | X_ACTION_ERRORS_INVALID | [core](Error-Codes-core) |
 | X_ACTION_FOREIGN | [action](Error-Codes-action) |

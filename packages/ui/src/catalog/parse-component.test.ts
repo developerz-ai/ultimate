@@ -249,3 +249,78 @@ export function Grid<Row>(props: GridProps<Row>) {}
     ]);
   });
 });
+
+// A tag-shaped strip removes only the FIRST `<…>`, so a crafted second one survives into the name
+// used to find an interface. The fixtures stay inside the source regexes (word characters and
+// angles only): the defect is what the strip does with the tail, not what the regexes admit.
+describe('structural type-argument stripping', () => {
+  test('a nested type argument on a generic base still resolves to the bare interface', () => {
+    const source = `// Nested generics.
+
+interface RowMapBase<T> {
+  rows: T[];
+}
+
+export interface TableProps<Row> extends RowMapBase<Array<Row>> {
+  caption: string;
+}
+
+export function Table<Row>(props: TableProps<Row>) {}
+`;
+    const docs = parseComponents(source);
+    expect(docs[0]?.props.map((prop) => [prop.name, prop.type])).toEqual([
+      ['rows', 'T[]'],
+      ['caption', 'string'],
+    ]);
+  });
+
+  test('identifier characters are kept while the type argument goes', () => {
+    const source = `// Identifiers.
+
+interface _Base2Props<T> {
+  row_1: T;
+}
+
+export interface Panel2Props<Row> extends _Base2Props<Array<Row>> {
+  item_2: string;
+}
+
+export function Panel2<Row>(props: Panel2Props<Row>) {}
+`;
+    expect(parseComponents(source)[0]?.props.map((prop) => prop.name)).toEqual(['row_1', 'item_2']);
+  });
+
+  test('a crafted tail on a union member resolves to the bare interface, with no tag in the data', () => {
+    const source = `// A crafted alias.
+
+interface SafeProps {
+  label: string;
+}
+
+export type CraftedProps = SafeProps<script><again>;
+
+export function Crafted(props: CraftedProps) {}
+`;
+    const docs = parseComponents(source);
+    expect(docs[0]?.props.map((prop) => prop.name)).toEqual(['label']);
+    expect(JSON.stringify(docs)).not.toContain('<');
+  });
+
+  test('a crafted tail on an interface base resolves to the bare interface', () => {
+    const source = `// A crafted base.
+
+interface SafeBaseProps {
+  id: string;
+}
+
+export interface CraftedProps extends SafeBaseProps<script><again> {
+  name: string;
+}
+
+export function Crafted(props: CraftedProps) {}
+`;
+    const docs = parseComponents(source);
+    expect(docs[0]?.props.map((prop) => prop.name)).toEqual(['id', 'name']);
+    expect(JSON.stringify(docs)).not.toContain('<');
+  });
+});
