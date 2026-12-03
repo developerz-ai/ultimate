@@ -2,7 +2,15 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { CacheEntry } from './actions-cache-prune';
-import { alreadyGone, entryOf, supersededEntries } from './actions-cache-prune';
+import {
+  alreadyGone,
+  BUDGET_BYTES,
+  budgetFindings,
+  entryOf,
+  familyOf,
+  supersededEntries,
+  unclassifiedFamilies,
+} from './actions-cache-prune';
 
 let next = 0;
 const entry = (key: string, createdAt: string, ref = 'refs/heads/main'): CacheEntry => {
@@ -47,15 +55,106 @@ describe('unit · a superseded cache entry is pruned, a live one never', () => {
     expect(dead[0]?.ref).toBe('refs/heads/main');
   });
 
+  test('an older test-timings entry per attempt is dead; the newest run stays', () => {
+    const current = 'test-timings-16473932481-1';
+    const dead = supersededEntries([
+      entry(current, '2026-11-18T08:01:32Z'),
+      entry('test-timings-16473932481-2', '2026-11-18T08:01:32Z'),
+      entry('test-timings-16472991102-1', '2026-11-18T06:08:19Z'),
+      // Same run id on a pull request is a different ref, so its newest stays.
+      entry('test-timings-16472991102-1', '2026-11-18T06:08:19Z', 'refs/pull/1234/merge'),
+    ]);
+    // Two saves of the newest run collapse to one; every earlier run is dead. Both newest saves
+    // share a timestamp, so assert the set rather than which one won the tie.
+    expect(keys(dead)).toHaveLength(2);
+    expect(keys(dead)).toContain('test-timings-16472991102-1');
+    expect(dead.every((one) => one.ref === 'refs/heads/main')).toBe(true);
+  });
+
+  test('island and PGlite caches keep one newest entry per app', () => {
+    const lock = 'a'.repeat(64);
+    const oldLock = 'b'.repeat(64);
+    const src = 'c'.repeat(64);
+    const oldSrc = 'd'.repeat(64);
+    const dead = supersededEntries([
+      entry(`islands-examples/dummy-${lock}-${src}`, '2026-11-18T08:00:00Z'),
+      entry(`islands-examples/dummy-${oldLock}-${src}`, '2026-11-18T06:00:00Z'),
+      entry(`islands-examples/dummy-${lock}-${oldSrc}`, '2026-11-17T06:00:00Z'),
+      // Another app's cache is a different family, never superseded by this one.
+      entry(`islands-dummy/docs-site-${lock}-${src}`, '2026-11-17T06:00:00Z'),
+      entry(`pglite-snapshot-examples/dummy-1.1.2-${'e'.repeat(64)}`, '2026-11-18T08:00:00Z'),
+      entry(`pglite-snapshot-examples/dummy-1.1.1-${'f'.repeat(64)}`, '2026-11-18T06:00:00Z'),
+    ]);
+    expect(keys(dead)).toEqual([
+      `islands-examples/dummy-${lock}-${oldSrc}`,
+      `islands-examples/dummy-${oldLock}-${src}`,
+      `pglite-snapshot-examples/dummy-1.1.1-${'f'.repeat(64)}`,
+    ]);
+  });
+
   test('content-addressed and unknown keys are never pruned, however many there are', () => {
     expect(
       supersededEntries([
         entry('buildkit-blob-1-sha256:c7fc3c15bb8d72cd599c70751a0122653d', '2026-11-18T00:00:00Z'),
         entry('buildkit-blob-1-sha256:d96cd1276e66e6978c9bdce199c79ca80f', '2026-11-17T00:00:00Z'),
+        // One digest only: not the two-digest island shape.
         entry('islands-examples/dummy-0123456789abcdef', '2026-11-18T00:00:00Z'),
         entry('islands-examples/dummy-fedcba9876543210', '2026-11-17T00:00:00Z'),
       ]),
     ).toEqual([]);
+    expect(familyOf('buildkit-blob-1-sha256:c7fc3c15bb8d72cd599c70751a0122653d')).toBeUndefined();
+  });
+});
+
+describe('unit · an over-budget run names what it could not prune', () => {
+  test('a 0-delete residue is attributed to the families still present', () => {
+    const entries = [
+      entry('buildkit-blob-1-sha256:abc', '2026-11-18T00:00:00Z'),
+      entry('buildkit-blob-1-sha256:def', '2026-11-18T00:00:00Z'),
+      entry('npm-Linux-foo', '2026-11-18T00:00:00Z'),
+      entry('npm-Linux-other', '2026-11-18T00:00:00Z'),
+      entry('test-timings-not-a-run-id', '2026-11-18T00:00:00Z'),
+    ];
+    expect(supersededEntries(entries)).toEqual([]);
+    expect(unclassifiedFamilies(entries)).toEqual([
+      'buildkit-blob-1-sha256:* (2)',
+      'npm-Linux-foo (1)',
+      'npm-Linux-other (1)',
+      'test-timings- (1)',
+    ]);
+  });
+
+  test('a classified family contributes no residue', () => {
+    expect(
+      unclassifiedFamilies([
+        entry(`bun-Linux-${'8'.repeat(64)}`, '2026-11-18T00:00:00Z'),
+        entry('test-timings-16473932481-1', '2026-11-18T00:00:00Z'),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('unit · the budget decides whether the scheduled run is green', () => {
+  const residue = ['buildkit-blob-1-sha256:* (3)'];
+
+  test('the cap leaves room for one more CodeQL base', () => {
+    expect(BUDGET_BYTES).toBe(8_000_000_000);
+  });
+
+  test('at or under budget there is no finding, so report() exits 0', () => {
+    expect(budgetFindings(BUDGET_BYTES, residue)).toEqual([]);
+    expect(budgetFindings(BUDGET_BYTES - 1, residue)).toEqual([]);
+    expect(budgetFindings(BUDGET_BYTES, [])).toEqual([]);
+  });
+
+  test('over budget exactly one finding names the residue, so report() exits 1', () => {
+    const findings = budgetFindings(BUDGET_BYTES + 1, residue);
+    expect(findings).toHaveLength(1);
+    const finding = findings[0];
+    expect(finding?.code).toBe('X_ACTIONS_CACHE_OVER_BUDGET');
+    expect(finding?.cause).toContain('over the 8.00 GB budget');
+    expect(finding?.cause).toContain(residue[0] as string);
+    expect(finding?.fix).toContain('scripts/actions-cache-prune.ts --json');
   });
 });
 
