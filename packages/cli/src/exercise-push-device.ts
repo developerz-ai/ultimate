@@ -47,5 +47,11 @@ export function withStandInDevice(store: PushSubscriptionStore): PushSubscriptio
       endpoint.startsWith(STAND_IN_ENDPOINT)
         ? Promise.resolve(false)
         : store.remove(endpoint, actorId),
+    removeExact(subscription) {
+      if (subscription.endpoint.startsWith(STAND_IN_ENDPOINT)) return Promise.resolve(false);
+      return store.removeExact
+        ? store.removeExact(subscription)
+        : store.remove(subscription.endpoint, subscription.actorId);
+    },
   };
 }
