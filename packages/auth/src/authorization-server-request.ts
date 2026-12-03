@@ -118,7 +118,8 @@ export function screenAuthorization(
   if (client === null) return shown('invalid_client', 'the client is not known to this server');
   const redirectUri = single.get('redirect_uri');
   // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Only the port of an
-  // `http` loopback redirect is free (RFC 8252 §7.3).
+  // `http` loopback redirect is free: a loopback IP literal by RFC 8252 §7.3, `localhost` because
+  // the MCP authorization spec allows it and native MCP clients register it.
   if (redirectUri === undefined || !isRegisteredRedirect(client.redirectUris, redirectUri)) {
     return shown('invalid_request', 'the redirect_uri is not one this client registered');
   }

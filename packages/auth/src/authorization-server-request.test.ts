@@ -120,7 +120,7 @@ describe('readRequest', () => {
       fetch: async () =>
         Response.json({
           client_id: docId,
-          redirect_uris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
+          redirect_uris: [registered],
         }),
       resolveHost: async () => ['93.184.216.34'],
     });
