@@ -1,5 +1,6 @@
 // The answer a browser's own `<form method="post">` gets from an action declaring `native`: a 303
-// to a path, the outcome left in a flash (`action-answer.ts`). Read by the HTTP projection alone —
+// to a path, the outcome left in a flash (`action-answer.ts`) — or, declared `download`, the
+// output as a small text file (`native-download.ts`). Read by the HTTP projection alone —
 // the same action answers `fetch`, the typed client, MCP and `.job()` exactly as it always did.
 
 import type { RedirectStatus, UltimateRequest } from '@ultimat3/http';
@@ -8,6 +9,8 @@ import type { AnyAction } from './action';
 import type { ActionAnswer, ActionAnswerIssue } from './action-answer';
 import { answerIssues, newSubmissionId, withSubmission, writeActionAnswer } from './action-answer';
 import { defOf } from './invoke';
+import type { NativeDownload } from './native-download';
+import { downloadResponse } from './native-download';
 
 /** What a refusal's path is chosen from: the stable code, its status, the fields it named. */
 export interface ActionRefusal {
@@ -32,12 +35,19 @@ export interface ActionRefusal {
 export interface NativeAnswer<TOutput> {
   readonly success: (output: TOutput) => string;
   readonly refusal?: (refusal: ActionRefusal) => string;
+  /**
+   * The output as a small text FILE instead of a landing: a submission that succeeds is answered
+   * `download(output)` as a `200` attachment (`no-store`, no redirect, no flash) — what a page
+   * offers to save something it shows once. `undefined` lands on `success(output)` as without it.
+   */
+  readonly download?: (output: TOutput) => NativeDownload | undefined;
 }
 
 /** The schema-erased view `AnyActionDef` holds; method syntax keeps the parameter bivariant. */
 export interface AnyNativeAnswer {
   success(output: unknown): string;
   refusal?(refusal: ActionRefusal): string;
+  download?(output: unknown): NativeDownload | undefined;
 }
 
 const FORM_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data'];
@@ -101,7 +111,7 @@ const isRefusal = (facts: { readonly code: string; readonly status: number }): b
 
 /**
  * Run the call and answer the browser. A `setRedirect()` inside `handle` still wins for success —
- * the one per-request fact `success(output)` cannot see (a sign-in's `next`).
+ * the one per-request fact `success(output)` or `download(output)` cannot see (a sign-in's `next`).
  */
 export async function answerNatively(
   req: UltimateRequest,
@@ -144,6 +154,9 @@ export async function answerNatively(
   const asked = takeRedirect(req.ctx);
   const success = { action: name, outcome: 'success' } as const;
   if (asked !== undefined) return answered(asked.location, id, asked.status, success);
+  // The file IS the answer: nothing lands, so no id and no flash rides with it.
+  const file = native.download?.(output);
+  if (file !== undefined) return downloadResponse(name, file);
   // Committed: an unfollowable target still answers, on the form's page, else the site's root.
   return answered(
     landing(native.success(output), req.url) ?? formPage(req) ?? '/',

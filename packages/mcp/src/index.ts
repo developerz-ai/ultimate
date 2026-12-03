@@ -146,6 +146,7 @@ export type {
   McpSplitCall,
   McpSplitDispatcher,
   McpSplitField,
+  McpSplitMiss,
   McpSplitOptions,
 } from './meta-split-options';
 export type {

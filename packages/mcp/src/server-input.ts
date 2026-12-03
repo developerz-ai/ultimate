@@ -55,7 +55,7 @@ export interface McpServerInput {
   /** One token across tenants, the tenant named per call — see `tenant.ts`. */
   readonly tenant?: McpTenant | undefined /**
    * What the app adds to the `'meta-split'` dispatchers: envelope fields of its own, and the
-   * `stricter` hook — see `meta-split-options.ts`. Needs a surface that can be `'meta-split'`.
+   * `stricter` and `miss` hooks — see `meta-split-options.ts`. Needs a surface that can be `'meta-split'`.
    */;
   readonly split?: McpSplitOptions | undefined;
 }
