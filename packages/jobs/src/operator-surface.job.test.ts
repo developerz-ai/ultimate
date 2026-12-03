@@ -5,6 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import type { JobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { postgresJobDriver } from './driver-pg';
@@ -62,7 +63,7 @@ afterEach(() => {
  * boot went on in the background (bun cancels nothing) and starved whatever test ran next. Its own
  * budget, as `queue-wake.job.test.ts` measures it (32-42 s loaded); every test keeps the default.
  */
-const PGLITE_BOOT_MS = 120_000;
+const PGLITE_BOOT_MS = paced(120_000);
 
 beforeAll(async () => {
   await embeddedPg();

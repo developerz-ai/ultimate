@@ -40,9 +40,13 @@ export const slugify = (title: string): string =>
     .replace(/[^\p{ASCII}]/gu, (char) =>
       /[\p{L}\p{N}]/u.test(char) ? `-u${(char.codePointAt(0) ?? 0).toString(16)}-` : '-',
     )
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    // Split on the separator runs and drop the empty ends in one linear pass. The old
+    // `/^-+|-+$/g` trim retried a hyphen run from every position on hostile input.
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word !== '')
+    .join('-')
     .slice(0, SLUG_MAX)
+    // The slice can cut just before a separator; the bound keeps this trim linear.
     .replace(/-+$/, '') || 'post';
 
 /** Deterministic excerpt — no ellipsis heuristics per surface, no drift between site and app. */
