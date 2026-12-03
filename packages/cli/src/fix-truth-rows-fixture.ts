@@ -5,14 +5,15 @@
 import { expect } from 'bun:test';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
+import { paced } from '@ultimat3/core/test-pace';
 import { exec } from './exec';
 import type { FixtureApp } from './fix-truth-fixture';
 import type { Finding } from './output';
 import { VERIFY_STEPS } from './verify-checks';
 import type { VerifyStepName } from './verify-step';
 
-/** A real scaffold, real biome, real child `x` processes: one row's ceiling. */
-export const ROW_MS = 60_000;
+/** A real scaffold, real biome, real child `x` processes: one row's ceiling, at this machine's pace. */
+export const ROW_MS = paced(60_000);
 
 interface Report {
   readonly steps?: readonly { readonly findings: readonly Finding[] }[];
