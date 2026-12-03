@@ -18,6 +18,7 @@ import {
 } from './fix-shell-arg';
 import { corpus } from './lib/corpus';
 import { FIX_SHELL_ARG_PINS, FIX_SHELL_PINS_FILE } from './lib/fix-shell-arg-pins';
+import { transparentPrefix } from './lib/fix-shell-arg-scan';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import { isTestPath } from './lib/source-scan';
 
@@ -194,6 +195,18 @@ describe('punctuation inside a command is not prose', () => {
     expect(at('FOO=1 x db migrate ${raw}')).toEqual(['raw']);
     expect(at('DATABASE_URL=${raw} x db migrate')).toEqual(['raw']);
     expect(at('sudo rm -rf ${dir}')).toEqual(['dir']);
+    expect(at('A=\'one word\' B="two words" sudo FOO=1 x db migrate ${raw}')).toEqual(['raw']);
+  });
+
+  // The TRANSPARENT value alternation used to let `\S` consume the quotes the quoted branches
+  // consume too, so a rejected `sudo NAME=` value made of repeated `'a'` pairs had exponentially
+  // many partitions to try. The `sudo` lead keeps ASSIGNMENT_VALUE from answering first; the shape
+  // took seconds at 20 pairs before the fix. The disjoint alternatives answer in linear time.
+  test('a rejected quoted assignment prefix is linear, not exponential', () => {
+    const hostile = 'sudo A=' + "'a'".repeat(40);
+    const started = performance.now();
+    expect(transparentPrefix(hostile)).toEqual('sudo ');
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   test('an apostrophe inside a word is not a quote that hides the prose after it', () => {
