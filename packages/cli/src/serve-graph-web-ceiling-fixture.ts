@@ -353,7 +353,5 @@
  * raised 1813 → 1815, measured 1815 (2026-12-02, #1620): the one on `SERVING_ROLE_CEILING`,
  * `auth/src/session-events.ts`, and `pwa/src/push-session.ts`, the listener `installWebPush`
  * registers so a push device ends with the sign-in that subscribed it.
- * raised 1815 → 1816, measured 1816 (2026-12-03, #1632): the one on `SERVING_ROLE_CEILING`,
- * `auth/src/authorization-server-redirect.ts`; the web role adds none of its own.
  */
-export const WEB_ROLE_CEILING = 1816;
+export const WEB_ROLE_CEILING = 1815;

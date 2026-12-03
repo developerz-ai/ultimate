@@ -403,8 +403,5 @@
  * raised 1607 → 1608, measured 1608 (2026-12-02, #1620, serve-graph.test.ts):
  * `auth/src/session-events.ts`, `onSessionEvent` and the announce every session revocation calls,
  * imported by `session.ts` and re-exported by the auth barrel.
- * raised 1608 → 1609, measured 1609 (2026-12-03, #1632, serve-graph.test.ts):
- * `auth/src/authorization-server-redirect.ts`, the `redirect_uri` match that lets a loopback IP
- * redirect differ by port (RFC 8252 §7.3), imported by `authorization-server-request.ts`.
  */
-export const SERVING_ROLE_CEILING = 1609;
+export const SERVING_ROLE_CEILING = 1608;

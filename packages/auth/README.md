@@ -818,8 +818,7 @@ show it beside `name`. Full table and the rule each test holds:
 |---|---|
 | `authorization-server.ts` | the factory and the consent calls |
 | `authorization-server-config.ts` | options, screened once (`X_AUTH_SERVER_INVALID`) |
-| `authorization-server-request.ts` | screening an authorize request — pure |
-| `authorization-server-redirect.ts` | the `redirect_uri` match: exact, a loopback IP on any port |
+| `authorization-server-request.ts` | screening an authorize request, the `redirect_uri` match (exact, a loopback IP on any port) — pure |
 | `authorization-server-clients.ts` · `-register.ts` | metadata-document and registered clients, secrets · RFC 7591 |
 | `authorization-server-tokens.ts` | opaque hashed tokens, PKCE, `resolve` |
 | `grant-authorization-code.ts` · `grant-client-credentials.ts` · `grant-device.ts` | the grants |
