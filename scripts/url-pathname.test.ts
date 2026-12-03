@@ -7,6 +7,7 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import {
+  escapeRegExp,
   SELF_TEST,
   scanUrlPathname,
   urlPathnameFindingFor,
@@ -62,6 +63,28 @@ describe('a module URL read as a path', () => {
     expect(
       lines('const body = "const ROOT = new URL(\'..\', import.meta.url).pathname;";'),
     ).toEqual([1]);
+  });
+});
+
+describe('escaping a bound name into a RegExp', () => {
+  // The whole regex metacharacter set, with a backslash in the middle: an incomplete escape
+  // either leaves a wildcard/anchor live or breaks the pattern on the backslash.
+  const special = 'a.b\\c+d[$](){}*?^|';
+
+  test('every metacharacter, backslash included, is escaped literally', () => {
+    expect(escapeRegExp(special)).toBe('a\\.b\\\\c\\+d\\[\\$\\]\\(\\)\\{\\}\\*\\?\\^\\|');
+  });
+
+  test('the escaped name cannot act as a wildcard or an anchor', () => {
+    const read = new RegExp(`^${escapeRegExp(special)}$`);
+    expect(read.test(special)).toBe(true);
+    expect(read.test('aXb\\c+d[$](){}*?^|')).toBe(false);
+  });
+
+  test('a bound name carrying $ is still refused at its later .pathname read', () => {
+    expect(
+      lines("const $u = new URL('./glyphs/', import.meta.url);\nconst dir = $u.pathname;"),
+    ).toEqual([2]);
   });
 });
 
