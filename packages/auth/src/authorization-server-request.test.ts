@@ -7,6 +7,7 @@ import {
   authorizeUrl,
   ISSUER,
   pkce,
+  post,
   REDIRECT,
   RESOURCE,
   serverFixture,
@@ -107,5 +108,69 @@ describe('readRequest', () => {
     await expect(
       server.approve({ subject: 'u', request: read.request, scopes: ['admin'] }),
     ).rejects.toMatchObject({ code: 'X_AUTH_CONSENT_INVALID' });
+  });
+
+  test('a native client on an ephemeral loopback port signs in (RFC 8252 §7.3)', async () => {
+    const docId = 'https://client.example/oauth/client.json';
+    const { server } = await serverFixture({
+      fetch: async () =>
+        Response.json({
+          client_id: docId,
+          redirect_uris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
+        }),
+      resolveHost: async () => ['93.184.216.34'],
+    });
+    const { verifier, challenge } = pkce();
+    const bound = 'http://127.0.0.1:49152/callback';
+    const read = await server.readRequest(
+      authorizeUrl(docId, challenge, { redirect_uri: bound, scope: 'read' }),
+    );
+    if (!read.ok) return expect.unreachable(`refused: ${read.description}`);
+    expect(read.request.redirectUri).toBe(bound);
+    const back = new URL(await server.approve({ subject: 'user-1', request: read.request }));
+    expect(`${back.origin}${back.pathname}`).toBe(bound);
+    const redeem = (redirect_uri: string) =>
+      post(server, '/oauth/token', {
+        grant_type: 'authorization_code',
+        code: back.searchParams.get('code') ?? '',
+        code_verifier: verifier,
+        redirect_uri,
+        client_id: docId,
+      });
+    // The exchange names the URI the code was issued for, port and all (RFC 6749 §4.1.3).
+    expect(await redeem('http://127.0.0.1/callback')).toMatchObject({
+      status: 400,
+      body: { error: 'invalid_grant' },
+    });
+    expect(await redeem('http://127.0.0.1:49153/callback')).toMatchObject({ status: 400 });
+    expect((await redeem(bound)).status).toBe(200);
+  });
+
+  test('a loopback redirect differing by more than the port is shown, never redirected to', async () => {
+    const { server } = await serverFixture();
+    const { client } = await server.registerClient({
+      name: 'Native',
+      redirectUris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
+      grantTypes: ['authorization_code'],
+      scopes: ['read'],
+    });
+    for (const redirect_uri of [
+      'http://127.0.0.1:49152/other',
+      'http://127.0.0.1:49152/callback?x=1',
+      'http://[::1]:49152/callback',
+      'https://127.0.0.1:49152/callback',
+      'http://localhost:49152/callback',
+      'http://127.0.0.1:49152@evil.test/callback',
+      'http://127.0.0.1:99999/callback',
+    ]) {
+      const read = await server.readRequest(
+        authorizeUrl(client.clientId, pkce().challenge, { redirect_uri }),
+      );
+      expect(read, redirect_uri).toMatchObject({
+        ok: false,
+        error: 'invalid_request',
+        redirectTo: null,
+      });
+    }
   });
 });

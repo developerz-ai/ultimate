@@ -4,6 +4,7 @@
 // (RFC 6749 §4.1.2.1); every later refusal goes back to the registered redirect with `iss`.
 
 import type { ResolvedAuthServerConfig } from './authorization-server-config';
+import { isRegisteredRedirect } from './authorization-server-redirect';
 import type { AuthorizationRequest, AuthServerClient } from './authorization-server-types';
 
 export type ReadRequestResult =
@@ -81,8 +82,9 @@ export function screenAuthorization(
   }
   if (client === null) return shown('invalid_client', 'the client is not known to this server');
   const redirectUri = single.get('redirect_uri');
-  // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Not a secret, so `===`.
-  if (redirectUri === undefined || !client.redirectUris.includes(redirectUri)) {
+  // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Only the port of a
+  // loopback IP redirect is free (RFC 8252 §7.3).
+  if (redirectUri === undefined || !isRegisteredRedirect(client.redirectUris, redirectUri)) {
     return shown('invalid_request', 'the redirect_uri is not one this client registered');
   }
   const state = single.get('state') ?? null;

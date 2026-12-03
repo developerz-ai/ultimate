@@ -314,7 +314,7 @@ const resolveToken = oauthBearerResolver(oauth, { actor: (grant) => actorFor(gra
 
 | Rule | Held by |
 |---|---|
-| redirect URIs match byte for byte | `authorization-server-request.test.ts` |
+| redirect URIs match byte for byte; only the port of an `http://127.0.0.1` or `http://[::1]` redirect is free (RFC 8252 §7.3), so a native client registers `http://127.0.0.1/callback` and asks on the port it bound. `localhost` is a name and matches exactly. The token exchange names the URI the code was issued for, port included (`As of 2026-12-03`) | `authorization-server-redirect.test.ts`, `authorization-server-request.test.ts` |
 | S256 only; an absent method is `plain` and refused | same |
 | a code lives 2 minutes, is stored hashed, is single use; a replay revokes what it minted | `authorization-server.test.ts`, `authServerStoreConformance` from `@ultimat3/testing/conformance` (racing redemptions, run on memory and on Postgres by `auth-server-store-conformance-postgres.live.test.ts`) |
 | refresh rotates; a retired one's replay revokes the grant; idle past `refreshIdleDays` is dead | `authorization-server.test.ts` |
