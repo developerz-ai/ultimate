@@ -26,7 +26,7 @@ const CODE_CHALLENGE = /^[A-Za-z0-9\-._~]{43,128}$/;
  * `localhost` is absent on purpose: a name is resolved by the machine (RFC 8252 §8.3), so it keeps
  * the exact match.
  */
-const LOOPBACK_IP_REDIRECT = /^(http:\/\/(?:127\.0\.0\.1|\[::1\]))(?::(\d{1,5}))?((?:[/?].*)?)$/s;
+const LOOPBACK_IP_REDIRECT = /^(http:\/\/(?:127\.0\.0\.1|\[::1\]))(?::(\d+))?((?:[/?].*)?)$/s;
 
 interface LoopbackRedirect {
   readonly origin: string;

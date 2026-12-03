@@ -182,7 +182,10 @@ const V6 = 'http://[::1]/callback';
 describe('isRegisteredRedirect', () => {
   test('a loopback IP redirect matches its registration on any port', () => {
     expect(isRegisteredRedirect([V4], 'http://127.0.0.1:49152/callback')).toBe(true);
-    expect(isRegisteredRedirect([V6], 'http://[::1]:49152/callback')).toBe(true);
+    // Every registration is tried, not the first alone.
+    expect(isRegisteredRedirect([V4, V6], 'http://[::1]:49152/callback')).toBe(true);
+    // A zero-padded port is the same port.
+    expect(isRegisteredRedirect([V4], 'http://127.0.0.1:049152/callback')).toBe(true);
     expect(isRegisteredRedirect([V4], 'http://127.0.0.1:65535/callback')).toBe(true);
     // A registered port is no more binding than an absent one.
     expect(isRegisteredRedirect(['http://127.0.0.1:8080/callback'], V4)).toBe(true);
@@ -200,6 +203,8 @@ describe('isRegisteredRedirect', () => {
       'http://127.0.0.1:49152/Callback',
       'http://127.0.0.1:49152/callback?x=1',
       'http://127.0.0.1:49152/callback#frag',
+      'http://127.0.0.1:49152/a/../callback',
+      'http://127.0.0.1:49152/callback?',
       'http://127.0.0.1:49152',
       'http://[::1]:49152/callback',
       'http://127.0.0.2:49152/callback',
@@ -218,6 +223,15 @@ describe('isRegisteredRedirect', () => {
     for (const requested of refused) {
       expect(isRegisteredRedirect([V4], requested), requested).toBe(false);
     }
+  });
+
+  test('nothing is normalised: dot segments and query order are bytes', () => {
+    const registered = ['http://127.0.0.1/callback?a=1&b=2'];
+    expect(isRegisteredRedirect(registered, 'http://127.0.0.1:49152/callback?a=1&b=2')).toBe(true);
+    expect(isRegisteredRedirect(registered, 'http://127.0.0.1:49152/callback?b=2&a=1')).toBe(false);
+    expect(isRegisteredRedirect(registered, 'http://127.0.0.1:49152/a/../callback?a=1&b=2')).toBe(
+      false,
+    );
   });
 
   test('localhost is a name, not a loopback IP: exact match only (RFC 8252 §8.3)', () => {
