@@ -16,6 +16,7 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
+| [31.63.2](docs/changelog/31.63.2.md) | 2026-12-03 | A native MCP client that registers `http://localhost/callback` signs in on whatever port it binds: the authorization server matches an `http://localhost` `redirect_uri` on any port, as it does for `127.0.0.1` and `[::1]`. |
 | [31.63.1](docs/changelog/31.63.1.md) | 2026-12-03 | A native client that binds an ephemeral port signs in: the authorization server matches an `http://127.0.0.1` or `http://[::1]` `redirect_uri` on any port (RFC 8252 §7.3). |
 | [31.63.0](docs/changelog/31.63.0.md) | 2026-12-02 | **A push device belongs to the sign-in that made it:** `pushSubscribe()` records the session of a cookie sign-in (an actor with no session stores none), and signing out, revoking a session or disabling the account removes that session's devices through `@ultimat3/auth`'s new `onSessionEvent`; a rotation moves them. |
 | [31.62.0](docs/changelog/31.62.0.md) | 2026-12-02 | **A split surface can answer an unlocated call with the app's own refusal:** `split.miss` on a `'meta-split'` surface is asked when `{ resource, action }` locates nothing the caller can see; returning keeps the hidden not-found, a thrown coded error becomes the answer. |
