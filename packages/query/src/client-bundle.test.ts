@@ -84,8 +84,12 @@ describe('@ultimat3/query/client in a browser', () => {
   // measured: 16,182 B (2026-11-19, Bun 1.4.4), 16,170 at the last raise. why: +31 B, core's
   // `clientTransport` sends a write with no Idempotency-Key once (the unkeyed-write rule), net +12 B
   // beside the other `./page` edits since. The ceiling moves by the measured growth: 16,174 + 12.
+  // measured: 16,199 B (2026-12-02, Bun 1.4.4), 16,182 at the last raise. why: +17 B, core's
+  // `reviveWireDates` adds a terminal `__proto__` check as defense in depth for the existing
+  // traversal guard. This is a stated raise, not a new budget: the ceiling
+  // moves by the measured growth, 16,186 + 17.
   test('stays under 16.2 kB minified (16,170 B as of 2026-11-16)', async () => {
     const { bytes } = await build(true);
-    expect(bytes).toBeLessThan(16_186);
+    expect(bytes).toBeLessThan(16_203);
   }, 60_000);
 });

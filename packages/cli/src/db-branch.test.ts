@@ -57,6 +57,43 @@ describe('unit · the two directions of a branch name', () => {
     expect(branchNameOf('postly')).toBeNull();
   });
 
+  test('the first marker wins, and a marker with no suffix is not a branch', () => {
+    // The question is about any database on the server, not one named source: the first marker
+    // splits `a_branch_b` and `analytics_branch_feat` into the name a reader is handed.
+    expect(branchNameOf('postly_branch_a_branch_b')).toBe('a_branch_b');
+    expect(branchNameOf('postly_branch_')).toBeNull();
+    expect(branchNameOf('_branch_')).toBeNull();
+    expect(branchNameOf('postly')).toBeNull();
+  });
+
+  test('matches the legacy expression across JavaScript line terminators', () => {
+    for (const terminator of ['\n', '\r', '\u2028', '\u2029', '\r\n']) {
+      for (const database of [
+        `postly_branch_feat${terminator}notes`,
+        `postly_branch_feat${terminator}`,
+        `postly_branch_old${terminator}next_branch_new_branch_tail`,
+        `postly${terminator}_branch_`,
+        `postly${terminator}_branch_x`,
+      ]) {
+        expect(branchNameOf(database)).toBe(/_branch_(.+)$/.exec(database)?.[1] ?? null);
+      }
+    }
+  });
+
+  test('a long name with many markers retains the legacy null result', () => {
+    const short = `postly${'_branch_x'.repeat(10)}\n`;
+    expect(/_branch_(.+)$/.exec(short)).toBeNull();
+    const database = `postly${`_branch_${'x'.repeat(400)}`.repeat(5000)}\n`;
+    expect(branchNameOf(database)).toBeNull();
+  });
+
+  test('a long name with many markers is processed within a fixed bound', () => {
+    const database = `postly${`_branch_${'x'.repeat(400)}`.repeat(5000)}\n`;
+    const start = performance.now();
+    branchNameOf(database);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   test('asked of ONE source, a name is the exact inverse of the database it names', () => {
     // What `list` shows is what `delete` derives its target from, so the two must be inverses or the
     // listing is a set of names the command cannot act on.
