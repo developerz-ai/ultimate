@@ -56,8 +56,14 @@ export function parseProps(source: string, typeName: string): PropDoc[] {
   return mergeModes(modes.map((mode) => interfaceProps(source, mode)));
 }
 
-/** `GridLinkProps<Row>` names the interface `GridLinkProps`. */
-const withoutTypeArguments = (name: string): string => name.replace(/<[^>]*>/, '').trim();
+/**
+ * `GridLinkProps<Row>` names the interface `GridLinkProps`. The first `<` ends the identifier:
+ * cutting at the first one, rather than stripping a tag-shaped span, leaves no crafted tail behind.
+ */
+const withoutTypeArguments = (name: string): string => {
+  const start = name.indexOf('<');
+  return (start === -1 ? name : name.slice(0, start)).trim();
+};
 
 /** `A`, `B` out of `export type <name> = A | B;`. `undefined` when `<name>` is not such an alias. */
 function unionMembers(source: string, typeName: string): string[] | undefined {
