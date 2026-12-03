@@ -76,6 +76,7 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
   test.each([
     ['an unprefixed xmlns', '<doc><g xmlns="http://www.w3.org/2000/svg" onload="1"/></doc>'],
     ['an xmlns:prefix', '<doc><s:g xmlns:s="http://www.w3.org/2000/svg" onload="1"/></doc>'],
+    ['a Unicode prefix', '<doc><é:g xmlns:é="http://www.w3.org/2000/svg"/></doc>'],
     [
       'a character reference in the URI',
       '<doc><g xmlns="http&#58;//www.w3.org/2000/svg" onload="1"/></doc>',
@@ -98,6 +99,9 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
   });
 
   test.each([
+    ['a case-distinct namespace', '<doc><g xmlns="http://www.w3.org/2000/SVG"/></doc>'],
+    ['a namespace inside an attribute value', `<doc note=' xmlns="http://www.w3.org/2000/svg"'/>`],
+    ['a namespace inside a comment', '<doc><!-- <g xmlns="http://www.w3.org/2000/svg"/> --></doc>'],
     [
       'a longer URI that contains the namespace path',
       '<doc><g xmlns="http://www.w3.org/2000/svg.evil.example" onload="1"/></doc>',

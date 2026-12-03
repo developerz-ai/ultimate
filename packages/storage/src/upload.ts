@@ -208,8 +208,23 @@ const decodeCharacterReferences = (text: string): string =>
   });
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
-/** The namespace must be a whole `xmlns` value, not a URI that merely contains the SVG path. */
-const SVG_XMLNS = /\sxmlns(?::[\w.-]+)?\s*=\s*(['"])http:\/\/www\.w3\.org\/2000\/svg\1/;
+/** Scan actual start-tag attributes, not text inside comments or another attribute's value. */
+function hasSvgNamespace(text: string): boolean {
+  const markup =
+    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<![^>]*>|<\/[^>]*>|<[^\s/!?<>]+((?:[^"'<>]|"[^"]*"|'[^']*')*)>/g;
+  for (const tag of text.matchAll(markup)) {
+    if (tag[1] === undefined) continue;
+    const attributes = /\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    for (const attribute of tag[1].matchAll(attributes)) {
+      const name = decodeCharacterReferences(attribute[1] ?? '');
+      const value = decodeCharacterReferences(attribute[2] ?? attribute[3] ?? '');
+      if ((name === 'xmlns' || /^xmlns:[^\s:]+$/u.test(name)) && value === SVG_NAMESPACE) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 /** XHTML elements and XSLT output are pages; a DTD's entities can assemble either out of parts. */
 const PAGE_MARKERS = [
   'http://www.w3.org/1999/xhtml',
@@ -228,11 +243,10 @@ const PAGE_MARKERS = [
  * A data document — a namespace of its own, no DTD, no stylesheet — stays plain text.
  */
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
-  const scanned = decodeCharacterReferences(text).toLowerCase();
-  if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
-  // Prefilter, then prove the whole attribute: a lookalike passes the first, not the second.
+  const scanned = decodeCharacterReferences(text);
+  if (PAGE_MARKERS.some((marker) => scanned.toLowerCase().includes(marker))) return 'text/html';
   if (!scanned.includes(SVG_NAMESPACE)) return undefined;
-  return SVG_XMLNS.test(scanned) ? 'image/svg+xml' : undefined;
+  return hasSvgNamespace(text) ? 'image/svg+xml' : undefined;
 }
 
 function sniffBytes(bytes: Uint8Array, truncated: boolean): string | undefined {
