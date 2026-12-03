@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { frozenClock, UltimateError } from '@ultimat3/core';
 import {
   AcceptBudget,
@@ -159,7 +159,7 @@ describe('timeoutScheduler', () => {
         timeoutScheduler(() => {}, MAX_TIMER_MS),
         timeoutScheduler(() => {}, MAX_TIMER_MS + 1),
         timeoutScheduler(() => {}, Number.POSITIVE_INFINITY),
-        // Non-finite and negative wire values must not arm an immediate/unbounded timer either.
+        // Non-finite delays use the upper bound, while finite negative delays clamp to zero.
         timeoutScheduler(() => {}, Number.NaN),
         timeoutScheduler(() => {}, Number.NEGATIVE_INFINITY),
         timeoutScheduler(() => {}, -1),
@@ -181,20 +181,28 @@ describe('timeoutScheduler', () => {
 
   test('the canceller still clears a clamped timer', async () => {
     const realSetTimeout = globalThis.setTimeout;
+    const clear = spyOn(globalThis, 'clearTimeout');
+    let handle: ReturnType<typeof setTimeout> | undefined;
     globalThis.setTimeout = ((fn: () => void) => {
       // Arm the real timer at 0 only so a leak surfaces immediately, then cancel it below.
-      return realSetTimeout(fn, 0);
+      handle = realSetTimeout(fn, 0);
+      return handle;
     }) as typeof setTimeout;
     let fired = 0;
-    let cancel = (): void => expect.unreachable('the scheduler armed no timer');
     try {
-      cancel = timeoutScheduler(() => {
+      const cancel = timeoutScheduler(() => {
         fired += 1;
       }, Number.POSITIVE_INFINITY);
+      expect(handle).toBeDefined();
+      expect(clear).not.toHaveBeenCalled();
+      cancel();
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(clear).toHaveBeenCalledWith(handle);
     } finally {
       globalThis.setTimeout = realSetTimeout;
+      clear.mockRestore();
+      if (handle !== undefined) clearTimeout(handle);
     }
-    cancel();
     await nextTick();
     expect(fired).toBe(0);
   });
