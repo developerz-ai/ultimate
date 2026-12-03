@@ -67,7 +67,7 @@ function applied(pattern: Pattern, spec: string): string | undefined {
   const middle = spec.slice(pattern.head.length, spec.length - pattern.tail.length);
   // Every `*` in the target is a wildcard, not just the first: the key holds one, the target
   // may hold several.
-  return pattern.target.replaceAll('*', middle);
+  return pattern.target.replaceAll('*', () => middle);
 }
 
 const posix = (path: string): string => path.split('\\').join('/').replace(/^\.\//, '');
