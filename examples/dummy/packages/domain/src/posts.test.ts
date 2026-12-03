@@ -26,3 +26,13 @@ test('a long title is cut to the bound, never ending on a hyphen', () => {
   const slug = slugify('ab '.repeat(80));
   expect(isValidSlug(slug)).toBe(true);
 });
+
+test('a long hostile title is trimmed without superlinear backtracking', () => {
+  // The old `/^-+|-+$/g` trim retried a hyphen run from every position: ~465 ms at n=20k.
+  // Two long hyphen runs around a letter make the anchor retry both ends.
+  const hostile = `a${'-'.repeat(20_000)}a${'-'.repeat(20_000)}`;
+  const started = performance.now();
+  const slug = slugify(hostile);
+  expect(performance.now() - started).toBeLessThan(500);
+  expect(isValidSlug(slug)).toBe(true);
+});

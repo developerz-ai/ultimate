@@ -64,22 +64,26 @@ describe('unit · packWiki', () => {
 });
 
 describe('unit · the real tarball', () => {
-  test('bun pm pack of packages/cli carries wiki/Home.md, never Error-Codes, and cleans up', async () => {
-    const cli = join(repoRoot(), 'packages', 'cli');
-    const proc = Bun.spawn(['bun', 'pm', 'pack', '--dry-run'], {
-      cwd: cli,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const [out, err, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    expect({ code, err: code === 0 ? '' : err }).toEqual({ code: 0, err: '' });
-    expect(out).toContain('wiki/Home.md');
-    expect(out).toContain('wiki/Upgrading.md');
-    expect(out).not.toContain('wiki/Error-Codes');
-    expect(existsSync(join(cli, 'wiki'))).toBe(false);
-  }, 60_000);
+  test(
+    'bun pm pack of packages/cli carries wiki/Home.md, never Error-Codes, and cleans up',
+    async () => {
+      const cli = join(repoRoot(), 'packages', 'cli');
+      const proc = Bun.spawn(['bun', 'pm', 'pack', '--dry-run'], {
+        cwd: cli,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [out, err, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      expect({ code, err: code === 0 ? '' : err }).toEqual({ code: 0, err: '' });
+      expect(out).toContain('wiki/Home.md');
+      expect(out).toContain('wiki/Upgrading.md');
+      expect(out).not.toContain('wiki/Error-Codes');
+      expect(existsSync(join(cli, 'wiki'))).toBe(false);
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 });
