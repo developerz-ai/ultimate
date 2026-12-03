@@ -6,6 +6,7 @@ import {
   alreadyGone,
   BUDGET_BYTES,
   budgetFindings,
+  classifiedFamilies,
   entryOf,
   familyOf,
   supersededEntries,
@@ -83,12 +84,13 @@ describe('unit · a superseded cache entry is pruned, a live one never', () => {
       // Another app's cache is a different family, never superseded by this one.
       entry(`islands-dummy/docs-site-${lock}-${src}`, '2026-11-17T06:00:00Z'),
       entry(`pglite-snapshot-examples/dummy-1.1.2-${'e'.repeat(64)}`, '2026-11-18T08:00:00Z'),
-      entry(`pglite-snapshot-examples/dummy-1.1.1-${'f'.repeat(64)}`, '2026-11-18T06:00:00Z'),
+      entry(`pglite-snapshot-examples/dummy-1.1.1-${'1'.repeat(64)}`, '2026-11-18T06:00:00Z'),
+      entry(`pglite-snapshot-dummy/docs-site-1.1.1-${'f'.repeat(64)}`, '2026-11-17T06:00:00Z'),
     ]);
     expect(keys(dead)).toEqual([
       `islands-examples/dummy-${lock}-${oldSrc}`,
       `islands-examples/dummy-${oldLock}-${src}`,
-      `pglite-snapshot-examples/dummy-1.1.1-${'f'.repeat(64)}`,
+      `pglite-snapshot-examples/dummy-1.1.1-${'1'.repeat(64)}`,
     ]);
   });
 
@@ -104,6 +106,28 @@ describe('unit · a superseded cache entry is pruned, a live one never', () => {
     ).toEqual([]);
     expect(familyOf('buildkit-blob-1-sha256:c7fc3c15bb8d72cd599c70751a0122653d')).toBeUndefined();
   });
+  test('malformed keys cannot displace or be displaced by valid keys', () => {
+    const sha = 'a'.repeat(64);
+    const pairs = [
+      [`islands-examples/dummy-${sha}-${sha}`, 'islands-examples/dummy-a-b'],
+      [`pglite-snapshot-examples/dummy-1.2.3-${sha}`, 'pglite-snapshot-examples/dummy-1.2.3'],
+      [`bun-Linux-${sha}`, `bun-Linux-${'a'.repeat(41)}`],
+      [
+        `codeql-overlay-base-database-1-c801913f1ee29663-javascript-2.27.4-${'a'.repeat(40)}-1-1`,
+        `codeql-overlay-base-database-1-c801913f1ee29663-javascript-...-${'a'.repeat(40)}-1-1`,
+      ],
+    ];
+    for (const [valid, malformed] of pairs) {
+      if (valid === undefined || malformed === undefined) continue;
+      expect(familyOf(malformed)).toBeUndefined();
+      expect(
+        supersededEntries([entry(valid, '2026-01-01'), entry(malformed, '2026-01-02')]),
+      ).toEqual([]);
+      expect(
+        supersededEntries([entry(malformed, '2026-01-01'), entry(valid, '2026-01-02')]),
+      ).toEqual([]);
+    }
+  });
 });
 
 describe('unit · an over-budget run names what it could not prune', () => {
@@ -117,10 +141,10 @@ describe('unit · an over-budget run names what it could not prune', () => {
     ];
     expect(supersededEntries(entries)).toEqual([]);
     expect(unclassifiedFamilies(entries)).toEqual([
-      'buildkit-blob-1-sha256:* (2)',
-      'npm-Linux-foo (1)',
-      'npm-Linux-other (1)',
-      'test-timings- (1)',
+      'buildkit-blob-1-sha256:* (2, 2 bytes)',
+      'npm-Linux-foo (1, 1 bytes)',
+      'npm-Linux-other (1, 1 bytes)',
+      'test-timings- (1, 1 bytes)',
     ]);
   });
 
@@ -131,6 +155,23 @@ describe('unit · an over-budget run names what it could not prune', () => {
         entry('test-timings-16473932481-1', '2026-11-18T00:00:00Z'),
       ]),
     ).toEqual([]);
+  });
+  test('the largest retained bytes take precedence over entry counts', () => {
+    const small = Array.from({ length: 10 }, (_, i) => [
+      entry(`unknown-${i}`, '2026-01-01'),
+      entry(`unknown-${i}`, '2026-01-01'),
+    ]).flat();
+    const large = { ...entry('large', '2026-01-01'), sizeInBytes: 8_100_000_000 };
+    expect(unclassifiedFamilies([...small, large])[0]).toContain('large');
+  });
+
+  test('retained classified families report their bytes', () => {
+    const current = { ...entry(`bun-Linux-${'b'.repeat(64)}`, '2026-01-02'), sizeInBytes: 200 };
+    const families = classifiedFamilies([current]);
+    expect(families.join(' ')).toContain('bun-Linux-');
+    expect(families.join(' ')).toContain('200');
+    expect(budgetFindings(BUDGET_BYTES + 1, [], families)[0]?.cause).toContain('bun-Linux-');
+    expect(budgetFindings(BUDGET_BYTES + 1, [], families)[0]?.fix).not.toContain('unclassified');
   });
 });
 
@@ -155,6 +196,9 @@ describe('unit · the budget decides whether the scheduled run is green', () => 
     expect(finding?.cause).toContain('over the 8.00 GB budget');
     expect(finding?.cause).toContain(residue[0] as string);
     expect(finding?.fix).toContain('scripts/actions-cache-prune.ts --json');
+    expect(budgetFindings(BUDGET_BYTES + 1, []).map((f) => f.code)).toEqual([
+      'X_ACTIONS_CACHE_OVER_BUDGET',
+    ]);
   });
 });
 

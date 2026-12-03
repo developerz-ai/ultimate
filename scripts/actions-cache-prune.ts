@@ -60,15 +60,15 @@ const FAMILY_SHAPES: readonly {
 }[] = [
   {
     prefix: 'codeql-overlay-base-database-',
-    shape: /^(.*-[0-9a-f]{8,}-[a-z-]+-[\d.]+)-[0-9a-f]{40}-\d+-\d+$/,
+    shape: /^(.*-[0-9a-f]{16}-[a-z-]+-\d+\.\d+\.\d+)-[0-9a-f]{40}-\d+-\d+$/,
   },
-  { prefix: 'bun-Linux-', shape: /^(bun-Linux-)[0-9a-f]{40,64}$/ },
-  { prefix: 'bun-macOS-', shape: /^(bun-macOS-)[0-9a-f]{40,64}$/ },
-  { prefix: 'bun-Windows-', shape: /^(bun-Windows-)[0-9a-f]{40,64}$/ },
+  { prefix: 'bun-Linux-', shape: /^(bun-Linux-)[0-9a-f]{64}$/ },
+  { prefix: 'bun-macOS-', shape: /^(bun-macOS-)[0-9a-f]{64}$/ },
+  { prefix: 'bun-Windows-', shape: /^(bun-Windows-)[0-9a-f]{64}$/ },
   // A new run's attempt supersedes every earlier run's, whatever its attempt number.
   { prefix: 'test-timings-', shape: /^(test-timings-)\d+-\d+$/, family: 'test-timings-' },
-  { prefix: 'pglite-snapshot-', shape: /^(pglite-snapshot-[^\s]+-)[\d.]+(?:-[0-9a-f]+)?$/ },
-  { prefix: 'islands-', shape: /^(islands-[^\s]+-)[0-9a-f]+-[0-9a-f]+$/ },
+  { prefix: 'pglite-snapshot-', shape: /^(pglite-snapshot-\S+?-)\d+\.\d+\.\d+-[0-9a-f]{64}$/ },
+  { prefix: 'islands-', shape: /^(islands-\S+-)[0-9a-f]{64}-[0-9a-f]{64}$/ },
 ];
 
 export const familyOf = (key: string): string | undefined => {
@@ -149,10 +149,17 @@ const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(2)} GB`;
 /** GitHub evicted the entry between the listing and the delete: the outcome wanted, not a failure. */
 export const alreadyGone = (output: string): boolean => /HTTP 404/.test(output);
 
-const overBudget = (kept: number, unclassified: readonly string[]): Finding => ({
+const overBudget = (
+  kept: number,
+  unclassified: readonly string[],
+  classified: readonly string[],
+): Finding => ({
   code: 'X_ACTIONS_CACHE_OVER_BUDGET',
-  cause: `${gb(kept)} of Actions cache stays after pruning, over the ${gb(BUDGET_BYTES)} budget under GitHub's 10 GB cap: entries are evicted before CI restores them${unclassified.length === 0 ? '' : `; unclassified key families still present: ${unclassified.join(', ')}`}`,
-  fix: 'bun run scripts/actions-cache-prune.ts --json   # then classify the largest unclassified family in FAMILY_SHAPES, or shrink that cache',
+  cause: `${gb(kept)} of Actions cache stays after pruning, over the ${gb(BUDGET_BYTES)} budget under GitHub's 10 GB cap: entries are evicted before CI restores them${unclassified.length === 0 ? `; retained classified families: ${classified.join(', ') || 'none reported'}` : `; unclassified key families still present: ${unclassified.join(', ')}`}`,
+  fix:
+    unclassified.length === 0
+      ? 'bun run scripts/actions-cache-prune.ts --json   # then shrink the largest retained cache'
+      : 'bun run scripts/actions-cache-prune.ts --json   # then classify the largest unclassified family in FAMILY_SHAPES, or shrink that cache',
   at: 'scripts/actions-cache-prune.ts',
 });
 
@@ -164,30 +171,52 @@ const overBudget = (kept: number, unclassified: readonly string[]): Finding => (
 export const budgetFindings = (
   kept: number,
   unclassified: readonly string[],
-): readonly Finding[] => (kept > BUDGET_BYTES ? [overBudget(kept, unclassified)] : []);
+  classified: readonly string[] = [],
+): readonly Finding[] => (kept > BUDGET_BYTES ? [overBudget(kept, unclassified, classified)] : []);
 
-/** Counting every key no family claims makes a 0-delete over-budget run name its own residue. */
-export const unclassifiedFamilies = (entries: readonly CacheEntry[]): string[] => {
-  const counts = new Map<string, number>();
+/** Rank retained cache families by bytes, so the largest source of pressure is visible. */
+const rankedFamilies = (
+  entries: readonly CacheEntry[],
+  label: (entry: CacheEntry) => string | undefined,
+): string[] => {
+  const groups = new Map<string, { count: number; bytes: number }>();
   for (const entry of entries) {
-    if (familyOf(entry.key) !== undefined) continue;
-    // Digests are unique per layer; group them under one label, not one label per digest.
-    const digest = entry.key.indexOf('sha256:');
-    const prefix =
-      unclassifiedOf(entry.key) ??
-      (digest === -1 ? entry.key : `${entry.key.slice(0, digest)}sha256:*`);
-    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+    const name = label(entry);
+    if (name === undefined) continue;
+    const group = groups.get(name) ?? { count: 0, bytes: 0 };
+    group.count += 1;
+    group.bytes += entry.sizeInBytes;
+    groups.set(name, group);
   }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  return [...groups.entries()]
+    .sort((a, b) => b[1].bytes - a[1].bytes || a[0].localeCompare(b[0]))
     .slice(0, 10)
-    .map(([prefix, count]) => `${prefix.slice(0, 80)} (${String(count)})`);
+    .map(
+      ([name, group]) =>
+        `${name.slice(0, 80)} (${String(group.count)}, ${String(group.bytes)} bytes)`,
+    );
 };
+
+export const unclassifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
+  rankedFamilies(entries, (entry) => {
+    if (familyOf(entry.key) !== undefined) return undefined;
+    const digest = entry.key.indexOf('sha256:');
+    return (
+      unclassifiedOf(entry.key) ??
+      (digest === -1 ? entry.key : `${entry.key.slice(0, digest)}sha256:*`)
+    );
+  });
+
+export const classifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
+  rankedFamilies(entries, (entry) => familyOf(entry.key)?.split('\u0000')[1]);
 
 const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const entries = await listEntries(root);
   const dead = supersededEntries(entries);
-  const unclassified = unclassifiedFamilies(entries);
+  const deadIds = new Set(dead.map((entry) => entry.id));
+  const retained = entries.filter((entry) => !deadIds.has(entry.id));
+  const unclassified = unclassifiedFamilies(retained);
+  const classified = classifiedFamilies(retained);
   for (const entry of apply ? dead : []) {
     const deleted = await run(
       ['gh', 'api', '-X', 'DELETE', `repos/{owner}/{repo}/actions/caches/${entry.id}`],
@@ -200,7 +229,7 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const total = entries.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const freed = dead.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const kept = total - freed;
-  const findings = budgetFindings(kept, unclassified);
+  const findings = budgetFindings(kept, unclassified, classified);
   return {
     ok: findings.length === 0,
     script: 'actions-cache-prune',
