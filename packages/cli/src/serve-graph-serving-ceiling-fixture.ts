@@ -398,5 +398,10 @@
  * barrel re-exports it.
  * raised 1596 → 1603, measured 1603 (2026-11-30, row security framing, #1473): the seven db modules
  * named on `MIGRATE_CEILING`, reached through the same barrel.
+ * raised 1603 → 1607, measured 1607 (2026-12-02, a native form post answered a text file): the
+ * four modules named on `MIGRATE_CEILING`, reached through the same barrels.
+ * raised 1607 → 1608, measured 1608 (2026-12-02, #1620, serve-graph.test.ts):
+ * `auth/src/session-events.ts`, `onSessionEvent` and the announce every session revocation calls,
+ * imported by `session.ts` and re-exported by the auth barrel.
  */
-export const SERVING_ROLE_CEILING = 1603;
+export const SERVING_ROLE_CEILING = 1608;

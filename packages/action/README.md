@@ -265,6 +265,13 @@ export const createPost = action({
 });
 ```
 
+`native.download(output)`, beside `success`, answers the same post with the output as a small
+text file instead: `{ filename, type, body }` (`type` one of `NATIVE_DOWNLOAD_TYPES`, `body` at
+most `NATIVE_DOWNLOAD_MAX_BYTES`), a `200` attachment with `no-store`, no redirect and no flash;
+the filename is neutralised, never trusted. `undefined` lands on `success(output)`. A refusal
+lands as above; every other caller gets the output as data. A file it will not send is
+`X_ACTION_DOWNLOAD_INVALID`.
+
 ## Path derivation
 
 One rule per app, declared once — `defineApi({ http: { pathStyle } })` — plus a per-action pin.

@@ -211,15 +211,15 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `requireOfflineFallback` | the mandatory offline route |
 | `backgroundSyncSource`, `registerBackgroundSyncSource` | the Background Sync trigger. No retry policy: the handler rejects and the PLATFORM reschedules it |
 | `renderPushPayload`, `pushSource`, `subscribeSource` | Web Push, per-locale bodies. The emitted `subscribePush` reuses a browser's existing subscription unless it was made with another server key, which it unsubscribes and replaces — `subscribeToPush`'s rule |
-| `pushSubscribe`, `pushUnsubscribe` | factories over `action`: store / forget this browser's subscription for `ctx.actor` |
+| `pushSubscribe`, `pushUnsubscribe` | factories over `action`: store / forget this browser's subscription for `ctx.actor`, with the sign-in that made it (`sessionId`, from `ctx.actor.sessionId`) |
 | `webPush`, `pushToActor` | one notification to every device of one person — `webPush()` is notify's `Pusher`. `pushToActor` answers `PushReport`: counts plus `removedEndpoints` (always set), every row it deleted, after the last send. Each delete names the row as read (`removeExact`: actor, keys, expiry); a store without `removeExact` gets `remove(endpoint, actorId)` |
-| `installWebPush`, `installedVapid`, `webPushRuntime`, `resetWebPush` | the runtime the boot installs (store, signer, transport, translator) |
+| `installWebPush`, `installedVapid`, `webPushRuntime`, `resetWebPush` | the runtime the boot installs (store, signer, transport, translator). It also registers on `@ultimat3/auth`'s `onSessionEvent`: a session's end removes its devices and its holder's sessionless rows before the session goes, a rotation moves them; the release stops it |
 | `memoryPushSubscriptionStore`, `postgresPushSubscriptionStore` | where subscriptions live; `x_push_subscriptions` DDL is `@ultimat3/pwa/schema` |
 | `resolveVapidKeys`, `generateVapidKeys`, `assertVapidPair`, `DEV_VAPID_KEYS` | the key pair: from env, minted, checked, and the published development one |
 | `@ultimat3/pwa/client` | THE browser entry — [Browser entry](#browser-entry-ultimat3pwaclient) |
 | `installController`, `iosInstallGuidance`, `MIN_ENGAGEMENT_MS` | install prompt, never on first paint (also on `./client`) |
 | `PwaStrategyExhaustedError`, `PwaIconMissingError` | the two classes an app's own code can catch; every other code is matched by `code` |
-| `@ultimat3/pwa/adapter` | the `pushSubscriptionStore` port: `PushSubscriptionStore` (its optional `removeExact` deletes a row only as the sender read it), `PushSubscriptionRef`, `PushSubscriptionRecord`, `PushSubscriptionKeys`, `PostgresPushSubscriptionStoreOptions`, `VapidSigner` |
+| `@ultimat3/pwa/adapter` | the `pushSubscriptionStore` port: `PushSubscriptionStore` (its optional `removeExact` deletes a row only as the sender read it; `removeForSession` and `moveSession` serve a sign-in's end in one statement, else `listFor` and `remove` do), `PushSessionEnd`, `PushSubscriptionRef`, `PushSubscriptionRecord`, `PushSubscriptionKeys`, `PostgresPushSubscriptionStoreOptions`, `VapidSigner` |
 
 ## Notes
 

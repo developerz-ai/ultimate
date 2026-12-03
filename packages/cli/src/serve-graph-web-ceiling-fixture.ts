@@ -348,5 +348,10 @@
  * named on `MIGRATE_CEILING`, reached through the same barrel.
  * raised 1808 → 1809, measured 1809 (2026-12-01, #1586): `mcp/src/recipe-target.ts`, the one rule a
  * recipe step is checked and shown by on the surface served, doors included.
+ * raised 1809 → 1813, measured 1813 (2026-12-02, a native form post answered a text file): the
+ * four modules named on `MIGRATE_CEILING`; the web role adds none of its own.
+ * raised 1813 → 1815, measured 1815 (2026-12-02, #1620): the one on `SERVING_ROLE_CEILING`,
+ * `auth/src/session-events.ts`, and `pwa/src/push-session.ts`, the listener `installWebPush`
+ * registers so a push device ends with the sign-in that subscribed it.
  */
-export const WEB_ROLE_CEILING = 1809;
+export const WEB_ROLE_CEILING = 1815;

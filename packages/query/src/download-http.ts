@@ -9,6 +9,7 @@ import { assert, queryPath, recordDeprecatedCall, useContext } from '@ultimat3/c
 import type { RateLimitDecision, Route, RouteMeta, UltimateRequest } from '@ultimat3/http';
 import {
   byteWindow,
+  contentDisposition,
   jsonResponse,
   type ObjectRequest,
   objectResponse,
@@ -159,19 +160,6 @@ function assertFile(file: DownloadFile): void {
   );
 }
 
-/**
- * `attachment; filename="run_1.mp4"; filename*=UTF-8''run%E2%80%931.mp4` — the quoted name ASCII
- * with every other character `_` (a quote or a backslash would end it), the starred one exact.
- */
-export function contentDisposition(file: DownloadFile): string {
-  const ascii = file.filename.replace(/[^\u0020-\u007e]|["\\]/g, '_');
-  const exact = encodeURIComponent(file.filename).replace(
-    /['()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return `${file.disposition ?? 'attachment'}; filename="${ascii}"; filename*=UTF-8''${exact}`;
-}
-
 /** The body's length when it can be known without reading it. */
 function sizeOf(file: DownloadFile): number | undefined {
   if (file.body instanceof Uint8Array) return file.body.byteLength;
@@ -211,7 +199,7 @@ function bodyOf(file: DownloadFile, range?: RequestedRange): BodyInit | Promise<
 export async function fileResponse(request: ObjectRequest, file: DownloadFile): Promise<Response> {
   assertFile(file);
   const own = {
-    'content-disposition': contentDisposition(file),
+    'content-disposition': contentDisposition(file.filename, file.disposition ?? 'attachment'),
     'x-content-type-options': 'nosniff',
     // Loads nothing but itself, in an opaque origin with no script — and names no URL on the way
     // out: the one this file is served at is a bearer grant until it expires.
