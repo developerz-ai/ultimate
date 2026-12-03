@@ -12,9 +12,8 @@ import type { ElementSnapshot, QueryOptions } from './target';
 
 /**
  * A page selector becomes a JavaScript string literal in three expressions below. JSON's escapes
- * leave `<` and the two line separators raw, so a page could close an HTML script tag or change
- * the program's syntax with a separator. Escape those three in the source text; decoding on the
- * page still hands `querySelector` the selector unchanged.
+ * leave `<` and the two line separators raw. Escape all three in the generated source text;
+ * decoding on the page still hands `querySelector` the selector unchanged.
  */
 const literalOf = (selector: string): string =>
   JSON.stringify(selector)

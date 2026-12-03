@@ -8,12 +8,12 @@ const HOSTILE =
   'a[title=' +
   String.fromCharCode(92) +
   '"' +
-  '</script>' +
-  '\u2028' +
+  '</script></script>' +
+  '\u2028\u2028' +
   String.fromCharCode(92) +
   '$' +
   '{1}' +
-  '\u2029' +
+  '\u2029\u2029' +
   String.fromCharCode(92) +
   '`]';
 
@@ -42,7 +42,7 @@ describe('unit · a page selector is text in the generated expression, never sou
     test(`${name}: hostile characters are escaped, and the selector reaches the query byte-for-byte`, () => {
       const source = expression(HOSTILE);
       expect(source).not.toMatch(/[\u2028\u2029]/);
-      expect(source).not.toContain('</script');
+      expect(source).not.toContain('<');
       expect(source).toContain('\\u003c');
       expect(source).toContain('\\u2028');
       expect(source).toContain('\\u2029');
@@ -84,9 +84,32 @@ describe('unit · a page selector is text in the generated expression, never sou
   }
 
   test('a plain selector produces the same expression as a string literal with no escapes', () => {
-    for (const expression of expressions.map(([, expression]) => expression)) {
-      expect(expression('#go')).toContain('"#go"');
-      expect(expression('#go')).not.toContain('\\u003c');
-    }
+    expect(snapshotExpression('#go')).toBe(`(() => {
+  const out = [];
+  const matches = document.querySelectorAll("#go");
+  
+  for (const el of matches) {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const attrs = {};
+    for (const attribute of el.attributes) attrs[attribute.name] = attribute.value;
+    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    out.push({
+      tag: el.tagName.toLowerCase(),
+      attrs,
+      text: (el.textContent || '').replace(/\\s+/g, ' ').trim(),
+      value: typeof el.value === 'string' ? el.value : '',
+      visible: style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0',
+      enabled: el.disabled !== true && el.getAttribute('aria-disabled') !== 'true',
+      box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      hitTarget: top !== null && (top === el || el.contains(top) || el.contains(top.parentNode)),
+    });
+  }
+  return JSON.stringify(out);
+})()`);
+    expect(clearExpression('#go')).toBe(
+      `(() => { const el = document.querySelector("#go"); if (el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } })()`,
+    );
+    expect(focusExpression('#go')).toBe(`(() => { document.querySelector("#go").focus(); })()`);
   });
 });

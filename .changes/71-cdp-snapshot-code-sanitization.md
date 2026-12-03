@@ -1,3 +1,3 @@
 ### Fixed
 
-- Snapshot, clear and focus selectors no longer let `<` or line separators alter the generated CDP `evaluate()` expression, and the original selector text still reaches `querySelector` unchanged.
+- Snapshot, clear and focus selectors escape `<` and line separators in the generated CDP `evaluate()` source text, while the original selector still reaches `querySelector` unchanged.
