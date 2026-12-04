@@ -16,6 +16,7 @@ import {
 } from '@ultimat3/cli';
 import { renderThrowable } from '@ultimat3/core';
 // The leaf, not the barrel (DX ledger #10): a guard must load while a package is mid-edit.
+import { budgetReadings, widths } from '../packages/cli/src/concurrency-budget';
 import { checkErrorCodesThrownIn } from '../packages/cli/src/error-unthrown';
 import { adapterPortFindings } from './adapter-ports';
 import { adoptionClaimFindings } from './adoption-claims';
@@ -56,7 +57,7 @@ import { knownGapLinkFindings } from './known-gaps-links';
 import { launchDeadlineFindings } from './launch-deadline';
 import { checkConfigImports, configImportFindingFor } from './lib/config-import';
 import { ERROR_CODE_INDEX, readErrorCodePages } from './lib/error-code-pages';
-import { allOf, atMost, compilerWidth, oneAtATime } from './lib/host-check-run';
+import { allOf, atMost, oneAtATime, parallelCompilerWidth } from './lib/host-check-run';
 import { stabilityFindings } from './lib/stability-findings';
 import { llmsTxtFindings } from './llms-txt';
 import { DEFAULT_OUT, frameworkManifestDrift } from './manifest';
@@ -364,15 +365,24 @@ export const errorContract: HostCheck = allOf(ERROR_CHECKS);
 const fenceFixtures = oneAtATime();
 
 /**
- * The four rules that start a `tsc` share one pool, `compilerWidth()` wide: each compiler is
- * threaded, so on 4 cores a second one beside it buys no overlap and starves `biome` and this
- * process's one JS thread. CI's static part, `taskset -c 0-3`, 2026-11-13: 67-72 s pooled, 79-90 s
- * with all three chains at once, 77-86 s on main. Inside the fence lock, so a fence rule waiting
- * its turn on the directory holds no compiler slot.
+ * The four rules that start a `tsc` share one pool, narrowed by both the CPU rule and the shared
+ * memory budget's compiler lane: each compiler is threaded, so on 4 cores a second one beside it
+ * buys no overlap and starves `biome` and this process's one JS thread. CI's static part,
+ * `taskset -c 0-3`, 2026-11-13: 67-72 s pooled, 79-90 s with all three chains at once, 77-86 s on
+ * main. Inside the fence lock, so a fence rule waiting its turn on the directory holds no slot.
  */
-const compiler = atMost(compilerWidth());
+export function compilerPool(read = budgetReadings): (check: HostCheck) => HostCheck {
+  let pool: ReturnType<typeof atMost> | undefined;
+  return (check) => async (root) => {
+    if (pool === undefined) {
+      const input = read();
+      pool = atMost(parallelCompilerWidth(input.cpu.cpus, widths(input).compiler));
+    }
+    return pool(check)(root);
+  };
+}
 
-export const MANIFEST_CHECKS: readonly HostCheck[] = [
+const manifestChecks = (compiler = compilerPool()): readonly HostCheck[] => [
   frameworkManifest,
   publishListFindings,
   benchClaimFindings,
@@ -408,7 +418,10 @@ export const MANIFEST_CHECKS: readonly HostCheck[] = [
   compiler((root) => publicApiFindings(root)),
 ];
 
-export const frameworkFiles: HostCheck = allOf(MANIFEST_CHECKS);
+export const MANIFEST_CHECKS = manifestChecks();
+
+// The fixture lock spans invocations, but compiler slots belong to this verify lane only.
+export const frameworkFiles: HostCheck = (root) => allOf(manifestChecks())(root);
 
 export const HOST_CHECKS: Partial<Record<VerifyStepName, HostCheck>> = {
   boundaries: tierBoundaries,

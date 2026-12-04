@@ -14,8 +14,7 @@
 // The pins live in scripts/lib/gated-apps.ts; this file owns only what the ratchet does with them.
 // `--app` is scripts/lib/app-select.ts and the `--unpin` edit is scripts/reference-app-unpin.ts.
 
-// why: total RAM bounds how many apps run at once; Bun ships no memory primitive.
-import { totalmem } from 'node:os';
+// why: the effective cgroup cap bounds how many apps run at once; Bun ships no memory primitive.
 // `join` builds the host-separator paths to each app root and the CLI entry point; Bun ships no
 // equivalent, and both must be absolute so the subprocess's cwd cannot change what runs.
 import { join } from 'node:path';
@@ -27,7 +26,9 @@ import {
   VERIFY_FLOOR_FILE,
   VERIFY_STEP_NAMES,
 } from '@ultimat3/cli';
-import { appJobs, gateWidth, sharedServices } from './lib/app-gate-schedule';
+import { budgetReadings, widths } from '../packages/cli/src/concurrency-budget';
+import { MEMORY_BUDGET_ENV } from '../packages/cli/src/test-workers';
+import { appChildRunner, appJobs, gateWidth, sharedServices } from './lib/app-gate-schedule';
 import { selectApps } from './lib/app-select';
 import { flagString, parseScriptArgs } from './lib/args';
 import { leasePool, serviceKeys } from './lib/coverage-schedule';
@@ -412,7 +413,15 @@ if (import.meta.main) {
   // "the apps hold" without the counts tells a CI reader nothing about which way they are moving.
   const tallies: string[] = [];
 
-  const jobs = appJobs(args.flags.get('jobs'), navigator.hardwareConcurrency, totalmem());
+  // Size the gate from the same effective cap the startup plan prints, never from host RAM alone.
+  // appJobs divides bytes by its own app footprint, so its CPU bound stays authoritative too.
+  const input = budgetReadings();
+  const jobs = appJobs(
+    args.flags.get('jobs'),
+    input.cpu.cpus,
+    input.budget.availableBytes,
+    widths(input).appGates,
+  );
   if (jobs === undefined) {
     report(
       badFlag(
@@ -422,16 +431,25 @@ if (import.meta.main) {
       args.json,
     );
   }
-  // Builds side by side: each writes only its own app's `.x/` and holds no service. Gates side by
-  // side only while no shared service URL is set (`app-gate-schedule.ts` says which collide), and
-  // every app's tests lease from the one machine slot pool either way. Results are collected in
-  // table order, so the report reads exactly as a serial run's does.
+  // Builds write disjoint directories. Gates sharing a service must use it in turn.
   const shared = sharedServices(Bun.env, serviceKeys(root));
-  const width = gateWidth(jobs, shared);
+  const buildJobs = Math.min(jobs, apps.length);
+  const width = gateWidth(buildJobs, shared);
+  console.error(
+    `reference-app-gate: ${apps.length} selected, build jobs=${buildJobs}, gate jobs=${width}, availableBytes=${input.budget.availableBytes}, memory=${input.memory.source}`,
+  );
+  // Non-test pools inherit the same per-app grant that appChildRunner computed for test workers.
+  const child: Runner = (cmd, { env, ...opts }) =>
+    exec(cmd, {
+      ...opts,
+      env: { ...env, ULTIMATE_APP_GATE_CHILD: '1', ULTIMATE_LANE_BYTES: env?.[MEMORY_BUDGET_ENV] },
+    });
+  const buildRun = appChildRunner(child, input.budget.availableBytes, buildJobs);
+  const gateRun = appChildRunner(child, input.budget.availableBytes, width);
   const one = (): number => 1;
-  const builds = await leasePool(apps, jobs, one, (app) => buildApp(root, exec, app));
+  const builds = await leasePool(apps, buildJobs, one, (app) => buildApp(root, buildRun, app));
   const gates = await leasePool(apps, width, one, async (app) => ({
-    steps: await runAppGate(root, exec, app.dir),
+    steps: await runAppGate(root, gateRun, app.dir),
     referenced: await referencesApp(root, app.reference),
     // Read here rather than inside `gateFindings` for the same reason `referenced` is: the
     // decision stays pure and testable, and the one thing that touches the disk is this pool.

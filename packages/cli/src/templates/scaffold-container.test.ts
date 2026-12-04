@@ -10,34 +10,49 @@ import { PREBUILT_COMMAND, PREBUILT_DIR } from '../serve-prebuilt-paths';
 import { names } from './naming';
 import { containerFiles } from './scaffold-container';
 
-/**
- * Docker's own matcher, in the lines it takes: a pattern is ANCHORED at the context root, `*` stops
- * at a separator, `**` crosses them (zero directories included), and the LAST line that matches
- * decides. Written out because that anchoring is the whole bug — reading `.env` as "every .env" is
- * the assumption that put three of them in a published layer.
- */
-const toRegex = (pattern: string): RegExp => {
-  const source = pattern
-    .split('/')
-    .map((segment) =>
-      segment === '**'
-        ? '\0'
-        : segment.replaceAll(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*'),
-    )
-    .join('/')
-    .replaceAll('\0/', '(?:[^/]+/)*')
-    .replaceAll('\0', '.*');
-  return new RegExp(`^${source}(?:/.*)?$`);
+// In the scaffold's glob subset, only stars are syntax. A single star stays inside a segment.
+const matchesSegment = (pattern: string, name: string): boolean => {
+  const [prefix = '', ...parts] = pattern.split('*');
+  const suffix = parts.pop();
+  if (suffix === undefined) return name === prefix;
+  if (!name.startsWith(prefix) || !name.endsWith(suffix)) return false;
+  let offset = prefix.length;
+  for (const literal of parts) {
+    const index = name.indexOf(literal, offset);
+    if (index === -1) return false;
+    offset = index + literal.length;
+  }
+  return offset <= name.length - suffix.length;
 };
 
-/** Whether a build context path reaches the image, judged by the ignore file the scaffold writes. */
+// Start at the context root: `.env` alone does not match nested files.
+const matchesPath = (pattern: string, path: string): boolean => {
+  const pathSegments = path.split('/');
+  let reachable = [true, ...pathSegments.map(() => false)];
+  for (const segment of pattern.split('/')) {
+    // Keep every reachable prefix, since ** can consume any number of directories.
+    if (segment === '**') {
+      const first = reachable.indexOf(true);
+      if (first !== -1) reachable.fill(true, first);
+    } else {
+      reachable = [
+        false,
+        ...pathSegments.map((name, i) => reachable[i] === true && matchesSegment(segment, name)),
+      ];
+    }
+  }
+  // Matching a directory also matches its descendants.
+  return reachable.some(Boolean);
+};
+
+// The last matching rule decides whether the path is excluded from the build context.
 const ignored = (ignoreFile: string, path: string): boolean => {
   let hit = false;
   for (const line of ignoreFile.split('\n')) {
     const raw = line.trim();
     if (raw === '' || raw.startsWith('#')) continue;
     const negated = raw.startsWith('!');
-    if (toRegex(negated ? raw.slice(1) : raw).test(path)) hit = !negated;
+    if (matchesPath(negated ? raw.slice(1) : raw, path)) hit = !negated;
   }
   return hit;
 };
@@ -78,10 +93,35 @@ function serviceBlocks(compose: string): ReadonlyMap<string, string> {
 }
 
 describe('unit · the scaffolded container files', () => {
-  // The image's ENTRYPOINT is `bun apps/web/server.ts`, and that entry reads ROLE and PORT and
-  // NOTHING ELSE — argv never reaches a parser. A `command:` beside it is therefore appended to a
-  // process that discards it, so `backfill` served HTTP as ROLE=web, forever, under a name that
-  // said otherwise. A `command:` only means something with an `entrypoint:` that reads argv.
+  test('the ignore matcher treats regex metacharacters as literal path data', () => {
+    expect(ignored('[config].json', '[config].json')).toBe(true);
+    expect(ignored('[config].json', 'config.json')).toBe(false);
+    expect(ignored('key\\name', 'key\\name')).toBe(true);
+    expect(ignored('key\\name', 'keyname')).toBe(false);
+  });
+
+  test('the ignore matcher only expands stars, even beside literal punctuation', () => {
+    const pattern = '**/file?*.json';
+    expect(ignored(pattern, 'file?.json')).toBe(true);
+    expect(ignored(pattern, 'a/b/file?config.json')).toBe(true);
+    expect(ignored(pattern, 'a/b/fileconfig.json')).toBe(false);
+    expect(ignored(pattern, 'file?/config.json')).toBe(false);
+  });
+
+  test('line breaks are ordinary path characters', () => {
+    expect(ignored('docs', 'docs\n')).toBe(false);
+    expect(ignored('docs/**', 'docs/a\nb')).toBe(true);
+  });
+
+  test('stars match without overlapping literals or crossing a separator', () => {
+    expect(ignored('**/ab*bc', 'a/b/abc')).toBe(false);
+    expect(ignored('**/ab*bc', 'a/b/abbc/child')).toBe(true);
+    expect(ignored('**/ab*bc', 'a/b/ab/bc')).toBe(false);
+    expect(ignored('**/docs/ab*x*bc', 'docs/nested/docs/abxbc')).toBe(true);
+  });
+
+  // The default entry point reads ROLE and PORT, not argv. Without an override, backfill served
+  // HTTP as ROLE=web instead of running the command.
   test('every service that declares a command also overrides the entrypoint', () => {
     for (const [name, body] of serviceBlocks(fileAt('docker/docker-compose.prod.yml'))) {
       if (!body.includes('command:')) continue;

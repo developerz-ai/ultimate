@@ -95,7 +95,7 @@ export const verifyCommand: CliCommand = {
               ...(isolate === undefined ? {} : { isolate }),
               ...(workers === undefined ? {} : { workers }),
             }),
-          watch: () => watchGatePeak(),
+          watch: (phases) => watchGatePeak(phases),
         },
       },
     );

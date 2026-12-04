@@ -48,21 +48,134 @@ export interface DbPanelData {
 }
 
 /**
- * Every span Postgres reads as opaque text rather than as SQL, in ONE alternation: a `'…'`
- * string (`''` escapes included), a `"…"` quoted identifier (`""` included), a `$tag$…$tag$`
- * dollar-quoted body, a `--` line comment and a slash-star block comment.
+ * Every span Postgres reads as opaque text rather than as SQL, in one left-to-right scan: a
+ * `'…'` string (`''` escapes included), a `"…"` quoted identifier (`""` included), a
+ * `$tag$…$tag$` dollar-quoted body, a `--` line comment and a slash-star block comment.
  *
- * One pass, not five. Sequential passes cannot be ordered correctly, because each form can
+ * One lexical pass, not five. Sequential passes cannot be ordered correctly, because each form can
  * contain the opener of any other: blanking comments first eats the `--` inside `'…'`, and
  * blanking strings first eats the `'` inside a comment. A single left-to-right scan resolves
- * that the way a lexer does — whichever token *starts* first consumes the rest.
+ * that the way a lexer does: whichever token *starts* first consumes the rest.
+ *
+ * A scan, not the old `(?:[^']|'')*` / `[\s\S]*?` regex: those nested quantifiers over
+ * developer-controlled SQL are the js/polynomial-redos finding. Closing delimiters are indexed
+ * first, so even unsuccessful lookups do not repeatedly scan the remaining input.
  *
  * This is NO LONGER a security scan and must not be read as one. It once fed a write-keyword
  * check in this file; that check is gone and `assertReadOnlyQuery` owns the question. All this
  * decides now is "did the developer type a statement, or only a comment".
  */
-const OPAQUE_SPAN =
-  /'(?:[^']|'')*'|"(?:[^"]|"")*"|\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$|--[^\n]*|\/\*[\s\S]*?\*\//g;
+export const blankOpaqueSpans = (sql: string): string => {
+  const out = sql.split('');
+  const blank = (from: number, to: number): void => {
+    for (let at = from; at < to; at += 1) out[at] = ' ';
+  };
+  const charAt = (at: number): string => sql.charAt(at);
+
+  // A dollar can end one candidate and start another, so retain overlapping candidates too.
+  const nextDollar = new Map<number, number>();
+  const lastDollar = new Map<string, number>();
+  let nextBlock = -1;
+  const blockClosers: number[] = [];
+  for (let i = 0; i < sql.length; i += 1) {
+    if (charAt(i) === '*' && charAt(i + 1) === '/') blockClosers.push(i);
+    if (charAt(i) !== '$') continue;
+    let end = i + 1;
+    if (/[A-Za-z_]/.test(charAt(end))) {
+      end += 1;
+      while (/\w/.test(charAt(end))) end += 1;
+    }
+    if (charAt(end) !== '$') continue;
+    const tag = sql.slice(i, end + 1);
+    const previous = lastDollar.get(tag);
+    if (previous !== undefined) nextDollar.set(previous, i);
+    lastDollar.set(tag, i);
+    i = end - 1;
+  }
+
+  let at = 0;
+  while (at < sql.length) {
+    const char = charAt(at);
+
+    // Quoted literal. The old regex took the last doubled-quote escape that still left a closer,
+    // but a later lone quote closed first. Replay that choice without ever stepping backwards.
+    if (char === "'" || char === '"') {
+      let next = at + 1;
+      let lastEscape = -1;
+      while (next < sql.length) {
+        const current = charAt(next);
+        if (current !== char) {
+          next += 1;
+          continue;
+        }
+        if (charAt(next + 1) === char && charAt(next + 2) === char) {
+          lastEscape = next + 2;
+          next += 2;
+          continue;
+        }
+        blank(at, next + 1);
+        at = next + 1;
+        break;
+      }
+      if (next >= sql.length) {
+        if (lastEscape === -1) at += 1;
+        else {
+          blank(at, lastEscape);
+          at = lastEscape;
+        }
+      }
+      continue;
+    }
+
+    // Dollar-quoted body. The opener's tag is the closer, including the bare `$$` tag.
+    if (char === '$') {
+      let tagEnd = at + 1;
+      if (/[A-Za-z_]/.test(charAt(tagEnd))) {
+        tagEnd += 1;
+        while (/\w/.test(charAt(tagEnd))) tagEnd += 1;
+      }
+      if (charAt(tagEnd) !== '$') {
+        at += 1;
+        continue;
+      }
+      const tag = sql.slice(at, tagEnd + 1);
+      let close = nextDollar.get(at);
+      if (close !== undefined && close <= tagEnd) close = nextDollar.get(close);
+      if (close === undefined) {
+        at += 1;
+        continue;
+      }
+      blank(at, close + tag.length);
+      at = close + tag.length;
+      continue;
+    }
+
+    if (char === '-' && charAt(at + 1) === '-') {
+      let end = sql.indexOf('\n', at);
+      if (end === -1) end = sql.length;
+      blank(at, end);
+      at = end;
+      continue;
+    }
+
+    if (char === '/' && charAt(at + 1) === '*') {
+      while (nextBlock + 1 < blockClosers.length && (blockClosers[nextBlock + 1] ?? -1) < at + 2) {
+        nextBlock += 1;
+      }
+      const end = blockClosers[nextBlock + 1];
+      if (end === undefined) {
+        at += 1;
+        continue;
+      }
+      blank(at, end + 2);
+      at = end + 2;
+      continue;
+    }
+
+    at += 1;
+  }
+  return out.join('');
+};
 
 /**
  * Blanks every comment and literal so `-- still typing` and `/* … *​/` read as an empty box
@@ -70,12 +183,12 @@ const OPAQUE_SPAN =
  * new word.
  *
  * Says NOTHING about whether the statement is safe, and in particular nothing about an
- * unterminated delimiter: this regex simply fails to match one, which used to be described here
- * as failing closed. It was — for a keyword scan that no longer exists. `assertReadOnlyQuery` is
+ * unterminated delimiter: the scanner leaves one verbatim, which used to be described here as
+ * failing closed. It was — for a keyword scan that no longer exists. `assertReadOnlyQuery` is
  * what refuses an unterminated delimiter now, in all five forms.
  */
 function sanitize(sql: string): string {
-  return sql.replace(OPAQUE_SPAN, (span) => ' '.repeat(span.length));
+  return blankOpaqueSpans(sql);
 }
 
 /**

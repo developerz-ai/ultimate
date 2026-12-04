@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { DevSourceUnavailableError } from '../errors';
 import { staticDevSources } from './data';
 import type { DriftFact, SqlResult, TableFact } from './facts';
-import { assertReadOnly, dbPanel } from './panel-db';
+import { assertReadOnly, blankOpaqueSpans, dbPanel } from './panel-db';
 
 /**
  * The refusal sentence, or `null` when the statement is runnable. `assertReadOnly` answers a
@@ -125,6 +125,122 @@ describe('assertReadOnly', () => {
     expect(refusal).toContain('Fix the statement, or');
     expect(refusal).toContain('psql "$DATABASE_URL"');
     expect(refusal).not.toContain('x db psql');
+  });
+});
+
+/**
+ * The exact span regex the scanner replaced, kept only as this test's decision oracle. The
+ * scanner must blank byte-for-byte what the regex did; `assertReadOnly`'s emptiness branch is the
+ * decision that depends on it. The regex lives only in this test, never in the classification path.
+ */
+const OPAQUE_SPAN_ORACLE =
+  /'(?:[^']|'')*'|"(?:[^"]|"")*"|\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$|--[^\n]*|\/\*[\s\S]*?\*\//g;
+const oracleEmpty = (sql: string): boolean =>
+  sql.replace(OPAQUE_SPAN_ORACLE, (span) => ' '.repeat(span.length)).trim() === '';
+const scannerEmpty = (sql: string): boolean => blankOpaqueSpans(sql).trim() === '';
+
+describe('blankOpaqueSpans', () => {
+  const REPRESENTATIVE = [
+    '',
+    '   ',
+    'select 1',
+    "select 'x' from t",
+    "select 'it''s' from t",
+    'select "quoted" from t',
+    'select "a""b" from t',
+    'select $$body$$ from t',
+    'select $tag$body$tag$ from t',
+    '-- comment',
+    '/* comment */',
+    '/* multi\nline */ select 1',
+    "select '; drop table t'",
+    "select E'x ; delete from members",
+    'select $tag$ ; delete from members',
+    "'''",
+    "'a''",
+    '"""',
+    '/* unterminated',
+  ];
+
+  test('the linear scan makes exactly the old regex decisions', () => {
+    for (const sql of REPRESENTATIVE) {
+      expect(scannerEmpty(sql)).toBe(oracleEmpty(sql));
+      expect(blankOpaqueSpans(sql)).toBe(
+        sql.replace(OPAQUE_SPAN_ORACLE, (span) => ' '.repeat(span.length)),
+      );
+    }
+  });
+
+  test('different same-length dollar tags do not close each other', () => {
+    const sql = '$foo$body$bar$ tail';
+    expect(blankOpaqueSpans(sql)).toBe(
+      sql.replace(OPAQUE_SPAN_ORACLE, (span) => ' '.repeat(span.length)),
+    );
+    expect(blankOpaqueSpans(sql)).toBe(sql);
+  });
+
+  test('unmatched delimiter searches scan proportionally to input length', () => {
+    const shapes = [
+      (size: number) => Array.from({ length: size }, (_, i) => `$tag${i}$ `).join(''),
+      (size: number) => '/* '.repeat(size),
+    ];
+    const original = String.prototype.indexOf;
+    const originalCharAt = String.prototype.charAt;
+    for (const shape of shapes) {
+      for (const size of [100, 400, 1600]) {
+        const sql = shape(size);
+        let scanned = 0;
+        String.prototype.indexOf = function (search: string, position?: number): number {
+          if (String(this) === sql) scanned += sql.length - (position ?? 0);
+          return original.call(this, search, position);
+        };
+        String.prototype.charAt = function (position: number): string {
+          if (String(this) === sql) scanned += 1;
+          return originalCharAt.call(this, position);
+        };
+        try {
+          expect(blankOpaqueSpans(sql)).toBe(sql);
+        } finally {
+          String.prototype.indexOf = original;
+          String.prototype.charAt = originalCharAt;
+        }
+        expect(scanned).toBeLessThanOrEqual(sql.length * 12);
+      }
+    }
+  });
+
+  test('the scan agrees with the regex over generated strings in every literal alphabet', () => {
+    // Short strings over the five delimiter alphabets: every combination of openers, escapes and
+    // closers up to length 4. The old regex is the oracle; the scanner is the thing under test.
+    const alphabet = ["'", '"', '$', 'a', '-', '/', '*', '\n', ' '];
+    const strings: string[] = [''];
+    for (let depth = 0; depth < 4; depth += 1) {
+      const next: string[] = [];
+      for (const prefix of strings) for (const char of alphabet) next.push(prefix + char);
+      strings.push(...next);
+    }
+    for (const sql of strings) expect(scannerEmpty(sql)).toBe(oracleEmpty(sql));
+  });
+
+  test('classification cost stays bounded on adversarial input', () => {
+    // The old nested-quantifier regex over these shapes was the js/polynomial-redos finding.
+    // A generous bound: far above linear work on one runner, far below a backtracking blow-up.
+    const BOUND_MS = 750;
+    const shapes = [
+      (size: number) => "'" + "'".repeat(size * 2) + 'a',
+      (size: number) => "'" + 'x'.repeat(size),
+      (size: number) => '$tag$' + 'x$'.repeat(size),
+      (size: number) => '/*' + 'x'.repeat(size),
+      (size: number) => '"' + '""'.repeat(size) + 'a',
+    ];
+    for (const shape of shapes) {
+      for (const size of [1_000, 10_000, 50_000]) {
+        const sql = shape(size);
+        const started = performance.now();
+        assertReadOnly(sql);
+        expect(performance.now() - started).toBeLessThan(BOUND_MS);
+      }
+    }
   });
 });
 

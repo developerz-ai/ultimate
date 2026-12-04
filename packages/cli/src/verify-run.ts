@@ -3,6 +3,8 @@
 // command: what a run means — never bail early, count what actually ran — belongs to neither.
 
 import { ERROR_DOCS_URL, isUltimateError, renderThrowable, stringField } from '@ultimat3/core';
+import type { PoolInput } from './concurrency-budget';
+import { budgetReadings, withinLane } from './concurrency-budget';
 import type { CoverageMap } from './coverage-lcov';
 import { encodeCoverage } from './coverage-lcov';
 import { msg } from './messages';
@@ -17,6 +19,7 @@ import {
   vanishedSuiteFinding,
 } from './verify-floor';
 import { leftOutLines, leftOutOfCi, leftOutSteps } from './verify-local-only';
+import { overlapAllocations } from './verify-memory';
 import { inCi, judgeSkips } from './verify-skip-ceiling';
 import { appliesReason, ranNothingReason, skipLines } from './verify-skip-reason';
 import { failedBeforeDeadline, stalledOutput, stepTimeoutFinding } from './verify-stalled';
@@ -45,6 +48,7 @@ import { resetTestDiscovery } from './verify-tests';
 export async function runVerify(
   steps: readonly VerifyStep[],
   ctx: VerifyContext,
+  readings: PoolInput = budgetReadings(ctx.env),
 ): Promise<CommandResult> {
   // The file list is one run's: the dev MCP host calls this again in one process, and a suite
   // written or deleted since the last call must be what this one judges.
@@ -80,7 +84,9 @@ export async function runVerify(
     } catch {
       // The step still runs; its line still reaches `onStep` and the document.
     }
-    const ran = await runStep(step, stepCtx, floor, runId);
+    const execute = () => runStep(step, stepCtx, floor, runId);
+    const lane = Number(stepCtx.env?.['ULTIMATE_LANE_BYTES']);
+    const ran = await (lane > 0 ? withinLane(lane, execute) : execute());
     byName.set(step.name, ran.result);
     if (ran.unrun !== undefined) unrun.set(step.name, ran.unrun);
     if (ran.coverage !== undefined) {
@@ -111,7 +117,15 @@ export async function runVerify(
   const anchor = selected.find(
     (step) => SERIAL_SUITES.includes(step.name) && !grouped.includes(step),
   );
-  const beside = anchor === undefined ? [] : grouped;
+  const env = ctx.env ?? Bun.env;
+  const allowances = await overlapAllocations(
+    selected.map((step) => step.name),
+    readings,
+    ctx.root,
+    ctx.isolate ?? floor?.isolate ?? false,
+    ctx.workers,
+  );
+  const beside = grouped.filter((step) => allowances.has(step.name));
   let pending: Promise<void> | undefined;
   const join = async (): Promise<void> => {
     await pending;
@@ -122,20 +136,31 @@ export async function runVerify(
     ctx.isolate === undefined && floor?.isolate !== undefined
       ? { ...ctx, isolate: floor.isolate }
       : ctx;
-  // A parallel suite inside the overlap window used to be narrowed to one worker per core; the
-  // default is at most that already (`test-workers.ts`), so the window runs the same plan.
-  const shared: VerifyContext = base;
+  const ctxFor = (step: VerifyStep): VerifyContext => {
+    const bytes = allowances.get(step.name);
+    if (bytes === undefined) return base;
+    const lane = { ULTIMATE_LANE_BYTES: String(bytes) };
+    return {
+      ...base,
+      env: { ...env, ...lane },
+      runner: (command, options) =>
+        base.runner(command, { ...options, env: { ...options.env, ...lane } }),
+    };
+  };
   for (const step of selected) {
     if (beside.includes(step)) continue;
-    if (step === anchor) {
+    if (step === anchor && beside.length > 0) {
       pending = Promise.all(
-        beside.map((other) => run(other, other.name === 'e2e' ? besideLive(base) : base)),
+        beside.map((other) => {
+          const lane = ctxFor(other);
+          return run(other, other.name === 'e2e' ? besideLive(lane) : lane);
+        }),
       ).then(() => undefined);
-    } else if (!SERIAL_SUITES.includes(step.name)) {
+    } else if (!allowances.has(step.name)) {
       await join();
     }
-    const inWindow = pending !== undefined && SERIAL_SUITES.includes(step.name);
-    await run(step, inWindow ? shared : base);
+    const stepCtx = ctxFor(step);
+    await run(step, step.name === 'e2e' && e2eLane ? besideLive(stepCtx) : stepCtx);
   }
   await join();
   // Reported in the declared order, whatever order the steps finished in: the table, `--json` and
