@@ -210,15 +210,17 @@ const decodeCharacterReferences = (text: string): string =>
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 /** Scan actual start-tag attributes, not text inside comments or another attribute's value. */
 function hasSvgNamespace(text: string): boolean {
+  // XML whitespace is only space, tab, CR and LF. JavaScript's \s also includes valid name
+  // characters such as U+FEFF. The delimiter prevents backtracking through an unterminated name.
   const markup =
-    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<![^>]*>|<\/[^>]*>|<[^\s/!?<>]+((?:[^"'<>]|"[^"]*"|'[^']*')*)>/g;
+    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<![^>]*>|<\/[^>]*>|<[^ \t\r\n/!?<>]+(?=[ \t\r\n/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/g;
   for (const tag of text.matchAll(markup)) {
     if (tag[1] === undefined) continue;
-    const attributes = /\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    const attributes = /[ \t\r\n]+([^ \t\r\n=/>]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/g;
     for (const attribute of tag[1].matchAll(attributes)) {
       const name = decodeCharacterReferences(attribute[1] ?? '');
       const value = decodeCharacterReferences(attribute[2] ?? attribute[3] ?? '');
-      if ((name === 'xmlns' || /^xmlns:[^\s:]+$/u.test(name)) && value === SVG_NAMESPACE) {
+      if ((name === 'xmlns' || /^xmlns:[^ \t\r\n:]+$/u.test(name)) && value === SVG_NAMESPACE) {
         return true;
       }
     }

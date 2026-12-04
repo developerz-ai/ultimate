@@ -78,6 +78,12 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
     ['an xmlns:prefix', '<doc><s:g xmlns:s="http://www.w3.org/2000/svg" onload="1"/></doc>'],
     ['a Unicode prefix', '<doc><é:g xmlns:é="http://www.w3.org/2000/svg"/></doc>'],
     [
+      'a prefix containing U+FEFF',
+      '<doc><\ufeff:g xmlns:\ufeff="http://www.w3.org/2000/svg"/></doc>',
+    ],
+    ['a name ending in U+FEFF', '<doc><g\ufeff xmlns:s="http://www.w3.org/2000/svg"/></doc>'],
+    ['XML whitespace', '<doc><g\t\nxmlns:s\r=\t"http://www.w3.org/2000/svg"/></doc>'],
+    [
       'a character reference in the URI',
       '<doc><g xmlns="http&#58;//www.w3.org/2000/svg" onload="1"/></doc>',
     ],
@@ -117,6 +123,11 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
   ])('%s is not classified as svg', (_label, body) => {
     expect(sniffContentType(bytesOf(body))).toBe('text/plain');
     expect(upload(body)).toBe('no-error-thrown');
+  });
+
+  test('a long unterminated element name does not stall the namespace scan', () => {
+    const body = `<doc>http://www.w3.org/2000/svg<${'a'.repeat(100_000)}`;
+    expect(sniffContentType(bytesOf(body))).toBe('text/plain');
   });
 
   // Zero padding is legal in an XML character reference and a browser decodes it, so a scan that
