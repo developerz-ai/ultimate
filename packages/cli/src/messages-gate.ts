@@ -128,6 +128,19 @@ export const GATE_MESSAGES = {
     'coverage: this shard measured its own slice — x verify merge folds every shard and judges the floor',
   'cli.verify.serial': 'serial',
   'cli.verify.workers': '{workers} workers',
+  // One shared budget sizes every parallel pool. Printed once at startup beside the limits line
+  // (`verify-memory.ts`), so a peak can be read against the width that produced it.
+  'cli.plan.sharedBudget':
+    'shared budget {available} bytes available ({source} {total} MiB; reserve {reserve} MiB); standalone pool ceilings: workers {workers}, bundler {bundler}, compiler {compiler}, app gates {appGates}',
+  'cli.plan.overlapAllocation': 'overlap allocation: {lanes}',
+  'cli.plan.budgetSourceCgroup': 'cgroup memory.max',
+  'cli.plan.budgetSourceMachine': 'host RAM',
+  // The last peak line breaks the whole-tree reading down by the phase and overlapping pools that
+  // were live at that instant. Pool figures partition descendant RSS; active step names carry no byte counts.
+  'cli.verify.peakPhases': 'peak phases: {phases}',
+  'cli.verify.peakPools': 'peak pools: {pools}',
+  'cli.verify.peakResidue': 'parent {parent} MiB, unclassified {unknown} MiB',
+  'cli.verify.peakEmpty': 'none',
   // The gate's first lines (`verify-memory.ts`): what it read and what it planned, before a step.
   'cli.plan.limits':
     'memory limit {memory} GB ({memorySource}), {cpus} cores ({cpuSource}), {mode}',
@@ -138,8 +151,6 @@ export const GATE_MESSAGES = {
     '{workers} {noun} = min(cpu {cpu}, mem {budget} GB / {perWorker} GB per worker)',
   'cli.verify.suitePlan': '{suite}: {reason}',
   // The gate's last progress line: the whole process tree's resident peak, as sampled.
-  'cli.verify.peakUnmeasured':
-    'peak memory not measured: this platform has no /proc to sample the process tree from',
-  'cli.verify.peak':
-    'peak memory {peak} GB (this gate and every process it started, sampled every {seconds} s)',
+  'cli.verify.peakUnmeasured': 'peak memory not measured: no process-tree RSS sample available',
+  'cli.verify.peak': 'peak memory {peak} MiB at {at} (sampled every {seconds} s)',
 } as const;

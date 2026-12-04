@@ -81,7 +81,10 @@ async function twoCopies(
   );
   await Bun.write(
     join(other, 'src/index.ts'),
-    'export function installRealtime(): void {}\nexport function useRecord(): void {}\n',
+    `export function installRealtime(): void {}
+export function useRecord(): void {}
+export async function holdFirstPaint(): Promise<void> {}
+`,
   );
   await Bun.write(
     join(other, 'src/page-runtime.ts'),

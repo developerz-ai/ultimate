@@ -3,9 +3,18 @@
 
 import { describe, expect, test } from 'bun:test';
 import { defaultWorkers, sharedWorkers } from './test-workers';
-import { runVerify } from './verify-run';
+import { runVerify as runWithBudget } from './verify-run';
 import type { VerifyContext, VerifyStep } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
+
+const GiB = 1024 ** 3;
+const runVerify = (steps: readonly VerifyStep[], ctx: VerifyContext, bytes = 15 * GiB) =>
+  runWithBudget(steps, ctx, {
+    cpu: { cpus: 16, source: 'machine' },
+    memory: { bytes: 16 * GiB, source: 'cgroup' },
+    env: {},
+    budget: { totalBytes: 16 * GiB, reserveBytes: GiB, availableBytes: bytes, cgroupLimited: true },
+  });
 
 const runner: VerifyContext['runner'] = async () => ({
   command: ['true'],
@@ -36,6 +45,12 @@ describe('unit · the static steps overlap the serial suites', () => {
   test('the table reads in declared order, whatever order the steps finished in', async () => {
     const result = await runVerify(recordingSteps([]), { root: '/nonexistent', runner });
     expect(result.steps?.map((step) => step.name)).toEqual([...VERIFY_STEP_NAMES]);
+  });
+
+  test('a one-lane budget runs the complete selection without overlap', async () => {
+    const log: string[] = [];
+    await runVerify(recordingSteps(log), { root: '/nonexistent', runner }, GiB);
+    expect(log).toEqual(VERIFY_STEP_NAMES.flatMap((name) => [`start ${name}`, `end ${name}`]));
   });
 
   test('lint starts after unit and contract, and while live is still running', async () => {

@@ -2,6 +2,9 @@
 // condition that puts the gates back in single file. Scheduling only: what a gate judges is the
 // gate's, and the pool that answers in input order is `coverage-schedule.ts`'s `leasePool`.
 
+import type { Runner } from '@ultimat3/cli';
+import { MEMORY_BUDGET_ENV, PARENT_RESERVE_BYTES } from '../../packages/cli/src/test-workers';
+
 /**
  * What one app's gate occupies while it runs: its own `x verify` parent, a `tsc`, biome, a static
  * build, Chrome for `e2e`. Its TEST workers are not counted here — they lease from the machine's
@@ -9,6 +12,9 @@
  * that budget rather than doubling it.
  */
 export const CORES_PER_APP = 4;
+
+/** A caller with no memory reading at all keeps the historical CPU-only plan. */
+const GATE_CEILING_BYTES = Number.POSITIVE_INFINITY;
 
 /** The rest of that footprint in memory: the parent holds the app loaded, the build holds it again. */
 export const BYTES_PER_APP = 8 * 1024 ** 3;
@@ -22,14 +28,32 @@ export function appJobs(
   raw: string | boolean | undefined,
   cpus: number,
   totalBytes: number,
+  plannedJobs = Number.POSITIVE_INFINITY,
 ): number | undefined {
+  let requested = plannedJobs;
   if (raw !== undefined) {
     const n = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number.NaN;
-    return Number.isInteger(n) && n >= 1 ? n : undefined;
+    if (!Number.isInteger(n) || n < 1) return undefined;
+    requested = Math.min(requested, n);
   }
-  const byCores = Math.floor(cpus / CORES_PER_APP);
-  const byMemory = Math.floor(totalBytes / BYTES_PER_APP);
-  return Math.max(1, Math.min(byCores, byMemory));
+  const cores = !Number.isNaN(cpus) && cpus > 0 ? Math.trunc(cpus) : 1;
+  const byCores = Math.max(1, Math.floor(cores / CORES_PER_APP));
+  // The caller passes an effective cap, finite even when the cgroup is unlimited: falling back to
+  // host RAM would undo the sizing. Only a caller with no reading at all keeps the CPU-only plan.
+  const bytes = Number.isFinite(totalBytes) ? Math.max(0, totalBytes) : GATE_CEILING_BYTES;
+  const byMemory = Math.max(1, Math.floor(bytes / BYTES_PER_APP));
+  return Math.max(1, Math.min(requested, byCores, byMemory));
+}
+
+/** The nested override is net of the child's own parent reserve. Never pass zero as unlimited. */
+export function appChildRunner(run: Runner, availableBytes: number, jobs: number): Runner {
+  const slice = Math.min(BYTES_PER_APP, Math.floor(availableBytes / jobs));
+  const grant = Math.max(1, slice - PARENT_RESERVE_BYTES);
+  return (command, options) =>
+    run(command, {
+      ...options,
+      env: { ...options.env, [MEMORY_BUDGET_ENV]: String(grant) },
+    });
 }
 
 /**
