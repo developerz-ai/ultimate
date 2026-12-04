@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
 import type { HostCheck } from '@ultimat3/cli';
+import { memoryBudget } from '../packages/cli/src/concurrency-budget';
 import { CONFIG_FILES } from './lib/config-leaves';
 import {
   allOf,
@@ -17,12 +18,14 @@ import {
   COMPILER_THREADS,
   compilerWidth,
   oneAtATime,
+  parallelCompilerWidth,
   runHostChecks,
 } from './lib/host-check-run';
 import type { Finding } from './lib/log';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import {
   BOUNDARY_CHECKS,
+  compilerPool,
   ERROR_CHECKS,
   ERROR_REFERENCE,
   HOST_CHECKS,
@@ -158,6 +161,59 @@ describe('the runner', () => {
     ]);
     for (const odd of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(compilerWidth(odd)).toBe(1);
+    }
+  });
+
+  test('the memory-aware compiler pool narrows under a constrained budget', () => {
+    // 16 cores would allow four tsc processes; the shared plan allows one after the workers claim.
+    expect(parallelCompilerWidth(16, 1)).toBe(1);
+    // The CPU width still wins when the budget is roomy.
+    expect(parallelCompilerWidth(4, 8)).toBe(compilerWidth(4));
+  });
+
+  test('compiler wrappers share one admission queue sized at first use', async () => {
+    for (const [cpus, gib, source, expected] of [
+      [16, 1, 'cgroup', 1],
+      [4, 128, 'machine', 1],
+      [8, 128, 'machine', 2],
+    ] as const) {
+      let reads = 0;
+      const compiler = compilerPool(() => {
+        reads++;
+        const memory = { bytes: gib * 1024 ** 3, source };
+        return {
+          env: {},
+          cpu: { cpus, source },
+          memory,
+          budget: memoryBudget({}, cpus, memory, 128 * 1024 ** 3),
+        };
+      });
+      let active = 0;
+      let peak = 0;
+      const checks = ['a', 'b', 'c'].map((name) =>
+        compiler(async () => {
+          peak = Math.max(peak, ++active);
+          await yieldTurns(2);
+          active--;
+          return [finding(name)];
+        }),
+      );
+      expect(reads).toBe(0);
+      const findings = await runHostChecks(checks, '/');
+      expect(findings.map((item) => item.code)).toEqual(['a', 'b', 'c']);
+      expect(peak).toBe(expected);
+      expect(reads).toBe(1);
+    }
+  });
+
+  test('odd, NaN and zero compiler inputs always yield one', () => {
+    for (const odd of [0, -3, Number.NaN]) {
+      expect(parallelCompilerWidth(odd, 8)).toBe(1);
+    }
+    expect(parallelCompilerWidth(16, 0)).toBe(1);
+    // Odd CPU counts round down to the same width the original rule picked.
+    for (const odd of [5, 9]) {
+      expect(parallelCompilerWidth(odd, 8)).toBe(compilerWidth(odd));
     }
   });
 });

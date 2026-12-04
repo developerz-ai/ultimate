@@ -260,6 +260,32 @@ worker, 1.75 GiB isolated (a runner keeps no measured peaks: the ledger is off t
 `ULTIMATE_TEST_MEMORY_BUDGET=7g`, its own override rather than the default. That variable or
 `ULTIMATE_TEST_MAX_WORKERS=4` overrides the default; `--workers` wins over both. The [machine ledger](Many-Agents) has nothing to share on a one-job VM and is off under `CI`.
 
+`memoryBudget()` reads the finite cgroup limit when below host RAM and otherwise uses host
+RAM. Test overrides may narrow the spendable bytes, not raise the physical limit. `poolWidths()`
+sizes one admitted lane. Its pool widths are ceilings, not four simultaneous reservations.
+`POOL_UNIT_BYTES` in `packages/cli/src/concurrency-budget.ts` defines the non-test unit costs,
+including the tracked app's whole build and verify tree. The startup report gives available bytes,
+lane ceilings and a worker plan for each selected parallel suite before the first step runs.
+
+The reported **17,057 MiB** is the maximum across 34 manual-mode fleet runs, not an average
+or a local baseline. It does not identify which workers contributed to that reading.
+
+`bun run verify` reports sampled process-tree RSS on stderr in MiB with a UTC timestamp. The
+interval is one second. Active steps are labels, not memory measurements. The RSS partition
+counts each worker process once, plus the gate parent and unclassified descendants. It is not
+the sum of independent pool maxima.
+
+**No matched local comparison is recorded.** The four-CPU run exited 1 (lint failed, seven
+steps skipped). Its diagnostic peak was 7775.17578125 MiB at `2026-12-03T23:44:02.582Z`
+with `e2e` and `live` active: 6889.09375 MiB in workers, 886.08203125 MiB in the parent
+and 0 MiB unclassified. Its revision, cgroup cap, services and cache state were not recorded.
+
+Compare the unchanged base and candidate by revision, running the complete gate in isolation
+with the same sampler, CPU allowance, cgroup cap, services, selections and initial cache state.
+Report the exit status and skip count beside each timestamped peak and its simultaneous pool RSS.
+Without a candidate that exits 0 with no skips, neither a passing peak below 16,384 MiB nor its
+signed difference from 10,240 MiB is established.
+
 ## Skipping the build's duplicate preflight
 
 `x build` runs the six static steps before it builds (typecheck, lint, boundaries, filesize,
