@@ -71,8 +71,15 @@ const COMMAND_SEGMENT = new RegExp(`^\\s*(${COMMAND_WORDS.join('|')})(?![\\w-])(
  */
 const PROSE_HANDOVER = ': ';
 
-/** `NAME=value` and `sudo` in front of the command word are part of the command, not prose. */
-const TRANSPARENT = /^\s*(?:(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|\S)*|sudo)\s+)*/;
+/**
+ * `NAME=value` and `sudo` in front of the command word are part of the command, not prose.
+ * The value's alternatives are disjoint: bare characters exclude quotes and backslashes, while
+ * escapes consume the backslash and its next character. Rejected values have one partition.
+ */
+const TRANSPARENT = /^\s*(?:(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|\\[^\n]|[^\s'"\\])*|sudo)\s+)*/;
+
+/** `TRANSPARENT`'s match, exposed for the linear-time regression test beside this guard's caller. */
+export const transparentPrefix = (segment: string): string => TRANSPARENT.exec(segment)?.[0] ?? '';
 
 /**
  * A substitution that IS an assignment's value at the segment start: `DATABASE_URL=${url} x …`, or
@@ -83,7 +90,7 @@ const ASSIGNMENT_VALUE = /^\s*(?:export\s+)?(?:[A-Za-z_]\w*=\S*\s+)*[A-Za-z_]\w*
 /** The command a segment opens — past any `NAME=value` / `sudo` — unless prose follows the word. */
 function commandOpening(segment: string): string | undefined {
   if (ASSIGNMENT_VALUE.test(segment)) return 'an environment assignment';
-  const lead = TRANSPARENT.exec(segment)?.[0] ?? '';
+  const lead = transparentPrefix(segment);
   const match = COMMAND_SEGMENT.exec(segment.slice(lead.length));
   if (match === null) return undefined;
   return readShell(match[2] as string).prose.length > 0 ? undefined : (match[1] as string);

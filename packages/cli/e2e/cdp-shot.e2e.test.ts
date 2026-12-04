@@ -9,10 +9,10 @@ import { E2E_BROWSER_OPEN_MS } from '@ultimat3/testing';
 import type { ShotSession } from '../src/browser-launcher-port';
 import { cdpShotDriver } from '../src/cdp-shot-driver';
 
-const DOCUMENT = `<!doctype html><html><head><title>Shot fixture</title>
+const DOCUMENT = `<!doctype html><html lang="en"><head><title>Shot fixture</title>
 <style>body { margin: 0 } #box { width: 120px; height: 50px; }</style></head><body>
 <button id="go" aria-label="Launch">Go</button>
-<input id="field" />
+<input id="field" aria-label="Search field" />
 <div id="box">box</div>
 <img src="http://blocked.invalid/pixel.png" alt="" />
 <p id="out">idle</p>
