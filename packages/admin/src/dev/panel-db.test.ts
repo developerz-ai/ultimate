@@ -171,6 +171,44 @@ describe('blankOpaqueSpans', () => {
     }
   });
 
+  test('different same-length dollar tags do not close each other', () => {
+    const sql = '$foo$body$bar$ tail';
+    expect(blankOpaqueSpans(sql)).toBe(
+      sql.replace(OPAQUE_SPAN_ORACLE, (span) => ' '.repeat(span.length)),
+    );
+    expect(blankOpaqueSpans(sql)).toBe(sql);
+  });
+
+  test('unmatched delimiter searches scan proportionally to input length', () => {
+    const shapes = [
+      (size: number) => Array.from({ length: size }, (_, i) => `$tag${i}$ `).join(''),
+      (size: number) => '/* '.repeat(size),
+    ];
+    const original = String.prototype.indexOf;
+    const originalCharAt = String.prototype.charAt;
+    for (const shape of shapes) {
+      for (const size of [100, 400, 1600]) {
+        const sql = shape(size);
+        let scanned = 0;
+        String.prototype.indexOf = function (search: string, position?: number): number {
+          if (String(this) === sql) scanned += sql.length - (position ?? 0);
+          return original.call(this, search, position);
+        };
+        String.prototype.charAt = function (position: number): string {
+          if (String(this) === sql) scanned += 1;
+          return originalCharAt.call(this, position);
+        };
+        try {
+          expect(blankOpaqueSpans(sql)).toBe(sql);
+        } finally {
+          String.prototype.indexOf = original;
+          String.prototype.charAt = originalCharAt;
+        }
+        expect(scanned).toBeLessThanOrEqual(sql.length * 12);
+      }
+    }
+  });
+
   test('the scan agrees with the regex over generated strings in every literal alphabet', () => {
     // Short strings over the five delimiter alphabets: every combination of openers, escapes and
     // closers up to length 4. The old regex is the oracle; the scanner is the thing under test.

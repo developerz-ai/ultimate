@@ -52,14 +52,14 @@ export interface DbPanelData {
  * `'…'` string (`''` escapes included), a `"…"` quoted identifier (`""` included), a
  * `$tag$…$tag$` dollar-quoted body, a `--` line comment and a slash-star block comment.
  *
- * One pass, not five. Sequential passes cannot be ordered correctly, because each form can
+ * One lexical pass, not five. Sequential passes cannot be ordered correctly, because each form can
  * contain the opener of any other: blanking comments first eats the `--` inside `'…'`, and
  * blanking strings first eats the `'` inside a comment. A single left-to-right scan resolves
  * that the way a lexer does: whichever token *starts* first consumes the rest.
  *
  * A scan, not the old `(?:[^']|'')*` / `[\s\S]*?` regex: those nested quantifiers over
- * developer-controlled SQL are the js/polynomial-redos finding. Every branch here advances, so
- * the cost is linear in the input length.
+ * developer-controlled SQL are the js/polynomial-redos finding. Closing delimiters are indexed
+ * first, so even unsuccessful lookups do not repeatedly scan the remaining input.
  *
  * This is NO LONGER a security scan and must not be read as one. It once fed a write-keyword
  * check in this file; that check is gone and `assertReadOnlyQuery` owns the question. All this
@@ -71,6 +71,27 @@ export const blankOpaqueSpans = (sql: string): string => {
     for (let at = from; at < to; at += 1) out[at] = ' ';
   };
   const charAt = (at: number): string => sql.charAt(at);
+
+  // A dollar can end one candidate and start another, so retain overlapping candidates too.
+  const nextDollar = new Map<number, number>();
+  const lastDollar = new Map<string, number>();
+  let nextBlock = -1;
+  const blockClosers: number[] = [];
+  for (let i = 0; i < sql.length; i += 1) {
+    if (charAt(i) === '*' && charAt(i + 1) === '/') blockClosers.push(i);
+    if (charAt(i) !== '$') continue;
+    let end = i + 1;
+    if (/[A-Za-z_]/.test(charAt(end))) {
+      end += 1;
+      while (/\w/.test(charAt(end))) end += 1;
+    }
+    if (charAt(end) !== '$') continue;
+    const tag = sql.slice(i, end + 1);
+    const previous = lastDollar.get(tag);
+    if (previous !== undefined) nextDollar.set(previous, i);
+    lastDollar.set(tag, i);
+    i = end - 1;
+  }
 
   let at = 0;
   while (at < sql.length) {
@@ -118,8 +139,9 @@ export const blankOpaqueSpans = (sql: string): string => {
         continue;
       }
       const tag = sql.slice(at, tagEnd + 1);
-      const close = sql.indexOf(tag, tagEnd + 1);
-      if (close === -1) {
+      let close = nextDollar.get(at);
+      if (close !== undefined && close <= tagEnd) close = nextDollar.get(close);
+      if (close === undefined) {
         at += 1;
         continue;
       }
@@ -137,8 +159,11 @@ export const blankOpaqueSpans = (sql: string): string => {
     }
 
     if (char === '/' && charAt(at + 1) === '*') {
-      const end = sql.indexOf('*/', at + 2);
-      if (end === -1) {
+      while (nextBlock + 1 < blockClosers.length && (blockClosers[nextBlock + 1] ?? -1) < at + 2) {
+        nextBlock += 1;
+      }
+      const end = blockClosers[nextBlock + 1];
+      if (end === undefined) {
         at += 1;
         continue;
       }
