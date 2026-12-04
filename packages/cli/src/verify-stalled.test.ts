@@ -13,7 +13,7 @@ import { exec } from './exec';
 import type { StepExpiry } from './verify-deadline';
 import { guardStep } from './verify-deadline';
 import type { StepTimeoutMeta } from './verify-stalled';
-import { stalledRun, stepTimeoutFinding } from './verify-stalled';
+import { stalledOutput, stalledRun, stepTimeoutFinding } from './verify-stalled';
 
 const FILES = [
   'packages/a/src/a.test.ts',
@@ -173,7 +173,7 @@ describe('stalledRun · a serial run', () => {
 });
 
 describe('stepTimeoutFinding', () => {
-  test('names the stuck file in the cause, in `at`, in meta — and the fix runs that file', () => {
+  test('names the interrupted file as a reproduction lead, not the timeout location', () => {
     const finding = stepTimeoutFinding(
       'unit',
       { ms: 480_000, declaredMs: 480_000 },
@@ -191,7 +191,7 @@ describe('stepTimeoutFinding', () => {
     expect(finding.fix).toStartWith('bun test ./packages/a/src/b.test.ts   # ');
     expect(finding.fix).toContain('the whole step: bun run verify --only unit --json');
     expect(finding.fix).toContain('"stepTimeoutMs": { "unit": <milliseconds> }');
-    expect(finding.at).toBe('packages/a/src/b.test.ts');
+    expect(finding.at).toBeUndefined();
     expect(finding.meta).toEqual({
       step: 'unit',
       deadlineMs: 480_000,
@@ -205,7 +205,8 @@ describe('stepTimeoutFinding', () => {
           command: 'bun test --parallel=3 --update-timings',
           files: 4,
           workers: 3,
-          stuck: ['packages/a/src/b.test.ts'],
+          stuck: [],
+          interrupted: ['packages/a/src/b.test.ts'],
         },
       ],
       finished: { runs: 0, slowestMs: 0 },
@@ -365,6 +366,32 @@ describe('stepTimeoutFinding', () => {
     expect(finding.fix).toContain('"stepTimeoutMs": { "filesize": <milliseconds> }');
   });
 
+  test('a gate-killed file is an interruption in meta, not a test the step blamed', () => {
+    const killed = FILES[1] as string;
+    const genuine = FILES[2] as string;
+    const assertion = `${genuine}:\n(fail) a real assertion [2ms]\n\n  expected: 1`;
+    const otherCrash = `✗ ${genuine} (worker crashed: SIGSEGV)`;
+    const exp = expiry({
+      inFlight: [
+        { command: PARALLEL, output: `${assertion}\n${otherCrash}\n${crash(killed)}` },
+        { command: ['other-tool'], output: crash(killed) },
+      ],
+    });
+    const deadline = { ms: 480_000, declaredMs: 480_000 };
+    const finding = stepTimeoutFinding('unit', deadline, exp, 'x verify');
+    expect(finding.code).toBe('X_VERIFY_STEP_TIMEOUT');
+    expect(finding.cause).toStartWith('step "unit" did not finish within its 480000 ms deadline');
+    expect(finding.cause).toContain(`still running when it was stopped: ${killed}`);
+    expect(finding.at).toBeUndefined();
+    expect((finding.meta as StepTimeoutMeta).inFlight[0]).toMatchObject({
+      interrupted: [killed],
+      stuck: [],
+    });
+    expect(stalledOutput(exp)).toBe(
+      `${assertion}\n${otherCrash}\ninterrupted worker (SIGKILL): ${killed}\n${crash(killed)}`,
+    );
+  });
+
   test('a deadline stretched to a slow machine says so, and by how much', () => {
     const finding = stepTimeoutFinding(
       'manifest',
@@ -454,9 +481,9 @@ describe('against a real bun test', () => {
         // The other worker may truthfully still hold a quick file at that instant, so the contract
         // is: the stuck file is named, and nothing is named that a worker could not have held.
         const [run] = (finding.meta as StepTimeoutMeta).inFlight;
-        expect(run?.stuck).toContain('stuck.test.ts');
-        expect(run?.stuck.length).toBeLessThanOrEqual(2);
-        expect(files).toEqual(expect.arrayContaining([...(run?.stuck ?? [])]));
+        expect(run?.interrupted).toContain('stuck.test.ts');
+        expect(run?.interrupted?.length).toBeLessThanOrEqual(2);
+        expect(files).toEqual(expect.arrayContaining([...(run?.interrupted ?? [])]));
         expect(finding.cause).toContain('still running when it was stopped: ');
         expect(finding.fix).toMatch(/^bun test (\S+ )?\.\/stuck\.test\.ts( \S+)? {3}# /);
         expect(run).toMatchObject({ command: 'bun test --parallel=2', files: 4, workers: 2 });

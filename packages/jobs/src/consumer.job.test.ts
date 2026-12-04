@@ -14,6 +14,7 @@ import {
   test,
 } from 'bun:test';
 import { configureLifecycle, ctxOf, drain, isUltimateError, resetLifecycle } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import { db, type PgliteClient, pgliteClient, setDbClient } from '@ultimat3/db';
 import { installJobDriver, resetJobDriver } from './adapter';
 import { consumer } from './consumer';
@@ -34,7 +35,7 @@ import { resetTasks } from './task';
 import { jobWorker } from './worker';
 
 /** A cold embedded Postgres plus a PGlite boot — the ceiling `recipes.job.test.ts` pins. */
-setDefaultTimeout(120_000);
+setDefaultTimeout(paced(120_000));
 
 const harness: KeyedHarness = {
   async driver(): Promise<JobDriver> {

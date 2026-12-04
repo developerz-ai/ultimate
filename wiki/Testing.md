@@ -1718,22 +1718,32 @@ $ x verify
         fix:   x db gen "add publish_at"
 ```
 
-**A step has a deadline, and a hung one fails by name.**
+**A timeout fails the step, not the file its worker was running.**
 
-| Step | Deadline | Past it |
+| Step | Pace-1 deadline | Past the paced deadline |
 |---|---|---|
-| `unit` `contract` `live` `job` `e2e` `eval` | 8 minutes | `X_VERIFY_STEP_TIMEOUT` on that step; every process it started is killed, the test file still running is named unless the step was still finishing runs (then the stop interrupted it and nothing is blamed), and a test that failed before the stop is its own `X_TEST_FAILED`; the steps after it still run |
+| `unit` `contract` `live` `job` `e2e` `eval` | 8 minutes | The gate reports `X_VERIFY_STEP_TIMEOUT` on the step, kills the processes it started and continues with later steps |
 | every other step | 5 minutes | the same |
-| one you name | `"stepTimeoutMs": { "unit": 900000 }` in `x.verify.json` | the same |
+| one you name | e.g. `"stepTimeoutMs": { "unit": 900000 }` in `x.verify.json` | the same |
 
 **The declared numbers are a 4-core CI runner's.** `x verify` measures the machine once, before
 any step — its cores against 4, a short single-threaded probe against the runner's — and multiplies
 every declared deadline by that pace: each step's above, Bun's 5 s per test (`--timeout`), and a
 test's own `{ timeoutMs }` or `paced(ms)` (`ULTIMATE_TEST_PACE`; `import { paced } from '@ultimat3/core/test-pace'`). A faster machine is pace 1, never
-a tighter number. A number in `x.verify.json` is stretched the same way: write it as the step
-needs at pace 1. A deadline never passes 2^31 - 1 ms, the longest timer that fires. `--json` carries the reading as
-`data.pace` — `{ factor, cpus, probeMs }` — and a timed-out step whose deadline was stretched says
-by how much.
+a tighter number. A configured `stepTimeoutMs` is written for the step's pace-1 need and multiplied
+by the same factor. Every deadline is capped at 2^31 - 1 ms, the longest timer that fires. `--json`
+carries `data.pace` — `{ factor, cpus, probeMs }` — and an `X_VERIFY_STEP_TIMEOUT` carries the pace-1
+`meta.declaredMs`, applied `meta.deadlineMs`, optional `meta.pace`, and `meta.capped` when that cap
+applied.
+
+`meta.inFlight[].interrupted` names files whose workers the gate stopped, even if no batch
+finished. To investigate a possible hang, run the suggested file command on its own. The path
+tells you what was running, not why it had not finished.
+
+For an assertion failure, look beside the timeout for `X_TEST_FAILED`: its `at` names the file.
+Check the step output for the `(fail)` line and assertion diff. A completed batch or an interrupted
+worker can report a failure before the deadline. Only when batch progress shows the step outgrew
+its deadline at this width should you run it wider or raise its pace-1 `stepTimeoutMs`.
 
 **The gate says where it is.** In either render, one line per finished step on stderr —
 `{"step":"lint","ok":true,"ms":21987}` — so a cancelled CI job's log ends on the last step that

@@ -1,7 +1,5 @@
-// What a step was doing when its deadline passed, as the `X_VERIFY_STEP_TIMEOUT` finding: the file
-// bun says a killed worker held, and a `fix:` that runs it — unless the step was still making
-// progress, when the stop only interrupted those files and none is blamed. Tests that failed on
-// their own before the stop stay a finding of their own.
+// A step owns its deadline. Files active at expiry are reproduction leads; only independently
+// reported test failures get a failure location.
 
 import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
 import type { Finding } from './output';
@@ -32,8 +30,7 @@ export type StalledRun = {
   /** The files still running when the step was stopped, as bun named them: the lead to a hang. */
   readonly stuck: readonly string[];
   /**
-   * In a finding's meta only, for a step that was still making progress: the files bun named,
-   * moved out of `stuck` — the stop interrupted them, and none of them is blamed (#1416).
+   * Files active at the stop, kept separate from failure locations in the finding's meta.
    */
   readonly interrupted?: readonly string[];
   /** How long it had been running when it was stopped. */
@@ -62,7 +59,7 @@ export type StepTimeoutMeta = {
  * the workers first for exactly this line (`verify-deadline.ts`); it is bun's own statement of
  * what was in flight, and it is printed in every reporter mode.
  */
-const CRASHED = /^\s*✗ (.+) \(worker crashed: SIG[A-Z0-9]+\)$/;
+const WORKER_STOP = /^\s*✗ (.+) \(worker crashed: SIGKILL\)$/;
 
 const PARALLEL = '--parallel=';
 
@@ -107,7 +104,7 @@ export function stalledRun(run: InFlightRun): StalledRun | undefined {
   }
   const files = rest.filter((arg) => !arg.startsWith('--'));
   const crashed = lines.flatMap((line) => {
-    const path = CRASHED.exec(line)?.[1];
+    const path = WORKER_STOP.exec(line)?.[1];
     // As the caller handed it in, so the `fix:` reruns the very argument the run was given.
     return path === undefined ? [] : [files.find((file) => bare(file) === bare(path)) ?? path];
   });
@@ -149,6 +146,15 @@ const NAMED_IN_CAUSE = 5;
 /** The share of the output tail the red runs keep when the stopped ones printed too. */
 const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 
+const stoppedOutput = (run: InFlightRun): string => {
+  const text = run.output ?? '';
+  if (!isBunTest(run.command) || !run.command.some((arg) => arg.startsWith(PARALLEL))) return text;
+  return text
+    .split('\n')
+    .map((line) => line.replace(WORKER_STOP, 'interrupted worker (SIGKILL): $1'))
+    .join('\n');
+};
+
 /**
  * The step's output: the tail of what its red runs printed before the deadline, then the tail of
  * what the stopped runs printed — one budget, of which the red ones keep at least half whenever
@@ -157,7 +163,7 @@ const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 export function stalledOutput(expiry: StepExpiry): string | undefined {
   const settled = expiry.failed?.output ?? '';
   const stopped = expiry.inFlight
-    .map((run) => run.output ?? '')
+    .map(stoppedOutput)
     .filter((text) => text !== '')
     .join('\n');
   if (settled === '' && stopped === '') return undefined;
@@ -235,7 +241,7 @@ export const stepTimeoutFinding = (
     ...(deadline.pace === undefined ? {} : { pace: deadline.pace }),
     ...(deadline.capped === undefined ? {} : { capped: deadline.capped }),
     killed: expiry.killed.map((one) => ({ pid: one.pid, command: one.command })),
-    inFlight: outgrew ? runs.map((run) => ({ ...run, stuck: [], interrupted: run.stuck })) : runs,
+    inFlight: runs.map((run) => ({ ...run, stuck: [], interrupted: run.stuck })),
     finished: expiry.finished ?? { runs: 0, slowestMs: 0 },
   };
   const wider = `${command} --only ${step} --workers <n> --json`;
@@ -248,7 +254,6 @@ export const stepTimeoutFinding = (
         ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
         : `${rerun}   # reproduce it alone; ${longer}`,
     docs: ERROR_DOCS_URL,
-    ...(stuck[0] === undefined ? {} : { at: stuck[0] }),
     meta,
   };
 };
