@@ -22,7 +22,12 @@ const toRegex = (pattern: string): RegExp => {
     .map((segment) =>
       segment === '**'
         ? '\0'
-        : segment.replaceAll(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*'),
+        : segment
+            .replaceAll('\\', '\\\\')
+            .replaceAll('[', '\\[')
+            .replaceAll(']', '\\]')
+            .replaceAll(/[.+^${}()|]/g, '\\$&')
+            .replaceAll('*', '[^/]*'),
     )
     .join('/')
     .replaceAll('\0/', '(?:[^/]+/)*')
@@ -78,6 +83,13 @@ function serviceBlocks(compose: string): ReadonlyMap<string, string> {
 }
 
 describe('unit · the scaffolded container files', () => {
+  test('the ignore matcher treats regex metacharacters as literal path data', () => {
+    expect(ignored('[config].json', '[config].json')).toBe(true);
+    expect(ignored('[config].json', 'config.json')).toBe(false);
+    expect(ignored('key\\name', 'key\\name')).toBe(true);
+    expect(ignored('key\\name', 'keyname')).toBe(false);
+  });
+
   // The image's ENTRYPOINT is `bun apps/web/server.ts`, and that entry reads ROLE and PORT and
   // NOTHING ELSE — argv never reaches a parser. A `command:` beside it is therefore appended to a
   // process that discards it, so `backfill` served HTTP as ROLE=web, forever, under a name that
