@@ -23,29 +23,67 @@ export interface CacheEntry {
 /**
  * The key prefixes whose newest entry per ref is the only one ever restored. CodeQL's default setup
  * saves a ~1.1 GB overlay base per push to `main` and deletes none: nine of them (10.1 GB) filled
- * the cap on 2026-11-18 and evicted every install cache. A `bun-<os>-` entry is keyed on bun.lock,
- * so an older lockfile's is dead. Content-addressed keys (buildkit layers) are never listed here:
- * many of those are live at once.
+ * the cap on 2026-11-18 and evicted every install cache. The other families come from ci.yml: a
+ * `bun-<os>-` entry is keyed on bun.lock, `test-timings-` and `islands-` restore only the newest via
+ * restore-keys, and `pglite-snapshot-` reads only its exact key. Content-addressed keys (buildkit
+ * layers) are never listed here: many of those are live at once. Run 46693385433 deleted none and
+ * stayed at 8.13 GB because these accumulating families were not classified at all.
  */
 export const SUPERSEDED_PREFIXES = [
   'codeql-overlay-base-database-',
   'bun-Linux-',
   'bun-macOS-',
   'bun-Windows-',
+  'test-timings-',
+  'pglite-snapshot-',
+  'islands-',
 ] as const;
 
 /** Under GitHub's 10 GB cap with room for one more CodeQL base before eviction starts. */
 export const BUDGET_BYTES = 8_000_000_000;
 
 /**
- * The key without its trailing commit or lockfile digest (40 or 64 hex) and CodeQL's
- * `-<run id>-<attempt>`: what entries superseding each other share. CodeQL's 16-hex config hash
- * stays in the family, so another query configuration's base is never the one deleted.
+ * The part of a key that entries superseding each other share. Each family's trailing identity
+ * has a different shape, so match explicitly instead of trusting one generic trailing-hex rule:
+ * a key that does not match its family's shape is never deleted by guesswork.
+ *
+ * CodeQL's 16-hex config hash and language stay in the family, so another configuration's base is
+ * never the one deleted. `test-timings-` ends in `<run id>-<attempt>`, `islands-` in the two
+ * hashFiles digests (the first is the lockfile hash, so it must be stripped too), and
+ * `pglite-snapshot-` in the version and snapshot hash. The app prefix stays on islands and
+ * snapshots, so one app's cache is never deleted to supersede another's.
  */
-const familyOf = (key: string): string | undefined =>
-  SUPERSEDED_PREFIXES.some((prefix) => key.startsWith(prefix))
-    ? key.replace(/-[0-9a-f]{40,}(?:-\d+-\d+)?$/, '')
-    : undefined;
+const FAMILY_SHAPES: readonly {
+  readonly prefix: string;
+  readonly shape: RegExp;
+  readonly family?: string;
+}[] = [
+  {
+    prefix: 'codeql-overlay-base-database-',
+    shape: /^(.*-[0-9a-f]{16}-[a-z-]+-\d+\.\d+\.\d+)-[0-9a-f]{40}-\d+-\d+$/,
+  },
+  { prefix: 'bun-Linux-', shape: /^(bun-Linux-)[0-9a-f]{64}$/ },
+  { prefix: 'bun-macOS-', shape: /^(bun-macOS-)[0-9a-f]{64}$/ },
+  { prefix: 'bun-Windows-', shape: /^(bun-Windows-)[0-9a-f]{64}$/ },
+  // A new run's attempt supersedes every earlier run's, whatever its attempt number.
+  { prefix: 'test-timings-', shape: /^(test-timings-)\d+-\d+$/, family: 'test-timings-' },
+  { prefix: 'pglite-snapshot-', shape: /^(pglite-snapshot-\S+?-)\d+\.\d+\.\d+-[0-9a-f]{64}$/ },
+  { prefix: 'islands-', shape: /^(islands-\S+-)[0-9a-f]{64}-[0-9a-f]{64}$/ },
+];
+
+export const familyOf = (key: string): string | undefined => {
+  for (const { prefix, shape, family: familyOverride } of FAMILY_SHAPES) {
+    if (!key.startsWith(prefix)) continue;
+    const matched = shape.exec(key);
+    const family = matched === null ? undefined : (familyOverride ?? matched[1]);
+    return family === undefined ? undefined : `${prefix}\u0000${family}`;
+  }
+  return undefined;
+};
+
+/** The prefix an unclassified key belongs to, for the over-budget diagnostic. */
+export const unclassifiedOf = (key: string): string | undefined =>
+  SUPERSEDED_PREFIXES.find((prefix) => key.startsWith(prefix));
 
 /** Every entry an entry with the same ref and family, created later, makes dead. */
 export const supersededEntries = (entries: readonly CacheEntry[]): CacheEntry[] => {
@@ -111,16 +149,74 @@ const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(2)} GB`;
 /** GitHub evicted the entry between the listing and the delete: the outcome wanted, not a failure. */
 export const alreadyGone = (output: string): boolean => /HTTP 404/.test(output);
 
-const overBudget = (kept: number): Finding => ({
+const overBudget = (
+  kept: number,
+  unclassified: readonly string[],
+  classified: readonly string[],
+): Finding => ({
   code: 'X_ACTIONS_CACHE_OVER_BUDGET',
-  cause: `${gb(kept)} of Actions cache stays after pruning, over the ${gb(BUDGET_BYTES)} budget under GitHub's 10 GB cap: entries are evicted before CI restores them`,
-  fix: 'bun run scripts/actions-cache-prune.ts --json   # then add the largest superseded family to SUPERSEDED_PREFIXES, or shrink that cache',
+  cause: `${gb(kept)} of Actions cache stays after pruning, over the ${gb(BUDGET_BYTES)} budget under GitHub's 10 GB cap: entries are evicted before CI restores them${unclassified.length === 0 ? `; retained classified families: ${classified.join(', ') || 'none reported'}` : `; unclassified key families still present: ${unclassified.join(', ')}`}`,
+  fix:
+    unclassified.length === 0
+      ? 'bun run scripts/actions-cache-prune.ts --json   # then shrink the largest retained cache'
+      : 'bun run scripts/actions-cache-prune.ts --json   # then classify the largest unclassified family in FAMILY_SHAPES, or shrink that cache',
   at: 'scripts/actions-cache-prune.ts',
 });
+
+/**
+ * The whole green/red decision, kept pure so a test can pin both sides without `gh`: an empty list
+ * makes `report()` exit 0 and the workflow close its alarm; a finding makes it exit 1 and the
+ * workflow's final step fail the run so the health row sees it.
+ */
+export const budgetFindings = (
+  kept: number,
+  unclassified: readonly string[],
+  classified: readonly string[] = [],
+): readonly Finding[] => (kept > BUDGET_BYTES ? [overBudget(kept, unclassified, classified)] : []);
+
+/** Rank retained cache families by bytes, so the largest source of pressure is visible. */
+const rankedFamilies = (
+  entries: readonly CacheEntry[],
+  label: (entry: CacheEntry) => string | undefined,
+): string[] => {
+  const groups = new Map<string, { count: number; bytes: number }>();
+  for (const entry of entries) {
+    const name = label(entry);
+    if (name === undefined) continue;
+    const group = groups.get(name) ?? { count: 0, bytes: 0 };
+    group.count += 1;
+    group.bytes += entry.sizeInBytes;
+    groups.set(name, group);
+  }
+  return [...groups.entries()]
+    .sort((a, b) => b[1].bytes - a[1].bytes || a[0].localeCompare(b[0]))
+    .slice(0, 10)
+    .map(
+      ([name, group]) =>
+        `${name.slice(0, 80)} (${String(group.count)}, ${String(group.bytes)} bytes)`,
+    );
+};
+
+export const unclassifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
+  rankedFamilies(entries, (entry) => {
+    if (familyOf(entry.key) !== undefined) return undefined;
+    const digest = entry.key.indexOf('sha256:');
+    return (
+      unclassifiedOf(entry.key) ??
+      (digest === -1 ? entry.key : `${entry.key.slice(0, digest)}sha256:*`)
+    );
+  });
+
+export const classifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
+  rankedFamilies(entries, (entry) => familyOf(entry.key)?.split('\u0000')[1]);
 
 const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const entries = await listEntries(root);
   const dead = supersededEntries(entries);
+  const deadIds = new Set(dead.map((entry) => entry.id));
+  const retained = entries.filter((entry) => !deadIds.has(entry.id));
+  const unclassified = unclassifiedFamilies(retained);
+  const classified = classifiedFamilies(retained);
   for (const entry of apply ? dead : []) {
     const deleted = await run(
       ['gh', 'api', '-X', 'DELETE', `repos/{owner}/{repo}/actions/caches/${entry.id}`],
@@ -133,13 +229,20 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const total = entries.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const freed = dead.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const kept = total - freed;
-  const findings = kept > BUDGET_BYTES ? [overBudget(kept)] : [];
+  const findings = budgetFindings(kept, unclassified, classified);
   return {
     ok: findings.length === 0,
     script: 'actions-cache-prune',
-    summary: `${apply ? 'deleted' : 'would delete'} ${dead.length} superseded of ${entries.length} cache entries (${gb(freed)}); ${gb(kept)} stays`,
+    summary: `${apply ? 'deleted' : 'would delete'} ${dead.length} superseded of ${entries.length} cache entries (${gb(freed)}); ${gb(kept)} stays; unclassified: ${unclassified.length === 0 ? 'none' : unclassified.join(', ')}`,
     findings,
-    data: { apply, total, freed, kept, superseded: dead.map((entry) => entry.key) },
+    data: {
+      apply,
+      total,
+      freed,
+      kept,
+      superseded: dead.map((entry) => entry.key),
+      unclassified,
+    },
   };
 };
 
