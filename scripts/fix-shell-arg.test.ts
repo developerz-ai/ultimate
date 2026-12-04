@@ -196,17 +196,29 @@ describe('punctuation inside a command is not prose', () => {
     expect(at('DATABASE_URL=${raw} x db migrate')).toEqual(['raw']);
     expect(at('sudo rm -rf ${dir}')).toEqual(['dir']);
     expect(at('A=\'one word\' B="two words" sudo FOO=1 x db migrate ${raw}')).toEqual(['raw']);
+    expect(transparentPrefix("A=it\\'s x ")).toBe("A=it\\'s ");
+    expect(at("A=it\\'s x verify ${raw}")).toEqual(['raw']);
   });
 
   // The TRANSPARENT value alternation used to let `\S` consume the quotes the quoted branches
   // consume too, so a rejected `sudo NAME=` value made of repeated `'a'` pairs had exponentially
   // many partitions to try. The `sudo` lead keeps ASSIGNMENT_VALUE from answering first; the shape
   // took seconds at 20 pairs before the fix. The disjoint alternatives answer in linear time.
-  test('a rejected quoted assignment prefix is linear, not exponential', () => {
-    const hostile = 'sudo A=' + "'a'".repeat(40);
-    const started = performance.now();
-    expect(transparentPrefix(hostile)).toEqual('sudo ');
-    expect(performance.now() - started).toBeLessThan(1_000);
+  test('a rejected quoted assignment prefix is linear, not exponential', async () => {
+    const child = Bun.spawn({
+      cmd: [
+        process.execPath,
+        '-e',
+        `import { transparentPrefix } from './scripts/lib/fix-shell-arg-scan';
+         process.stdout.write(transparentPrefix('sudo A=' + "'a'".repeat(40)));`,
+      ],
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 1_000,
+    });
+    const output = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    expect(output).toBe('sudo ');
   });
 
   test('an apostrophe inside a word is not a quote that hides the prose after it', () => {

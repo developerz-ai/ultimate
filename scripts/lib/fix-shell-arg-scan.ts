@@ -73,10 +73,10 @@ const PROSE_HANDOVER = ': ';
 
 /**
  * `NAME=value` and `sudo` in front of the command word are part of the command, not prose.
- * The value's alternatives are disjoint: the bare one cannot eat a quote the quoted ones consume,
- * so a rejected value has a single partition to try instead of exponentially many.
+ * The value's alternatives are disjoint: bare characters exclude quotes and backslashes, while
+ * escapes consume the backslash and its next character. Rejected values have one partition.
  */
-const TRANSPARENT = /^\s*(?:(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"])*|sudo)\s+)*/;
+const TRANSPARENT = /^\s*(?:(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|\\[^\n]|[^\s'"\\])*|sudo)\s+)*/;
 
 /** `TRANSPARENT`'s match, exposed for the linear-time regression test beside this guard's caller. */
 export const transparentPrefix = (segment: string): string => TRANSPARENT.exec(segment)?.[0] ?? '';
