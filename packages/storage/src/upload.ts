@@ -243,9 +243,8 @@ const PAGE_MARKERS = [
  * A data document — a namespace of its own, no DTD, no stylesheet — stays plain text.
  */
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
-  const scanned = decodeCharacterReferences(text);
-  if (PAGE_MARKERS.some((marker) => scanned.toLowerCase().includes(marker))) return 'text/html';
-  if (!scanned.includes(SVG_NAMESPACE)) return undefined;
+  const scanned = decodeCharacterReferences(text).toLowerCase();
+  if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
   return hasSvgNamespace(text) ? 'image/svg+xml' : undefined;
 }
 
