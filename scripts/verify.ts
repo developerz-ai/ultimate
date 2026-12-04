@@ -141,7 +141,7 @@ if (import.meta.main) {
                     ...(gate.only === undefined ? {} : { only: gate.only }),
                     ...(gate.workers === undefined ? {} : { workers: gate.workers }),
                   }),
-                watch: () => watchGatePeak(),
+                watch: (phases) => watchGatePeak(phases),
               },
             },
           );
