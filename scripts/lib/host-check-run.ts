@@ -3,6 +3,7 @@
 // on a file read or a `tsc` child, so the step cost the sum where it can cost the slowest.
 
 import type { HostCheck } from '@ultimat3/cli';
+import { budgetReadings, widths } from '../../packages/cli/src/concurrency-budget';
 import type { Finding } from './log';
 
 /** `serial` is the reference answer the parallel one is held to (`verify-host-checks.test.ts`). */
@@ -82,3 +83,18 @@ export const COMPILER_THREADS = 4;
  */
 export const compilerWidth = (cpus: number = navigator.hardwareConcurrency): number =>
   Number.isFinite(cpus) && cpus > 0 ? Math.max(1, Math.floor(cpus / COMPILER_THREADS)) : 1;
+
+/**
+ * The compiler pool width: the CPU rule narrowed by the shared budget's compiler lane. With no
+ * plan passed in, the width comes from the budget's cgroup-derived readings; passing one in keeps
+ * this helper a pure function of its inputs, so a test can plant a constrained plan.
+ */
+export function parallelCompilerWidth(cpus: number, compilerWidthFromBudget: number): number;
+export function parallelCompilerWidth(cpus?: number): number;
+export function parallelCompilerWidth(cpus?: number, compilerWidthFromBudget?: number): number {
+  if (compilerWidthFromBudget === undefined) {
+    const input = budgetReadings(Bun.env, cpus);
+    return parallelCompilerWidth(input.cpu.cpus, widths(input).compiler);
+  }
+  return Math.max(1, Math.min(compilerWidth(cpus), Math.floor(compilerWidthFromBudget)));
+}

@@ -339,7 +339,18 @@ async function loadIslandsConfig(root: string): Promise<IslandsConfig> {
   return (await loadAppConfig(root))?.islands ?? { sharedChunks: false, vendorSolid: false };
 }
 
-/** Build every island in the app. An app with none returns an empty bundle and costs one glob. */
+/**
+ * The number of build groups admitted at once: never more groups than exist, and never more than
+ * the shared memory cap or the host's cores allow. Named so a test can pin the exact decision.
+ */
+export function islandBuildWidth(
+  groupCount: number,
+  cpuCeiling: number = navigator.hardwareConcurrency,
+  memoryWidth: number = 1,
+): number {
+  return Math.max(1, Math.min(groupCount, cpuCeiling, memoryWidth));
+}
+
 export async function buildIslands(
   root: string,
   options: BuildIslandsOptions = {},
@@ -417,7 +428,16 @@ export async function buildIslands(
     return output;
   };
   if (reuse) await sweepOnce(root);
-  const width = navigator.hardwareConcurrency;
+  // The shared memory budget, never the host's core count: a 16 GiB cgroup with 64 host cores
+  // cannot hold 64 island build graphs at once. The core count stays a hard ceiling.
+  const width =
+    groups.length <= 1
+      ? 1
+      : islandBuildWidth(
+          groups.length,
+          navigator.hardwareConcurrency,
+          (await import('./concurrency-budget')).poolWidths().bundler,
+        );
   const [chunks, shared] = mergeBuilds(await boundedMap(groups, width, build));
   // Over the MERGED bundle: groups come from a cache or a fresh build, the runtime and the vendor
   // from builds of their own, so this is the one place every link of the page's files is in view.

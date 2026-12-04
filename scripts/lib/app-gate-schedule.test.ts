@@ -1,7 +1,14 @@
 // How many tracked apps the reference-app gate builds and verifies at once, and when it must not.
 
 import { describe, expect, test } from 'bun:test';
-import { appJobs, gateWidth, sharedServices } from './app-gate-schedule';
+import { MEMORY_BUDGET_ENV, PARENT_RESERVE_BYTES } from '../../packages/cli/src/test-workers';
+import {
+  appChildRunner,
+  appJobs,
+  BYTES_PER_APP,
+  gateWidth,
+  sharedServices,
+} from './app-gate-schedule';
 
 const GIB = 1024 ** 3;
 const KEYS = ['TEST_DATABASE_URL', 'TEST_REDIS_URL', 'DATABASE_URL'] as const;
@@ -31,8 +38,9 @@ describe('appJobs · the width, bounded by cores and memory', () => {
     }
   });
 
-  test('an explicit --jobs wins over both bounds', () => {
-    expect(appJobs('5', 2, 4 * GIB)).toBe(5);
+  test('an explicit --jobs can narrow the plan but cannot bypass either bound', () => {
+    expect(appJobs('5', 2, 4 * GIB)).toBe(1);
+    expect(appJobs('1', 16, 64 * GIB)).toBe(1);
   });
 
   test('a 4-core, 16 GB box runs one app at a time', () => {
@@ -49,5 +57,40 @@ describe('appJobs · the width, bounded by cores and memory', () => {
 
   test('never below one', () => {
     expect(appJobs(undefined, 1, 1 * GIB)).toBe(1);
+  });
+
+  test('a constrained cgroup cap narrows the width below the CPU bound', () => {
+    // 32 cores would afford eight gates; 20 GiB affords only two at 8 GiB each.
+    expect(appJobs(undefined, 32, 20 * GIB)).toBe(2);
+    // A 16 GiB cgroup on a 64-core host: two gates, sized by the cap, not the host's RAM.
+    expect(appJobs(undefined, 64, 16 * GIB)).toBe(2);
+    expect(appJobs(undefined, 64, 8 * GIB)).toBe(1);
+  });
+
+  test('a large or unlimited budget lets the CPU bound apply', () => {
+    expect(appJobs(undefined, 16, 256 * GIB)).toBe(4);
+    expect(appJobs(undefined, 16, Number.POSITIVE_INFINITY)).toBe(4);
+    expect(appJobs(undefined, 8, 256 * GIB)).toBe(2);
+  });
+
+  test('the shared budget bytes are the cap on app footprint, not host RAM', () => {
+    expect(BYTES_PER_APP).toBe(8 * GIB);
+    expect(appJobs('5', 32, 16 * GIB)).toBe(2);
+    expect(appJobs('5', 32, 64 * GIB, 1)).toBe(1);
+  });
+
+  test('parallel children receive only their reserved slice for nested work', async () => {
+    const grants: number[] = [];
+    const run = appChildRunner(
+      async (command, options) => {
+        grants.push(Number(options.env?.[MEMORY_BUDGET_ENV]));
+        expect(options.cwd).toBe('app');
+        return { command, ok: true, code: 0, stdout: '', stderr: '', durationMs: 0 };
+      },
+      16 * GIB,
+      2,
+    );
+    await Promise.all(['a', 'b'].map((app) => run([app], { cwd: 'app' })));
+    expect(grants).toEqual(Array(2).fill(8 * GIB - PARENT_RESERVE_BYTES));
   });
 });

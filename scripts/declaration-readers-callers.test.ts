@@ -4,6 +4,7 @@
 // declaration regex stopped matching reads zero exports and the same green a clean tree does.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { paced } from '../packages/core/src/test-pace';
 import {
   CORE_THROWER_PINS,
   callCount,
@@ -128,11 +129,15 @@ describe('nothing scanned', () => {
 });
 
 describe('this repository', () => {
-  test('every throwing core export is called or pinned, and the scan read the tree', async () => {
-    const input = await throwerInput(repoRoot());
-    expect(input.exports.length).toBeGreaterThan(40);
-    expect(input.callers.length).toBeGreaterThan(1000);
-    expect(input.exports.map((found) => found.name)).toContain('defineConfig');
-    expect(checkThrowers(input).map(throwerFindingFor)).toEqual([]);
-  });
+  test(
+    'every throwing core export is called or pinned, and the scan read the tree',
+    async () => {
+      const input = await throwerInput(repoRoot());
+      expect(input.exports.length).toBeGreaterThan(40);
+      expect(input.callers.length).toBeGreaterThan(1000);
+      expect(input.exports.map((found) => found.name)).toContain('defineConfig');
+      expect(checkThrowers(input).map(throwerFindingFor)).toEqual([]);
+    },
+    paced(REPO_SCAN_TIMEOUT_MS),
+  );
 });
