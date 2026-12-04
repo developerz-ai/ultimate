@@ -16,6 +16,7 @@ import {
   recordWorkerPeaks,
   suiteDir,
   suiteKey,
+  suitePlan,
 } from './worker-peaks';
 
 const MiB = 2 ** 20;
@@ -32,6 +33,22 @@ const scratch = (): string => {
 };
 
 describe('unit · the measured per-worker peak', () => {
+  test('learned whole-tree cost reduces suite width inside its admitted lane', async () => {
+    const dir = scratch();
+    const env = { ULTIMATE_HEAVY_DIR: dir, ULTIMATE_LANE_BYTES: '4g' };
+    const input = {
+      memory: { bytes: 64 * 1024 * MiB, source: 'machine' as const },
+      cpu: { cpus: 16, source: 'machine' as const },
+      coreCap: 16,
+    };
+    const key = 'project:unit';
+    expect((await suitePlan(env, key, input)).workers).toBe(3);
+    recordWorkerPeaks(dir, key, Array(MIN_PEAKS).fill(3 * 1024 * MiB));
+    const measured = await suitePlan(env, key, input);
+    expect(measured.budgetBytes).toBe(4 * 1024 * MiB);
+    expect(measured.workers).toBe(1);
+  });
+
   test('p95 is the nearest-rank 95th percentile', () => {
     const values = Array.from({ length: 20 }, (_, index) => (index + 1) * MiB);
     expect(p95(values)).toBe(19 * MiB);

@@ -343,3 +343,36 @@ test('an explicit width previews no plan, so a cap it never reads is not refused
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const render of ['human', 'json'] as const) {
+  test(`memory sees overlapping ${render} steps and stops on failure`, async () => {
+    const written: string[] = [];
+    let active: () => readonly string[] = () => [];
+    const failure = new RangeError('interrupted');
+    const outcome = await withVerifyProgress(
+      (line) => written.push(line),
+      async ({ onStepStart, onStep }) => {
+        expect(written).toEqual(['plan']);
+        onStepStart('unit');
+        onStepStart('lint');
+        expect(active()).toEqual(['unit', 'lint']);
+        onStep({ name: 'unit', ok: true, durationMs: 1, findings: [] });
+        expect(active()).toEqual(['lint']);
+        throw failure;
+      },
+      {
+        render,
+        every: fakeEvery().every,
+        memory: {
+          plan: async () => ({ lines: ['plan'] }),
+          watch: (phases) => {
+            active = phases;
+            return () => 'stopped';
+          },
+        },
+      },
+    ).catch((error: unknown) => error);
+    expect(outcome).toBe(failure);
+    expect(written.at(-1)).toBe('stopped');
+  });
+}

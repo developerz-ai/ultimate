@@ -1,138 +1,196 @@
-// The process table, as a memory plan measures it: each process's parent and resident set, read
-// from `/proc`. Two readers: the gate's whole-tree peak (`verify-memory.ts`) and each test worker's
-// own peak (`worker-peaks.ts`). Linux only; elsewhere the table is empty and nothing is measured.
+// Process-tree RSS for the gate: the existing root/child peak helpers plus labelled samples that
+// attribute that peak to phases and overlapping worker pools. Sampling stays Linux /proc only.
 
-// why: Bun ships no directory listing primitive.
-import { readdirSync } from 'node:fs';
-import type { ReadFile } from './cgroup-read';
-import { readOrNothing } from './cgroup-read';
+// why: Bun ships no /proc reader or unref'd interval primitive; sampling must not hold the gate open.
+import { readdirSync, readFileSync } from 'node:fs';
+import { setInterval } from 'node:timers';
 
-export interface ProcEntry {
+/** One parsed /proc/<pid>/stat line: enough to resolve the parent chain. */
+export type ProcEntry = {
+  readonly pid: number;
   readonly ppid: number;
-  readonly rssBytes: number;
-}
+  readonly rssKb: number;
+};
 
+/** The process table a memory reading is taken from. */
 export type ProcessTable = ReadonlyMap<number, ProcEntry>;
 
-/** A repeating sampler that returns its own stop — injected so a test ticks it, never sleeps. */
-export type Repeat = (tick: () => void, everyMs: number) => () => void;
+/** A cancellable timer: returns true when it was still live. */
+export type Repeat = (fn: () => void, ms: number) => () => boolean;
 
-/** Unref'd: a sampler must never be what keeps a finished command's process alive. */
-export const unrefRepeat: Repeat = (tick, everyMs) => {
-  const timer = setInterval(tick, everyMs);
+/** Timer without an event-loop reference, so sampling never holds the gate open. */
+export const unrefRepeat: Repeat = (fn, ms) => {
+  const timer = setInterval(fn, ms);
   timer.unref();
-  return () => clearInterval(timer);
+  let live = true;
+  return () => {
+    if (!live) return false;
+    live = false;
+    clearInterval(timer);
+    return true;
+  };
 };
-
-const listProc = (): readonly string[] => {
-  try {
-    return readdirSync('/proc');
-  } catch {
-    return [];
-  }
-};
-
-/** `pid (comm) S ppid …`: the comm may hold spaces and parens, so the fields start after the LAST `)`. */
-const parentOf = (stat: string | undefined): number | undefined => {
-  if (stat === undefined) return undefined;
-  const ppid = Number(
-    stat
-      .slice(stat.lastIndexOf(')') + 1)
-      .trim()
-      .split(/\s+/)[1],
-  );
-  return Number.isInteger(ppid) ? ppid : undefined;
-};
-
-const rssOf = (status: string | undefined): number | undefined => {
-  const match = /^VmRSS:\s+(\d+) kB/m.exec(status ?? '');
-  return match === null ? undefined : Number(match[1]) * 1024;
-};
-
-/** Every live process; one that exits between the listing and its read is simply absent. */
-export function readProcessTable(
-  read: ReadFile = readOrNothing,
-  list: () => readonly string[] = listProc,
-): ProcessTable {
-  const table = new Map<number, ProcEntry>();
-  for (const name of list()) {
-    if (!/^\d+$/.test(name)) continue;
-    const ppid = parentOf(read(`/proc/${name}/stat`));
-    // A kernel thread or zombie has no VmRSS: it holds no memory a plan counts.
-    const rssBytes = rssOf(read(`/proc/${name}/status`));
-    if (ppid !== undefined && rssBytes !== undefined) table.set(Number(name), { ppid, rssBytes });
-  }
-  return table;
-}
 
 /**
- * Parent → children, built once per sampled table and reused by every walk over it: the gate's
- * tree and each worker's subtree would otherwise rescan the whole process table per node.
+ * Read /proc without throwing when a process exits between listing and reading it. Sampling runs
+ * on an unref'd timer over a live system, so every listed PID is a candidate to have vanished.
  */
-const childIndex = new WeakMap<ProcessTable, ReadonlyMap<number, readonly number[]>>();
-const childrenOf = (root: number, table: ProcessTable): readonly number[] => {
-  let index = childIndex.get(table);
-  if (index === undefined) {
-    const built = new Map<number, number[]>();
-    for (const [pid, entry] of table) {
-      const siblings = built.get(entry.ppid);
-      if (siblings === undefined) built.set(entry.ppid, [pid]);
-      else siblings.push(pid);
-    }
-    index = built;
-    childIndex.set(table, index);
+const readProc = (path: string): string | undefined => {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    // Missing /proc, permissions and processes exiting mid-sample all mean no reading.
+    return undefined;
   }
-  return index.get(root) ?? [];
 };
 
-/** Resident bytes of `root` and everything under it. */
-export function treeRssBytes(root: number, table: ProcessTable): number {
+/** Read the RSS and parent of every process /proc exposes; an exited process is simply absent. */
+export function readProcessTable(
+  read: (path: string) => string | undefined = readProc,
+  list: () => readonly string[] = () => readdirSync('/proc'),
+): ProcessTable {
+  const procs = new Map<number, ProcEntry>();
+  let entries: readonly string[];
+  try {
+    entries = list();
+  } catch {
+    return procs;
+  }
+  for (const pid of entries) {
+    if (!/^\d+$/.test(pid)) continue;
+    const stat = read(`/proc/${pid}/stat`);
+    if (stat === undefined) continue;
+    // `comm` is parenthesised and may contain spaces or `)`; the parent starts after its last ')'.
+    const close = stat.lastIndexOf(')');
+    if (close < 0) continue;
+    const fields = stat.slice(close + 2).split(' ');
+    const ppid = Number(fields[1]);
+    if (!Number.isInteger(ppid)) continue;
+    const status = read(`/proc/${pid}/status`);
+    const match = status?.match(/^VmRSS:\s+(\d+) kB/m);
+    if (match) procs.set(Number(pid), { pid: Number(pid), ppid, rssKb: Number(match[1]) });
+  }
+  return procs;
+}
+
+/** Resident bytes of a root and every descendant, or undefined when the root has exited. */
+export function treeRssBytes(pid: number, table: ProcessTable): number | undefined {
+  if (!table.has(pid)) return undefined;
   let total = 0;
-  const seen = new Set<number>();
-  const queue = [root];
-  for (let pid = queue.shift(); pid !== undefined; pid = queue.shift()) {
-    if (seen.has(pid)) continue;
-    seen.add(pid);
-    total += table.get(pid)?.rssBytes ?? 0;
-    queue.push(...childrenOf(pid, table));
+  for (const proc of table.values()) {
+    let at: number | undefined = proc.pid;
+    const seen = new Set<number>();
+    while (at !== undefined && !seen.has(at)) {
+      if (at === pid) {
+        total += proc.rssKb * 1024;
+        break;
+      }
+      seen.add(at);
+      at = table.get(at)?.ppid;
+    }
   }
   return total;
 }
 
-/**
- * Folds each DIRECT child's whole subtree into `peaks` (pid → highest seen): one test worker each,
- * with everything its tests spawned. A contract test that compiles a scaffold runs a `tsc` of
- * 1.3 GB+ under its worker; counting the worker alone planned contract at a unit worker's cost and
- * a 10 GB cap was OOM-killed mid-step (2026-11-29).
- */
-export function childPeaks(root: number, table: ProcessTable, peaks: Map<number, number>): void {
-  for (const pid of childrenOf(root, table)) {
-    peaks.set(pid, Math.max(peaks.get(pid) ?? 0, treeRssBytes(pid, table)));
+/** Each direct child's peak including its descendants, kept even when the child later exits. */
+export function childPeaks(
+  pid: number,
+  table: ProcessTable,
+  peaks: Map<number, number>,
+): Map<number, number> {
+  if (!table.has(pid)) return peaks;
+  for (const [child, proc] of table) {
+    if (proc.ppid !== pid) continue;
+    const bytes = treeRssBytes(child, table);
+    if (bytes !== undefined) peaks.set(child, Math.max(peaks.get(child) ?? 0, bytes));
   }
+  return peaks;
 }
 
-/**
- * Samples the resident set of `root` and its whole tree every `every` ms until `stop`, which
- * returns the highest total seen. A sum of RSS counts a page two processes share twice, so it can
- * read above the cgroup's own figure; it never reads below what was resident at a sample.
- * `undefined` when no sample read the root: a platform with no `/proc` measured nothing.
- */
+/** Sample a root's process tree on an interval; stop() yields the whole-tree peak in bytes. */
 export function watchTree(
-  root: number = process.pid,
-  every: number = 1000,
-  read: () => ProcessTable = () => readProcessTable(),
+  pid: number,
+  every: number,
+  table: () => ProcessTable = () => readProcessTable(),
   repeat: Repeat = unrefRepeat,
 ): () => number | undefined {
   let peak: number | undefined;
-  const sample = (): void => {
-    const table = read();
-    // No row for the root is no reading (no `/proc`: macOS, Windows), never a measured zero.
-    if (table.has(root)) peak = Math.max(peak ?? 0, treeRssBytes(root, table));
-  };
-  sample();
-  const stop = repeat(sample, every);
+  const timer = repeat(() => {
+    const bytes = treeRssBytes(pid, table());
+    if (bytes !== undefined) peak = Math.max(peak ?? 0, bytes);
+  }, every);
   return () => {
-    stop();
+    timer();
     return peak;
   };
+}
+
+/** RSS partition at one sampled instant. Every descendant belongs to at most one pool. */
+export interface PeakAttribution {
+  readonly peakBytes: number;
+  readonly at: number;
+  readonly phases: readonly string[];
+  readonly pools: readonly { readonly label: string; readonly bytes: number }[];
+  readonly parentBytes: number;
+  readonly unknownBytes: number;
+}
+
+/** Recognise worker entry points, not arbitrary arguments mentioning a suite or a build. */
+export function workerPool(command: string): string | undefined {
+  const [executable, first, second] = command.split('\0');
+  const binary = executable?.split('/').at(-1);
+  if (binary === 'tsc' || /\/(?:bin\/tsc|(?:_?tsc)\.js)$/.test(first ?? '')) return 'compiler';
+  if (binary !== 'bun' && binary !== 'bun-debug') return undefined;
+  if (first === 'test') return 'workers';
+  const script = first === 'run' ? second : first;
+  if (script?.endsWith('scripts/reference-app-gate.ts')) return 'app gates';
+  if (script === 'build' || (script === 'x' && second === 'build')) return 'bundler';
+  return undefined;
+}
+
+interface SampleOptions {
+  readonly phases: () => readonly string[];
+  readonly now?: () => number;
+  readonly table?: () => ProcessTable;
+  readonly repeat?: Repeat;
+  readonly pool?: (pid: number) => string | undefined;
+}
+
+export function watchTreeLabelled(pid: number, every: number, options: SampleOptions) {
+  let peak: PeakAttribution | undefined;
+  const pool = options.pool ?? ((id) => workerPool(readProc(`/proc/${id}/cmdline`) ?? ''));
+  const sample = (table: ProcessTable): void => {
+    const total = treeRssBytes(pid, table);
+    const root = table.get(pid);
+    if (!root || total === undefined || (peak && total <= peak.peakBytes)) return;
+    const at = (options.now ?? Date.now)();
+    const phases = [...options.phases()];
+    const children = new Map<number, ProcEntry[]>();
+    for (const proc of table.values()) {
+      const siblings = children.get(proc.ppid);
+      if (siblings) siblings.push(proc);
+      else children.set(proc.ppid, [proc]);
+    }
+    const sums = new Map<string, number>();
+    const seen = new Set([pid]);
+    let unknownBytes = 0;
+    const visit = (parent: number, inherited?: string): void => {
+      for (const child of children.get(parent) ?? []) {
+        if (seen.has(child.pid)) continue;
+        seen.add(child.pid);
+        const label = pool(child.pid) ?? inherited;
+        const bytes = child.rssKb * 1024;
+        if (label === undefined) unknownBytes += bytes;
+        else sums.set(label, (sums.get(label) ?? 0) + bytes);
+        visit(child.pid, label);
+      }
+    };
+    visit(pid);
+    const pools = [...sums].map(([label, bytes]) => ({ label, bytes }));
+    pools.sort((a, b) => b.bytes - a.bytes || a.label.localeCompare(b.label));
+    peak = { peakBytes: total, at, phases, pools, parentBytes: root.rssKb * 1024, unknownBytes };
+  };
+  const tick = (): void => sample((options.table ?? readProcessTable)());
+  const stop = (options.repeat ?? unrefRepeat)(tick, every);
+  return { sample, stop, peak: () => peak };
 }
