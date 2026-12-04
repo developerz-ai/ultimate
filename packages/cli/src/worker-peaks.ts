@@ -13,12 +13,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { allocatedWorkerPlan, budgetReadings, memoryBudget } from './concurrency-budget';
 import { heavyState } from './heavy';
 import type { HeavyEnv } from './heavy-env';
 import type { ProcessTable, Repeat } from './process-tree';
 import { childPeaks, readProcessTable, unrefRepeat } from './process-tree';
 import type { PlanInput, WorkerPlan } from './test-workers';
-import { ISOLATED_WORKER_BYTES, WORKER_BYTES, workerPlan } from './test-workers';
+import { ISOLATED_WORKER_BYTES, WORKER_BYTES } from './test-workers';
 
 /** Under the ledger's directory: one directory per suite, one file per batch that recorded. */
 export const WORKER_PEAKS_DIR = 'worker-peaks';
@@ -174,7 +175,9 @@ export function watchWorkers(
   repeat: Repeat = unrefRepeat,
 ): () => readonly number[] {
   const peaks = new Map<number, number>();
-  const sample = (): void => childPeaks(pid, read(), peaks);
+  const sample = (): void => {
+    childPeaks(pid, read(), peaks);
+  };
   sample();
   const stop = repeat(sample, SAMPLE_MS);
   return () => {
@@ -207,5 +210,13 @@ export async function suitePlan(
   suite: string,
   input: Omit<PlanInput, 'env' | 'perWorkerBytes'> = {},
 ): Promise<WorkerPlan> {
-  return workerPlan({ ...input, env, perWorkerBytes: await suiteWorkerBytes(env, suite) });
+  const readings = budgetReadings(env, input.cpu?.cpus);
+  const memory = input.memory ?? readings.memory;
+  const budget =
+    input.memory === undefined ? readings.budget : memoryBudget(env, input.cpu?.cpus, memory);
+  return allocatedWorkerPlan(
+    { ...readings, memory, budget },
+    await suiteWorkerBytes(env, suite),
+    input,
+  );
 }

@@ -1,7 +1,13 @@
 // The process table a memory plan measures: who is whose child, and what each holds resident.
 
 import { describe, expect, test } from 'bun:test';
-import { childPeaks, readProcessTable, treeRssBytes, watchTree } from './process-tree';
+import {
+  childPeaks,
+  readProcessTable,
+  treeRssBytes,
+  watchTree,
+  watchTreeLabelled,
+} from './process-tree';
 
 const stat = (pid: number, ppid: number): string =>
   `${String(pid)} (bun test) S ${String(ppid)} 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 1 1 1`;
@@ -74,7 +80,7 @@ describe('unit · the gate peak', () => {
       10,
       1000,
       () => new Map(),
-      () => () => undefined,
+      () => () => false,
     );
     expect(stop()).toBeUndefined();
   });
@@ -96,6 +102,7 @@ describe('unit · the gate peak', () => {
         tick = sample;
         return () => {
           stopped = true;
+          return true;
         };
       },
     );
@@ -104,4 +111,46 @@ describe('unit · the gate peak', () => {
     expect(stop()).toBe(1000 * 1024);
     expect(stopped).toBe(true);
   });
+});
+
+test('one peak counts nested pools once, not at their independent maxima', () => {
+  let live = ['lint'];
+  let time = 1;
+  const sampler = watchTreeLabelled(10, 1000, {
+    phases: () => live,
+    now: () => time,
+    repeat: () => () => true,
+    pool: (pid) => (pid === 11 ? 'workers' : pid === 13 ? 'compiler' : undefined),
+  });
+  const record = (rows: Parameters<typeof table>[0]) => {
+    const { read, list } = table(rows);
+    sampler.sample(readProcessTable(read, list));
+  };
+  record({});
+  expect(sampler.peak()).toBeUndefined();
+  record({ 10: { ppid: 1, kb: 10 }, 11: { ppid: 10, kb: 500 } });
+  live = ['unit', 'typecheck'];
+  time = 2;
+  record({
+    10: { ppid: 1, kb: 20 },
+    11: { ppid: 10, kb: 100 },
+    12: { ppid: 11, kb: 50 },
+    13: { ppid: 11, kb: 400 },
+    14: { ppid: 10, kb: 30 },
+    15: { ppid: 1, kb: 9000 },
+  });
+  live.pop();
+  record({ 10: { ppid: 1, kb: 1 } });
+  expect(sampler.peak()).toEqual({
+    peakBytes: 600 * 1024,
+    at: 2,
+    phases: ['unit', 'typecheck'],
+    pools: [
+      { label: 'compiler', bytes: 400 * 1024 },
+      { label: 'workers', bytes: 150 * 1024 },
+    ],
+    parentBytes: 20 * 1024,
+    unknownBytes: 30 * 1024,
+  });
+  expect(sampler.stop()).toBe(true);
 });
