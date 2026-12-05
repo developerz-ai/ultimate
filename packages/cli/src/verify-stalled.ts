@@ -68,9 +68,11 @@ const PARALLEL = '--parallel=';
  */
 const gateStopLines = (lines: readonly string[], stops: readonly string[] = []): Set<number> => {
   const found = new Set<number>();
-  for (const path of new Set(stops)) {
-    const at = lines.findLastIndex((line) => workerStopPath(line) === path);
-    if (at >= 0) found.add(at);
+  const pending = new Set(stops);
+  // One pass from the end: each path's last line, however wide the batch.
+  for (let at = lines.length - 1; at >= 0 && pending.size > 0; at -= 1) {
+    const path = workerStopPath(lines[at] ?? '');
+    if (path !== undefined && pending.delete(path)) found.add(at);
   }
   return found;
 };

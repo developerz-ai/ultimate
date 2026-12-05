@@ -7,9 +7,11 @@ export interface ProcessEnviron {
   /** Whatever text holds `NAME=value` pairs — NUL-separated on Linux, space-separated from `ps`. */
   readonly environ: string;
   /**
-   * Its parent's pid, read in the same listing — how a killed worker is tied to its own run. A
-   * zombie (a worker the OOM killer already took) lists no environment on either platform, so it
-   * is never a tagged process the kill counts as its own stop.
+   * Its parent's pid, read in the same listing — how a killed worker is tied to its own run. An
+   * observation from before the signal, not proof the process was alive at it: a zombie already
+   * lists no environment (so is never tagged), but a worker may still die between the listing and
+   * the kill. That is why a stop also needs its crash line printed after the signal
+   * (`verify-worker-stops.ts`).
    */
   readonly parent?: number;
 }

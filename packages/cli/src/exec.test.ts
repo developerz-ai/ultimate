@@ -94,17 +94,20 @@ describe('unit · the pid at spawn', () => {
 });
 
 describe('unit · output as it arrives', () => {
-  test('onOutput hears every piece of each stream, which add up to what the run returns', async () => {
+  test('onOutput hears each piece as it is printed, adding up to what the run returns', async () => {
     const heard = { stdout: '', stderr: '' };
-    const result = await exec(
-      ['sh', '-c', 'printf "one\\n"; printf "two\\n" >&2; printf "three"'],
-      {
-        cwd: process.cwd(),
-        onOutput: (stream, text) => {
-          heard[stream] += text;
-        },
+    let firstAt = 0;
+    // The child holds its pipe open after the first line: told only at EOF, that line would be
+    // heard when the run settles, not half a second before.
+    const script = 'printf "one\\n"; sleep 0.5; printf "two\\n" >&2; printf "three"';
+    const result = await exec(['sh', '-c', script], {
+      cwd: process.cwd(),
+      onOutput: (stream, text) => {
+        heard[stream] += text;
+        if (firstAt === 0) firstAt = performance.now();
       },
-    );
+    });
+    expect(performance.now() - firstAt).toBeGreaterThan(300);
     expect(heard).toEqual({ stdout: 'one\nthree', stderr: 'two\n' });
     expect([result.stdout, result.stderr]).toEqual([heard.stdout, heard.stderr]);
   });

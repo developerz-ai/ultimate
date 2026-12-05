@@ -128,10 +128,14 @@ describe('guardStep', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const child = await pid;
     expect(await taggedSoon(() => tagged(outer))).toEqual([child]);
-    // Its parent read before the kill: the one fact that ties a killed worker to its own run.
-    expect(await killTagged(outer)).toEqual([
-      { pid: child, command: 'sleep 20', parent: process.pid },
-    ]);
+    // Its parent read before the kill: the one fact that ties a killed worker to its own run. And
+    // the caller hears the first signal coming once, after the listing, while the child still lives.
+    const signalling: boolean[] = [];
+    const killed = await killTagged(outer, undefined, undefined, () => {
+      signalling.push(alive(child));
+    });
+    expect(killed).toEqual([{ pid: child, command: 'sleep 20', parent: process.pid }]);
+    expect(signalling).toEqual([true]);
     expect((await running).ok).toBe(false);
   });
 });
@@ -165,7 +169,17 @@ describe('where there is no procfs', () => {
   });
 
   test('a process table that cannot be read kills nothing and does not throw', async () => {
-    expect(await killTagged('nothing@carries-this', async () => [])).toEqual([]);
+    let signalled = false;
+    const none = await killTagged(
+      'nothing@carries-this',
+      async () => [],
+      undefined,
+      () => {
+        signalled = true;
+      },
+    );
+    expect(none).toEqual([]);
+    expect(signalled).toBe(false);
   });
 });
 

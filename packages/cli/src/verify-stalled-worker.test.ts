@@ -101,6 +101,8 @@ describe('against a real bun test', () => {
  */
 test('a worker killed before the deadline is the run’s own crash, not the gate’s stop', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ultimate-verify-oom-'));
+  const guard = guardStep(exec, `oom@${crypto.randomUUID()}`, {});
+  let expired = false;
   try {
     const marker = join(root, 'spinning');
     await Bun.write(
@@ -123,7 +125,6 @@ test('a worker killed before the deadline is the run’s own crash, not the gate
         '',
       ].join('\n'),
     );
-    const guard = guardStep(exec, `oom@${crypto.randomUUID()}`, {});
     const files = ['oom.test.ts', 'stuck.test.ts'];
     const env = { CLAUDECODE: undefined, AGENT: undefined, REPL_ID: undefined };
     let seen = '';
@@ -140,6 +141,7 @@ test('a worker killed before the deadline is the run’s own crash, not the gate
       // real-clock: a `bun test` worker, another process, crashes and spins on its own time
       await Bun.sleep(25);
     expect(await ready()).toBe(true);
+    expired = true;
     const expiry = await guard.expire();
     await running;
     const finding = stepTimeoutFinding('unit', { ms: 1, declaredMs: 1 }, expiry, 'x verify');
@@ -151,6 +153,8 @@ test('a worker killed before the deadline is the run’s own crash, not the gate
     expect(output).toContain('✗ oom.test.ts (worker crashed: SIGKILL)');
     expect(output).toContain('interrupted worker (SIGKILL): stuck.test.ts');
   } finally {
+    // A readiness that never came still leaves no spinning worker behind.
+    if (!expired) await guard.expire();
     await rm(root, { recursive: true, force: true });
   }
 }, 90_000);

@@ -1,6 +1,6 @@
 // Which `✗ <file> (worker crashed: SIGKILL)` lines a step's deadline caused. Bun prints the very
 // same line for a worker the OOM killer took before the deadline, so only a line the run printed
-// AFTER the guard killed its workers, up to how many of its workers that kill found alive, is the
+// after the guard's FIRST signal, up to how many of its workers that kill found listed, is the
 // guard's stop; any other stays the run's own crash, as bun printed it.
 
 /**
@@ -15,9 +15,9 @@ export const workerStopPath = (line: string): string | undefined =>
 
 /**
  * The files the guard's own kill stopped: the worker-stop lines in `afterKill` (what the run
- * printed once its workers were signalled), at most `stopped` of them — the workers the kill found
- * alive under this run. The LAST ones: a worker that died on its own just before the kill is
- * reported first.
+ * printed from the first signal on — a line printed while the process table was still being read
+ * is not in it), at most `stopped` of them — the workers the kill found listed under this run. The
+ * LAST ones: a worker that died on its own just before the kill is reaped, and reported, first.
  */
 export function gateStops(afterKill: string, stopped: number): readonly string[] {
   if (stopped <= 0) return [];
