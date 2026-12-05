@@ -102,7 +102,7 @@ export interface VerifyProgressOptions {
    */
   readonly memory?: {
     readonly plan: () => Promise<GateMemoryPlan>;
-    readonly watch: () => () => string;
+    readonly watch: (phases: () => readonly string[]) => () => string;
   };
 }
 
@@ -135,7 +135,7 @@ export async function withVerifyProgress<T>(
       say(`${error.code}: ${error.cause}`);
     }
   }
-  const peak = options.memory?.watch();
+  const peak = options.memory?.watch(() => [...running.keys()]);
   const stop = (options.every ?? unrefInterval)(() => {
     if (running.size === 0) return;
     // Inside a timer callback a throw is an uncaught exception: stderr closed under the gate must

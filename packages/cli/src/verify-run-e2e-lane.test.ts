@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import type { ExecOptions, ExecResult } from './exec';
-import { runVerify } from './verify-run';
+import { runVerify as runWithBudget } from './verify-run';
 import type { VerifyContext, VerifyStep } from './verify-step';
 import { VERIFY_STEP_NAMES } from './verify-step';
 
@@ -20,6 +20,21 @@ const ENV = {
   DATABASE_URL: 'postgres://127.0.0.1:5432/app',
   PATH: '/usr/bin',
 };
+
+// Exercise scheduling and service isolation, not the host running the test.
+const GiB = 1024 ** 3;
+const runVerify = (selected: readonly VerifyStep[], ctx: VerifyContext) =>
+  runWithBudget(selected, ctx, {
+    cpu: { cpus: 16, source: 'machine' },
+    memory: { bytes: 16 * GiB, source: 'cgroup' },
+    env: ctx.env ?? {},
+    budget: {
+      totalBytes: 16 * GiB,
+      reserveBytes: GiB,
+      availableBytes: 15 * GiB,
+      cgroupLimited: true,
+    },
+  });
 
 const yieldTurn = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
 

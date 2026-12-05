@@ -8,6 +8,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: joining the script and its launch-log paths.
 import { join } from 'node:path';
+import { paced } from '@ultimat3/core/test-pace';
 import { CdpLaunchFailedError } from './cdp-errors';
 import { LAUNCH_ATTEMPTS, LAUNCH_TIMEOUT_MS, launchChrome } from './cdp-launch';
 import { LAUNCH_TEST_MS } from './cdp-launch-ready';
@@ -99,7 +100,7 @@ describe.skipIf(WINDOWS)('launchChrome — the launch deadline', () => {
         const started = performance.now();
         const late = await launched.connection.send('Browser.getVersion').catch((e: unknown) => e);
         expect(late).toBeUltimateError('X_CDP_TIMEOUT');
-        expect(performance.now() - started).toBeLessThan(3_000);
+        expect(performance.now() - started).toBeLessThan(paced(3_000));
       } finally {
         await launched.close();
       }
@@ -250,7 +251,7 @@ describe.skipIf(WINDOWS)('launchChrome — the one relaunch', () => {
         expect(await Bun.file(profile ?? '').exists()).toBe(false);
       }
       // Two deadlines and two reaps — bounded, never the fakes' 30 s.
-      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(performance.now() - started).toBeLessThan(paced(5_000));
     },
     LAUNCH_TEST_MS,
   );

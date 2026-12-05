@@ -4,15 +4,7 @@
 // key is deduped, a drain leaves the cursor on the last finished batch without counting the
 // attempt, and the self-enqueue trap a plain job falls into is refused.
 
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  setDefaultTimeout,
-  test,
-} from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { configureLifecycle, ctxOf, drain, isUltimateError, resetLifecycle } from '@ultimat3/core';
 import { paced } from '@ultimat3/core/test-pace';
 import { db, type PgliteClient, pgliteClient, setDbClient } from '@ultimat3/db';
@@ -34,8 +26,12 @@ import { resetJobsFacade } from './outbox';
 import { resetTasks } from './task';
 import { jobWorker } from './worker';
 
-/** A cold embedded Postgres plus a PGlite boot — the ceiling `recipes.job.test.ts` pins. */
-setDefaultTimeout(paced(120_000));
+/**
+ * A cold embedded Postgres plus a PGlite boot — the ceiling `recipes.job.test.ts` pins. The
+ * deadline sits on the tests that boot, at the gate's pace, never `setDefaultTimeout`, which
+ * outranks the paced `--timeout` the gate gives every other test (#1401).
+ */
+const PGLITE_BOOT_MS = paced(120_000);
 
 const harness: KeyedHarness = {
   async driver(): Promise<JobDriver> {
@@ -150,7 +146,7 @@ beforeEach(async () => {
   driver = await harness.driver();
   installJobDriver(driver);
   await appTables();
-});
+}, PGLITE_BOOT_MS);
 
 afterEach(() => {
   resetLifecycle();
@@ -167,132 +163,152 @@ afterAll(async () => {
 });
 
 describe('a batch and its cursor', () => {
-  test('commit together: a throw in save rolls back the batch it would have recorded', async () => {
-    const handle = declare({ saveFails: (next) => next === 4 });
-    await handle.enqueue({ key: 'acct-1' });
-    const runs = await workerOn(harness, driver, 'w-save').tick();
+  test(
+    'commit together: a throw in save rolls back the batch it would have recorded',
+    async () => {
+      const handle = declare({ saveFails: (next) => next === 4 });
+      await handle.enqueue({ key: 'acct-1' });
+      const runs = await workerOn(harness, driver, 'w-save').tick();
 
-    expect(runs.map((run) => run.outcome)).toEqual(['dead-lettered']);
-    expect(await items()).toEqual([1, 2]);
-    expect(await cursorOf('acct-1')).toBe(2);
-  });
+      expect(runs.map((run) => run.outcome)).toEqual(['dead-lettered']);
+      expect(await items()).toEqual([1, 2]);
+      expect(await cursorOf('acct-1')).toBe(2);
+    },
+    PGLITE_BOOT_MS,
+  );
 
-  test('a restart resumes after the last commit, and nothing before it is read again', async () => {
-    const fetched: number[] = [];
-    let failing = true;
-    const handle = declare({ fetched, saveFails: (next) => failing && next === 4 });
-    await handle.enqueue({ key: 'acct-1' });
-    const worker = workerOn(harness, driver, 'w-restart');
-    await worker.tick();
+  test(
+    'a restart resumes after the last commit, and nothing before it is read again',
+    async () => {
+      const fetched: number[] = [];
+      let failing = true;
+      const handle = declare({ fetched, saveFails: (next) => failing && next === 4 });
+      await handle.enqueue({ key: 'acct-1' });
+      const worker = workerOn(harness, driver, 'w-restart');
+      await worker.tick();
 
-    failing = false;
-    const restart = await handle.enqueue({ key: 'acct-1' });
-    expect(restart.deduped).toBe(false);
-    expect((await worker.tick()).map((run) => run.result)).toEqual([
-      { key: 'acct-1', batches: 2, items: 4 },
-    ]);
-    expect(fetched).toEqual([0, 2]);
-    expect(await items()).toEqual(ITEMS);
-    expect(await cursorOf('acct-1')).toBe(6);
-  });
+      failing = false;
+      const restart = await handle.enqueue({ key: 'acct-1' });
+      expect(restart.deduped).toBe(false);
+      expect((await worker.tick()).map((run) => run.result)).toEqual([
+        { key: 'acct-1', batches: 2, items: 4 },
+      ]);
+      expect(fetched).toEqual([0, 2]);
+      expect(await items()).toEqual(ITEMS);
+      expect(await cursorOf('acct-1')).toBe(6);
+    },
+    PGLITE_BOOT_MS,
+  );
 });
 
 describe('the supervisor', () => {
-  test('a second arm while the key runs is deduped onto the live row', async () => {
-    const started = gate();
-    const held = gate();
-    const handle = declare({
-      async beforeItem(item) {
-        if (item !== 1) return;
-        started.open();
-        await held.passed;
-      },
-    });
-    const worker = workerOn(harness, driver, 'w-arm');
-    await handle.supervisor.enqueue();
-    expect((await worker.tick()).map((run) => run.result)).toEqual([{ keys: 1, started: 1 }]);
+  test(
+    'a second arm while the key runs is deduped onto the live row',
+    async () => {
+      const started = gate();
+      const held = gate();
+      const handle = declare({
+        async beforeItem(item) {
+          if (item !== 1) return;
+          started.open();
+          await held.passed;
+        },
+      });
+      const worker = workerOn(harness, driver, 'w-arm');
+      await handle.supervisor.enqueue();
+      expect((await worker.tick()).map((run) => run.result)).toEqual([{ keys: 1, started: 1 }]);
 
-    const running = worker.tick();
-    await started.passed;
-    await handle.supervisor.enqueue();
-    const second = workerOn(harness, driver, 'w-arm-2');
-    expect((await second.tick()).map((run) => run.result)).toEqual([{ keys: 1, started: 0 }]);
-    held.open();
-    expect((await running).map((run) => run.outcome)).toEqual(['completed']);
-  });
+      const running = worker.tick();
+      await started.passed;
+      await handle.supervisor.enqueue();
+      const second = workerOn(harness, driver, 'w-arm-2');
+      expect((await second.tick()).map((run) => run.result)).toEqual([{ keys: 1, started: 0 }]);
+      held.open();
+      expect((await running).map((run) => run.outcome)).toEqual(['completed']);
+    },
+    PGLITE_BOOT_MS,
+  );
 });
 
 describe('the self-enqueue trap', () => {
-  test('a plain job re-arming itself is deduped onto its own row; a consumer refuses it', async () => {
-    let rearm: { readonly deduped: boolean } | undefined;
-    const plain = job<AccountInput>({
-      name: `plain-${minted}`,
-      tenant: 'none',
-      input: passthrough<AccountInput>(),
-      idempotencyKey: ({ account }) => `plain:${account}`,
-      retry: { attempts: 1, jitter: 'none' },
-      async run({ input }) {
-        rearm = await plain.enqueue(input);
-      },
-    });
-    await plain.enqueue({ account: 'acct-1' });
-    await workerOn(harness, driver, 'w-plain').tick();
-    expect(rearm?.deduped).toBe(true);
+  test(
+    'a plain job re-arming itself is deduped onto its own row; a consumer refuses it',
+    async () => {
+      let rearm: { readonly deduped: boolean } | undefined;
+      const plain = job<AccountInput>({
+        name: `plain-${minted}`,
+        tenant: 'none',
+        input: passthrough<AccountInput>(),
+        idempotencyKey: ({ account }) => `plain:${account}`,
+        retry: { attempts: 1, jitter: 'none' },
+        async run({ input }) {
+          rearm = await plain.enqueue(input);
+        },
+      });
+      await plain.enqueue({ account: 'acct-1' });
+      await workerOn(harness, driver, 'w-plain').tick();
+      expect(rearm?.deduped).toBe(true);
 
-    let refusal: unknown;
-    const handle: ConsumerHandle = consumer<number, number>({
-      name: `self-${minted}`,
-      tenant: 'none',
-      keys: () => ['acct-1'],
-      async *open() {
-        yield 1;
-      },
-      async handle({ key }) {
-        refusal = await handle.enqueue({ key }).catch((error: unknown) => error);
-        return 1;
-      },
-      cursor: { load: () => null, save: () => undefined },
-    });
-    await handle.enqueue({ key: 'acct-1' });
-    await workerOn(harness, driver, 'w-consumer-self').tick();
-    expect(isUltimateError(refusal) ? refusal.code : refusal).toBe('X_CONSUMER_SELF_ENQUEUE');
-  });
+      let refusal: unknown;
+      const handle: ConsumerHandle = consumer<number, number>({
+        name: `self-${minted}`,
+        tenant: 'none',
+        keys: () => ['acct-1'],
+        async *open() {
+          yield 1;
+        },
+        async handle({ key }) {
+          refusal = await handle.enqueue({ key }).catch((error: unknown) => error);
+          return 1;
+        },
+        cursor: { load: () => null, save: () => undefined },
+      });
+      await handle.enqueue({ key: 'acct-1' });
+      await workerOn(harness, driver, 'w-consumer-self').tick();
+      expect(isUltimateError(refusal) ? refusal.code : refusal).toBe('X_CONSUMER_SELF_ENQUEUE');
+    },
+    PGLITE_BOOT_MS,
+  );
 });
 
 describe('a consumer under a drain', () => {
-  test('leaves the cursor on the last finished batch and does not count the attempt', async () => {
-    const parked = gate();
-    let reason: unknown;
-    const handle = declare({
-      async beforeItem(item, signal) {
-        if (item !== 3) return;
-        parked.open();
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else signal.addEventListener('abort', () => resolve(), { once: true });
-        });
-        reason = signal.reason;
-      },
-    });
-    const enqueued = await handle.enqueue({ key: 'acct-1' });
-    configureLifecycle({ deadlineMs: 300 });
-    const worker = jobWorker({
-      driver,
-      workerId: 'w-drain',
-      pollIntervalMs: 1,
-      context: () => ctxOf({ role: 'worker', buildId: 'test' }),
-    });
-    worker.start();
-    await parked.passed;
-    await drain('SIGTERM');
-    resetLifecycle();
+  test(
+    'leaves the cursor on the last finished batch and does not count the attempt',
+    async () => {
+      const parked = gate();
+      let reason: unknown;
+      const handle = declare({
+        async beforeItem(item, signal) {
+          if (item !== 3) return;
+          parked.open();
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve();
+            else signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          reason = signal.reason;
+        },
+      });
+      const enqueued = await handle.enqueue({ key: 'acct-1' });
+      configureLifecycle({ deadlineMs: 300 });
+      const worker = jobWorker({
+        driver,
+        workerId: 'w-drain',
+        pollIntervalMs: 1,
+        context: () => ctxOf({ role: 'worker', buildId: 'test' }),
+      });
+      worker.start();
+      await parked.passed;
+      await drain('SIGTERM');
+      resetLifecycle();
 
-    expect(isUltimateError(reason) ? reason.code : reason).toBe('X_DRAINING');
-    expect(await items()).toEqual([1, 2]);
-    expect(await cursorOf('acct-1')).toBe(2);
-    const row = await rowOf(driver, enqueued.id);
-    expect(row.state).toBe('ready');
-    expect(row.attempt).toBe(0);
-    expect(await driver.introspect?.deadLetters()).toEqual([]);
-  });
+      expect(isUltimateError(reason) ? reason.code : reason).toBe('X_DRAINING');
+      expect(await items()).toEqual([1, 2]);
+      expect(await cursorOf('acct-1')).toBe(2);
+      const row = await rowOf(driver, enqueued.id);
+      expect(row.state).toBe('ready');
+      expect(row.attempt).toBe(0);
+      expect(await driver.introspect?.deadLetters()).toEqual([]);
+    },
+    PGLITE_BOOT_MS,
+  );
 });

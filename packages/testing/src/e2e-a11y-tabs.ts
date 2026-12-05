@@ -4,6 +4,7 @@
 // tab reports here because `cdp-e2e-session.ts` built it. The rules and the read are `e2e-a11y-run`'s.
 
 import { afterEach } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import type { A11yAllow, A11yPagesRun } from './e2e-a11y-run';
 import { a11yPagesRun, checkAllow, claimedThisTest, releaseClaims } from './e2e-a11y-run';
 import type { E2eBrowserPage } from './e2e-page';
@@ -99,7 +100,7 @@ export async function endTabA11y(): Promise<void> {
  * `DEFAULT_CDP_TIMEOUT_MS` times a count — `cdp-browser.ts` reaches this file through the session,
  * and the import back would be a cycle. Measured ends are tens of milliseconds.
  */
-export const TAB_A11Y_END_MS = 120_000;
+export const TAB_A11Y_END_MS = paced(120_000);
 
 /**
  * Called by the preloads, once per process. In a preload, `afterEach` runs after every test of

@@ -12,6 +12,14 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 Pending notes are the files in `.changes/`, one per change.
 
+### Changed
+
+- `x verify` sizes its parallel work against the shared memory budget and cgroup limit, reducing contention when builds and tests run together.
+
+### Fixed
+
+- The development database panel handles long quoted SQL input without regex backtracking stalls.
+
 ## Releases
 
 | Version | Date | Summary |
