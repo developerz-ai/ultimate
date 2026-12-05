@@ -39,8 +39,13 @@ export const SUPERSEDED_PREFIXES = [
   'islands-',
 ] as const;
 
-/** Under GitHub's 10 GB cap with room for one more CodeQL base before eviction starts. */
-export const BUDGET_BYTES = 8_000_000_000;
+/**
+ * The cap a scheduled prune is judged against. Measured: 8_500_000_000 B retained by run
+ * 47396554273, which deleted none of 111 entries; 645 content-addressed `buildkit-blob-1-sha256:*`
+ * layers (2_278_190_765 B) are live at once and cannot be superseded. why: 9 GB clears that residue
+ * and still leaves 1 GB under GitHub's 10 GB cap, without deleting layers a later restore needs.
+ */
+export const BUDGET_BYTES = 9_000_000_000;
 
 /**
  * The part of a key that entries superseding each other share. Each family's trailing identity
@@ -159,7 +164,7 @@ const overBudget = (
   fix:
     unclassified.length === 0
       ? 'bun run scripts/actions-cache-prune.ts --json   # then shrink the largest retained cache'
-      : 'bun run scripts/actions-cache-prune.ts --json   # then classify the largest unclassified family in FAMILY_SHAPES, or shrink that cache',
+      : 'bun run scripts/actions-cache-prune.ts --json   # then shrink the largest unclassified family; content-addressed keys such as buildkit blobs are live and must not be classified as superseded',
   at: 'scripts/actions-cache-prune.ts',
 });
 

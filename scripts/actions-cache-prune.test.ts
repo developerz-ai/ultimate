@@ -105,6 +105,12 @@ describe('unit · a superseded cache entry is pruned, a live one never', () => {
       ]),
     ).toEqual([]);
     expect(familyOf('buildkit-blob-1-sha256:c7fc3c15bb8d72cd599c70751a0122653d')).toBeUndefined();
+    // Run 47396554273 held 645 layers at once; a count never turns them into one superseding family.
+    const layers = Array.from({ length: 645 }, (_, i) =>
+      entry(`buildkit-blob-1-sha256:${i.toString(16).padStart(40, '0')}`, '2026-12-04T00:00:00Z'),
+    );
+    expect(supersededEntries(layers)).toEqual([]);
+    expect(layers.every((one) => familyOf(one.key) === undefined)).toBe(true);
   });
   test('malformed keys cannot displace or be displaced by valid keys', () => {
     const sha = 'a'.repeat(64);
@@ -178,8 +184,38 @@ describe('unit · an over-budget run names what it could not prune', () => {
 describe('unit · the budget decides whether the scheduled run is green', () => {
   const residue = ['buildkit-blob-1-sha256:* (3)'];
 
-  test('the cap leaves room for one more CodeQL base', () => {
-    expect(BUDGET_BYTES).toBe(8_000_000_000);
+  test('the cap clears the measured 8.50 GB residue and leaves 1 GB under the GitHub cap', () => {
+    // Run 47396554273 retained 8.50 GB after deleting none: a budget below that is a red scheduled
+    // check, not a signal to prune live content-addressed layers.
+    expect(BUDGET_BYTES).toBeGreaterThan(8_500_000_000);
+    expect(BUDGET_BYTES).toBe(9_000_000_000);
+    expect(BUDGET_BYTES).toBeLessThan(10_000_000_000);
+  });
+
+  test("run 47396554273's retained residue finishes green", () => {
+    const layers = Array.from({ length: 645 }, (_, i) => ({
+      ...entry(
+        `buildkit-blob-1-sha256:${i.toString(16).padStart(40, '0')}`,
+        '2026-12-04T00:00:00Z',
+      ),
+      sizeInBytes: 3_500_000,
+    }));
+    layers[644] = { ...(layers[644] as CacheEntry), sizeInBytes: 2_278_190_765 - 644 * 3_500_000 };
+    const rest = {
+      ...entry('npm-Linux-x86_64', '2026-12-04T00:00:00Z'),
+      sizeInBytes: 6_221_809_235,
+    };
+    const entries = [...layers, rest];
+    const kept = entries.reduce((sum, one) => sum + one.sizeInBytes, 0);
+    expect(kept).toBe(8_500_000_000);
+    expect(supersededEntries(entries)).toEqual([]);
+    const families = unclassifiedFamilies(entries);
+    expect(families).toHaveLength(2);
+    expect(families[0]).toContain('npm-Linux-x86_64');
+    expect(families[1]).toContain('buildkit-blob-1-sha256:* (645,');
+    // With no safe-prunable family left, the old 8 GB cap made the scheduled run red. The measured
+    // cap lets it finish green; this fails if BUDGET_BYTES reverts to 8e9.
+    expect(budgetFindings(kept, families, [])).toEqual([]);
   });
 
   test('at or under budget there is no finding, so report() exits 0', () => {
@@ -193,9 +229,11 @@ describe('unit · the budget decides whether the scheduled run is green', () => 
     expect(findings).toHaveLength(1);
     const finding = findings[0];
     expect(finding?.code).toBe('X_ACTIONS_CACHE_OVER_BUDGET');
-    expect(finding?.cause).toContain('over the 8.00 GB budget');
+    expect(finding?.cause).toContain('over the 9.00 GB budget');
     expect(finding?.cause).toContain(residue[0] as string);
     expect(finding?.fix).toContain('scripts/actions-cache-prune.ts --json');
+    // A genuine over-budget run must not advise classifying live content-addressed keys.
+    expect(finding?.fix).toContain('must not be classified as superseded');
     expect(budgetFindings(BUDGET_BYTES + 1, []).map((f) => f.code)).toEqual([
       'X_ACTIONS_CACHE_OVER_BUDGET',
     ]);
