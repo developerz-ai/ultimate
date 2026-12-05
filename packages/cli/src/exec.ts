@@ -43,7 +43,15 @@ export interface ExecOptions {
    * finds nothing and the pid recorded at spawn is the only handle on what the step started.
    */
   readonly onSpawn?: (pid: number) => void;
+  /**
+   * Told each piece of text the child prints, as it arrives. A gate step's deadline counts them
+   * (`verify-deadline.ts`): what a run printed AFTER the guard killed its workers is the only
+   * evidence that a crash line was the guard's stop and not the run's own.
+   */
+  readonly onOutput?: (stream: OutputStream, text: string) => void;
 }
+
+export type OutputStream = 'stdout' | 'stderr';
 
 export type Runner = (command: readonly string[], options: ExecOptions) => Promise<ExecResult>;
 
@@ -130,8 +138,8 @@ export const exec: Runner = async (command, options) => {
   // Outside the refusal: a throwing observer is the caller's bug, never "could not run".
   options.onSpawn?.(proc.pid);
   const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
+    drain(proc.stdout, 'stdout', options.onOutput),
+    drain(proc.stderr, 'stderr', options.onOutput),
     proc.exited,
   ]);
   return {
@@ -143,6 +151,25 @@ export const exec: Runner = async (command, options) => {
     durationMs: Math.round(now() - started),
   };
 };
+
+/** A pipe read to its end, each decoded piece told to `observe` as it arrives. */
+async function drain(
+  stream: ReadableStream<Uint8Array>,
+  name: OutputStream,
+  observe: ExecOptions['onOutput'],
+): Promise<string> {
+  if (observe === undefined) return new Response(stream).text();
+  const decoder = new TextDecoder();
+  let text = '';
+  for await (const chunk of stream) {
+    const piece = decoder.decode(chunk, { stream: true });
+    text += piece;
+    if (piece !== '') observe(name, piece);
+  }
+  const rest = decoder.decode();
+  if (rest !== '') observe(name, rest);
+  return text + rest;
+}
 
 /** Merged stream, trimmed — what a human wants to read under a failed step. */
 export const execOutput = (result: ExecResult): string =>

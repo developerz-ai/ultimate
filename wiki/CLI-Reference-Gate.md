@@ -63,7 +63,7 @@ below on `--workers` and batching describe 22.6 and earlier where they differ.
 |---|---|
 | `steps` | steps this repo may never report as skipped (`X_VERIFY_SUITE_VANISHED`) |
 | `coverage` | `{ "lines", "funcs", "why"?, "exclude"?: [{ "glob", "why" }] }` — the `unit` step's floor for the app's whole source tree (`X_COVERAGE_BELOW_FLOOR`, `X_COVERAGE_FLOOR_UNSTATED`, `X_COVERAGE_FLOOR_STALE`) → [Testing](Testing#coverage). `x doctor` prints every `exclude` |
-| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, at pace 1: stretched by the machine's measured pace like the defaults. Default 8 minutes for the six suites, 5 otherwise; past it, `X_VERIFY_STEP_TIMEOUT`, its processes killed |
+| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, written for pace 1 and multiplied by the measured runner pace like the defaults. Default 8 minutes for the six suites, 5 otherwise; every result is capped at 2^31 - 1 ms, so its timer remains finite. Past it, `X_VERIFY_STEP_TIMEOUT` kills its processes |
 | `localOnly` | `{ "<step>": "<why>" }` — steps a `CI` run leaves out, each why in a line and `data.localOnly`; run locally and by `--only`. An unknown step or empty why is a `manifest`-step problem |
 | `exercise` | `{ "unprovenMax"?: <0–1>, "statementsMax"?: <whole ≥ 1> }` — what the `exercise` step's pass may leave unproven, and statements per call (`X_EXERCISE_UNPROVEN_ABOVE_FLOOR`, `X_STATEMENTS_OVER_BUDGET`); absent, a warning → [`x exercise`](#x-exercise), `As of 31.16.0` |
 | `isolate` · `typecheckBin` · `agentsMdMaxBytes` | a fresh global per test file · the `tsc`-compatible binary · the `AGENTS.md` byte budget |
@@ -242,15 +242,19 @@ $ x verify --json
 ```
 
 A finding is `code`, `cause`, `fix`, and optionally `docs`, `at` and `meta`. `at` is the
-path an agent opens — a file, or the stuck test file for a timed-out step — and is absent
-when there is no such path. `meta` is structured facts behind `cause`, never the only home of
+path to open for that finding and is absent when no file is implicated.
+`meta` is structured facts behind `cause`, never the only home of
 one: an unmeasured budget carries its route in `meta.route` (`X_BUDGET_UNMEASURED` — `at` names
 the file that declares it), while `X_BUDGET_EXCEEDED` carries what the bytes were charged as
 (`meta.jsBytes`, `meta.charged`, `meta.inlineJsBytes`) and spells the route in `cause`.
-`X_VERIFY_STEP_TIMEOUT`
-carries `meta.step`, `meta.deadlineMs`, `meta.killed: [{pid, command}]` and
-`meta.inFlight: [{command, files, workers, stuck}]`; `at` is the stuck test file when
-one could be named, and the failed step's `output` is the tail of what the killed run had printed.
+`X_VERIFY_STEP_TIMEOUT` carries `meta.step`, `meta.deadlineMs`, the pace-1
+`meta.declaredMs`, optional `meta.pace` and `meta.capped`, `meta.killed: [{pid, command}]`, and
+`meta.inFlight: [{command, files, workers, stuck, interrupted?}]`. The timeout names the step,
+not a file in `at`. `interrupted` identifies files still running when the gate stopped their
+workers (a worker that crashed on its own before the stop is not one); `stuck` is a serial run's
+last printed file. Even before the first batch finishes, such a path is only a lead for investigating a
+possible hang. Look for a separate `X_TEST_FAILED` finding and its `at` for a reported test
+failure, which can be in the same file.
 
 Errors: `X_VERIFY_FAILED` (with the failing step names), plus each step's own code.
 

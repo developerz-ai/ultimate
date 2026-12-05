@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Runner } from './exec';
 import { exec } from './exec';
-import type { StepResult } from './output';
+import type { CommandResult, StepResult } from './output';
+import { renderHuman, renderJson } from './output';
 import { VERIFY_FLOOR_FILE } from './verify-floor';
 import { runVerify } from './verify-run';
 import type { StepOutcome, VerifyStep } from './verify-step';
@@ -76,22 +77,26 @@ const hangs = (
  */
 async function onFakeTime(
   takesMs: number,
-  start: (slow: (name: VerifyStep['name']) => VerifyStep) => ReturnType<typeof runVerify>,
+  start: (
+    slow: (name: VerifyStep['name']) => VerifyStep,
+    wait: () => Promise<StepOutcome>,
+  ) => ReturnType<typeof runVerify>,
 ): ReturnType<typeof runVerify> {
   jest.useFakeTimers();
   try {
     let moved = 0;
     const waiting: { readonly from: number; readonly done: (outcome: StepOutcome) => void }[] = [];
+    const wait = () =>
+      new Promise<StepOutcome>((done) => {
+        waiting.push({ from: moved, done });
+      });
     const slow = (name: VerifyStep['name']): VerifyStep => ({
       name,
       summary: `takes ${String(takesMs)} ms`,
-      run: () =>
-        new Promise<StepOutcome>((done) => {
-          waiting.push({ from: moved, done });
-        }),
+      run: wait,
     });
     let settled = false;
-    const running = start(slow).finally(() => {
+    const running = start(slow, wait).finally(() => {
       settled = true;
     });
     for (; !settled; await new Promise<void>((done) => setImmediate(done))) {
@@ -159,6 +164,66 @@ describe('a step past its deadline', () => {
     expect(finding?.fix).toStartWith('x verify --only filesize --json');
   });
 
+  // A fake runner starts no worker, so the gate stops none: the SIGKILL line it prints is a crash
+  // of the run's own (an OOM kill) and stays one. The gate's own stop, told apart from such a crash
+  // in one batch, is `verify-stalled-worker.test.ts`'s, against a real `bun test --parallel`.
+  test.each(['failing.test.ts', 'crashed.test.ts'])(
+    'both renderers keep the assertion in %s, and a SIGKILL the gate did not send as printed',
+    async (genuine) => {
+      const killed = 'crashed.test.ts';
+      const assertion = '(fail) a genuine assertion [1ms]';
+      const own = `✗ ${killed} (worker crashed: SIGKILL)`;
+      const result = await onFakeTime(200, (_slow, wait) => {
+        const unit: VerifyStep = {
+          name: 'unit',
+          summary: 'interrupted first batch',
+          run: async (ctx) => {
+            await ctx.runner(['bun', 'test', '--parallel=2', ...new Set([genuine, killed])], {
+              cwd: process.cwd(),
+            });
+            return { ok: true, findings: [] };
+          },
+        };
+        return runVerify([unit], {
+          root: '/nowhere',
+          stepTimeoutMs: { unit: 120 },
+          runner: async (command) => {
+            await wait();
+            return {
+              command,
+              code: 137,
+              ok: false,
+              stdout: `${genuine}:\n${assertion}\n  expected: 1\n${own}`,
+              stderr: '',
+              durationMs: 200,
+            };
+          },
+        });
+      });
+      const human = renderHuman(result);
+      expect(human).toContain('X_VERIFY_STEP_TIMEOUT [step=unit]');
+      expect(human).toContain(`X_TEST_FAILED (${genuine})`);
+      const json: CommandResult = JSON.parse(renderJson(result));
+      const step = json.steps?.[0];
+      expect(step?.findings.map(({ code, at }) => [code, at])).toEqual([
+        ['X_VERIFY_STEP_TIMEOUT', undefined],
+        ['X_TEST_FAILED', genuine],
+      ]);
+      expect(step?.findings[0]?.meta).toMatchObject({
+        step: 'unit',
+        deadlineMs: 120,
+        inFlight: [{ interrupted: [], stuck: [] }],
+      });
+      expect(step?.findings[0]?.cause).not.toContain(killed);
+      for (const output of [human, step?.output]) {
+        expect(output).toContain(assertion);
+        expect(output).toContain('expected: 1');
+        expect(output).toContain(own);
+        expect(output).not.toContain('interrupted worker');
+      }
+    },
+  );
+
   test('x.verify.json states a step’s own deadline, and a step inside it is untouched', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ultimate-verify-deadline-'));
     try {
@@ -208,19 +273,32 @@ describe('a step past its deadline', () => {
   }, 10_000);
 
   test('the timer runs at the paced number: a step past the stated one but inside it passes', async () => {
-    // 150 ms of fake time against a stated 30 at ×10: green only if the timer is the 300.
+    // A stated 30 from x.verify.json at ×10 is a 300 ms timer: 150 ms of fake time is green only
+    // if the timer is the 300, and 310 is red only if it is not the suite default either.
     const pace = { factor: 10, cpus: 2, probeMs: 200 };
-    const result = await onFakeTime(150, (slow) =>
-      runVerify([slow('filesize')], {
-        root: '/nowhere',
-        runner: exec,
-        stepTimeoutMs: { filesize: 30 },
-        pace,
-      }),
-    );
-    expect(result.steps?.map((step) => [step.name, step.ok, step.findings])).toEqual([
-      ['filesize', true, []],
-    ]);
+    const root = await mkdtemp(join(tmpdir(), 'ultimate-paced-unit-'));
+    try {
+      await Bun.write(
+        join(root, VERIFY_FLOOR_FILE),
+        JSON.stringify({ steps: [], stepTimeoutMs: { unit: 30 } }),
+      );
+      const cases = [
+        [1, 150, { deadlineMs: 30, declaredMs: 30 }],
+        [pace.factor, 150, undefined],
+        [pace.factor, 310, { deadlineMs: 300, declaredMs: 30, pace: pace.factor }],
+      ] as const;
+      for (const [factor, takesMs, timedOut] of cases) {
+        const result = await onFakeTime(takesMs, (slow) =>
+          runVerify([slow('unit')], { root, runner: exec, pace: { ...pace, factor } }),
+        );
+        const unit = result.steps?.[0];
+        expect(unit?.ok).toBe(timedOut === undefined);
+        if (timedOut === undefined) expect(unit?.findings).toEqual([]);
+        else expect(unit?.findings[0]?.meta).toMatchObject(timedOut);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test('a test batch that failed before another timed out is reported, with what it printed', async () => {
