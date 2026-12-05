@@ -41,6 +41,19 @@ const valuesOf = async (file: string): Promise<ReadonlySet<string>> =>
 
 const isModule = (file: string): boolean => /\.tsx?$/.test(file);
 
+// An exports key holds one `*` (Node's rule); a target may hold several, all standing for one stem.
+export const substituteStem = (pattern: string, stem: string): string =>
+  pattern.replaceAll('*', stem);
+
+// The matched span runs from the first `*` to the last, so multiple target stars stay one stem.
+export const stemOf = (pattern: string, file: string): string => {
+  const first = pattern.indexOf('*');
+  if (first < 0) return '';
+  const head = pattern.slice(0, first);
+  const tail = pattern.slice(pattern.lastIndexOf('*') + 1);
+  return file.slice(head.length, file.length - tail.length);
+};
+
 async function entriesOf(manifest: string): Promise<readonly PackageEntry[]> {
   const dir = manifest.slice('packages/'.length, -'/package.json'.length);
   const parsed: unknown = await Bun.file(at(manifest)).json();
@@ -50,16 +63,15 @@ async function entriesOf(manifest: string): Promise<readonly PackageEntry[]> {
   };
   const found: PackageEntry[] = [];
   for (const [subpath, target] of Object.entries(exports ?? {})) {
-    if (typeof target !== 'string' || !isModule(target.replace('*', '.ts'))) continue;
+    if (typeof target !== 'string' || !isModule(substituteStem(target, '.ts'))) continue;
     const base = `packages/${dir}/${target.slice(2)}`;
     // POSIX on every OS: a Windows glob answers `\\`, and the stem below is sliced against `base`.
     const files = target.includes('*')
       ? [...new Bun.Glob(base).scanSync(ROOT)].map(toPosix).sort()
       : [base];
     for (const file of files.filter(isModule)) {
-      const [head = '', tail = ''] = base.split('*');
-      const stem = file.slice(head.length, file.length - tail.length);
-      const sub = subpath.replace('*', stem);
+      const stem = stemOf(base, file);
+      const sub = substituteStem(subpath, stem);
       const specifier = sub === '.' ? name : `${name}/${sub.slice(2)}`;
       found.push({ dir, pkg: name, subpath: sub, specifier, file, values: await valuesOf(file) });
     }

@@ -11,6 +11,8 @@ import {
   isPackageValue,
   PACKAGE_ENTRIES,
   packageOfPath,
+  stemOf,
+  substituteStem,
 } from './package-entries';
 
 describe('every entry every package publishes', () => {
@@ -38,6 +40,29 @@ describe('every entry every package publishes', () => {
     const icons = PACKAGE_ENTRIES.filter((e) => e.specifier.startsWith('@ultimat3/ui/icons/'));
     expect(icons.length).toBeGreaterThan(0);
     expect(icons.every((e) => !e.specifier.includes('*'))).toBe(true);
+  });
+
+  test('literal keys keep their one specifier, with no stem substituted', () => {
+    expect(substituteStem('./src/index.ts', 'page')).toBe('./src/index.ts');
+    expect(stemOf('./src/index.ts', 'packages/core/src/index.ts')).toBe('');
+    expect(entryFor('@ultimat3/core')?.specifier).toBe('@ultimat3/core');
+  });
+
+  test('a single star gets one stem, leaving no wildcard in the specifier', () => {
+    expect(substituteStem('./icons/*', 'arrow')).toBe('./icons/arrow');
+    expect(stemOf('./src/icons/glyphs/*.ts', './src/icons/glyphs/arrow.ts')).toBe('arrow');
+    expect(PACKAGE_ENTRIES.some((e) => e.specifier.includes('*'))).toBe(false);
+  });
+
+  test('every star receives the same stem, including stars past the first', () => {
+    expect(substituteStem('./x/*/y/*', 'arrow')).toBe('./x/arrow/y/arrow');
+    expect(substituteStem('./src/x/*.ts', 'arrow')).toBe('./src/x/arrow.ts');
+    const stem = stemOf('./src/x/*/glyphs/*.ts', './src/x/arrow/glyphs/arrow.ts');
+    expect(stem).toBe('arrow/glyphs/arrow');
+    expect(substituteStem('./x/*/y/*', stem)).toBe('./x/arrow/glyphs/arrow/y/arrow/glyphs/arrow');
+    expect(substituteStem('./x/*/y/*.ts', stem)).toBe(
+      './x/arrow/glyphs/arrow/y/arrow/glyphs/arrow.ts',
+    );
   });
 
   test('the static read IS the runtime namespace — values in, types out', () => {
