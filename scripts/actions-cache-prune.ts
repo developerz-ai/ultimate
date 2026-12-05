@@ -41,7 +41,7 @@ export const SUPERSEDED_PREFIXES = [
 
 /**
  * The cap a scheduled prune is judged against. Measured: 8_500_000_000 B retained by run
- * 47396554273, which deleted none of 111 entries; 645 content-addressed `buildkit-blob-1-sha256:*`
+ * 47396554273, which deleted none; content-addressed `buildkit-blob-1-sha256:*`
  * layers (2_278_190_765 B) are live at once and cannot be superseded. why: 9 GB clears that residue
  * and still leaves 1 GB under GitHub's 10 GB cap, without deleting layers a later restore needs.
  */
@@ -154,17 +154,10 @@ const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(2)} GB`;
 /** GitHub evicted the entry between the listing and the delete: the outcome wanted, not a failure. */
 export const alreadyGone = (output: string): boolean => /HTTP 404/.test(output);
 
-const overBudget = (
-  kept: number,
-  unclassified: readonly string[],
-  classified: readonly string[],
-): Finding => ({
+const overBudget = (kept: number, families: readonly string[]): Finding => ({
   code: 'X_ACTIONS_CACHE_OVER_BUDGET',
-  cause: `${gb(kept)} of Actions cache stays after pruning, over the ${gb(BUDGET_BYTES)} budget under GitHub's 10 GB cap: entries are evicted before CI restores them${unclassified.length === 0 ? `; retained classified families: ${classified.join(', ') || 'none reported'}` : `; unclassified key families still present: ${unclassified.join(', ')}`}`,
-  fix:
-    unclassified.length === 0
-      ? 'bun run scripts/actions-cache-prune.ts --json   # then shrink the largest retained cache'
-      : 'bun run scripts/actions-cache-prune.ts --json   # then shrink the largest unclassified family; content-addressed keys such as buildkit blobs are live and must not be classified as superseded',
+  cause: `${gb(kept)} of Actions cache stays after pruning, over the ${gb(BUDGET_BYTES)} budget under GitHub's 10 GB cap: entries are evicted before CI restores them; retained families: ${families.join(', ') || 'none reported'}`,
+  fix: 'bun run scripts/actions-cache-prune.ts --json   # then shrink the largest retained family; content-addressed keys such as buildkit blobs are live and must not be classified as superseded',
   at: 'scripts/actions-cache-prune.ts',
 });
 
@@ -173,11 +166,8 @@ const overBudget = (
  * makes `report()` exit 0 and the workflow close its alarm; a finding makes it exit 1 and the
  * workflow's final step fail the run so the health row sees it.
  */
-export const budgetFindings = (
-  kept: number,
-  unclassified: readonly string[],
-  classified: readonly string[] = [],
-): readonly Finding[] => (kept > BUDGET_BYTES ? [overBudget(kept, unclassified, classified)] : []);
+export const budgetFindings = (kept: number, families: readonly string[]): readonly Finding[] =>
+  kept > BUDGET_BYTES ? [overBudget(kept, families)] : [];
 
 /** Rank retained cache families by bytes, so the largest source of pressure is visible. */
 const rankedFamilies = (
@@ -202,18 +192,27 @@ const rankedFamilies = (
     );
 };
 
+const unclassifiedLabel = (entry: CacheEntry): string => {
+  const digest = entry.key.indexOf('sha256:');
+  return (
+    unclassifiedOf(entry.key) ??
+    (digest === -1 ? entry.key : `${entry.key.slice(0, digest)}sha256:*`)
+  );
+};
+
 export const unclassifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
-  rankedFamilies(entries, (entry) => {
-    if (familyOf(entry.key) !== undefined) return undefined;
-    const digest = entry.key.indexOf('sha256:');
-    return (
-      unclassifiedOf(entry.key) ??
-      (digest === -1 ? entry.key : `${entry.key.slice(0, digest)}sha256:*`)
-    );
-  });
+  rankedFamilies(entries, (entry) =>
+    familyOf(entry.key) === undefined ? unclassifiedLabel(entry) : undefined,
+  );
 
 export const classifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
   rankedFamilies(entries, (entry) => familyOf(entry.key)?.split('\u0000')[1]);
+
+export const retainedFamilies = (entries: readonly CacheEntry[]): string[] =>
+  rankedFamilies(
+    entries,
+    (entry) => familyOf(entry.key)?.split('\u0000')[1] ?? unclassifiedLabel(entry),
+  );
 
 const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const entries = await listEntries(root);
@@ -221,7 +220,7 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const deadIds = new Set(dead.map((entry) => entry.id));
   const retained = entries.filter((entry) => !deadIds.has(entry.id));
   const unclassified = unclassifiedFamilies(retained);
-  const classified = classifiedFamilies(retained);
+  const families = retainedFamilies(retained);
   for (const entry of apply ? dead : []) {
     const deleted = await run(
       ['gh', 'api', '-X', 'DELETE', `repos/{owner}/{repo}/actions/caches/${entry.id}`],
@@ -234,7 +233,7 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
   const total = entries.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const freed = dead.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const kept = total - freed;
-  const findings = budgetFindings(kept, unclassified, classified);
+  const findings = budgetFindings(kept, families);
   return {
     ok: findings.length === 0,
     script: 'actions-cache-prune',

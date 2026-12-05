@@ -9,6 +9,7 @@ import {
   classifiedFamilies,
   entryOf,
   familyOf,
+  retainedFamilies,
   supersededEntries,
   unclassifiedFamilies,
 } from './actions-cache-prune';
@@ -97,17 +98,17 @@ describe('unit · a superseded cache entry is pruned, a live one never', () => {
   test('content-addressed and unknown keys are never pruned, however many there are', () => {
     expect(
       supersededEntries([
-        entry('buildkit-blob-1-sha256:c7fc3c15bb8d72cd599c70751a0122653d', '2026-11-18T00:00:00Z'),
-        entry('buildkit-blob-1-sha256:d96cd1276e66e6978c9bdce199c79ca80f', '2026-11-17T00:00:00Z'),
+        entry(`buildkit-blob-1-sha256:${'a'.repeat(64)}`, '2026-11-18T00:00:00Z'),
+        entry(`buildkit-blob-1-sha256:${'b'.repeat(64)}`, '2026-11-17T00:00:00Z'),
         // One digest only: not the two-digest island shape.
         entry('islands-examples/dummy-0123456789abcdef', '2026-11-18T00:00:00Z'),
         entry('islands-examples/dummy-fedcba9876543210', '2026-11-17T00:00:00Z'),
       ]),
     ).toEqual([]);
-    expect(familyOf('buildkit-blob-1-sha256:c7fc3c15bb8d72cd599c70751a0122653d')).toBeUndefined();
-    // Run 47396554273 held 645 layers at once; a count never turns them into one superseding family.
+    expect(familyOf(`buildkit-blob-1-sha256:${'a'.repeat(64)}`)).toBeUndefined();
+    // A large layer count never turns content-addressed keys into one superseding family.
     const layers = Array.from({ length: 645 }, (_, i) =>
-      entry(`buildkit-blob-1-sha256:${i.toString(16).padStart(40, '0')}`, '2026-12-04T00:00:00Z'),
+      entry(`buildkit-blob-1-sha256:${i.toString(16).padStart(64, '0')}`, '2026-12-04T00:00:00Z'),
     );
     expect(supersededEntries(layers)).toEqual([]);
     expect(layers.every((one) => familyOf(one.key) === undefined)).toBe(true);
@@ -139,8 +140,8 @@ describe('unit · a superseded cache entry is pruned, a live one never', () => {
 describe('unit · an over-budget run names what it could not prune', () => {
   test('a 0-delete residue is attributed to the families still present', () => {
     const entries = [
-      entry('buildkit-blob-1-sha256:abc', '2026-11-18T00:00:00Z'),
-      entry('buildkit-blob-1-sha256:def', '2026-11-18T00:00:00Z'),
+      entry(`buildkit-blob-1-sha256:${'a'.repeat(64)}`, '2026-11-18T00:00:00Z'),
+      entry(`buildkit-blob-1-sha256:${'b'.repeat(64)}`, '2026-11-18T00:00:00Z'),
       entry('npm-Linux-foo', '2026-11-18T00:00:00Z'),
       entry('npm-Linux-other', '2026-11-18T00:00:00Z'),
       entry('test-timings-not-a-run-id', '2026-11-18T00:00:00Z'),
@@ -176,8 +177,8 @@ describe('unit · an over-budget run names what it could not prune', () => {
     const families = classifiedFamilies([current]);
     expect(families.join(' ')).toContain('bun-Linux-');
     expect(families.join(' ')).toContain('200');
-    expect(budgetFindings(BUDGET_BYTES + 1, [], families)[0]?.cause).toContain('bun-Linux-');
-    expect(budgetFindings(BUDGET_BYTES + 1, [], families)[0]?.fix).not.toContain('unclassified');
+    expect(budgetFindings(BUDGET_BYTES + 1, families)[0]?.cause).toContain('bun-Linux-');
+    expect(budgetFindings(BUDGET_BYTES + 1, families)[0]?.fix).not.toContain('unclassified');
   });
 });
 
@@ -195,27 +196,26 @@ describe('unit · the budget decides whether the scheduled run is green', () => 
   test("run 47396554273's retained residue finishes green", () => {
     const layers = Array.from({ length: 645 }, (_, i) => ({
       ...entry(
-        `buildkit-blob-1-sha256:${i.toString(16).padStart(40, '0')}`,
+        `buildkit-blob-1-sha256:${i.toString(16).padStart(64, '0')}`,
         '2026-12-04T00:00:00Z',
       ),
       sizeInBytes: 3_500_000,
     }));
     layers[644] = { ...(layers[644] as CacheEntry), sizeInBytes: 2_278_190_765 - 644 * 3_500_000 };
-    const rest = {
-      ...entry('npm-Linux-x86_64', '2026-12-04T00:00:00Z'),
-      sizeInBytes: 6_221_809_235,
-    };
-    const entries = [...layers, rest];
+    const rest = Array.from({ length: 4 }, (_, i) => ({
+      ...entry(`other-family-${i}`, '2026-12-04T00:00:00Z'),
+      sizeInBytes: i === 0 ? 1_555_452_308 : 1_555_452_309,
+    }));
+    const entries = [...layers, ...rest];
     const kept = entries.reduce((sum, one) => sum + one.sizeInBytes, 0);
     expect(kept).toBe(8_500_000_000);
     expect(supersededEntries(entries)).toEqual([]);
     const families = unclassifiedFamilies(entries);
-    expect(families).toHaveLength(2);
-    expect(families[0]).toContain('npm-Linux-x86_64');
-    expect(families[1]).toContain('buildkit-blob-1-sha256:* (645,');
+    expect(families).toHaveLength(5);
+    expect(families[0]).toContain('buildkit-blob-1-sha256:* (645,');
     // With no safe-prunable family left, the old 8 GB cap made the scheduled run red. The measured
     // cap lets it finish green; this fails if BUDGET_BYTES reverts to 8e9.
-    expect(budgetFindings(kept, families, [])).toEqual([]);
+    expect(budgetFindings(kept, families)).toEqual([]);
   });
 
   test('at or under budget there is no finding, so report() exits 0', () => {
@@ -234,9 +234,33 @@ describe('unit · the budget decides whether the scheduled run is green', () => 
     expect(finding?.fix).toContain('scripts/actions-cache-prune.ts --json');
     // A genuine over-budget run must not advise classifying live content-addressed keys.
     expect(finding?.fix).toContain('must not be classified as superseded');
+    expect(finding?.fix).not.toContain('classify the largest unclassified family');
     expect(budgetFindings(BUDGET_BYTES + 1, []).map((f) => f.code)).toEqual([
       'X_ACTIONS_CACHE_OVER_BUDGET',
     ]);
+  });
+  test('the largest retained family leads the finding even when it is classified', () => {
+    const entries = [
+      { ...entry(`bun-Linux-${'a'.repeat(64)}`, '2026-01-01'), sizeInBytes: 7_000_000_000 },
+      {
+        ...entry(`buildkit-blob-1-sha256:${'b'.repeat(64)}`, '2026-01-01'),
+        sizeInBytes: 2_100_000_000,
+      },
+      entry('unknown', '2026-01-01'),
+    ];
+    const families = retainedFamilies(entries);
+    expect(families[0]).toBe('bun-Linux- (1, 7000000000 bytes)');
+    const findings = budgetFindings(9_100_000_001, families);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.cause).toContain(families.join(', '));
+    expect(findings[0]?.fix).toContain('largest retained');
+    const mostlyBun = [
+      { ...entry(`bun-Linux-${'a'.repeat(64)}`, '2026-01-01'), sizeInBytes: 9_100_000_000 },
+      entry('unknown', '2026-01-01'),
+    ];
+    expect(budgetFindings(9_100_000_001, retainedFamilies(mostlyBun))[0]?.cause).toContain(
+      'bun-Linux- (1, 9100000000 bytes)',
+    );
   });
 });
 
