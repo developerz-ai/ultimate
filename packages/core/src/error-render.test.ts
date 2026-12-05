@@ -256,6 +256,29 @@ describe('renderFixLiteral', () => {
     expect(renderFixLiteral("it's", "'<kind>'")).toBe('"it\'s"');
   });
 
+  test('a hosted script, two line separators and every quote decode to the original string', () => {
+    const parse = new Bun.Transpiler({ loader: 'ts' });
+    for (const value of [
+      '<',
+      '</script>',
+      '\u2028',
+      '\u2029',
+      'a\nb',
+      'back\\slash',
+      '"quoted"',
+      '`backtick`',
+      '${injected}',
+    ]) {
+      const literal = renderFixLiteral(value, "'<value>'");
+      expect(() => parse.transformSync(`const value = ${literal};`)).not.toThrow();
+      expect(JSON.parse(literal)).toBe(value);
+      expect(literal).not.toContain('<');
+      expect(literal).not.toContain('\u2028');
+      expect(literal).not.toContain('\u2029');
+      expect(literal).not.toContain('\n');
+    }
+  });
+
   test('substitutes the placeholder for anything that is not a string', () => {
     // A degraded type name in a `fix:` would produce a command that does not run — the reason
     // this is a second function rather than a second call to `renderCauseValue`.

@@ -5,7 +5,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { action, t } from '@ultimat3/action';
 import { registerActions } from '@ultimat3/action/loader';
-import { isUltimateError, UltimateError, useContext } from '@ultimat3/core';
+import { isUltimateError, renderFixLiteral, UltimateError, useContext } from '@ultimat3/core';
 import { expectedQueryLoop } from '@ultimat3/db';
 import { database, entity, memoryDriver, text, uuid } from '@ultimat3/entity';
 import { DEFAULT_RETRY, job } from '@ultimat3/jobs';
@@ -14,6 +14,7 @@ import { can, definePermissions, testActor } from '@ultimat3/policy';
 import { from, query } from '@ultimat3/query';
 import { registerQueries } from '@ultimat3/query/loader';
 import { defineExercise } from './define-exercise';
+import { fixedTenant } from './exercise-subjects';
 import { runExercisePass } from './exercise';
 import type { ExerciseRecord } from './exercise-report';
 import { defineFactory } from './factories';
@@ -431,6 +432,24 @@ describe(testName('unit', 'runExercisePass'), () => {
     expect(record.reason).toContain('7d0c4f1e-0000-4000-8000-00000000c0de');
     expect(record.fix).toStartWith('tenant: (input) => input.orgId');
     expect(record.fix).toContain('x exercise expPassPlatform --json');
+  });
+
+  test('a hostile job name is escaped as a code literal in the tenant repair', () => {
+    const parse = new Bun.Transpiler({ loader: 'ts' });
+    const name = 'e`x${1} <script>\u2028\u2029"\\';
+    const failed = fixedTenant(name, 'a tenant');
+    expect(failed.code).toBe('X_JOB_TENANT_MISMATCH');
+    expect(failed.fix.startsWith('tenant: (input) => input.orgId')).toBe(true);
+    expect(failed.fix).toContain('then: x exercise <name> --json');
+    expect(failed.fix).toContain(`name: ${renderFixLiteral(name, '<job>')}`);
+    expect(failed.fix).not.toContain('<script>');
+    expect(failed.fix).not.toContain('\u2028');
+    expect(failed.fix).not.toContain('\u2029');
+    const declaration = /job\(\{ name: ("(?:[^"\\]|\\.)*") \}\)/.exec(failed.fix);
+    expect(declaration).not.toBeNull();
+    if (declaration === null) return;
+    expect(JSON.parse(declaration[1] as string)).toBe(name);
+    expect(() => parse.transformSync(`const declaration = ${declaration[1] as string};`)).not.toThrow();
   });
 
   test('a reached job is killed at each step boundary: an effect outside a step diverges', async () => {

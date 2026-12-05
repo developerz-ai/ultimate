@@ -197,16 +197,29 @@ export function stringField(value: unknown, key: string): string | undefined {
 }
 
 /**
+ * A string as JavaScript/TypeScript SOURCE, not just as JSON. `JSON.stringify` leaves `<` and the
+ * two line separators raw: pasted into a page `<` closes the script that carries the value, and
+ * U+2028/U+2029 end a line in older JavaScript parsers. The escapes decode to the same characters,
+ * so the value the pasted code reads is unchanged.
+ */
+function codeLiteral(text: string): string {
+  return JSON.stringify(text)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+}
+
+/**
  * The same value where the text has to PARSE — a `fix:` is pasted and run, so a degraded type
  * name in it produces a command that does not work. A string becomes its quoted literal; anything
  * else becomes the placeholder, which is a parameter because what is missing differs by call
  * site: an org id in one fix line, a flag key in the next, and a fix that names the wrong thing
- * is not a fix. `JSON.stringify` cannot throw on a string primitive.
+ * is not a fix. `codeLiteral` cannot throw on a string primitive.
  *
  * Lifted from `@ultimat3/entity`'s `asLiteral`.
  */
 export function renderFixLiteral(value: unknown, placeholder: string): string {
-  return typeof value === 'string' ? JSON.stringify(value) : placeholder;
+  return typeof value === 'string' ? codeLiteral(value) : placeholder;
 }
 
 /**

@@ -27,7 +27,7 @@ describe(testName('unit', 'overrideLine'), () => {
       'a: { actor: null, input: (drawn) => ({ ...drawn }) },',
     );
     expect(overrideLine('kind:b', ['post-id'], {})).toBe(
-      `"kind:b": { input: (drawn) => ({ ...drawn, "post-id": "${UNBOUND_ID}" }) },`,
+      `"kind:b": { input: (drawn) => ({ ...drawn, "post-id": "\\u003ca real id>" }) },`,
     );
     expect(
       overrideLine('c', [], { actor: { name: "o'neil", roles: [], permissions: ['x:y'] } }),
@@ -40,15 +40,33 @@ describe(testName('unit', 'overrideLine'), () => {
     }
   });
 
-  test('a newline, a line separator or a quote in a value still parses as TypeScript', () => {
+  test('hostile values cannot alter the generated line: it parses, escapes and round-trips', () => {
     const parse = new Bun.Transpiler({ loader: 'ts' });
-    for (const odd of ['a\nb', 'a\u2028b', 'a\u2029b', "it's", 'back\\slash']) {
+    const hostile = [
+      'a\nb',
+      'a\u2028b',
+      'a\u2029b',
+      'a`b',
+      '${process.exit(1)}',
+      '</script>',
+      "it's",
+      'back\\slash',
+    ];
+    for (const odd of hostile) {
       const line = overrideLine('e', ['postId'], {
         actor: { name: odd, roles: [odd], permissions: [odd] },
         ids: { postId: odd },
       });
       expect(() => parse.transformSync(`const entries = {\n${line}\n};`)).not.toThrow();
+      expect(line).not.toContain('<');
+      expect(line).not.toContain('\u2028');
+      expect(line).not.toContain('\u2029');
       expect(line).not.toContain('\n');
+      // The pasted id literal is the original value, recovered through JSON, not a mangled one.
+      const literal = /postId: ("(?:[^"\\]|\\.)*")/.exec(line);
+      expect(literal).not.toBeNull();
+      if (literal === null) return;
+      expect(JSON.parse(literal[1] as string)).toBe(odd);
     }
   });
 
@@ -82,7 +100,7 @@ describe(testName('unit', 'overrideLine'), () => {
     const one = lineIn('7a1e0d4c-0000-4000-8000-00000000000a', undefined);
     expect(one).toBe(lineIn('3c9b2f11-0000-4000-8000-00000000000b', undefined));
     expect(one).not.toContain('orgId');
-    expect(one).not.toContain(UNBOUND_ID);
+    expect(one).not.toContain(`"${UNBOUND_ID}"`);
   });
 
   test('a declared signed-out caller stays null; an unspellable one is left out', () => {
