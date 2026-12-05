@@ -133,8 +133,9 @@ describe('guardStep', () => {
     // table was read is not the kill's), while the child still lives.
     const order: string[] = [];
     const list = async () => {
+      const table = (await procfsProcesses(STEP_TAG_ENV)) ?? (await psProcesses());
       order.push('listed');
-      return (await procfsProcesses(STEP_TAG_ENV)) ?? (await psProcesses());
+      return table;
     };
     const killed = await killTagged(outer, list, undefined, () => {
       order.push(alive(child) ? 'signalling a live child' : 'signalling a dead one');

@@ -107,9 +107,9 @@ describe('unit · output as it arrives', () => {
     try {
       const heard = { stdout: '', stderr: '' };
       const ack = join(root, 'heard');
-      // The child does not finish until the observer has heard its first line: a pipe told only
-      // at EOF would never answer, and the run would hang here rather than pass.
-      const script = `printf "one\\n"; while [ ! -e '${ack}' ]; do sleep 0.01; done; printf "two\\n" >&2; printf "three"`;
+      // The child waits — bounded, so a regression cannot leave it behind — for the observer to
+      // have heard its first line, and says whether it was heard: a pipe told only at EOF is not.
+      const script = `printf "one\\n"; i=0; while [ ! -e '${ack}' ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done; if [ -e '${ack}' ]; then printf "heard\\n" >&2; else printf "unheard\\n" >&2; fi; printf "three"`;
       const result = await exec(['sh', '-c', script], {
         cwd: process.cwd(),
         onOutput: (stream, text) => {
@@ -117,7 +117,7 @@ describe('unit · output as it arrives', () => {
           if (heard.stdout === 'one\n') writeFileSync(ack, '');
         },
       });
-      expect(heard).toEqual({ stdout: 'one\nthree', stderr: 'two\n' });
+      expect(heard).toEqual({ stdout: 'one\nthree', stderr: 'heard\n' });
       expect([result.stdout, result.stderr]).toEqual([heard.stdout, heard.stderr]);
     } finally {
       await rm(root, { recursive: true, force: true });
