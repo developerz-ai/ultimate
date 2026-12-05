@@ -1738,7 +1738,10 @@ applied.
 
 `meta.inFlight[].interrupted` names files whose workers the gate stopped, even if no batch
 finished. To investigate a possible hang, run the suggested file command on its own. The path
-tells you what was running, not why it had not finished.
+tells you what was running, not why it had not finished. Only workers the gate itself killed
+count: a worker SIGKILLed before the deadline (an OOM kill) keeps bun's own
+`✗ <file> (worker crashed: SIGKILL)` line in the output and is not named. A serial run has no
+worker to stop, so the last file it printed stays a hang lead in `meta.inFlight[].stuck`.
 
 For an assertion failure, look beside the timeout for `X_TEST_FAILED`: its `at` names the file.
 Check the step output for the `(fail)` line and assertion diff. A completed batch or an interrupted

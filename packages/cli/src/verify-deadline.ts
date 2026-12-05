@@ -19,6 +19,8 @@ export interface KilledProcess {
   readonly pid: number;
   /** Its argv, clipped — a `bun test` coordinator's names every file of its batch. */
   readonly command: string;
+  /** Its parent's pid, read before the kill: a `bun test --parallel` worker's is its run's. */
+  readonly parent?: number;
 }
 
 /** A child the step was still waiting on when it expired. */
@@ -28,6 +30,12 @@ export interface InFlightRun {
   readonly output?: string;
   /** How long it had been running when the deadline passed. */
   readonly runningMs?: number;
+  /**
+   * How many of its `--parallel` workers the deadline's own kill stopped, counted by parent pid.
+   * Each prints one `✗ <file> (worker crashed: SIGKILL)` after everything before it; an earlier
+   * such line (an OOM kill, a test killing its own worker) is the run's own crash. Absent is none.
+   */
+  readonly stoppedWorkers?: number;
 }
 
 /**
@@ -133,7 +141,7 @@ export function guardStep(
           options.onSpawn?.(spawnedPid);
         },
       });
-      inFlight.set(run, { command, startedAt: performance.now() });
+      inFlight.set(run, { command, startedAt: performance.now(), pid: () => pid });
       try {
         const result = await run;
         if (!expired) {
@@ -159,8 +167,8 @@ export function guardStep(
       // Before the kill: a killed child settles its runner call, which takes it off the map.
       const at = performance.now();
       const waiting = [...inFlight].map(
-        ([run, { command, startedAt }]) =>
-          [run, command, Math.round(at - startedAt)] as const satisfies WaitingRun,
+        ([run, { command, startedAt, pid }]) =>
+          [run, command, Math.round(at - startedAt), pid()] as const satisfies WaitingRun,
       );
       if (windows) {
         const killed = await killTrees(spawned, platform.killTree ?? taskkillTree);
@@ -174,7 +182,7 @@ export function guardStep(
       const killed = [...workers, ...rest.filter((one) => workers.every((w) => w.pid !== one.pid))];
       // After it: the kill closed the child's pipes, so its call now resolves with everything it
       // had printed — for `bun test`, the crash line of each file a worker was holding.
-      return { killed, inFlight: await settleAll(waiting), ...progress };
+      return { killed, inFlight: await settleAll(waiting, workers), ...progress };
     },
   };
 }
@@ -182,19 +190,29 @@ export function guardStep(
 interface Waiting {
   readonly command: readonly string[];
   readonly startedAt: number;
+  /** Its pid once spawned: the parent of every worker a `bun test --parallel` starts. */
+  readonly pid: () => number | undefined;
 }
 
-/** A run the deadline found in flight: its call, its argv, and how long it had been running. */
-type WaitingRun = readonly [Promise<ExecResult>, readonly string[], number];
+/** A run the deadline found in flight: its call, its argv, how long it ran, and its pid. */
+type WaitingRun = readonly [Promise<ExecResult>, readonly string[], number, number | undefined];
 
-/** What each child had printed, once the kill closed its pipes — or just its argv past `SETTLE_MS`. */
-function settleAll(waiting: readonly WaitingRun[]): Promise<readonly InFlightRun[]> {
+/**
+ * What each child had printed, once the kill closed its pipes — or just its argv past `SETTLE_MS` —
+ * with how many of the `workers` the kill stopped were its own.
+ */
+function settleAll(
+  waiting: readonly WaitingRun[],
+  workers: readonly KilledProcess[] = [],
+): Promise<readonly InFlightRun[]> {
   return Promise.all(
-    waiting.map(async ([run, command, runningMs]): Promise<InFlightRun> => {
+    waiting.map(async ([run, command, runningMs, pid]): Promise<InFlightRun> => {
       const raced = await raceDeadline(run.then(execOutput), SETTLE_MS).catch(() => undefined);
+      const stopped = pid === undefined ? 0 : workers.filter((one) => one.parent === pid).length;
+      const own = stopped === 0 ? {} : { stoppedWorkers: stopped };
       return raced === undefined || raced.timedOut
-        ? { command, runningMs }
-        : { command, output: raced.value, runningMs };
+        ? { command, runningMs, ...own }
+        : { command, output: raced.value, runningMs, ...own };
     }),
   );
 }
@@ -337,28 +355,52 @@ async function commandOf(pid: number): Promise<string> {
   let text = await Bun.file(`/proc/${String(pid)}/cmdline`)
     .text()
     .catch(() => '');
-  if (text === '') {
-    try {
-      const ps = Bun.spawn(['ps', '-ww', '-o', 'command=', '-p', String(pid)], {
-        stdout: 'pipe',
-        stderr: 'ignore',
-        timeout: PS_TIMEOUT_MS,
-        killSignal: 'SIGKILL',
-      });
-      text = await new Response(ps.stdout).text();
-      await ps.exited;
-    } catch {
-      text = '';
-    }
-  }
+  if (text === '') text = await psColumn('command', pid);
   const line = text.split('\0').join(' ').trim();
   return line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS)}…` : line;
+}
+
+/** One `ps` column for one pid, bounded like the listing; empty when it cannot be read. */
+async function psColumn(column: string, pid: number): Promise<string> {
+  try {
+    const ps = Bun.spawn(['ps', '-ww', '-o', `${column}=`, '-p', String(pid)], {
+      stdout: 'pipe',
+      stderr: 'ignore',
+      timeout: PS_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    });
+    const text = await new Response(ps.stdout).text();
+    await ps.exited;
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * A process's parent pid, read BEFORE it is killed, like its argv. procfs's `stat` is
+ * `pid (comm) state ppid …` and `comm` may hold spaces and parentheses, so it is read past the
+ * LAST `)`.
+ */
+async function parentOf(pid: number): Promise<number | undefined> {
+  const stat = await Bun.file(`/proc/${String(pid)}/stat`)
+    .text()
+    .catch(() => '');
+  const text =
+    stat === ''
+      ? await psColumn('ppid', pid)
+      : (stat
+          .slice(stat.lastIndexOf(')') + 1)
+          .trim()
+          .split(' ')[1] ?? '');
+  const parent = Number(text.trim());
+  return Number.isSafeInteger(parent) && parent > 0 ? parent : undefined;
 }
 
 /**
  * SIGKILL every process carrying `tag`, and sweep again until a pass finds none: a worker can fork
  * between the listing and its own death. Never this process — a nested gate carries the outer tag.
- * Returns the processes it killed, each with the command line it was running.
+ * Returns the processes it killed, each with the command line it was running and its parent.
  */
 export async function killTagged(
   tag: string,
@@ -372,6 +414,7 @@ export async function killTagged(
   // Read once per pid and BEFORE the first signal: a worker exits on its own the moment its
   // coordinator dies, and one read between two kills would find it already gone.
   const commands = new Map<number, string>();
+  const parents = new Map<number, number | undefined>();
   for (let sweep = 0; sweep < SWEEPS; sweep += 1) {
     const processes = await list();
     const tagged = taggedPids(processes, tag).filter((pid) => pid !== process.pid);
@@ -382,10 +425,16 @@ export async function killTagged(
       only === undefined ? tagged : tagged.filter((pid) => only(commands.get(pid) ?? ''));
     const fresh = found.filter((pid) => !killed.has(pid));
     if (found.length === 0) break;
+    // Before any of them is signalled: a worker's parent is its run only while that run lives.
+    for (const pid of found) if (!parents.has(pid)) parents.set(pid, await parentOf(pid));
     for (const pid of found) {
+      const parent = parents.get(pid);
       try {
         process.kill(pid, 'SIGKILL');
-        if (!killed.has(pid)) killed.set(pid, { pid, command: commands.get(pid) ?? '' });
+        if (!killed.has(pid)) {
+          const one = { pid, command: commands.get(pid) ?? '' };
+          killed.set(pid, parent === undefined ? one : { ...one, parent });
+        }
       } catch {
         // Already gone between the listing and the signal — which is the outcome wanted.
       }

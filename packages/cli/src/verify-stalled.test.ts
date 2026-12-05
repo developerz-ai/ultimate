@@ -3,15 +3,7 @@
 // step was still making progress, when those files were only interrupted by the stop.
 
 import { describe, expect, test } from 'bun:test';
-// why: Bun ships no temp-directory primitive; the fixture suite is real files in a real root.
-import { mkdtemp, rm } from 'node:fs/promises';
-// why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
-import { tmpdir } from 'node:os';
-// why: Bun ships no path-join primitive.
-import { join } from 'node:path';
-import { exec } from './exec';
 import type { StepExpiry } from './verify-deadline';
-import { guardStep } from './verify-deadline';
 import type { StepTimeoutMeta } from './verify-stalled';
 import { stalledOutput, stalledRun, stepTimeoutFinding } from './verify-stalled';
 
@@ -75,6 +67,7 @@ describe('stalledRun · a parallel run', () => {
     const run = stalledRun({
       command: PARALLEL,
       output: `${printed(...FILES)}\n${crash('packages/a/src/b.test.ts')}`,
+      stoppedWorkers: 1,
     });
     expect(run).toEqual({
       command: 'bun test --parallel=3 --update-timings',
@@ -88,7 +81,7 @@ describe('stalledRun · a parallel run', () => {
     const command = ['bun', 'test', '--parallel=3', 'packages/ai/src/hive.test.ts', ACTIONS_FILE];
     // As bun 1.4.0 prints a killed worker's file under GITHUB_ACTIONS (probed).
     const output = `${ACTIONS_EXCERPT}\n::group::${ACTIONS_FILE}:\n${crash(ACTIONS_FILE)}\n\n::endgroup::\n`;
-    expect(stalledRun({ command, output })?.stuck).toEqual([ACTIONS_FILE]);
+    expect(stalledRun({ command, output, stoppedWorkers: 1 })?.stuck).toEqual([ACTIONS_FILE]);
   });
 
   test('a header alone names nothing — a file stuck in its second test already has one', () => {
@@ -116,14 +109,19 @@ describe('stalledRun · a parallel run', () => {
       '',
       '::endgroup::',
     ].join('\n');
-    const run = stalledRun({ command: ['bun', 'test', '--parallel=3', ...files], output });
+    const run = stalledRun({
+      command: ['bun', 'test', '--parallel=3', ...files],
+      output,
+      stoppedWorkers: 1,
+    });
     expect(run?.files).toBe(300);
     expect(run?.stuck).toEqual([hung]);
   });
 
   test('a failures-only reporter (CLAUDECODE, AGENT, REPL_ID) still prints the crash line', () => {
     const output = `bun test v1.4.0 (34cbb9a40) 3x PARALLEL\n\ntla.test.ts:\n${crash('tla.test.ts')}\n`;
-    const run = stalledRun({ command: ['bun', 'test', '--parallel=3', './tla.test.ts'], output });
+    const command = ['bun', 'test', '--parallel=3', './tla.test.ts'];
+    const run = stalledRun({ command, output, stoppedWorkers: 1 });
     // Named as it was handed in, so the fix reruns the same argument.
     expect(run?.stuck).toEqual(['./tla.test.ts']);
   });
@@ -131,7 +129,16 @@ describe('stalledRun · a parallel run', () => {
   test('three busy workers are three files, each named once', () => {
     const [a = '', b = '', , d = ''] = FILES;
     const output = [a, b, b, d].map(crash).join('\n');
-    expect(stalledRun({ command: PARALLEL, output })?.stuck).toEqual([a, b, d]);
+    expect(stalledRun({ command: PARALLEL, output, stoppedWorkers: 4 })?.stuck).toEqual([a, b, d]);
+  });
+
+  test('only the gate’s own stops are named: an earlier SIGKILL is the run’s own crash', () => {
+    const [a = '', b = '', c = '', d = ''] = FILES;
+    // An OOM kill of c's worker before the deadline, then the gate stopping the two still running.
+    const output = `${crash(c)}\n${printed(a)}\n${crash(b)}\n${crash(d)}`;
+    expect(stalledRun({ command: PARALLEL, output, stoppedWorkers: 2 })?.stuck).toEqual([b, d]);
+    // No worker the gate stopped is no stop of its own: every SIGKILL line is the run's.
+    expect(stalledRun({ command: PARALLEL, output })?.stuck).toEqual([]);
   });
 });
 
@@ -179,7 +186,11 @@ describe('stepTimeoutFinding', () => {
       { ms: 480_000, declaredMs: 480_000 },
       expiry({
         inFlight: [
-          { command: PARALLEL, output: `${printed(...FILES)}\n${crash(FILES[1] as string)}` },
+          {
+            command: PARALLEL,
+            output: `${printed(...FILES)}\n${crash(FILES[1] as string)}`,
+            stoppedWorkers: 1,
+          },
         ],
       }),
       'bun run verify',
@@ -219,7 +230,13 @@ describe('stepTimeoutFinding', () => {
       'unit',
       { ms: 1_000, declaredMs: 1_000 },
       expiry({
-        inFlight: [{ command: ['bun', 'test', '--parallel=2', file], output: crash(file) }],
+        inFlight: [
+          {
+            command: ['bun', 'test', '--parallel=2', file],
+            output: crash(file),
+            stoppedWorkers: 1,
+          },
+        ],
       }),
       'x verify',
     );
@@ -232,7 +249,13 @@ describe('stepTimeoutFinding', () => {
       'unit',
       { ms: 1_000, declaredMs: 1_000 },
       expiry({
-        inFlight: [{ command: ['bun', 'test', '--parallel=2', hostile], output: crash(hostile) }],
+        inFlight: [
+          {
+            command: ['bun', 'test', '--parallel=2', hostile],
+            output: crash(hostile),
+            stoppedWorkers: 1,
+          },
+        ],
       }),
       'x verify',
     );
@@ -308,6 +331,7 @@ describe('stepTimeoutFinding', () => {
             command: PARALLEL,
             output: `${printed(...FILES)}\n${crash(FILES[0] as string)}\n${crash(FILES[2] as string)}`,
             runningMs: 60_000,
+            stoppedWorkers: 2,
           },
         ],
       },
@@ -369,12 +393,15 @@ describe('stepTimeoutFinding', () => {
   test('a gate-killed file is an interruption in meta, not a test the step blamed', () => {
     const killed = FILES[1] as string;
     const genuine = FILES[2] as string;
+    const oom = FILES[3] as string;
     const assertion = `${genuine}:\n(fail) a real assertion [2ms]\n\n  expected: 1`;
     const otherCrash = `✗ ${genuine} (worker crashed: SIGSEGV)`;
+    // An independent SIGKILL before the stop (OOM) stays as printed; only the gate's is relabelled.
+    const own = `${assertion}\n${otherCrash}\n${crash(oom)}`;
     const exp = expiry({
       inFlight: [
-        { command: PARALLEL, output: `${assertion}\n${otherCrash}\n${crash(killed)}` },
-        { command: ['other-tool'], output: crash(killed) },
+        { command: PARALLEL, output: `${own}\n${crash(killed)}`, stoppedWorkers: 1 },
+        { command: ['other-tool'], output: crash(killed), stoppedWorkers: 1 },
       ],
     });
     const deadline = { ms: 480_000, declaredMs: 480_000 };
@@ -387,9 +414,26 @@ describe('stepTimeoutFinding', () => {
       interrupted: [killed],
       stuck: [],
     });
+    expect(finding.cause).not.toContain(oom);
     expect(stalledOutput(exp)).toBe(
-      `${assertion}\n${otherCrash}\ninterrupted worker (SIGKILL): ${killed}\n${crash(killed)}`,
+      `${own}\ninterrupted worker (SIGKILL): ${killed}\n${crash(killed)}`,
     );
+  });
+
+  test('a serial run’s last header stays a hang lead in `stuck`: no worker was stopped', () => {
+    const command = ['bun', 'test', '.live.test.'];
+    const output = 'app/a.live.test.ts:\n(pass) one [1ms]\n\napp/b.live.test.ts:';
+    const finding = stepTimeoutFinding(
+      'live',
+      { ms: 480_000, declaredMs: 480_000 },
+      expiry({ inFlight: [{ command, output }] }),
+      'x verify',
+    );
+    expect(finding.at).toBeUndefined();
+    expect(finding.cause).toContain('still running when it was stopped: app/b.live.test.ts');
+    const [run] = (finding.meta as StepTimeoutMeta).inFlight;
+    expect(run?.stuck).toEqual(['app/b.live.test.ts']);
+    expect(run?.interrupted).toBeUndefined();
   });
 
   test('a deadline stretched to a slow machine says so, and by how much', () => {
@@ -416,82 +460,4 @@ describe('stepTimeoutFinding', () => {
     );
     expect(finding.cause).toEndWith('; it was waiting on: bunx tsc -b --pretty');
   });
-});
-
-/**
- * The real thing: a real `bun test --parallel=2`, one file that passes a test and then spins
- * synchronously — bun's own per-test timeout never fires, and the file already has a header. No
- * wall-clock deadline decides anything: the guard is expired only once the stuck test has SAID it
- * is running, however long a starved runner takes to get there.
- */
-describe('against a real bun test', () => {
-  const REPORTERS: readonly (readonly [string, Record<string, string | undefined>])[] = [
-    [
-      'plain',
-      { CLAUDECODE: undefined, AGENT: undefined, REPL_ID: undefined, GITHUB_ACTIONS: undefined },
-    ],
-    [
-      'GitHub Actions',
-      {
-        CLAUDECODE: undefined,
-        AGENT: undefined,
-        REPL_ID: undefined,
-        CI: 'true',
-        GITHUB_ACTIONS: 'true',
-      },
-    ],
-    ['failures-only', { CLAUDECODE: '1', GITHUB_ACTIONS: undefined }],
-  ];
-
-  for (const [reporter, env] of REPORTERS) {
-    test(`${reporter} reporter: the stuck file is named`, async () => {
-      const root = await mkdtemp(join(tmpdir(), 'ultimate-verify-stuck-'));
-      try {
-        const passing =
-          "import { expect, test } from 'bun:test';\ntest('ok', () => expect(1).toBe(1));\n";
-        for (const name of ['a', 'b', 'c']) await Bun.write(join(root, `${name}.test.ts`), passing);
-        const marker = join(root, 'spinning');
-        await Bun.write(
-          join(root, 'stuck.test.ts'),
-          [
-            "import { writeFileSync } from 'node:fs';",
-            "import { expect, test } from 'bun:test';",
-            "test('passes first', () => expect(1).toBe(1));",
-            "test('then spins', () => {",
-            `  writeFileSync(${JSON.stringify(marker)}, '');`,
-            '  for (;;) {}',
-            '});',
-            '',
-          ].join('\n'),
-        );
-        const guard = guardStep(exec, `stuck@${crypto.randomUUID()}`, {});
-        const files = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'stuck.test.ts'];
-        const running = guard.runner(['bun', 'test', '--parallel=2', ...files], { cwd: root, env });
-        for (let i = 0; i < 2_400 && !(await Bun.file(marker).exists()); i += 1)
-          // real-clock: a `bun test` worker, another process, writes the marker on its own time
-          await Bun.sleep(25);
-        expect(await Bun.file(marker).exists()).toBe(true);
-        const finding = stepTimeoutFinding(
-          'unit',
-          { ms: 480_000, declaredMs: 480_000 },
-          await guard.expire(),
-          'bun run verify',
-        );
-        await running;
-        // The other worker may truthfully still hold a quick file at that instant, so the contract
-        // is: the stuck file is named, and nothing is named that a worker could not have held.
-        const [run] = (finding.meta as StepTimeoutMeta).inFlight;
-        expect(run?.interrupted).toContain('stuck.test.ts');
-        expect(run?.interrupted?.length).toBeLessThanOrEqual(2);
-        expect(files).toEqual(expect.arrayContaining([...(run?.interrupted ?? [])]));
-        expect(finding.cause).toContain('still running when it was stopped: ');
-        expect(finding.fix).toMatch(/^bun test (\S+ )?\.\/stuck\.test\.ts( \S+)? {3}# /);
-        expect(run).toMatchObject({ command: 'bun test --parallel=2', files: 4, workers: 2 });
-        // The worker that held the file, killed first so the coordinator could say which it was.
-        expect(JSON.stringify(finding.meta?.['killed'])).toContain('--test-worker');
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    }, 90_000);
-  }
 });

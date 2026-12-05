@@ -1,5 +1,6 @@
-// A step owns its deadline. Files active at expiry are reproduction leads; only independently
-// reported test failures get a failure location.
+// A step owns its deadline. Files the stop interrupted are reproduction leads, never a failure
+// location; only independently reported test failures get one, and a worker that crashed on its
+// own before the stop is not relabelled as the gate's.
 
 import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
 import type { Finding } from './output';
@@ -30,7 +31,9 @@ export type StalledRun = {
   /** The files still running when the step was stopped, as bun named them: the lead to a hang. */
   readonly stuck: readonly string[];
   /**
-   * Files active at the stop, kept separate from failure locations in the finding's meta.
+   * In a finding's meta only: the files a `--parallel` run's workers held when the gate's own kill
+   * stopped them (or any run's, when the step outgrew its deadline), moved out of `stuck` — an
+   * interruption, never a failure location (#1416). A serial run's last header stays in `stuck`.
    */
   readonly interrupted?: readonly string[];
   /** How long it had been running when it was stopped. */
@@ -62,6 +65,17 @@ export type StepTimeoutMeta = {
 const WORKER_STOP = /^\s*✗ (.+) \(worker crashed: SIGKILL\)$/;
 
 const PARALLEL = '--parallel=';
+
+/**
+ * Which of a run's lines are the gate's worker stops: its LAST `stoppedWorkers` SIGKILL lines, the
+ * count the guard read from the workers' parent pid. The kill comes last and the coordinator
+ * prints each crash as it happens, so any earlier one — an OOM kill, a test killing its own
+ * worker — is the run's own crash: kept as printed, and named neither interrupted nor stuck.
+ */
+const gateStopLines = (lines: readonly string[], stopped = 0): ReadonlySet<number> => {
+  const all = lines.flatMap((line, at) => (WORKER_STOP.test(line.trimEnd()) ? [at] : []));
+  return new Set(stopped <= 0 ? [] : all.slice(-stopped));
+};
 
 const bare = (path: string): string => (path.startsWith('./') ? path.slice(2) : path);
 
@@ -103,8 +117,9 @@ export function stalledRun(run: InFlightRun): StalledRun | undefined {
     };
   }
   const files = rest.filter((arg) => !arg.startsWith('--'));
-  const crashed = lines.flatMap((line) => {
-    const path = WORKER_STOP.exec(line)?.[1];
+  const stops = gateStopLines(lines, run.stoppedWorkers);
+  const crashed = [...stops].flatMap((at) => {
+    const path = WORKER_STOP.exec(lines[at] ?? '')?.[1];
     // As the caller handed it in, so the `fix:` reruns the very argument the run was given.
     return path === undefined ? [] : [files.find((file) => bare(file) === bare(path)) ?? path];
   });
@@ -146,12 +161,18 @@ const NAMED_IN_CAUSE = 5;
 /** The share of the output tail the red runs keep when the stopped ones printed too. */
 const SETTLED_SHARE = OUTPUT_TAIL_CHARS / 2;
 
+/** A run's output with each of the gate's own worker stops said as one — and nothing else. */
 const stoppedOutput = (run: InFlightRun): string => {
   const text = run.output ?? '';
   if (!isBunTest(run.command) || !run.command.some((arg) => arg.startsWith(PARALLEL))) return text;
-  return text
-    .split('\n')
-    .map((line) => line.replace(WORKER_STOP, 'interrupted worker (SIGKILL): $1'))
+  const lines = text.split('\n');
+  const stops = gateStopLines(lines, run.stoppedWorkers);
+  return lines
+    .map((line, at) =>
+      stops.has(at)
+        ? line.trimEnd().replace(WORKER_STOP, 'interrupted worker (SIGKILL): $1')
+        : line,
+    )
     .join('\n');
 };
 
@@ -241,7 +262,12 @@ export const stepTimeoutFinding = (
     ...(deadline.pace === undefined ? {} : { pace: deadline.pace }),
     ...(deadline.capped === undefined ? {} : { capped: deadline.capped }),
     killed: expiry.killed.map((one) => ({ pid: one.pid, command: one.command })),
-    inFlight: runs.map((run) => ({ ...run, stuck: [], interrupted: run.stuck })),
+    // A parallel run's files are confirmed worker stops; a serial run's header is only a lead.
+    inFlight: runs.map((run) =>
+      outgrew || run.command.includes(PARALLEL)
+        ? { ...run, stuck: [], interrupted: run.stuck }
+        : run,
+    ),
     finished: expiry.finished ?? { runs: 0, slowestMs: 0 },
   };
   const wider = `${command} --only ${step} --workers <n> --json`;

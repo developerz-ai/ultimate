@@ -164,12 +164,15 @@ describe('a step past its deadline', () => {
     expect(finding?.fix).toStartWith('x verify --only filesize --json');
   });
 
-  test.each(['failing.test.ts', 'interrupted.test.ts'])(
-    'both renderers distinguish the worker stop from the assertion in %s',
+  // A fake runner starts no worker, so the gate stops none: the SIGKILL line it prints is a crash
+  // of the run's own (an OOM kill) and stays one. The gate's own stop, told apart from such a crash
+  // in one batch, is `verify-stalled-worker.test.ts`'s, against a real `bun test --parallel`.
+  test.each(['failing.test.ts', 'crashed.test.ts'])(
+    'both renderers keep the assertion in %s, and a SIGKILL the gate did not send as printed',
     async (genuine) => {
-      const killed = 'interrupted.test.ts';
+      const killed = 'crashed.test.ts';
       const assertion = '(fail) a genuine assertion [1ms]';
-      const stopped = `interrupted worker (SIGKILL): ${killed}`;
+      const own = `✗ ${killed} (worker crashed: SIGKILL)`;
       const result = await onFakeTime(200, (_slow, wait) => {
         const unit: VerifyStep = {
           name: 'unit',
@@ -190,7 +193,7 @@ describe('a step past its deadline', () => {
               command,
               code: 137,
               ok: false,
-              stdout: `${genuine}:\n${assertion}\n  expected: 1\n✗ ${killed} (worker crashed: SIGKILL)`,
+              stdout: `${genuine}:\n${assertion}\n  expected: 1\n${own}`,
               stderr: '',
               durationMs: 200,
             };
@@ -209,13 +212,14 @@ describe('a step past its deadline', () => {
       expect(step?.findings[0]?.meta).toMatchObject({
         step: 'unit',
         deadlineMs: 120,
-        inFlight: [{ interrupted: [killed], stuck: [] }],
+        inFlight: [{ interrupted: [], stuck: [] }],
       });
+      expect(step?.findings[0]?.cause).not.toContain(killed);
       for (const output of [human, step?.output]) {
         expect(output).toContain(assertion);
         expect(output).toContain('expected: 1');
-        expect(output).toContain(stopped);
-        expect(output).not.toContain('worker crashed: SIGKILL');
+        expect(output).toContain(own);
+        expect(output).not.toContain('interrupted worker');
       }
     },
   );
@@ -269,7 +273,8 @@ describe('a step past its deadline', () => {
   }, 10_000);
 
   test('the timer runs at the paced number: a step past the stated one but inside it passes', async () => {
-    // 150 ms of fake time against a stated 30 at ×10: green only if the timer is the 300.
+    // A stated 30 from x.verify.json at ×10 is a 300 ms timer: 150 ms of fake time is green only
+    // if the timer is the 300, and 310 is red only if it is not the suite default either.
     const pace = { factor: 10, cpus: 2, probeMs: 200 };
     const root = await mkdtemp(join(tmpdir(), 'ultimate-paced-unit-'));
     try {
@@ -277,14 +282,19 @@ describe('a step past its deadline', () => {
         join(root, VERIFY_FLOOR_FILE),
         JSON.stringify({ steps: [], stepTimeoutMs: { unit: 30 } }),
       );
-      for (const factor of [1, pace.factor]) {
-        const result = await onFakeTime(150, (slow) =>
+      const cases = [
+        [1, 150, { deadlineMs: 30, declaredMs: 30 }],
+        [pace.factor, 150, undefined],
+        [pace.factor, 310, { deadlineMs: 300, declaredMs: 30, pace: pace.factor }],
+      ] as const;
+      for (const [factor, takesMs, timedOut] of cases) {
+        const result = await onFakeTime(takesMs, (slow) =>
           runVerify([slow('unit')], { root, runner: exec, pace: { ...pace, factor } }),
         );
         const unit = result.steps?.[0];
-        expect(unit?.ok).toBe(factor > 1);
-        if (factor === 1) expect(unit?.findings[0]?.meta).toMatchObject({ deadlineMs: 30 });
-        else expect(unit?.findings).toEqual([]);
+        expect(unit?.ok).toBe(timedOut === undefined);
+        if (timedOut === undefined) expect(unit?.findings).toEqual([]);
+        else expect(unit?.findings[0]?.meta).toMatchObject(timedOut);
       }
     } finally {
       await rm(root, { recursive: true, force: true });

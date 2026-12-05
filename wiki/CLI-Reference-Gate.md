@@ -251,7 +251,8 @@ the file that declares it), while `X_BUDGET_EXCEEDED` carries what the bytes wer
 `meta.declaredMs`, optional `meta.pace` and `meta.capped`, `meta.killed: [{pid, command}]`, and
 `meta.inFlight: [{command, files, workers, stuck, interrupted?}]`. The timeout names the step,
 not a file in `at`. `interrupted` identifies files still running when the gate stopped their
-workers. Even before the first batch finishes, such a path is only a lead for investigating a
+workers (a worker that crashed on its own before the stop is not one); `stuck` is a serial run's
+last printed file. Even before the first batch finishes, such a path is only a lead for investigating a
 possible hang. Look for a separate `X_TEST_FAILED` finding and its `at` for a reported test
 failure, which can be in the same file.
 

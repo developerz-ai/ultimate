@@ -128,7 +128,10 @@ describe('guardStep', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const child = await pid;
     expect(await taggedSoon(() => tagged(outer))).toEqual([child]);
-    expect(await killTagged(outer)).toEqual([{ pid: child, command: 'sleep 20' }]);
+    // Its parent read before the kill: the one fact that ties a killed worker to its own run.
+    expect(await killTagged(outer)).toEqual([
+      { pid: child, command: 'sleep 20', parent: process.pid },
+    ]);
     expect((await running).ok).toBe(false);
   });
 });
