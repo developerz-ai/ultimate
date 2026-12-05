@@ -4,6 +4,14 @@
 // header says the "command not found" failure mode is identical everywhere.
 
 import { describe, expect, test } from 'bun:test';
+// why: Bun has no synchronous file write; the observer is a synchronous callback.
+import { writeFileSync } from 'node:fs';
+// why: Bun ships no temp-directory primitive.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
 import { exec } from './exec';
 
 /** Thrown values are read as data: `expect(fn).toThrow(Class)` passes in Bun 1.4.0 on a RETURN. */
@@ -95,20 +103,24 @@ describe('unit · the pid at spawn', () => {
 
 describe('unit · output as it arrives', () => {
   test('onOutput hears each piece as it is printed, adding up to what the run returns', async () => {
-    const heard = { stdout: '', stderr: '' };
-    let firstAt = 0;
-    // The child holds its pipe open after the first line: told only at EOF, that line would be
-    // heard when the run settles, not half a second before.
-    const script = 'printf "one\\n"; sleep 0.5; printf "two\\n" >&2; printf "three"';
-    const result = await exec(['sh', '-c', script], {
-      cwd: process.cwd(),
-      onOutput: (stream, text) => {
-        heard[stream] += text;
-        if (firstAt === 0) firstAt = performance.now();
-      },
-    });
-    expect(performance.now() - firstAt).toBeGreaterThan(300);
-    expect(heard).toEqual({ stdout: 'one\nthree', stderr: 'two\n' });
-    expect([result.stdout, result.stderr]).toEqual([heard.stdout, heard.stderr]);
-  });
+    const root = await mkdtemp(join(tmpdir(), 'ultimate-exec-output-'));
+    try {
+      const heard = { stdout: '', stderr: '' };
+      const ack = join(root, 'heard');
+      // The child does not finish until the observer has heard its first line: a pipe told only
+      // at EOF would never answer, and the run would hang here rather than pass.
+      const script = `printf "one\\n"; while [ ! -e '${ack}' ]; do sleep 0.01; done; printf "two\\n" >&2; printf "three"`;
+      const result = await exec(['sh', '-c', script], {
+        cwd: process.cwd(),
+        onOutput: (stream, text) => {
+          heard[stream] += text;
+          if (heard.stdout === 'one\n') writeFileSync(ack, '');
+        },
+      });
+      expect(heard).toEqual({ stdout: 'one\nthree', stderr: 'two\n' });
+      expect([result.stdout, result.stderr]).toEqual([heard.stdout, heard.stderr]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 10_000);
 });

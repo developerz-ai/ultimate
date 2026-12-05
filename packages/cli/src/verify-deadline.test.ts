@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import type { ExecResult, Runner } from './exec';
 import { exec } from './exec';
-import { psProcesses } from './process-listing';
+import { procfsProcesses, psProcesses } from './process-listing';
 import {
   guardStep,
   killTagged,
@@ -129,13 +129,19 @@ describe('guardStep', () => {
     const child = await pid;
     expect(await taggedSoon(() => tagged(outer))).toEqual([child]);
     // Its parent read before the kill: the one fact that ties a killed worker to its own run. And
-    // the caller hears the first signal coming once, after the listing, while the child still lives.
-    const signalling: boolean[] = [];
-    const killed = await killTagged(outer, undefined, undefined, () => {
-      signalling.push(alive(child));
+    // the caller hears the first signal coming once, AFTER the listing (a crash printed while the
+    // table was read is not the kill's), while the child still lives.
+    const order: string[] = [];
+    const list = async () => {
+      order.push('listed');
+      return (await procfsProcesses(STEP_TAG_ENV)) ?? (await psProcesses());
+    };
+    const killed = await killTagged(outer, list, undefined, () => {
+      order.push(alive(child) ? 'signalling a live child' : 'signalling a dead one');
     });
     expect(killed).toEqual([{ pid: child, command: 'sleep 20', parent: process.pid }]);
-    expect(signalling).toEqual([true]);
+    expect(order.slice(0, 2)).toEqual(['listed', 'signalling a live child']);
+    expect(order.filter((step) => step.startsWith('signalling'))).toHaveLength(1);
     expect((await running).ok).toBe(false);
   });
 });
