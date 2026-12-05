@@ -36,6 +36,9 @@ describe('McpCatalogToolDuplicateError code-shaped fix', () => {
     expect(error.fix).toContain('\\u003c/script>');
     expect(error.fix).toContain('\\u2028');
     expect(error.fix).toContain('\\u2029');
+    const renderedName = error.fix.split('now called ')[1]?.split('; x mcp tools')[0] ?? '';
+    expect(renderedName).toBe('"\\u003c/script>\\u003cimg src=x>\\u2028\\u2029\\"\\\\"');
+    expect(JSON.parse(renderedName)).toBe(HOSTILE);
     // Authored prose markers are untouched, and the fix stays one instruction line.
     expect(error.fix).toContain("name: '<unique-name>'");
     expect(error.fix).toContain('now called "');
