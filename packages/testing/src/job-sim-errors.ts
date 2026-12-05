@@ -36,7 +36,7 @@ export function crashEffectPlace(where: {
     const step = renderCauseValue(where.inside);
     return {
       place: `it runs inside step ${step}, whose body runs again until the step completes`,
-      remedy: `make the body of step ${step} idempotent: key its external call on \`\${jobId}:${where.inside}\`, or move the effect into a step of its own`,
+      remedy: `make the body of step ${step} idempotent: key its external call on \`\${jobId}:<step>\`, or move the effect into a step of its own`,
     };
   }
   const at =

@@ -3,6 +3,20 @@
 import { describe, expect, test } from 'bun:test';
 import { renderDrawnInput, renderExerciseKey, sampleGapBinding } from './exercise-hint';
 
+const parse = new Bun.Transpiler({ loader: 'ts' });
+
+/** Keys that would break a generated literal if a renderer left them raw. */
+const hostileKeys = [
+  '<',
+  '</script>',
+  '\u2028',
+  '\u2029',
+  '"quoted"',
+  'back\\slash',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is source text, not a template.
+  '${injected}',
+];
+
 describe('renderDrawnInput', () => {
   test('the bare spread when nothing is owed', () => {
     expect(renderDrawnInput([])).toBe('(drawn) => ({ ...drawn })');
@@ -35,6 +49,42 @@ describe('renderExerciseKey', () => {
   test('an identifier bare, anything else quoted', () => {
     expect(renderExerciseKey('publishPost')).toBe('publishPost');
     expect(renderExerciseKey('a b')).toBe('"a b"');
+  });
+
+  test('hostile keys stay quoted literals that parse and decode to the original key', () => {
+    for (const key of hostileKeys) {
+      const literal = renderExerciseKey(key);
+      expect(() => parse.transformSync(`const entries = { ${literal}: 1 };`)).not.toThrow();
+      expect(JSON.parse(literal)).toBe(key);
+      expect(literal).not.toContain('<');
+      expect(literal).not.toContain('\u2028');
+      expect(literal).not.toContain('\u2029');
+    }
+  });
+
+  test('a key that is an identifier is passed through, never quoted', () => {
+    expect(renderExerciseKey('a$b_1')).toBe('a$b_1');
+  });
+});
+
+describe('renderDrawnInput, hostile keys', () => {
+  test('a top-level key and a computed member key render as parseable, escaped literals', () => {
+    // The placeholder is author text and stays `<x>`; only the key is app data. Strip the
+    // placeholder before checking that no raw dangerous character came from the key.
+    const withoutPlaceholder = (text: string): string => text.replaceAll('"<x>"', 'P');
+    for (const key of hostileKeys) {
+      const top = renderDrawnInput([{ path: key, placeholder: '<x>' }]);
+      expect(() => parse.transformSync(`const input = ${top};`)).not.toThrow();
+      expect(withoutPlaceholder(top)).not.toContain('<');
+      expect(withoutPlaceholder(top)).not.toContain('\u2028');
+      expect(withoutPlaceholder(top)).not.toContain('\u2029');
+
+      const nested = renderDrawnInput([{ path: `a.${key}`, placeholder: '<x>' }]);
+      expect(() => parse.transformSync(`const input = ${nested};`)).not.toThrow();
+      expect(withoutPlaceholder(nested)).not.toContain('<');
+      expect(withoutPlaceholder(nested)).not.toContain('\u2028');
+      expect(withoutPlaceholder(nested)).not.toContain('\u2029');
+    }
   });
 });
 

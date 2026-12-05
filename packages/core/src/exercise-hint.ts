@@ -26,15 +26,21 @@ export function sampleGapBinding(path: string, described: string): DrawnBinding 
   return { path: path === SAMPLE_ROOT ? '' : path, placeholder: `<${asked}>` };
 }
 
-/** A property key as source: bare when it is an identifier, a JSON string otherwise. */
+/** A quoted property key as source. The renderer escapes `<` and the line separators so a key
+ * cannot close a script or break the generated program. */
+const codeKey = (key: string): string => renderFixLiteral(key, '"<key>"');
+
+/** A property key as source: bare when it is an identifier, an escaped string literal otherwise. */
 export const renderExerciseKey = (key: string): string =>
-  IDENTIFIER.test(key) ? key : JSON.stringify(key);
+  IDENTIFIER.test(key) ? key : codeKey(key);
 
 interface Tree {
   readonly leaves: Map<string, string | Tree>;
 }
 
-const placeholderOf = (text: string): string => renderFixLiteral(text, '"<a value>"');
+// A placeholder is AUTHOR text, not app data: its `<…>` is the point of the hint, so it stays as
+// written. Only values supplied by the app go through the escaped renderer.
+const placeholderOf = (text: string): string => JSON.stringify(text);
 
 function insert(tree: Tree, parts: readonly string[], placeholder: string): void {
   const [head, ...rest] = parts;
@@ -52,7 +58,7 @@ function insert(tree: Tree, parts: readonly string[], placeholder: string): void
 /** `drawn.a`, then `(drawn.a as Record<string, unknown>).b`: each step typechecks as pasted. */
 const member = (access: string, key: string): string => {
   const on = access === 'drawn' ? access : `(${access} as Record<string, unknown>)`;
-  return IDENTIFIER.test(key) ? `${on}.${key}` : `${on}[${JSON.stringify(key)}]`;
+  return IDENTIFIER.test(key) ? `${on}.${key}` : `${on}[${codeKey(key)}]`;
 };
 
 function renderTree(tree: Tree, access: string): string {

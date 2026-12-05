@@ -229,7 +229,11 @@ describe('unit · exercise findings', () => {
     const [finding] = exerciseFindings([inside]);
     expect(finding?.cause).toContain('inside step "fetch"');
     expect(finding?.cause).not.toContain('outside every step');
-    expect(finding?.fix).toContain('jobId}:fetch');
+    expect(finding?.fix).toContain('make the body of step "fetch" idempotent');
+    // The fix leaves the step name as a literal in the key it suggests: the placeholder is `<step>`,
+    // not the real name, because a pasted find/replace is what the reader is being asked to do.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the fix prints the key template verbatim.
+    expect(finding?.fix).toContain('`${jobId}:<step>`');
   });
 
   // A 5xx carried only its code: every one had to be reproduced by hand to read its cause.

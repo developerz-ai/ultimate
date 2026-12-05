@@ -3,7 +3,7 @@
 // id field's seeded row — so pasting it compiles and holds no value that changes from run to run.
 
 import type { Actor } from '@ultimat3/core';
-import { renderExerciseKey } from '@ultimat3/core';
+import { renderExerciseKey, renderFixLiteral } from '@ultimat3/core';
 import type { ExerciseOverride } from './define-exercise';
 import type { IdLookup } from './exercise-input';
 
@@ -38,8 +38,8 @@ export interface OverrideHint {
 /** What an id field the pass could not bind is left as: a string, so the line still compiles. */
 export const UNBOUND_ID = '<a real id>';
 
-/** A string literal by `JSON.stringify`: a newline, a quote, a backslash each escaped right. */
-const quoted = (text: string): string => JSON.stringify(text);
+/** A string literal safe to paste as source: even `<` and the line separators cannot break it. */
+const quoted = (text: string): string => renderFixLiteral(text, UNBOUND_ID);
 const list = (items: readonly string[]): string => `[${items.map(quoted).join(', ')}]`;
 
 function actorSource(actor: OverrideActor): string {

@@ -4,7 +4,12 @@
 // alone (`exercise-job-run.ts`): what it queues is left queued, as an action's is.
 
 import type { Actor } from '@ultimat3/core';
-import { renderCauseValue, renderFixShellArg, UltimateError } from '@ultimat3/core';
+import {
+  renderCauseValue,
+  renderFixLiteral,
+  renderFixShellArg,
+  UltimateError,
+} from '@ultimat3/core';
 import type { ExerciseRequestOption } from '@ultimat3/http';
 import type { AnyJobHandle, JobExecution } from '@ultimat3/jobs';
 import { registeredJobs } from '@ultimat3/jobs';
@@ -55,7 +60,7 @@ export function fixedTenant(name: string, declared: string | undefined) {
   return {
     code: 'X_JOB_TENANT_MISMATCH',
     reason: `its tenant(input) answers ${org} whatever its input carries, so it cannot run in the fresh tenant the pass seeded for it`,
-    fix: `tenant: (input) => input.orgId   # in job({ name: ${JSON.stringify(name)} })'s declaration: the org as input, so every enqueuer — this pass too — names it; then: x exercise ${renderFixShellArg(name, '<name>')} --json`,
+    fix: `tenant: (input) => input.orgId   # in job({ name: ${renderFixLiteral(name, '<job>')} })'s declaration: the org as input, so every enqueuer — this pass too — names it; then: x exercise ${renderFixShellArg(name, '<name>')} --json`,
   };
 }
 
