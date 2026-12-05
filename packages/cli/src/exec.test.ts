@@ -92,3 +92,20 @@ describe('unit · the pid at spawn', () => {
     expect(pids).toEqual([Number(result.stdout.trim())]);
   });
 });
+
+describe('unit · output as it arrives', () => {
+  test('onOutput hears every piece of each stream, which add up to what the run returns', async () => {
+    const heard = { stdout: '', stderr: '' };
+    const result = await exec(
+      ['sh', '-c', 'printf "one\\n"; printf "two\\n" >&2; printf "three"'],
+      {
+        cwd: process.cwd(),
+        onOutput: (stream, text) => {
+          heard[stream] += text;
+        },
+      },
+    );
+    expect(heard).toEqual({ stdout: 'one\nthree', stderr: 'two\n' });
+    expect([result.stdout, result.stderr]).toEqual([heard.stdout, heard.stderr]);
+  });
+});

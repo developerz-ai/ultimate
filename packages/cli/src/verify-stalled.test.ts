@@ -67,7 +67,7 @@ describe('stalledRun · a parallel run', () => {
     const run = stalledRun({
       command: PARALLEL,
       output: `${printed(...FILES)}\n${crash('packages/a/src/b.test.ts')}`,
-      stoppedWorkers: 1,
+      gateStops: ['packages/a/src/b.test.ts'],
     });
     expect(run).toEqual({
       command: 'bun test --parallel=3 --update-timings',
@@ -81,7 +81,9 @@ describe('stalledRun · a parallel run', () => {
     const command = ['bun', 'test', '--parallel=3', 'packages/ai/src/hive.test.ts', ACTIONS_FILE];
     // As bun 1.4.0 prints a killed worker's file under GITHUB_ACTIONS (probed).
     const output = `${ACTIONS_EXCERPT}\n::group::${ACTIONS_FILE}:\n${crash(ACTIONS_FILE)}\n\n::endgroup::\n`;
-    expect(stalledRun({ command, output, stoppedWorkers: 1 })?.stuck).toEqual([ACTIONS_FILE]);
+    expect(stalledRun({ command, output, gateStops: [ACTIONS_FILE] })?.stuck).toEqual([
+      ACTIONS_FILE,
+    ]);
   });
 
   test('a header alone names nothing — a file stuck in its second test already has one', () => {
@@ -112,7 +114,7 @@ describe('stalledRun · a parallel run', () => {
     const run = stalledRun({
       command: ['bun', 'test', '--parallel=3', ...files],
       output,
-      stoppedWorkers: 1,
+      gateStops: [hung],
     });
     expect(run?.files).toBe(300);
     expect(run?.stuck).toEqual([hung]);
@@ -121,7 +123,7 @@ describe('stalledRun · a parallel run', () => {
   test('a failures-only reporter (CLAUDECODE, AGENT, REPL_ID) still prints the crash line', () => {
     const output = `bun test v1.4.0 (34cbb9a40) 3x PARALLEL\n\ntla.test.ts:\n${crash('tla.test.ts')}\n`;
     const command = ['bun', 'test', '--parallel=3', './tla.test.ts'];
-    const run = stalledRun({ command, output, stoppedWorkers: 1 });
+    const run = stalledRun({ command, output, gateStops: ['tla.test.ts'] });
     // Named as it was handed in, so the fix reruns the same argument.
     expect(run?.stuck).toEqual(['./tla.test.ts']);
   });
@@ -129,14 +131,15 @@ describe('stalledRun · a parallel run', () => {
   test('three busy workers are three files, each named once', () => {
     const [a = '', b = '', , d = ''] = FILES;
     const output = [a, b, b, d].map(crash).join('\n');
-    expect(stalledRun({ command: PARALLEL, output, stoppedWorkers: 4 })?.stuck).toEqual([a, b, d]);
+    const gateStops = [a, b, d];
+    expect(stalledRun({ command: PARALLEL, output, gateStops })?.stuck).toEqual([a, b, d]);
   });
 
   test('only the gate’s own stops are named: an earlier SIGKILL is the run’s own crash', () => {
     const [a = '', b = '', c = '', d = ''] = FILES;
     // An OOM kill of c's worker before the deadline, then the gate stopping the two still running.
     const output = `${crash(c)}\n${printed(a)}\n${crash(b)}\n${crash(d)}`;
-    expect(stalledRun({ command: PARALLEL, output, stoppedWorkers: 2 })?.stuck).toEqual([b, d]);
+    expect(stalledRun({ command: PARALLEL, output, gateStops: [b, d] })?.stuck).toEqual([b, d]);
     // No worker the gate stopped is no stop of its own: every SIGKILL line is the run's.
     expect(stalledRun({ command: PARALLEL, output })?.stuck).toEqual([]);
   });
@@ -189,7 +192,7 @@ describe('stepTimeoutFinding', () => {
           {
             command: PARALLEL,
             output: `${printed(...FILES)}\n${crash(FILES[1] as string)}`,
-            stoppedWorkers: 1,
+            gateStops: [FILES[1] as string],
           },
         ],
       }),
@@ -234,7 +237,7 @@ describe('stepTimeoutFinding', () => {
           {
             command: ['bun', 'test', '--parallel=2', file],
             output: crash(file),
-            stoppedWorkers: 1,
+            gateStops: [file],
           },
         ],
       }),
@@ -253,7 +256,7 @@ describe('stepTimeoutFinding', () => {
           {
             command: ['bun', 'test', '--parallel=2', hostile],
             output: crash(hostile),
-            stoppedWorkers: 1,
+            gateStops: [hostile],
           },
         ],
       }),
@@ -331,7 +334,7 @@ describe('stepTimeoutFinding', () => {
             command: PARALLEL,
             output: `${printed(...FILES)}\n${crash(FILES[0] as string)}\n${crash(FILES[2] as string)}`,
             runningMs: 60_000,
-            stoppedWorkers: 2,
+            gateStops: [FILES[0] as string, FILES[2] as string],
           },
         ],
       },
@@ -400,8 +403,8 @@ describe('stepTimeoutFinding', () => {
     const own = `${assertion}\n${otherCrash}\n${crash(oom)}`;
     const exp = expiry({
       inFlight: [
-        { command: PARALLEL, output: `${own}\n${crash(killed)}`, stoppedWorkers: 1 },
-        { command: ['other-tool'], output: crash(killed), stoppedWorkers: 1 },
+        { command: PARALLEL, output: `${own}\n${crash(killed)}`, gateStops: [killed] },
+        { command: ['other-tool'], output: crash(killed), gateStops: [killed] },
       ],
     });
     const deadline = { ms: 480_000, declaredMs: 480_000 };

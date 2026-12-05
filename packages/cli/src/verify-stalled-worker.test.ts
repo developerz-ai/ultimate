@@ -94,35 +94,29 @@ describe('against a real bun test', () => {
 
 /**
  * A worker SIGKILLed before the deadline (here by its own test; in CI, the OOM killer) prints the
- * very line a gate stop does. Only the worker the guard itself killed, read by parent pid, is the
- * gate's: the earlier crash keeps bun's own words and is neither interrupted nor a hang lead.
+ * very line a gate stop does. Only a line printed after the guard's kill, for a worker it found
+ * alive under this run, is the gate's: the earlier crash keeps bun's own words and is neither
+ * interrupted nor a hang lead. The guard expires only once the coordinator has printed that
+ * earlier crash, so a slow machine cannot reorder the two.
  */
 test('a worker killed before the deadline is the run’s own crash, not the gate’s stop', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ultimate-verify-oom-'));
   try {
-    const died = join(root, 'died');
     const marker = join(root, 'spinning');
     await Bun.write(
       join(root, 'oom.test.ts'),
       [
-        "import { writeFileSync } from 'node:fs';",
         "import { test } from 'bun:test';",
-        "test('is killed', () => {",
-        `  writeFileSync(${JSON.stringify(died)}, '');`,
-        "  process.kill(process.pid, 'SIGKILL');",
-        '});',
+        "test('is killed', () => process.kill(process.pid, 'SIGKILL'));",
         '',
       ].join('\n'),
     );
     await Bun.write(
       join(root, 'stuck.test.ts'),
       [
-        "import { existsSync, writeFileSync } from 'node:fs';",
+        "import { writeFileSync } from 'node:fs';",
         "import { test } from 'bun:test';",
-        "test('spins once the other worker is dead', async () => {",
-        `  while (!existsSync(${JSON.stringify(died)})) await Bun.sleep(10);`,
-        // Long enough for the coordinator to have printed the first crash before this one spins.
-        '  await Bun.sleep(500);',
+        "test('spins', () => {",
         `  writeFileSync(${JSON.stringify(marker)}, '');`,
         '  for (;;) {}',
         '});',
@@ -132,11 +126,20 @@ test('a worker killed before the deadline is the run’s own crash, not the gate
     const guard = guardStep(exec, `oom@${crypto.randomUUID()}`, {});
     const files = ['oom.test.ts', 'stuck.test.ts'];
     const env = { CLAUDECODE: undefined, AGENT: undefined, REPL_ID: undefined };
-    const running = guard.runner(['bun', 'test', '--parallel=2', ...files], { cwd: root, env });
-    for (let i = 0; i < 2_400 && !(await Bun.file(marker).exists()); i += 1)
-      // real-clock: a `bun test` worker, another process, writes the marker on its own time
+    let seen = '';
+    const running = guard.runner(['bun', 'test', '--parallel=2', ...files], {
+      cwd: root,
+      env,
+      onOutput: (_stream, text) => {
+        seen += text;
+      },
+    });
+    const ready = async (): Promise<boolean> =>
+      seen.includes('✗ oom.test.ts (worker crashed: SIGKILL)') && (await Bun.file(marker).exists());
+    for (let i = 0; i < 2_400 && !(await ready()); i += 1)
+      // real-clock: a `bun test` worker, another process, crashes and spins on its own time
       await Bun.sleep(25);
-    expect(await Bun.file(marker).exists()).toBe(true);
+    expect(await ready()).toBe(true);
     const expiry = await guard.expire();
     await running;
     const finding = stepTimeoutFinding('unit', { ms: 1, declaredMs: 1 }, expiry, 'x verify');

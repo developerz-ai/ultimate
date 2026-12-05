@@ -16,6 +16,7 @@ import {
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
+import { workerStopPath } from './verify-worker-stops';
 
 /**
  * One `bun test` the step was waiting on, read against what it printed as it was stopped. A `type`,
@@ -57,24 +58,21 @@ export type StepTimeoutMeta = {
   readonly finished: StepProgress;
 };
 
-/**
- * What a `--parallel` coordinator prints for the file a killed worker was holding. The guard kills
- * the workers first for exactly this line (`verify-deadline.ts`); it is bun's own statement of
- * what was in flight, and it is printed in every reporter mode.
- */
-const WORKER_STOP = /^\s*✗ (.+) \(worker crashed: SIGKILL\)$/;
-
 const PARALLEL = '--parallel=';
 
 /**
- * Which of a run's lines are the gate's worker stops: its LAST `stoppedWorkers` SIGKILL lines, the
- * count the guard read from the workers' parent pid. The kill comes last and the coordinator
- * prints each crash as it happens, so any earlier one — an OOM kill, a test killing its own
- * worker — is the run's own crash: kept as printed, and named neither interrupted nor stuck.
+ * The lines of a run that are the gate's own worker stops: for each file the guard confirmed it
+ * stopped (`InFlightRun.gateStops`), the LAST worker-stop line naming it. Every other
+ * `worker crashed: SIGKILL` line — an OOM kill, a test killing its own worker — is the run's own
+ * crash: kept as printed, and named neither interrupted nor stuck.
  */
-const gateStopLines = (lines: readonly string[], stopped = 0): ReadonlySet<number> => {
-  const all = lines.flatMap((line, at) => (WORKER_STOP.test(line.trimEnd()) ? [at] : []));
-  return new Set(stopped <= 0 ? [] : all.slice(-stopped));
+const gateStopLines = (lines: readonly string[], stops: readonly string[] = []): Set<number> => {
+  const found = new Set<number>();
+  for (const path of new Set(stops)) {
+    const at = lines.findLastIndex((line) => workerStopPath(line) === path);
+    if (at >= 0) found.add(at);
+  }
+  return found;
 };
 
 const bare = (path: string): string => (path.startsWith('./') ? path.slice(2) : path);
@@ -117,9 +115,9 @@ export function stalledRun(run: InFlightRun): StalledRun | undefined {
     };
   }
   const files = rest.filter((arg) => !arg.startsWith('--'));
-  const stops = gateStopLines(lines, run.stoppedWorkers);
-  const crashed = [...stops].flatMap((at) => {
-    const path = WORKER_STOP.exec(lines[at] ?? '')?.[1];
+  const stops = [...gateStopLines(lines, run.gateStops)].sort((x, y) => x - y);
+  const crashed = stops.flatMap((at) => {
+    const path = workerStopPath(lines[at] ?? '');
     // As the caller handed it in, so the `fix:` reruns the very argument the run was given.
     return path === undefined ? [] : [files.find((file) => bare(file) === bare(path)) ?? path];
   });
@@ -166,12 +164,10 @@ const stoppedOutput = (run: InFlightRun): string => {
   const text = run.output ?? '';
   if (!isBunTest(run.command) || !run.command.some((arg) => arg.startsWith(PARALLEL))) return text;
   const lines = text.split('\n');
-  const stops = gateStopLines(lines, run.stoppedWorkers);
+  const stops = gateStopLines(lines, run.gateStops);
   return lines
     .map((line, at) =>
-      stops.has(at)
-        ? line.trimEnd().replace(WORKER_STOP, 'interrupted worker (SIGKILL): $1')
-        : line,
+      stops.has(at) ? `interrupted worker (SIGKILL): ${workerStopPath(line) ?? ''}` : line,
     )
     .join('\n');
 };

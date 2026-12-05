@@ -1,11 +1,11 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import type { ExecResult, Runner } from './exec';
 import { exec } from './exec';
+import { psProcesses } from './process-listing';
 import {
   guardStep,
   killTagged,
   killTrees,
-  psProcesses,
   raceDeadline,
   STEP_TAG_ENV,
   taggedPids,
@@ -147,7 +147,10 @@ describe('where there is no procfs', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const found = [await pid];
     expect(await taggedSoon(async () => taggedPids(await psProcesses(), tag))).toEqual(found);
-    expect(await killTagged(tag, psProcesses)).toHaveLength(1);
+    // The parent rides in the same listing — no `ps` per pid between it and the signal.
+    expect(await killTagged(tag, psProcesses)).toEqual([
+      { pid: found[0] as number, command: 'sleep 20', parent: process.pid },
+    ]);
     expect((await running).ok).toBe(false);
     expect(await goneSoon(found)).toBe(true);
   });
