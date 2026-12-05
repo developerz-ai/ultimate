@@ -40,6 +40,31 @@ describe('top-level declarations', () => {
     expect(found.size).toBe(0);
   });
 
+  test('declaration-shaped executable markup inside data is not a declaration', () => {
+    const found = declarationsIn(
+      [
+        "const fixture = '<script>",
+        'export function createInjected(input: Input): Injected {}',
+        "</script>';",
+        'export function realFactory(input: Input): Factory {}',
+      ].join('\n'),
+    );
+    expect([...found.keys()]).toEqual(['fixture', 'realFactory']);
+    expect(found.get('createInjected')).toBeUndefined();
+    expect(found.get('realFactory')?.returns).toBe('Factory');
+  });
+
+  test('unterminated executable markup inside data is not a declaration', () => {
+    const found = declarationsIn(
+      [
+        "const fixture = '<script>",
+        'export function createInjected(input: Input): Injected {}',
+      ].join('\n'),
+    );
+    expect([...found.keys()]).toEqual(['fixture']);
+    expect(found.get('createInjected')).toBeUndefined();
+  });
+
   test('a class records what it implements, generics and an extends clause skipped', () => {
     const found = declarationsIn(
       [
