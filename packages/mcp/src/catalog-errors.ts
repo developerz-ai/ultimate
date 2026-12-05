@@ -2,9 +2,22 @@
 // (`defineAppMcp({ tenant })`). Codes and titles are registered in `errors.ts` with the rest of the
 // package's; these classes sit apart so that file stays under the size ceiling.
 //
-// A runtime name came out of a row, so it is rendered (`renderCauseValue`/`renderFixLiteral`), never spliced.
+// A runtime name came out of a row, so the cause renders it as prose and the code-shaped `fix:`
+// renders then escapes it before interpolation. Never a raw splice.
 
 import { renderCauseValue, renderFixLiteral, renderThrowable, UltimateError } from '@ultimat3/core';
+
+// `renderFixLiteral` quotes a string with `JSON.stringify`, which leaves `<` and the two line
+// separators raw, so a runtime name can still alter the code-shaped `fix:` text. Escape them,
+// the `literalOf` idiom from scraping/cdp-download.ts:86. The placeholder is authored prose,
+// never catalog data, so a non-string keeps its placeholder unchanged.
+const codeFixLiteral = (value: unknown, placeholder: string): string =>
+  typeof value === 'string'
+    ? renderFixLiteral(value, placeholder)
+        .replaceAll('<', '\\u003c')
+        .replaceAll('\u2028', '\\u2028')
+        .replaceAll('\u2029', '\\u2029')
+    : placeholder;
 
 /** Where a name the resolved catalog collided with came from. */
 export type McpCatalogNameSource =
@@ -29,7 +42,7 @@ export class McpCatalogToolDuplicateError extends UltimateError {
     super({
       code: 'X_MCP_CATALOG_TOOL_DUPLICATE',
       cause: `the catalog resolved a ${input.kind} named ${renderCauseValue(input.name)}, and ${input.first} already answers to that name`,
-      fix: `defineAppMcp({ catalog: (caller) => ({ tools: [runtimeTool({ name: '<unique-name>', … })] }) }) — rename the runtime ${input.kind} now called ${renderFixLiteral(input.name, '<its name>')}; x mcp tools --json lists the static names`,
+      fix: `defineAppMcp({ catalog: (caller) => ({ tools: [runtimeTool({ name: '<unique-name>', … })] }) }) — rename the runtime ${input.kind} now called ${codeFixLiteral(input.name, '<its name>')}; x mcp tools --json lists the static names`,
     });
   }
 }
