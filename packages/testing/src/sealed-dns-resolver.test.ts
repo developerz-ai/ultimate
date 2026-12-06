@@ -46,9 +46,15 @@ describe(testName('unit', 'sealed dns resolver'), () => {
       (cb) => resolver.resolve4(HOST, cb),
       (cb) => resolver.resolve6(HOST, cb),
       (cb) => resolver.resolveAny(HOST, cb),
+      (cb) => resolver.resolveCaa(HOST, cb),
+      (cb) => resolver.resolveCname(HOST, cb),
       (cb) => resolver.resolveMx(HOST, cb),
+      (cb) => resolver.resolveNaptr(HOST, cb),
       (cb) => resolver.resolveNs(HOST, cb),
+      (cb) => resolver.resolvePtr(HOST, cb),
       (cb) => resolver.resolveSoa(HOST, cb),
+      (cb) => resolver.resolveSrv(HOST, cb),
+      (cb) => resolver.resolveTxt(HOST, cb),
       (cb) => resolver.reverse('8.8.4.4', cb),
     ];
     for (const call of calls) expect(await codeOf(viaCallback(call))).toBe('X_TEST_NETWORK_SEALED');
@@ -56,10 +62,24 @@ describe(testName('unit', 'sealed dns resolver'), () => {
 
   test('the promise Resolver refuses an unmocked name, by either spelling', async () => {
     for (const resolver of [new PromiseResolver(), new nodeDns.promises.Resolver()]) {
-      expect(await codeOf(resolver.resolve4(HOST))).toBe('X_TEST_NETWORK_SEALED');
-      expect(await codeOf(resolver.resolve(HOST, 'MX'))).toBe('X_TEST_NETWORK_SEALED');
-      expect(await codeOf(resolver.resolveTxt(HOST))).toBe('X_TEST_NETWORK_SEALED');
-      expect(await codeOf(resolver.reverse('8.8.4.4'))).toBe('X_TEST_NETWORK_SEALED');
+      const calls = [
+        () => resolver.resolve(HOST),
+        () => resolver.resolve(HOST, 'MX'),
+        () => resolver.resolve4(HOST),
+        () => resolver.resolve6(HOST),
+        () => resolver.resolveAny(HOST),
+        () => resolver.resolveCaa(HOST),
+        () => resolver.resolveCname(HOST),
+        () => resolver.resolveMx(HOST),
+        () => resolver.resolveNaptr(HOST),
+        () => resolver.resolveNs(HOST),
+        () => resolver.resolvePtr(HOST),
+        () => resolver.resolveSoa(HOST),
+        () => resolver.resolveSrv(HOST),
+        () => resolver.resolveTxt(HOST),
+        () => resolver.reverse('8.8.4.4'),
+      ];
+      for (const call of calls) expect(await codeOf(call())).toBe('X_TEST_NETWORK_SEALED');
     }
   });
 
@@ -70,6 +90,17 @@ describe(testName('unit', 'sealed dns resolver'), () => {
       MOCKED_HOST_ADDRESS,
     ]);
     const promised = new PromiseResolver();
+    const ttl = [{ address: MOCKED_HOST_ADDRESS, ttl: 0 }];
+    expect(await promised.resolve4('vendor.example', { ttl: true })).toEqual(ttl);
+    expect(
+      await viaCallback((cb) => resolver.resolve4('vendor.example', { ttl: true }, cb)),
+    ).toEqual(ttl);
+    expect(await viaCallback((cb) => resolver.resolve('vendor.example', 'ANY', cb))).toEqual([
+      { type: 'A', address: MOCKED_HOST_ADDRESS, ttl: 0 },
+    ]);
+    expect(await codeOf(viaCallback((cb) => resolver.resolveTxt('vendor.example', cb)))).toBe(
+      'X_TEST_NETWORK_SEALED',
+    );
     expect(await promised.resolve('vendor.example')).toEqual([MOCKED_HOST_ADDRESS]);
     expect(await promised.resolveAny('vendor.example')).toEqual([
       { type: 'A', address: MOCKED_HOST_ADDRESS, ttl: 0 },

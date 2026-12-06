@@ -41,6 +41,7 @@ import { crc32, writeU32 } from './png-bytes';
 import { decodeImage, encodeImage } from './png-pixels';
 import { IMAGE_FORMATS, probeImage } from './probe';
 import { blankRaster, MAX_IMAGE_PIXELS, type Raster } from './raster';
+import { bunImage } from './transform-inline';
 
 interface Failure {
   readonly code: string;
@@ -329,15 +330,16 @@ describe('transformImageBytes', () => {
   });
 
   test('the composite path is WRITTEN by libspng, not by the raw seam it transports through', async () => {
-    const out = await transformImageBytes(encodeImage(solid(64, 64, 255)), {
+    const out = await transformImageBytes(fixtureBytes(PNG_GRADIENT_32X24), {
       width: 64,
       height: 64,
       padding: 0.1,
       format: 'png',
     });
-    // Same pixels through `png-pixels.ts` (filter 0) are strictly more bytes. Returning the
-    // transport encoding would ship every PWA icon 1.2-1.8x larger than it needs to be.
-    expect(out.length).toBeLessThan(encodeImage(decodeImage(out)).length);
+    // Compare writers on the same pixels, regardless of which PNG compresses better.
+    const raw = encodeImage(decodeImage(out));
+    expect(out).not.toEqual(raw);
+    expect(out).toEqual(await bunImage(raw).png().bytes());
   });
 
   test('backend is pinned to the static codecs, so the bytes do not depend on the OS', async () => {
@@ -399,12 +401,10 @@ describe('dataUrl', () => {
   });
 
   test('an image larger than one chunk does not overflow the argument stack', () => {
-    // The chunked base64 exists for exactly this: `String.fromCharCode(...bytes)` spread over a
-    // whole photograph throws RangeError, and a photograph is the normal case. Noise, because a
-    // flat colour deflates to a couple of kilobytes and would never reach the chunk boundary.
-    const bytes = encodeImage(noise(400, 400));
-    expect(bytes.length).toBeGreaterThan(0x8000);
-    expect([...bytesOfDataUrl(dataUrl(bytes, 'png'))]).toEqual([...bytes]);
+    // A million arguments exceed the stack limit; the extra byte exercises the partial final chunk.
+    const bytes = new Uint8Array(1024 * 1024 + 1);
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = (i ^ (i >>> 15)) & 0xff;
+    expect(bytesOfDataUrl(dataUrl(bytes, 'png'))).toEqual(bytes);
   });
 });
 

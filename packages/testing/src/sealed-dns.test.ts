@@ -43,8 +43,12 @@ describe(testName('unit', 'sealed dns'), () => {
     expect((await Bun.dns.lookup('vendor.example')).map((one) => one.address)).toEqual([
       MOCKED_HOST_ADDRESS,
     ]);
+    expect(await nodeDns.promises.resolve4('vendor.example')).toEqual([MOCKED_HOST_ADDRESS]);
     expect(await nodeLookup('vendor.example')).toBe(MOCKED_HOST_ADDRESS);
-    expect((await nodeDns.promises.lookup('vendor.example')).address).toBe(MOCKED_HOST_ADDRESS);
+    expect(await nodeDns.promises.lookup('vendor.example')).toEqual({
+      address: MOCKED_HOST_ADDRESS,
+      family: 4,
+    });
   });
 
   test('a regex mock names its host too', async () => {
@@ -66,6 +70,9 @@ describe(testName('unit', 'sealed dns'), () => {
     expect(bun.fix).toContain("mockFetch('https://unmocked.example/*'");
     expect((await refusal(nodeLookup('unmocked.example'))).code).toBe('X_TEST_NETWORK_SEALED');
     expect((await refusal(nodeDns.promises.lookup('unmocked.example'))).code).toBe(
+      'X_TEST_NETWORK_SEALED',
+    );
+    expect((await refusal(nodeDns.promises.resolve4('unmocked.example'))).code).toBe(
       'X_TEST_NETWORK_SEALED',
     );
   });

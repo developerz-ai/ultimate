@@ -32,6 +32,15 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
+  ...[
+    '.github/workflows/ci.yml',
+    'packages/cli/src/templates/scaffold-container.ts',
+    'packages/cli/src/templates/github/ci.yml.ts',
+  ].map((template) => ({
+    template,
+    since: '31.63.3',
+    none: 'new scaffolds pin Bun 1.4.4; an existing app keeps the Bun version and image digest it chose, and updating its runtime is an app-owned compatibility decision, so x upgrade leaves it unchanged',
+  })),
   {
     template: 'biome.json',
     since: '31.57.0',
@@ -458,14 +467,9 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     since: '31.53.0',
     none: "the offline shape's /posts budget moves 156kb → 157kb for a new app: the page boot keeps the live cursor's sig (+253 B, #1280). An existing app keeps its own budget; one that lands over it gets X_BUDGET_EXCEEDED naming the measured bytes, and raises its budget there with the reason",
   },
-  {
-    template: 'docker/docker-compose.dev.yml',
+  ...['docker/docker-compose.dev.yml', 'docker/docker-compose.test.yml'].map((template) => ({
+    template,
     since: '31.57.0',
-    none: 'new dev stacks use Versity Gateway v1.11.0; the app still speaks the same S3 API to existing v1.10.0 stacks, so their Compose files keep their pins',
-  },
-  {
-    template: 'docker/docker-compose.test.yml',
-    since: '31.57.0',
-    none: 'new test stacks use Versity Gateway v1.11.0; existing v1.10.0 stacks still serve the same S3 test API with the same bucket bootstrap, so no image rewrite is required',
-  },
+    none: 'x new moves versity/versitygw from v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316 to v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5; existing stacks serve the same S3 API with the old pin, so x upgrade leaves their image choice alone',
+  })),
 ];

@@ -1,7 +1,5 @@
-// The resolver half of the sealed network: every `Bun.dns` resolution function, which is the ROOT
-// every `node:dns` module function calls at call time — so a named import bound before the seal is
-// sealed too (`sealed-dns-paths.test.ts`). `Resolver` instances: `sealed-dns-resolver.ts`. WHAT a
-// name resolves to is `sealed-network.ts`'s one gate, handed in.
+// Seal Bun's DNS methods in place so wrappers holding the DNS object see the current gate.
+// Captured node module bindings are exercised separately in sealed-dns-paths.test.ts.
 
 import { installResolverSeal } from './sealed-dns-resolver';
 
@@ -34,6 +32,8 @@ const shaped = (query: string, addresses: readonly string[]): unknown[] =>
 const BUN_QUERIES: Readonly<Record<string, (args: readonly unknown[]) => string>> = {
   lookup: () => 'LOOKUP',
   resolve: (args) => (typeof args[1] === 'string' ? args[1].toUpperCase() : 'A'),
+  resolve4: () => 'A',
+  resolve6: () => 'AAAA',
   resolveAny: () => 'ANY',
   resolveCaa: () => 'CAA',
   resolveCname: () => 'CNAME',
@@ -55,23 +55,25 @@ type Resolve = (...args: unknown[]) => Promise<unknown>;
  * Assigned through `Reflect.set`: each is a writable data property the types declare a function.
  */
 export function installDnsSeal(gate: DnsGate): () => void {
-  const originals = new Map<string, unknown>();
+  const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [name, queryOf] of Object.entries(BUN_QUERIES)) {
-    const original = Reflect.get(Bun.dns, name) as Resolve;
-    originals.set(name, original);
+    const original = Reflect.get(Bun.dns, name);
+    if (typeof original !== 'function') continue;
+    originals.set(name, Object.getOwnPropertyDescriptor(Bun.dns, name));
+    const resolver = original as Resolve;
     const sealed: Resolve = async (...args) => {
       const query = queryOf(args);
       const verdict = gate(String(args[0]), query);
       if ('refused' in verdict) throw verdict.refused;
       if ('answer' in verdict) return shaped(query, verdict.answer);
-      return Reflect.apply(original, Bun.dns, args);
+      return Reflect.apply(resolver, Bun.dns, args);
     };
     Reflect.set(Bun.dns, name, sealed);
   }
   // `prefetch` is synchronous and answers nothing: a mocked name has nothing to warm, and an
   // unmocked one throws here rather than hide the egress until the dial that follows it.
   const originalPrefetch = Reflect.get(Bun.dns, 'prefetch') as (...args: unknown[]) => void;
-  originals.set('prefetch', originalPrefetch);
+  originals.set('prefetch', Object.getOwnPropertyDescriptor(Bun.dns, 'prefetch'));
   Reflect.set(Bun.dns, 'prefetch', (...args: unknown[]): void => {
     const verdict = gate(String(args[0]), 'LOOKUP');
     if ('refused' in verdict) throw verdict.refused;
@@ -79,7 +81,10 @@ export function installDnsSeal(gate: DnsGate): () => void {
   });
   const restoreResolver = installResolverSeal(gate);
   return () => {
-    for (const [name, original] of originals) Reflect.set(Bun.dns, name, original);
     restoreResolver();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(Bun.dns, name, descriptor);
+      else Reflect.deleteProperty(Bun.dns, name);
+    }
   };
 }

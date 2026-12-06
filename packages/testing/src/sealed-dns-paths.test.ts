@@ -13,6 +13,7 @@ import nodeDns, {
   resolveAny,
   resolveCname,
   resolveMx,
+  resolveSrv,
   resolveTxt,
   reverse,
 } from 'node:dns';
@@ -20,13 +21,18 @@ import nodeDns, {
 import {
   lookup as lookupAsync,
   resolve4 as resolve4Async,
+  resolve6 as resolve6Async,
   resolveAny as resolveAnyAsync,
+  resolve as resolveAsync,
   resolveSrv as resolveSrvAsync,
   reverse as reverseAsync,
 } from 'node:dns/promises';
+import { installDnsSeal } from './sealed-dns';
 import { MOCKED_HOST_ADDRESS, mockFetch, resetNetwork, sealNetwork } from './sealed-network';
 import { testName } from './test-types';
 
+const capturedResolve4 = resolve4;
+const capturedResolve = resolveAsync;
 sealNetwork();
 
 afterEach(() => {
@@ -65,6 +71,7 @@ const paths: readonly (readonly [string, () => Promise<unknown>])[] = [
   ['named resolve MX', () => viaCallback((cb) => resolve(HOST, 'MX', cb))],
   ['named resolve4', () => viaCallback((cb) => resolve4(HOST, cb))],
   ['named resolve6', () => viaCallback((cb) => resolve6(HOST, cb))],
+  ['named resolveSrv', () => viaCallback((cb) => resolveSrv(HOST, cb))],
   ['named resolveAny', () => viaCallback((cb) => resolveAny(HOST, cb))],
   ['named resolveCname', () => viaCallback((cb) => resolveCname(HOST, cb))],
   ['named resolveMx', () => viaCallback((cb) => resolveMx(HOST, cb))],
@@ -77,15 +84,37 @@ const paths: readonly (readonly [string, () => Promise<unknown>])[] = [
   ['dns.promises.reverse', () => nodeDns.promises.reverse(ADDRESS)],
   ['dns/promises lookup', () => lookupAsync(HOST)],
   ['dns/promises resolve4', () => resolve4Async(HOST)],
+  ['dns/promises resolve6', () => resolve6Async(HOST)],
   ['dns/promises resolveSrv', () => resolveSrvAsync(HOST)],
   ['dns/promises reverse', () => reverseAsync(ADDRESS)],
   ['Bun.dns.resolve', () => bunDns('resolve', HOST, 'A')],
+  ...(['resolve4', 'resolve6'] as const)
+    .filter((name) => typeof Reflect.get(Bun.dns, name) === 'function')
+    .map((name) => [`Bun.dns.${name}`, () => bunDns(name, HOST)] as const),
+  ['Bun.dns.resolveSrv', () => bunDns('resolveSrv', HOST)],
   ['Bun.dns.resolveTxt', () => bunDns('resolveTxt', HOST)],
   ['Bun.dns.reverse', () => bunDns('reverse', ADDRESS)],
   ['Bun.dns.lookupService', () => bunDns('lookupService', ADDRESS, 53)],
 ];
 
 describe(testName('unit', 'sealed dns, every path'), () => {
+  test('captured record wrappers reach the current gate even for localhost', async () => {
+    const seen: string[] = [];
+    const restore = installDnsSeal((host, query) => {
+      seen.push(`${host}:${query}`);
+      return { answer: [MOCKED_HOST_ADDRESS] };
+    });
+    try {
+      expect(await viaCallback((cb) => capturedResolve4('localhost', cb))).toEqual([
+        MOCKED_HOST_ADDRESS,
+      ]);
+      expect(await capturedResolve('localhost', 'A')).toEqual([MOCKED_HOST_ADDRESS]);
+      expect(seen).toEqual(['localhost:A', 'localhost:A']);
+    } finally {
+      restore();
+    }
+  });
+
   for (const [label, call] of paths) {
     test(`${label} is refused with X_TEST_NETWORK_SEALED`, async () => {
       expect(await codeOf(call())).toBe('X_TEST_NETWORK_SEALED');

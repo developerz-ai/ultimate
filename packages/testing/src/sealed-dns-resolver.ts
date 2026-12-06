@@ -1,6 +1,6 @@
 // The `Resolver` half of the sealed resolver: an instance asks its own c-ares channel, never
 // `Bun.dns`, so each class is sealed on its prototype (a named import shares it). A sealed instance
-// answers exactly what the module function of the same name answers — that one is sealed at the root.
+// consumes one gate verdict without going through a second module-level resolver.
 
 // why: `node:dns`'s two `Resolver` classes are what an app's own resolver instance is built from.
 import nodeDns from 'node:dns';
@@ -26,31 +26,53 @@ const RESOLVER_QUERIES: Readonly<Record<string, (args: readonly unknown[]) => st
 
 type Method = (this: unknown, ...args: unknown[]) => unknown;
 
-/** Seal one class's prototype, answering through `moduleApi`; returns the uninstaller. */
-const sealPrototype = (prototype: object, moduleApi: object, gate: DnsGate): (() => void) => {
-  const originals = new Map<string, Method>();
+/** Inherited methods must become inherited again on uninstall, not remain own overrides. */
+const sealPrototype = (prototype: object, promised: boolean, gate: DnsGate): (() => void) => {
+  const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [name, queryOf] of Object.entries(RESOLVER_QUERIES)) {
     const original = Reflect.get(prototype, name) as Method;
-    const viaModule = Reflect.get(moduleApi, name) as Method;
-    originals.set(name, original);
+    originals.set(name, Object.getOwnPropertyDescriptor(prototype, name));
     // A `function`, not an arrow: the real method needs the instance its own servers live on.
     Reflect.set(prototype, name, function sealed(this: unknown, ...args: unknown[]): unknown {
-      const verdict = gate(String(args[0]), queryOf(args));
+      const query = queryOf(args);
+      const verdict = gate(String(args[0]), query);
       if ('real' in verdict) return Reflect.apply(original, this, args);
-      return Reflect.apply(viaModule, moduleApi, args);
+      const options = args[1];
+      const ttl =
+        typeof options === 'object' && options !== null && Reflect.get(options, 'ttl') === true;
+      const answer =
+        'answer' in verdict
+          ? verdict.answer.map((address) => {
+              if (query === 'ANY') {
+                return { type: address.includes(':') ? 'AAAA' : 'A', address, ttl: 0 };
+              }
+              return ttl ? { address, ttl: 0 } : address;
+            })
+          : undefined;
+      if (promised) {
+        return 'refused' in verdict ? Promise.reject(verdict.refused) : Promise.resolve(answer);
+      }
+      const callback = args.at(-1) as Method;
+      return queueMicrotask(() => {
+        if ('refused' in verdict) callback(verdict.refused);
+        else callback(null, answer);
+      });
     });
   }
   return () => {
-    for (const [name, original] of originals) Reflect.set(prototype, name, original);
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(prototype, name, descriptor);
+      else Reflect.deleteProperty(prototype, name);
+    }
   };
 };
 
 /** Seal both `Resolver` classes — callback and promise — and return the one uninstaller. */
 export function installResolverSeal(gate: DnsGate): () => void {
-  const restoreCallback = sealPrototype(nodeDns.Resolver.prototype, nodeDns, gate);
-  const restorePromise = sealPrototype(nodeDns.promises.Resolver.prototype, nodeDns.promises, gate);
+  const restoreCallback = sealPrototype(nodeDns.Resolver.prototype, false, gate);
+  const restorePromise = sealPrototype(nodeDns.promises.Resolver.prototype, true, gate);
   return () => {
-    restoreCallback();
     restorePromise();
+    restoreCallback();
   };
 }
