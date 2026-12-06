@@ -10,6 +10,7 @@
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
+import { maskLiterals } from '../packages/core/src/source-mask';
 
 export interface Declaration {
   readonly kind: 'class' | 'value';
@@ -32,6 +33,13 @@ const FIRST_PARAM =
 
 const TOP_LEVEL =
   /^(?:export\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(class|function\*?|const|let|var|enum)\s+([A-Za-z_$][\w$]*)/gm;
+
+const EXECUTABLE_MARKUP = /<script\b[^>]*>(?:[\s\S]*?<\/script\s*>|[\s\S]*$)/gi;
+
+/** Blank executable markup without shifting the source offsets the declaration reader relies on. */
+function maskExecutableMarkup(text: string): string {
+  return text.replace(EXECUTABLE_MARKUP, (markup) => markup.replace(/[^\n]/g, ' '));
+}
 
 /** The index just past the bracket that closes the one at `from`, or -1 when it never closes. */
 function skipBalanced(text: string, from: number): number {
@@ -113,20 +121,23 @@ function implementsAt(text: string, from: number): readonly string[] {
 
 /** Every top-level declaration in one module's text, by name. */
 export function declarationsIn(text: string): ReadonlyMap<string, Declaration> {
+  // The declaration grammar reads source, not data. Keep offsets and code intact while blanking
+  // comments and literal contents so declaration-shaped markup cannot become package metadata.
+  const source = maskLiterals(maskExecutableMarkup(text));
   const found = new Map<string, Declaration>();
-  for (const match of text.matchAll(TOP_LEVEL)) {
+  for (const match of source.matchAll(TOP_LEVEL)) {
     const keyword = match[1] ?? '';
     const name = match[2] ?? '';
     const after = (match.index ?? 0) + match[0].length;
     if (keyword === 'class') {
-      found.set(name, { kind: 'class', implements: implementsAt(text, after) });
+      found.set(name, { kind: 'class', implements: implementsAt(source, after) });
       continue;
     }
     if (found.get(name)?.kind === 'class') continue;
     const signature = keyword.startsWith('function')
-      ? signatureAt(text, after)
-      : /^\s*=/.test(text.slice(after))
-        ? signatureAt(text, text.indexOf('=', after) + 1)
+      ? signatureAt(source, after)
+      : /^\s*=/.test(source.slice(after))
+        ? signatureAt(source, source.indexOf('=', after) + 1)
         : {};
     // An overload's first signature names the types; a later bare body must not erase them.
     const earlier = found.get(name);
