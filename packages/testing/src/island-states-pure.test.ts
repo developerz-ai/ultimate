@@ -114,6 +114,13 @@ describe(
       );
     });
 
+    test('a default import named "type" is a runtime edge, not a type-only import', () => {
+      expect(islandStatesFault("import type from './settings.island';")).toEqual({
+        kind: 'sibling',
+        specifier: './settings.island',
+      });
+    });
+
     test('an identifier that merely starts with "type" is a value import', () => {
       expect(faultAt("import types from './settings.island';")).toBe('./settings.island');
       expect(faultAt("import typeOf from './settings.island';")).toBe('./settings.island');
