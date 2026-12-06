@@ -73,11 +73,24 @@ const IMPLICIT_ROLE_ELEMENTS = new Map<string, readonly string[]>([
 ]);
 
 /** Elements whose text is markup rather than page copy — `getByText` must never land on one. */
-const TEXT_SKIP_TAGS = ['SCRIPT', 'STYLE', 'HEAD', 'TITLE', 'META', 'LINK', 'NOSCRIPT'];
+// A fixed list, never selection data: the in-page filter needs its JSON source text, which is
+// one static string literal here, not a value compiled per selection.
+const TEXT_SKIP_TAGS_LITERAL = '["SCRIPT", "STYLE", "HEAD", "TITLE", "META", "LINK", "NOSCRIPT"]';
 
-/** A CSS attribute selector takes a double-quoted string, which is what `JSON.stringify` writes. */
+/**
+ * A selection becomes a JavaScript string literal in the expressions below. JSON's escapes leave
+ * `<` and the two line separators raw. Escape all three in the generated source text; decoding on
+ * the page hands `querySelector` and the text matchers the original value unchanged.
+ */
+const literalOf = (value: string): string =>
+  JSON.stringify(value)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
+/** A CSS attribute selector takes a double-quoted string, which is what `literalOf` writes. */
 const roleSelector = (role: string): string =>
-  [`[role=${JSON.stringify(role)}]`, ...(IMPLICIT_ROLE_ELEMENTS.get(role) ?? [])].join(',');
+  [`[role=${literalOf(role)}]`, ...(IMPLICIT_ROLE_ELEMENTS.get(role) ?? [])].join(',');
 
 /**
  * The call a test wrote, rebuilt from the selection. Every refusal below quotes it, because
@@ -85,13 +98,13 @@ const roleSelector = (role: string): string =>
  */
 export function selectionCall(selection: E2eSelection): string {
   const tail = selection.first ? '.first()' : '';
-  if (selection.kind === 'css') return `page.locator(${JSON.stringify(selection.selector)})${tail}`;
-  if (selection.kind === 'text') return `page.getByText(${JSON.stringify(selection.text)})${tail}`;
+  if (selection.kind === 'css') return `page.locator(${literalOf(selection.selector)})${tail}`;
+  if (selection.kind === 'text') return `page.getByText(${literalOf(selection.text)})${tail}`;
   const options = [
-    ...(selection.name === undefined ? [] : [`name: ${JSON.stringify(selection.name)}`]),
+    ...(selection.name === undefined ? [] : [`name: ${literalOf(selection.name)}`]),
     ...(selection.level === undefined ? [] : [`level: ${String(selection.level)}`]),
   ];
-  const role = JSON.stringify(selection.role);
+  const role = literalOf(selection.role);
   const suffix = options.length === 0 ? '' : `, { ${options.join(', ')} }`;
   return `page.getByRole(${role}${suffix})${tail}`;
 }
@@ -105,23 +118,23 @@ export function selectionCall(selection: E2eSelection): string {
  * is only the cheap first pass and every rule after it runs in JS, in the page.
  */
 function candidateSource(selection: E2eSelection): string {
-  if (selection.kind === 'css') return `all(${JSON.stringify(selection.selector)})`;
+  if (selection.kind === 'css') return `all(${literalOf(selection.selector)})`;
   if (selection.kind === 'text') {
-    const needle = JSON.stringify(selection.text.replace(/\s+/g, ' ').trim().toLowerCase());
+    const needle = literalOf(selection.text.replace(/\s+/g, ' ').trim().toLowerCase());
     // Innermost FIRST and the skip list second, in that order. Reversed, `<html>` becomes the
     // innermost survivor of a page whose only copy of the string is inside a `<script>` — the
     // ancestor inherits the match its own excluded child made, which is worse than not filtering
     // at all: it reports one match, at the document root, for text no reader can see.
-    return `innermost(all('*').filter((el) => norm(el.textContent).toLowerCase().indexOf(${needle}) !== -1)).filter((el) => ${JSON.stringify(TEXT_SKIP_TAGS)}.indexOf(el.tagName) === -1)`;
+    return `innermost(all('*').filter((el) => norm(el.textContent).toLowerCase().indexOf(${needle}) !== -1)).filter((el) => ${TEXT_SKIP_TAGS_LITERAL}.indexOf(el.tagName) === -1)`;
   }
-  const byRole = `all(${JSON.stringify(roleSelector(selection.role))}).filter((el) => { const own = el.getAttribute('role'); return own === null || norm(own).toLowerCase() === ${JSON.stringify(selection.role.toLowerCase())}; })`;
+  const byRole = `all(${literalOf(roleSelector(selection.role))}).filter((el) => { const own = el.getAttribute('role'); return own === null || norm(own).toLowerCase() === ${literalOf(selection.role.toLowerCase())}; })`;
   const byLevel =
     selection.level === undefined
       ? byRole
       : `${byRole}.filter((el) => level(el) === ${String(selection.level)})`;
   return selection.name === undefined
     ? byLevel
-    : `${byLevel}.filter((el) => accName(el).toLowerCase() === ${JSON.stringify(selection.name.replace(/\s+/g, ' ').trim().toLowerCase())})`;
+    : `${byLevel}.filter((el) => accName(el).toLowerCase() === ${literalOf(selection.name.replace(/\s+/g, ' ').trim().toLowerCase())})`;
 }
 
 /**
@@ -167,7 +180,7 @@ const HELPERS = `
  * of an implicit one inside the browser library plus a cast on this side.
  */
 export function selectionExpression(selection: E2eSelection, mark?: string): string {
-  const marker = mark === undefined ? 'null' : JSON.stringify(mark);
+  const marker = mark === undefined ? 'null' : literalOf(mark);
   return `(() => {${HELPERS}
   const found = ${candidateSource(selection)};
   const matches = ${selection.first ? 'found.slice(0, 1)' : 'found'};
@@ -179,14 +192,14 @@ export function selectionExpression(selection: E2eSelection, mark?: string): str
   }
   const mark = ${marker};
   let marked = false;
-  if (mark !== null && el) { el.setAttribute(${JSON.stringify(MARK_ATTRIBUTE)}, mark); marked = true; }
+  if (mark !== null && el) { el.setAttribute(${literalOf(MARK_ATTRIBUTE)}, mark); marked = true; }
   return JSON.stringify({ count: matches.length, visible: visible, marked: marked });
 })()`;
 }
 
 /** The CSS the marked element answers to — what `ScrapePage.click` is handed once one is marked. */
-export const markSelector = (mark: string): string => `[${MARK_ATTRIBUTE}=${JSON.stringify(mark)}]`;
+export const markSelector = (mark: string): string => `[${MARK_ATTRIBUTE}=${literalOf(mark)}]`;
 
 /** Undo. Best effort by design: a click that navigated took the whole document with it. */
 export const unmarkExpression = (mark: string): string =>
-  `(() => { const el = document.querySelector(${JSON.stringify(markSelector(mark))}); if (el) el.removeAttribute(${JSON.stringify(MARK_ATTRIBUTE)}); return JSON.stringify(true); })()`;
+  `(() => { const el = document.querySelector(${literalOf(markSelector(mark))}); if (el) el.removeAttribute(${literalOf(MARK_ATTRIBUTE)}); return JSON.stringify(true); })()`;

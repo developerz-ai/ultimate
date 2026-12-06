@@ -11,8 +11,19 @@ import { ISLAND_FAILED_ATTRIBUTE, ISLAND_MOUNTED_ATTRIBUTE } from '@ultimat3/ren
 import type { E2eSession, E2eTab } from '@ultimat3/testing';
 import { fail } from './postly';
 
+/**
+ * A post id is DATA in the generated expressions below, never source. JSON leaves `<` and the two
+ * line separators raw, which lets an id close a `<script>` or split a line; escape all three in the
+ * source text and the browser decodes them back into the original selector.
+ */
+const literalOf = (value: string): string =>
+  JSON.stringify(value)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
 const countsSelector = (postId: string): string =>
-  JSON.stringify(`[data-like-count][data-post="${postId}"]`);
+  literalOf(`[data-like-count][data-post="${postId}"]`);
 
 /** Every like count the page shows for this post — the feed row, the post's control, its badge. */
 export const likeCounts = (postId: string): string =>
@@ -27,7 +38,7 @@ export const everyCount = (postId: string, count: number): string =>
   `(() => { const shown = ${likeCounts(postId)}; return shown.length > 0 && shown.every((n) => n === ${String(count)}); })()`;
 
 const clickLike = (postId: string): string => `(() => {
-  const button = document.querySelector(${JSON.stringify(`[data-like-button="${postId}"]`)});
+  const button = document.querySelector(${literalOf(`[data-like-button="${postId}"]`)});
   if (!button) return false;
   button.click();
   return true;
