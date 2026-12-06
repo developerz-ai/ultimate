@@ -1,10 +1,5 @@
-// A DOM small enough to read, implementing exactly what compiled Solid touches and nothing else.
-// `bun test` ships no DOM and no DOM library may be added, so an island — the only client-side
-// code Ultimate ships — was untestable without one. `generate: 'dom'` builds every element from
-// `_$template("<button …>")`, so a stub without a parsed `<template>` cannot run one line of it.
-//
-// Two neighbours at the 500-line ceiling: `island-selector.ts` is the selector grammar `find`
-// and `all` read, and `island-observers.ts` is the `ResizeObserver` an island measures with.
+// A DOM implementing exactly what compiled Solid touches. Bun ships no DOM or DOM library, so an
+// island's generated `_$template("<button …>")` needs this parser to run under `bun test`.
 
 import { decodeEntities } from './island-html-entities';
 import type { FakeResizeObserver } from './island-observers';
@@ -377,8 +372,7 @@ export class FakeTemplate extends FakeElement {
   }
 }
 
-// The whole HTML void-element set. It held six, so `<picture><source><img></picture>` parsed the
-// img INSIDE the source — a tree no browser builds, and one an island's querySelector disagrees with.
+// The whole HTML void-element set keeps `<picture><source><img></picture>` browser-shaped.
 const VOID_TAGS = new Set([
   'area',
   'base',
@@ -395,33 +389,100 @@ const VOID_TAGS = new Set([
   'track',
   'wbr',
 ]);
-// Group 6 is a comment: Solid compiles `<!>` as the marker its `nextSibling` walk counts, so it must
-// be a node — read as text it merged into its neighbours and the walk landed one node short.
-const TOKEN =
-  /<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=/>]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<!(?:--[\s\S]*?--|[^>]*)>)/g;
-const ATTRIBUTE = /([^\s=/>]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-
 /** Only what `babel-preset-solid` emits into a template: tags, static attributes and text. */
 export function parseHtml(html: string): FakeNode {
   const root = new FakeNode();
   const open: FakeNode[] = [root];
-  for (const match of html.matchAll(TOKEN)) {
+  let at = 0;
+  const isSpace = (char: string): boolean =>
+    char === ' ' ||
+    char === '\n' ||
+    char === '\t' ||
+    char === '\r' ||
+    char === '\f' ||
+    char === '\v';
+  const isName = (char: string): boolean =>
+    (char >= 'a' && char <= 'z') ||
+    (char >= 'A' && char <= 'Z') ||
+    (char >= '0' && char <= '9') ||
+    char === '_' ||
+    char === '-';
+  while (at < html.length) {
     const parent = open[open.length - 1] as FakeNode;
-    if (match[5] !== undefined || match[6] !== undefined) {
-      parent.appendChild(new FakeText(decodeEntities(match[5] ?? '')));
+    if (html[at] !== '<') {
+      const end = html.indexOf('<', at);
+      const text = html.slice(at, end < 0 ? html.length : end);
+      parent.appendChild(new FakeText(decodeEntities(text)));
+      at += text.length;
       continue;
     }
-    if (match[1] === '/') {
+    if (html[at + 1] === '!') {
+      const end = html.startsWith('<!--', at)
+        ? html.indexOf('-->', at + 4)
+        : html.indexOf('>', at + 2);
+      parent.appendChild(new FakeText(''));
+      at = end < 0 ? html.length : end + (html.startsWith('<!--', at) ? 3 : 1);
+      continue;
+    }
+    const closing = html[at + 1] === '/';
+    let cursor = at + (closing ? 2 : 1);
+    if (
+      !isName(html[cursor] ?? '') ||
+      (html[cursor] ?? '') === '_' ||
+      (html[cursor] ?? '') === '-'
+    ) {
+      parent.appendChild(new FakeText('<'));
+      at++;
+      continue;
+    }
+    const nameStart = cursor;
+    while (isName(html[cursor] ?? '')) cursor++;
+    const name = html.slice(nameStart, cursor);
+    if (closing) {
+      const end = html.indexOf('>', cursor);
       if (open.length > 1) open.pop();
+      at = end < 0 ? html.length : end + 1;
       continue;
     }
-    const element = new FakeElement(match[2] as string);
-    for (const attr of (match[3] ?? '').matchAll(ATTRIBUTE)) {
-      if (attr[1] !== undefined)
-        element.setAttribute(attr[1], decodeEntities(attr[2] ?? attr[3] ?? attr[4] ?? ''));
+    const element = new FakeElement(name);
+    let selfClosing = false;
+    while (cursor < html.length) {
+      while (isSpace(html[cursor] ?? '')) cursor++;
+      if (html[cursor] === '>') break;
+      if (html[cursor] === '/') {
+        selfClosing = true;
+        cursor++;
+        continue;
+      }
+      const attributeStart = cursor;
+      while (!isSpace(html[cursor] ?? '') && !'=/>'.includes(html[cursor] ?? '')) cursor++;
+      const attribute = html.slice(attributeStart, cursor);
+      if (attribute === '') {
+        cursor++;
+        continue;
+      }
+      while (isSpace(html[cursor] ?? '')) cursor++;
+      let value = '';
+      if (html[cursor] === '=') {
+        cursor++;
+        while (isSpace(html[cursor] ?? '')) cursor++;
+        const quote = html[cursor] === '"' || html[cursor] === "'" ? html[cursor++] : undefined;
+        const valueStart = cursor;
+        while (
+          cursor < html.length &&
+          (quote === undefined
+            ? !isSpace(html[cursor]) && html[cursor] !== '>'
+            : html[cursor] !== quote)
+        )
+          cursor++;
+        value = html.slice(valueStart, cursor);
+        if (quote !== undefined && html[cursor] === quote) cursor++;
+      }
+      if (attribute !== '') element.setAttribute(attribute, decodeEntities(value));
     }
     parent.appendChild(element);
-    if (match[4] !== '/' && !VOID_TAGS.has(element.tagName)) open.push(element);
+    if (!selfClosing && !VOID_TAGS.has(element.tagName)) open.push(element);
+    at = cursor < html.length ? cursor + 1 : cursor;
   }
   return root;
 }

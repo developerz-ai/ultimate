@@ -43,6 +43,24 @@ describe(testName('unit', 'parseHtml builds the tree a browser builds'), () => {
     expect(a?.getAttribute('data-q')).toBe("'");
     expect(a?.getAttribute('data-u')).toBe('<');
   });
+
+  test('form feed and vertical tab separate the tag name from attributes', () => {
+    const nodes = parseHtml('<div\fclass="y"\vz>').childNodes;
+    expect(nodes).toHaveLength(1);
+    const div = nodes[0] as FakeElement;
+    expect(div.tagName).toBe('div');
+    expect(div.getAttribute('class')).toBe('y');
+    expect(div.hasAttribute('z')).toBe(true);
+  });
+
+  test('long attribute input remains a single parsed element', () => {
+    const attributes = Array.from({ length: 2_000 }, (_, index) => `data-${index}="${index}"`).join(
+      ' ',
+    );
+    const [div] = parseHtml(`<div ${attributes}>text</div>`).childNodes as FakeElement[];
+    expect(div?.getAttribute('data-1999')).toBe('1999');
+    expect(div?.textContent).toBe('text');
+  });
 });
 
 describe(testName('unit', 'decodeEntities'), () => {
