@@ -151,7 +151,7 @@ describe('x build --target static, with islands', () => {
     // the one script it EXECUTES is the framework's own theme boot, which every document has. The
     // speculation rules beside it are data the browser's prefetcher reads, never code.
     const beside = await Bun.file(join(out, 'index.html')).text();
-    const scripts = [...beside.matchAll(/<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script>/g)];
+    const scripts = [...beside.matchAll(/<script(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/script[^>]*>/gi)];
     const rules = scripts.filter((m) => m.groups?.['attrs'] === ' type="speculationrules"');
     expect(rules).toHaveLength(1);
     expect(scripts.filter((m) => !rules.includes(m)).map((m) => m.groups?.['body'])).toEqual([
