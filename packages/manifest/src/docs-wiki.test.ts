@@ -192,8 +192,9 @@ describe('headings and slugs are read in linear time, with the old answers', () 
     return out + text.slice(kept);
   };
   const oldSlug = (heading: string): string =>
-    oldTags(heading)
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    // Links first, tags second: the regex oracle stripped tags after turning links into text, so
+    // `[a](<b) >` keeps the trailing `>` until the tag walk and slugs as `a-`.
+    oldTags(heading.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1'))
       .replaceAll('`', '')
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
@@ -223,13 +224,14 @@ describe('headings and slugs are read in linear time, with the old answers', () 
       'see [the `api`](./api) and <kbd>x</kbd>',
       '[a](b(c)d)',
       'a <> b <c',
+      '[a](<b) >',
     ];
     for (const text of cases) expect([text, githubSlug(text)]).toEqual([text, oldSlug(text)]);
   });
 
-  // A single-pass strip leaves the second script behind when two open tags precede their closes.
-  // These pin the walk on repeated and mixed-case markup, and on ordinary wiki content.
-  test('repeated and mixed-case script markup drops; ordinary wiki content stays', () => {
+  // Parity checks, not regressions the old regex failed: it also dropped adjacent and mixed-case
+  // tags. These pin the walk against the oracle on that markup and on ordinary wiki content.
+  test('adjacent and mixed-case script markup drops; ordinary wiki content stays', () => {
     const cases = [
       ['<script>alert(1)</script>', 'alert1'],
       ['<SCRIPT>x</SCRIPT><script>y</script>', 'xy'],
