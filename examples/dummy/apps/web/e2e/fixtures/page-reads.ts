@@ -22,8 +22,16 @@ const literalOf = (value: string): string =>
     .replaceAll('\u2028', '\\u2028')
     .replaceAll('\u2029', '\\u2029');
 
+/** Escape the CSS layer before the complete selector crosses the JavaScript boundary. */
+const cssString = (value: string): string =>
+  `"${Array.from(value, (char) => {
+    if (char === '"' || char === '\\') return `\\${char}`;
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127 ? `\\${code.toString(16)} ` : char;
+  }).join('')}"`;
+
 const countsSelector = (postId: string): string =>
-  literalOf(`[data-like-count][data-post="${postId}"]`);
+  literalOf(`[data-like-count][data-post=${cssString(postId)}]`);
 
 /** Every like count the page shows for this post — the feed row, the post's control, its badge. */
 export const likeCounts = (postId: string): string =>
@@ -38,7 +46,7 @@ export const everyCount = (postId: string, count: number): string =>
   `(() => { const shown = ${likeCounts(postId)}; return shown.length > 0 && shown.every((n) => n === ${String(count)}); })()`;
 
 const clickLike = (postId: string): string => `(() => {
-  const button = document.querySelector(${literalOf(`[data-like-button="${postId}"]`)});
+  const button = document.querySelector(${literalOf(`[data-like-button=${cssString(postId)}]`)});
   if (!button) return false;
   button.click();
   return true;

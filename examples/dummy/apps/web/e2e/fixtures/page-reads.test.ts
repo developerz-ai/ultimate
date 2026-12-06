@@ -27,6 +27,9 @@ const HOSTILE_ID = [
   String.fromCharCode(0x2029),
 ].join('');
 
+// Expected CSS string, independent of the production encoder.
+const CSS_ID = HOSTILE_ID.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+
 /** The only thing the generated source may call: record each selector and answer a fake element. */
 const stubDocument = (selectors: string[], element: unknown): void => {
   Reflect.set(globalThis, 'document', {
@@ -72,7 +75,7 @@ const clickExpressionFor = async (postId: string): Promise<string> => {
     waitFor: async () => undefined,
     evaluate: async (source: string): Promise<unknown> => {
       expression = source;
-      return source.startsWith('Boolean(') ? true : false;
+      return source.startsWith('Boolean(');
     },
   } as unknown as E2eTab;
   await expect(like(tab, postId)).resolves.toBeUndefined();
@@ -85,7 +88,7 @@ describe('page-read expressions treat a post id as data', () => {
     const source = likeCounts(HOSTILE_ID);
     expectEscaped(source);
     expect(runInPage(source, { dataset: { likeCount: '7' } })).toEqual([
-      `[data-like-count][data-post="${HOSTILE_ID}"]`,
+      `[data-like-count][data-post="${CSS_ID}"]`,
     ]);
   });
 
@@ -93,7 +96,7 @@ describe('page-read expressions treat a post id as data', () => {
     const source = likeCount(HOSTILE_ID);
     expectEscaped(source);
     expect(runInPage(source, { dataset: { likeCount: '7' } })).toEqual([
-      `[data-like-count][data-post="${HOSTILE_ID}"]`,
+      `[data-like-count][data-post="${CSS_ID}"]`,
     ]);
   });
 
@@ -101,7 +104,7 @@ describe('page-read expressions treat a post id as data', () => {
     const source = everyCount(HOSTILE_ID, 3);
     expectEscaped(source);
     expect(runInPage(source, { dataset: { likeCount: '3' } })).toEqual([
-      `[data-like-count][data-post="${HOSTILE_ID}"]`,
+      `[data-like-count][data-post="${CSS_ID}"]`,
     ]);
   });
 
@@ -110,7 +113,7 @@ describe('page-read expressions treat a post id as data', () => {
     expectEscaped(expression);
     let clicked = 0;
     const selectors = runInPage(expression, { click: () => (clicked += 1) });
-    expect(selectors).toEqual([`[data-like-button="${HOSTILE_ID}"]`]);
+    expect(selectors).toEqual([`[data-like-button="${CSS_ID}"]`]);
     expect(clicked).toBe(1);
   });
 

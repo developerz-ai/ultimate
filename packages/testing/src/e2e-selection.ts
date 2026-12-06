@@ -75,7 +75,7 @@ const IMPLICIT_ROLE_ELEMENTS = new Map<string, readonly string[]>([
 /** Elements whose text is markup rather than page copy — `getByText` must never land on one. */
 // A fixed list, never selection data: the in-page filter needs its JSON source text, which is
 // one static string literal here, not a value compiled per selection.
-const TEXT_SKIP_TAGS_LITERAL = '["SCRIPT", "STYLE", "HEAD", "TITLE", "META", "LINK", "NOSCRIPT"]';
+const TEXT_SKIP_TAGS_LITERAL = '["SCRIPT","STYLE","HEAD","TITLE","META","LINK","NOSCRIPT"]';
 
 /**
  * A selection becomes a JavaScript string literal in the expressions below. JSON's escapes leave
@@ -88,9 +88,16 @@ const literalOf = (value: string): string =>
     .replaceAll('\u2028', '\\u2028')
     .replaceAll('\u2029', '\\u2029');
 
-/** A CSS attribute selector takes a double-quoted string, which is what `literalOf` writes. */
+/** CSS strings use hex escapes for controls, not JavaScript's Unicode escapes. */
+const cssString = (value: string): string =>
+  `"${Array.from(value, (char) => {
+    if (char === '"' || char === '\\') return `\\${char}`;
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127 ? `\\${code.toString(16)} ` : char;
+  }).join('')}"`;
+
 const roleSelector = (role: string): string =>
-  [`[role=${literalOf(role)}]`, ...(IMPLICIT_ROLE_ELEMENTS.get(role) ?? [])].join(',');
+  [`[role=${cssString(role)}]`, ...(IMPLICIT_ROLE_ELEMENTS.get(role) ?? [])].join(',');
 
 /**
  * The call a test wrote, rebuilt from the selection. Every refusal below quotes it, because
@@ -198,7 +205,7 @@ export function selectionExpression(selection: E2eSelection, mark?: string): str
 }
 
 /** The CSS the marked element answers to — what `ScrapePage.click` is handed once one is marked. */
-export const markSelector = (mark: string): string => `[${MARK_ATTRIBUTE}=${literalOf(mark)}]`;
+export const markSelector = (mark: string): string => `[${MARK_ATTRIBUTE}=${cssString(mark)}]`;
 
 /** Undo. Best effort by design: a click that navigated took the whole document with it. */
 export const unmarkExpression = (mark: string): string =>

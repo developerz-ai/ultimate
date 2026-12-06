@@ -293,7 +293,7 @@ describe('e2e selection — hostile values stay data', () => {
   // Built from code points so a scanner reads no templating payload as a source literal.
   const lt = String.fromCharCode(60);
   const slash = String.fromCharCode(47);
-  const script = ['script', 's', 'c', 'r', 'i', 'p', 't'].join('');
+  const script = ['s', 'c', 'r', 'i', 'p', 't'].join('');
   const quote = String.fromCharCode(34);
   const backslash = String.fromCharCode(92);
   const separators = String.fromCharCode(8232, 8233);
@@ -321,10 +321,16 @@ describe('e2e selection — hostile values stay data', () => {
     const selector = `#${value}`;
     const expression = selectionExpression({ kind: 'css', selector, first: false });
     safe(expression, value);
-    // The fake DOM's attribute matcher is a deliberately small CSS subset: a quote inside the id
-    // makes this selector invalid there too. What must hold is that the hostile value cannot
-    // change the expression's structure, and that a real id round-trips byte for byte.
-    expect((await resolve(page, { kind: 'css', selector, first: false })).count).toBe(0);
+    const selectors: string[] = [];
+    await runInFakePage(expression, {
+      document: {
+        querySelectorAll: (seen: string) => {
+          selectors.push(seen);
+          return [];
+        },
+      },
+    });
+    expect(selectors).toEqual([selector]);
     const plain = 'plain-id';
     expect(
       (
@@ -370,22 +376,53 @@ describe('e2e selection — hostile values stay data', () => {
         plain,
       ),
     ).toEqual({ count: 1, visible: true, marked: true });
-    safe(markSelector(value), value);
+    expect(markSelector(value)).toBe(
+      `[${MARK_ATTRIBUTE}="${value.replaceAll(backslash, backslash + backslash).replaceAll(quote, backslash + quote)}"]`,
+    );
     safe(unmarkExpression(value), value);
     safe(selectionCall(selection), value);
   });
 
   test('ordinary selections still produce the same expression', () => {
-    expect(selectionExpression({ kind: 'css', selector: 'button', first: true })).toContain(
-      'all("button")',
-    );
-    expect(selectionExpression({ kind: 'text', text: '3 likes', first: false })).toContain(
-      'indexOf("3 likes") !== -1',
-    );
-    expect(selectionExpression({ kind: 'role', role: 'button', first: false })).toContain(
-      `all("[role=${backslash}"button${backslash}"]`,
-    );
+    const prefix =
+      "(() => {\n  const norm = (s) => (s || '').replace(/\\s+/g, ' ').trim();\n  const all = (sel) => Array.prototype.slice.call(document.querySelectorAll(sel));\n  const innermost = (found) => found.filter((el) => !found.some((other) => other !== el && el.contains(other)));\n  const level = (el) => {\n    const aria = el.getAttribute('aria-level');\n    if (aria !== null) return Number(aria);\n    const tag = el.tagName.toLowerCase();\n    return /^h[1-6]$/.test(tag) ? Number(tag.slice(1)) : undefined;\n  };\n  const accName = (el) => {\n    const label = el.getAttribute('aria-label');\n    if (label !== null && norm(label) !== '') return norm(label);\n    const by = el.getAttribute('aria-labelledby');\n    if (by !== null) {\n      const parts = norm(by).split(' ').map((id) => document.getElementById(id)).filter((n) => n).map((n) => norm(n.textContent));\n      if (norm(parts.join(' ')) !== '') return norm(parts.join(' '));\n    }\n    const tag = el.tagName.toLowerCase();\n    if (tag === 'input') { const v = el.getAttribute('value'); if (v !== null && norm(v) !== '') return norm(v); }\n    if (tag === 'img') { const a = el.getAttribute('alt'); if (a !== null) return norm(a); }\n    const text = norm(el.textContent);\n    if (text !== '') return text;\n    const title = el.getAttribute('title');\n    return title !== null ? norm(title) : '';\n  };\n";
+    const suffix =
+      ";\n  const matches = MATCHES;\n  const el = matches[0];\n  let visible = false;\n  if (el) {\n    const style = getComputedStyle(el);\n    visible = style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';\n  }\n  const mark = null;\n  let marked = false;\n  if (mark !== null && el) { el.setAttribute(\"data-x-e2e\", mark); marked = true; }\n  return JSON.stringify({ count: matches.length, visible: visible, marked: marked });\n})()";
+    const cases: readonly [E2eSelection, string][] = [
+      [{ kind: 'css', selector: 'button', first: true }, 'all("button")'],
+      [
+        { kind: 'text', text: '3 likes', first: false },
+        `innermost(all('*').filter((el) => norm(el.textContent).toLowerCase().indexOf("3 likes") !== -1)).filter((el) => ["SCRIPT","STYLE","HEAD","TITLE","META","LINK","NOSCRIPT"].indexOf(el.tagName) === -1)`,
+      ],
+      [
+        { kind: 'role', role: 'button', first: false },
+        `all(${JSON.stringify('[role="button"],button,input[type="button"],input[type="submit"],input[type="reset"]')}).filter((el) => { const own = el.getAttribute('role'); return own === null || norm(own).toLowerCase() === "button"; })`,
+      ],
+    ];
+    for (const [selection, candidate] of cases) {
+      expect(selectionExpression(selection)).toBe(
+        `${prefix}  const found = ${candidate}${suffix.replace('MATCHES', selection.first ? 'found.slice(0, 1)' : 'found')}`,
+      );
+    }
     expect(markSelector('m1')).toBe(`[${MARK_ATTRIBUTE}="m1"]`);
+  });
+
+  test('less-than roles and marks remain CSS data', async () => {
+    const value = `a${lt}b`;
+    const document = fakeE2eDocument({ tag: 'div', attrs: { role: value } });
+    const selected = await runInFakePage(
+      selectionExpression({ kind: 'role', role: value, first: false }, value),
+      document,
+    );
+    expect(JSON.parse(String(selected))).toEqual({ count: 1, visible: true, marked: true });
+    const selection: E2eSelection = { kind: 'css', selector: markSelector(value), first: false };
+    expect(
+      JSON.parse(String(await runInFakePage(selectionExpression(selection), document))).count,
+    ).toBe(1);
+    await runInFakePage(unmarkExpression(value), document);
+    expect(
+      JSON.parse(String(await runInFakePage(selectionExpression(selection), document))).count,
+    ).toBe(0);
   });
 });
 
