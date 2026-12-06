@@ -32,16 +32,15 @@ const stateDir = (): string => {
  * exits, as `x dev`'s shutdown does; otherwise it ignores the signal and keeps running.
  */
 const holder = async (dir: string, drains: boolean): Promise<Bun.Subprocess<'ignore', 'pipe'>> => {
-  const onTerm = drains
-    ? `require('node:fs').rmSync(process.argv[1], { force: true }); process.exit(0);`
-    : '';
   const child = Bun.spawn(
     [
       process.execPath,
       '-e',
-      `process.on('SIGTERM', () => { ${onTerm} }); setInterval(() => {}, 1000); console.log('ready');`,
-      // The lock's path is an argument the child reads, never text spliced into its source.
+      "process.on('SIGTERM', () => { if (process.argv[2] === 'drain') { require('node:fs').rmSync(process.argv[1], { force: true }); process.exit(0); } }); setInterval(() => {}, 1000); console.log('ready');",
+      // The lock's path and the drain choice are arguments the child reads, never text spliced into
+      // its source: nothing here can change the JavaScript the child evaluates.
       lockPath(dir),
+      drains ? 'drain' : 'ignore',
     ],
     { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' },
   );
