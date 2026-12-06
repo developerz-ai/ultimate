@@ -171,10 +171,29 @@ describe('unit · scanWikiDocs', () => {
 // 4.3 s on 100k `<`. The readers are forward walks now; the old patterns are the oracle.
 describe('headings and slugs are read in linear time, with the old answers', () => {
   const OLD_HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+  // The old tag rule, spelled as a walk rather than a single multi-character replace: a `<`
+  // swallows through the next `>` (never `<>` itself), so repeated and mixed-case markup drops
+  // on every pass. Independent of production's `withoutTags`, so parity can still fail.
+  const oldTags = (text: string): string => {
+    let out = '';
+    let kept = 0;
+    for (let from = 0; ; ) {
+      const open = text.indexOf('<', from);
+      const close = open === -1 ? -1 : text.indexOf('>', open + 1);
+      if (close === -1) break;
+      if (close === open + 1) {
+        from = close;
+        continue;
+      }
+      out += text.slice(kept, open);
+      kept = close + 1;
+      from = kept;
+    }
+    return out + text.slice(kept);
+  };
   const oldSlug = (heading: string): string =>
-    heading
+    oldTags(heading)
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/<[^>]+>/g, '')
       .replaceAll('`', '')
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
@@ -206,6 +225,22 @@ describe('headings and slugs are read in linear time, with the old answers', () 
       'a <> b <c',
     ];
     for (const text of cases) expect([text, githubSlug(text)]).toEqual([text, oldSlug(text)]);
+  });
+
+  // A single-pass strip leaves the second script behind when two open tags precede their closes.
+  // These pin the walk on repeated and mixed-case markup, and on ordinary wiki content.
+  test('repeated and mixed-case script markup drops; ordinary wiki content stays', () => {
+    const cases = [
+      ['<script>alert(1)</script>', 'alert1'],
+      ['<SCRIPT>x</SCRIPT><script>y</script>', 'xy'],
+      ['<script><script>bad</script></script> Title', 'bad-title'],
+      ['a <script>one</script> b <script>two</script> c', 'a-one-b-two-c'],
+      ['Plain wiki heading', 'plain-wiki-heading'],
+      ['See <kbd>Ctrl</kbd> and *emphasis*', 'see-ctrl-and-emphasis'],
+    ] as const;
+    for (const [text, expected] of cases) {
+      expect([text, githubSlug(text), oldSlug(text)]).toEqual([text, expected, expected]);
+    }
   });
 
   test('every heading line of up to 7 marks, blanks, words and carriage returns', () => {
