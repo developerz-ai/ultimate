@@ -19,16 +19,37 @@ const UNSCANNED = 'X_SQL_LITERAL_UNSCANNED';
 const file = (path: string, source: string): SourceFile => ({ path, source });
 
 /**
+ * A value spliced into fixture SOURCE is code, not data. `JSON.stringify` leaves `<` and the two
+ * line separators raw, and either can end a script or split a line, so escape them before the
+ * splice. Same idiom as `literalOf` in `packages/scraping/src/cdp-download.ts`.
+ */
+const codeLiteral = (value: string): string =>
+  JSON.stringify(value)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
+describe('the fixture literal', () => {
+  test('a value cannot carry a code character into the fixture source', () => {
+    const literal = codeLiteral('</script>\u2028\u2029');
+    expect(literal).toBe('"\\u003c/script>\\u2028\\u2029"');
+    expect(literal).not.toContain('<');
+    expect(literal).not.toContain('\u2028');
+    expect(literal).not.toContain('\u2029');
+  });
+});
+
+/**
  * The escape as it really appears, built by concatenation so this file does not become its own
  * first finding. `isTestPath` already exempts it — belt and braces, because the exemption is what
  * a future edit is most likely to break.
  */
-const ESCAPE = `.replaceAll("'", ${JSON.stringify("''")})`;
+const ESCAPE = `.replaceAll("'", ${codeLiteral("''")})`;
 
 describe('what counts as building a SQL string literal', () => {
   // Sweep 11 R4: the replacement arrived as a function's answer, or through a name.
   test('a replacer function answering the doubled quote is the same escape', () => {
-    const doubled = JSON.stringify("''");
+    const doubled = codeLiteral("''");
     const found = literalCopies([
       file('packages/a/src/one.ts', `const q = value.replaceAll("'", () => ${doubled});`),
       file('packages/a/src/two.ts', `const q = value.replace(/'/g, (_m) => ${doubled});`),
@@ -45,7 +66,7 @@ describe('what counts as building a SQL string literal', () => {
   });
 
   test('a constant holding the doubled quote is the same escape, wherever it is spliced', () => {
-    const doubled = JSON.stringify("''");
+    const doubled = codeLiteral("''");
     const found = literalCopies([
       file('packages/a/src/one.ts', `const QQ = ${doubled};\nconst q = value.replaceAll("'", QQ);`),
       file('packages/a/src/two.ts', `const QQ = ${doubled};\nconst q = v.split("'").join(QQ);`),
@@ -66,7 +87,7 @@ describe('what counts as building a SQL string literal', () => {
   test('the replacement is the discriminator, in either quoting style', () => {
     const found = literalCopies([
       file('packages/a/src/one.ts', `const q = value${ESCAPE};`),
-      file('packages/b/src/two.ts', `const q = value.replace(/'/g, ${JSON.stringify("''")});`),
+      file('packages/b/src/two.ts', `const q = value.replace(/'/g, ${codeLiteral("''")});`),
     ]);
     expect(found.map((one) => one.file)).toEqual([
       'packages/a/src/one.ts',
@@ -163,7 +184,7 @@ describe('the real tree', () => {
 // three spellings of the SAME transformation evaded it — and this file's own header says the
 // TRANSFORMATION is what is matched, never a name or a spelling.
 describe('the same escape under another spelling', () => {
-  const DOUBLED = JSON.stringify("''");
+  const DOUBLED = codeLiteral("''");
 
   test('split/join is replaceAll written out', () => {
     const found = literalCopies([
