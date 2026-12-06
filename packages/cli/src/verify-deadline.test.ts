@@ -1,11 +1,11 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import type { ExecResult, Runner } from './exec';
 import { exec } from './exec';
+import { procfsProcesses, psProcesses } from './process-listing';
 import {
   guardStep,
   killTagged,
   killTrees,
-  psProcesses,
   raceDeadline,
   STEP_TAG_ENV,
   taggedPids,
@@ -128,7 +128,21 @@ describe('guardStep', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const child = await pid;
     expect(await taggedSoon(() => tagged(outer))).toEqual([child]);
-    expect(await killTagged(outer)).toEqual([{ pid: child, command: 'sleep 20' }]);
+    // Its parent read before the kill: the one fact that ties a killed worker to its own run. And
+    // the caller hears the first signal coming once, AFTER the listing (a crash printed while the
+    // table was read is not the kill's), while the child still lives.
+    const order: string[] = [];
+    const list = async () => {
+      const table = (await procfsProcesses(STEP_TAG_ENV)) ?? (await psProcesses());
+      order.push('listed');
+      return table;
+    };
+    const killed = await killTagged(outer, list, undefined, () => {
+      order.push(alive(child) ? 'signalling a live child' : 'signalling a dead one');
+    });
+    expect(killed).toEqual([{ pid: child, command: 'sleep 20', parent: process.pid }]);
+    expect(order.slice(0, 2)).toEqual(['listed', 'signalling a live child']);
+    expect(order.filter((step) => step.startsWith('signalling'))).toHaveLength(1);
     expect((await running).ok).toBe(false);
   });
 });
@@ -144,7 +158,10 @@ describe('where there is no procfs', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const found = [await pid];
     expect(await taggedSoon(async () => taggedPids(await psProcesses(), tag))).toEqual(found);
-    expect(await killTagged(tag, psProcesses)).toHaveLength(1);
+    // The parent rides in the same listing — no `ps` per pid between it and the signal.
+    expect(await killTagged(tag, psProcesses)).toEqual([
+      { pid: found[0] as number, command: 'sleep 20', parent: process.pid },
+    ]);
     expect((await running).ok).toBe(false);
     expect(await goneSoon(found)).toBe(true);
   });
@@ -159,7 +176,17 @@ describe('where there is no procfs', () => {
   });
 
   test('a process table that cannot be read kills nothing and does not throw', async () => {
-    expect(await killTagged('nothing@carries-this', async () => [])).toEqual([]);
+    let signalled = false;
+    const none = await killTagged(
+      'nothing@carries-this',
+      async () => [],
+      undefined,
+      () => {
+        signalled = true;
+      },
+    );
+    expect(none).toEqual([]);
+    expect(signalled).toBe(false);
   });
 });
 

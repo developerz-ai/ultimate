@@ -121,7 +121,7 @@ describe('a step that outgrew its deadline, with a file that failed before the s
     ].join('\n');
     const stopped = expiry({
       finished: { runs: 40, slowestMs: 90_000 },
-      inFlight: [{ command: PARALLEL, output, runningMs: 60_000 }],
+      inFlight: [{ command: PARALLEL, output, runningMs: 60_000, gateStops: [FILES[1] as string] }],
     });
     const timeout = stepTimeoutFinding(
       'unit',
