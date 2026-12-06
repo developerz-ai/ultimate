@@ -32,10 +32,10 @@ const at = (path: string): string => `${ROOT}/${path}`;
  * the runtime namespace — held equal to `Object.keys(await import(…))` for core by the test.
  * Static, because importing every entry would run `preload`, `sync-worker` and `serve` for real.
  */
-const valuesOf = async (file: string): Promise<ReadonlySet<string>> =>
+const valuesOf = async (file: string, root: string = ROOT): Promise<ReadonlySet<string>> =>
   new Set(
     new Bun.Transpiler({ loader: file.endsWith('.tsx') ? 'tsx' : 'ts' }).scan(
-      await Bun.file(at(file)).text(),
+      await Bun.file(`${root}/${file}`).text(),
     ).exports,
   );
 
@@ -43,7 +43,9 @@ const isModule = (file: string): boolean => /\.tsx?$/.test(file);
 
 // An exports key holds one `*` (Node's rule); a target may hold several, all standing for one stem.
 export const substituteStem = (pattern: string, stem: string): string =>
-  pattern.replaceAll('*', stem);
+  // A callback inserts the stem verbatim: `String.replace` would expand `$&`, `$'` and `$$` in a
+  // string replacement, so a filename holding one would name an export that does not exist.
+  pattern.replaceAll('*', () => stem);
 
 // The matched span runs from the first `*` to the last, so multiple target stars stay one stem.
 export const stemOf = (pattern: string, file: string): string => {
@@ -54,9 +56,33 @@ export const stemOf = (pattern: string, file: string): string => {
   return file.slice(head.length, file.length - tail.length);
 };
 
-async function entriesOf(manifest: string): Promise<readonly PackageEntry[]> {
+/**
+ * The stem one star captures is shared by every later star. The literal text between the first
+ * two stars locates that capture, so a second star in the file's path stays part of the stem.
+ */
+const sharedStem = (target: string, file: string): string | undefined => {
+  // A target is `./`-prefixed while a scanned file is package-relative.
+  if (target.startsWith('./')) return sharedStem(target.slice(2), file);
+  const first = target.indexOf('*');
+  if (first < 0) return '';
+  const next = target.indexOf('*', first + 1);
+  if (next < 0) return stemOf(target, file);
+  const head = target.slice(0, first);
+  const middle = next < 0 ? '' : target.slice(first + 1, next);
+  const tail = target.slice(next < 0 ? first + 1 : next + 1);
+  if (!file.startsWith(head) || !file.endsWith(tail)) return undefined;
+  const span = file.slice(head.length, file.length - tail.length);
+  const cut = span.indexOf(middle);
+  return cut < 0 ? undefined : span.slice(0, cut);
+};
+
+/** One manifest's entries, over any root so a multi-star target can be exercised in a fixture. */
+export async function entriesOf(
+  manifest: string,
+  root: string = ROOT,
+): Promise<readonly PackageEntry[]> {
   const dir = manifest.slice('packages/'.length, -'/package.json'.length);
-  const parsed: unknown = await Bun.file(at(manifest)).json();
+  const parsed: unknown = await Bun.file(`${root}/${manifest}`).json();
   const { name, exports } = parsed as {
     readonly name: string;
     readonly exports?: Readonly<Record<string, unknown>>;
@@ -64,23 +90,38 @@ async function entriesOf(manifest: string): Promise<readonly PackageEntry[]> {
   const found: PackageEntry[] = [];
   for (const [subpath, target] of Object.entries(exports ?? {})) {
     if (typeof target !== 'string' || !isModule(substituteStem(target, '.ts'))) continue;
-    const base = `packages/${dir}/${target.slice(2)}`;
+    const dirPath = `packages/${dir}/`;
     // POSIX on every OS: a Windows glob answers `\\`, and the stem below is sliced against `base`.
+    // Glob the WHOLE target: every star is a wildcard, so the scan reaches multi-star targets.
+    const base = dirPath + target.slice(2);
     const files = target.includes('*')
-      ? [...new Bun.Glob(base).scanSync(ROOT)].map(toPosix).sort()
+      ? [...new Bun.Glob(base).scanSync(root)].map(toPosix).sort()
       : [base];
+    // The target's `./` is its package-relative marker, not part of the path on disk.
+    const relTarget = target.slice(2);
     for (const file of files.filter(isModule)) {
-      const stem = stemOf(base, file);
+      const rel = file.slice(dirPath.length);
+      const stem = sharedStem(relTarget, rel);
+      // A broad glob base matches files the target does not describe. Index only those whose
+      // relative path IS the target rebuilt from the captured stem.
+      if (stem === undefined || substituteStem(relTarget, stem) !== rel) continue;
       const sub = substituteStem(subpath, stem);
       const specifier = sub === '.' ? name : `${name}/${sub.slice(2)}`;
-      found.push({ dir, pkg: name, subpath: sub, specifier, file, values: await valuesOf(file) });
+      found.push({
+        dir,
+        pkg: name,
+        subpath: sub,
+        specifier,
+        file,
+        values: await valuesOf(file, root),
+      });
     }
   }
   return found;
 }
 
 const MANIFESTS = [...new Bun.Glob('packages/*/package.json').scanSync(ROOT)].map(toPosix).sort();
-const ALL = (await Promise.all(MANIFESTS.map(entriesOf))).flat();
+const ALL = (await Promise.all(MANIFESTS.map((manifest) => entriesOf(manifest)))).flat();
 
 /** Every `@ultimat3/*` entry — the values a re-export of another package is measured against. */
 export const PACKAGE_ENTRIES: readonly PackageEntry[] = ALL.filter((e) => e.pkg.startsWith(SCOPE));

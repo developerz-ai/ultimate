@@ -2,10 +2,17 @@
 // key of every `@ultimat3/*` manifest scanned, the static read equal to the runtime namespace, and
 // a fix line aimed at the DECLARING package through its narrowest entry.
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+// why: Bun has no temp-directory primitive; the fixture needs mkdtemp/mkdir/writeFile/rm.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+// why: Bun has no temp-root resolver equivalent to os.tmpdir().
+import { tmpdir } from 'node:os';
+// why: Bun exposes no path-join or dirname primitive.
+import { dirname, join } from 'node:path';
 import * as coreIndex from '../../packages/core/src/index';
 import * as corePage from '../../packages/core/src/page';
 import {
+  entriesOf,
   entryFor,
   homeOf,
   isPackageValue,
@@ -14,6 +21,30 @@ import {
   stemOf,
   substituteStem,
 } from './package-entries';
+
+const fixtures: string[] = [];
+
+/** A real manifest on disk in a temporary root, so the glob and the scan are the shipped ones. */
+const fixtureRoot = async (exports: Readonly<Record<string, string>>): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), 'package-entries-'));
+  fixtures.push(root);
+  const pkg = join(root, 'packages', 'probe');
+  await mkdir(pkg, { recursive: true });
+  await writeFile(join(pkg, 'package.json'), JSON.stringify({ name: '@ultimat3/probe', exports }));
+  for (const file of [
+    'src/x/arrow/glyphs/arrow.ts',
+    'src/arrow/glyphs/arrow.ts',
+    'src/arrow.ts/glyphs/arrow.ts',
+  ]) {
+    await mkdir(join(pkg, dirname(file)), { recursive: true });
+    await writeFile(join(pkg, file), 'export const iconArrow = 1;\n');
+  }
+  return root;
+};
+
+afterEach(async () => {
+  await Promise.all(fixtures.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
 
 describe('every entry every package publishes', () => {
   test('one entry per module `exports` key, for every @ultimat3 manifest', async () => {
@@ -63,6 +94,32 @@ describe('every entry every package publishes', () => {
     expect(substituteStem('./x/*/y/*.ts', stem)).toBe(
       './x/arrow/glyphs/arrow/y/arrow/glyphs/arrow.ts',
     );
+  });
+
+  test('a multi-star target indexes the shared stem, never the path through later stars', async () => {
+    // The reviewer's shape: `./icons/*` -> `./src/x/*/glyphs/*.ts`. The file below must be
+    // `icons/arrow`, NOT `icons/arrow/glyphs/arrow`.
+    const root = await fixtureRoot({ './icons/*': './src/x/*/glyphs/*.ts' });
+    const found = await entriesOf('packages/probe/package.json', root);
+    expect(found.map((e) => `${e.specifier}=${e.file}`)).toEqual([
+      '@ultimat3/probe/icons/arrow=packages/probe/src/x/arrow/glyphs/arrow.ts',
+    ]);
+  });
+
+  test('a multi-star target round-trips through every star, including an extensionless tail', async () => {
+    // Both stars stand for the same stem: `icons/arrow.ts` maps to `src/arrow.ts/glyphs/arrow.ts`.
+    const root = await fixtureRoot({ './icons/*': './src/*/glyphs/*' });
+    const found = await entriesOf('packages/probe/package.json', root);
+    expect(found.map((e) => `${e.specifier}=${e.file}`)).toEqual([
+      '@ultimat3/probe/icons/arrow.ts=packages/probe/src/arrow.ts/glyphs/arrow.ts',
+    ]);
+  });
+
+  test('a stem is inserted verbatim, never read as a replacement pattern', () => {
+    expect(substituteStem('./icons/*', '$&')).toBe('./icons/$&');
+    expect(substituteStem('./icons/*', '$`')).toBe('./icons/$`');
+    expect(substituteStem('./icons/*', "$'")).toBe("./icons/$'");
+    expect(substituteStem('./icons/*', '$$')).toBe('./icons/$$');
   });
 
   test('the static read IS the runtime namespace — values in, types out', () => {
