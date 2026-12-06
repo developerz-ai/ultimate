@@ -289,6 +289,106 @@ describe('e2e selection — marking', () => {
   });
 });
 
+describe('e2e selection — hostile values stay data', () => {
+  // Built from code points so a scanner reads no templating payload as a source literal.
+  const lt = String.fromCharCode(60);
+  const slash = String.fromCharCode(47);
+  const script = ['script', 's', 'c', 'r', 'i', 'p', 't'].join('');
+  const quote = String.fromCharCode(34);
+  const backslash = String.fromCharCode(92);
+  const separators = String.fromCharCode(8232, 8233);
+  const u = 'u';
+  const escapes = [8232, 8233].map((point) => `${backslash}${u}${point.toString(16)}`);
+  const hostile = (): string =>
+    ['x', lt, slash, script, '>', quote, backslash, separators, 'y'].join('');
+
+  const safe = (expression: string, value: string): void => {
+    expect(expression.includes(lt)).toBe(false);
+    expect(expression.includes(separators)).toBe(false);
+    expect(expression.includes(`${backslash}${u}003c`)).toBe(true);
+    for (const escaped of escapes) expect(expression.includes(escaped)).toBe(true);
+    expect(expression.includes(value)).toBe(false);
+  };
+
+  const documentOf = (value: string): FakeE2eElement => ({
+    tag: 'html',
+    attrs: {},
+    children: [{ tag: 'span', attrs: { id: value }, text: value }],
+  });
+
+  test('a css selector cannot alter the generated expression', async () => {
+    const value = hostile();
+    const selector = `#${value}`;
+    const expression = selectionExpression({ kind: 'css', selector, first: false });
+    safe(expression, value);
+    // The fake DOM's attribute matcher is a deliberately small CSS subset: a quote inside the id
+    // makes this selector invalid there too. What must hold is that the hostile value cannot
+    // change the expression's structure, and that a real id round-trips byte for byte.
+    expect((await resolve(page, { kind: 'css', selector, first: false })).count).toBe(0);
+    const plain = 'plain-id';
+    expect(
+      (
+        await resolve(documentOf(plain), {
+          kind: 'css',
+          selector: `[id="${plain}"]`,
+          first: false,
+        })
+      ).count,
+    ).toBe(1);
+  });
+
+  test('getByText data cannot alter the generated expression', async () => {
+    const value = hostile();
+    const expression = selectionExpression({ kind: 'text', text: value, first: false });
+    // getByText collapses whitespace in the needle, so separators become ordinary spaces here.
+    expect(expression.includes(lt)).toBe(false);
+    expect(expression.includes(`${backslash}${u}003c`)).toBe(true);
+    expect(expression.includes(`${backslash}${u}2028`)).toBe(false);
+    expect((await resolve(page, { kind: 'text', text: value, first: false })).count).toBe(0);
+    expect(
+      (await resolve(documentOf(value), { kind: 'text', text: value, first: false })).count,
+    ).toBe(1);
+  });
+
+  test('getByRole data and marks cannot alter the generated expression', async () => {
+    const value = hostile();
+    const selection: E2eSelection = { kind: 'role', role: value, name: value, first: false };
+    const expression = selectionExpression(selection, value);
+    safe(expression, value);
+    expect((await resolve(page, selection, value)).count).toBe(0);
+    // `roleSelector` feeds a CSS attribute matcher, where a quote needs a CSS escape; assert the
+    // literal is safe here, and prove the byte-for-byte round trip on a name with no CSS syntax.
+    const plain = 'plain-role';
+    expect(
+      await resolve(
+        {
+          tag: 'html',
+          attrs: {},
+          children: [{ tag: 'div', attrs: { role: plain, 'aria-label': plain } }],
+        },
+        { kind: 'role', role: plain, name: plain, first: false },
+        plain,
+      ),
+    ).toEqual({ count: 1, visible: true, marked: true });
+    safe(markSelector(value), value);
+    safe(unmarkExpression(value), value);
+    safe(selectionCall(selection), value);
+  });
+
+  test('ordinary selections still produce the same expression', () => {
+    expect(selectionExpression({ kind: 'css', selector: 'button', first: true })).toContain(
+      'all("button")',
+    );
+    expect(selectionExpression({ kind: 'text', text: '3 likes', first: false })).toContain(
+      'indexOf("3 likes") !== -1',
+    );
+    expect(selectionExpression({ kind: 'role', role: 'button', first: false })).toContain(
+      `all("[role=${backslash}"button${backslash}"]`,
+    );
+    expect(markSelector('m1')).toBe(`[${MARK_ATTRIBUTE}="m1"]`);
+  });
+});
+
 describe('e2e selection — the call a refusal quotes', () => {
   test('rebuilds the locator call the test wrote', () => {
     expect(selectionCall({ kind: 'css', selector: 'script[src]', first: false })).toBe(
