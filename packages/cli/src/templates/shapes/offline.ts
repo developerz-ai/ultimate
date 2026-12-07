@@ -32,7 +32,10 @@ const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only budgets
   // raised 156kb → 157kb, measured: 159,827 B (2026-11-28) — the page boot 85,564 + the island
   // 72,891 + inline 1,372. why: the page boot carries realtime's live cursor and now keeps the
   // \`sig\` each patch carries to hand back on resume (+253 B, #1280).
-  budget: { js: '157kb' },`;
+  // raised 157kb → 158kb, measured: 161,206 B (2026-12-07, CI's scaffold smoke on \`next\`) — the
+  // page boot 85,751 + the island 74,083 + inline 1,372. why: main merged into the major-32 lane:
+  // the island carries core's per-code \`errorDocsUrl\` and the major's input and error contracts.
+  budget: { js: '158kb' },`;
 
 const lan = (): string => `## 📶 Offline, and on your LAN
 
@@ -79,7 +82,7 @@ const edits = (): readonly ShapeEdit[] => [
   {
     path: 'apps/web/app/posts/page.test.ts',
     find: "  expect(page.config.budget.js).toBe('70kb');",
-    replace: "  expect(page.config.budget.js).toBe('157kb');",
+    replace: "  expect(page.config.budget.js).toBe('158kb');",
   },
   // A write replayed from the outbox may already have landed: the key answers it, never twice.
   {

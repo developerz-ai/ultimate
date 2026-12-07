@@ -41,7 +41,7 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ].map((template) => ({
     template,
     since: '32.0.0',
-    none: "x new and x g resource now write a 70kb page budget (measured 67,733 B), was 66kb; an existing app keeps its own budget, and one that lands over it gets X_BUDGET_EXCEEDED naming the measured bytes, so it raises its budget there with the reason, as every budget raise is the app's",
+    none: "x new and x g resource now write a 70kb page budget (measured 67,733 B), was 66kb, and the offline shape's /posts 158kb (161,206 B), was 157kb; an existing app keeps its own budget, and one that lands over it gets X_BUDGET_EXCEEDED naming the measured bytes, so it raises its budget there with the reason, as every budget raise is the app's",
   })),
   {
     template: 'package.json',
