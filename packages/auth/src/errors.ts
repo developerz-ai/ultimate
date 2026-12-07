@@ -120,9 +120,8 @@ export const AUTH_ERROR_TITLES: Readonly<Record<AuthOwnedErrorCode, string>> = {
   X_AUTH_USER_IDS_TOO_MANY: 'more user ids were asked for in one read than findUsersByIds accepts',
 };
 
-// Registered unconditionally, in one call: a second package claiming a code auth owns has to fail
-// loudly as X_ERROR_CODE_DUPLICATE at import. A presence guard would turn that collision into
-// whichever package loaded first deciding what the code means.
+// Registered unconditionally, in one call: a second package claiming an auth code fails loudly as
+// X_ERROR_CODE_DUPLICATE at import, where a presence guard let the first loader decide its meaning.
 registerErrorCodes(
   Object.fromEntries(Object.entries(AUTH_ERROR_TITLES).map(([code, title]) => [code, { title }])),
   { owner: 'framework' },
