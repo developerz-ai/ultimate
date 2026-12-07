@@ -33,6 +33,14 @@ export interface Fold {
    * `create` in a later concurrent step — so only a LATER sidecar is held to it.
    */
   readonly gone: Map<string, string>;
+  /**
+   * The CHECKs the `up` being applied dropped (a redefinition is a drop and an add): its sidecar's
+   * definition of one is new, while any other sidecar's may be a stale copy of its parent's (#1611).
+   * `overlay` empties it.
+   */
+  readonly redefined: Set<string>;
+  /** Which migration last redefined each CHECK: the one a stale copy's loss names. */
+  readonly redefinedBy: Map<string, string>;
   readonly collisions: ForkCollision[];
   /** Bare-name index drops and renames more than one schema could mean: no merge can pick one. */
   readonly unresolved: ForkUnresolvedIndex[];
@@ -335,6 +343,7 @@ export function apply(fold: Fold, event: ForkEvent, id: string, snapshot: Schema
       if (altered !== undefined) fold.tables.set(event.table, dropColumn(altered, event.column));
       return;
     case 'drop-constraint':
+      fold.redefined.add(key('check', event.table, event.name));
       if (altered !== undefined) fold.tables.set(event.table, dropConstraint(altered, event.name));
       return;
     case 'create-index':
@@ -360,6 +369,28 @@ function union<T extends { readonly name: string }>(
   const names = new Set(next.map((item) => item.name));
   const extra = held.filter((item) => !names.has(item.name));
   return extra.length === 0 ? next : [...next, ...extra].sort(byName);
+}
+
+/** A CHECK's predicate, its whitespace aside: a respelling is not a redefinition. */
+export const predicateOf = (check: CheckDescription): string =>
+  check.expression.replace(/\s+/g, ' ').trim();
+
+/**
+ * `next`'s CHECKs over `held`'s, but a definition the chain holds stays unless this migration's
+ * `up` dropped that CHECK: a sidecar generated beside another branch carries its parent's copy.
+ */
+function mergedChecks(
+  fold: Fold,
+  table: string,
+  held: readonly CheckDescription[],
+  next: readonly CheckDescription[],
+): readonly CheckDescription[] {
+  const kept = next.map((check) => {
+    const prior = held.find((item) => item.name === check.name);
+    if (prior === undefined || fold.redefined.has(key('check', table, check.name))) return check;
+    return predicateOf(prior) === predicateOf(check) ? check : prior;
+  });
+  return union(held, kept);
 }
 
 /** Dense and alphabetical, what `snapshotOf` writes, whenever the merge changed the set. */
@@ -390,7 +421,7 @@ function overlayTable(fold: Fold, next: TableDescription, id: string): TableDesc
       : { ...next, columns: kept, indexes: built };
   const held = fold.tables.get(next.name);
   if (held === undefined) return stated;
-  const checks: readonly CheckDescription[] = union(held.checks ?? [], stated.checks ?? []);
+  const checks = mergedChecks(fold, next.name, held.checks ?? [], stated.checks ?? []);
   const indexes: readonly IndexDescription[] = union(held.indexes, stated.indexes);
   const foreignKeys: readonly ForeignKeyDescription[] = union(held.foreignKeys, stated.foreignKeys);
   return {
@@ -425,6 +456,8 @@ export function overlay(fold: Fold, snapshot: SchemaDescription, id: string): vo
     }
   }
   fold.built.clear();
+  for (const check of fold.redefined) fold.redefinedBy.set(check, id);
+  fold.redefined.clear();
   for (const view of snapshot.views ?? []) {
     fold.views.set(view.name, view);
     fold.viewSchemas.set(view.name, schemaOf(snapshot));

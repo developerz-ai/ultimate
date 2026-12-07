@@ -166,6 +166,37 @@ describe('unit · device socket open and close hooks', () => {
     expect(order).toEqual(['open', 'close']);
   });
 
+  // #1633: the device sends its first frame on `hello`; an `onFrame` that ran before `onOpen`
+  // recorded the socket as current matched nothing, and the device stayed unroutable.
+  test("a socket's frames wait for its slow onOpen, then run in order", async () => {
+    let release: () => void = () => undefined;
+    const order: string[] = [];
+    const { nodeOf } = await fleet();
+    const a = await nodeOf('a', {
+      onOpen: () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            order.push('open');
+            resolve();
+          };
+        }),
+    });
+    const ws = fakeWs(data('s1'), (closed) => a.host?.close(closed));
+    const frames = () => ws.sent.filter((sent) => (sent as { type?: string }).type === 'frame');
+    a.host?.open(ws);
+    a.host?.message(ws, JSON.stringify({ type: 'frame', frame: { n: 1 } }));
+    a.host?.message(ws, JSON.stringify({ type: 'frame', frame: { n: 2 } }));
+    await flush();
+    expect(frames()).toEqual([]);
+    release();
+    await flush();
+    expect(order).toEqual(['open']);
+    expect(frames()).toEqual([
+      { type: 'frame', frame: { n: 1 } },
+      { type: 'frame', frame: { n: 2 } },
+    ]);
+  });
+
   test('a hook that throws is reported and never takes the socket path down', async () => {
     const reports = memoryErrorReporter();
     reporters.push(installErrorReporter(reports));

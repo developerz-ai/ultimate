@@ -2,7 +2,7 @@
 // for a global default: a route that does not declare a description does not get
 // one, it fails the build (see validate.ts).
 
-import { ogImageConflict } from './errors';
+import { ogImageConflict, refreshInvalid } from './errors';
 import { type HeadLink, linkTags } from './links';
 import { hreflangTag, type MetaLocalization, ogLocaleTag } from './locale-tags';
 import { currentStaticExport } from './static-export';
@@ -111,6 +111,41 @@ export interface RouteMeta {
    * else is `X_SEO_LINK_INVALID`. Never absolutised: a preload must hit the origin the page did.
    */
   links?: readonly HeadLink[];
+  /**
+   * `<meta http-equiv="refresh">` in the head: the page reloads itself after `seconds`, or goes to
+   * `url`, a path on this origin. A page polling a short server-side process with no script (a
+   * return page after an external checkout). Anything else is `X_SEO_REFRESH_INVALID`.
+   */
+  refresh?: RefreshDirective;
+}
+
+export interface RefreshDirective {
+  /** A whole number, 0 to `REFRESH_MAX_SECONDS`. */
+  readonly seconds: number;
+  /** A path on this origin: one leading `/`, no whitespace. Omitted: the page reloads itself. */
+  readonly url?: string;
+}
+
+/** A day: a longer wait is not a poll, and a page left open that long is better reloaded by hand. */
+export const REFRESH_MAX_SECONDS = 86_400;
+
+/** One `/`, then neither a second `/` nor a backslash (a protocol-relative host), and no whitespace. */
+const SAME_ORIGIN_PATH = /^\/(?![/\\])[^\s\\]*$/;
+
+function refreshTag(refresh: RefreshDirective): HeadTag {
+  const { seconds, url } = refresh;
+  const stated = `{ seconds: ${String(seconds)}${url === undefined ? '' : `, url: ${JSON.stringify(url)}`} }`;
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > REFRESH_MAX_SECONDS) {
+    throw refreshInvalid(
+      stated,
+      `is not a whole number of seconds from 0 to ${REFRESH_MAX_SECONDS}`,
+    );
+  }
+  if (url !== undefined && !SAME_ORIGIN_PATH.test(url)) {
+    throw refreshInvalid(stated, 'names a url that is not a path on this origin');
+  }
+  const content = url === undefined ? String(seconds) : `${String(seconds)};url=${url}`;
+  return { tag: 'meta', attrs: { 'http-equiv': 'refresh', content } };
 }
 
 export interface HeadTag {
@@ -376,6 +411,7 @@ export function renderMeta(meta: RouteMeta, options: RenderMetaOptions = {}): re
     tag: 'meta',
     attrs: { name: 'robots', content: robotsContent(meta.robots ?? {}) },
   });
+  if (meta.refresh !== undefined) tags.push(refreshTag(meta.refresh));
 
   const localization = options.localization;
   tags.push(...socialTags(meta, localization, canonicalHref, abs));
