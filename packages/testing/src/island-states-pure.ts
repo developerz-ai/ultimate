@@ -26,12 +26,16 @@ export interface ModuleEdge {
 
 /**
  * `from '<spec>'`, `import '<spec>'`, `import('<spec>')`, `require('<spec>')` — every static and
- * dynamic edge a Bun module graph can have, read off the text rather than by loading it. The
- * leading `type` is captured with the statement rather than guessed at afterwards; the lookahead
- * is what keeps `import type from './y'` (a default import NAMED type) a value import.
+ * dynamic edge a Bun module graph can have, read off the text rather than by loading it.
+ *
+ * The `only` capture is a zero-width decision made BEFORE the body scan, not an optional `type\s+`
+ * followed by a lazy body: the two may otherwise split the same whitespace in quadratically many
+ * ways (`export type ` + 50k spaces + `X` took 3.8s). The second lookahead is why the exception
+ * stays a value import: `import type from './y'` names a default import `type`, but any OTHER
+ * whitespace after the keyword is the erasure the type-only exemption rests on.
  */
 const EDGE =
-  /\b(?:import|export)\s+(?<only>type\s+(?!from\s*['"]))?[^'"();]*?\bfrom\s*['"](?<from>[^'"]+)['"]|\bimport\s*\(\s*['"](?<dynamic>[^'"]+)['"]|\brequire\s*\(\s*['"](?<required>[^'"]+)['"]|\bimport\s+['"](?<bare>[^'"]+)['"]/g;
+  /\b(?:import|export)\s(?:(?<only>)(?=\s*type\s(?!from\s*['"]))|(?=\s*type\sfrom\s*['"])|)[^'"();]*?\bfrom\s*['"](?<from>[^'"]+)['"]|\bimport\s*\(\s*['"](?<dynamic>[^'"]+)['"]|\brequire\s*\(\s*['"](?<required>[^'"]+)['"]|\bimport\s+['"](?<bare>[^'"]+)['"]/g;
 
 /** Every module edge the text declares, in source order, type-only ones included. */
 export function moduleEdges(source: string): readonly ModuleEdge[] {
