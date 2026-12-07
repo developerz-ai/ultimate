@@ -17,6 +17,17 @@ import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
 import type { AxTreeRequest, E2eBrowserPage, TabViewport } from './e2e-page';
 
+/**
+ * A page selector becomes a JavaScript string literal in the click expression. JSON's escapes
+ * leave `<` and the two line separators raw; escape all three in the generated source text, while
+ * decoding on the page still hands `querySelector` the selector unchanged.
+ */
+const literalOf = (selector: string): string =>
+  JSON.stringify(selector)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
 /** What the page threw, when `Runtime.evaluate` answered with an exception rather than a value. */
 const thrownIn = (result: Record<string, unknown> | undefined): string | undefined => {
   const thrown = result?.['exceptionDetails'];
@@ -331,7 +342,7 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       // and turning one into coordinates means a box model read, a scroll and a hit test — three
       // more CDP calls, each with its own way to be wrong about an element the page can click.
       const clicked = await evaluate(
-        `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`,
+        `(() => { const el = document.querySelector(${literalOf(selector)}); if (!el) return false; el.click(); return true; })()`,
       );
       if (clicked !== true) {
         throw new CdpCallFailedError({
