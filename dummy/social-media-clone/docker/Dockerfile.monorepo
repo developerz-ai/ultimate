@@ -26,7 +26,7 @@
 # The tag names the series for the reader; the digest is what builds. A tag is a pointer its
 # publisher can move, so the same commit could build on a different base tomorrow. Dependabot's
 # docker ecosystem moves the digest together with the tag.
-FROM oven/bun:1.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS manifests
+FROM oven/bun:1.4-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS manifests
 WORKDIR /repo
 COPY . .
 RUN find . ! -type d ! -name package.json ! -name bunfig.toml -delete \
@@ -41,7 +41,7 @@ RUN find . ! -type d ! -name package.json ! -name bunfig.toml -delete \
 # No `--filter` to the demo's workspace closure: measured 2026-11-13, it installs the same 74
 # packages into the same 58 MB — the closure is every framework package but `create-ultimate`, and no
 # member outside it has a production dependency the demo lacks. The ignore file is what narrowed.
-FROM oven/bun:1.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS deps
+FROM oven/bun:1.4-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS deps
 WORKDIR /repo
 COPY --from=manifests /repo ./
 COPY bun.lock ./
@@ -54,7 +54,7 @@ RUN bun install --frozen-lockfile --production
 # The whole installed tree — Bun's isolated linker puts each workspace's links under its own
 # `node_modules` — then the source on top; `.dockerignore` drops every host `node_modules`, so the
 # two merge rather than one shadowing the other.
-FROM oven/bun:1.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS runtime
+FROM oven/bun:1.4-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS runtime
 WORKDIR /repo
 
 COPY --from=deps /repo ./
