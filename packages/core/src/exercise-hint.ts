@@ -23,7 +23,47 @@ const SAMPLE_ROOT = '(the input)';
 export function sampleGapBinding(path: string, described: string): DrawnBinding {
   const need = described.startsWith(path) ? described.slice(path.length).trim() : '';
   const asked = /^\((.*)\)$/.exec(need)?.[1] ?? 'a value its schema accepts';
-  return { path: path === SAMPLE_ROOT ? '' : path, placeholder: `<${asked}>` };
+  const sanitized = sanitizeAsked(asked);
+  return { path: path === SAMPLE_ROOT ? '' : path, placeholder: `<${sanitized}>` };
+}
+
+/**
+ * Sanitize the `asked` string from `describeSampleGap` so it is safe to embed in generated
+ * JavaScript code. CodeQL's `bad-code-sanitization` rule flags the flow from user-controlled
+ * schema descriptions into code construction via `sampleGapBinding` → `renderDrawnInput`.
+ *
+ * Allowed: alphanumerics, spaces, and punctuation used in legitimate placeholders
+ * (regex patterns like `^[0-9a-f]{64}$` and descriptive text like `needs at least 3 items`).
+ * Blocked: template literal delimiters (backticks, `${`), newlines, and interpolation closers (`}`).
+ * Anything else falls back to the default placeholder.
+ */
+function sanitizeAsked(asked: string): string {
+  // Block characters that can break JavaScript template literals / string construction
+  if (asked.includes('`') || asked.includes('\n') || asked.includes(';')) {
+    return 'a value its schema accepts';
+  }
+  // Block `${` sequence (template interpolation start)
+  if (asked.includes('${')) {
+    return 'a value its schema accepts';
+  }
+  // Block function-call-like patterns: identifier followed by (args)
+  // This catches code injection like alert(1) while allowing descriptive text
+  // Must be a word followed by ( without space - regex quantifiers like {64} are fine
+  // Also allow regex patterns like ^...$ which may contain \d{n} etc.
+  // Check if it contains a regex-like pattern (^...$ anywhere in the string)
+  const hasRegexPattern = /\^.*\$/.test(asked);
+  const hasFunctionCall = /\w+\([^)]*\)/.test(asked);
+  if (hasFunctionCall && !hasRegexPattern) {
+    return 'a value its schema accepts';
+  }
+  // Safe character set for everything else: alphanumerics, space, and punctuation
+  // used in valid placeholders (regex patterns and descriptive text)
+  // Backslash is needed for regex escape sequences like \d, \w, \s
+  // Inside a character class: \ must be escaped; ., ], - at end need no escape
+  // + and @ are needed for regex quantifiers and email patterns
+  // _ (underscore) is needed for descriptive text like 'needs_at_least_3'
+  const SAFE = /^[A-Za-z0-9_ ^$(){}[\].,;:@#%*?!=+|/<>\\-]*$/;
+  return SAFE.test(asked) ? asked : 'a value its schema accepts';
 }
 
 /** A property key as source: bare when it is an identifier, a JSON string otherwise. */

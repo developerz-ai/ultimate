@@ -12,23 +12,27 @@ const read = (literal: string): string => new Function(`return ${literal};`)() a
 describe('literalOf', () => {
   test('an ordinary key stays exactly JSON.stringify’s quoted literal', () => {
     expect(literalOf(ECHO_HOLDS)).toBe(JSON.stringify(ECHO_HOLDS));
-    expect(literalOf(ECHO_HOLDS)).toBe('\"e2eEchoHolds\"');
+    expect(literalOf(ECHO_HOLDS)).toBe('"e2eEchoHolds"');
   });
 
+  // Test input: a string with quotes, backslashes, </script>, and literal \u2028/\u2029 sequences
+  // (not actual Unicode line/paragraph separators — those would be written as \u2028 in a template literal).
+  const RAW_TEST_STRING = 'a"b\\c</script>\u2028\u2029';
+
   test('quotes, backslashes, angle brackets and separators become data', () => {
-    const raw = 'a\"b\\c</script>\u2028\u2029';
-    const literal = literalOf(raw);
+    const literal = literalOf(RAW_TEST_STRING);
 
     // One line, one quoted literal: no raw separator, quote breakout or closing tag survives.
-    expect(literal).toBe('\"a\\"b\\\\c\\u003c/script>\\u2028\\u2029\"');
+    // Expected JSON encoding with < -> \u003c; backslashes and quotes escaped; literal \u2028/\u2029 preserved.
+    const expected = `"a\\"b\\\\c\\u003c/script>\\u2028\\u2029"`;
+    expect(literal).toBe(expected);
     expect(literal).not.toContain('\u2028');
     expect(literal).not.toContain('\u2029');
     expect(literal).not.toContain('<');
   });
 
   test('the encoded literal evaluates back to the original value', () => {
-    const raw = 'a\"b\\c</script>\u2028\u2029';
-    expect(read(literalOf(raw))).toBe(raw);
+    expect(read(literalOf(RAW_TEST_STRING))).toBe(RAW_TEST_STRING);
     expect(read(literalOf(ECHO_HOLDS))).toBe(ECHO_HOLDS);
   });
 });

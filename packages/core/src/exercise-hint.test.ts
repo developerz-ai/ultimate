@@ -61,4 +61,52 @@ describe('sampleGapBinding', () => {
     });
     expect(sampleGapBinding('x', 'x').placeholder).toBe('<a value its schema accepts>');
   });
+
+  test('sanitizes malicious input to default placeholder', () => {
+    // Code injection attempt via schema description
+    expect(sampleGapBinding('field', 'field (alert(1))').placeholder).toBe(
+      '<a value its schema accepts>',
+    );
+    // Template literal injection
+    // Build the string without a template literal ${} in source
+    const templateInjection = 'field (' + '$' + '{malicious}' + ')'; // not a template literal
+    expect(sampleGapBinding('field', templateInjection).placeholder).toBe(
+      '<a value its schema accepts>',
+    );
+    // Newline injection
+    expect(sampleGapBinding('field', 'field (line1\nline2)').placeholder).toBe(
+      '<a value its schema accepts>',
+    );
+    // Backtick injection
+    expect(sampleGapBinding('field', 'field (`rm -rf /`)').placeholder).toBe(
+      '<a value its schema accepts>',
+    );
+    // Semicolon injection
+    expect(sampleGapBinding('field', 'field (foo; bar)').placeholder).toBe(
+      '<a value its schema accepts>',
+    );
+  });
+
+  test('allows valid regex and descriptive placeholders', () => {
+    // Valid regex patterns
+    expect(sampleGapBinding('id', 'id (must match ^[0-9a-f]{64}$)').placeholder).toBe(
+      '<must match ^[0-9a-f]{64}$>',
+    );
+    expect(sampleGapBinding('email', 'email (must match ^[^@]+@[^@]+$)').placeholder).toBe(
+      '<must match ^[^@]+@[^@]+$>',
+    );
+    expect(sampleGapBinding('date', 'date (must match ^\\d{4}-\\d{2}-\\d{2}$)').placeholder).toBe(
+      '<must match ^\\d{4}-\\d{2}-\\d{2}$>',
+    );
+    // Valid descriptive text
+    expect(sampleGapBinding('items', 'items (needs at least 3 items)').placeholder).toBe(
+      '<needs at least 3 items>',
+    );
+    expect(sampleGapBinding('value', 'value (must be between 1 and 100)').placeholder).toBe(
+      '<must be between 1 and 100>',
+    );
+    expect(sampleGapBinding('name', 'name (required, max 50 chars)').placeholder).toBe(
+      '<required, max 50 chars>',
+    );
+  });
 });
