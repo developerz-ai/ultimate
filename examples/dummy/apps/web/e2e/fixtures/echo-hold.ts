@@ -9,6 +9,16 @@
 /** Where the script keeps what it held: one entry per like it intercepted, as JSON-safe values. */
 export const ECHO_HOLDS = 'e2eEchoHolds';
 
+/**
+ * `text` as a JavaScript string literal safe to paste into generated code: JSON's escaping plus the
+ * characters a literal cannot carry raw, the same encoder `cdp-download.ts:86` uses for page text.
+ */
+export const literalOf = (text: string): string =>
+  JSON.stringify(text)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
 /** Longest the answer is held. Past it the hold lets go and records `echoed: false` — a verdict. */
 const HOLD_CAP_MS = 10_000;
 
@@ -25,7 +35,7 @@ export interface EchoHold {
 export const ECHO_HOLD_SCRIPT = `(() => {
   const realFetch = globalThis.fetch;
   if (typeof realFetch !== 'function') return;
-  const holds = (globalThis[${JSON.stringify(ECHO_HOLDS)}] = []);
+  const holds = (globalThis[${literalOf(ECHO_HOLDS)}] = []);
   const synced = (postId) => {
     const row = globalThis[Symbol.for('ultimate.realtime')]?.store?.synced('posts', postId);
     return typeof row?.likeCount === 'number' ? row.likeCount : null;
