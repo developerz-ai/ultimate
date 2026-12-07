@@ -1,8 +1,7 @@
-// Single responsibility: a form body's fields coerced toward a schema. A form is text on the wire,
-// as a query string is, so its fields take the query's coercion (`coerceQuery`): `ok=true` reaches
-// `t.boolean` as `true`, a repeated scalar keeps its last value, one item fills a list. A multipart
-// file is not text and passes through as sent. A native form posts flat names only, so a
-// field-path name (`route.mode`) fills the nested object the schema declares (`route`).
+// Single responsibility: a form body's fields coerced toward a schema, as a query string's text is
+// (`coerceQuery`): `ok=true` reaches `t.boolean` as `true`, the last repeated scalar wins, one item
+// fills a list, a multipart file passes through. A native form posts flat names, so a field-path
+// name (`route.mode`) fills the nested object the schema declares (`route`).
 
 import type { SchemaNode } from '@ultimat3/schema';
 import { coerceQuery, tryIntrospect } from '@ultimat3/schema';
