@@ -5,7 +5,7 @@
 // a sidecar that has never heard of the other's work. Every `.sql` stays valid; only the newest
 // sidecar is wrong. Taking it at its word made `drift` ask for a second `create table`.
 
-import type { SchemaDescription } from './introspect';
+import type { SchemaDescription, TableDescription } from './introspect';
 import {
   apply,
   byName,
@@ -14,6 +14,7 @@ import {
   key,
   overlay,
   partsOf,
+  predicateOf,
 } from './migration-fork-fold';
 import { forkEventsOf } from './migration-fork-sql';
 import type { Migration } from './migration-ledger';
@@ -93,6 +94,7 @@ function lostFrom(fold: Fold, newest: SchemaDescription, newestId: string): read
         lost.push({ kind, table: table.name, name: item.name, recordedBy: by });
       }
     });
+    lost.push(...redefinedChecks(fold, table, stated));
   }
   const views = new Set((newest.views ?? []).map((view) => view.name));
   for (const view of [...fold.views.values()].sort(byName)) {
@@ -101,6 +103,24 @@ function lostFrom(fold: Fold, newest: SchemaDescription, newestId: string): read
     lost.push({ kind: 'view', table: view.name, name: view.name, recordedBy: by });
   }
   return lost;
+}
+
+/**
+ * A CHECK the newest sidecar records with another branch's older predicate: lost too, as its
+ * definition. `recordedBy` is the migration that redefined it, the first to record what it is.
+ */
+function redefinedChecks(
+  fold: Fold,
+  built: TableDescription,
+  stated: TableDescription,
+): readonly ForkLoss[] {
+  return (built.checks ?? []).flatMap((check) => {
+    const recorded = stated.checks?.find((item) => item.name === check.name);
+    if (recorded === undefined || predicateOf(recorded) === predicateOf(check)) return [];
+    const checkKey = key('check', built.name, check.name);
+    const recordedBy = fold.redefinedBy.get(checkKey) ?? fold.recordedBy.get(checkKey) ?? '';
+    return [{ kind: 'check' as const, table: built.name, name: check.name, recordedBy }];
+  });
 }
 
 function staleFrom(fold: Fold, newest: SchemaDescription): readonly ForkStale[] {
@@ -157,6 +177,8 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
     built: new Map(),
     recordedBy: new Map(),
     gone: new Map(),
+    redefined: new Set(),
+    redefinedBy: new Map(),
     collisions: [],
     unresolved: [],
   };
@@ -168,6 +190,7 @@ export function migrationFork(migrations: readonly Migration[]): MigrationFork |
       fold.built.clear();
       fold.gone.clear();
       fold.recordedBy.clear();
+      fold.redefinedBy.clear();
       continue;
     }
     const { snapshot } = migration;

@@ -27,6 +27,7 @@ export const SEO_ERROR_CODES = {
   sitemapEntryInvalid: 'X_SITEMAP_ENTRY_INVALID',
   llmsDescriptionMissing: 'X_SEO_LLMS_DESCRIPTION_MISSING',
   ogImageConflict: 'X_SEO_OG_IMAGE_CONFLICT',
+  refreshInvalid: 'X_SEO_REFRESH_INVALID',
 } as const;
 
 export type SeoErrorCode = (typeof SEO_ERROR_CODES)[keyof typeof SEO_ERROR_CODES];
@@ -56,6 +57,7 @@ registerErrorCodes(
     },
     X_SEO_LLMS_DESCRIPTION_MISSING: { title: 'a page listed in llms.txt has no description' },
     X_SEO_OG_IMAGE_CONFLICT: { title: 'a route meta og declares both image and capture' },
+    X_SEO_REFRESH_INVALID: { title: 'a route meta refresh is not a delay and a same-origin path' },
   },
   { owner: 'framework' },
 );
@@ -143,6 +145,16 @@ export function linkInvalid(link: string, problem: string, file?: string): SeoEr
     cause: `${where} declares meta ${link}, which ${problem}`,
     fix: `meta: { links: [{ rel: 'preload', href: '/assets/…', as: 'font', crossorigin: 'anonymous' }] }   // in defineRoute() in ${where}: a path or an http(s) href, as on every preload, crossorigin on a font preload`,
     meta: { link, problem, ...(file === undefined ? {} : { file }) },
+  });
+}
+
+/** A `meta.refresh` that is not a whole-second delay and, if it names one, a path on this origin. */
+export function refreshInvalid(refresh: string, problem: string): SeoError {
+  return new SeoError({
+    code: SEO_ERROR_CODES.refreshInvalid,
+    cause: `the route declares meta refresh ${refresh}, which ${problem}`,
+    fix: "meta: { refresh: { seconds: 2, url: '/checkout/return' } }   // in the route's defineRoute(): a whole number of seconds from 0 to 86400, and a url that is a path on this origin, or none to reload the page itself",
+    meta: { refresh, problem },
   });
 }
 

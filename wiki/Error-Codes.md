@@ -63,7 +63,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/schema` | [Error-Codes-schema](Error-Codes-schema) | 8 |
 | `@ultimat3/scraping` | [Error-Codes-scraping](Error-Codes-scraping) | 45 |
 | repository scripts | [Error-Codes-scripts](Error-Codes-scripts) | 364 |
-| `@ultimat3/seo` | [Error-Codes-seo](Error-Codes-seo) | 11 |
+| `@ultimat3/seo` | [Error-Codes-seo](Error-Codes-seo) | 12 |
 | `@ultimat3/storage` | [Error-Codes-storage](Error-Codes-storage) | 31 |
 | `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 85 |
 | `@ultimat3/time` | [Error-Codes-time](Error-Codes-time) | 8 |
@@ -1197,6 +1197,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_SEO_META_MISSING | [seo](Error-Codes-seo) |
 | X_SEO_META_TOO_LONG | [seo](Error-Codes-seo) |
 | X_SEO_OG_IMAGE_CONFLICT | [seo](Error-Codes-seo) |
+| X_SEO_REFRESH_INVALID | [seo](Error-Codes-seo) |
 | X_SERVER_NOT_STARTED | [http](Error-Codes-http) |
 | X_SERVICE_DUPLICATE | [core](Error-Codes-core) |
 | X_SERVICE_MISSING | [core](Error-Codes-core) |

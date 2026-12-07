@@ -34,6 +34,9 @@ updates:
     ignore:
       # Bun is pinned by `engines` and installed by the workflow, not by npm.
       - dependency-name: bun
+      # `@types/bun` names the Bun patch CI runs (`scripts/bun-pin.test.ts`): it moves with every
+      # other pin site on `next` (docs/ops/08-raise-bun.md), never alone (#1685 was red for it).
+      - dependency-name: '@types/bun'
       # A Solid major is adopted on `next` by docs/ops/10-solid-major.md (it breaks every island),
       # never by a bot PR against `main`; compat.yml's `solid-1` cell watches the newest 1.x.
       - dependency-name: solid-js
@@ -73,6 +76,10 @@ updates:
       # volume written by 17 needs pg_upgrade (#655, closed 2026-10-07). Minors still flow.
       - dependency-name: postgres
         update-types: ['version-update:semver-major']
+      # The `oven/bun:1.4-*` tags float to each new Bun patch, so a digest bump IS a Bun raise: it
+      # moves with every pin site, the scaffold template's digest included, on `next`
+      # (docs/ops/08-raise-bun.md). Per-directory bumps were red (#1677, #1679, #1680).
+      - dependency-name: oven/bun
 
   # The `docker` ecosystem reads Dockerfiles only; the compose files pin their service images by
   # digest beside the tag too (scripts/test-services-shape.test.ts), and a pin nothing moves rots.

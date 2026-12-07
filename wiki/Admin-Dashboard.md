@@ -166,7 +166,7 @@ export const admin = defineAdmin({
 
 | URL | Shows | Actions (`job:manage`) |
 |---|---|---|
-| `/admin/jobs` | tiles: ready, running, delayed, suspended, dead, workers, oldest ready (one `stats()`); done vs failed over `?range=1h\|24h\|7d\|30d` from the settle counters; volume, failure rate and mean duration per job name — every name's counters in one grouped read (`countersMany`), so the screen costs 4 statements at any number of names. Re-read every 30 s by a declared `<meta http-equiv="refresh">` | — |
+| `/admin/jobs` | tiles: ready, running, delayed, suspended, dead, workers, oldest ready (one `stats()`); done vs failed over `?range=1h\|24h\|7d\|30d` from the settle counters; volume, failure rate and mean duration per job name — every name's counters in one grouped read (`countersMany`), so the screen costs 4 statements at any number of names. Re-read every 30 s by its route's `meta.refresh` (`<meta http-equiv="refresh">` in the head) | — |
 | `/admin/jobs/runs` | one tab per state; the search box is an id prefix; filters by name, queue, state, tenant, created time | retry (dead rows), retry from a step, run now (waiting on its clock), cancel (live), remove |
 | `/admin/jobs/runs/<id>` | input (redacted by `@ultimat3/jobs`), steps, error and stack, progress, tenant, trace, history | the row's own |
 | `/admin/jobs/queues` | depth per state, paused, a link to the queue's jobs | pause, resume |

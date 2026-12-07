@@ -88,6 +88,12 @@ export interface DeviceAttachment {
 
 export interface DeviceRequestOptions {
   readonly deadlineMs?: number | undefined;
+  /**
+   * Deliver only while this socket (`DeviceInfo.socketId`) still holds the device; another one
+   * holding it is `X_DEVICE_OFFLINE` and is sent nothing. For a multi-frame transfer: a reconnect
+   * between two frames never hands the next to a socket that never saw the earlier ones.
+   */
+  readonly socketId?: string | undefined;
 }
 
 export interface DeviceSocket {
@@ -307,7 +313,13 @@ export function deviceSocket(options: DeviceSocketOptions): DeviceSocket {
             'this process never attached the declaration to a bus (the boot attaches every declared deviceSocket)',
         });
       }
-      return await bus.request(tenantOf(ctx.actor), deviceId, frame, deadlineMs);
+      return await bus.request(
+        tenantOf(ctx.actor),
+        deviceId,
+        frame,
+        deadlineMs,
+        requestOptions.socketId,
+      );
     },
     async disconnect(ctx, deviceId, reason) {
       if (!isCloseReason(reason)) {

@@ -96,15 +96,16 @@ export class DeviceHost implements DeviceBusHandlers {
     const previous = this.#byDevice.get(key);
     const replaced = previous === undefined ? undefined : this.#held.get(previous);
     if (replaced !== undefined) this.#shut(replaced, CLOSE.policy, 'replaced');
+    // The frame lane starts behind `onOpen` (#1633): a device sends its first frame on `hello`,
+    // and an `onFrame` that overtook `onOpen` read a socket the app had not yet recorded.
     this.#held.set(socketId, {
       ws,
       lastSeen: this.#options.clock.monotonic(),
-      lane: Promise.resolve(),
+      lane: this.#options.hooks?.opened(ws.data) ?? Promise.resolve(),
       queued: 0,
       requests: new Map(),
       reason: null,
     });
-    this.#options.hooks?.opened(ws.data);
     this.#byDevice.set(key, socketId);
     this.#send(ws, {
       type: 'hello',
@@ -167,6 +168,10 @@ export class DeviceHost implements DeviceBusHandlers {
     const held = socketId === undefined ? undefined : this.#held.get(socketId);
     if (held === undefined) {
       this.#offline(request.from, request.id, 'no socket for it on the node it was registered on');
+      return;
+    }
+    if (request.socketId !== undefined && request.socketId !== socketId) {
+      this.#offline(request.from, request.id, `socket ${request.socketId} no longer holds it`);
       return;
     }
     if (held.requests.size >= DEVICE_REQUESTS_OUTSTANDING_MAX) {

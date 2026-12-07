@@ -1023,7 +1023,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
 
 `deviceSocket({ path, resolveToken, onFrame, onOpen?, onClose?, maxSocketsPerActor?, heartbeatMs?, allowedOrigins? })`
 — a declared socket for a non-browser client, from `./server`. A factory over `route`: the value is
-a websocket mount plus `request(ctx, deviceId, frame, { deadlineMs })`, which reaches one connected
+a websocket mount plus `request(ctx, deviceId, frame, { deadlineMs, socketId? })`, which reaches one connected
 device from any process over the bus, scoped to `ctx.actor.orgId`, and `disconnect(ctx, deviceId,
 reason)`, which closes one from any process. `deviceAgent({ url, token,
 onRequest })` is the Bun client. Every rule (credential, caps, frame limit, beat, drain, codes):

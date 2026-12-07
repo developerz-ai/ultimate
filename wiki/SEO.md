@@ -51,6 +51,7 @@ export const config = defineRoute({
 | `X_SITEMAP_TOO_LARGE` | the sitemap index past 50,000 files |
 | `X_SITEMAP_ENTRY_INVALID` | a page's `lastmod` that is not a `Date` or ISO 8601 with a zone, or a `locales` name the app does not route — names the route file |
 | `X_SEO_LINK_INVALID` | a `meta.links` entry whose href is not a path or an `http(s)` URL (`javascript:`, `data:` …), a `preload` with no `as`, or a font preload with no `crossorigin`. Thrown while the page renders (SSR and prerender) and reported at the route file by the `seo` step |
+| `X_SEO_REFRESH_INVALID` | a `meta.refresh` whose `seconds` is not a whole number from 0 to 86400, or whose `url` is not a path on this origin (`https://…`, `//host`, whitespace). Thrown while the page renders |
 
 `x verify`'s `seo` step runs `validateMeta` over every `site/` route: missing, duplicate and
 over-long meta fail the gate. Canonical checks are skipped there, because an app declares no base
@@ -156,7 +157,7 @@ card page, `page.screenshot()`, `disk.put()`, then `og: { image }` with the stor
 
 | Call | Answers |
 |---|---|
-| `renderMeta()` | the head tags: title (a `$` in a title is kept verbatim), canonical, robots, `og:*`, `twitter:*`, hreflang + `x-default`, `theme-color` per scheme, `links`. A document that may not be indexed carries no `og:*`/`article:*`/`twitter:*` tag unless the route declares `socialCard: true` — [The social card](#the-social-card) |
+| `renderMeta()` | the head tags: title (a `$` in a title is kept verbatim), canonical, robots, `og:*`, `twitter:*`, hreflang + `x-default`, `theme-color` per scheme, `links`, and `refresh: { seconds, url? }` as `<meta http-equiv="refresh">` — a page that polls a short server-side process (a return page after an external checkout) with no script, toward a path on its own origin only. A document that may not be indexed carries no `og:*`/`article:*`/`twitter:*` tag unless the route declares `socialCard: true` — [The social card](#the-social-card) |
 | `buildSitemap()` | from the route table and each route's `prerender()`, per-locale alternates; one urlset, an index of named `sections`, or a split past a cap (50,000 URLs, 50 MB) |
 | `buildRobots()` | **fail-closed**: only the literal `production` environment opts into indexing; anything else — staging, a laptop, an unset variable — is `Disallow: /` with no sitemap line. In production `disallow` is added to **every** group, and a `User-agent: *` group is emitted to carry it when none is declared |
 | `buildFeed()` | RSS 2.0, Atom and JSON Feed from one item list. The channel's `author`, `copyright` and `icon` reach Atom as `<author>`, `<rights>` and `<icon>`; an item's `author` is `<author>` in Atom and, in RSS, `<author>` with an email or `<dc:creator>` without one; an item's `image` is an Atom enclosure link and an RSS `<media:content>`. An item date must be ISO-8601 with an offset or `Z`; one that is not is treated as absent (and an offsetless one is logged as `seo.feed.date_offsetless`), never read through the server's zone |
