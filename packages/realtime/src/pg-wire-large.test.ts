@@ -3,6 +3,7 @@
 // for one 32 MB message on the replication connection every live window depends on.
 
 import { describe, expect, test } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import { MessageReader, type PgStream } from './pg-wire';
 
 const CHUNK = 64 * 1024;
@@ -68,6 +69,6 @@ describe('a large message read in socket-sized chunks', () => {
     expect(message?.body.length).toBe(size);
     // Measured: the quadratic reader took seconds here; a single copy takes tens of ms. The bound
     // is loose on purpose — it separates O(n) from O(n²), never one machine from another.
-    expect(elapsed).toBeLessThan(1_000);
+    expect(elapsed).toBeLessThan(paced(1_000));
   });
 });
