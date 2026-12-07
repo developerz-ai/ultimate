@@ -15,10 +15,10 @@ const PAGE = 'apps/web/app/posts/page.tsx';
 const CREATE = 'apps/web/app/post/actions/create-post.ts';
 const README_LAYOUT = '## 🗺 Layout\n';
 
-const BUDGET = `  // measured: 64,167 B (\`x build --target static\`, Bun 1.4.4) — the form island and the
+const BUDGET = `  // measured: 67,733 B (\`x build --target static\`, Bun 1.4.4) — the form island and the
   // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.
   // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
-  budget: { js: '66kb' },`;
+  budget: { js: '70kb' },`;
 
 const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only budgets\`, Bun 1.4.4, 2026-11-16) — the page boot
   // 84,606 + the form island 72,293 + inline scripts 1,272. why: the form writes through
@@ -78,7 +78,7 @@ const edits = (): readonly ShapeEdit[] => [
   { path: PAGE, find: BUDGET, replace: OFFLINE_BUDGET },
   {
     path: 'apps/web/app/posts/page.test.ts',
-    find: "  expect(page.config.budget.js).toBe('66kb');",
+    find: "  expect(page.config.budget.js).toBe('70kb');",
     replace: "  expect(page.config.budget.js).toBe('157kb');",
   },
   // A write replayed from the outbox may already have landed: the key answers it, never twice.

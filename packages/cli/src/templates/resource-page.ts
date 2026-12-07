@@ -33,9 +33,14 @@ import { LINE_WIDTH, wrapImport } from './wrap';
  * Lowered to 66kb (67,584) the same day, measured the same way: 64,167 B — the island 63,312 +
  * the runtime 855. why: `UI_KEYS` became a namespace over `ui-keys.ts`, so the island keeps the
  * three keys its components read, not all of them (−2,118 B). The same ~3.4 kB of headroom.
+ *
+ * Raised to 70kb (71,680) on 2026-12-07, measured by CI's scaffold smoke on `next` (main merged
+ * into the major-32 lane): 67,733 B — the island 66,778 + inline 955, over 66kb by 149 B. why:
+ * every island that builds an error carries core's per-code `errorDocsUrl` and the major's input
+ * and error contracts, beside main's runtime growth since 31.54.0. The same ~3.9 kB of headroom.
  */
-export const RESOURCE_PAGE_BUDGET = '66kb';
-export const RESOURCE_PAGE_MEASURED = '64,167 B';
+export const RESOURCE_PAGE_BUDGET = '70kb';
+export const RESOURCE_PAGE_MEASURED = '67,733 B';
 
 /** How the page reaches a string — the same rule `route.ts` states, for the same issue (#249). */
 const catalogImport = (module: string | undefined): string =>
