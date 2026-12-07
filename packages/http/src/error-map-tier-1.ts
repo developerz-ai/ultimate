@@ -114,4 +114,6 @@ export const TIER_1_ERROR_STATUS = {
   X_STORAGE_SCAN_UNAVAILABLE: 503,
   // @ultimat3/storage — a targeted upload grant would bypass the upload scanner
   X_STORAGE_TARGET_UNSCANNED: 500,
+  // @ultimat3/seo — a route meta refresh is not a delay and a same-origin path
+  X_SEO_REFRESH_INVALID: 500,
 } satisfies Readonly<Record<string, number>>;

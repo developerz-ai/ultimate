@@ -125,6 +125,9 @@ const pagesOf = async (
   return [...emitted].map((path) => byPath.get(path) ?? { path });
 };
 
+/** A load route whose `meta` reads no data still says whether it may be indexed (#1615). */
+const DATA_FREE = { dataFree: true } as const;
+
 /**
  * What a page's own `meta` says about being indexed, per locale: the record's `meta` when every
  * locale agrees, its `locales` when only some may be indexed. `robots: { index: false }` in ONE
@@ -135,7 +138,9 @@ async function indexability(
   locales: readonly string[],
 ): Promise<(path: string) => Pick<RouteRecord, 'meta' | 'locales'>> {
   if (locales.length < 2) {
-    const metaByPath = new Map((await readSiteMeta()).records.map((r) => [r.path, r.meta]));
+    const metaByPath = new Map(
+      (await readSiteMeta(undefined, DATA_FREE)).records.map((r) => [r.path, r.meta]),
+    );
     return (path) => {
       const meta = metaByPath.get(path);
       return meta === undefined ? {} : { meta };
@@ -144,7 +149,10 @@ async function indexability(
   const scans = new Map<string, Map<string, RouteRecord['meta']>>();
   // One locale at a time: each scan runs every route's `meta` inside that locale's context.
   for (const locale of locales) {
-    scans.set(locale, new Map((await readSiteMeta(locale)).records.map((r) => [r.path, r.meta])));
+    scans.set(
+      locale,
+      new Map((await readSiteMeta(locale, DATA_FREE)).records.map((r) => [r.path, r.meta])),
+    );
   }
   return (path) => {
     const listed = locales.filter(
@@ -161,7 +169,8 @@ async function indexability(
  * The public `site/` routes as `@ultimat3/seo` reads them. `meta` is carried where it resolves
  * without a request (`readSiteMeta`), which is what lets a page's own `robots: { index: false }`
  * keep it out of the sitemap — a page that asks crawlers to stay away must not be listed for them.
- * A route with params or a `load` resolves no `meta` here: its pages say it per entry (`locales`).
+ * A route with params, or a `load` whose `meta` reads its data, resolves no `meta` here: its pages
+ * say it per entry (`locales`).
  */
 async function publicSiteRoutes(
   options: SiteSeoOptions,

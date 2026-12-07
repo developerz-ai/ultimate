@@ -35,14 +35,19 @@ export function adminRouteGuard(route: AdminRoute): RouteGuard {
   return { permission };
 }
 
+/** Seconds between the browser's own re-reads of `/admin/jobs`. A measurement, not a live feed. */
+export const JOBS_REFRESH_SECONDS = 30;
+
 /**
  * Never indexed and never followed, whatever the screen answers — a list, a refusal, a 404: an
  * admin URL in a search result is a row id handed to a crawler. The claimed route
- * (`claim-route.ts`) is served under the same function.
+ * (`claim-route.ts`) is served under the same function. The jobs overview re-reads itself through
+ * `meta.refresh`: no socket, no script, the admin's zero-JS rule kept.
  */
 export const adminRouteMeta = (route: AdminRoute) => () => ({
   title: t(route.titleKey),
   robots: { index: false, follow: false },
+  ...(route.view === 'jobs' ? { refresh: { seconds: JOBS_REFRESH_SECONDS } } : {}),
 });
 
 /**

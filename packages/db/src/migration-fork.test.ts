@@ -193,6 +193,36 @@ describe('migrationFork: two branches', () => {
     ]);
   });
 
+  // #1611: one branch widens a CHECK, the other (newest) recorded its parent's definition.
+  test('a CHECK one branch redefined keeps that definition; the newest stale copy is a loss', () => {
+    const checked = (expression: string) =>
+      table('base', { checks: [{ name: 'base_kind_check', expression }] });
+    const narrow = "kind in ('a')";
+    const wide = "kind in ('a', 'b')";
+    const chain = [
+      step('1_a', 'create table "base" (id text);', schema(checked(narrow))),
+      step(
+        '2_widen',
+        'alter table "base" drop constraint "base_kind_check"; ' +
+          `alter table "base" add constraint "base_kind_check" check (${wide});`,
+        schema(checked(wide)),
+      ),
+      step('3_betas', 'create table "betas" (id text);', schema(checked(narrow), table('betas'))),
+    ];
+    const fork = migrationFork(chain);
+    expect(fork?.lost).toEqual([
+      { kind: 'check', table: 'base', name: 'base_kind_check', recordedBy: '2_widen' },
+    ]);
+    expect(fork?.merged.tables.find((entry) => entry.name === 'base')?.checks).toEqual([
+      { name: 'base_kind_check', expression: wide },
+    ]);
+    const merged = [...chain.slice(0, 2), { ...chain[2], snapshot: fork?.merged } as Migration];
+    expect(migrationFork(merged)).toBeUndefined();
+    // Linear: the newest sidecar already carries the widened CHECK.
+    const linear = step('3_betas', 'create table "betas";', schema(checked(wide), table('betas')));
+    expect(migrationFork([...chain.slice(0, 2), linear])).toBeUndefined();
+  });
+
   test('an index and a view one branch added are lost the same way', () => {
     const indexed = table('base', {
       indexes: [

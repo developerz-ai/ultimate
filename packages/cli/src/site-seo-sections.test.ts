@@ -211,6 +211,36 @@ describe('siteSeo — a route with no params and a `load`', () => {
     expect(xml).toContain('<lastmod>2025-10-04T00:00:00.000Z</lastmod>');
   });
 
+  // #1615: a `meta` that reads no data says the same of every request, so its noindex is read
+  // without running `load`; one that reads its data still cannot be read, and is listed as before.
+  test('a noindex its meta states without reading data keeps it out, in every locale, and load never runs', async () => {
+    await declareLocales();
+    let loads = 0;
+    index({
+      load: () => {
+        loads += 1;
+        return Promise.resolve({ posts: 3 });
+      },
+      meta: async () => ({ title: 'Blog', description: 'd', robots: { index: false } }),
+    });
+    route('apps/web/site/precios/page.tsx');
+    // `llms: false`: llms.txt reads a load route through its `load` by design; the sitemap never.
+    const xml = (await seoOf({ llms: false })).sitemaps[0]?.xml ?? '';
+    expect(locs(xml)).toEqual([`${BASE}/precios`, `${BASE}/en/precios`]);
+    expect(loads).toBe(0);
+  });
+
+  test('a meta that reads its data is not guessed at: the route stays listed', async () => {
+    index({
+      meta: async ({ data }) => ({
+        title: 'Blog',
+        description: 'd',
+        robots: { index: (data as { posts: number }).posts > 0 },
+      }),
+    });
+    expect(locs((await seoOf()).sitemaps[0]?.xml)).toEqual([`${BASE}/blog`]);
+  });
+
   test('a static export lists it whether or not the build emitted it: only a DYNAMIC route`s list is the report`s', async () => {
     index({ prerender: () => [{ params: {}, lastmod: '2025-10-04T00:00:00Z' }] });
     const seo = await seoOf({ pagesFor: () => [] });

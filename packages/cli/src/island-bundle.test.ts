@@ -27,8 +27,16 @@ import { processRoot } from './process-root-fixture';
 // the parent now.
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'bundle'));
 
+// `text` becomes a string literal in generated TypeScript. JSON's escapes leave `<` and the two
+// line separators raw; escape all three so the fixture can never become source, whatever it holds.
+const literalOf = (text: string): string =>
+  JSON.stringify(text)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
 const MODULE = (text: string): string =>
-  `export function mount(el: HTMLElement): void { el.textContent = ${JSON.stringify(text)}; }\n`;
+  `export function mount(el: HTMLElement): void { el.textContent = ${literalOf(text)}; }\n`;
 
 const write = (path: string, source: string): Promise<number> =>
   Bun.write(join(ROOT, path), source);
@@ -49,6 +57,20 @@ const fixOf = (error: unknown): string =>
   error instanceof UltimateError ? error.fix : `not an UltimateError: ${String(error)}`;
 
 describe('discoverIslands', () => {
+  test('text in a generated island module is escaped, never raw source', () => {
+    const hostile = `a</script>"quoted"${String.fromCharCode(92)}\u2028\u2029`;
+    const source = MODULE(hostile);
+
+    expect(source).not.toContain('<');
+    expect(source).not.toMatch(/[\u2028\u2029]/);
+    expect(source).toContain('\\u003c');
+    expect(source).toContain('\\u2028');
+    expect(source).toContain('\\u2029');
+    // The escaped literal still evaluates back to the hostile text byte-for-byte.
+    const literal = /el\.textContent = (?<literal>.*); }/.exec(source)?.groups?.['literal'] ?? '';
+    expect(JSON.parse(literal)).toBe(hostile);
+  });
+
   test('finds a client entry on every surface that renders a document, and only those', async () => {
     await write('apps/web/site/counter.island.tsx', MODULE('site'));
     await write('apps/web/app/panel.island.tsx', MODULE('app'));

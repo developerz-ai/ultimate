@@ -33,6 +33,16 @@ const KIT_MANAGED_WHY =
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
   {
+    template: 'package.json',
+    since: '31.64.0',
+    none: 'the root `solid-js` pin moves to 1.9.20, what x new writes; an existing app retains its installed versions, and its own dependency ranges are its to set, so x upgrade leaves it alone',
+  },
+  {
+    template: 'packages/cli/src/templates/scaffold-repo.ts',
+    since: '31.64.0',
+    none: 'x new now writes the solid-js 1.9.20 pin; an existing app keeps its own pins, so x upgrade leaves the app files alone',
+  },
+  {
     template: 'biome.json',
     since: '31.57.0',
     none: 'the merge moves only the `$schema` editor hint to 2.6.8; an existing app keeps its installed Biome and its own config remains valid, so no codemod moves an app file',

@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
-    "@electric-sql/pglite": "^0.5.16",
+    "@electric-sql/pglite": "^0.5.17",
     "@types/bun": "1.4.4",
     "@ultimat3/scraping": "31.63.2",
     "@ultimat3/testing": "31.63.2",
@@ -45,7 +45,7 @@
     "@ultimat3/realtime": "31.63.2",
     "@ultimat3/render": "31.63.2",
     "@ultimat3/ui": "31.63.2",
-    "solid-js": "1.9.19"
+    "solid-js": "1.9.20"
   },
   "engines": {
     "bun": ">=1.4.4"
