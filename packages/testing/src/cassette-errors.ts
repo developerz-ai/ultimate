@@ -4,6 +4,15 @@
 
 import { renderFixLiteral, renderFixShellArg, UltimateError } from '@ultimat3/core';
 
+// renderFixLiteral is JSON.stringify: raw '<' and JS line separators in a runtime name or env key
+// could break out of the code-shaped fix. Escape those three characters so the value stays data.
+// Local by convention (see packages/mcp/src/catalog-errors.ts); no new core export is needed.
+const codeFixLiteral = (value: string, placeholder: string): string =>
+  renderFixLiteral(value, placeholder)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
+
 /** The command that (re)records every cassette under a test directory. */
 const recordCommand = (dir: string): string =>
   `ULTIMATE_CASSETTE=record bun test ${renderFixShellArg(dir, '<test dir>')}`;
@@ -13,7 +22,7 @@ export class CassetteMissingError extends UltimateError {
     super({
       code: 'X_CASSETTE_MISSING',
       cause: `cassette ${JSON.stringify(input.name)} has no recording at ${input.file}, so there is nothing to replay`,
-      fix: `${recordCommand(input.dir)}   # with cassette(import.meta.dir, ${renderFixLiteral(input.name, "'<name>'")}, { record: { hosts: ['<vendor host>'] } }), CI unset`,
+      fix: `${recordCommand(input.dir)}   # with cassette(import.meta.dir, ${codeFixLiteral(input.name, "'<name>'")}, { record: { hosts: ['<vendor host>'] } }), CI unset`,
       meta: { file: input.file },
     });
   }
@@ -54,7 +63,7 @@ export class CassetteSecretError extends UltimateError {
   }) {
     const source = input.key.startsWith('secrets[')
       ? 'the value you passed in secrets'
-      : `Bun.env[${renderFixLiteral(input.key, "'<KEY>'")}] ?? ''`;
+      : `Bun.env[${codeFixLiteral(input.key, "'<KEY>'")}] ?? ''`;
     super({
       code: 'X_CASSETTE_SECRET',
       cause: `the value of ${input.key} (${input.encoding}) is at byte ${input.offset} of what ${input.file} would hold; nothing was written`,
@@ -71,8 +80,8 @@ export type RecordRefusal =
 
 export class CassetteRecordRefusedError extends UltimateError {
   constructor(input: RecordRefusal & { readonly name: string }) {
-    const name = renderFixLiteral(input.name, "'<name>'");
-    const host = input.reason === 'host' ? renderFixLiteral(input.host, "'<host>'") : "'<host>'";
+    const name = codeFixLiteral(input.name, "'<name>'");
+    const host = input.reason === 'host' ? codeFixLiteral(input.host, "'<host>'") : "'<host>'";
     const why =
       input.reason === 'ci'
         ? 'CI is set: a gate never reaches a vendor, so a recording only runs on a developer machine'
