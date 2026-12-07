@@ -125,6 +125,32 @@ describe('unit · addressing a device across nodes', () => {
     void answer.catch(() => undefined);
   });
 
+  // #1642: a multi-frame transfer pins the socket it began on; a reconnect between two frames
+  // must not hand the next one to a socket that never saw the earlier ones.
+  test('a request pinned to a socket reaches it, and is offline once another socket holds the device', async () => {
+    const { nodeOf } = await fleet();
+    const web = await nodeOf('web1', true);
+    const worker = await nodeOf('worker1', false);
+    const requests = (ws: ReturnType<typeof fakeWs>) =>
+      ws.sent.filter((frame) => (frame as { type?: string }).type === 'request');
+    const first = fakeWs(data('s1'));
+    web.host?.open(first);
+    await flush();
+    const answer = worker.bus.request(ORG_A, 'dev-1', { chunk: 1 }, 5_000, 's1');
+    await flush();
+    const asked = requests(first)[0] as { id: string };
+    web.host?.message(first, JSON.stringify({ type: 'response', id: asked.id, frame: 'ok' }));
+    expect(await answer).toBe('ok');
+    const second = fakeWs(data('s2'));
+    web.host?.open(second);
+    await flush();
+    expect(await codeOf(worker.bus.request(ORG_A, 'dev-1', { chunk: 2 }, 5_000, 's1'))).toBe(
+      'X_DEVICE_OFFLINE',
+    );
+    expect(requests(second)).toEqual([]);
+    expect(worker.bus.pendingCount).toBe(0);
+  });
+
   test('a newer socket on another node closes the older one', async () => {
     const { nodeOf } = await fleet();
     const one = await nodeOf('web1', true);

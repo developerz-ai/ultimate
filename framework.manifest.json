@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "3371dedb7fa9ad0c2946147734950fce6891d3ef3837fdd63b735234666c3b7f",
+  "buildId": "aec0a614c867579bc7035672df1fec5a27359b90207b0e4ecfe3d20c014c146f",
   "tiers": {
     "0": [
       "core",
@@ -5858,6 +5858,11 @@
     },
     {
       "code": "X_SEO_OG_IMAGE_CONFLICT",
+      "owner": "seo",
+      "at": "packages/seo/src/errors.ts"
+    },
+    {
+      "code": "X_SEO_REFRESH_INVALID",
       "owner": "seo",
       "at": "packages/seo/src/errors.ts"
     },

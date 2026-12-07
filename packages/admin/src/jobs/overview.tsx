@@ -1,6 +1,6 @@
 // `/admin/jobs` — the overview: depth tiles from one `stats()`, done-vs-failed over a chosen range,
-// and per job name its volume, failure rate and mean duration. A plain read with a declared refresh
-// (`<meta http-equiv="refresh">`): no socket, no script, the admin's zero-JS rule kept.
+// and per job name its volume, failure rate and mean duration. A plain read that re-reads itself
+// through its route's `meta.refresh` (`route-config.ts`): no socket, no script, zero JS kept.
 
 import { t } from '@ultimat3/i18n';
 import { BarChart, Card, DataTable, Link, StatTile } from '@ultimat3/ui';
@@ -19,9 +19,6 @@ import {
   RANGE_PARAM,
   rangeOf,
 } from './overview-data';
-
-/** Seconds between the browser's own re-reads of the overview. A measurement, not a live feed. */
-export const OVERVIEW_REFRESH_SECONDS = 30;
 
 const TILE_STATES = ['ready', 'running', 'delayed', 'suspended', 'dead'] as const;
 
@@ -152,7 +149,6 @@ export function JobsOverview(props: JobsOverviewProps): JSX.Element {
 export function jobsOverviewScreen(app: AdminApp, route: AdminRoute): AdminScreen {
   return guardedScreen(app, route, async (request) => {
     const runs = app.resource(JOB_ENTITY.jobs);
-    const refresh = <meta http-equiv="refresh" content={String(OVERVIEW_REFRESH_SECONDS)} />;
     // The fleet's numbers are every tenant's: an org-scoped operator is sent to their own rows.
     if (request.ctx.actor.orgId !== undefined) {
       return (
@@ -168,22 +164,19 @@ export function jobsOverviewScreen(app: AdminApp, route: AdminRoute): AdminScree
     const ctx = widgetContextOf(app, request.ctx);
     const data = await overviewData(range, Date.now());
     return (
-      <>
-        {refresh}
-        <JobsOverview
-          data={data}
-          range={range}
-          locale={ctx.locale}
-          timeZone={ctx.timeZone}
-          hrefs={{
-            state: (state) => listHref(app.basePath, runs, { scope: state }),
-            name: (name) =>
-              listHref(app.basePath, runs, { filters: [{ field: 'name', op: 'eq', value: name }] }),
-            workers: listHref(app.basePath, app.resource(JOB_ENTITY.workers)),
-            range: (next) => `${url.pathname}?${RANGE_PARAM}=${next}`,
-          }}
-        />
-      </>
+      <JobsOverview
+        data={data}
+        range={range}
+        locale={ctx.locale}
+        timeZone={ctx.timeZone}
+        hrefs={{
+          state: (state) => listHref(app.basePath, runs, { scope: state }),
+          name: (name) =>
+            listHref(app.basePath, runs, { filters: [{ field: 'name', op: 'eq', value: name }] }),
+          workers: listHref(app.basePath, app.resource(JOB_ENTITY.workers)),
+          range: (next) => `${url.pathname}?${RANGE_PARAM}=${next}`,
+        }}
+      />
     );
   });
 }
