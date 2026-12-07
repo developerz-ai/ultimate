@@ -56,3 +56,52 @@ describe('a form body is coerced toward the schema', () => {
     expect(Object.getOwnPropertyDescriptor(coerced, 'ok')?.value).toBe(true);
   });
 });
+
+// #1630: a native form posts flat names; `route.mode` is the nested input's field.
+describe('a field-path name fills a nested object input', () => {
+  const nested = t.object({
+    connector: t.string,
+    route: t.object({
+      mode: t.enum(['cloud', 'proxy']),
+      proxy: t.object({ port: t.number.int(), tls: t.boolean }).optional(),
+    }),
+  });
+
+  test('urlencoded `a.b` and `a.b.c` become the declared objects, coerced at every depth', async () => {
+    const req = post(
+      'connector=c1&route.mode=proxy&route.proxy.port=8080&route.proxy.tls=on',
+      URLENCODED,
+    );
+    expect(await req.body(nested)).toEqual({
+      connector: 'c1',
+      route: { mode: 'proxy', proxy: { port: 8080, tls: true } },
+    });
+  });
+
+  test('multipart takes the same names, and the flat name is gone from the input', async () => {
+    const form = new FormData();
+    form.set('connector', 'c1');
+    form.set('route.mode', 'cloud');
+    const coerced = (await post(form).bodyCoerced(nested)) as Record<string, unknown>;
+    expect(coerced['route']).toEqual({ mode: 'cloud' });
+    expect(Object.hasOwn(coerced, 'route.mode')).toBe(false);
+  });
+
+  test('a dotted name the schema declares no object for is left as sent', async () => {
+    const coerced = (await post('connector=c1&other.x=1', URLENCODED).bodyCoerced(
+      nested,
+    )) as Record<string, unknown>;
+    expect(coerced['other.x']).toBe('1');
+    expect(Object.hasOwn(coerced, 'route')).toBe(false);
+  });
+
+  test('a nested __proto__ stays an own key, never the prototype', async () => {
+    const coerced = (await post('route.__proto__=x&route.mode=cloud', URLENCODED).bodyCoerced(
+      nested,
+    )) as Record<string, Record<string, unknown>>;
+    const route = coerced['route'] ?? {};
+    expect(Object.getOwnPropertyDescriptor(route, '__proto__')?.value).toBe('x');
+    expect(route['mode']).toBe('cloud');
+    expect(({} as Record<string, unknown>)['x']).toBeUndefined();
+  });
+});

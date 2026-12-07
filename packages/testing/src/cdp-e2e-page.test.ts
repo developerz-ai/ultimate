@@ -173,12 +173,20 @@ describe('cdpE2eTab', () => {
       close: () => undefined,
     };
     const page = tabOn(connection);
+    const hostile = '</script>\u2028\u2029';
     const selectors = ['#plain', `[data-x="a'b"]`, '"); globalThis.pwned = 1; ("', 'a\\"\u2028b'];
 
-    for (const selector of selectors) {
+    for (const selector of [...selectors, hostile]) {
       expressions.length = 0;
       await page.click(selector);
       expect(expressions).toHaveLength(1);
+      const expression = expressions[0] ?? '';
+      // Generated source must not carry the three characters JSON leaves raw, even though CDP
+      // evaluates an expression rather than parsing HTML.
+      expect(expression).not.toContain('<');
+      expect(expression).not.toContain('\u2028');
+      expect(expression).not.toContain('\u2029');
+      if (selector === hostile) expect(expression).toContain('\\u003c');
       const asked: string[] = [];
       const document = {
         querySelector: (given: string) => {

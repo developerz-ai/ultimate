@@ -122,6 +122,8 @@ export interface BusRequest {
   /** How long the requester waits — the holder forgets the request after it, answered or not. */
   readonly deadlineMs: number;
   readonly frame: JsonValue;
+  /** Deliver only to this socket: another one holding the device answers offline (#1642). */
+  readonly socketId?: string;
 }
 
 /** The holder's answer: the device's frame, or "it is not here". */
@@ -172,7 +174,19 @@ export function decodeBusMessage(text: string): BusMessage | undefined {
     if (typeof deadlineMs !== 'number' || !(deadlineMs > 0) || !Object.hasOwn(raw, 'frame')) {
       return undefined;
     }
-    return { kind, id, from, tenant, deviceId, deadlineMs, frame: raw['frame'] as JsonValue };
+    const { socketId } = raw;
+    if (socketId !== undefined && !isText(socketId)) return undefined;
+    const frame = raw['frame'] as JsonValue;
+    return {
+      kind,
+      id,
+      from,
+      tenant,
+      deviceId,
+      deadlineMs,
+      frame,
+      ...(socketId === undefined ? {} : { socketId }),
+    };
   }
   if (kind === 'response' && isId(id) && Object.hasOwn(raw, 'frame')) {
     return { kind, id, frame: raw['frame'] as JsonValue };

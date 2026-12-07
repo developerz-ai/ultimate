@@ -260,6 +260,38 @@ describe('declared envelope fields', () => {
     });
   });
 
+  test('a wrong-door refusal names the call with the fields that door takes, a tenant included (#1631)', async () => {
+    const mcp = server({
+      fields: {
+        project: { description: 'The tenant.', required: true },
+        api_token: { description: 'Named like a credential.' },
+        ticket: { description: 'The change ticket.', tools: ['read_resource'] },
+      },
+    });
+    const answer = await via(mcp, 'read_resource', {
+      action: 'update',
+      params: { id: 'c1' },
+      project: 'acme/app',
+      api_token: 'tok-1',
+      ticket: 'T-1',
+    });
+    expect(text(answer)).toStartWith('X_MCP_WRONG_TOOL: ');
+    // Echoed as sent; a credential-shaped name by name alone (the same value, never echoed); a
+    // field the right door does not take is left out, or following the fix would be refused.
+    expect(text(answer)).toContain(
+      'write_resource({ project: "acme/app", api_token, resource: "crm", action: "update", params })',
+    );
+    expect(text(answer)).not.toContain('tok-1');
+    expect(text(answer)).not.toContain('T-1');
+    const followed = await via(mcp, 'write_resource', {
+      action: 'update',
+      params: { id: 'c1' },
+      project: 'acme/app',
+      api_token: 'tok-1',
+    });
+    expect(text(followed)).toBe('{"ok":"update"}');
+  });
+
   test('an undeclared field, one declared for another dispatcher, and a bad value are refused', async () => {
     const mcp = server(split);
     for (const extra of [
