@@ -105,7 +105,7 @@ export type {
   PushUrgency,
 } from './push-send';
 export { DEFAULT_PUSH_TTL_SECONDS } from './push-send';
-export type { PushSubscriptionStore } from './push-store';
+export type { PushSessionEnd, PushSubscriptionRef, PushSubscriptionStore } from './push-store';
 export { memoryPushSubscriptionStore } from './push-store';
 export { postgresPushSubscriptionStore } from './push-store-pg';
 export type { RouteRule } from './route-rules';

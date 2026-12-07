@@ -126,7 +126,8 @@ export interface DefineAppMcpInput<TSchemas extends AppToolSchemas = AppToolSche
    * What this app adds to the `'meta-split'` dispatchers. `fields`: string fields of its own on
    * their envelopes (a `reason`), validated there and handed to a tool as `door.fields`, never
    * as input. `stricter`: sends one call to `delete_resource` by its arguments — preview, then
-   * `confirmed_by_user`. `X_MCP_SPLIT_INVALID` at boot on a surface that is never `'meta-split'`.
+   * `confirmed_by_user`. `miss`: answers a call that locates nothing with the app's own refusal.
+   * `X_MCP_SPLIT_INVALID` at boot on a surface that is never `'meta-split'`.
    */
   readonly split?: McpSplitOptions;
   /**
@@ -317,7 +318,8 @@ export function defineAppMcp<TSchemas extends AppToolSchemas>(
   // Scopes, then the gate: the gate wraps `handle`, which every resolve reaches last.
   const exempt = new Set(status.map((tool) => tool.name));
   const confirmed = withConfirmations(withScopes(named, input.scopes, exempt), input.confirmations);
-  // Recipes last, over the FINAL catalog: a step is checked against what a caller can call.
+  // Recipes last, over the FINAL catalog and the surface served: a step is checked against what a
+  // caller can call, a door on a meta surface included.
   const {
     tools: projected,
     resources,
@@ -328,6 +330,13 @@ export function defineAppMcp<TSchemas extends AppToolSchemas>(
     input.recipes,
     input.extraRecipes,
     input.docsTool,
+    {
+      surface: input.surface,
+      groups: input.groups,
+      split: input.split,
+      tenant: input.tenant,
+      dynamic: input.catalog !== undefined,
+    },
   );
 
   const config: McpServerInput = {

@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ISLAND_MOUNTED_ATTRIBUTE } from '@ultimat3/render';
 import type { E2eApp, E2eTab } from '@ultimat3/testing';
 import { DEFAULT_CDP_TIMEOUT_MS, E2E_GOTO_MS, E2E_TAB_OPEN_MS } from '@ultimat3/testing';
-import { ECHO_HOLD_SCRIPT, ECHO_HOLDS, echoHolds } from './fixtures/echo-hold';
+import { ECHO_HOLD_SCRIPT, ECHO_HOLDS, echoHolds, literalOf } from './fixtures/echo-hold';
 import {
   everyCount,
   like,
@@ -264,7 +264,7 @@ describe.skipIf(noBrowser)('one record, many places: the echo and the runtime', 
       await tab.evaluate(paintRecorder(FEED_PAINTS, post.id));
       await like(tab, post.id);
       await tab.waitFor(
-        `(globalThis[${JSON.stringify(ECHO_HOLDS)}] ?? []).every((hold) => hold.done) && (globalThis[${JSON.stringify(ECHO_HOLDS)}] ?? []).length === 1`,
+        `(globalThis[${literalOf(ECHO_HOLDS)}] ?? []).every((hold) => hold.done) && (globalThis[${literalOf(ECHO_HOLDS)}] ?? []).length === 1`,
         "the like's answer to be handed back",
       );
       // The store has no write left in flight: the answer's settle has run too.
@@ -274,7 +274,7 @@ describe.skipIf(noBrowser)('one record, many places: the echo and the runtime', 
       );
 
       // The race went the way under test: the socket's patch reached the store BEFORE the answer.
-      const holds = echoHolds(await tab.evaluate(`globalThis[${JSON.stringify(ECHO_HOLDS)}]`));
+      const holds = echoHolds(await tab.evaluate(`globalThis[${literalOf(ECHO_HOLDS)}]`));
       expect(holds).toEqual([
         { postId: post.id, before, after: before + 1, echoed: true, done: true },
       ]);

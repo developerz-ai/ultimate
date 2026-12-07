@@ -14,6 +14,7 @@ import type { GatePart } from './lib/ci-parts';
 import { partGaps, scriptCalls, shardSetGaps } from './lib/ci-parts';
 import { expr, type Job, jobOf, planRows, readWorkflow, text } from './lib/ci-workflow-read';
 import { PARTS_DIR } from './lib/coverage-parts';
+import { pipesIntoHead, runScripts } from './lib/early-pipe';
 import { GATED_APPS } from './lib/gated-apps';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import * as verifyArgs from './lib/verify-args';
@@ -240,7 +241,8 @@ describe('unit · ci.yml · every reader of a job name still finds it', () => {
     }
     const action = await Bun.file(`${repoRoot()}/.github/actions/fetch-base/action.yml`).text();
     expect(action).toContain('if [ "$GITHUB_EVENT_NAME" = pull_request ]; then');
-    expect(action).toContain(`base="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"`);
+    expect(action).toContain(`base="$(git cat-file -p HEAD | sed -n 's/^parent //p')"`);
+    expect(action).toContain(`base="\${base%%$'\\n'*}"`);
     expect(action).toContain(
       'git fetch --no-tags --depth=1 origin "+$base:refs/remotes/origin/main"',
     );
@@ -393,5 +395,17 @@ describe('unit · ci.yml · what a red part prints', () => {
     );
     const raw = await Bun.file(`${repoRoot()}/.github/workflows/ci.yml`).text();
     expect(raw).not.toContain('# NEEDS `--shard');
+  });
+});
+
+describe('unit · .github · no step pipes into a reader that stops early', () => {
+  // `pipesIntoHead` (`lib/early-pipe.ts`) reads each step's shell, never the raw YAML lines.
+  test('no workflow or action step runs `| head`', async () => {
+    const piped: string[] = [];
+    for await (const path of new Bun.Glob('.github/**/*.{yml,yaml}').scan({ cwd: repoRoot() })) {
+      const parsed: unknown = Bun.YAML.parse(await Bun.file(`${repoRoot()}/${path}`).text());
+      if (runScripts(parsed).some(pipesIntoHead)) piped.push(path);
+    }
+    expect(piped).toEqual([]);
   });
 });

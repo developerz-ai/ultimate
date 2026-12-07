@@ -67,7 +67,13 @@ describe('ending the demo session', () => {
         }),
       );
     const browser = await post('text/html');
-    expect([browser.status, browser.headers.get('location')]).toEqual([303, AFTER_SIGN_OUT]);
+    // The redirect is a path on this site carrying the submission's id; where it goes is the rest.
+    const location = browser.headers.get('location') ?? '';
+    expect(location.startsWith('/') && !location.startsWith('//')).toBe(true);
+    const to = new URL(location, 'https://postly.test');
+    expect(to.searchParams.get('x_answer')).toMatch(/^[A-Za-z0-9_-]{12}$/);
+    to.searchParams.delete('x_answer');
+    expect([browser.status, `${to.pathname}${to.search}`]).toEqual([303, AFTER_SIGN_OUT]);
     expect((await signOut('application/json')).request.redirect).toBeUndefined();
   });
 

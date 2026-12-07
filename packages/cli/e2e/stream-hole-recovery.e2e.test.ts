@@ -6,6 +6,7 @@
 //   bun test packages/cli/e2e/stream-hole-recovery.e2e.test.ts
 
 import { describe, expect, test } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import {
   cancelOf,
   closeHole,
@@ -19,7 +20,7 @@ import {
 } from './stream-hole-fixture';
 
 /** How long a negative claim watches Chrome for the load it says never comes. */
-const QUIET_MS = 300;
+const QUIET_MS = paced(300);
 
 describe.skipIf(noBrowser)('stream · a soft visit when the page or the line moves on', () => {
   const run = useStreamHole();

@@ -38,15 +38,10 @@ import {
 import { runShards } from './test-shards';
 import { machineLease } from './test-slots';
 import type { WorkerPlan } from './test-workers';
-import {
-  availableCpus,
-  SERIAL_TYPES,
-  totalMemory,
-  WORKER_CEILING,
-  workerPlan,
-} from './test-workers';
+import { SERIAL_TYPES, WORKER_CEILING } from './test-workers';
 import { readVerifyFloor } from './verify-floor';
 import type { TestType } from './verify-tests';
+import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
 /**
  * `--workers`. `Number.parseInt` alone accepted `4abc` and `4.9` as four, while `cmd-verify.ts`'s
@@ -229,11 +224,23 @@ export const testCommand: CliCommand = {
     }
     const files = sample === undefined ? selected : sampleFiles(selected, sample);
     const explicit = readWorkers(ctx.args);
-    const plan =
-      explicit === undefined ? workerPlan(availableCpus(), totalMemory(), ctx.env) : undefined;
-    const requested = explicit ?? (plan as WorkerPlan).workers;
     const floor = await readVerifyFloor(ctx.cwd);
     const isolate = flagBool(ctx.args, 'isolate') || floor?.isolate === true;
+    const passthrough = ctx.args.passthrough;
+    // The mode the workers really run in: a forwarded `-- --isolate` / `-- --no-isolate` wins, as
+    // it does when `test-shards.ts` launches them.
+    const isolated =
+      passthrough.includes('--isolate') || (isolate && !passthrough.includes('--no-isolate'));
+    const suite = suiteKey(ctx.cwd, type, isolated);
+    // Only the whole suite's run is its measurement: a filtered, affected or sampled run is not,
+    // nor one with forwarded flags (`-- --test-name-pattern`, `-- --bail`) that narrow or stop it.
+    const whole =
+      filters === undefined &&
+      narrowed === undefined &&
+      sample === undefined &&
+      passthrough.length === 0;
+    const plan = explicit === undefined ? await suitePlan(ctx.env, suite) : undefined;
+    const requested = explicit ?? (plan as WorkerPlan).workers;
     // A serial type is one worker whatever `--workers` says. `test-passes.ts` makes the same call
     // off the FILES, which is what decides which files really run one at a time; this keeps the
     // width the run reports and reproduces with the one it ran at.
@@ -256,6 +263,9 @@ export const testCommand: CliCommand = {
               cwd: ctx.cwd,
               label: type === undefined ? 'x test' : `x test ${type}`,
               ...(type === undefined ? {} : { type }),
+              ...(whole ? { suite } : {}),
+              // An explicit width still reserves what one of this suite's workers costs.
+              perWorkerBytes: plan?.perWorkerBytes ?? (await suiteWorkerBytes(ctx.env, suite)),
               ...(plan === undefined ? { exact: true } : {}),
             }),
           )),

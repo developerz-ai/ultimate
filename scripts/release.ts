@@ -14,6 +14,8 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
+import { fragmentRefusals, removeFragments } from './lib/changelog-fragment-release';
+import { CHANGES_DIR, foldFragments } from './lib/changelog-fragments';
 import { highlightFindings } from './lib/changelog-highlights';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
@@ -27,6 +29,7 @@ import { releaseInvocation, repinFrameworkDeps, setOwnVersion } from './lib/rele
 import { badFlagFinding, isBump, RELEASE_FLAGS, readReleaseVersion } from './lib/release-version';
 import {
   performReleaseWrites,
+  type ReleaseWrite,
   releaseCheckFindings,
   stampReleaseFiles,
 } from './lib/release-writes';
@@ -228,11 +231,28 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   const published = new Set(publishable.map((workspace) => join(workspace.path, 'package.json')));
   const manifests = await workspaceManifests(root);
 
+  // Under `--dry-run` too, and before a file moves: the fold skips a fragment it cannot read, and
+  // the release would then delete it unpromoted; and a fragment git does not track (ignored, or
+  // never added) would be published from this machine alone and deleted with no trace. What is
+  // promoted is the text git indexes for each fragment, never the bytes this checkout wrote.
+  const fragments = await fragmentRefusals(root, read.fragments, run);
+  if (fragments.findings.length > 0) {
+    return refusal(
+      'refusing to release: a .changes/ fragment cannot be promoted',
+      fragments.findings,
+      {
+        version,
+        current,
+        dryRun,
+      },
+    );
+  }
+
   // Computed before a single manifest is rewritten, and under `--dry-run` too: a changelog that
   // cannot be promoted is a release that must not start, and finding that out after 47 files have
   // moved is the expensive order to find it out in.
   const promoted = promoteUnreleased({
-    index: read.index,
+    index: foldFragments(read.raw, fragments.verified),
     changelog,
     version,
     date,
@@ -268,6 +288,8 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     );
   }
 
+  let kept: readonly Finding[] = [];
+  let cleanup: readonly ReleaseWrite[] = [];
   if (!dryRun) {
     // Own version for the published manifests, pins for all; then the Helm chart, which is not a
     // workspace — `appVersion` is the default `image.tag`, so a chart left behind names an image tag
@@ -323,13 +345,27 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
         lines: stamped.written.map((path) => `  wrote     ${path}`),
       };
     }
+    // Promoted into the release file above, so no fragment may stay to be promoted twice. A
+    // rehearsal promotes nothing, so it removes nothing.
+    // A fragment edited while the release ran is kept, and said: the run goes on, not ok. The
+    // removal is `git rm`, staged for the release commit, so each removed note stays in HEAD.
+    if (!rehearse && fragments.verified.length > 0) {
+      kept = await removeFragments(root, fragments.verified, run);
+      const removed = fragments.verified.length - kept.length;
+      const detail = `${String(removed)} promoted fragment(s) removed with git rm, staged for the release commit (git --literal-pathspecs checkout HEAD -- <path> brings one back until it is made)`;
+      cleanup = [{ kind: 'fragments', at: CHANGES_DIR, facts: removed, detail }];
+    }
   }
 
   // AFTER the manifests, never before: all three of these are derived from what the loop above
   // just wrote, so a run that computed them first would record the version this release is leaving.
-  const performed = dryRun
+  const written = dryRun
     ? { writes: [], findings: [] }
     : await (deps.performWrites ?? performReleaseWrites)(root, version, date);
+  const performed = {
+    writes: [...written.writes, ...cleanup],
+    findings: [...written.findings, ...kept],
+  };
   // Last of the derived files: the public API lock, the surface read above at this version, so the
   // next release's breaks are judged against this one.
   const apiLock = dryRun

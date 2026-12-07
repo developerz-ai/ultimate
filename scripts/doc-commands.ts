@@ -79,6 +79,7 @@ export const skipDocPath = (path: string): boolean =>
   path.startsWith('docs/plans/') ||
   path.startsWith('docs/changelog/') ||
   path === 'CHANGELOG.md' ||
+  path.startsWith('.changes/') ||
   (path.startsWith('wiki/') && isErrorCodePage(path)) ||
   // An installed dependency's or a build's pages are not this repo's to keep runnable.
   /(?:^|\/)(?:node_modules|dist|\.x)\//.test(path);

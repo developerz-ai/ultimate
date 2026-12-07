@@ -3,7 +3,7 @@
 // the wall clock, each sample timed from its `zero`.
 
 import { describe, expect, test } from 'bun:test';
-import { probeStatus, sampleStatus } from './drill-probe';
+import { probeAnswer, probeStatus, sampleStatus } from './drill-probe';
 
 describe('probeStatus', () => {
   test('a server that accepts and never answers is null once the bound passes', async () => {
@@ -17,6 +17,96 @@ describe('probeStatus', () => {
       parked.resolve(new Response(null, { status: 200 }));
       server.stop(true);
     }
+  });
+});
+
+describe('probeAnswer', () => {
+  test('reads the status and the body, which a /readyz report names its checks in', async () => {
+    const body = JSON.stringify({ ready: false, checks: { replicator: 'down' } });
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(body, { status: 503 }),
+    });
+    try {
+      expect(await probeAnswer(`http://127.0.0.1:${String(server.port)}/readyz`, 1_000)).toEqual({
+        status: 503,
+        body,
+      });
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  // A body that never ends, in two-byte characters: the read keeps 2,000 BYTES and returns once
+  // they are in, without waiting for an end that never comes.
+  test('a runaway body is cut at 2,000 bytes, and the read ends there', async () => {
+    const endless = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        controller.enqueue(new TextEncoder().encode('é'.repeat(3_000)));
+        await new Promise((resolve) => setImmediate(resolve));
+      },
+    });
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(endless),
+    });
+    try {
+      const started = performance.now();
+      const read = await probeAnswer(`http://127.0.0.1:${String(server.port)}/`, 30_000);
+      expect(performance.now() - started).toBeLessThan(10_000);
+      expect(read.status).toBe(200);
+      expect(Buffer.byteLength(read.body)).toBe(2_000);
+      expect(read.body).toBe('é'.repeat(1_000));
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  // An idle timeout never fires on a body that trickles a byte at a time: the bound is absolute.
+  test('a body that trickles forever is cut at the deadline, keeping its status and bytes', async () => {
+    const trickle = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        controller.enqueue(new TextEncoder().encode('x'));
+        // real-clock: the server's pacing IS the subject — a byte every 20 ms never idles a socket
+        await Bun.sleep(20);
+      },
+    });
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(trickle, { status: 503 }),
+    });
+    try {
+      const started = performance.now();
+      const read = await probeAnswer(`http://127.0.0.1:${String(server.port)}/`, 300);
+      expect(performance.now() - started).toBeLessThan(5_000);
+      expect(read.status).toBe(503);
+      expect(read.body.length).toBeGreaterThan(0);
+      expect(read.body.length).toBeLessThan(2_000);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('nothing listening, or nothing answering within the bound, is a null status', async () => {
+    const parked = Promise.withResolvers<Response>();
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => parked.promise });
+    const port = server.port;
+    try {
+      expect(await probeAnswer(`http://127.0.0.1:${String(port)}/readyz`, 50)).toEqual({
+        status: null,
+        body: '',
+      });
+    } finally {
+      parked.resolve(new Response(null, { status: 200 }));
+      server.stop(true);
+    }
+    expect(await probeAnswer(`http://127.0.0.1:${String(port)}/readyz`, 1_000)).toEqual({
+      status: null,
+      body: '',
+    });
   });
 });
 

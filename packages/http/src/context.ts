@@ -16,6 +16,7 @@ import {
   readCookie,
   runWithContext,
   type ServiceBag,
+  type SubmissionFacts,
   tryUseContext,
   useContext,
   uuidV7,
@@ -143,6 +144,13 @@ export interface RequestContext extends Ctx {
    * "answer 303" can live without a second return protocol.
    */
   redirect: RedirectIntent | undefined;
+  /**
+   * The native form submission this call answers, written by `@ultimat3/action`'s native answer on
+   * THIS context before the handler runs (so `ctx.submission` reads it). Never a derived child: a
+   * child does not carry the request's slots, and `setRedirect()`, a cookie and a header read all
+   * refuse in one. Absent, as a key, for every call that is not a browser's own native form post.
+   */
+  submission?: SubmissionFacts;
   /**
    * The request body's exact bytes, through `UltimateRequest`'s one capped, cached read — set by
    * its constructor, so there is still one reader and one limit. A slot and not the request: the

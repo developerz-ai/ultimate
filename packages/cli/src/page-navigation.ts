@@ -14,7 +14,7 @@ import { CLIENT_NAVIGATION_SCOPE_HEADER } from '@ultimat3/core';
 import type { Route, RouteNavigation, UltimateRequest } from '@ultimat3/http';
 import { locationFor, navigationPurpose, relocate } from '@ultimat3/http';
 import type { Translator } from '@ultimat3/i18n';
-import type { ClientNavigationHead, HeadTag, RouteEntry } from '@ultimat3/render';
+import type { ClientNavigationHead, HeadTag, ModalReserve, RouteEntry } from '@ultimat3/render';
 import {
   clientNavigationTags,
   documentCarriesScope,
@@ -47,6 +47,8 @@ export interface NavigationDocumentHead {
    * open the dialog before the answer. Absent or empty: the documents name none.
    */
   readonly modalRoutes?: ReadonlyMap<string, readonly string[]>;
+  /** Per opted-in surface, the loading-frame height of each modal pattern that declared one. */
+  readonly modalReserves?: ReadonlyMap<string, Readonly<Record<string, ModalReserve>>>;
 }
 
 export interface PageNavigation {
@@ -116,6 +118,27 @@ export function modalRoutesOf(
 }
 
 /**
+ * Each opted-in surface's modal patterns that declared a `reserve`, keyed as `modalRouteList`
+ * names them (the route's path), so the router's first match finds its height.
+ */
+export function modalReservesOf(
+  surfaces: readonly NavigationSurface[],
+  entries: readonly RouteEntry[] = routeEntries(),
+): ReadonlyMap<string, Readonly<Record<string, ModalReserve>>> {
+  return new Map(
+    surfaces.map((surface) => [
+      surface,
+      Object.fromEntries(
+        entries.flatMap((entry) => {
+          const reserve = entry.config.modalReserve;
+          return entry.surface === surface && reserve !== undefined ? [[entry.path, reserve]] : [];
+        }),
+      ),
+    ]),
+  );
+}
+
+/**
  * Built at boot, never on the watcher tick — the router is framework code, and a tab that loaded
  * it keeps it across every soft navigation, so a URL that changed per save would be one no tab
  * asks for again.
@@ -146,6 +169,7 @@ export async function pageNavigation(
       buildId,
       app: declared.app,
       modalRoutes: modalRoutesOf(declared.surfaces),
+      modalReserves: modalReservesOf(declared.surfaces),
     },
   };
 }
@@ -157,7 +181,8 @@ export const surfaceKey = (head: NavigationDocumentHead, surface: string): strin
 /**
  * The head for one document, or `undefined` when its surface did not opt in. With `t`, and modal
  * routes on the surface, it names them and the frame's two words in the document's own locale
- * (the framework catalog's `ui.close` and `ui.loading`, which an app may override).
+ * (the framework catalog's `ui.close` and `ui.loading`, which an app may override), and the
+ * loading-frame height of each modal that reserved one.
  */
 export function navigationHeadFor(
   head: NavigationDocumentHead | undefined,
@@ -172,7 +197,10 @@ export function navigationHeadFor(
   };
   const routes = head.modalRoutes?.get(surface) ?? [];
   if (t === undefined || routes.length === 0) return base;
-  return { ...base, modals: { routes, close: t('ui.close'), loading: t('ui.loading') } };
+  const modals = { routes, close: t('ui.close'), loading: t('ui.loading') };
+  const reserve = head.modalReserves?.get(surface) ?? {};
+  // Only when a modal declared one: an app that reserves nothing keeps its documents' bytes.
+  return { ...base, modals: Object.keys(reserve).length > 0 ? { ...modals, reserve } : modals };
 }
 
 /**

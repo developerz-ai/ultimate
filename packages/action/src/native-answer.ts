@@ -1,19 +1,31 @@
 // The answer a browser's own `<form method="post">` gets from an action declaring `native`: a 303
-// to a path, the outcome left in a flash (`action-answer.ts`). Read by the HTTP projection alone —
+// to a path, the outcome left in a flash (`action-answer.ts`) — or, declared `download`, the
+// output as a small text file (`native-download.ts`). Read by the HTTP projection alone —
 // the same action answers `fetch`, the typed client, MCP and `.job()` exactly as it always did.
 
-import type { UltimateRequest } from '@ultimat3/http';
+import type { RedirectStatus, UltimateRequest } from '@ultimat3/http';
 import { acceptsHtml, factsOf, hostlessPath, redirect, takeRedirect } from '@ultimat3/http';
 import type { AnyAction } from './action';
-import type { ActionAnswerIssue } from './action-answer';
-import { answerIssues, writeActionAnswer } from './action-answer';
+import type { ActionAnswer, ActionAnswerIssue } from './action-answer';
+import { answerIssues, newSubmissionId, withSubmission, writeActionAnswer } from './action-answer';
 import { defOf } from './invoke';
+import type { NativeDownload } from './native-download';
+import { downloadResponse } from './native-download';
 
 /** What a refusal's path is chosen from: the stable code, its status, the fields it named. */
 export interface ActionRefusal {
   readonly code: string;
   readonly status: number;
   readonly issues: readonly ActionAnswerIssue[];
+  /**
+   * This post's submission id: the one `ctx.submission.id` holds in the handler, and, when the post
+   * lands on a path on this site, the redirect carries as `?x_answer=`, the flash cookie ends in,
+   * and `useSubmissionId()` reads on the page that follows (a landing on another origin carries
+   * neither the id nor a flash, and has no page of ours to read it). Always set by the framework; typed optional so an `ActionRefusal` built by hand
+   * (a test) need not carry one. A refusal by the input schema runs no handler, so this is the one
+   * place such a refusal can learn it.
+   */
+  readonly submission?: string;
 }
 
 /**
@@ -23,12 +35,19 @@ export interface ActionRefusal {
 export interface NativeAnswer<TOutput> {
   readonly success: (output: TOutput) => string;
   readonly refusal?: (refusal: ActionRefusal) => string;
+  /**
+   * The output as a small text FILE instead of a landing: a submission that succeeds is answered
+   * `download(output)` as a `200` attachment (`no-store`, no redirect, no flash) — what a page
+   * offers to save something it shows once. `undefined` lands on `success(output)` as without it.
+   */
+  readonly download?: (output: TOutput) => NativeDownload | undefined;
 }
 
 /** The schema-erased view `AnyActionDef` holds; method syntax keeps the parameter bivariant. */
 export interface AnyNativeAnswer {
   success(output: unknown): string;
   refusal?(refusal: ActionRefusal): string;
+  download?(output: unknown): NativeDownload | undefined;
 }
 
 const FORM_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data'];
@@ -92,7 +111,7 @@ const isRefusal = (facts: { readonly code: string; readonly status: number }): b
 
 /**
  * Run the call and answer the browser. A `setRedirect()` inside `handle` still wins for success —
- * the one per-request fact `success(output)` cannot see (a sign-in's `next`).
+ * the one per-request fact `success(output)` or `download(output)` cannot see (a sign-in's `next`).
  */
 export async function answerNatively(
   req: UltimateRequest,
@@ -100,8 +119,14 @@ export async function answerNatively(
   native: AnyNativeAnswer,
   call: () => Promise<unknown>,
 ): Promise<Response> {
+  const id = newSubmissionId();
   let output: unknown;
   try {
+    // The handler runs as an answer to THIS post: `ctx.submission.id` is the id the redirect will
+    // carry. Set on the request's own context, which the handler reads, and not on a derived child:
+    // a child does not carry the request's slots, and `setRedirect()`, a cookie and a header read
+    // would all refuse inside one. Every call that is not a native post never reaches this line.
+    req.ctx.submission = { id };
     output = await call();
   } catch (error) {
     const facts = factsOf(error);
@@ -110,21 +135,44 @@ export async function answerNatively(
     takeRedirect(req.ctx);
     const issues =
       typeof error === 'object' && error !== null ? answerIssues(Reflect.get(error, 'issues')) : [];
-    const chosen = native.refusal?.({ code: facts.code, status: facts.status, issues });
+    const chosen = native.refusal?.({
+      code: facts.code,
+      status: facts.status,
+      issues,
+      submission: id,
+    });
     const to = chosen === undefined ? formPage(req) : landing(chosen, req.url);
     if (to === undefined) throw error;
-    writeActionAnswer({
+    return answered(to, id, 303, {
       action: name,
       outcome: 'refusal',
       code: facts.code,
       issues,
       truncated: false,
     });
-    return redirect(to, 303);
   }
   const asked = takeRedirect(req.ctx);
-  writeActionAnswer({ action: name, outcome: 'success' });
-  if (asked !== undefined) return redirect(asked.location, asked.status);
+  const success = { action: name, outcome: 'success' } as const;
+  if (asked !== undefined) return answered(asked.location, id, asked.status, success);
+  // The file IS the answer: nothing lands, so no id and no flash rides with it.
+  const file = native.download?.(output);
+  if (file !== undefined) return downloadResponse(name, file);
   // Committed: an unfollowable target still answers, on the form's page, else the site's root.
-  return redirect(landing(native.success(output), req.url) ?? formPage(req) ?? '/', 303);
+  return answered(
+    landing(native.success(output), req.url) ?? formPage(req) ?? '/',
+    id,
+    303,
+    success,
+  );
+}
+
+/**
+ * The redirect carrying the submission's id, with its flash. A target that is not a path on this
+ * site is followed as written, with no id and no flash: no page there could read either.
+ */
+function answered(to: string, id: string, status: RedirectStatus, answer: ActionAnswer): Response {
+  const tagged = withSubmission(to, id);
+  if (tagged === undefined) return redirect(to, status);
+  writeActionAnswer(answer, id);
+  return redirect(tagged, status);
 }

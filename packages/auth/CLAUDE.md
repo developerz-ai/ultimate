@@ -130,7 +130,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`listUsersByOrg` orders by byte**: `collate "C"` in Postgres, a code-point compare in memory —
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
 - Every `AuthAdapter` member is REQUIRED — a missing one is a compile error at `defineAuth`, and
-  no caller in this package refuses at runtime with `X_NOT_IMPLEMENTED`.
+  no caller in this package refuses at runtime with `X_NOT_IMPLEMENTED` — except the optional
+  `getSessionWithUser` and `findUsersByIds`, each with a fallback over required members.
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret
   matched; `disableUser` revokes their keys. †
 - **`verifyApiKey` refuses an `env` segment that is not the stored prefix's, and touches
@@ -178,6 +179,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `policy-bridge.ts` | the one funnel: identity → `Actor`, all four `ActorKind`s |
 | `session.ts` | two expiries, rotation, revocation, device list, the cookie |
 | `adapter.ts` | the seam; `builtin-adapter.ts` (Postgres, its row readers in `builtin-adapter-rows.ts`) + `memory-adapter.ts` |
+| `users-by-ids.ts` | `findUsersByIds(adapter, ids)`: `MAX_USERS_BY_IDS`, de-duplication, first-appearance order; the optional member, else bounded `findUserById` |
 | `session-user.ts` | token → admitted session + its user: one join when the adapter has `getSessionWithUser`, else two reads |
 | `tables.ts` (`./schema`) | every auth table the boot applies — `AUTH_TABLES`, the limiter and TOTP DDL, and `authorization-server-schema.ts` re-exported. `x_auth_lockouts` renders through db's `tableDdl` from `AUTH_LOCKOUTS_STORAGE` (logged, stated). A LEAF: it imports nothing else but `@ultimat3/db` (`schema-subpath.test.ts`), so `FRAMEWORK_SCHEMA` keeps the barrel off `ROLE=migrate` (`MIGRATE_CEILING`). The per-table constants stay module-private (removed from the API in 22.0.0). Also on `.` |
 | `adapter-subpath.ts` | `@ultimat3/auth/adapter`: the `authLimiter`/`totpReplay`/`authServerStore` port types, their installers and resets, and `installKdfGate` |

@@ -1,12 +1,22 @@
-// Single responsibility: `lock`, `lockKey` and `lockKeys` on Postgres. A transaction, through the driver's own
-// transactor, so nested in `withTransaction` it is a savepoint and the lock lives to the root COMMIT.
+// Single responsibility: the five locks on Postgres. `lock`, `lockKey` and `lockKeys` run in the
+// driver's transactor (nested in `withTransaction`, a savepoint; the lock lives to the root COMMIT);
+// `holdKey` and `holdKeys` send the lock alone into the caller's open transaction.
+//
 // No wait option: the bound is the role's `statement_timeout`, and a deadlock the server breaks is
 // `X_DB_SERIALIZATION_FAILURE` through the funnel like any other statement.
 
-import { type DbClient, join, type SqlFragment, sql, withStatementAttribution } from '@ultimat3/db';
+import {
+  currentTx,
+  type DbClient,
+  join,
+  type SqlFragment,
+  sql,
+  withStatementAttribution,
+} from '@ultimat3/db';
 import type { EntityCore } from './entity';
 import { notFound } from './errors';
 import { lockKeyInput, lockKeysInput } from './lock-key';
+import { lockHeldOutsideTx } from './lock-unsupported';
 import { decodeRow, type PhysicalRow } from './pg-row';
 import { selectStatement } from './pg-sql';
 import { postgresTransactor } from './pg-transactor';
@@ -31,11 +41,26 @@ const advisoryLocks = (inputs: readonly string[]): SqlFragment =>
     inputs.map((input) => sql`(${input}::text)`),
   )}) as held(k)`;
 
+/**
+ * One lock statement into the open transaction, which `client()` resolves (and refuses a pinned
+ * repository's foreign one). Built first, so a blank key or an unscoped tenant is refused as a
+ * `lockKey` is; then the transaction, since autocommit would release the lock as it is taken.
+ */
+const held = async (
+  entityName: string,
+  op: 'holdKey' | 'holdKeys',
+  lock: SqlFragment,
+  client: () => DbClient,
+): Promise<void> => {
+  if (currentTx() === undefined) throw lockHeldOutsideTx(entityName, op);
+  await withStatementAttribution(entityName, op, () => client().query(lock));
+};
+
 export const postgresLocks = <Row>(
   entity: EntityCore<Row>,
   pinned: DbClient | undefined,
   client: () => DbClient,
-): Required<Pick<Repo<Row>, 'lock' | 'lockKey' | 'lockKeys'>> => ({
+): Required<Pick<Repo<Row>, 'lock' | 'lockKey' | 'lockKeys' | 'holdKey' | 'holdKeys'>> => ({
   async lock(id, fn, options) {
     const plan = idPlan(entity, id, options, 'lock');
     return postgresTransactor(pinned === undefined ? {} : { client: pinned }).run(async (tx) => {
@@ -67,4 +92,10 @@ export const postgresLocks = <Row>(
       return fn(tx);
     });
   },
+
+  holdKey: async (key, options) =>
+    held(entity.$name, 'holdKey', advisoryLock(lockKeyInput(entity, key, options)), client),
+
+  holdKeys: async (keys, options) =>
+    held(entity.$name, 'holdKeys', advisoryLocks(lockKeysInput(entity, keys, options)), client),
 });

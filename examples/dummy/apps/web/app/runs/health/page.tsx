@@ -96,11 +96,18 @@ export const config = defineRoute({
   // (`X_UI_INVALID_VALUE`) instead of observing at a bound nobody asked for; `CountUp` reaches
   // `inView` through its effect host, so the screen and its fix text ride in the island.
   // Raised 85.5kb → 86.5kb.
-  // measured: 88629 B (2026-11-29; x verify --only budgets, against 88,209) — why: +420 B across
-  // the island and the inline runtime: `errorDocsUrl` validates a code before building a docs path
-  // (a `..` code escaped `/errors/`, PR #1406) and the major-32 error and input contracts it carries.
-  // Raised 86.5kb → 86.6kb.
-  budget: { js: '86.6kb' },
+  // measured: 88871 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 86.5kb → 87kb.
+  // measured: 89365 B (2026-11-30; x build --target static) — why: the client router reads a modal
+  // route's declared `reserve` and sizes its loading skeleton to it. Raised 87kb → 87.5kb.
+  // measured: 89913 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
+  // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 87.5kb → 88kb.
+  // measured: 90,322 B (2026-12-07; x build --target static) — why: main merged into next: main's
+  // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
+  // contracts every island that builds an error carries. Raised 88kb → 89kb.
+  budget: { js: '89kb' },
   load: async ({ url }): Promise<RunHealthData> => {
     // The kill switch first: switched off, the page does not exist and neither read is sent.
     assertCoded(

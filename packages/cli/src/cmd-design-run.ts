@@ -39,7 +39,11 @@ export interface ResearchOptions {
   readonly timeoutMs: number;
   readonly policy: DesignHostPolicy;
   readonly driverFor: DesignDriverFor;
-  readonly themeHost: ThemeHost | undefined;
+  /**
+   * `@ultimat3/ui`'s theme tables, asked for only once a page is captured: importing the package is
+   * seconds cold, and a reference refused before any browser must not wait on it.
+   */
+  readonly themeHost: () => Promise<ThemeHost | undefined>;
   readonly now: () => Date;
   /** The caller's cancellation: checked before every reference and every browser launch. */
   readonly signal?: AbortSignal | undefined;
@@ -104,8 +108,9 @@ async function researchOne(
       driverFor: options.driverFor,
       signal: options.signal,
     });
-    const mapped = mapDesign(capture.byScheme, options.themeHost?.tables);
-    const accepted = acceptedProposal(mapped.proposal, options.themeHost);
+    const themeHost = await options.themeHost();
+    const mapped = mapDesign(capture.byScheme, themeHost?.tables);
+    const accepted = acceptedProposal(mapped.proposal, themeHost);
     const light = capture.byScheme.light;
     const researchedAt = options.now().toISOString();
     // Measured values only: channels, numbers, CSS keywords, bounded family names, hostnames.
@@ -183,9 +188,17 @@ const uniqueSlug = (url: string, taken: ReadonlySet<string>): string => {
  * fails the run; a followed link that fails is recorded in `skipped` and the run goes on — one
  * broken catalogue entry is not a reason to throw away the rest. Cancellation always propagates.
  */
-export async function researchDesign(options: ResearchOptions): Promise<ResearchOutcome> {
+export async function researchDesign(given: ResearchOptions): Promise<ResearchOutcome> {
   // Every typed URL judged before the first browser: a typo in the third must not cost two captures.
-  const urls = options.urls.map(readReferenceUrl);
+  const urls = given.urls.map(readReferenceUrl);
+  let host: Promise<ThemeHost | undefined> | undefined;
+  const options: ResearchOptions = {
+    ...given,
+    themeHost: () => {
+      host ??= given.themeHost();
+      return host;
+    },
+  };
   const references: ResearchedReference[] = [];
   const skipped: SkippedReference[] = [];
   const taken = new Set<string>();

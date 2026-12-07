@@ -90,6 +90,46 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
 };
 
 describe('runDesignResearch', () => {
+  // CI timed this refusal out at 5 s: `@ultimat3/ui`'s cold import ran before any URL was judged.
+  test('a refused reference never asks for the theme tables, which may take any time to load', async () => {
+    // Called at all is the defect, awaited or not: a prefetch would start the same cold import.
+    const stalled = (): Promise<undefined> =>
+      expect.unreachable('the theme loader ran for a refused URL');
+    expect(
+      await codeOf(() =>
+        runDesignResearch({
+          urls: ['http://127.0.0.1:3000/'],
+          outDir: scratch(),
+          env: {},
+          loadThemeHost: stalled,
+          driver: () => expect.unreachable('a browser opened for a refused URL'),
+        }),
+      ),
+    ).toBe('X_DESIGN_URL_REFUSED');
+  });
+
+  test('the theme tables load once per run, however many pages it captures', async () => {
+    let loads = 0;
+    const { references } = await runDesignResearch({
+      urls: ['https://example.com/'],
+      follow: 1,
+      outDir: scratch(),
+      env: {},
+      resolve: publicDns,
+      loadThemeHost: async () => {
+        loads += 1;
+        return undefined;
+      },
+      driver: async () =>
+        site([
+          ['https://example.com/', ['https://example.com/b']],
+          ['https://example.com/b', []],
+        ]),
+    });
+    expect(references.map((one) => one.url)).toHaveLength(2);
+    expect(loads).toBe(1);
+  });
+
   test('writes the four shots and the four JSON artefacts, and the proposal is one defineTheme accepts', async () => {
     const out = scratch();
     const {
@@ -173,7 +213,8 @@ describe('runDesignResearch', () => {
     ).toBe('X_DESIGN_URL_REFUSED');
   });
 
-  test('a navigation that fails is X_DESIGN_REFERENCE_UNREACHABLE', async () => {
+  test('a navigation that fails is X_DESIGN_REFERENCE_UNREACHABLE, and loads no theme tables', async () => {
+    let loads = 0;
     expect(
       await codeOf(() =>
         runDesignResearch({
@@ -181,10 +222,15 @@ describe('runDesignResearch', () => {
           outDir: scratch(),
           env: {},
           resolve: publicDns,
+          loadThemeHost: async () => {
+            loads += 1;
+            return undefined;
+          },
           driver: async () => site([['https://example.com/', []]]),
         }),
       ),
     ).toBe('X_DESIGN_REFERENCE_UNREACHABLE');
+    expect(loads).toBe(0);
   });
 });
 

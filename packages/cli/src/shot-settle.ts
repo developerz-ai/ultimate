@@ -64,7 +64,16 @@ export async function settleIslands(
  * not finish mounting" with most of the window unused.
  */
 const readinessSettled = (answer: IslandReadiness | null): boolean =>
-  answer?.ready === true && (answer.mounted || answer.failed !== null);
+  answer?.ready === true && (answer.failed !== null || (answer.mounted && painted(answer)));
+
+/**
+ * Mounted is not drawn: a toast region mounts empty and its notes arrive a beat later (a timer,
+ * a fixture's reply), so a capture that stopped at the mount read a 0x0 box and refused a component
+ * that was about to paint. A box with area and something in it ends the wait; a component that
+ * truly renders nothing still waits out the window and is refused by `photographFault`, as before.
+ */
+const painted = (answer: IslandReadiness): boolean =>
+  answer.box.width > 0 && answer.box.height > 0 && answer.filled;
 
 /**
  * Read the harness's readiness until the page goes QUIET or the window runs out.

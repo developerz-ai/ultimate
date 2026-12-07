@@ -34,6 +34,7 @@ import {
   type PresentationFacts,
   parseModalRoutes,
   presentation,
+  reserveFor,
 } from './navigation-modal-rules';
 import { runScripts } from './navigation-swap';
 
@@ -245,12 +246,12 @@ export function modalController(
     if (named === undefined || !declaresModal(url, named.routes)) return false;
     pending = true;
     if (dialog !== undefined) {
-      // One modal at a time: the open one stays on screen, busy, until the next one replaces it.
-      markBusy(dialog, false);
+      // Preserve presented content; a frame still loading needs the new route's skeleton.
+      markBusy(dialog, openAt === undefined, reserveFor(url, named));
       return true;
     }
     dialog = raise(named);
-    markBusy(dialog, true);
+    markBusy(dialog, true, reserveFor(url, named));
     dialog.setAttribute('aria-label', named.loading);
     // Inside from the first frame: Escape, Tab and a screen reader are already the dialog's.
     dialog.focus({ preventScroll: true });

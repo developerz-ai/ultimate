@@ -465,16 +465,17 @@ jobs:
     # A runaway kill-switch, not a budget: the slowest part was 415 s on main 2026-11-16 (run
     # 43903381662, unit-1, round-robin shards), ~260 s predicted on the weighted four.
     timeout-minutes: 10
-    # One test worker per core. The default budget is a QUARTER of the machine (`test-workers.ts`),
-    # sized for a laptop that also runs an editor and another agent's gate: on this 4-core 16 GB
-    # runner it planned 3 workers ("3 workers (budget 3.9 GB)") and left a core to Postgres and
-    # nothing else. The runner is the part's alone. 5 GiB is 4 x `WORKER_BYTES` (1.25 GiB), so the
-    # cores bound the width and never the memory; the tree peaks near 4 GB of 16. `packages (1/3)`
-    # has run `cli` — the heaviest files in the corpus — at 4 isolated workers on this runner since
-    # 2026-11-05. Only the parallel suites read it: `live` and `e2e` are one process whatever it says.
+    # One test worker per core. Until 2026-11-29 the default budget was a QUARTER of the machine,
+    # which planned 3 workers here and left a core idle. On a runner (`GITHUB_ACTIONS`) the
+    # framework's default is now the WHOLE memory limit less 704 MiB (`test-workers.ts`, mode=ci),
+    # and no core is kept for the parent: the runner is the part's alone. The 7 GiB below is this
+    # workflow's own override, not the default: 4 x `ISOLATED_WORKER_BYTES` (1.75 GiB;
+    # `x.verify.json` isolates, and the ledger that keeps measured peaks is off on a runner), stated
+    # so the cores bound the width and never the memory. `packages (1/3)` has run `cli` — the heaviest files in the corpus — at 4
+    # isolated workers on this runner since 2026-11-05. Only the parallel suites read it: `live` and `e2e` are one process whatever it says.
     # `scripts/ci-workflow-shape-unit-speed.test.ts` holds the plan it gives to one worker per core.
     env:
-      ULTIMATE_TEST_MEMORY_BUDGET: 5g
+      ULTIMATE_TEST_MEMORY_BUDGET: 7g
     strategy:
       fail-fast: false
       # The tested job's `x verify plan` step, never a list typed here.
@@ -1394,7 +1395,11 @@ jobs:
               exit 1
             }
           done
-          kind version; helm version --short; kubectl version --client | head -1
+          kind version; helm version --short
+          # Read in full, never `| head`: under pipefail a reader that exits first kills the writer
+          # with SIGPIPE and fails the step (exit 141) whenever the writer is still writing.
+          client="$(kubectl version --client)"
+          printf '%s\n' "${client%%$'\n'*}"
       - name: install, then upgrade under load — zero failed requests
         if: steps.paths.outputs.run == 'true'
         env:

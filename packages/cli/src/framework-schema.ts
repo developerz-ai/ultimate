@@ -38,7 +38,11 @@ import {
   SQL_NOTIFY_INBOX_TABLE,
   SQL_PUSH_DEVICES_TABLE,
 } from '@ultimat3/notify';
-import { PUSH_SUBSCRIPTIONS_TABLE, SQL_PUSH_SUBSCRIPTIONS_TABLE } from '@ultimat3/pwa/schema';
+import {
+  PUSH_SUBSCRIPTIONS_TABLE,
+  SQL_PUSH_SUBSCRIPTIONS_SESSION,
+  SQL_PUSH_SUBSCRIPTIONS_TABLE,
+} from '@ultimat3/pwa/schema';
 import { FrameworkSchemaFailedError } from './schema-errors';
 
 export interface FrameworkSchema {
@@ -249,7 +253,7 @@ export const FRAMEWORK_SCHEMA: readonly FrameworkSchema[] = Object.freeze([
   Object.freeze({
     pkg: '@ultimat3/pwa',
     tables: Object.freeze([PUSH_SUBSCRIPTIONS_TABLE]),
-    ddl: Object.freeze([SQL_PUSH_SUBSCRIPTIONS_TABLE]),
+    ddl: Object.freeze([SQL_PUSH_SUBSCRIPTIONS_TABLE, SQL_PUSH_SUBSCRIPTIONS_SESSION]),
   }),
 ]);
 

@@ -125,11 +125,21 @@ export const config = defineRoute({
   // `Presence` (a card moved into another column fades in, the first paint does not), and a move
   // runs through `layout()` so the cards that shift slide into the gap instead of jumping. Raised
   // 121.5kb → 129.5kb.
-  // measured: 132846 B (2026-11-28; x build --target static, against 132,116) — why: every island that
-  // builds an error carries core's registry, which now derives an error's docs link per code
-  // (`errorDocsUrl`, a framework code only) and treats `docs` as optional — about +120 B in each —
-  // with the rest of the growth from the merged 31.53.0 runtime. Raised 129.5kb → 129.8kb.
-  budget: { js: '129.8kb' },
+  // measured: 132817 B (2026-11-30; x build --target static) — why: the client router +210 B
+  // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
+  // and the island's `Input` / `Textarea` take `autofocus`. Raised 129.5kb → 130kb.
+  // measured: 133258 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 130kb → 130.5kb.
+  // measured: 133807 B (2026-11-30; x build --target static) — why: the client router reads a modal
+  // route's declared `reserve` and sizes its loading skeleton to it. Raised 130.5kb → 131kb.
+  // measured: 134355 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
+  // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 131kb → 131.5kb.
+  // measured: 134,874 B (2026-12-07; x build --target static) — why: main merged into next: main's
+  // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
+  // contracts every island that builds an error carries. Raised 131.5kb → 132kb.
+  budget: { js: '132kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });

@@ -134,6 +134,46 @@ describe('the browser-transport rule over an app on disk', () => {
     expect(located(await appBoundaryFindings(broken))).toEqual(expected);
   });
 
+  test('every `*` in a transport target is substituted, not just the first', async () => {
+    // A target may repeat the wildcard. Single-occurrence `replace` leaves a literal `*` in the
+    // resolved path, so the import below never reaches the file that calls fetch.
+    const root = await appAt({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { paths: { '@demo/web/*': ['./apps/web/*/deep/*'] } },
+      }),
+      // Both `*` in the target receive the same `middle` (`load`), so the resolved path is this
+      // file. With a single-occurrence `replace` the second `*` stays literal and nothing resolves.
+      'apps/web/load/deep/load.ts': "export const load = () => window.fetch('/api/y');\n",
+      'apps/web/app/a/a.island.tsx': "import { load } from '@demo/web/load';\nload();\n",
+    });
+    try {
+      const findings = await appTransportFindings(root, await readAppSources(root));
+      expect(located(findings)).toContain(
+        'X_BROWSER_TRANSPORT_BYPASS apps/web/load/deep/load.ts:1',
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.each(['load$$', 'load$&'])('wildcard capture %s is substituted literally', async (name) => {
+    const root = await appAt({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { paths: { '@demo/web/*': ['./apps/web/*/deep/*'] } },
+      }),
+      [`apps/web/${name}/deep/${name}.ts`]: "export const load = () => fetch('/api/y');\n",
+      'apps/web/app/a/a.island.tsx': `import { load } from '@demo/web/${name}';\nload();\n`,
+    });
+    try {
+      const findings = await appTransportFindings(root, await readAppSources(root));
+      expect(located(findings)).toContain(
+        `X_BROWSER_TRANSPORT_BYPASS apps/web/${name}/deep/${name}.ts:1`,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('an app with no island has no finding: a route`s fetch is server code', async () => {
     const root = await appAt({
       'tsconfig.json': '{ this is not json',

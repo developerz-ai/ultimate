@@ -13,8 +13,20 @@ import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { keyEvents } from './cdp-key-press';
+import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
-import type { AxTreeRequest, E2eBrowserPage } from './e2e-page';
+import type { AxTreeRequest, E2eBrowserPage, TabViewport } from './e2e-page';
+
+/**
+ * A page selector becomes a JavaScript string literal in the click expression. JSON's escapes
+ * leave `<` and the two line separators raw; escape all three in the generated source text, while
+ * decoding on the page still hands `querySelector` the selector unchanged.
+ */
+const literalOf = (selector: string): string =>
+  JSON.stringify(selector)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029');
 
 /** What the page threw, when `Runtime.evaluate` answered with an exception rather than a value. */
 const thrownIn = (result: Record<string, unknown> | undefined): string | undefined => {
@@ -67,10 +79,25 @@ export interface E2eTab extends E2eBrowserPage {
    */
   scripting(enabled: boolean): Promise<void>;
   /**
-   * A REAL click: the pointer moved to the element's centre, pressed and released through
-   * `Input.dispatchMouseEvent`, so the browser hit-tests it as it would a person's — and anything
-   * painted over the element (a view transition's overlay, a modal) receives it instead. `click()`
-   * dispatches straight at the element and can never see that.
+   * A REAL click: a pointer moved onto the element, pressed and released through
+   * `Input.dispatchMouseEvent`, so the browser hit-tests the press as it would a person's.
+   * `click()` dispatches straight at the element and can never see what is over it. Two things
+   * decide where the press lands, and they are different: first the ACTIONABILITY CHECK, which
+   * scrolls the element to the middle and waits, up to the load timeout, until its rect is the same
+   * on two consecutive frames and `elementFromPoint` at a point of it is the element or inside it,
+   * and presses the first point it samples that hits it (its middle when that does, else a quarter
+   * of it); then the browser's own hit test at that point. When every sampled point is covered (an
+   * overlay, a view transition, a modal) the check refuses with `X_CDP_TIMEOUT` naming what covers
+   * it, and nothing is pressed.
+   *
+   * Handled: a target that starts hidden, is replaced by a render, is pushed out of the window
+   * again and again, wraps over lines, is taller than the window, sits in a scroll pane that clips
+   * it, or is only partly hit-testable (a clip-path, a transform's empty corner): the points of its
+   * visible part are tried in turn, and the pointer's own move is judged again before the press.
+   * Not supported, and refused by name rather than guessed at: a target inside an iframe or a shadow
+   * root (a selector searches the top document, and the refusal says the page has one), and one that
+   * never stops moving (an animation: the refusal says it kept moving, and to wait for it or turn it
+   * off in the test).
    */
   pointerClick(selector: string): Promise<void>;
   /**
@@ -83,14 +110,15 @@ export interface E2eTab extends E2eBrowserPage {
   /**
    * A REAL key press (`Input.dispatchKeyEvent`, down then up) at whatever has focus, so its default
    * action runs: Tab moves focus, which a dispatched `KeyboardEvent` never does. A name in
-   * `PRESS_KEYS` or one ASCII letter or digit, optionally after modifiers held for it:
+   * `PRESS_KEYS` or one printable ASCII character but `+`, optionally after modifiers held for it:
    * `Shift+Tab`, `Control+k`, `Meta+Shift+Enter` (`Alt`, `Control`, `Meta`, `Shift`). Shift makes
-   * the key a US keyboard would (`Shift+a` is `A`, `Shift+1` is `!`).
+   * the key a US keyboard would (`Shift+a` is `A`, `Shift+1` is `!`, `Shift+/` is `?`), and a
+   * shifted character presses its key with Shift held (`?` is `Shift+/`).
    */
   press(key: string): Promise<void>;
   /** Required on a tab: the audit of every `e2eTest` reads it (`e2e-a11y-run.ts`). */
   accessibilityTree(request: AxTreeRequest): Promise<readonly AxTreeNode[]>;
-  /** Reload and wait for the load, at the url the tab already had. */
+  /** Reload the page at its own address, hash included (`Page.reload`), and wait for the load. */
   reload(): Promise<void>;
   /** Poll `expression` in the page until it is truthy, or refuse naming `what`. */
   waitFor(expression: string, what: string, timeoutMs?: number): Promise<void>;
@@ -98,6 +126,10 @@ export interface E2eTab extends E2eBrowserPage {
   indexedDbNames(): Promise<readonly string[]>;
   close(): Promise<void>;
 }
+
+/** Each dimension a whole number of px a window can have; zoom one a browser offers. */
+const VIEWPORT_MAX_PX = 10_000;
+const ZOOM_RANGE = [0.25, 5] as const;
 
 /** A viewport point in CSS px, as `getBoundingClientRect()` answers it. */
 export interface TouchPoint {
@@ -248,6 +280,28 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
     }
   };
 
+  /** After a load: the document complete (or half the budget spent), the url re-read, audited. */
+  const settle = async (): Promise<void> => {
+    // The load event may already have fired before the waiter was registered on a same-process
+    // navigation, and `answered` can win the race on one too. So the document is asked directly:
+    // a `readyState` that is already `complete` resolves at once, and the deadline resolves
+    // rather than throwing — a slow page is the app's business, and the assertion after this is
+    // what should fail. HALF the budget, because the budget is also the connection's per-call
+    // deadline: a page timer of the full budget raced that deadline and lost, reporting a page
+    // that never fired `load` as "Runtime.evaluate did not answer" instead.
+    await evaluate(`(() => new Promise((resolve) => {
+      if (document.readyState === 'complete') { resolve(true); return; }
+      const done = () => resolve(true);
+      addEventListener('load', done, { once: true });
+      setTimeout(done, ${String(Math.floor(options.loadTimeoutMs / 2))});
+    }))()`);
+    // The app may have redirected, so the committed url is re-read rather than assumed.
+    const settled = await evaluate('location.href');
+    if (typeof settled === 'string' && settled !== '') current = settled;
+    // The document as it settled, before anything replaces it: what a person would land on.
+    await options.audit?.navigated();
+  };
+
   const tab: E2eTab = {
     targetId: options.targetId,
     url: () => current,
@@ -279,24 +333,7 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: failed });
       }
       current = url;
-      // The load event may already have fired before the waiter was registered on a same-process
-      // navigation, and `answered` can win the race on one too. So the document is asked directly:
-      // a `readyState` that is already `complete` resolves at once, and the deadline resolves
-      // rather than throwing — a slow page is the app's business, and the assertion after this is
-      // what should fail. HALF the budget, because the budget is also the connection's per-call
-      // deadline: a page timer of the full budget raced that deadline and lost, reporting a page
-      // that never fired `load` as "Runtime.evaluate did not answer" instead.
-      await evaluate(`(() => new Promise((resolve) => {
-        if (document.readyState === 'complete') { resolve(true); return; }
-        const done = () => resolve(true);
-        addEventListener('load', done, { once: true });
-        setTimeout(done, ${String(Math.floor(options.loadTimeoutMs / 2))});
-      }))()`);
-      // The app may have redirected, so the committed url is re-read rather than assumed.
-      const settled = await evaluate('location.href');
-      if (typeof settled === 'string' && settled !== '') current = settled;
-      // The document as it settled, before anything replaces it: what a person would land on.
-      await options.audit?.navigated();
+      await settle();
       return undefined;
     },
     evaluate,
@@ -305,7 +342,7 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       // and turning one into coordinates means a box model read, a scroll and a hit test — three
       // more CDP calls, each with its own way to be wrong about an element the page can click.
       const clicked = await evaluate(
-        `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true; })()`,
+        `(() => { const el = document.querySelector(${literalOf(selector)}); if (!el) return false; el.click(); return true; })()`,
       );
       if (clicked !== true) {
         throw new CdpCallFailedError({
@@ -314,26 +351,12 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         });
       }
     },
-    async pointerClick(selector: string): Promise<void> {
-      const at = await evaluate(
-        `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`,
-      );
-      if (!Array.isArray(at) || typeof at[0] !== 'number' || typeof at[1] !== 'number') {
-        throw new CdpCallFailedError({
-          method: `pointerClick(${selector})`,
-          detail: 'no element in the page matches that selector',
-        });
-      }
-      const [x, y] = at;
-      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'] as const) {
-        const pressed = type !== 'mouseMoved';
-        await send(
-          'Input.dispatchMouseEvent',
-          { type, x, y, button: pressed ? 'left' : 'none', clickCount: pressed ? 1 : 0 },
-          sessionId,
-        );
-      }
-    },
+    pointerClick: (selector: string) =>
+      pointerClickOn(selector, {
+        send: (method, params) => send(method, params, sessionId),
+        evaluate,
+        timeoutMs: options.loadTimeoutMs,
+      }),
     async touchDrag(from: TouchPoint, to: TouchPoint, steps = 5): Promise<void> {
       if (!Number.isInteger(steps) || steps < 1) {
         throw new CdpCallFailedError({
@@ -382,13 +405,46 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       }
       return out;
     },
+    async viewport(size: TabViewport): Promise<void> {
+      const zoom = size.zoom ?? 1;
+      const px = (n: number): boolean => Number.isInteger(n) && n > 0 && n <= VIEWPORT_MAX_PX;
+      if (
+        !px(size.width) ||
+        !px(size.height) ||
+        !(zoom >= ZOOM_RANGE[0] && zoom <= ZOOM_RANGE[1])
+      ) {
+        throw new CdpCallFailedError({
+          method: `viewport(${JSON.stringify(size)})`,
+          detail: `width and height are whole px from 1 to ${String(VIEWPORT_MAX_PX)}, zoom from ${String(ZOOM_RANGE[0])} to ${String(ZOOM_RANGE[1])}`,
+        });
+      }
+      await send(
+        'Emulation.setDeviceMetricsOverride',
+        {
+          // At least one CSS px: a 0 would turn the override off, not narrow the window.
+          width: Math.max(1, Math.round(size.width / zoom)),
+          height: Math.max(1, Math.round(size.height / zoom)),
+          deviceScaleFactor: zoom,
+          mobile: false,
+        },
+        sessionId,
+      );
+    },
     async scripting(enabled: boolean): Promise<void> {
       await send('Emulation.setScriptExecutionDisabled', { value: !enabled }, sessionId);
     },
     async reload(): Promise<void> {
-      const at = current;
-      // Reload is a navigation to the url the tab already has — the one wait the port proves.
-      await tab.goto(at);
+      // `Page.reload`, never a `goto` of the last url: the page's own address is what reloads, its
+      // hash included, which a client router may have changed since (a modal route's `#/…`). A
+      // `goto` there either dropped the hash or, keeping it, was a same-document jump with no load.
+      const loaded = options.connection.once(
+        'Page.loadEventFired',
+        sessionId,
+        options.loadTimeoutMs,
+      );
+      await send('Page.reload', {}, sessionId);
+      await loaded;
+      await settle();
     },
     waitFor,
     async indexedDbNames(): Promise<readonly string[]> {

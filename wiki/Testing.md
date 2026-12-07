@@ -396,6 +396,21 @@ test('the vendor map renders', async () => {
 
 An entry covers the reads after the call and ends with the test; a blank `because` is refused, as in `e2eTest`. Each `goto` now spends five CDP deadlines, not three (`E2E_GOTO_MS`), for the audit's two reads. Source: `packages/testing/src/e2e-a11y.ts` (rules), `e2e-a11y-run.ts` (one test's run), `e2e-a11y-tabs.ts` (raw tabs), `ax-node.ts` (the tree reader).
 
+## A real click: `pointerClick`
+
+`As of 2026-12`. `e2eBrowser().page.pointerClick(selector)` moves a real pointer onto the element, presses and releases it through `Input.dispatchMouseEvent`, so the browser hit-tests the press as a person's would. Two things decide where it lands. The actionability check comes first: it scrolls the element to the middle of the window and waits, up to the load timeout, until its rect is the same on two consecutive frames and a point of it hits the element or something inside it, and it presses the first sampled point that does (the middle when that hits, else a quarter of it). After the pointer's own move it checks again, keeping the pointer's point while it still hits (a `mouseenter` menu can open over the target). When every sampled point is covered (an overlay, a modal) it is `X_CDP_TIMEOUT` naming what covers it, and nothing is pressed; the click never reaches the overlay.
+
+| Case | What it does |
+|---|---|
+| hidden at first, replaced by a render, pushed out of the window (again and again), taller than the window | scrolled to again whenever it regains a box, is a new node, or leaves the window; the part of it that shows is pressed |
+| wraps over several lines, a clip-path, a transform's empty corner | points of each visible fragment are hit-tested in turn (its middle, then each quarter); the first that lands on the target is pressed |
+| inside a scroll pane or other clipping ancestor | the point is chosen inside the part the ancestors show |
+| covered | refused, naming the element that covers it (`<div#overlay.veil>`); an `<iframe>` over it is named with the limit below |
+| never stops moving (an animation) | refused: `it kept moving … (an animation that does not end: wait for it, or turn it off in the test)` |
+| inside an iframe or an open shadow root, or an iframe itself | **not supported** (a press on an iframe goes into its document, so it is refused, naming it): a selector searches the top document only. A selector that matches nothing on a page that has either says so (`this page has an iframe and an open shadow root: a selector searches the top document only, never inside them`) |
+
+Clipping is read from each ancestor's `overflow` (anything but `visible`) and its client box, which can clip more than the browser does (a `position: fixed` or absolutely positioned target is not clipped by a non-positioned ancestor). That is safe in one direction only: a point is pressed only when the hit test lands on the target, but a target whose only hittable part lies in the extra-clipped area is refused as covered, naming what the tried points hit, and a part nothing shows falls back to the whole box.
+
 ## Passkeys and a second person in the e2e browser
 
 `As of 2026-11`. Two free functions over the harness's own objects — `e2eBrowser()` in an app's e2e suite, `openE2eBrowser()` beside it — never a member a hand-rolled tab would lack:
@@ -419,6 +434,26 @@ await invitee.close();
 | `addVirtualAuthenticator(tab, { transport?, residentKey?, userVerified? })` | CDP `WebAuthn` on that tab: `{ id, credentials(), setUserVerified(verified), remove() }`. Per tab, presence simulated; `userVerified: false` makes every user-verification fail. The rp id the ceremony names must be the page's host or a parent domain of it (`login.example.com` may register for `example.com`) and never an IP; locally, serve on `localhost`. `remove()` detaches that authenticator only |
 | `newBrowserContext(session)` | `Target.createBrowserContext`: `{ id, newTab(), close() }`. Its tabs are attached, configured (offline switch, init scripts, `Accept-Language`) and audited as `session.newTab()`'s are; `close()` disposes every tab in it |
 | a tab or session the harness did not build | `X_TEST_FIXTURE_UNAVAILABLE`, naming what it needs |
+
+## A push message in the e2e browser
+
+`As of 2026-11`. `deliverPush(session, { origin, data, scope?, tab?, timeoutMs? })` runs the `push` listener of the service worker a page registered on `origin`, with `event.data.text() === data`: no push service, no subscription, no VAPID keys. It resolves the registration from what Chrome's `ServiceWorker` domain reports for the profile of `tab` (default: the first open tab, the session's first profile; a `newBrowserContext(session)` tab reaches that context's workers): not deleted, on `origin` (and `scope`, when given), a version `activated`. `timeoutMs` (default: the session's load budget) is one deadline from the call, covering the domain's enable and the wait for a worker still activating — `navigator.serviceWorker.ready` can resolve while it is still `activating`. None by then is `X_TEST_PUSH_NO_ACTIVE_WORKER`, naming that origin's registrations; two active on the origin with no `scope` is `X_TEST_PUSH_WORKER_AMBIGUOUS`. Either way nothing is sent: Chrome accepts a push for an origin or an id it does not know and delivers nothing.
+
+```ts
+import { deliverPush, e2eBaseUrl, e2eBrowser, grantPermissions } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/`); // the app registers its worker
+await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
+const origin = new URL(page.url()).origin;
+await grantPermissions(session, { origin, permissions: ['notifications'] }); // headless never asks
+await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
+const shown = await page.evaluate(
+  'navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((all) => all.map((n) => n.title))',
+);
+```
+
+A worker that calls `showNotification` also needs the origin's notification permission, which a headless profile never grants by itself: `grantPermissions(session, { origin, permissions: ['notifications'], context? })` grants it (CDP `Browser.grantPermissions`, any CDP permission name; the list is the whole set for that origin, so a later call replaces it; `context` for a `newBrowserContext(session)` profile, whose grants are its own), and without it the listener's `showNotification` rejects and `registration.getNotifications()` lists nothing. Both are free functions, like `newBrowserContext(session)`, so a hand-rolled `E2eSession` gains no member it lacks; a session the harness did not build is `X_TEST_FIXTURE_UNAVAILABLE`. Source: `packages/testing/src/cdp-e2e-push.ts` and `cdp-e2e-permissions.ts`; the real-browser proof is `cdp-e2e-push.e2e.test.ts`.
 
 ## Matchers
 
@@ -679,16 +714,18 @@ What the rendered result is then held to: [Interface rules](Interface-Rules).
 | `subscribe` | one subscriber's `rows()` `patches()` `settled()` `lsn()` | a replicator |
 | `seed`, and anything else | the app's own graph | the app's `scripts/test-setup.ts` |
 
-**Keys and the console: `pressKey(page, key)`, `consoleMessages(page)`, `expectNoConsoleErrors(page)`** (`@ultimat3/testing`). Free functions over the `page` an `e2eTest` or the `{ page }` fixture hands you, so `PageLike` itself does not grow:
+**Keys, the window and the console: `pressKey(page, key)`, `setViewport(page, size)`, `consoleMessages(page)`, `expectNoConsoleErrors(page)`** (`@ultimat3/testing`). Free functions over the `page` an `e2eTest` or the `{ page }` fixture hands you, so `PageLike` itself does not grow:
 
 ```ts
-import { e2eTest, expect, expectNoConsoleErrors, pressKey } from '@ultimat3/testing';
+import { e2eTest, expect, expectNoConsoleErrors, pressKey, setViewport } from '@ultimat3/testing';
 
 e2eTest('the dialog is keyboard-reachable and the page logs no error', async ({ page }) => {
   await page.goto('/settings');
   await pressKey(page, 'Tab');                // a real key: focus moves, Enter submits
   await pressKey(page, 'Control+k');          // a chord: Alt, Control, Meta, Shift held
   await pressKey(page, 'Escape');
+  await pressKey(page, '?');                  // Slash with Shift held, as a US keyboard types it
+  await setViewport(page, { width: 1280, height: 800, zoom: 2 }); // 200%: a 640 CSS px layout
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('search');
   await expectNoConsoleErrors(page);          // X_E2E_CONSOLE_ERRORS, quoting each
 });
@@ -696,7 +733,8 @@ e2eTest('the dialog is keyboard-reachable and the page logs no error', async ({ 
 
 | Call | Answers |
 |---|---|
-| `pressKey(page, key)` | a trusted key press at the focused element: a name in `PRESS_KEYS` (`Tab` `Enter` `Escape` `Backspace` `Delete` `Home` `End` `PageUp` `PageDown` the arrows, `' '`), one ASCII letter or digit, or a chord `Mod+…+key` (`Shift+Tab`, `Control+k`) — Shift makes the key a US keyboard makes (`Shift+1` is `!`), Control/Meta/Alt type nothing. A chord the grammar refuses is `X_SCRAPE_KEY_INVALID` (the one chord grammar, `@ultimat3/scraping`'s); a key it does not know, `X_CDP_CALL_FAILED` |
+| `pressKey(page, key)` | a trusted key press at the focused element: a name in `PRESS_KEYS` (`Tab` `Enter` `Escape` `Backspace` `Delete` `Home` `End` `PageUp` `PageDown` the arrows, `' '`), one printable ASCII character but `+`, or a chord `Mod+…+key` (`Shift+Tab`, `Control+k`) — Shift makes the key a US keyboard makes (`Shift+1` is `!`, `Shift+/` is `?`), a shifted symbol presses its key with Shift held (`?` is `Shift+/`, `!` is `Shift+1`); a capital letter is typed as itself, so write `Shift+a` when the page must see Shift; the literal `+` is the chord grammar's separator, so type it as `Shift+=`, Control/Meta/Alt type nothing. `As of 2026-11-29`. A chord the grammar refuses is `X_SCRAPE_KEY_INVALID` (the one chord grammar, `@ultimat3/scraping`'s); a key it does not know, `X_CDP_CALL_FAILED` |
+| `setViewport(page, { width, height, zoom? })` | the tab's window, from the next layout, in screen px; `zoom` is a person's browser zoom, so `zoom: 2` on 1280 × 800 lays the page out at 640 × 400 CSS px with `devicePixelRatio` 2, the 200% check. No touch and no mobile viewport: a phone is not a narrow window. A size no window has (not whole px from 1 to 10,000, zoom outside 0.25 to 5) is `X_CDP_CALL_FAILED` before anything is sent; a port with no `viewport()`, `X_TEST_FIXTURE_UNAVAILABLE` |
 | `consoleMessages(page)` | `readonly E2eConsoleMessage[]`, `{ level: 'debug' \| 'log' \| 'info' \| 'warning' \| 'error', text, source: 'console' \| 'exception' }`, since the running test began — each `e2eTest` and each test that takes the `{ page }` fixture starts it, after flushing the previous test's lines in flight — and after one round trip, so a line printed just before is in it. A cross-site iframe's console counts. `text` is the raw arguments joined by a space (no `%d` substitution). The tab keeps 1,000 lines of 2,000 characters at most, dropping the oldest non-error first, so an error survives a noisy page |
 | `expectNoConsoleErrors(page)` | resolves when no `error` arrived since the test began (`console.error`, a failed `console.assert`, an uncaught throw); else `X_E2E_CONSOLE_ERRORS` listing them all. Warnings pass; filter `consoleMessages` for another rule |
 
@@ -1496,13 +1534,25 @@ each `unproven` record names the helper to fix. Nothing raises a floor for you.
 `As of 22.7`. The gate is built for the machines it runs on — 8-16 GB, 2-8 cores, often two agents'
 gates at once — and it is held to a **memory budget**, not to whatever looks free.
 
-- **Width.** `max(2.75 GiB, 25% of total RAM)` divided by 1.25 GiB a worker, clamped to `1..cores`:
-  3 workers on a 16 GB box, 12 on a 62 GB 16-core one, 2 on an 8 GB one (the 2.75 GiB floor). Never more workers than cores. The step line says
-  what it chose and why — `3 workers (budget 4.0 GB)`; fewer files than that read
-  `1 worker, one per file (plan: …)`, and a run the machine held narrower reads
-  `ran 2 at once (peak), planned 3 — …`. `ULTIMATE_TEST_MEMORY_BUDGET=3g` replaces
-  the budget, `ULTIMATE_TEST_MAX_WORKERS=2` caps the width, `--workers N` wins over both. Total RAM,
-  never "free": page cache counts as free, and two gates each planning on it took a 45 GB box down.
+- **Width.** `min(cpu, memory)`, `As of 2026-11-29`, both read from what the run may use — the
+  cgroup's CPU quota and `memory.max` (v2, or v1's `memory.limit_in_bytes`), the machine's cores and
+  RAM only when unlimited. **Mode**: `ci` on a CI runner (its provider's own variable, e.g.
+  `GITHUB_ACTIONS=true` — a plain `CI=true` does not count, a shared box may export it) takes the
+  whole runner; `shared` everywhere else keeps a budget. **cpu**: every core on a runner; elsewhere
+  the cores less one for the parent, at most 4 (the plan's floor is one worker). **memory**, one
+  run's budget: on a runner the whole limit; under a cgroup cap the cap less a measured 2.5 GiB
+  margin, up to 16 GiB; on a host with no cap 50% of its RAM, up to 10 GiB; less 704 MiB for the
+  parent. The machine ledger admits more in total: under a cap the same cap less the margin, on a
+  host with no cap half its RAM, shared by every run on the box. The budget is divided by the suite's MEASURED per-worker peak — the p95 of the workers earlier runs
+  sampled, kept beside the ledger (1.25 GiB, 1.75 GiB isolated, until a suite has four). The gate prints it before its
+  first step — `memory limit 10.0 GB (cgroup), 12 cores (machine), mode=shared (budget 7.5 GB of the cgroup cap)` then
+  `unit: 4 workers = min(cpu 4, mem 4.3 GB / 1.0 GB per worker)` — and its process tree's peak
+  after the last. Each batch re-plans against the memory free right now, so a run beside a step
+  that grew narrows. Fewer files than the plan read `1 worker, one per file (plan: …)`, and a run
+  the machine held narrower reads `ran 2 at once (peak), planned 3 — …`.
+  `ULTIMATE_TEST_MEMORY_BUDGET=3g` replaces the memory side, `ULTIMATE_TEST_MAX_WORKERS=2` caps the
+  width, `--workers N` wins over both. Never "free" memory as the plan: page cache counts as free,
+  and two gates each planning on it took a 45 GB box down.
 - **One budget per machine.** Each batch of workers reserves its measured memory in the
   [machine ledger](Many-Agents), at most 4 cores locally. A second `x test` or `x verify` on the
   same box runs narrower or queues instead of doubling the memory; a selection of 3 files or fewer
@@ -1669,21 +1719,35 @@ $ x verify
         fix:   x db gen "add publish_at"
 ```
 
-**A step has a deadline, and a hung one fails by name.**
+**A timeout fails the step, not the file its worker was running.**
 
-| Step | Deadline | Past it |
+| Step | Pace-1 deadline | Past the paced deadline |
 |---|---|---|
-| `unit` `contract` `live` `job` `e2e` `eval` | 8 minutes | `X_VERIFY_STEP_TIMEOUT` on that step; every process it started is killed and the test file still running is named; the steps after it still run |
+| `unit` `contract` `live` `job` `e2e` `eval` | 8 minutes | The gate reports `X_VERIFY_STEP_TIMEOUT` on the step, kills the processes it started and continues with later steps |
 | every other step | 5 minutes | the same |
-| one you name | `"stepTimeoutMs": { "unit": 900000 }` in `x.verify.json` | the same |
+| one you name | e.g. `"stepTimeoutMs": { "unit": 900000 }` in `x.verify.json` | the same |
 
 **The declared numbers are a 4-core CI runner's.** `x verify` measures the machine once, before
 any step — its cores against 4, a short single-threaded probe against the runner's — and multiplies
 every declared deadline by that pace: each step's above, Bun's 5 s per test (`--timeout`), and a
 test's own `{ timeoutMs }` or `paced(ms)` (`ULTIMATE_TEST_PACE`; `import { paced } from '@ultimat3/core/test-pace'`). A faster machine is pace 1, never
-a tighter number. A number in `x.verify.json` is taken as written. `--json` carries the reading as
-`data.pace` — `{ factor, cpus, probeMs }` — and a timed-out step whose deadline was stretched says
-by how much.
+a tighter number. A configured `stepTimeoutMs` is written for the step's pace-1 need and multiplied
+by the same factor. Every deadline is capped at 2^31 - 1 ms, the longest timer that fires. `--json`
+carries `data.pace` — `{ factor, cpus, probeMs }` — and an `X_VERIFY_STEP_TIMEOUT` carries the pace-1
+`meta.declaredMs`, applied `meta.deadlineMs`, optional `meta.pace`, and `meta.capped` when that cap
+applied.
+
+`meta.inFlight[].interrupted` names files whose workers the gate stopped, even if no batch
+finished. To investigate a possible hang, run the suggested file command on its own. The path
+tells you what was running, not why it had not finished. Only workers the gate itself killed
+count: a worker SIGKILLed before the deadline (an OOM kill) keeps bun's own
+`✗ <file> (worker crashed: SIGKILL)` line in the output and is not named. A serial run has no
+worker to stop, so the last file it printed stays a hang lead in `meta.inFlight[].stuck`.
+
+For an assertion failure, look beside the timeout for `X_TEST_FAILED`: its `at` names the file.
+Check the step output for the `(fail)` line and assertion diff. A completed batch or an interrupted
+worker can report a failure before the deadline. Only when batch progress shows the step outgrew
+its deadline at this width should you run it wider or raise its pace-1 `stepTimeoutMs`.
 
 **The gate says where it is.** In either render, one line per finished step on stderr —
 `{"step":"lint","ok":true,"ms":21987}` — so a cancelled CI job's log ends on the last step that

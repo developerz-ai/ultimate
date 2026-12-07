@@ -25,13 +25,7 @@ import { discoverTests } from './test-select';
 import { TEST_TIMINGS_FILE } from './test-shards';
 import { machineLease, suiteWeight } from './test-slots';
 import type { WorkerPlan } from './test-workers';
-import {
-  availableCpus,
-  fileBoundWidth,
-  SERIAL_TYPES,
-  totalMemory,
-  workerPlan,
-} from './test-workers';
+import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
 import { runCovered } from './verify-coverage-run';
 import { judgeE2eBrowser, withE2eApp } from './verify-e2e';
 import { factoryFindings } from './verify-factories';
@@ -45,6 +39,7 @@ import type { ChangedTestSelection, StepOutcome, VerifyContext, VerifyStep } fro
 import { fromExec, fromFindings } from './verify-step';
 import { testStepCommand } from './verify-test-command';
 import { runParallel } from './verify-test-run';
+import { suiteKey, suitePlan, suiteWorkerBytes } from './worker-peaks';
 
 /**
  * The six types are `@ultimat3/testing`'s declaration, not a list restated here: `unitTest`,
@@ -225,13 +220,17 @@ const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome>
       : discoveredFiles.filter((file) => shard.files.includes(file.path));
   if (files.length === 0) return runSerial(ctx, type);
   const env = ctx.env ?? Bun.env;
-  const plan =
-    ctx.workers === undefined ? workerPlan(availableCpus(), totalMemory(), env) : undefined;
+  const suite = suiteKey(ctx.root, type, ctx.isolate === true);
+  const plan = ctx.workers === undefined ? await suitePlan(env, suite) : undefined;
   const workers = ctx.workers ?? (plan as WorkerPlan).workers;
   const lease = machineLease(env, {
     cwd: ctx.root,
     label: `verify ${type}`,
     type,
+    // Only the whole suite's run is its measurement; a changed-files or sharded slice is not.
+    ...(selected === undefined && shard === undefined ? { suite } : {}),
+    // An explicit width still reserves what one of this suite's workers measurably costs.
+    perWorkerBytes: plan?.perWorkerBytes ?? (await suiteWorkerBytes(env, suite)),
     ...(plan === undefined ? { exact: true } : {}),
   });
   const widthReason =

@@ -1,20 +1,15 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import type { ExecResult, Runner } from './exec';
 import { exec } from './exec';
+import { procfsProcesses, psProcesses } from './process-listing';
 import {
-  CHECK_STEP_TIMEOUT_MS,
   guardStep,
   killTagged,
   killTrees,
-  psProcesses,
   raceDeadline,
-  readStepTimeouts,
   STEP_TAG_ENV,
-  SUITE_STEP_TIMEOUT_MS,
-  stepDeadline,
   taggedPids,
 } from './verify-deadline';
-import { VERIFY_STEP_NAMES } from './verify-step';
 
 const alive = (pid: number): boolean => {
   try {
@@ -49,47 +44,6 @@ const taggedSoon = async (read: () => Promise<readonly number[]>): Promise<reado
 // Every child here sleeps 20 s, never 300: each test kills it within milliseconds, and one the tag
 // scan missed under CI load used to outlive the test holding the runner's pipe, so the job hung to
 // its timeout (31.40.0's release commit, cancelled). Twenty seconds bounds that leak.
-describe('the deadline a step runs under', () => {
-  test('a suite gets the suite number, a check the check number', () => {
-    expect(stepDeadline('unit', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
-    expect(stepDeadline('e2e', [], 1)).toEqual({ ms: SUITE_STEP_TIMEOUT_MS });
-    expect(stepDeadline('lint', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
-    expect(stepDeadline('manifest', [], 1)).toEqual({ ms: CHECK_STEP_TIMEOUT_MS });
-  });
-
-  test('the first table that names the step wins, and one that does not is passed over', () => {
-    expect(stepDeadline('unit', [{ unit: 50 }, { unit: 900 }], 1)).toEqual({ ms: 50 });
-    expect(stepDeadline('unit', [undefined, { unit: 900 }], 1)).toEqual({ ms: 900 });
-    expect(stepDeadline('unit', [{ lint: 7 }, undefined], 1)).toEqual({
-      ms: SUITE_STEP_TIMEOUT_MS,
-    });
-  });
-
-  test('a slower machine stretches the declared number, never one a repo wrote down', () => {
-    expect(stepDeadline('manifest', [], 2.5)).toEqual({
-      ms: CHECK_STEP_TIMEOUT_MS * 2.5,
-      pace: 2.5,
-    });
-    expect(stepDeadline('unit', [undefined, { unit: 900 }], 2.5)).toEqual({ ms: 900 });
-  });
-
-  test('x.verify.json: a whole positive number per declared step, anything else refused', () => {
-    expect(readStepTimeouts({ stepTimeoutMs: { unit: 900_000 } }, VERIFY_STEP_NAMES)).toEqual({
-      timeouts: { unit: 900_000 },
-      problems: [],
-    });
-    expect(readStepTimeouts({}, VERIFY_STEP_NAMES)).toEqual({ problems: [] });
-    const bad = readStepTimeouts(
-      { stepTimeoutMs: { unit: '15m', units: 5, lint: 0, e2e: 1.5 } },
-      VERIFY_STEP_NAMES,
-    );
-    expect(bad.timeouts).toBeUndefined();
-    expect(bad.problems).toHaveLength(4);
-    expect(bad.problems.join('\n')).toContain('names units, which x verify does not run');
-    expect(readStepTimeouts({ stepTimeoutMs: 5 }, VERIFY_STEP_NAMES).problems).toHaveLength(1);
-  });
-});
-
 describe('raceDeadline', () => {
   test('work that finishes in time is its own value', async () => {
     expect(await raceDeadline(Promise.resolve(7), 1_000)).toEqual({ timedOut: false, value: 7 });
@@ -174,7 +128,21 @@ describe('guardStep', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const child = await pid;
     expect(await taggedSoon(() => tagged(outer))).toEqual([child]);
-    expect(await killTagged(outer)).toEqual([{ pid: child, command: 'sleep 20' }]);
+    // Its parent read before the kill: the one fact that ties a killed worker to its own run. And
+    // the caller hears the first signal coming once, AFTER the listing (a crash printed while the
+    // table was read is not the kill's), while the child still lives.
+    const order: string[] = [];
+    const list = async () => {
+      const table = (await procfsProcesses(STEP_TAG_ENV)) ?? (await psProcesses());
+      order.push('listed');
+      return table;
+    };
+    const killed = await killTagged(outer, list, undefined, () => {
+      order.push(alive(child) ? 'signalling a live child' : 'signalling a dead one');
+    });
+    expect(killed).toEqual([{ pid: child, command: 'sleep 20', parent: process.pid }]);
+    expect(order.slice(0, 2)).toEqual(['listed', 'signalling a live child']);
+    expect(order.filter((step) => step.startsWith('signalling'))).toHaveLength(1);
     expect((await running).ok).toBe(false);
   });
 });
@@ -190,7 +158,10 @@ describe('where there is no procfs', () => {
     const running = guard.runner(['sleep', '20'], { cwd: process.cwd(), onSpawn: spawned });
     const found = [await pid];
     expect(await taggedSoon(async () => taggedPids(await psProcesses(), tag))).toEqual(found);
-    expect(await killTagged(tag, psProcesses)).toHaveLength(1);
+    // The parent rides in the same listing — no `ps` per pid between it and the signal.
+    expect(await killTagged(tag, psProcesses)).toEqual([
+      { pid: found[0] as number, command: 'sleep 20', parent: process.pid },
+    ]);
     expect((await running).ok).toBe(false);
     expect(await goneSoon(found)).toBe(true);
   });
@@ -205,7 +176,17 @@ describe('where there is no procfs', () => {
   });
 
   test('a process table that cannot be read kills nothing and does not throw', async () => {
-    expect(await killTagged('nothing@carries-this', async () => [])).toEqual([]);
+    let signalled = false;
+    const none = await killTagged(
+      'nothing@carries-this',
+      async () => [],
+      undefined,
+      () => {
+        signalled = true;
+      },
+    );
+    expect(none).toEqual([]);
+    expect(signalled).toBe(false);
   });
 });
 
@@ -277,6 +258,56 @@ describe('what a guard knows of its progress', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+});
+
+describe('what a guard keeps of a run that failed before the deadline', () => {
+  test('what each red run printed, and nothing of a green one or of one that settled after', async () => {
+    const green: ExecResult = {
+      command: [],
+      code: 0,
+      ok: true,
+      stdout: '(pass) adds',
+      stderr: '',
+      durationMs: 1,
+    };
+    const red: ExecResult = { ...green, code: 1, ok: false, stdout: '(fail) adds [1ms]' };
+    // A red run already under way when the deadline passes, settled by the kill itself: what it
+    // printed then is the stop's doing, never a failure from before it.
+    let late: (result: ExecResult) => void = () => undefined;
+    const runner: Runner = async (command, options) => {
+      if (command[2] === 'late.test.ts') {
+        options.onSpawn?.(process.pid + 1);
+        return new Promise<ExecResult>((resolve) => {
+          late = resolve;
+        });
+      }
+      return command[2] === 'red.test.ts' ? red : green;
+    };
+    const guard = guardStep(
+      runner,
+      'unit@failed',
+      {},
+      {
+        platform: 'win32',
+        killTree: async () => {
+          late({ ...red, stdout: '(fail) late [9ms]' });
+          return true;
+        },
+      },
+    );
+    await guard.runner(['bun', 'test', 'red.test.ts'], { cwd: '.' });
+    await guard.runner(['bun', 'test', 'green.test.ts'], { cwd: '.' });
+    const running = guard.runner(['bun', 'test', 'late.test.ts'], { cwd: '.' });
+    const expiry = await guard.expire();
+    expect((await running).stdout).toBe('(fail) late [9ms]');
+    const kept = { count: 1, lines: ['(fail) adds [1ms]'], files: [], output: '(fail) adds [1ms]' };
+    expect(expiry.failed).toEqual(kept);
+    // The late run's output is still the step's — as what the stop found in flight.
+    expect(expiry.inFlight[0]?.output).toBe('(fail) late [9ms]');
+    // Past the deadline nothing starts, so nothing more is kept either.
+    await guard.runner(['bun', 'test', 'red.test.ts'], { cwd: '.' });
+    expect((await guard.expire()).failed).toEqual(kept);
   });
 });
 

@@ -23,6 +23,7 @@ import { isUltimateError } from '@ultimat3/core';
 import { requireBunVersion } from '../packages/cli/src/app-root';
 import { BadFlagError, MissingPositionalError } from '../packages/cli/src/errors';
 import { readVerifyFloor } from '../packages/cli/src/verify-floor';
+import { gateMemoryPlan, watchGatePeak } from '../packages/cli/src/verify-memory';
 import { mergeParts, parsePart, VerifyMergeInputError } from '../packages/cli/src/verify-merge';
 import { measurePace } from '../packages/cli/src/verify-pace';
 import { withVerifyProgress } from '../packages/cli/src/verify-progress';
@@ -130,7 +131,19 @@ if (import.meta.main) {
                       },
                     }),
               }),
-            { render: args.json ? 'json' : 'human' },
+            {
+              render: args.json ? 'json' : 'human',
+              memory: {
+                plan: () =>
+                  gateMemoryPlan({
+                    root,
+                    env: Bun.env,
+                    ...(gate.only === undefined ? {} : { only: gate.only }),
+                    ...(gate.workers === undefined ? {} : { workers: gate.workers }),
+                  }),
+                watch: (phases) => watchGatePeak(phases),
+              },
+            },
           );
     // Through `writeOut`, not `process.stdout.write`: see the note there. A failing gate's JSON
     // carries each failed step's own output, which is exactly when the payload clears 64KB and

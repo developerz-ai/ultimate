@@ -43,3 +43,61 @@ describe('renderComponentsCatalog', () => {
     expect(page.endsWith('\n')).toBe(true);
   });
 });
+
+/** Reads a prop row back the way markdown does, so escaping errors show up as wrong cells. */
+function cellsOf(page: string, prop: string): string[] {
+  const row =
+    page.split('\n').find((line) => line.startsWith(`| \`${prop}\` |`)) ??
+    expect.unreachable(`missing row for ${prop}`);
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < row.length; i += 1) {
+    const char = row[i];
+    if (char === '\\' && (row[i + 1] === '\\' || row[i + 1] === '|')) {
+      current += row[i + 1];
+      i += 1;
+      continue;
+    }
+    if (char === '|') {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+  cells.push(current.trim());
+  return cells.slice(1, -1);
+}
+
+function pageWithDoc(doc: string): string {
+  return renderComponentsCatalog('@ultimat3/test', [
+    {
+      name: 'Escape',
+      summary: 'Escaping.',
+      props: [{ name: 'value', type: 'string', required: true, doc }],
+    },
+  ]);
+}
+
+describe('cell escaping', () => {
+  test('a plain backslash is double-escaped in markdown and reads back unchanged', () => {
+    const text = String.raw`C:\path\to\thing`;
+    const page = pageWithDoc(text);
+    expect(page).toContain(String.raw`C:\\path`);
+    expect(cellsOf(page, 'value')[3]).toBe(text);
+  });
+
+  test('a pipe stays inside one notes cell', () => {
+    const text = "'accent' | 'info'";
+    const cells = cellsOf(pageWithDoc(text), 'value');
+    expect(cells).toHaveLength(4);
+    expect(cells[3]).toBe(text);
+  });
+
+  test('a backslash before a pipe keeps both literal characters in one cell', () => {
+    const text = String.raw`a\|b`;
+    const cells = cellsOf(pageWithDoc(text), 'value');
+    expect(cells).toHaveLength(4);
+    expect(cells[3]).toBe(text);
+  });
+});

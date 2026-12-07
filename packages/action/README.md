@@ -242,7 +242,13 @@ the action, and for a refusal its `code` and each issue's `path`/`rule`/`params`
 The next page reads it once, in `load`, with `useActionAnswer(action | name?)` — `null` with no
 request at all (the `llms.txt` build runs `load` with none); inside a context derived from a
 request it is `X_NO_REQUEST`, never a `null` that leaves the flash set. A `fetch`, the typed
-client, MCP and `.job()` are answered exactly as before. A `page.tsx` form posting to an action
+client, MCP and `.job()` are answered exactly as before. The post's id is handed on, so an app can
+key its own per-submission state to it: `ctx.submission?.id` in `handle` (absent for any call that
+is not a native post) and `refusal.submission` in `native.refusal`. When the post lands on a path on
+this site the same id is the redirect's `?x_answer=<id>` and the flash cookie's suffix, and
+`useSubmissionId()` reads it on the page, clearing nothing; a landing on another origin carries
+neither the id nor a flash, so only the handler and the refusal see it. The page reader needs the
+request's own context, as `useActionAnswer` does: inside a scope derived from it, it is `X_NO_REQUEST`. A `page.tsx` form posting to an action
 with no `native` is an `X_NATIVE_FORM_UNANSWERED` warning on `main` at `x verify` (the
 `manifest` step), a refusal planned for `next`.
 
@@ -258,6 +264,13 @@ export const createPost = action({
   handle: async ({ input }) => ({ id: input.title }),
 });
 ```
+
+`native.download(output)`, beside `success`, answers the same post with the output as a small
+text file instead: `{ filename, type, body }` (`type` one of `NATIVE_DOWNLOAD_TYPES`, `body` at
+most `NATIVE_DOWNLOAD_MAX_BYTES`), a `200` attachment with `no-store`, no redirect and no flash;
+the filename is neutralised, never trusted. `undefined` lands on `success(output)`. A refusal
+lands as above; every other caller gets the output as data. A file it will not send is
+`X_ACTION_DOWNLOAD_INVALID`.
 
 ## Path derivation
 
@@ -386,8 +399,8 @@ no `.def`. A second authz path cannot be written without deleting that store.
 | parse output | `X_OUTPUT_INVALID` — and fields the schema never declared are dropped |
 
 **Who before what (`As of 2026-09`).** The actor half is the part of the policy that reads no
-input: `can(p)` with no predicate, `allow()`, `deny()`, their combinators, and `can(p, pred)` for
-an actor without `p`. It is decided before the parse — `decideBeforeInput` in `@ultimat3/policy`,
+input: `can(p)` with no predicate, `canActor(p, pred)` (a predicate typed to read only the actor),
+`allow()`, `deny()`, their combinators, and `can(p, pred)` for an actor without `p`. It is decided before the parse — `decideBeforeInput` in `@ultimat3/policy`,
 exact rather than a heuristic — so `can('refund:issue')` answers a customer's `{}` with 403, and a
 staff caller's `{}` with the 400 naming each missing field. A predicate over `input` or `row` still
 runs after the parse, on the parsed value. Same on HTTP, MCP (including the `invalid-args`

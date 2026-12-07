@@ -355,6 +355,46 @@ export async function renumber(a: number, b: number): Promise<void> {
 | A hand-written `Repo` | all three are optional on the contract; the handle answers `X_LOCK_UNSUPPORTED`. Memory and `defineDriver` build `lockKeys` from their one-key lock, held in the same sorted order inside one transaction (`holdInOrder`, `lock-key.ts`) |
 | `crossTenant()` with no `orgId` | holds its own `<table>:-:<key>`, no org's. Name `orgId` to take that org's key |
 
+#### Holding a key in your own transaction — `holdKey`, `holdKeys`
+
+`lockKey(key, fn)` opens a transaction, or nested in `withTransaction` a savepoint: two statements
+(`SAVEPOINT`, `RELEASE`) that exist so `fn`'s writes roll back alone when its throw is caught and the
+outer transaction commits anyway. A caller that already owns the rollback does not need them.
+`holdKey(key)` takes the same lock in the open transaction and sends nothing else:
+
+```ts
+import { withTransaction } from '@ultimat3/db';
+import { database, entity, text, uuid } from '@ultimat3/entity';
+
+const members = entity('members', {
+  columns: { id: uuid().primaryKey(), role: text({ max: 20 }) },
+});
+const db = database({ members });
+
+export async function promote(id: string, role: string): Promise<void> {
+  await withTransaction(async () => {
+    await db.members.holdKey('owners'); // select pg_advisory_xact_lock(…)
+    await db.members.update(id, { role });
+  });
+  // sent: BEGIN, lock, update, COMMIT — lockKey nested here sends BEGIN, SAVEPOINT, lock, update, RELEASE, COMMIT
+}
+```
+
+| | `holdKey(key, options?)` | `holdKeys(keys, options?)` |
+|---|---|---|
+| Postgres | `lockKey`'s statement, alone, in the caller's transaction | `lockKeys`' statement: every key, sorted, in one. Two transactions whose only overlapping keys are these never deadlock; keys held from earlier calls in the same transaction are outside that order |
+| Scope, tenancy, blank key, empty list, more than 64 | as `lockKey` | as `lockKeys` |
+| `options` | `HoldOptions`: `RepoOptions` without `tx` (the tenant, `orgId`). A hold is taken in the transaction the call runs in, never one it names | the same |
+| Held | to the ROOT transaction's COMMIT or ROLLBACK. A savepoint it was taken in keeps it when released and releases it when rolled back to, as Postgres does for every lock taken after a savepoint | the same |
+| Answers | `void` | `void` |
+| No open transaction | `X_LOCK_HOLD_OUTSIDE_TX`: an autocommit transaction-scoped lock would be released at once. Wrap the work in `withTransaction`, or use `lockKey(key, fn)`, which opens its own | the same |
+| Memory driver | the same queue as `lockKey`, held to the root memory transaction's end and released by a savepoint rolled back to, as on Postgres; calls on one key in one transaction share one wait; refused outside a transaction | the same, keys taken in sorted order |
+| A hand-written `Repo`, a `defineDriver` store | optional on the contract: `X_LOCK_UNSUPPORTED` | the same |
+
+One way for each case: inside `withTransaction`, where a throw undoes the whole unit, `holdKey`. A
+callback whose writes must roll back on their own while the outer transaction goes on, `lockKey` —
+the savepoint is what that costs.
+
 ### An optimistic lock — `version`
 
 A form open for minutes cannot hold a row lock. `entity({ version })` makes a write that read a
@@ -1022,7 +1062,8 @@ export const parkUnpublished = (authorId: string): Promise<number> =>
 | Unbounded | no predicate is `X_WRITE_UNFILTERED`. So is a chain predicate whose value is `undefined` — dropped, it would widen the write to everything the rest of the chain matches; `.andWhere('<col>', 'is-null')` is SQL NULL. |
 | No page | `limit()`, `after()` and `search()` on a write chain are `X_INVARIANT_VIOLATED`: a write reaches every match, and a search index answers a bounded sample of ids. `orderBy`, `select` and `preload` are ignored |
 | Sealed columns | on a chain, a lookup column matched as a read matches it; a null test passes; any other predicate on a sealed column is refused. In `updateWhereReturning`'s filter every sealed column is refused, lookup included |
-| The rows back | `updateWhereReturning(filter, patch)` is an equality-filtered `updateAll` resolving `readonly Row[]`: on Postgres one `update … returning *` decides, with no explicit lock, and `[]` is nothing matched. It takes the equality filter, not a chain, and `updateAll`'s guards: a sealed column in that filter is `X_ENTITY_SEALED_PREDICATE`, a lookup column included (the row above is a chain's). On Postgres a `count(*)` goes first unless the filter names the whole primary key and no rule only the app can judge is declared; a count past `MAX_ASSERTED_ROWS` is refused (`X_INVARIANT_VIOLATED`). A transaction rolls back if concurrent changes increase the result past that bound. A `defineDriver` store refuses before writing because it reports counts only. On a hand-written `Repo` it is optional: absent, the call is refused with nothing written |
+| Judged rows | a rule only the app can judge (`sql: null`) is judged on a filtered write's rows only when the patch sets a column it reads (by physical name; a declared version lock counts as set, a rule naming no column always). Otherwise the stored row keeps the verdict it was given when written, and the write takes its unjudged path: `updateAll` answers a count, `updateWhereReturning` the rows it wrote. On Postgres, `As of 2026-11`: such a write sends `update …` alone (a non-keyed `updateWhereReturning` still counts first and bounds its rows in a transaction, and a write under a search mirror counts to bound the rows it hands over); one that sets a judged column sends `select count(*)` (skipped when the filter names the whole primary key with `eq`), then `update … returning *` in its own transaction (a savepoint inside an open one), so a refused row rolls back. A soft delete is the same: its stamp is judged only by a rule reading `deletedAt`. Memory and `defineDriver` stores judge the same rules (`entityDriverConformance`). `update(id, patch)` and `updateMany` still judge every rule |
+| The rows back | `updateWhereReturning(filter, patch)` is an equality-filtered `updateAll` resolving `readonly Row[]`: on Postgres one `update … returning *` decides, with no explicit lock, and `[]` is nothing matched. It takes the equality filter, not a chain, and `updateAll`'s guards: a sealed column in that filter is `X_ENTITY_SEALED_PREDICATE`, a lookup column included (the row above is a chain's). On Postgres a `count(*)` goes first unless the filter names the whole primary key; a count past `MAX_ASSERTED_ROWS` is refused (`X_INVARIANT_VIOLATED`). A transaction rolls back if concurrent changes increase the result past that bound. A `defineDriver` store refuses before writing because it reports counts only. On a hand-written `Repo` it is optional: absent, the call is refused with nothing written |
 
 ### A different value per row is `updateMany`
 
@@ -1549,7 +1590,7 @@ A store that is not Postgres — Mongo, Cassandra, a key-value store — is a `D
 | The kit owns | The store owns |
 |---|---|
 | tenant scoping, soft delete, the page bound, the total order and the cursor — the store is handed a plan already scoped, never `FindManyArgs` | answering `plan.where` / `plan.orderBy` (`selectRows(entity, rows, read)` does it in process) |
-| narrowing, `assertRowTenant` and EVERY invariant, judged before a write reaches the store | its schema, its unique indexes (a duplicate key: `entityUniqueViolation(entity, constraint)`), its references |
+| narrowing, `assertRowTenant` and EVERY invariant, judged before a write reaches the store (a filtered write skips an app-only rule reading no column its patch sets) | its schema, its unique indexes (a duplicate key: `entityUniqueViolation(entity, constraint)`), its references |
 | refusing a returned row outside the plan (`X_DRIVER_ROW_OUT_OF_SCOPE`) | atomicity: declare `'transactions'` and a `transactor`, or every `{ tx }` and a seed dry run is refused |
 
 An undeclared capability (`upsert`, `matches`, `aggregate:<kind>`, `transactions`) is

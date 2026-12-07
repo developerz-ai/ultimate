@@ -818,7 +818,7 @@ show it beside `name`. Full table and the rule each test holds:
 |---|---|
 | `authorization-server.ts` | the factory and the consent calls |
 | `authorization-server-config.ts` | options, screened once (`X_AUTH_SERVER_INVALID`) |
-| `authorization-server-request.ts` | screening an authorize request — pure |
+| `authorization-server-request.ts` | screening an authorize request, the `redirect_uri` match (exact, or `http` on `127.0.0.1`, `[::1]` or `localhost` on any port) — pure |
 | `authorization-server-clients.ts` · `-register.ts` | metadata-document and registered clients, secrets · RFC 7591 |
 | `authorization-server-tokens.ts` | opaque hashed tokens, PKCE, `resolve` |
 | `grant-authorization-code.ts` · `grant-client-credentials.ts` · `grant-device.ts` | the grants |
@@ -838,6 +838,8 @@ show it beside `name`. Full table and the rule each test holds:
 | `revokeSessionsCreatedBefore(auth, at, reason)` | everything minted under a rotated secret |
 | `disableUser(auth, userId, reason)` | stamps `disabledAt`, kills the sessions **and** revokes the user's live api keys — `{ user, sessionsRevoked, apiKeysRevoked }`. Re-enabling restores neither |
 | `listOrgUsers(auth, orgId, { role })` | the quarterly access review, as safe summaries — in byte (code-point) order of `email` on both adapters, whatever the database collation |
+| `findUsersByIds(auth.adapter, ids)` | none: a read. The people a screen found elsewhere (a membership list, an audit trail), in one statement on `postgresAuthAdapter` (`where id = any($1::uuid[])`). Ordered by each id's first appearance in `ids`; an unknown id is absent, a repeated one answered once, `[]` reads nothing. More than `MAX_USERS_BY_IDS` (1000) ids, repeats counted, is `X_AUTH_USER_IDS_TOO_MANY` before any read (`As of 2026-11`) |
+| `onSessionEvent(listener)` | none: a hook, process-wide. Hears every session ended or re-id'd above (`ended`, `ended-for-user`, `rotated`, `ended-for-org` with its members' ids, `ended-before`), BEFORE the delete — a throw fails the call and leaves the session; a rotation's throw deletes the replacement instead. Answers its release. `@ultimat3/pwa` registers one so a push device ends with its sign-in; a cookie sign-in's actor carries `sessionId` for what an app hangs off it |
 | `updatePrivileges(auth, userId, patch, session?)` | the grant, plus the session rotation it requires. A `passwordHash` change ends every OTHER session of that user (`sessionsRevoked`) — all of them when no session of theirs was passed, as in a reset |
 
 Rotation (`rotateSession`, and `updatePrivileges` through it) mints a new **id**, never a new
@@ -875,11 +877,19 @@ lowercase, nothing else. Call it before `findUserByEmail`/`createUser` in any lo
 own, and key any bucket of your own with it — `accountKey` does.
 
 Every member of the seam is required — an adapter missing one is a compile error, never a runtime
-refusal — except `getSessionWithUser(id)` (`As of 2026-11`): the session and its user in ONE read,
+refusal — except two, both `As of 2026-11`: `getSessionWithUser(id)` and `findUsersByIds(ids)`.
+`getSessionWithUser(id)` is the session and its user in ONE read,
 `{ session, user | null }` or `null`. `authenticate` uses it when present and makes the two reads
 it replaces (`getSession`, then `findUserById`) when not, so an adapter written before it still
 binds. Both shipped adapters carry it; `authAdapterConformance` holds one that does to answering
 exactly what the two reads answer.
+
+For `findUsersByIds(ids)`, call `findUsersByIds(adapter, ids)`: it uses the member when present
+and one `findUserById` per distinct id (8 at once) when not — the same bound, order and answer.
+Both shipped adapters carry it; `authAdapterConformance` holds it. Rows come back by first
+appearance with misses left out, so pair a row with its id by `user.id`, never by position. On
+Postgres an id the `uuid` type refuses is absent, and any spelling it reads (either case, no
+hyphens, braces) matches as `findUserById` does.
 
 `x_users` gained two columns in 1.3.0 — `scopes text[]` and `external_id text unique` — plus an
 `org_id` index.
@@ -927,6 +937,49 @@ Counted on PGlite by `authenticate-statements.test.ts`. A hook that needs the se
 rather than an actor calls the same read: `verifySessionWithUser(auth.sessions, auth.adapter, token)`
 answers `{ session, user }` (`user: null` when the session outlived its user — delete the session and
 refuse), one join on an adapter with `getSessionWithUser`, else `verifySession` then `findUserById`.
+
+An app that needs rows of its own beside the session (the memberships its actor is built from)
+reads them in the same statement and passes that read as a fourth argument. It selects
+`SESSION_WITH_USER_COLUMNS` (every column aliased `s_*` or `u_*`, so alias your own apart) over
+`x_sessions s left join x_users u on u.id = s.user_id`, and reads the row with `sessionWithUserOf`:
+
+```ts
+import {
+  type Auth,
+  SESSION_WITH_USER_COLUMNS,
+  sessionWithUserOf,
+  verifySessionWithUser,
+} from '@ultimat3/auth';
+import { type DbClient, sql } from '@ultimat3/db';
+
+type Row = Readonly<Record<string, unknown>>;
+
+// `client` is the one the adapter was built over (`postgresAuthAdapter(client)`), so the read
+// finds the sessions the adapter wrote.
+export async function sessionWithOrgs(auth: Auth, client: DbClient, token: string) {
+  let rows: readonly Row[] = [];
+  const { session, user } = await verifySessionWithUser(
+    auth.sessions,
+    auth.adapter,
+    token,
+    async (id) => {
+      rows = await client.query<Row>(sql`
+        select ${SESSION_WITH_USER_COLUMNS}, m.org_id as m_org_id
+          from x_sessions s left join x_users u on u.id = s.user_id
+          left join memberships m on m.user_id = s.user_id
+         where s.id = ${id}`);
+      return rows[0] === undefined ? null : sessionWithUserOf(rows[0]);
+    },
+  );
+  // `rows` may be trusted only now: the session was admitted above.
+  // A person with no membership still has one row, its `m_org_id` null.
+  const orgIds = rows.map((row) => row['m_org_id']).filter((id) => id !== null);
+  return { session, user, orgIds };
+}
+```
+
+The builtin adapter's own `getSessionWithUser` selects the same list, so the two never drift.
+Nothing the read returns is handed back before the session is admitted.
 
 **Revocation is unaffected, and deliberately so.** `authenticate` re-reads the *user* row on every
 request — in that same join — so a revoked role takes effect on the very next one with no token-expiry lag — a better

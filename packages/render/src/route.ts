@@ -30,7 +30,11 @@ import type { IslandSpec } from './island';
 import { drainDeclaredIslands } from './island';
 import { assertModeShape } from './modes';
 import {
+  isModalReserve,
   isRouteNavigation,
+  MODAL_RESERVE_MAX_REM,
+  MODAL_RESERVE_MIN_REM,
+  type ModalReserve,
   ROUTE_NAVIGATION_MODES,
   type RouteNavigationDeclaration,
 } from './route-navigation';
@@ -103,6 +107,15 @@ export interface RouteBudget {
    * `As of 2026-09-05`; `packages/cli/src/budgets.ts`'s `measureDocumentJs` is the one reader.
    */
   readonly js?: string;
+  /**
+   * The values `x build --target static` renders a route with path params at, only to WEIGH it:
+   * `budget: { js: '60kb', params: { slug: 'x' } }` on `app/posts/[slug]`. For a route that cannot
+   * list `prerender()` paths (`render: 'ssr'`, `'stream'`), which would otherwise never be weighed
+   * and so never checked. Rendered in memory as the measurement actor and thrown away; nothing is
+   * written, served or listed in a sitemap. One string per param the path names, no more. Refused
+   * beside `prerender` (one way to say it) and on a path with no params.
+   */
+  readonly params?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -238,7 +251,7 @@ export type LoadRequirement<TData> = RouteContext extends TData
  */
 export type RouteCache = 'no-store' | Omit<CacheHint, 'tags'>;
 
-/** The input shape of `defineRoute` — exactly the contract's twelve keys, nothing else. */
+/** The input shape of `defineRoute`. */
 export interface RouteDefinition<TData = RouteData> {
   readonly render: RenderMode;
   readonly revalidate?: RevalidateConfig;
@@ -274,6 +287,8 @@ export interface RouteDefinition<TData = RouteData> {
    * surface without client navigation, at boot.
    */
   readonly navigation?: RouteNavigationDeclaration;
+  /** Loading frame height for a modal route, in rem. */
+  readonly modalReserve?: ModalReserve;
 }
 
 /**
@@ -362,6 +377,16 @@ export function defineRoute<TData = RouteData>(
     );
   }
 
+  if (
+    Object.hasOwn(def, 'modalReserve') &&
+    (!isModalReserve(def.modalReserve) ||
+      (def.navigation !== 'modal' && typeof def.navigation !== 'object'))
+  ) {
+    throw new RouteNavigationInvalidError(
+      `modalReserve: ${renderCauseValue(def.modalReserve)} requires a modal and a plain length from ${MODAL_RESERVE_MIN_REM}rem to ${MODAL_RESERVE_MAX_REM}rem`,
+    );
+  }
+
   const declaredMeta = def.meta;
   const declaredLoad = def.load;
   // Drained unconditionally, even when `hydrate` is stated: the list must not survive into the
@@ -396,6 +421,7 @@ export function defineRoute<TData = RouteData>(
     ...(def.cache === undefined ? {} : { cache: def.cache }),
     ...(def.post === undefined ? {} : { post: def.post }),
     ...(def.navigation === undefined ? {} : { navigation: def.navigation }),
+    ...(Object.hasOwn(def, 'modalReserve') ? { modalReserve: def.modalReserve } : {}),
   };
 
   assertModeShape(config);

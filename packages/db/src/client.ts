@@ -33,6 +33,7 @@ import { type PoolerMode, poolerFromEnv, poolerSessionRequired, poolerWaitFor } 
 import { type SqlFragment, sql } from './sql';
 import { watchAbort } from './statement-cancel';
 import { affectedBy, rowsOf, runOn } from './statement-funnel';
+import { shownOf } from './statement-shown';
 import { currentTx } from './transaction';
 
 export interface DbClient {
@@ -50,6 +51,11 @@ export interface DbClient {
 export interface DbConnection extends DbClient, Disposable {
   /** Idempotent, and `[Symbol.dispose]` is the same call: releasing twice releases once. */
   release(): void;
+  /**
+   * A text with no bound value goes as one simple-protocol message, so `BEGIN; select …` is one
+   * round trip (`beginWith`). Absent — PGlite, a test double — each statement is sent alone.
+   */
+  readonly simpleBatches?: true;
 }
 
 export interface ReservableClient extends DbClient {
@@ -251,7 +257,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
         try {
           const answer = await (sweep === undefined
             ? sending
-            : sweep.track(live, fragment.text, sending, deadlineMs));
+            : sweep.track(live, shownOf(fragment).text, sending, deadlineMs));
           noteAnswered(pin, fragment, profile.statementTimeoutMs);
           return answer;
         } catch (error) {
@@ -280,6 +286,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
             : copyPooled(target, rows),
         release,
         [Symbol.dispose]: release,
+        simpleBatches: true,
       };
     },
     listen(channel, onNotify, onListening): Promise<DbSubscription> {

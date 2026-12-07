@@ -6,7 +6,12 @@ import { collectMetrics, resetMetrics, structuredLogger } from '@ultimat3/core';
 import { defineHttpConfig } from './config';
 import { requestContext } from './context';
 import { HttpError, routeNotFound, unauthenticated } from './errors';
-import { ROUTINE_REFUSAL_WINDOW_MS, refusalLogLevel, resetRefusalLog } from './refusal-log';
+import {
+  REFUSAL_WINDOW_KEYS,
+  ROUTINE_REFUSAL_WINDOW_MS,
+  refusalLogLevel,
+  resetRefusalLog,
+} from './refusal-log';
 import { UltimateRequest } from './request';
 import { httpRouter } from './router';
 import { stageRunners } from './stages';
@@ -36,6 +41,39 @@ describe('a routine refusal', () => {
     expect(wall(1_000)).toBe('debug');
     expect(wall(ROUTINE_REFUSAL_WINDOW_MS - 1)).toBe('debug');
     expect(wall(ROUTINE_REFUSAL_WINDOW_MS)).toBe('info');
+  });
+
+  test('past the key cap, the expired windows go first and every live one keeps its minute', () => {
+    // A full table of pairs logged a minute ago, then one live pair written last.
+    for (let i = 0; i < REFUSAL_WINDOW_KEYS - 1; i += 1) wall(0, `/old/${String(i)}`);
+    expect(wall(ROUTINE_REFUSAL_WINDOW_MS, '/live')).toBe('info');
+    // A new pair at the cap drops only the expired windows: '/live' stays inside its minute.
+    expect(wall(ROUTINE_REFUSAL_WINDOW_MS + 1, '/new')).toBe('info');
+    expect(wall(ROUTINE_REFUSAL_WINDOW_MS + 2, '/live')).toBe('debug');
+    expect(wall(ROUTINE_REFUSAL_WINDOW_MS + 3, '/new')).toBe('debug');
+  });
+
+  test('past the key cap with every window live, only the oldest pair may log at info again', () => {
+    for (let i = 0; i < REFUSAL_WINDOW_KEYS; i += 1) wall(i, `/r/${String(i)}`);
+    expect(wall(REFUSAL_WINDOW_KEYS, '/one-more')).toBe('info');
+    // '/r/0' was the oldest: its window went to make room. '/r/1' and the rest keep theirs.
+    expect(wall(REFUSAL_WINDOW_KEYS + 1, '/r/1')).toBe('debug');
+    expect(wall(REFUSAL_WINDOW_KEYS + 2, `/r/${String(REFUSAL_WINDOW_KEYS - 1)}`)).toBe('debug');
+    expect(wall(REFUSAL_WINDOW_KEYS + 3, '/r/0')).toBe('info');
+  });
+
+  test('a window refreshed after its minute moves to the back: the cap drops an older window first', () => {
+    expect(wall(0, '/refreshed')).toBe('info');
+    expect(wall(1_000, '/early')).toBe('info');
+    // Its minute is over: a new info line, written after '/early', so its window is now newer.
+    expect(wall(ROUTINE_REFUSAL_WINDOW_MS, '/refreshed')).toBe('info');
+    const later = ROUTINE_REFUSAL_WINDOW_MS + 1;
+    for (let i = 0; i < REFUSAL_WINDOW_KEYS - 2; i += 1) wall(later + i, `/r/${String(i)}`);
+    // At the cap: '/early' is the one in front, expired and dropped; '/refreshed' keeps its minute.
+    const full = later + REFUSAL_WINDOW_KEYS;
+    expect(wall(full, '/one-more')).toBe('info');
+    expect(wall(full + 1, '/refreshed')).toBe('debug');
+    expect(wall(full + 2, '/r/0')).toBe('debug');
   });
 
   test('each route has its own window', () => {

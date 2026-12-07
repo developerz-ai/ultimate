@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { isUltimateError } from '@ultimat3/core';
 import { coreCap, nativeToolEnv } from './heavy-cores';
 import type { HeavyEnv } from './heavy-env';
-import { HEAVY_DIR_ENV, HEAVY_HOLD_ENV, isCi } from './heavy-env';
+import { ciRunner, HEAVY_DIR_ENV, HEAVY_HOLD_ENV } from './heavy-env';
 import { HeavyLedgerUnavailableError, HeavyWaitExpiredError } from './heavy-errors';
 import type { TryLock } from './heavy-flock';
 import { flockBinding } from './heavy-flock';
@@ -59,7 +59,7 @@ const describe = (error: unknown): string =>
 
 /** Whether admission applies here. Throws only coded errors; `admission` turns them into a line. */
 export async function heavyState(env: HeavyEnv): Promise<HeavyState> {
-  if (isCi(env)) return { on: false, off: 'ci' };
+  if (ciRunner(env)) return { on: false, off: 'ci' };
   const explicitDir = env[HEAVY_DIR_ENV];
   // A fixture's `x test` runs inside `bun test`, whose NODE_ENV every child inherits: queueing it
   // behind real work would turn a test's timeout into a machine-load verdict. `Bun.env` as well: a
@@ -276,9 +276,15 @@ export async function withCheckoutLock<T>(
 
 export interface WorkerLease {
   readonly count: number;
+  /** Hold only `count` workers from now on, when the lease was narrowed after admission. */
+  readonly shrink?: (count: number) => Promise<void>;
   readonly env?: Readonly<Record<string, string>>;
   /** Locked descriptors each worker process must inherit. */
   readonly fds?: readonly number[];
+  /** The ledger's directory when admission applies: where measured worker peaks are kept. */
+  readonly dir?: string;
+  /** Told the batch's `bun test` pid as it spawns, to sample its workers. */
+  readonly watch?: (pid: number) => void;
   release(): void;
 }
 
@@ -303,6 +309,8 @@ export async function leaseWorkers(
     count: held?.units ?? units,
     env: child.env,
     fds: child.fds,
+    ...(state.on ? { dir: state.dir } : {}),
+    ...(held === undefined ? {} : { shrink: (count: number) => held.shrink(count) }),
     release: () => held?.release(),
   };
 }

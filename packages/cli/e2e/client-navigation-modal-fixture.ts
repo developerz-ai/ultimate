@@ -111,7 +111,10 @@ const runsPage = (): string =>
 const newRunPage = (error = '', step: string | null = null): string =>
   documentOf(
     step === null ? 'New run' : `New run, step ${step}`,
-    `${error === '' ? '' : `<p id="error">${error}</p>`}<form id="create" method="post">` +
+    // An element the modal does not display, before its first field (an app hides its full
+    // page's way back in the dialog with its own stylesheet): no place for focus to land.
+    '<a id="page-back" href="/runs" style="display:none">All runs</a>' +
+      `${error === '' ? '' : `<p id="error">${error}</p>`}<form id="create" method="post">` +
       '<input id="name" name="name" aria-label="Name" value=""><button id="submit">Create</button></form>' +
       '<a id="cancel" href="/runs">Cancel</a> <a id="advanced" href="/runs/new/advanced">Advanced</a>' +
       // Relative: against the MODAL's URL it is `/runs/new?step=2`, against the page's `/runs?step=2`.

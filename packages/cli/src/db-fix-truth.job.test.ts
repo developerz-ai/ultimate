@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
+import { paced } from '@ultimat3/core/test-pace';
 import { type FixtureApp, fixtureApp, GIT } from './fix-truth-fixture';
 import { MIGRATIONS_DIR } from './migrations';
 import type { Finding } from './output';
@@ -15,7 +16,7 @@ import type { Finding } from './output';
 // measures 32-42 s here (2026-10), and the gate's loaded run of 2026-11 (unit and e2e beside the
 // `job` step) pushed the whole sequence past 180 s. A hang detector sized to the measured
 // sequence, not to the happy path.
-const SEQUENCE_MS = 300_000;
+const SEQUENCE_MS = paced(300_000);
 
 let app: FixtureApp;
 

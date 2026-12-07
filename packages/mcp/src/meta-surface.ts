@@ -152,7 +152,7 @@ export class MetaSurface {
   readonly #tools: ReadonlyMap<string, AnyMcpTool>;
   /** Every grouped tool's effect was checked at boot, so `'meta-split'` may be served. */
   readonly #split: boolean;
-  /** The app's `split:` — its envelope fields and `stricter` hook. Read by the split dispatch. */
+  /** The app's `split:` — its envelope fields, `stricter` and `miss` hooks. Read by the split dispatch. */
   readonly split: McpSplitOptions | undefined;
 
   private constructor(
@@ -247,6 +247,26 @@ export class MetaSurface {
     } catch {
       return 'flat';
     }
+  }
+
+  /** Every surface some caller may be served: a function may answer any of them. */
+  servable(): readonly McpSurface[] {
+    const option = this.#option;
+    if (typeof option !== 'function') return [option];
+    return this.#split ? ['flat', 'meta', 'meta-split'] : ['flat', 'meta'];
+  }
+
+  /**
+   * The tool `{ resource, action }` addresses for SOME caller — a boot check's question, with no
+   * caller to ask. `locate` is the per-call gate.
+   */
+  addressed(resource: string, action: string): AnyMcpTool | undefined {
+    return this.#home.get(action) === resource ? this.#tools.get(action) : undefined;
+  }
+
+  /** True when `name` is a resource of the boot catalog. */
+  hasResource(name: string): boolean {
+    return this.#groups.has(name);
   }
 
   /** The constant `tools/list` entries of a meta surface: the catalog pair plus its dispatcher(s). */

@@ -215,13 +215,31 @@ confirmed_by_user }` — without `live: true` it answers a preview (the framewor
 only on `confirmed_by_user: true`) replace `manage_resource`, for clients and directories that
 refuse a dispatcher which both reads and writes. A grouped write without an effect fails boot
 (`X_MCP_EFFECT_UNDECLARED`); an action called on the wrong dispatcher is `X_MCP_WRONG_TOOL`
-naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED`.
+naming the right one; an unconfirmed commit is `X_MCP_USER_CONFIRMATION_REQUIRED`. Both carry the call to make next as
+`meta` (`As of 2026-12`, #1588), in `structuredContent` on the MCP wire and in the problem document
+of an HTTP door that re-raises them: `X_MCP_WRONG_TOOL` has `{ resource, action, called, use_tool }`,
+and `X_MCP_USER_CONFIRMATION_REQUIRED` has `{ resource, action, retry_with }`, where `retry_with` is
+exactly the `delete_resource` arguments to send back and runs as it is: every top-level argument
+the caller sent (the envelope fields an app's dispatcher declares with `split.fields`, a required
+`ticket` or `project` included), its `params`, `live: true` and `confirmed_by_user: true`. `retry_with` echoes only the caller's own input. Each part of it (the envelope fields, the params)
+is left out when it holds a field the framework redacts BY NAME anywhere (`password`, `token`,
+`currentPassword`, ...), is not plain JSON, nests deeper than eight levels, or when the envelope
+fields and the params together exceed 2,048 UTF-8 bytes (the params go first): the call is then
+named without it, and the refusal's text says to resend the same
+params. The screen reads names and shapes, never free-text values: a credential typed into a field
+that is not named like one (a `note`) is echoed back to the caller who sent it, as the preview's
+`params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that
+nested field set to `true` in the echo, because the dispatcher reads the nested one first.
 `delete_resource` is the stricter door (`As of 2026-11`): a `write` action sent to it is previewed
-and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter }`
+and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter, miss }`
 adds the app's own string fields to the dispatcher envelopes (a `reason`: validated there, handed
 to a tool as `door.fields`, never in the action input) and a hook that sends one call to
 `delete_resource` by its arguments — `X_MCP_WRONG_TOOL` naming it on the other two, and the one
-way a read runs there. The audit line carries `door`. `X_MCP_SPLIT_INVALID` at boot. Full contract:
+way a read runs there. `split.miss` (`As of 2026-12`) is asked when `{ resource, action }` locates
+nothing this caller can see, after the tenant step, with `McpSplitMiss` `{ caller, tool, resource,
+action, params }`: returning keeps the hidden not-found byte for byte, a throw is the answer,
+rendered and audited as a thrown refusal (its `callerFix` under `errorAudience: 'caller'`). It decides only from what the caller may already see plus
+public data, or the answer becomes an oracle across tenants. The audit line carries `door`. `X_MCP_SPLIT_INVALID` at boot. Full contract:
 [`packages/mcp/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/mcp/README.md).
 
 **What the model reads is compact.** A tool's text block is one-line JSON (the 2-space form until
@@ -556,9 +574,10 @@ The reference app's `draftReview` (`examples/dummy/apps/web/mcp-tools.ts`) queue
 
 | Fact | Rule |
 |---|---|
-| Checked at boot | every `step.tool` is in the final catalog (`X_MCP_RECIPE_TOOL_UNKNOWN`), every `example` passes that tool's input (`X_MCP_RECIPE_EXAMPLE_INVALID`) — all offenders in one boot |
+| Checked at boot | every `step.tool` is one a caller calls on the surface served (`X_MCP_RECIPE_TOOL_UNKNOWN`), every `example` passes its published input, the tenant arg allowed (`X_MCP_RECIPE_EXAMPLE_INVALID`) — all offenders in one boot |
+| On a meta surface | a step names a door — `list_resources`, `describe_resource`, `manage_resource` (`'meta'`) or `read_resource` / `write_resource` / `delete_resource` (`'meta-split'`) — or an ungrouped tool such as `docs`. A grouped tool by its own name still boots, as before, and is hidden from a meta caller, who cannot make that call. A door step with a literal `resource` and `action` is checked against that action: absent from the catalog is unknown (unless a per-caller `catalog:` may add it); the wrong split door, or `params` it refuses, is invalid. An address only a per-caller `catalog:` may hold is not resolved when listing (that would run the app's resolver on every `docs` and `resources/list`): such a recipe is listed, and the call itself is still gated. A per-caller `surface` function accepts either spelling |
 | Served | an `McpResource` (`text/markdown`, rendered from the structure) and a read-only `docs({ name? })` tool |
-| Visibility | only to a caller who can see every step's tool and holds its scope; hidden = unknown, byte for byte |
+| Visibility | only to a caller who can follow every step on the surface served to them: the tool or door, and a door's literal action, visible with its scope; hidden = unknown, byte for byte |
 | The prefix | with `recipes:`, `resources:` may not hold `docs://recipes/` (`X_MCP_RECIPE_URI_RESERVED`) |
 | Error links | `defineError({ docs: 'docs://recipes/<name>' })` must name a recipe some endpoint serves — `X_MCP_RECIPE_UNKNOWN` at mount; a throw-site link to none is dropped from the render and logged |
 
@@ -569,12 +588,13 @@ The reference app's `draftReview` (`examples/dummy/apps/web/mcp-tools.ts`) queue
 | `docsTool:` | Effect |
 |---|---|
 | `description: '…'` | replaces the `docs` tool's default description |
-| `index: 'map'` | `docs({})` answers plain text: `# <section>`, then one `<uri>  <title>` line per recipe, ` (yours)` on a caller's own |
+| `index: 'map'` | `docs({})` answers plain text: `# <section>`, then one `<uri>  <title>` line per recipe, ` (yours)` (or ` (<label>)`) on a caller's own |
 | `index: 'json'` (default) | `docs({})` answers `{ recipes: [{ name, title, description, uri, source }] }` |
+| `miss: 'closest'` | a `docs({ uri })` / `docs({ name })` miss answers the closest URIs this caller can read and `Full list: docs({})` instead of `X_MCP_TOOL_UNKNOWN` (default `'error'`) |
 
-**Searching.** `docs({})` lists what this caller can follow. `docs({ name })` and `docs({ uri })` read one recipe; `name` is the bare name in `recipes` and `<section>/<name>` in any other section. `docs({ q })` inlines the best match (`q` at most 1,000 characters, else `X_INPUT_INVALID`; a miss compares its first 16 words, 64 characters each, for the nearest — `As of 2026-11-19`), scoring 3 for each word in the name, title or aliases, 2 in the description and 1 in the body. On a miss it names the nearest recipes, so a caller with any visible recipe never gets an empty answer.
+**Searching.** `docs({})` lists what this caller can follow. `docs({ name })` and `docs({ uri })` read one recipe; `name` is the bare name in `recipes` and `<section>/<name>` in any other section. `docs({ q })` inlines the best match (`q` at most 1,000 characters, else `X_INPUT_INVALID`; a miss compares its first 16 words, 64 characters each, for the nearest — `As of 2026-11-19`), scoring 3 for each word in the name, title or aliases, 2 in the description and 1 in the body. On a miss it names the nearest recipes, so a caller with any visible recipe never gets an empty answer. A `docs({ uri })` or `docs({ name })` miss is `X_MCP_TOOL_UNKNOWN` pointing at `docs({})`; with `docsTool: { miss: 'closest' }` it is an answer instead: `No doc at that URI.` (`No doc named "<name>".` for a name), then `Closest:` and up to three URIs this caller can read when any is visible, then `Full list: docs({})`.
 
-**Per caller.** `extraRecipes: (caller) => recipes` adds the caller's own recipes, such as a tenant's runbooks. They are listed as `source: 'caller'` on `docs`, and on `resources/list` and `resources/read` to that caller only. They may use a section no app recipe uses; another caller reads it as not found, byte for byte. They are not checked at boot. A recipe that names a tool the caller cannot call is not shown.
+**Per caller.** `extraRecipes: (caller) => recipes` adds the caller's own recipes, such as a tenant's runbooks. They are listed as `source: 'caller'` on `docs`, marked ` (yours)` or, when the recipe sets `label` (a runbook another member wrote), ` (<label>)`, and `label` on the JSON row; and on `resources/list` and `resources/read` to that caller only. They may use a section no app recipe uses; another caller reads it as not found, byte for byte. They are not checked at boot. A recipe that names a tool the caller cannot call is not shown.
 
 **Replayed.** In a contract test, `await replayRecipes(server, recipes, { caller, placeholders, sections })` calls every step's example through the real server as `caller` and reads every link into a section `recipes` uses or `sections` names: replaying a subset, `sections` names the server's other sections, else a link into one only the rest use goes unread. Three answers fail it with `X_MCP_RECIPE_EXAMPLE_INVALID`: no such tool, refused arguments, and a policy that refuses that caller. A dangling link fails it with `X_MCP_RECIPE_LINK_DANGLING`. A tool's own refusal (`X_NOT_FOUND` for a sample id) counts as the tool working. The reference app replays its recipes as an org owner: `examples/dummy/packages/mcp/src/recipes-replay.contract.test.ts`.
 

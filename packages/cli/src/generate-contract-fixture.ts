@@ -55,25 +55,26 @@ export interface FirstRun {
 }
 
 /**
- * The three checks, the compile beside the tests: `tsc` reads its own sandbox copy of `files`
- * (`typecheckScaffold`), so it shares nothing with the scaffold the tests run in, and the slower of
- * the two is the wall time instead of their sum. Biome runs first, before a test can write a file.
+ * The three checks, one after another: Biome first, before a test can write a file; then `tsc` on
+ * its own sandbox copy of `files` (`typecheckScaffold`); then the app's tests. The compile and the
+ * tests ran side by side until 2026-11-29 — the wall time was the slower of the two, but one test
+ * worker then held both (1.3 GB + 1 GB), past what its run was planned at. Serial lowers the
+ * worker's peak to the larger of the two, for the sum of their times.
  */
 export async function firstRun(app: Generated, testPaths: readonly string[]): Promise<FirstRun> {
   const biome = await exec(
     [join(workspaceRoot(), 'node_modules/.bin/biome'), 'check', 'apps/web', 'app.config.ts'],
     { cwd: app.root },
   );
-  const [report, tests] = await Promise.all([
-    typecheckScaffold({ files: app.files, app: APP }),
-    // Running needs the packages by name: `tsc` resolves through its overlay, Bun through these.
-    linkWorkspace(app.root).then(() =>
-      exec([process.execPath, 'test', ...testPaths], {
-        cwd: app.root,
-        env: { NODE_ENV: 'test' },
-      }),
-    ),
-  ]);
+  // One after the other: a `tsc` of the scaffold (1.3 GB) beside the app's own `bun test` (1 GB)
+  // doubled what one test worker holds, past the per-worker figure its run was planned at.
+  const report = await typecheckScaffold({ files: app.files, app: APP });
+  // Running needs the packages by name: `tsc` resolves through its overlay, Bun through these.
+  await linkWorkspace(app.root);
+  const tests = await exec([process.execPath, 'test', ...testPaths], {
+    cwd: app.root,
+    env: { NODE_ENV: 'test' },
+  });
   return {
     diagnostics: formatDiagnostics(report.diagnostics),
     lint: `${biome.stdout}${biome.stderr}`,

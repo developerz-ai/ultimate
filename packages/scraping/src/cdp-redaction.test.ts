@@ -21,12 +21,12 @@ const TOKEN = 'tok_live_9f8e7d6c5b4a3210';
 const CDP_URL = `wss://connect.provider.test:8443/chrome?token=${TOKEN}&region=eu`;
 const EXIT = 'http://zone-res:pr0xy-p4ssw0rd@exit-7.test:8080';
 
-/** A launcher that fails the way a real one does: by repeating the URL it was handed. */
+/**
+ * A launcher that fails the way a real one does: by repeating the URL. Since #1410 it is handed a
+ * transport rather than the URL, so this one quotes it from its own configuration — the case left.
+ */
 const refusing: CdpLauncherLike = {
-  connect: (options) =>
-    Promise.reject(
-      new Error(`Unexpected server response: 401 for ${String(options['browserWSEndpoint'])}`),
-    ),
+  connect: () => Promise.reject(new Error(`Unexpected server response: 401 for ${CDP_URL}`)),
 };
 
 const everythingIn = (value: unknown): string =>

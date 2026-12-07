@@ -85,7 +85,7 @@ services:
   # just wrote and the real server reads it on its first start: `samenet`, the compose network only.
   postgres:
     <<: *postgres
-    image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     entrypoint:
       - sh
       - -c
@@ -104,7 +104,7 @@ services:
   # standby that may be gone. The cluster is a subdirectory, which `pg_basebackup` creates 0700.
   postgres-standby:
     <<: *silent
-    image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     depends_on:
       postgres:
         condition: service_healthy
@@ -144,7 +144,7 @@ services:
   # read-only bind can be neither.
   postgres-tls:
     <<: *postgres
-    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     depends_on:
       postgres-tls-certs:
         condition: service_completed_successfully
@@ -259,7 +259,7 @@ services:
   # tmpfs; `-l /dev/null` is the only quiet a nats-server has.
   nats:
     <<: *silent
-    image: nats:2.15-alpine@sha256:ac8f88a6494bffc2c2a5289a0ca61cb28a9145c11ba5677cf24265d07f46d8d4
+    image: nats:2.15-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     command: ['-js', '-sd', '/data', '-m', '8222', '-l', '/dev/null']
     tmpfs: [/data]
     ports: ['127.0.0.1:4222:4222']
@@ -275,7 +275,7 @@ services:
   # this server and not the four it was measured against: docs/history/test-services.md.
   s3:
     <<: *silent
-    image: versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
     environment:
       VGW_BACKEND: posix
       VGW_BACKEND_ARG: /data

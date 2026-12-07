@@ -386,4 +386,48 @@ describe('parentContext', () => {
       runToCompletion(() => expect(parentContext(useContext())).toBe(root));
     });
   });
+
+  describe('submission', () => {
+    test('is absent unless a native submission set it, with no key at all', () => {
+      const ctx = ctxOf();
+      expect(ctx.submission).toBeUndefined();
+      expect('submission' in ctx).toBe(false);
+    });
+
+    test('is what the context was built with, and a child scope keeps it', () => {
+      const root = ctxOf({ submission: { id: 'AAAAAAAAAAAA' } });
+      expect(root.submission).toEqual({ id: 'AAAAAAAAAAAA' });
+      runWithContext(root, () => {
+        withChildContext({ locale: 'es' }, () => {
+          expect(useContext().submission).toEqual({ id: 'AAAAAAAAAAAA' });
+        });
+        withChildContext({ actor: userActor({ id: 'u1' }) }, () => {
+          expect(useContext().submission?.id).toBe('AAAAAAAAAAAA');
+        });
+      });
+    });
+
+    test('a child scope may name the submission it opens, and the parent keeps its own', () => {
+      const root = ctxOf({ submission: { id: 'AAAAAAAAAAAA' } });
+      runWithContext(root, () => {
+        withChildContext({ submission: { id: 'BBBBBBBBBBBB' } }, () => {
+          // The patch wins over the parent's: a parent's id taking precedence would read A here.
+          expect(useContext().submission?.id).toBe('BBBBBBBBBBBB');
+        });
+        expect(useContext().submission?.id).toBe('AAAAAAAAAAAA');
+      });
+      runWithContext(ctxOf(), () => {
+        withChildContext({ submission: { id: 'BBBBBBBBBBBB' } }, () => {
+          expect(useContext().submission?.id).toBe('BBBBBBBBBBBB');
+        });
+        expect(useContext().submission).toBeUndefined();
+      });
+    });
+
+    test('runToCompletion keeps it too: work that outlives the call is the same submission', () => {
+      runWithContext(ctxOf({ submission: { id: 'CCCCCCCCCCCC' } }), () => {
+        runToCompletion(() => expect(useContext().submission?.id).toBe('CCCCCCCCCCCC'));
+      });
+    });
+  });
 });

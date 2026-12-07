@@ -4,6 +4,7 @@
 // recovery is "unknown".
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { paced } from '@ultimat3/core/test-pace';
 import { type DbClient, type PostgresClient, postgresClient } from './client';
 import { replicatedClient } from './replica-client';
 import { parsePosition, primaryPosition } from './replica-position';
@@ -70,33 +71,43 @@ describe.skipIf(!hasPostgres)('live · postgres · replica position on a primary
 describe.skipIf(!hasStandby)('live · standby · a paused replay', () => {
   // Needs a physical standby the test may pause: `TEST_STANDBY_URL` (a superuser on it, for
   // `pg_wal_replay_pause()`) streaming from `TEST_DATABASE_URL`. Unset on the probe box.
-  test('behind while paused, caught up once resumed', async () => {
-    const primary = postgresClient({ url: url ?? '', role: 'web', profile: { max: 1 } });
-    const standby = postgresClient({ url: standbyUrl ?? '', role: 'web', profile: { max: 1 } });
-    try {
-      await pauseReplay(standby);
-      await primary.execute(raw('create table if not exists x_position_live (id int)'));
-      await primary.execute(raw('insert into x_position_live values (1)'));
-      const written = await primaryPosition(primary);
-      const pair = replicatedClient(primary, standby, { positionCacheMs: 0 });
-      await withReplicaReads(() => pair.query(sql`select 1`), { minPosition: written });
-      expect(pair.stats.replica).toBe(0);
-      await standby.execute(raw('select pg_wal_replay_resume()'));
-      for (let tries = 0; tries < 50; tries += 1) {
-        const replayed = await standby.one<{ lsn: string | null }>(
-          sql`select pg_last_wal_replay_lsn()::text as lsn`,
-        );
-        if ((parsePosition(replayed?.lsn) ?? 0n) >= (written ?? 0n)) break;
-        // real-clock: the standby replays WAL in its own process
-        await Bun.sleep(20);
+  test(
+    'behind while paused, caught up once resumed',
+    async () => {
+      const primary = postgresClient({ url: url ?? '', role: 'web', profile: { max: 1 } });
+      const standby = postgresClient({ url: standbyUrl ?? '', role: 'web', profile: { max: 1 } });
+      try {
+        await pauseReplay(standby);
+        await primary.execute(raw('create table if not exists x_position_live (id int)'));
+        await primary.execute(raw('insert into x_position_live values (1)'));
+        const written = await primaryPosition(primary);
+        const pair = replicatedClient(primary, standby, { positionCacheMs: 0 });
+        await withReplicaReads(() => pair.query(sql`select 1`), { minPosition: written });
+        expect(pair.stats.replica).toBe(0);
+        await standby.execute(raw('select pg_wal_replay_resume()'));
+        // The standby replays in its own process, at the machine's pace: wait on its own position,
+        // up to a paced deadline, rather than a fixed count of polls a loaded runner outlasts.
+        const deadline = performance.now() + paced(10_000);
+        let caughtUp = false;
+        for (;;) {
+          const replayed = await standby.one<{ lsn: string | null }>(
+            sql`select pg_last_wal_replay_lsn()::text as lsn`,
+          );
+          caughtUp = (parsePosition(replayed?.lsn) ?? 0n) >= (written ?? 0n);
+          if (caughtUp || performance.now() >= deadline) break;
+          // real-clock: the standby replays WAL in its own process
+          await Bun.sleep(20);
+        }
+        expect(caughtUp).toBe(true);
+        await withReplicaReads(() => pair.query(sql`select 1`), { minPosition: written });
+        expect(pair.stats.replica).toBe(1);
+      } finally {
+        await standby.execute(raw('select pg_wal_replay_resume()')).catch(() => undefined);
+        await primary.execute(raw('drop table if exists x_position_live'));
+        await primary.close();
+        await standby.close();
       }
-      await withReplicaReads(() => pair.query(sql`select 1`), { minPosition: written });
-      expect(pair.stats.replica).toBe(1);
-    } finally {
-      await standby.execute(raw('select pg_wal_replay_resume()')).catch(() => undefined);
-      await primary.execute(raw('drop table if exists x_position_live'));
-      await primary.close();
-      await standby.close();
-    }
-  }, 15_000);
+    },
+    paced(30_000),
+  );
 });

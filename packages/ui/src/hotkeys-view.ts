@@ -31,6 +31,11 @@ export interface HotkeyKeyEvent {
   /** Legacy `keyCode`: Safari's IME-confirming Enter says 229 and nothing else (`composing-key.ts`). */
   readonly keyCode?: number;
   readonly editable: boolean;
+  /**
+   * A modal dialog is open on the page: its keys are its own, so no row fires under it — a `?`
+   * opened a second sheet over the palette, and a `mod+k` reached a page behind a confirmation.
+   */
+  readonly modal?: boolean | undefined;
   /** `event.timeStamp` — monotonic, which is all the chord window compares. */
   readonly at: number;
 }
@@ -110,6 +115,9 @@ export function hotkeyAction(
   state: HotkeyState,
   table: CompiledHotkeys,
 ): HotkeyAnswer {
+  // Before the IME rule, which keeps the chord in flight: under a modal no chord survives, or a
+  // `g` pressed before it opened would complete with an `r` pressed after it closed.
+  if (event.modal === true) return { row: undefined, state: idle(state) };
   // An IME is mid-word: every key belongs to the composition, not the page.
   if (isComposingKey(event)) return { row: undefined, state };
   const mod = state.mac ? event.metaKey : event.ctrlKey;

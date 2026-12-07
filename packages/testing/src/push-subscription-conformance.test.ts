@@ -1,5 +1,5 @@
-// The push-subscription suite over the memory store, and the proof it can fail: a store whose
-// re-subscribe keeps the OLD owner — the first person's device goes on receiving the second's mail.
+// The push-subscription suite over the memory store, and the proof it can fail: a store whose save
+// hands an endpoint to whoever submits it — one person's notifications delivered to another.
 
 import { describe, expect, test } from 'bun:test';
 import type { PushSubscriptionStore } from '@ultimat3/pwa';
@@ -15,26 +15,24 @@ describe(testName('unit', 'the memory push subscription store'), () => {
   behavesLike(pushSubscriptionStoreConformance, () => memoryPushSubscriptionStore());
 });
 
-/** First write wins: an `on conflict do nothing` where the contract says `do update`. */
-const firstWriteWins = (): PushSubscriptionStore => {
+/** Last write wins: the `on conflict do update set actor_id = excluded.actor_id` this replaced. */
+const handsOver = (): PushSubscriptionStore => {
   const inner = memoryPushSubscriptionStore();
-  const seen = new Set<string>();
   return {
     ...inner,
     async save(record) {
-      if (seen.has(record.endpoint)) return;
-      seen.add(record.endpoint);
+      await inner.remove(record.endpoint);
       await inner.save(record);
     },
   };
 };
 
-describe(testName('unit', 'a store that never hands a device over fails conformance'), () => {
-  test('the re-subscribe check catches it, and the memory store passes the same check', async () => {
-    const [handover] = PUSH_SUBSCRIPTION_STORE_CHECKS;
-    if (handover === undefined) return expect.unreachable('no push subscription checks');
-    await expect(handover.run(firstWriteWins())).rejects.toThrow();
-    await handover.run(memoryPushSubscriptionStore());
+describe(testName('unit', 'a store that hands an endpoint over fails conformance'), () => {
+  test('the held-endpoint check catches it, and the memory store passes the same check', async () => {
+    const [held] = PUSH_SUBSCRIPTION_STORE_CHECKS;
+    if (held === undefined) return expect.unreachable('no push subscription checks');
+    await expect(held.run(handsOver())).rejects.toThrow();
+    await held.run(memoryPushSubscriptionStore());
   });
 
   test('every check has a name of its own', () => {

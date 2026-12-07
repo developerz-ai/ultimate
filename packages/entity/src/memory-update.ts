@@ -9,6 +9,7 @@
 
 import { narrowRow } from './columns';
 import type { EntityCore } from './entity';
+import { assertInvariants, type Invariant } from './invariants';
 import { uniqueIndex, uniqueViolation } from './memory-unique';
 import { rowKey } from './row-key';
 import { advanceVersion } from './search-index-version';
@@ -66,6 +67,8 @@ export const judgeUpdate = <Row>(
   untouched: readonly Row[],
   key: (row: unknown) => string,
   op = 'updateWhere',
+  /** The rules the patch can move (`judged-write.ts`): all of them unless the caller narrowed. */
+  rules: readonly Invariant<Row>[] = entity.$invariants,
 ): readonly Row[] => {
   const patchOf = typeof patch === 'function' ? patch : () => patch;
   const judged: Row[] = [];
@@ -80,7 +83,7 @@ export const judgeUpdate = <Row>(
     // The same four judgements `write` makes, in the same order — on the merged row rather than
     // on the patch, and on the whole batch rather than on the row that happens to come first.
     assertRowTenant(entity.$name, entity.$tenantColumn, op, result);
-    entity.$assert(result);
+    assertInvariants(entity.$name, rules, result);
     // The primary key: a result may not land on a key another row holds — neither one this write
     // does not touch, nor one an earlier result of this same batch took. A row's OWN old version
     // is not among them: it is the row this result replaces, and it never collides with itself.

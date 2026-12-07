@@ -77,6 +77,10 @@ export const bindInvariant = <T>(
 // `ALTER TABLE "account" ADD CONSTRAINT "account_seats_non_negative_check" …` — a relation that
 // does not exist and a constraint name no migration ever wrote. Never re-render it here.
 
+/** A rule with no CHECK: judged in the app, on the rows a write returned. */
+export const isAppOnly = <T>(rule: Invariant<T>): boolean =>
+  rule.kind === 'assert' && rule.sql === null;
+
 /**
  * Whether any rule here can only be judged in the app. This is what decides whether a FILTERED
  * write has to read back the rows it wrote: a `check` or a `unique` is a constraint Postgres
@@ -86,7 +90,7 @@ export const bindInvariant = <T>(
  * a conflict target — one declaration, two questions.
  */
 export const hasJsOnlyInvariant = <T>(invariants: readonly Invariant<T>[]): boolean =>
-  invariants.some((inv) => inv.kind === 'assert' && inv.sql === null);
+  invariants.some(isAppOnly);
 
 /**
  * How many rows a filtered write may bring back to be judged. Only the case above needs any: with

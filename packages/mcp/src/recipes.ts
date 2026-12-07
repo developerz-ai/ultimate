@@ -1,6 +1,6 @@
 /**
- * MCP recipes — "how do I do X here" as structure the boot checks: every step names a projected
- * tool and its example must pass that tool's input. Served as `docs://<section>/<name>` (section
+ * MCP recipes — "how do I do X here" as structure the boot checks: every step names a tool or door
+ * the server serves and its example must pass that input (`recipe-target.ts`). Served as `docs://<section>/<name>` (section
  * `recipes` unless set) and through `docs`, only to a caller who can see and call every tool a
  * recipe names.
  */
@@ -11,11 +11,9 @@ import {
   McpRecipeToolUnknownError,
   McpRecipeUriReservedError,
 } from './recipe-errors';
-import { placeholderPaths } from './recipe-markdown';
-import type { AnyMcpTool, McpCaller } from './registry';
-import { visibleToCaller } from './registry';
+import type { RecipeTarget } from './recipe-target';
+import type { McpCaller } from './registry';
 import type { McpResource } from './resources';
-import { validateArgs } from './validate-args';
 
 export const RECIPE_URI_PREFIX = 'docs://recipes/';
 /** The section a recipe that names none is served under. */
@@ -44,7 +42,10 @@ function withoutLinkTail(path: string): string {
 const SECTION_OF_URI = /^docs:\/\/([^/]*)\//;
 
 export interface McpRecipeStep {
-  /** A tool THIS server projects, by name. Checked at boot. */
+  /**
+   * What a caller calls, by name, checked at boot against the surface served: a projected tool,
+   * or on a `'meta'` / `'meta-split'` surface a door (`read_resource`, …) and `docs`.
+   */
   readonly tool: string;
   /** Why this step, in the reader's words. */
   readonly why: string;
@@ -62,6 +63,11 @@ export interface McpRecipe {
   readonly title: string;
   readonly description: string;
   readonly steps: readonly McpRecipeStep[];
+  /**
+   * A caller's own recipe (`extraRecipes`) only: who it is from, shown as `(<label>)` in the `docs`
+   * map and answers in place of `(yours)` — a runbook another member wrote — and as `label` in JSON.
+   */
+  readonly label?: string;
   /** Free text, unchecked: where a tool is named, it is a step. */
   readonly notes?: string;
   /**
@@ -102,9 +108,9 @@ export const recipeNameOf = (uri: string): string | undefined =>
 
 /**
  * Every boot refusal at once: names, then unknown tools, then examples — each kind collects all
- * offenders, so one boot names every stale recipe. `catalog` is the FINAL projected tool list.
+ * offenders, so one boot names every stale recipe. `target` is the surface the server SERVES.
  */
-export function checkRecipes(recipes: readonly McpRecipe[], catalog: readonly AnyMcpTool[]): void {
+export function checkRecipes(recipes: readonly McpRecipe[], target: RecipeTarget): void {
   const seen = new Set<string>();
   for (const recipe of recipes) {
     const uri = uriOf(recipe);
@@ -113,30 +119,18 @@ export function checkRecipes(recipes: readonly McpRecipe[], catalog: readonly An
     if (seen.has(uri)) throw new McpRecipeUriReservedError({ uri, reason: 'duplicate' });
     seen.add(uri);
   }
-  const tools = new Map(catalog.map((tool) => [tool.name, tool]));
   const unknown: string[] = [];
   const invalid: string[] = [];
   for (const recipe of recipes) {
     recipe.steps.forEach((step, index) => {
-      const tool = tools.get(step.tool);
+      const problem = target.check(step.tool, step.example);
+      if (problem === undefined) return;
       const at = `recipe "${recipe.name}" step ${String(index + 1)}`;
-      if (tool === undefined) {
-        unknown.push(`${at} names "${step.tool}"`);
-        return;
-      }
-      if (step.example === undefined) return;
-      const checked = validateArgs(tool.inputSchema, step.example);
-      // A whole `"<name>"` value stands for any value of its field: `replay` fills it.
-      const open = new Set(placeholderPaths(step.example));
-      const issues = checked.ok ? [] : checked.issues.filter((issue) => !open.has(issue.path));
-      if (issues.length > 0) {
-        const lines = issues.map((issue) => `${issue.path || '(root)'}: ${issue.message}`);
-        invalid.push(`${at} (${step.tool}): ${lines.join(', ')}`);
-      }
+      (problem.kind === 'unknown' ? unknown : invalid).push(`${at} ${problem.detail}`);
     });
   }
   if (unknown.length > 0) {
-    throw new McpRecipeToolUnknownError({ offenders: unknown, catalog: [...tools.keys()].sort() });
+    throw new McpRecipeToolUnknownError({ offenders: unknown, catalog: target.names() });
   }
   if (invalid.length > 0) throw new McpRecipeExampleInvalidError({ offenders: invalid });
   assertRecipeBodyLinks(recipes);
@@ -194,19 +188,11 @@ export function assertNoRecipeResources(
 }
 
 /**
- * Visible only when every step's tool is visible to this caller AND its scope is on the token —
- * a staff workflow stays off a customer's list, and hidden reads exactly as unknown.
+ * Visible only when this caller can follow every step — the tool or door served to them, its scope
+ * on the token — so a staff workflow stays off a customer's list, and hidden reads exactly as unknown.
  */
-export function recipeVisible(
-  recipe: McpRecipe,
-  tools: ReadonlyMap<string, AnyMcpTool>,
-  caller: McpCaller,
-): boolean {
-  return recipe.steps.every((step) => {
-    const tool = tools.get(step.tool);
-    if (tool === undefined || !visibleToCaller(tool, caller)) return false;
-    return tool.scope === undefined || caller.scopes.has(tool.scope);
-  });
+export function recipeVisible(recipe: McpRecipe, target: RecipeTarget, caller: McpCaller): boolean {
+  return recipe.steps.every((step) => target.visible(step.tool, step.example, caller));
 }
 
 /** Markdown, from the structure alone: the same recipe is the same bytes. */
@@ -228,15 +214,14 @@ export function renderRecipe(recipe: McpRecipe): string {
 /** Each recipe as an `McpResource`, gated per caller by the tools it names. */
 export function recipeResources(
   recipes: readonly McpRecipe[],
-  catalog: readonly AnyMcpTool[],
+  target: RecipeTarget,
 ): readonly McpResource[] {
-  const tools = new Map(catalog.map((tool) => [tool.name, tool]));
   return recipes.map((recipe) => ({
     uri: uriOf(recipe),
     name: recipe.title,
     description: recipe.description,
     mimeType: 'text/markdown',
-    visibleTo: (caller: McpCaller) => recipeVisible(recipe, tools, caller),
+    visibleTo: (caller: McpCaller) => recipeVisible(recipe, target, caller),
     read: () => renderRecipe(recipe),
   }));
 }

@@ -84,9 +84,25 @@ export function policyDelay(
  */
 export type Scheduler = (fn: () => void, ms: number) => () => void;
 
-/** The production scheduler: the one `setTimeout` on the client's reconnect path. */
+/**
+ * The longest delay a timer holds: a signed 32-bit count of milliseconds, about 24.8 days. Past it
+ * `setTimeout` arms ~1 ms, so a "longer" ceiling fires at once. Mirrors `MAX_TIMER_MS` in
+ * `@ultimat3/core/finite-option` (not on `/page`, which this browser file must import from).
+ */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * The production scheduler: the one `setTimeout` on the client's reconnect path.
+ *
+ * `ms` ultimately comes off the wire (`reconnect.afterMs`). Oversized or non-finite values can
+ * arm an immediate timer, so bound them where every production reconnect is scheduled. Finite
+ * delays land in `[0, MAX_TIMER_MS]`, non-finite ones take the bound, and in-range delays pass
+ * through unchanged.
+ */
 export const timeoutScheduler: Scheduler = (fn, ms) => {
-  const handle = setTimeout(fn, ms);
+  // Only the branch with an explicit upper-bound check may use the wire value.
+  const delay = Number.isFinite(ms) && ms <= MAX_TIMER_MS ? Math.max(ms, 0) : MAX_TIMER_MS;
+  const handle = setTimeout(fn, delay);
   return () => {
     clearTimeout(handle);
   };

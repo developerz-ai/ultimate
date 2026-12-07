@@ -60,6 +60,7 @@ export const ENTITY_ERROR_CODES = [
   'X_ENTITY_VERSION_INVALID',
   'X_ENTITY_ALL_TRUNCATED',
   'X_ENTITY_PREDICATE_NODE_INVALID',
+  'X_LOCK_HOLD_OUTSIDE_TX',
 ] as const;
 
 export type EntityErrorCode = (typeof ENTITY_ERROR_CODES)[number];
@@ -116,6 +117,7 @@ export const ENTITY_ERROR_TITLES: Readonly<Record<EntityErrorCode, string>> = {
   X_ENTITY_ALL_TRUNCATED: '.all() answered one page and dropped the cursor to the rest',
   X_ENTITY_PREDICATE_NODE_INVALID:
     'a predicate tree (andWhereNode, a policy scope) no driver can answer',
+  X_LOCK_HOLD_OUTSIDE_TX: 'a lock was held outside a transaction',
 };
 
 // Registered at module load, unconditionally, in one call. Without this the registry humanises the

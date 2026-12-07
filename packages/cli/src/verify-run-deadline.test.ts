@@ -8,8 +8,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import type { Runner } from './exec';
 import { exec } from './exec';
-import type { StepResult } from './output';
+import type { CommandResult, StepResult } from './output';
+import { renderHuman, renderJson } from './output';
 import { VERIFY_FLOOR_FILE } from './verify-floor';
 import { runVerify } from './verify-run';
 import type { StepOutcome, VerifyStep } from './verify-step';
@@ -67,6 +69,52 @@ const hangs = (
   },
 });
 
+/**
+ * The gate on Bun's fake timers, each `slow` step settling green once `takesMs` of that time has
+ * passed under it — so a duration against a deadline is decided by the numbers and never by a
+ * loaded runner. Time moves only while a step is outstanding; between, the floor file and an
+ * expired step's process-table sweep are real I/O, which event-loop turns let land.
+ */
+async function onFakeTime(
+  takesMs: number,
+  start: (
+    slow: (name: VerifyStep['name']) => VerifyStep,
+    wait: () => Promise<StepOutcome>,
+  ) => ReturnType<typeof runVerify>,
+): ReturnType<typeof runVerify> {
+  jest.useFakeTimers();
+  try {
+    let moved = 0;
+    const waiting: { readonly from: number; readonly done: (outcome: StepOutcome) => void }[] = [];
+    const wait = () =>
+      new Promise<StepOutcome>((done) => {
+        waiting.push({ from: moved, done });
+      });
+    const slow = (name: VerifyStep['name']): VerifyStep => ({
+      name,
+      summary: `takes ${String(takesMs)} ms`,
+      run: wait,
+    });
+    let settled = false;
+    const running = start(slow, wait).finally(() => {
+      settled = true;
+    });
+    for (; !settled; await new Promise<void>((done) => setImmediate(done))) {
+      if (waiting.length === 0) continue;
+      if (moved > takesMs * 10) expect.unreachable('a step still waits after 10x its fake time');
+      jest.advanceTimersByTime(5);
+      moved += 5;
+      for (const step of waiting.filter((one) => moved - one.from >= takesMs)) {
+        waiting.splice(waiting.indexOf(step), 1);
+        step.done({ ok: true, findings: [] });
+      }
+    }
+    return await running;
+  } finally {
+    jest.useRealTimers();
+  }
+}
+
 describe('a step past its deadline', () => {
   test('fails by name, kills every process it started, and the steps after it still run', async () => {
     const mark = crypto.randomUUID();
@@ -116,6 +164,66 @@ describe('a step past its deadline', () => {
     expect(finding?.fix).toStartWith('x verify --only filesize --json');
   });
 
+  // A fake runner starts no worker, so the gate stops none: the SIGKILL line it prints is a crash
+  // of the run's own (an OOM kill) and stays one. The gate's own stop, told apart from such a crash
+  // in one batch, is `verify-stalled-worker.test.ts`'s, against a real `bun test --parallel`.
+  test.each(['failing.test.ts', 'crashed.test.ts'])(
+    'both renderers keep the assertion in %s, and a SIGKILL the gate did not send as printed',
+    async (genuine) => {
+      const killed = 'crashed.test.ts';
+      const assertion = '(fail) a genuine assertion [1ms]';
+      const own = `✗ ${killed} (worker crashed: SIGKILL)`;
+      const result = await onFakeTime(200, (_slow, wait) => {
+        const unit: VerifyStep = {
+          name: 'unit',
+          summary: 'interrupted first batch',
+          run: async (ctx) => {
+            await ctx.runner(['bun', 'test', '--parallel=2', ...new Set([genuine, killed])], {
+              cwd: process.cwd(),
+            });
+            return { ok: true, findings: [] };
+          },
+        };
+        return runVerify([unit], {
+          root: '/nowhere',
+          stepTimeoutMs: { unit: 120 },
+          runner: async (command) => {
+            await wait();
+            return {
+              command,
+              code: 137,
+              ok: false,
+              stdout: `${genuine}:\n${assertion}\n  expected: 1\n${own}`,
+              stderr: '',
+              durationMs: 200,
+            };
+          },
+        });
+      });
+      const human = renderHuman(result);
+      expect(human).toContain('X_VERIFY_STEP_TIMEOUT [step=unit]');
+      expect(human).toContain(`X_TEST_FAILED (${genuine})`);
+      const json: CommandResult = JSON.parse(renderJson(result));
+      const step = json.steps?.[0];
+      expect(step?.findings.map(({ code, at }) => [code, at])).toEqual([
+        ['X_VERIFY_STEP_TIMEOUT', undefined],
+        ['X_TEST_FAILED', genuine],
+      ]);
+      expect(step?.findings[0]?.meta).toMatchObject({
+        step: 'unit',
+        deadlineMs: 120,
+        inFlight: [{ interrupted: [], stuck: [] }],
+      });
+      expect(step?.findings[0]?.cause).not.toContain(killed);
+      for (const output of [human, step?.output]) {
+        expect(output).toContain(assertion);
+        expect(output).toContain('expected: 1');
+        expect(output).toContain(own);
+        expect(output).not.toContain('interrupted worker');
+      }
+    },
+  );
+
   test('x.verify.json states a step’s own deadline, and a step inside it is untouched', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ultimate-verify-deadline-'));
     try {
@@ -123,56 +231,23 @@ describe('a step past its deadline', () => {
         join(root, VERIFY_FLOOR_FILE),
         JSON.stringify({ steps: [], stepTimeoutMs: { filesize: 40 } }),
       );
-      // 150 ms of FAKE time: Bun's fake timers move the gate's deadline, and this loop ends each
-      // step once 150 ms of that time has passed under it — so 150 against 40 is decided by the
-      // numbers and never by a loaded runner.
-      jest.useFakeTimers();
-      let moved = 0;
-      const waiting: { readonly from: number; readonly done: (outcome: StepOutcome) => void }[] =
-        [];
-      const slow = (name: VerifyStep['name']): VerifyStep => ({
-        name,
-        summary: 'takes 150 ms',
-        run: () =>
-          new Promise<StepOutcome>((done) => {
-            waiting.push({ from: moved, done });
-          }),
-      });
-      let settled = false;
-      const running = runVerify([slow('filesize'), slow('lint')], { root, runner: exec }).finally(
-        () => {
-          settled = true;
-        },
+      const result = await onFakeTime(150, (slow) =>
+        runVerify([slow('filesize'), slow('lint')], { root, runner: exec }),
       );
-      // Time moves only while a step's 150 ms is outstanding; between, the floor file and the
-      // expired step's process-table sweep are real I/O, which event-loop turns let land.
-      for (; !settled; await new Promise<void>((done) => setImmediate(done))) {
-        if (waiting.length === 0) continue;
-        if (moved > 1_000) expect.unreachable('a 150 ms step still waits after 1 s of fake time');
-        jest.advanceTimersByTime(5);
-        moved += 5;
-        for (const step of waiting.filter((one) => moved - one.from >= 150)) {
-          waiting.splice(waiting.indexOf(step), 1);
-          step.done({ ok: true, findings: [] });
-        }
-      }
-      const result = await running;
       expect(result.steps?.map((step) => [step.name, step.ok])).toEqual([
         ['filesize', false],
         ['lint', true],
       ]);
       expect(result.steps?.[0]?.findings[0]?.cause).toContain('40 ms');
     } finally {
-      jest.useRealTimers();
       await rm(root, { recursive: true, force: true });
     }
   });
 
-  test('a measured pace reaches every step and the document, and never stretches a stated number', async () => {
-    // ×1000, so a stretched deadline is 30 s against a stated 30 ms: the ceiling below can be wide
-    // enough for a loaded runner (it measured 522 ms against a 250 ms ceiling at ×10) and still
-    // tell the two apart.
-    const pace = { factor: 1000, cpus: 2, probeMs: 200 };
+  test('a measured pace reaches every step and the document, and stretches a stated number too', async () => {
+    // A repo's number is measured where its gate runs at pace 1, like the declared ones (#1416):
+    // 30 ms stated is 300 ms at ×10, and the finding says which number it was stretched from.
+    const pace = { factor: 10, cpus: 2, probeMs: 200 };
     const seen: unknown[] = [];
     const never: VerifyStep = {
       name: 'filesize',
@@ -191,10 +266,81 @@ describe('a step past its deadline', () => {
     expect(seen).toEqual([pace]);
     expect(result.data).toMatchObject({ pace });
     const step = result.steps?.[0];
-    // 30 ms as written, not 300: a repo's own number already is this machine's.
-    expect(step?.durationMs).toBeLessThan(5_000);
-    expect(step?.findings[0]?.cause).toContain('within its 30 ms deadline, so');
+    expect(step?.findings[0]?.cause).toContain(
+      "within its 300 ms deadline (the declared 30 ms at this machine's pace, ×10), so",
+    );
+    expect(step?.findings[0]?.meta).toMatchObject({ deadlineMs: 300, declaredMs: 30, pace: 10 });
   }, 10_000);
+
+  test('the timer runs at the paced number: a step past the stated one but inside it passes', async () => {
+    // A stated 30 from x.verify.json at ×10 is a 300 ms timer: 150 ms of fake time is green only
+    // if the timer is the 300, and 310 is red only if it is not the suite default either.
+    const pace = { factor: 10, cpus: 2, probeMs: 200 };
+    const root = await mkdtemp(join(tmpdir(), 'ultimate-paced-unit-'));
+    try {
+      await Bun.write(
+        join(root, VERIFY_FLOOR_FILE),
+        JSON.stringify({ steps: [], stepTimeoutMs: { unit: 30 } }),
+      );
+      const cases = [
+        [1, 150, { deadlineMs: 30, declaredMs: 30 }],
+        [pace.factor, 150, undefined],
+        [pace.factor, 310, { deadlineMs: 300, declaredMs: 30, pace: pace.factor }],
+      ] as const;
+      for (const [factor, takesMs, timedOut] of cases) {
+        const result = await onFakeTime(takesMs, (slow) =>
+          runVerify([slow('unit')], { root, runner: exec, pace: { ...pace, factor } }),
+        );
+        const unit = result.steps?.[0];
+        expect(unit?.ok).toBe(timedOut === undefined);
+        if (timedOut === undefined) expect(unit?.findings).toEqual([]);
+        else expect(unit?.findings[0]?.meta).toMatchObject(timedOut);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a test batch that failed before another timed out is reported, with what it printed', async () => {
+    const mark = crypto.randomUUID();
+    const red = {
+      command: [],
+      code: 1,
+      ok: false,
+      stdout: 'packages/a/src/red.test.ts:\n(fail) adds [1ms]\n  expected 2, received 3',
+      stderr: '',
+      durationMs: 5,
+    };
+    // The red batch answers at once; the next one hangs on a real child the deadline kills.
+    const runner: Runner = (command, options) =>
+      command[2] === 'packages/a/src/red.test.ts'
+        ? Promise.resolve({ ...red, command })
+        : exec(['sh', '-c', 'sleep 300'], options);
+    const batches: VerifyStep = {
+      name: 'unit',
+      summary: 'two batches',
+      run: async (ctx) => {
+        const options = { cwd: process.cwd(), env: { [MARK]: mark } };
+        await ctx.runner(['bun', 'test', 'packages/a/src/red.test.ts'], options);
+        await ctx.runner(['bun', 'test', 'packages/a/src/hang.test.ts'], options);
+        return { ok: true, findings: [] };
+      },
+    };
+    const result = await runVerify([batches], {
+      root: '/nowhere',
+      runner,
+      stepTimeoutMs: { unit: 400 },
+    });
+    const step = result.steps?.[0];
+    expect(step?.ok).toBe(false);
+    expect(step?.findings.map((finding) => finding.code)).toEqual([
+      'X_VERIFY_STEP_TIMEOUT',
+      'X_TEST_FAILED',
+    ]);
+    expect(step?.findings[1]?.at).toBe('packages/a/src/red.test.ts');
+    expect(step?.output).toContain('(fail) adds [1ms]\n  expected 2, received 3');
+    expect(await goneSoon(mark)).toBe(true);
+  });
 });
 
 describe('onStep', () => {

@@ -3,11 +3,11 @@
 // rest are written, so only a primitive that reads a lost table goes `unproven` (`lostReaders`).
 
 import { renderThrowable } from '@ultimat3/core';
+import { statementTables } from '@ultimat3/db';
 import type { SentStatement } from './plan-sweep';
 import type { SeedGraph, SeedRow, SeedWriter } from './seed-graph-plan';
 import { entityRuns } from './seed-graph-plan';
 import type { SeedEntity } from './seed-graph-shape';
-import { statementTables } from './sql-tables';
 
 /** One table the sized seed could not write: the entity, and the driver's words (the constraint). */
 export interface ScaleSeedFailure {

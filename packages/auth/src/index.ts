@@ -97,6 +97,10 @@ export type {
   AuthServerRoute,
 } from './authorization-server-wire';
 export { type PostgresAuthAdapter, postgresAuthAdapter } from './builtin-adapter';
+export {
+  SESSION_WITH_USER_COLUMNS,
+  sessionWithUserOf,
+} from './builtin-adapter-rows';
 /** The opaque per-principal id a per-request document hands the page's client store. */
 export type { ClientScopeOptions } from './client-scope';
 export { clientScopeOf } from './client-scope';
@@ -429,7 +433,9 @@ export {
   sessionExpiry,
   verifySession,
 } from './session';
-export type { VerifiedSession } from './session-user';
+export type { SessionEvent, SessionEventListener } from './session-events';
+export { onSessionEvent } from './session-events';
+export type { SessionWithUserRead, VerifiedSession } from './session-user';
 export { verifySessionWithUser } from './session-user';
 /** A sign-out response's headers: the session cookie expired, and `Clear-Site-Data`. */
 export type { SignOutHeadersOptions } from './sign-out';
@@ -455,6 +461,7 @@ export {
   randomToken,
   sha256Hex,
 } from './tokens';
+export { findUsersByIds, MAX_USERS_BY_IDS } from './users-by-ids';
 export type {
   ConsumeVerificationInput,
   DefineVerificationPurposeInput,

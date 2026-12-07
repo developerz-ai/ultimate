@@ -62,8 +62,8 @@ Declared one per file in a feature's `actions/` (`actions/publish-post.ts`, what
 | `http.path` | `string` | no | pins the URL whatever the app's `pathStyle` derives — for a path a caller already holds (`'/api/uploads/signed'`) or a resource-shaped one (`'/orders/:id/refund'`). Lowercase static segments and `:param`s, never `/_x`; each `:param` a REQUIRED `t.string` key of `input:`, else `X_ACTION_HTTP_PATH_INVALID` at registration. The URL's value joins the body before the input is parsed, so the schema, the policy, `row` and the handler read one object; a body naming the key with another value is **400** `X_HTTP_PATH_INPUT_CONFLICT`, never overridden. Under a bearer mount the pin is served at the prefix (`/v1/orders/:id/refund`) — and still at its own path, with the cookie session, as every pin is; the policy decides both. `derivePath(name)` refuses a template; `actionHttpPath(name, { id })` fills it. A `deprecated.replacedBy` naming one is `X_ACTION_DEPRECATION_INVALID`. An inbound webhook is not this door: it is `webhookReceiver()` ([Jobs and workflows](Jobs-And-Workflows#inbound-webhooks)) |
 | `http.method` | `'POST'` · `'PUT'` · `'PATCH'` · `'DELETE'` | no — `'POST'` | the verb the pin answers; needs `http.path`. `X_ACTION_PATH_DUPLICATE` keys on method and path, so `PUT /orders/:id` and `DELETE /orders/:id` are two actions. `action.client()` sends it and fills the URL from the input (each value one encoded segment, the key left out of the body); `rpc()` by name cannot see a pin. In `openapi.json`: `{id}`, an `in: path` required parameter, the key gone from the request body, the operation under the declared verb. `x.manifest.json` writes `http: { path, method }` for a pin only; moving it is breaking. `As of 2026-11` |
 | `errors` | `readonly string[]` | no — `x g action` writes `errors: []` | the refusals a caller may branch on, each a registered 4xx code listed once (`X_ACTION_ERRORS_INVALID` otherwise, at `action()`). Declared, the list is CLOSED — see [Declared refusals](#declared-refusals-errors). Absent: today's open contract, bytes unchanged. `As of 2026-11` |
-| `native` | `{ success: (output) => path; refusal?: (refusal) => path }` | no — expected on an action a `page.tsx` `<form method="post">` posts to: `X_NATIVE_FORM_UNANSWERED` is a warning on `main`, a refusal planned for `next` | the answer a browser's own form submission gets: `303` to a path, the outcome in a one-read flash. A fetch or MCP caller is answered exactly as before — see [Native forms](#native-forms-native). `As of 2026-11` |
-| `handle({ input, ctx })` | `(args) => Promise<Output>` | yes | the body. Parsed `input`, ambient `ctx`. Returns `output`-shaped data |
+| `native` | `{ success: (output) => path; refusal?: (refusal) => path; download?: (output) => NativeDownload \| undefined }` | no — expected on an action a `page.tsx` `<form method="post">` posts to: `X_NATIVE_FORM_UNANSWERED` is a warning on `main`, a refusal planned for `next` | the answer a browser's own form submission gets: `303` to a path, the outcome in a one-read flash — or, when `download(output)` answers a file, a `200` text attachment with no redirect and no flash ([below](#a-file-instead-of-a-page)). A fetch or MCP caller is answered exactly as before — see [Native forms](#native-forms-native). `As of 2026-11` |
+| `handle({ input, ctx, decide, idempotencyKey })` | `(args) => Promise<Output>` | yes | the body. Parsed `input`, ambient `ctx`, [`decide(rows)`](Policies-And-Authz#many-rows-in-one-action--deciderows), and the caller's [`idempotencyKey`](#a-dry-run-and-the-idempotency-key). Returns `output`-shaped data |
 
 **`.sensitive()` on an input field** — `cardPan: t.string.sensitive()` — means sent in, never
 written down by the framework, never sent back (JSON Schema `writeOnly`). Reach, exactly: the
@@ -86,6 +86,47 @@ A refusal's issue carries `rule` (`string.min`, `enum`, … — `SCHEMA_RULES`) 
 | `ctx.logger` | `Logger` | structured, role-tagged, correlated to the span |
 | `ctx.signal` | `AbortSignal` | client disconnect / drain / the request deadline; pass it to long calls. A write past the deadline rethrows `X_TIMEOUT` and rolls back; an `idempotent` action called with a key runs to its end instead, on a fresh signal with no deadline, so the retry replays success (`runToCompletion`), under a hard ceiling: twice `requestTimeoutMs` by default (60 s), `configureIdempotency({ scope, ceilingMs })` to change it. Past it the handler is aborted and the key replays `X_IDEMPOTENCY_RUN_CEILING` |
 | `ctx.role` / `ctx.buildId` | `Role` / `string` | which runtime role is executing, and which build |
+
+### A dry run and the `Idempotency-Key`
+
+`handle` gets `idempotencyKey`: the `Idempotency-Key` the caller sent, as sent (over MCP, the
+tool's `idempotencyKey` argument). `null` when none was sent, and always `null` on an action that
+is not `idempotent: true`, which ignores a key. `As of 2026-11`.
+
+Under a key, the first answer is the key's answer: a dry run (an input flag the app defines) sent
+with a key rests under it, and the real call sent later with the same key replays the dry run.
+Send a dry run with no key. To make that a rule, refuse a keyed dry run with a declared error:
+
+```ts
+import { action, t } from '@ultimat3/action';
+import { defineError } from '@ultimat3/core/page';
+import { allow } from '@ultimat3/policy';
+
+export const DryRunKeyed = defineError({
+  code: 'X_DRY_RUN_KEYED',
+  title: 'a dry run is sent without an Idempotency-Key',
+  status: 400,
+  cause: 'a dry run answered under a key is what the real call with that key would replay',
+  fix: 'send the dry run with no Idempotency-Key, then the real call with a fresh one',
+});
+
+export const refundOrder = action({
+  input: t.object({ orderId: t.string, dryRun: t.boolean.optional() }),
+  output: t.object({ refunded: t.boolean }),
+  policy: allow(),
+  idempotent: true,
+  errors: [DryRunKeyed.code],
+  handle: ({ input, idempotencyKey }) => {
+    if (input.dryRun !== true) return { refunded: true }; // in an app: the write
+    if (idempotencyKey != null) throw new DryRunKeyed();
+    return { refunded: false };
+  },
+});
+```
+
+It is on the handler's arguments, not on `ctx`: `Ctx` is shared by every primitive, and only an
+action call carries a key. The store keys on the namespaced key (action + actor + this value), so a
+handler never sees or builds that one.
 
 ## Usage meters: `meter:`
 
@@ -231,7 +272,7 @@ export const createPost = action({
 | the same POST refused with `X_UNAUTHENTICATED`, a 5xx, or a refusal with no `refusal` and no `Referer` on this host | the ordinary error path: the sign-in redirect, the error page |
 | `fetch` / the typed client / `rpc()` / MCP / `.job()` / a direct call | unchanged — JSON, the problem document, the output. `native` is read by the HTTP projection alone |
 
-**The flash.** `x_action_answer`: `HttpOnly`, `SameSite=Lax`, `Max-Age=60`. It holds the action's name, the outcome and, for a refusal, its `code` and each field issue's `path`, `rule` and `params` — never a submitted value or an English message. Read it once, in the next page's `load`:
+**The flash.** One cookie per submission, `x_action_answer_<id>`: `HttpOnly`, `SameSite=Lax`, `Max-Age=60`. The 303 carries the same id as `?x_answer=<id>` (12 random base64url characters, added to a target on this site; a target on another origin gets neither id nor cookie), and `useActionAnswer` reads the cookie that id names, so two tabs that post a refused form before either reloads each read their own answer, and one tab's read leaves the other's in place. A page URL with no id, or a value without an id's shape, reads `null`. The reader checks that shape and that the cookie it names holds a well-formed flash, never that this package minted the id: a flash is a hint the page draws, not an authenticated fact. Every other byte of the target, a signed query and its empty segments included, is kept as written. One flash is at most 1024 octets (field issues past it are dropped and `truncated` is `true`), and unread flashes together stay within 4096 octets of the `Cookie` header: a new one clears the oldest unread ones past it, and their tabs read `null`. Submissions that leave one browser at the same moment each write theirs before seeing the others, so only the per-flash cap bounds them. `As of 2026-11` (#1455). The flash holds the action's name, the outcome and, for a refusal, its `code` and each field issue's `path`, `rule` and `params` — never a submitted value or an English message. Read it once, in the next page's `load`:
 
 ```ts
 import type { ActionAnswer, AnyAction } from '@ultimat3/action';
@@ -256,6 +297,64 @@ export const load = async (): Promise<{ readonly answer: ActionAnswer | null }> 
 | translate on `code` and `issues[].rule` with `t()` | the flash carries no prose, so no locale |
 | a field's text reaches its declared type | a form posts text; the route coerces it toward `input` as a query route coerces a query string — `ok=on` is `true` for `t.boolean`, `count=7` is `7`, one value fills a `t.array`, the last of a repeated scalar wins (a hidden `false` before its checkbox). A JSON body is never coerced. `As of 2026-11` |
 | field values are not carried back | a password or a card number does not belong in a cookie; the form re-renders empty, or the page keeps a draft |
+| `ctx.submission?.id` in `handle`, `refusal.submission` in `native.refusal`, `useSubmissionId()` on the page | the same id the redirect carries and the flash cookie ends in when the post lands on a path on this site (a landing on another origin carries neither, so only the handler and `native.refusal` see the id), `As of 2026-12` (#1576): key app state that rides with a submission (a short-lived sealed echo of what was typed, say) to it, and the page that `?x_answer=` names reads its own, never another tab's. `ctx.submission` is absent, as a key, for a JSON, MCP or job call and for a direct call; it is set only on a browser's own form post to an action declaring `native`, and a child scope inside `handle` keeps it. `refusal.submission` is set for every refusal, including one by the input schema, which runs no handler. `useSubmissionId()` returns the id the URL names, or `null` (no id, not an id's shape, no request); it reads and clears nothing, so ask as often as needed. Like `useActionAnswer` it needs the request's own context: inside a scope derived from it (`withChildContext`) it is `X_NO_REQUEST`, not `null`. Nothing proves the framework minted a URL's id: state keyed to it is a hint, not an authenticated fact |
+
+### A file instead of a page
+
+Something shown once — recovery codes after `enrolTotp` — is saved by posting a form, with scripting off and no `data:` URL (`safeUrl` refuses one). Declare `download` beside `success`: a successful native post is answered with the output as a text file, or, when `download` answers `undefined`, lands on `success(output)` exactly as without it.
+
+```ts
+import { action, t } from '@ultimat3/action';
+import type { Ctx } from '@ultimat3/core';
+import { can } from '@ultimat3/policy';
+
+declare function codesShownOnce(ctx: Ctx): Promise<string[]>; // the app's own
+
+export const recoveryCodesFile = action({
+  input: t.object({}),
+  output: t.object({ codes: t.array(t.string) }),
+  policy: can('account:security'),
+  errors: [],
+  native: {
+    success: () => '/settings/security', // where the post lands when download answers undefined
+    download: ({ codes }) => ({
+      filename: 'recovery-codes.txt',
+      type: 'text/plain',
+      body: `${codes.join('\n')}\n`,
+    }),
+    refusal: () => '/settings/security', // omitted: back to the form's own page
+  },
+  handle: async ({ ctx }) => ({ codes: await codesShownOnce(ctx) }),
+});
+```
+
+```tsx
+// app/settings/security/page.tsx — a native form, no island: the browser saves the file
+import { derivePath } from '@ultimat3/action';
+import { t } from '@ultimat3/i18n';
+
+export const SaveCodes = () => (
+  <form method="post" action={derivePath('recoveryCodesFile').path}>
+    <button type="submit">{t('security.codes.save')}</button>
+  </form>
+);
+```
+
+| Caller | Answer |
+|---|---|
+| a browser form POST (as above, the client router's submit included), succeeded, `download(output)` a file | `200`, `content-type: <type>; charset=utf-8`, `content-disposition: attachment; filename="<ascii>"; filename*=UTF-8''<exact>`, `cache-control: no-store`, `x-content-type-options: nosniff`, `content-security-policy: default-src 'none'; sandbox`, `referrer-policy: no-referrer`. No redirect, no `?x_answer=`, no flash cookie. A `setRedirect()` inside `handle` still wins, as for `success`. The client router saves the bytes it received under that name, never posting again |
+| the same POST, succeeded, `download(output)` `undefined` | `303` to `success(output)` with the flash, as without `download` |
+| the same POST, refused | as without `download`: `303` to `refusal(refusal)` or the form's page, with the flash |
+| a request that is not a native form post — a `fetch` of JSON, the typed client, `rpc()`, MCP, `.job()`, a direct call | the output as data; `download` is never run. A `fetch` that sends a form body and accepts `text/html` IS a native form post, and gets the file |
+
+| Rule | Detail |
+|---|---|
+| `type` | one of `NATIVE_DOWNLOAD_TYPES`: `text/plain`, `text/csv`, `text/markdown` — text a browser saves, never one it renders or runs |
+| `body` | a string, at most `NATIVE_DOWNLOAD_MAX_BYTES` (1 MiB) as UTF-8; a lone surrogate is sent as U+FFFD |
+| `filename` | neutralised, never refused: path separators, quotes, `;:*?<>\|`, control and format characters (CR/LF, a bidi override) and lone surrogates become `_`; leading dots and spaces and trailing ones are dropped; past 120 characters the stem is cut and an extension of at most 16 characters, its dot included, kept (a longer tail is cut as part of the stem), and the cut name trimmed again; nothing left is `download.txt` / `.csv` / `.md` |
+| a file it will not send | another `type`, a body that is not a string or is too large: `X_ACTION_DOWNLOAD_INVALID`, a 500. `download` runs after the write committed, so keep it a pure function of the output |
+
+`As of 2026-12`.
 
 **Enforced.** The `manifest` step of `x verify` reads every `page.tsx` for a `<form method="post">` whose `action` names an action — a literal path, `derivePath(name).path`, `actionHttpPath(name, …).path`, or a `const` in the same file holding one — and reports one with no `native` as `X_NATIVE_FORM_UNANSWERED`, the page's `file:line` and the fix. On `main` it is a **warning** — listed under the step's `warnings` in `--json`, the step stays green — because refusing it would turn an app's gate red between two minors (`X_BREAKING_ON_MAIN`); the refusal is planned for `next`. A form inside a component other than the page is not read. `As of 2026-11`.
 

@@ -6,12 +6,14 @@
 // modules import, and the boot installs this before that (`@ultimat3/cli`'s `runtime-services.ts`)
 // — but a test installs its own after, and a captured value would be the previous test's.
 
+import { onSessionEvent } from '@ultimat3/auth';
 import type { Clock } from '@ultimat3/core';
 import { systemClock } from '@ultimat3/core';
 import { translatorFor } from '@ultimat3/i18n';
 import { PwaPushUnconfiguredError } from './errors';
 import type { Translate, VapidConfig } from './push';
 import type { VapidSigner } from './push-send';
+import { pushSessionListener } from './push-session';
 import type { PushSubscriptionStore } from './push-store';
 import type { VapidKeyPair } from './vapid';
 import { importVapidKeys } from './vapid';
@@ -43,11 +45,22 @@ export interface WebPushRuntime {
 }
 
 let installed: WebPushRuntime | undefined;
+/** The installed runtime's session listener: one at a time, replaced and stopped with it. */
+let stopListening: (() => void) | undefined;
+
+const uninstall = (): void => {
+  installed = undefined;
+  stopListening?.();
+  stopListening = undefined;
+};
 
 /**
  * Install the runtime and answer its release. Whole-object replacement, never a merge. The key is
  * imported once here, not per send: a notifier fanning out to a thousand devices signs a thousand
  * tokens with one `CryptoKey`.
+ *
+ * It also hears `@ultimat3/auth`'s session events (`push-session.ts`), so a device ends with the
+ * sign-in that subscribed it; the release stops that too.
  */
 export async function installWebPush(options: WebPushOptions): Promise<() => void> {
   const keys = await importVapidKeys(options.keys);
@@ -59,9 +72,11 @@ export async function installWebPush(options: WebPushOptions): Promise<() => voi
     translate: options.translate ?? ((locale) => translatorFor(locale)),
     pushHosts: options.pushHosts ?? [],
   };
+  stopListening?.();
   installed = runtime;
+  stopListening = onSessionEvent(pushSessionListener(runtime.store));
   return () => {
-    if (installed === runtime) installed = undefined;
+    if (installed === runtime) uninstall();
   };
 }
 
@@ -83,5 +98,5 @@ export const installedVapid = (): VapidConfig | undefined =>
 
 /** Test seam. */
 export function resetWebPush(): void {
-  installed = undefined;
+  uninstall();
 }

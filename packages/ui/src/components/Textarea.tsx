@@ -15,8 +15,19 @@ export interface TextareaProps {
   rows?: number | undefined;
   required?: boolean | undefined;
   disabled?: boolean | undefined;
+  /**
+   * Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first
+   * field of a form whose first focusable thing is not where typing starts. At most one per scope:
+   * the document, a dialog or a popover.
+   */
+  autofocus?: boolean | undefined;
   readonly?: boolean | undefined;
   maxlength?: number | undefined;
+  /**
+   * The native `minlength`: the browser stops a post whose value is shorter. Only a value a person
+   * typed is checked, and an empty one is not: pair it with `required` to refuse a blank field.
+   */
+  minlength?: number | undefined;
   autoGrow?: boolean | undefined;
   class?: string | undefined;
   'aria-label'?: string | undefined;
@@ -45,8 +56,10 @@ export function Textarea(props: TextareaProps): JSX.Element {
       rows={finiteOption('Textarea', 'rows', props.rows ?? 3)}
       required={props.required === true}
       disabled={props.disabled === true}
+      autofocus={props.autofocus === true ? true : undefined}
       readonly={props.readonly === true}
       maxlength={props.maxlength}
+      minlength={props.minlength}
       aria-label={props['aria-label']}
       aria-describedby={props['aria-describedby']}
       aria-invalid={ariaBool(props['aria-invalid'])}

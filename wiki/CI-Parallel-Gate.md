@@ -250,13 +250,41 @@ job's runner acquisition ahead of every other job, a few seconds.
 
 ## Width and memory, per job
 
-Each job sizes its own test width the same way the laptop does (`x verify` prints it on the step
-line, e.g. `3 workers (budget 4.0 GB)`; `ran 2 at once (peak), planned 3` when the machine held it
-narrower): a budget of `max(2.75 GiB, 25% of the runner's RAM)`,
-1.25 GiB planned per worker, never more workers than cores. On a 16 GB `ubuntu-latest` that is 3
-workers; a 62 GB, 16-core workstation plans 12 (`As of 2026-11-07`, when the fixed 4 GiB cap went —
-the [machine ledger](Many-Agents) is what keeps two runs on one box inside one budget). `ULTIMATE_TEST_MEMORY_BUDGET=6g` or `ULTIMATE_TEST_MAX_WORKERS=4` override it; `--workers`
-wins over both. The [machine ledger](Many-Agents) has nothing to share on a one-job VM and is off under `CI`.
+Each job sizes its own test width the same way the laptop does (`x verify` prints it before its
+first step, e.g. `unit: 4 workers = min(cpu 4, mem 7.3 GB / 1.3 GB per worker)`; `ran 2 at once
+(peak), planned 3` when the machine held it narrower): `min(cpu, memory)`, `As of 2026-11-29`. On
+a CI runner (its provider's own variable, such as `GITHUB_ACTIONS`; `mode=ci`) that is every core,
+and the runner's WHOLE memory limit (cgroup `memory.max`, else RAM) less 704 MiB over 1.25 GiB a
+worker, 1.75 GiB isolated (a runner keeps no measured peaks: the ledger is off there). On a 16 GB
+`ubuntu-latest` that is 4 workers. This repository's `ci.yml` also sets
+`ULTIMATE_TEST_MEMORY_BUDGET=7g`, its own override rather than the default. That variable or
+`ULTIMATE_TEST_MAX_WORKERS=4` overrides the default; `--workers` wins over both. The [machine ledger](Many-Agents) has nothing to share on a one-job VM and is off under `CI`.
+
+`memoryBudget()` reads the finite cgroup limit when below host RAM and otherwise uses host
+RAM. Test overrides may narrow the spendable bytes, not raise the physical limit. `poolWidths()`
+sizes one admitted lane. Its pool widths are ceilings, not four simultaneous reservations.
+`POOL_UNIT_BYTES` in `packages/cli/src/concurrency-budget.ts` defines the non-test unit costs,
+including the tracked app's whole build and verify tree. The startup report gives available bytes,
+lane ceilings and a worker plan for each selected parallel suite before the first step runs.
+
+The reported **17,057 MiB** is the maximum across 34 manual-mode fleet runs, not an average
+or a local baseline. It does not identify which workers contributed to that reading.
+
+`bun run verify` reports sampled process-tree RSS on stderr in MiB with a UTC timestamp. The
+interval is one second. Active steps are labels, not memory measurements. The RSS partition
+counts each worker process once, plus the gate parent and unclassified descendants. It is not
+the sum of independent pool maxima.
+
+**No matched local comparison is recorded.** The four-CPU run exited 1 (lint failed, seven
+steps skipped). Its diagnostic peak was 7775.17578125 MiB at `2026-12-03T23:44:02.582Z`
+with `e2e` and `live` active: 6889.09375 MiB in workers, 886.08203125 MiB in the parent
+and 0 MiB unclassified. Its revision, cgroup cap, services and cache state were not recorded.
+
+Compare the unchanged base and candidate by revision, running the complete gate in isolation
+with the same sampler, CPU allowance, cgroup cap, services, selections and initial cache state.
+Report the exit status and skip count beside each timestamped peak and its simultaneous pool RSS.
+Without a candidate that exits 0 with no skips, neither a passing peak below 16,384 MiB nor its
+signed difference from 10,240 MiB is established.
 
 ## Skipping the build's duplicate preflight
 

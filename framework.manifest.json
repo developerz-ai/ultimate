@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "19239d3540a927f096b0549e5854aaaecafee9b03fd6882e9071b00c8bc48c7d",
+  "buildId": "3371dedb7fa9ad0c2946147734950fce6891d3ef3837fdd63b735234666c3b7f",
   "tiers": {
     "0": [
       "core",
@@ -49,193 +49,193 @@
   "packages": [
     {
       "name": "@ultimat3/core",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 0,
       "private": false
     },
     {
       "name": "@ultimat3/schema",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 0,
       "private": false
     },
     {
       "name": "@ultimat3/cache",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/db",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/flags",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/i18n",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/money",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/seo",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/storage",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/time",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/auth",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/entity",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/http",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/policy",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/action",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/jobs",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/query",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/realtime",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/ai",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/mail",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/manifest",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/mcp",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/notify",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/pwa",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/render",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/scraping",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/ui",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/admin",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 5,
       "private": false
     },
     {
       "name": "@ultimat3/cli",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 5,
       "private": false
     },
     {
       "name": "@ultimat3/effects",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 5,
       "private": false
     },
     {
       "name": "@ultimat3/testing",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 5,
       "private": false
     },
     {
       "name": "create-ultimate",
-      "version": "31.54.0",
+      "version": "31.63.2",
       "tier": 6,
       "private": false
     }
@@ -255,6 +255,11 @@
       "code": "X_ACTION_DEPRECATION_INVALID",
       "owner": "action",
       "at": "packages/action/src/error-titles.ts"
+    },
+    {
+      "code": "X_ACTION_DOWNLOAD_INVALID",
+      "owner": "action",
+      "at": "packages/action/src/error-titles-server.ts"
     },
     {
       "code": "X_ACTION_DUPLICATE",
@@ -717,6 +722,11 @@
       "at": "packages/auth/src/errors.ts"
     },
     {
+      "code": "X_AUTH_USER_IDS_TOO_MANY",
+      "owner": "auth",
+      "at": "packages/auth/src/errors.ts"
+    },
+    {
       "code": "X_AUTH_WRITE_FAILED",
       "owner": "auth",
       "at": "packages/auth/src/errors.ts"
@@ -1105,6 +1115,11 @@
       "code": "X_CDP_TIMEOUT",
       "owner": "scraping",
       "at": "packages/scraping/src/cdp-error-codes.ts"
+    },
+    {
+      "code": "X_CHANGELOG_FRAGMENT_INVALID",
+      "owner": "scripts",
+      "at": "scripts/lib/changelog-fragment-release.ts"
     },
     {
       "code": "X_CHANGELOG_HIGHLIGHTS_MISSING",
@@ -3427,6 +3442,11 @@
       "at": "packages/i18n/src/errors.ts"
     },
     {
+      "code": "X_LOCK_HOLD_OUTSIDE_TX",
+      "owner": "entity",
+      "at": "packages/entity/src/entity-error.ts"
+    },
+    {
       "code": "X_LOCK_LOST",
       "owner": "jobs",
       "at": "packages/jobs/src/error-codes.ts"
@@ -4703,6 +4723,11 @@
     },
     {
       "code": "X_PWA_NO_OFFLINE_FALLBACK",
+      "owner": "pwa",
+      "at": "packages/pwa/src/errors.ts"
+    },
+    {
+      "code": "X_PWA_PUSH_ENDPOINT_HELD",
       "owner": "pwa",
       "at": "packages/pwa/src/errors.ts"
     },
@@ -6742,6 +6767,16 @@
       "at": "packages/testing/src/errors.ts"
     },
     {
+      "code": "X_TEST_PUSH_NO_ACTIVE_WORKER",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
+      "code": "X_TEST_PUSH_WORKER_AMBIGUOUS",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
+    },
+    {
       "code": "X_TEST_REAL_SLEEP",
       "owner": "scripts",
       "at": "scripts/test-real-sleep.ts"
@@ -6960,6 +6995,11 @@
       "code": "X_TYPECHECK_FAILED",
       "owner": "cli",
       "at": "packages/cli/src/error-codes.ts"
+    },
+    {
+      "code": "X_TYPECHECK_REFERENCE_INCOMPLETE",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes-verify.ts"
     },
     {
       "code": "X_TYPESCRIPT_VERSION",

@@ -266,6 +266,7 @@ export type {
   CtxPatch,
   CtxServices,
   ServiceBag,
+  SubmissionFacts,
 } from './context';
 export {
   abandonment,
@@ -282,7 +283,7 @@ export {
 } from './context';
 /** The one cookie codec — auth, http and i18n each parsed `Cookie:` and spelled `Set-Cookie`. */
 export type { CookiePriority, CookieSameSite, SetCookieOptions } from './cookie';
-export { CookieInvalidError, readCookie, serializeSetCookie } from './cookie';
+export { CookieInvalidError, readCookie, readCookies, serializeSetCookie } from './cookie';
 export type { CursorPayload } from './cursor';
 export {
   CURSOR_SECRET_FIX,

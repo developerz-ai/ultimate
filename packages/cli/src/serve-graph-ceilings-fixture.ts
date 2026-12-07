@@ -397,11 +397,23 @@
  * `core/src/outbound-default-proxy.ts` (`outbound: { proxy, direct }`, the app-wide egress proxy
  * every `outbound()` call reads), and `jobs/src/job-status{,-memory,-pg}.ts` (`jobStatusFor` /
  * `cancelJobFor` and the drivers' `tenantJobs`, on the jobs barrel).
- * raised 1022 → 1024, measured 1024 (2026-11-28, plan 101 next-breaks): `schema/src/error-docs.ts` (the one
- * `errorDocsUrl` builder every error's `docs` derives from, through core's registry) and
- * `jobs/src/settle-result.ts` (a completion's result stored with its `onSettled` debt).
+ * raised 1022 → 1029, measured 1029 (2026-11-30, row security framing, #1473): on the db barrel,
+ * `db/src/row-security-reach.ts` (may a bare statement skip the tenant framing),
+ * `db/src/row-security-calls.ts` (the pure built-ins such a statement may call),
+ * `db/src/row-security-reach-catalog.ts` (the catalog it is judged against),
+ * `db/src/row-security-reach-live.ts` (that reading kept current), `db/src/schema-changed.ts` (the
+ * announcement `migrate()` sends with each migration), `db/src/statement-shown.ts` (the BEGIN
+ * batch's bound twin telemetry reads) and `db/src/sql-tables.ts` (moved down from `testing`).
+ * raised 1029 → 1033, measured 1033 (2026-12-02, a native form post answered a text file):
+ * `action/src/native-download.ts` (the file, its headers and the name neutralised),
+ * `action/src/errors-download.ts` (`X_ACTION_DOWNLOAD_INVALID`) and
+ * `action/src/error-titles-server.ts` (its title, kept out of the island chunk) on the action barrel, and
+ * `http/src/content-disposition.ts` (the one header naming a saved file, moved out of query's
+ * `download-http.ts` so both share it) on the http barrel.
+ * raised 1033 → 1035, measured 1035 (2026-12-07, main merged into next): next's two, `schema/src/error-docs.ts` (the one `errorDocsUrl` builder) and
+ * `jobs/src/settle-result.ts` (a completion's result kept with its `onSettled` debt).
  */
-export const MIGRATE_CEILING = 1024;
+export const MIGRATE_CEILING = 1035;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

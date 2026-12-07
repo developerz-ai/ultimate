@@ -11,6 +11,7 @@ import { authForbidden, authWriteFailed } from './errors';
 import { putMark, takeMark } from './member-invite-marks';
 import { type UpdatePrivilegesResult, updatePrivileges } from './privileges';
 import type { IssuedSession } from './session';
+import { endUserSessions } from './session-events';
 import {
   defineVerificationPurpose,
   type IssuedVerification,
@@ -193,7 +194,7 @@ async function removeMember(auth: Auth, userId: string): Promise<number> {
     permissions: [],
   });
   if (removed === null) throw authWriteFailed('updateUser', 'x_users');
-  return await auth.adapter.deleteSessionsForUser(userId);
+  return await endUserSessions(auth.adapter, userId, null);
 }
 
 /** Re-accepting into the tenant already held changes nothing but the spent link. */

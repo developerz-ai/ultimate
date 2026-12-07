@@ -5,6 +5,7 @@
 //
 // `delete_resource` is the STRICTER door, so it also takes a write, and a read the app's
 // `stricter` hook demands it for (`meta-split-options.ts`). The other two are never widened.
+// A call that locates nothing answers the hidden not-found, unless the app's `miss` hook throws.
 
 import { isJsonObject } from '@ultimat3/core';
 import {
@@ -15,7 +16,7 @@ import {
 import type { MetaHost } from './meta-host';
 import { resolveAddressed } from './meta-host';
 import { DELETE_RESOURCE, effectOf, toolForEffect } from './meta-split';
-import { demandsStricter, fieldsOf } from './meta-split-options';
+import { demandsStricter, fieldsOf, missRefusal } from './meta-split-options';
 import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
@@ -49,8 +50,14 @@ export async function splitCall(
   // handler can read the envelope's declared fields — which are never part of the action input.
   const door = { tool: name, fields: fieldsOf(meta.split, name, args) };
   const caller: McpCaller = { ...request.caller, door };
+  const params = isJsonObject(args['params']) ? args['params'] : {};
   const tool = meta.locate(resource, action, caller);
-  if (tool === undefined) return host.notFound(id, action, caller, META_UNKNOWN_FIX);
+  if (tool === undefined) {
+    const missed = await missRefusal(meta.split, { caller, tool: name, resource, action, params });
+    return missed === undefined
+      ? host.notFound(id, action, caller, META_UNKNOWN_FIX)
+      : host.refuse(id, action, missed.thrown, caller);
+  }
   // `assertEffects` refused an undeclared write at boot, so `effectOf` answers for a served tool.
   const effect = effectOf(tool) ?? 'delete';
   const useTool = toolForEffect(effect);
@@ -63,7 +70,6 @@ export async function splitCall(
       new McpWrongToolError({ resource, action, called: name, useTool: use, demanded }),
       caller,
     );
-  const params = isJsonObject(args['params']) ? args['params'] : {};
   const hooked = meta.split?.stricter !== undefined;
   /** Whether the app sends THIS call to `delete_resource`; its throw is the call's refusal. */
   const demanded = async (valid: ToolArgs): Promise<boolean | JsonRpcResponse> => {
@@ -106,7 +112,13 @@ export async function splitCall(
     return host.refuse(
       id,
       action,
-      new McpUserConfirmationRequiredError({ resource, action }),
+      new McpUserConfirmationRequiredError({
+        resource,
+        action,
+        params: lifted.params,
+        // Every other top-level argument the caller sent: the dispatcher's declared envelope fields.
+        extra: args,
+      }),
       caller,
     );
   }

@@ -131,7 +131,12 @@ export const config = defineRoute({
   // (31,904 → 32,738): a streamed soft visit scrolls to a fragment its hole brings, holds its
   // recovery while the next visit is on its way, reloads a fragment URL it must load for real,
   // and drops keep-alive frames as they arrive. Raised 35.1kb → 36kb.
-  budget: { js: '36kb' },
+  // measured: 37045 B (2026-11-30; x build --target static) — why: the client router +210 B (32,797
+  // → 33,007): a modal route's focus passes over an element the dialog does not display. Raised
+  // 36kb → 37kb.
+  // measured: 37980 B (2026-11-30; x build --target static) — why: the client router reads a modal
+  // route's declared `reserve` and sizes its loading skeleton to it. Raised 37kb → 37.5kb.
+  budget: { js: '37.5kb' },
   /**
    * The org the draft is written in, and what the last submission left: `createPost` declares
    * `native`, so a refused draft lands back HERE (`refusal: () => '/posts/new'`) and this read —

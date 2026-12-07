@@ -144,7 +144,7 @@ What the lifecycle refuses on the caller's behalf, `As of 2026-08`:
 | a request while the process is draining | SERVED, with `connection: close` so the client's next request lands on another pod, `As of 2026-09-23` — refusing it failed 598 of 7,690 requests across one helm upgrade on kind, every one on a kept-alive connection inside the readiness grace. Only a STOPPED process (resources closed) answers `X_DRAINING` (503) + `retry-after` |
 | SIGTERM | `/readyz` answers 503 at once, the listener stays open for `drain.readinessGraceMs` (core; 5000 ms outside development/test, 0 inside), then closes and the drain runs. Pass `httpServer({ …, drain: appConfig.drain })` so `app.config.ts`'s value is the one applied; omitted, core's default holds and a `configureLifecycle({ readinessGraceMs })` stands |
 | `?locale=es` | the locale source that outranks the cookie and the header (`resolveLocale`'s order), `As of 2026-09-23` — documented in `wiki/I18n.md` and never read before |
-| a 4xx | logged at `warn` (401, 403, 429) or `info` (every other 4xx); only a 5xx is an `error` line. Every `info` refusal — routine, 404, 400, 422 — is `info` once per route and code per minute, `debug` after |
+| a 4xx | logged at `warn` (401, 403, 429) or `info` (every other 4xx); only a 5xx is an `error` line. Every `info` refusal — routine, 404, 400, 422 — is `info` once per route and code per minute, `debug` after, for up to 4,096 route and code pairs at once. A new pair at that cap first drops the windows already past their minute; only when all 4,096 are live does it drop the oldest, which may then log at `info` again inside its minute. The window is one process'; in a shared test worker the `@ultimat3/testing` preload clears it at each file boundary with `resetRefusalLog` (an isolated file starts fresh) (`@ultimat3/http/adapter`, `As of 2026-12`) |
 | `x-forwarded-client-cert` without `trustClientCertHeader: true` | `ctx.peer` is `null`. **Breaking**: `trustProxy` alone used to read it, and an ingress that appends to `x-forwarded-for` need not strip a certificate header the client sent |
 | `/healthz`, `/readyz` from a peer `healthDetailPeers` does not list | `{ state, ready, role }` and the same status code; `buildId`, `inflight`, `uptimeMs`, `checks` and `registered` go to a listed peer only (default `['loopback']`), and behind a declared proxy the forwarded caller must be listed too |
 | a `/<default-locale>/…` URL | `301`/`308` to the unprefixed path, normalised as the router matches it — `//host/x` after the prefix is `/host/x`, never a scheme-relative `Location` |
@@ -651,8 +651,20 @@ used to run a regex over `cause`.
 
 A framework code's public keys are not an app's call: they are one reviewed table,
 `problem-meta-framework.ts`, held by its test to a 4xx code and keys an app's declaration could
-carry, none secret-shaped. One row, `As of 2026-11`: `X_METER_EXCEEDED` carries
-`meta: { meter, limit, resetsAt }` (its delay is the `Retry-After` header).
+carry, none secret-shaped. Three rows: `X_METER_EXCEEDED` carries
+`meta: { meter, limit, resetsAt }` (`As of 2026-11`; its delay is the `Retry-After` header), and
+`@ultimat3/mcp`'s two refusals that tell the caller what to send next (`As of 2026-12`, #1588):
+`X_MCP_USER_CONFIRMATION_REQUIRED` carries `meta: { resource, action, retry_with }` and
+`X_MCP_WRONG_TOOL` carries `meta: { resource, action, called, use_tool }`. Every other framework
+code carries nothing. `retry_with` is the caller's own COMPLETE call back: every top-level argument it sent (the
+envelope fields an app's dispatcher declares, a required `ticket` or `project` included), its
+`params`, `live: true` and `confirmed_by_user: true`, so it runs as it is. Each part is left out
+when it holds a field the framework redacts by name at any depth, is not plain JSON, nests deeper
+than eight levels, or pushes the envelope fields and params past 2,048 UTF-8 bytes together
+(params go first); the screen reads names and shapes, never free-text values
+(the preview already returns the same params to the same caller). The redaction rules above hold on
+these rows too: an undeclared key, a
+value JSON cannot carry, an oversize `meta` and an unclassified 5xx are all dropped.
 
 ### Error classes
 

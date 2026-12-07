@@ -200,11 +200,21 @@ export const config = defineRoute({
   // (31,904 → 32,738): a streamed soft visit scrolls to a fragment its hole brings, holds its
   // recovery while the next visit is on its way, reloads a fragment URL it must load for real,
   // and drops keep-alive frames as they arrive. Raised 109.7kb → 110.5kb.
-  // measured: 113389 B (2026-11-28; x build --target static, against 113,150) — why: every island that
-  // builds an error carries core's registry, which now derives an error's docs link per code
-  // (`errorDocsUrl`, a framework code only) and treats `docs` as optional — about +120 B in each —
-  // with the rest of the growth from the merged 31.53.0 runtime. Raised 110.5kb → 110.8kb.
-  budget: { js: '110.8kb' },
+  // measured: 113360 B (2026-11-30; x build --target static) — why: the client router +210 B
+  // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
+  // and the island's `Input` / `Textarea` take `autofocus`. Raised 110.5kb → 111kb.
+  // measured: 113801 B (2026-11-30; x build --target static) — why: the client router +441 B
+  // (33,007 → 33,448): a modal route's focus passes over a field under a disabled fieldset, an
+  // [autofocus] inside a nested dialog, and an image map area whose image is not displayed.
+  // Raised 111kb → 111.5kb.
+  // measured: 114295 B (2026-11-30; x build --target static) — why: the client router reads a modal
+  // route's declared `reserve` and sizes its loading skeleton to it. Raised 111.5kb → 112kb.
+  // measured: 114843 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
+  // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 112kb → 112.5kb.
+  // measured: 115,362 B (2026-12-07; x build --target static) — why: main merged into next: main's
+  // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
+  // contracts every island that builds an error carries. Raised 112.5kb → 113kb.
+  budget: { js: '113kb' },
   meta: ({ t }) => ({ title: t('app.settings.metaTitle'), robots: { index: false } }),
 });
 

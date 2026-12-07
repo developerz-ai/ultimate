@@ -56,11 +56,21 @@ const DEFAULT_DEBOUNCE_MS = 30;
  * the checkout would otherwise be walked twice. Root-relative because the ignore set is the ROOT's
  * `.gitignore`: a walk rooted at a new directory asked an anchored `/build` about `build`, and hid
  * `apps/web/build/` when `apps/web` appeared after boot.
+ *
+ * `enter` runs on each directory BEFORE it is listed — the watcher registers there. Listed first,
+ * a child made in the gap was in neither the listing nor any event, and stayed unwatched for the
+ * life of the process: `x db gen` into a fresh `packages/db/migrations/` lost every later save.
  */
-export function admittedDirectories(root: string, ignore: DevIgnore, from = ''): readonly string[] {
+export function admittedDirectories(
+  root: string,
+  ignore: DevIgnore,
+  from = '',
+  enter: (directory: string) => void = () => undefined,
+): readonly string[] {
   const admitted: string[] = [from];
   const pending: string[] = [from];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    enter(next);
     for (const entry of childrenOf(join(root, next))) {
       if (!entry.isDirectory()) continue;
       const child = next === '' ? entry.name : `${next}/${entry.name}`;
@@ -153,24 +163,23 @@ export function watchTree(options: WatchTreeOptions): WatchTree {
   const follow = (file: string, isDirectory: boolean): void => {
     if (isDirectory && isDirectoryAt(join(root, file))) {
       if (ignore.ignores(file, true)) return;
-      if (!open.has(file)) for (const found of subtree(file)) listen(found);
+      if (!open.has(file)) watchFrom(file);
       return;
     }
     if (open.has(file)) open.remove(file);
   };
 
-  /** The admitted directories at or under `directory`, discovered rather than assumed. */
-  const subtree = (directory: string): readonly string[] =>
-    admittedDirectories(root, ignore, directory);
+  /** Every admitted directory at or under `from` watched, each registered before it is listed. */
+  const watchFrom = (from: string): readonly string[] =>
+    admittedDirectories(root, ignore, from, listen);
 
   /** The whole set, re-derived: a directory the author just ignored gives its descriptor back. */
   const reconcile = (): void => {
-    const admitted = new Set(admittedDirectories(root, ignore));
+    const admitted = new Set(watchFrom(''));
     for (const held of open.directories()) if (!admitted.has(held)) open.remove(held);
-    for (const directory of admitted) if (!open.has(directory)) listen(directory);
   };
 
-  for (const directory of admittedDirectories(root, ignore)) listen(directory);
+  watchFrom('');
 
   return {
     directories: () => open.directories(),

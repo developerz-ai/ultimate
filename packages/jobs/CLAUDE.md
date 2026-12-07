@@ -1,16 +1,18 @@
 # @ultimat3/jobs — agent notes
 
 Tier 3. The `job` + `task` primitives, durable steps, transactional outbox, queue drivers.
-A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](../../docs/history/jobs-rules.md).
+A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](../../docs/history/jobs-rules.md);
+any rule with no `†` and no other named long form is at [`docs/history/jobs.md`](../../docs/history/jobs.md).
 
 ## Boundary
 
-- May import: `core`, `schema`, `entity`, `policy`, `cache`, `time` — and `db`, for
+- May import: `core`, `schema`, `entity`, `policy`, `cache`, `time` — and `db` for
   `expectedQueryLoop` (`steps.ts`, the per-step write to the N+1 detector), `outsideTransaction`
   (`execute.ts`), `currentTx` (`events-pg.ts`), `refuseAbandoned` (`outbox.ts`) and
   `withTransaction` (`consumer-loop.ts`: a batch and its cursor commit together) — a client is
-  taken from it in ONE place, the ambient `db()`. Never `render`, `ui`. `http` only from `webhook-receiver*.ts`, for the route
-  (`Route`/`Bucket` types, `DEFAULT_WEBHOOK_BODY_LIMIT`, `HttpError`, `jsonResponse`).
+  taken from it in ONE place, the ambient `db()`. Never `render`, `ui`. `http` only from
+  `webhook-receiver*.ts` (`Route`/`Bucket`, `DEFAULT_WEBHOOK_BODY_LIMIT`, `HttpError`,
+  `jsonResponse`).
 - Consumers: `action` (`<job>.enqueue`, via the ambient jobs facade), `cli`, `mcp`, `admin`.
 - **Installers are on `@ultimat3/jobs/adapter`, never the `.` barrel** (`adapter.test.ts`):
   `installJobDriver`/`installEventBus` + resets, the port interfaces, the errors a driver throws.
@@ -24,18 +26,19 @@ A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](.
   it onto the exported handle in place. A definition with its own `name:` keeps it (a durable queue
   key). `defineApi({ jobs, tasks })` is where a module is handed over; nothing else registers.
 - The same handle under the same name is one registration; anything else on one durable name is
-  `X_JOB_DUPLICATE` at the earliest decidable point (same `name:` inside `job()`/`task()`; a
-  different handle, or the same handle under a second export name, at registration).
+  `X_JOB_DUPLICATE` at the earliest decidable point (same `name:` inside `job()`/`task()`;
+  a different handle, or one handle under a second export name, at registration).
 - `registerJob`/`registerJobs`/`registerTask`/`registerTasks`/`nameJobs`/`nameTasks` are NOT in
   `src/index.ts`, and there is no `./loader` subpath (action's and query's have one, for `x`'s
-  module scan): jobs and tasks reach their registries only through core's registrar table. `register.ts` announces the registrars in core's table at import — never remove it
+  module scan): jobs and tasks reach their registries only through core's registrar table.
+  `register.ts` announces the registrars in core's table at import — never remove it
   (`X_REGISTRAR_MISSING`). `isJobHandle`/`isTaskHandle` are structural plus proof `job()`/`task()`
   built it.
 - `idempotencyKey` is NON-OPTIONAL. **The namespace is `(name, coalesce(tenant_id, ''),
   idempotency_key)`** — the index, the conflict target (spelling the index EXPRESSION exactly) and the
   live-row lookup agree, pinned by a test; `driver-memory.ts` mirrors it. The DDL drops both
   superseded indexes.
-- **JOBS DECLARE THEIR TENANT, and `executeJob` INSTALLS the context — do not re-litigate.** `tenant` is REQUIRED (`(input) => input.orgId` or `'none'`; `X_JOB_TENANT_REQUIRED` backstop). Full rule: `docs/history/jobs.md`.
+- **JOBS DECLARE THEIR TENANT, `executeJob` INSTALLS it — do not re-litigate.** `tenant` is REQUIRED (`(input) => input.orgId` or `'none'`; `X_JOB_TENANT_REQUIRED` backstop).
 - **`enqueuedBy` is ATTRIBUTION, never authority** — do not re-litigate. A job acting FOR a user takes
   the user's id in its input and re-authorises it in the body.
 - `tz` is NON-OPTIONAL in `TaskDefinition`, validated by `@ultimat3/time`'s `isValidTimeZone`. A task
@@ -47,7 +50,7 @@ A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](.
 
 ## Rules — the driver and SQL
 
-- **`SQL_JOBS_TABLE` is the ONE install point** for every durable table (`x_jobs`, `x_job_*`, `x_backfills`, `x_outbox`, `x_scheduler_*`). Full rule: `docs/history/jobs.md`.
+- **`SQL_JOBS_TABLE` is the ONE install point** for every durable table (`x_jobs`, `x_job_*`, `x_backfills`, `x_outbox`, `x_scheduler_*`).
 - **`claim({ queues: [] })` is REFUSED by every driver** (`assertClaimQueues`,
   `X_JOB_CLAIM_QUEUES_EMPTY`); the memory driver's reads are `async` so a refusal rejects on both.
 - **`ack`, `nack`, `heartbeat`, `recordProgress` are FENCED on `running` AND the claim**
@@ -66,9 +69,9 @@ A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](.
 - Drivers: `JobDriver` + optional `introspect`/`backfills`/`leases`; `redisJobDriver`
   (`@ultimat3/jobs/redis`) is one Lua script per operation — a change lands in memory, pg AND Lua. †
 - **`demand` is the seventh method, required**; a draining worker's `queue_demand` goes to 0.
-- **The claim SEEKS** (`SQL_CLAIM`); an IDLE claim (`SQL_CLAIM_IDLE`) dates the next due row. Full rule: `docs/history/jobs.md`.
-- Step results are persisted BEFORE the step returns, and it returns what it persisted: `jsonForm` (`steps-output.ts`), typed `StepOutput<T>`, one stringify + parse per EXECUTED step. Full rule: `docs/history/jobs.md`.
-- **A `step.run` output past `stepOutputMax`** is `X_STEP_OUTPUT_TOO_LARGE`, terminal; undeclared, the ceiling is 256 KiB. Full rule: `docs/history/jobs.md`.
+- **The claim SEEKS** (`SQL_CLAIM`); an IDLE claim (`SQL_CLAIM_IDLE`) dates the next due row.
+- Step results are persisted BEFORE the step returns, and it returns what it persisted: `jsonForm` (`steps-output.ts`), typed `StepOutput<T>`, one stringify + parse per EXECUTED step.
+- **A `step.run` output past `stepOutputMax`** is `X_STEP_OUTPUT_TOO_LARGE`, terminal; undeclared, the ceiling is 256 KiB.
 - **`postgresLeader` is correct only on a DEDICATED connection**; boot uses `postgresLeaseLeader`.
 - **Debounce, expiry, backlog are driver contract** (`job-driver-checks-enqueue.ts`,
   `-debounce.ts`, all three drivers): `onConflict: 'replace'` is its own statement
@@ -82,13 +85,13 @@ A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](.
 
 ## Rules — numbers and limits
 
-- **Every numeric knob is refused when not FINITE** (`finiteOption()`, `finiteCount()`, read in `worker-options.ts`); `bun run finite-bounds` is a floor. Full rule: `docs/history/jobs.md`.
+- **Every numeric knob is refused when not FINITE** (`finiteOption()`, `finiteCount()`, read in `worker-options.ts`); `bun run finite-bounds` is a floor.
 - **`WorkerOptions.concurrency` is read by OWN key** (`worker-slots.test.ts`); `maxInFlight` BEFORE
   the claim, its count back with the lease, before the `kick` (history).
 - **`job.concurrency` is enforced by `JobDriver.leases`** (one row per held slot in `x_job_leases`);
   `limits.ts` is the per-process fast path. No lease store + a declared `concurrency` or `limiter` makes `start()`
   throw `X_JOB_CONCURRENCY_UNENFORCEABLE`.
-- **`concurrency` is resolved ONCE** (`concurrency.ts`): a number, or `{ key, limit, whenBusy }` per key. Full rule: `docs/history/jobs.md`.
+- **`concurrency` is resolved ONCE** (`concurrency.ts`): a number, or `{ key, limit, whenBusy }` per key.
 - **`whenBusy: 'fail'` refuses only on EVIDENCE another run holds the key**
   (`LeaseStore.holders`); settled `failed`, outcome `refused`. †
 - **A key underivable at claim is `SlotGrant` `undecidable`** → `executeJob({ refusal })`: the
@@ -124,7 +127,7 @@ A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](.
   `backoffDelayMs`): `docs/history/jobs.md`, "Moved 2026-10-01 — retry and bounds".
 - **The claim loop re-arms on the PASS, never the jobs**; `tick()` resolves with that pass's executions.
 - **A FULL pass marks a backlog**: the next freed slot claims at once (`worker-backlog.test.ts`).
-- **The scheduler runs one dispatch round at a time**; `stop()` waits it out before `leader.release()`. Full rule: `docs/history/jobs.md`.
+- **The scheduler runs one dispatch round at a time**; `stop()` waits it out before `leader.release()`.
 - **`run-once` fires ONE catch-up**: the watermark rides the fire (`ScheduledFire.watermarkMs`),
   never a `markFired` behind it; `skip` fires the latest missed occurrence (`latestOccurrenceBy`).
 - **A lease for a run that never STARTED is `abandon()`ed, never `release()`d**; a failed pass
@@ -133,8 +136,13 @@ A rule or row marked `†` has its full text in [`docs/history/jobs-rules.md`](.
 - Cancellation, deadlines, `traceparent`, suspension vs shed, wiring throws:
   `docs/history/jobs-worker-cancellation.md` (moved 2026-11-09).
 - **`step.run` hydrates from ONE `store.list(runId)`**; `claimName` reads a Set. †
+- **`step.waitForEvent` on a bus with `stored === false` is REFUSED outside development and
+  test** (`steps-wait.ts` reads `bus?.stored === false && !isLocal({ fallback: 'production' })`) with `X_DRIVER_UNAVAILABLE`:
+  the aging cohort parks to its 24 h timeout and resolves `undefined`, silently, nothing being
+  written before the timeout. The mirror that got it right is `eventPrompt()`
+  (`@ultimat3/scraping` `src/event-prompt.ts`). †
 
-## Rules — long form in `docs/history/jobs.md`
+## Rules — long form
 
 - "Moved out 2026-11-03": operator verbs on BOTH drivers; an idle round touches no store.
 - "Moved out 2026-11-06": `demand` with no worker registry; how the claim seeks.
@@ -157,9 +165,9 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — the outbox".
 
 ## Rules — factories over `job()`
 
-Long form: [`docs/history/jobs.md`](../../docs/history/jobs.md), "Moved 2026-10-01 — factories".
+Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 
-- **`backfill()`**: a step persists the CURSOR, never the page; **`handle` is AT LEAST ONCE**. Full rule: `docs/history/jobs.md`.
+- **`backfill()`**: a step persists the CURSOR, never the page; **`handle` is AT LEAST ONCE**.
 - **The ledger says what RAN, the registry what EXISTS, `backfill-pending.ts` is the diff**;
   `inspectBackfills()` is the ONE projection. †
 - **`rollup()`/`refreshView()`**: ONE `upsertAll`; `rollup.job.test.ts`.
@@ -181,8 +189,8 @@ Long form: [`docs/history/jobs.md`](../../docs/history/jobs.md), "Moved 2026-10-
 |---|---|
 | `job.ts` | the `job()` primitive + registry + the handle's fluent surface + `registerJob` |
 | `tenant.ts` | what tenant a run acts under: `JobTenant`, the declaration's backstop, the actor `executeJob` installs |
-| `backfill.ts` | `backfill()` — a factory over `job()`: the declaration, its checksum and its input |
-| `backfill-*.ts` | one pass + cursor checkpoints, cross-tenant scope, the `x_backfills` ledger, the declared registry, the gate, pending, rate, the `inspectBackfills` projection, `X_BACKFILL_*` classes, declaration/source/reader † |
+| `backfill.ts` | `backfill()` over `job()`: the declaration, its checksum and its input |
+| `backfill-*.ts` | one pass + cursor checkpoints, cross-tenant scope, the ledger, the registry, the gate, pending, rate, the `inspectBackfills` projection, `X_BACKFILL_*` † |
 | `cron-job.ts` | `cronJob()` — a job + its `.schedule` task from one declaration |
 | `consumer.ts` / `consumer-loop.ts` / `consumer-types.ts` | `consumer()` — a job + `.supervisor` task; one run's turns; the shapes |
 | `consumer-registry.ts` / `-guard.ts` / `-errors.ts` | the `origin` stamp + `registeredConsumers`; the self-enqueue refusal; `X_CONSUMER_*` |
@@ -206,10 +214,10 @@ Long form: [`docs/history/jobs.md`](../../docs/history/jobs.md), "Moved 2026-10-
 | `events-pg.ts` | `postgresEventBus` — `step.waitForEvent` across processes |
 | `driver.ts` | `JobDriver` contract + wire records |
 | `driver-pg.ts` | default driver, and `postgresLeader` |
-| `driver-pg-ddl.ts` | `SQL_JOBS_TABLE` (the ONE install), `JOBS_TABLE_STORAGE` (fillfactor 80), the hot tables' autovacuum as `tableStorage()` in `JOBS_STORAGE`, drift-checked. Comments carry no `;` and no `'` |
+| `driver-pg-ddl.ts` | `SQL_JOBS_TABLE` (the ONE install), `JOBS_TABLE_STORAGE` (fillfactor 80), the hot tables' autovacuum as `tableStorage()` in `JOBS_STORAGE` |
 | `driver-pg-rows.ts` | a Postgres row → a wire record: `JobRow`/`StepRow`/`BackfillRow` and their mappings |
 | `driver-memory.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled`, told beside the claim pass (`burialTeller`) and started only inside its debt's grace |
-| `retry.ts` / `retry-default.ts` | the dead-letter decision over core's `backoffDelay`; the app's default (`jobs.maxAttempts`/`backoff`), resolved when `handle.retry` is READ; `DEFAULT_RETRY.attempts` is core's `JOBS_MAX_ATTEMPTS_DEFAULT` |
+| `retry.ts` / `retry-default.ts` | the dead-letter decision over core's `backoffDelay`; the app's default (`jobs.maxAttempts`/`backoff`), resolved when `handle.retry` is READ |
 | `retry-classification.ts` | the other half: what the thrown error says, and the stop reason |
 | `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` (a v30 boolean names its mapping) |
 | `execute-unwind.ts` / `execute-ctx.ts` | a saga failed for good; caller ctx |

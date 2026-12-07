@@ -22,6 +22,7 @@ import { WORKER_CEILING, WORKER_FLOOR } from './test-workers';
 import { changedScope, readChangedRun, withChangedData } from './verify-changed-scope';
 import { VERIFY_STEPS } from './verify-checks';
 import { readVerifyFloor } from './verify-floor';
+import { gateMemoryPlan, watchGatePeak } from './verify-memory';
 import type { VerifyPart } from './verify-merge';
 import { coverageRiders, mergeParts, parsePart, VerifyMergeInputError } from './verify-merge';
 import { readStepList } from './verify-only';
@@ -85,6 +86,17 @@ export const verifyCommand: CliCommand = {
       {
         render: ctx.args.json ? 'json' : 'human',
         ...(ctx.reader === undefined ? {} : { reader: ctx.reader }),
+        memory: {
+          plan: () =>
+            gateMemoryPlan({
+              root,
+              env: ctx.env,
+              ...(only === undefined ? {} : { only }),
+              ...(isolate === undefined ? {} : { isolate }),
+              ...(workers === undefined ? {} : { workers }),
+            }),
+          watch: (phases) => watchGatePeak(phases),
+        },
       },
     );
     const sharded = shard === undefined ? result : withShardData(result, shard);

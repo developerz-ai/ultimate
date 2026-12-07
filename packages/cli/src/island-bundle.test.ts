@@ -1,14 +1,23 @@
 // The bundler half of an island, against real files and a real `Bun.build`: the property under
 // test is what lands in the chunk table, and a fake builder would prove nothing about it.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 // why: `node:` by necessity: Bun ships no path API, and `rm(…, { force: true })` removes a fixture
 // root that may not exist without a branch.
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins, resolves or relativises a path.
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
-import { buildIslands, discoverIslands, ISLAND_BASE_PATH, islandBundle } from './island-bundle';
+import { memoryBudget, widths } from './concurrency-budget';
+import {
+  buildIslands,
+  discoverIslands,
+  ISLAND_BASE_PATH,
+  islandBuildWidth,
+  islandBundle,
+} from './island-bundle';
+import { islandGroups } from './island-groups';
+import type { MemoryLimit } from './memory-limit';
 import { processRoot } from './process-root-fixture';
 
 // `.island-fixture/bundle`, never `.island-fixture` itself. This suite wipes its root in both
@@ -76,6 +85,64 @@ describe('discoverIslands', () => {
 });
 
 describe('buildIslands', () => {
+  test('the build width comes from the memory budget, not the host core count', async () => {
+    const cpus = { cpus: 64, source: 'machine' as const };
+    const hostBytes = 128 * 1024 * 1024 ** 3;
+    const env = {};
+    const limit: MemoryLimit = { bytes: 2 * 1024 ** 3, source: 'cgroup' };
+    const input = {
+      env,
+      cpu: cpus,
+      memory: limit,
+      budget: memoryBudget(env, 64, limit, hostBytes),
+    };
+    const budgetWidth = widths(input).bundler;
+    expect(budgetWidth).toBeGreaterThanOrEqual(1);
+    expect(budgetWidth).toBeLessThan(cpus.cpus);
+
+    // One island per route group, so the number of groups is the group count. The bundler's own
+    // width function takes the host's core ceiling and the shared budget's width: with a 64-core
+    // host and a 2 GiB cap, the memory answer wins. Reverting to cores alone gives `count`.
+    const count = budgetWidth + 2;
+    for (let at = 0; at < count; at++) {
+      const name = `island-${at}.island.tsx`;
+      await write(`apps/web/site/${name}`, MODULE(`island-${at}`));
+      await write(
+        `apps/web/site/page-${at}.tsx`,
+        `import { mount } from './${name.replace('.tsx', '')}';\nexport const Page = (): string => { mount(document.body); return ''; };\n`,
+      );
+    }
+    const groups = await islandGroups(ROOT, await discoverIslands(ROOT));
+    expect(groups.length).toBe(count);
+    const width = islandBuildWidth(groups.length, cpus.cpus, widths(input).bundler);
+    // The old host-core-only width is `count`; the budget-derived width is far below it.
+    expect(width).toBe(budgetWidth);
+    expect(width).toBeLessThan(count);
+    const original = Bun.build;
+    let active = 0;
+    let peak = 0;
+    const build = spyOn(Bun, 'build').mockImplementation(async (config) => {
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return await original(config);
+      } finally {
+        active--;
+      }
+    });
+    const previous = Bun.env['ULTIMATE_VERIFY_STEP'];
+    Bun.env['ULTIMATE_VERIFY_STEP'] = 'unit@outer';
+    try {
+      expect((await buildIslands(ROOT)).chunks).toHaveLength(count);
+      expect(peak).toBe(1);
+    } finally {
+      build.mockRestore();
+      if (previous === undefined) delete Bun.env['ULTIMATE_VERIFY_STEP'];
+      else Bun.env['ULTIMATE_VERIFY_STEP'] = previous;
+    }
+  });
+
   test('one content-addressed chunk per island, keyed by the id the document names', async () => {
     await write('apps/web/site/counter.island.tsx', MODULE('one'));
     const bundle = await buildIslands(ROOT);
@@ -199,6 +266,16 @@ describe('resolverFor', () => {
 
     expect(resolve('./calculator.island.tsx')).toMatch(/^\/islands\/calculator-/);
     expect(resolve('../../shared/modal.island.tsx')).toMatch(/^\/islands\/modal-/);
+  });
+
+  test('a rooted src is the same chunk from every route: one declaration in a shared frame', async () => {
+    await write('apps/web/shared/frame/palette.island.tsx', MODULE('palette'));
+    const bundle = await buildIslands(ROOT);
+    const urls = ['apps/web/site/pricing/page.tsx', 'apps/web/app/runs/new/page.tsx'].map((route) =>
+      bundle.resolverFor(route)('~/apps/web/shared/frame/palette.island.tsx'),
+    );
+    expect(urls[0]).toMatch(/^\/islands\/palette-/);
+    expect(urls[1]).toBe(urls[0]);
   });
 
   test('a src naming a file the build never bundled is X_ISLAND_INVALID, with the resolved path', async () => {

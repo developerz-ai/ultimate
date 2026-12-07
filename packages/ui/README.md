@@ -247,7 +247,7 @@ table — and every series has a dash and a marker as well as a colour (`chart-1
 | `LiveIndicator` | a static dot whose shape is the state, the word beside it: live, reconnecting, paused, offline; a change is announced once | a live view's connection |
 | `ChartFrame` | the figure, caption, legend and data table every chart stands in | a custom chart |
 | `niceTicks` · `chartTable` | axis ticks, the fallback table | building a custom chart |
-| `DataTable` | sort, cursor paging (link mode with `listUrl` needs no island), states; `narrow: 'cards'` (default) collapses rows to labelled cards below `sm`; `Column.priority` hides a column behind a per-row disclosure, never losing its value; `stickyFirstColumn`; `selection` ticks rows for a bulk action | any list of records |
+| `DataTable` | sort, cursor paging (link mode with `listUrl` needs no island), states; `narrow: 'cards'` (default) collapses rows to labelled cards below `sm`; `Column.priority` hides a column behind a per-row disclosure, never losing its value; `stickyFirstColumn`; `selection` ticks rows for a bulk action; `onRowLongPress(row)` (callback mode) answers a finger held on a row | any list of records |
 | `BulkBar` | the selection's sticky bar: a live count, the caller's actions, an "all matching" box posting the filter | under a `DataTable` or `Board` `selection`, which render it; alone over a list of your own |
 | `Table` | a captioned table with a sticky header; `stickyFirstColumn` | static tabular data |
 | `InlineBar` | a caller-formatted figure with a decorative proportional bar | a number in a table cell |
@@ -410,6 +410,11 @@ drag events, which fire on no touch screen and have no keyboard form) under thre
   A refused column is skipped by the arrows, never landed in, and left out of the no-script `select`.
 - **Touch scrolls the page from a row's body**: only the handle has `touch-action: none`.
 - **Every step is said** through `announce()`: lift, each move, the drop, a cancel.
+- **A long press is one binder**, `bindLongPress(el, fire)`: a touch held still `LONG_PRESS_MS`
+  (500 ms) fires once; a tap, travel past the drag threshold, a mouse or a pen never do. The lift's
+  own click is swallowed, a keyboard click (`detail` 0) never is; it answers the cancel for the
+  owner's cleanup. A `Board` card ticks its box with it, a `DataTable` row calls
+  `onRowLongPress(row)`. `longPress(fire, timer, ms?)` is the pure state machine under it.
 - Two items under one key, in any group, `min` over `max`, or a `value` outside them, is
   `X_UI_INVALID_VALUE` naming it. Storage of a split is the caller's (`onResize` + `value`).
 
@@ -1072,7 +1077,7 @@ of truth for the one thing the server decides.
 | `X_UI_RUNTIME_MISSING` | a DOM render with no registered Solid runtime, `<UiProvider>` on the server, or `browserThemeEnv()` off-DOM. A server render with no runtime is **not** one of them — it gets `INERT_SOLID_RUNTIME` |
 | `X_UI_FORM_PATH_INVALID` | a form field or control name the path grammar cannot read (`items.0.price`, `items[]`, `__proto__`), or two control names describing different shapes for one path (`user` beside `user.name`) |
 | `X_UI_CONTRAST_INSUFFICIENT` | a `defineTheme()` palette whose resolved channels put a pairing in `CONTRAST_PAIRS` below WCAG 2.2 AA — 4.5:1 for text, 3:1 for the focus ring. Only pairings the brand changed are measured; the cause names the measured ratio and the required one |
-| `X_UI_QR_CAPACITY` | a `<QrCode>` value over version 3's 42-byte ceiling (byte mode, error-correction level M). The encoder draws versions 1–3 only; the cause names the byte count and the ceiling |
+| `X_UI_QR_CAPACITY` | a `<QrCode>` value over version 10's 213-byte ceiling (byte mode, error-correction level M). The encoder draws versions 1–10 only; the cause names the byte count and the ceiling |
 | `X_UI_INVALID_VALUE` | `<Money>` given a float, `<DateTime>` given an unparseable instant, `<Image>` given mixed `w`/`x` descriptors, one dimension without the other, or no reserved box at all, a heading level off 1–6, a `defineTheme()` value that is not a token value, an `<Icon>` glyph with a tag/attribute/colour outside `ICON_TAGS`, two `Accordion` items sharing an id, `InfiniteScroll` with `hasMore` and no `nextHref`, a negative `debounce` window, or (`As of 2026-08`) upstream icon data `bun run icons` refuses (not an object, no renderable nodes, an attribute value that is not glyph geometry), or — as a Sass `@error` — `t.rem()` / `t.fluid()` given a unit other than px or rem, `t.fluid()` given a viewport range that is empty or reversed, `respond-between` given `$from` at or above `$to` |
 
 ### Error classes

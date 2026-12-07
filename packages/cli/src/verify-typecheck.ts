@@ -8,8 +8,18 @@
 // hashes, so it cannot be fooled by a date. A root WITH references still runs `-b` and keeps
 // that exposure: after a dependency upgrade there, start over with a clean build.
 
+// why: Bun ships no synchronous file read; a package.json is read once per gate.
+import { readFileSync } from 'node:fs';
+// why: Bun ships no path primitive.
+import { dirname, join, resolve } from 'node:path';
+import { TSC_BUILDERS } from './heavy-weights';
 import type { Finding } from './output';
 import { checkRootReferences } from './tsconfig-references';
+import { incompleteReferenceFindings } from './typecheck-references';
+import { readVerifyFloor } from './verify-floor';
+import { runTypecheck } from './verify-heavy-steps';
+import type { StepOutcome, VerifyContext } from './verify-step';
+import { fromExec } from './verify-step';
 
 /**
  * A package dir no reference can name. `checkRootReferences` answers `[]` when the root has no
@@ -27,27 +37,96 @@ export const usesProjectReferences = async (root: string): Promise<boolean> =>
  * reachable that way, and `tsc -b` rebuilds a project whose own sources moved. A root without them
  * (every scaffolded app) is ONE program, and `-p .` is the content-hashed check of it.
  */
+/** The compiler `typecheckBin` defaults to: the TypeScript the root has installed. */
+export const FRAMEWORK_TSC = 'tsc';
+
+/** The first TypeScript release whose `tsc -b` takes `--builders`. */
+export const BUILDERS_SINCE_MAJOR = 7;
+
+/**
+ * The major version of the TypeScript `root` resolves, read from the nearest
+ * `node_modules/typescript/package.json` at or above it; `undefined` when there is none.
+ */
+export function typescriptMajor(root: string): number | undefined {
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    try {
+      const { version } = JSON.parse(
+        readFileSync(join(dir, 'node_modules/typescript/package.json'), 'utf8'),
+      ) as { version?: unknown };
+      const major = typeof version === 'string' ? Number.parseInt(version, 10) : Number.NaN;
+      return Number.isInteger(major) ? major : undefined;
+    } catch {
+      // Not installed here: one directory up, as Node's resolution walks.
+    }
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
 export async function typecheckArgs(root: string, bin: string): Promise<readonly string[]> {
-  const mode = (await usesProjectReferences(root)) ? ['-b'] : ['-p', '.'];
+  // `-b` builds projects concurrently, a whole program each: bounded to `TSC_BUILDERS`, its peak.
+  // Only where the flag is known to exist — `tsc` from an installed TypeScript 7 or later. A
+  // `typecheckBin` of another name, or a TypeScript 5 `tsc` (which refuses `--builders` before it
+  // checks anything), runs exactly as written.
+  const major = bin === FRAMEWORK_TSC ? typescriptMajor(root) : undefined;
+  const builders =
+    major !== undefined && major >= BUILDERS_SINCE_MAJOR
+      ? ['--builders', String(TSC_BUILDERS)]
+      : [];
+  const mode = (await usesProjectReferences(root)) ? ['-b', ...builders] : ['-p', '.'];
   return [bin, ...mode, '--pretty', 'false'];
 }
 
-/** `apps/web/a.ts(3,7): error TS2322: …`, the first line of `tsc --pretty false` that names a place. */
-const FIRST_ERROR = /^(.+?)\((\d+),\d+\): error TS/m;
+/** `apps/web/a.ts(3,7): error TS2322: …`, each line of `tsc --pretty false` that names a place. */
+const ERRORS = /^(.+?)\((\d+),\d+\): error TS(\d+)/gm;
+
+/** Every error code tsc printed, placed or not (`error TS5083: Cannot read file …` names none). */
+const CODES = /error TS(\d+)/g;
+
+/** A TS6305 is a missing upstream declaration, never an edit at the line it names (#1408). */
+const MISSING_DECLARATION = '6305';
+
+/** Whether `output` holds an error other than the TS6305s a reference finding already answers. */
+export const hasOtherErrors = (output: string): boolean =>
+  [...output.matchAll(CODES)].some((match) => match[1] !== MISSING_DECLARATION);
 
 /**
  * The step's red finding. The errors are already printed under it, so the fix opens at the first of
  * them and re-runs the step: a raw `tsc` repeats the list outside the machine ledger and this
- * checkout's compiler lock.
+ * checkout's compiler lock. `explained` skips the TS6305 lines an `X_TYPECHECK_REFERENCE_INCOMPLETE`
+ * already answers, so the fix never sends the author to edit a file that did nothing wrong.
  */
-export function typecheckFinding(output: string): Omit<Finding, 'docs'> {
-  const first = FIRST_ERROR.exec(output);
+export function typecheckFinding(output: string, explained = false): Omit<Finding, 'docs'> {
+  const first = [...output.matchAll(ERRORS)].find(
+    (match) => !explained || match[3] !== MISSING_DECLARATION,
+  );
   return {
     code: 'X_TYPECHECK_FAILED',
     cause: 'the project does not typecheck',
     fix:
-      first === null
+      first === undefined
         ? 'x verify --only typecheck --json   # its output carries what tsc printed'
         : `edit ${first[1]}:${first[2]} — and each other file(line) tsc listed under this finding, then: x verify --only typecheck`,
   };
+}
+
+/**
+ * The step. `typecheckBin` (`x.verify.json`) swaps the binary and nothing else. A red run's TS6305
+ * lines — a referenced project's build info records a declaration that is gone, and `tsc -b` blames
+ * every file that imports it — become one `X_TYPECHECK_REFERENCE_INCOMPLETE` per project (#1408);
+ * any other error stays `X_TYPECHECK_FAILED`.
+ */
+export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
+  const floor = await readVerifyFloor(ctx.root);
+  const argv = await typecheckArgs(ctx.root, floor?.typecheckBin ?? FRAMEWORK_TSC);
+  return runTypecheck(ctx, argv, async (tsc) => {
+    const result = await tsc();
+    const incomplete = result.ok
+      ? []
+      : await incompleteReferenceFindings(ctx.root, result.stdout, 'verify');
+    const explained = incomplete.length > 0;
+    const outcome = fromExec(result, typecheckFinding(result.stdout, explained));
+    if (!explained) return outcome;
+    const rest = hasOtherErrors(result.stdout) ? outcome.findings : [];
+    return { ...outcome, findings: [...incomplete, ...rest] };
+  });
 }

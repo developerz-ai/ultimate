@@ -9,8 +9,8 @@ import type { ExecResult, Runner } from './exec';
 import { execOutput } from './exec';
 import type { Finding, ShardFacts, SlowFile, StepResult, TestServicesState } from './output';
 import type { TestCounts } from './test-counts';
-import type { StepTimeouts } from './verify-deadline';
 import type { MachinePace } from './verify-pace';
+import type { StepTimeouts } from './verify-step-deadline';
 
 /**
  * Every step of the gate, in cost order — cheapest and most informative first, and never a check

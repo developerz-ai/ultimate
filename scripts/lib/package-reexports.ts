@@ -63,6 +63,12 @@ export const PACKAGE_REEXPORT_EXEMPT: readonly ReexportExemption[] = [
     from: '@ultimat3/schema',
     why: "every package's error `docs:` and a hundred CLI findings reach the docs-site URL through core, which they depend on and schema they mostly do not; the one builder is schema's, over the declared core -> schema edge, and `SchemaError` needs the same one",
   },
+  {
+    at: 'packages/testing/src/index.ts',
+    name: 'statementTables',
+    from: '@ultimat3/db',
+    why: "moved down to db (#1473) so row security's bare-statement reader can use it; testing exported it at 31.56.0, and wiki/Stability.md lets a public name go only after a release that marked it @deprecated, so this path stays, deprecated, until `next` merges (the #1473 row of scripts/lib/next-breaks-list.ts), and no caller in this repository uses it",
+  },
 ];
 
 const EXEMPT: ReadonlySet<string> = new Set(

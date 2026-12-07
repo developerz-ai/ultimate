@@ -19,6 +19,42 @@ export type ReadRequestResult =
 /** RFC 7636 §4.2: 43–128 characters of the unreserved set, base64url of a SHA-256 in practice. */
 const CODE_CHALLENGE = /^[A-Za-z0-9\-._~]{43,128}$/;
 
+/**
+ * `http://127.0.0.1`, `http://[::1]` or `http://localhost`, an optional port, then the rest. Read
+ * off the raw string, never a parsed URL: nothing is normalised, and userinfo
+ * (`http://127.0.0.1:80@evil.test/`) or a longer host (`http://localhost.evil.test/`) cannot pass,
+ * since the rest starts a path or query. `localhost` is in because the MCP authorization spec
+ * allows it and native MCP clients register it; the host is part of the origin compared, so a
+ * `localhost` request never matches a `127.0.0.1` registration, nor the reverse.
+ */
+const LOOPBACK_REDIRECT =
+  /^(http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost))(?::(\d+))?((?:[/?].*)?)$/s;
+
+interface LoopbackRedirect {
+  readonly origin: string;
+  readonly rest: string;
+}
+
+function loopbackRedirect(uri: string): LoopbackRedirect | null {
+  const match = LOOPBACK_REDIRECT.exec(uri);
+  if (match === null) return null;
+  const [, origin = '', port, rest = ''] = match;
+  if (port !== undefined && Number(port) > 65_535) return null;
+  return { origin, rest };
+}
+
+/** Whether `requested` is in `registered`: exact, or a loopback redirect differing only by port. */
+export function isRegisteredRedirect(registered: readonly string[], requested: string): boolean {
+  // Not a secret, so `===`.
+  if (registered.includes(requested)) return true;
+  const asked = loopbackRedirect(requested);
+  if (asked === null) return false;
+  return registered.some((uri) => {
+    const known = loopbackRedirect(uri);
+    return known !== null && known.origin === asked.origin && known.rest === asked.rest;
+  });
+}
+
 /** `redirectUri` plus the params, an existing query kept (RFC 6749 §3.1.2). */
 export function redirectWith(
   redirectUri: string,
@@ -81,8 +117,10 @@ export function screenAuthorization(
   }
   if (client === null) return shown('invalid_client', 'the client is not known to this server');
   const redirectUri = single.get('redirect_uri');
-  // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Not a secret, so `===`.
-  if (redirectUri === undefined || !client.redirectUris.includes(redirectUri)) {
+  // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Only the port of an
+  // `http` loopback redirect is free: a loopback IP literal by RFC 8252 §7.3, `localhost` because
+  // the MCP authorization spec allows it and native MCP clients register it.
+  if (redirectUri === undefined || !isRegisteredRedirect(client.redirectUris, redirectUri)) {
     return shown('invalid_request', 'the redirect_uri is not one this client registered');
   }
   const state = single.get('state') ?? null;

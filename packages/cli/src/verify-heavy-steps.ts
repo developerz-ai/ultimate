@@ -7,14 +7,22 @@ import { LINT_PEAK_MB, typecheckPeakMb } from './heavy-weights';
 import { LINT_ARGV } from './lint-findings';
 import type { VerifyContext } from './verify-step';
 
-/** The compiler's peak in the ledger, then this checkout's one `tsc` at a time. */
-export function runTypecheck(ctx: VerifyContext, argv: readonly string[]): Promise<ExecResult> {
+/**
+ * The compiler's peak in the ledger, then this checkout's one `tsc` at a time. `work` runs inside
+ * both, so what it reads after `tsc` (`typecheck-references.ts`'s configs, for the build info a
+ * TS6305 traces back to) is what that run left, not another compiler's half-written state.
+ */
+export function runTypecheck<T>(
+  ctx: VerifyContext,
+  argv: readonly string[],
+  work: (tsc: () => Promise<ExecResult>) => Promise<T>,
+): Promise<T> {
   const env = ctx.env ?? Bun.env;
   return withHeavy(
     { label: 'typecheck', cwd: ctx.root, env, unitMb: typecheckPeakMb(argv) },
     (held) =>
       withCheckoutLock({ name: 'typecheck', root: ctx.root, env }, held, (child) =>
-        ctx.runner(['bunx', ...argv], withChild({ cwd: ctx.root }, child)),
+        work(() => ctx.runner(['bunx', ...argv], withChild({ cwd: ctx.root }, child))),
       ),
   );
 }

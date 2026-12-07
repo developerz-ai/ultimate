@@ -19,9 +19,51 @@ const SLOT: unique symbol = Symbol.for('ultimate.hotkeys');
 export const EDITABLE_SELECTOR =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
+/** The client router's modal route: opened with `show()`, marked `aria-modal`. */
+const ROUTE_MODAL = 'dialog[open][aria-modal="true"]';
+
+/**
+ * Whether a modal is open on `host`: the router's modal route, or a `showModal()` dialog
+ * (`Dialog`, `ConfirmDialog`, `Drawer`). Asked one selector at a time: an engine without `:modal`
+ * (Safari before 15.4) refuses a whole list naming it, and refused every key. There, any open
+ * `<dialog>` counts.
+ */
+export function modalOpen(host: Pick<HotkeyHost, 'querySelector'>): boolean {
+  const query = host.querySelector;
+  if (typeof query !== 'function') return false;
+  if (query.call(host, ROUTE_MODAL) !== null) return true;
+  // `dialog:modal`, never `:modal` alone: an element in fullscreen (a video's container) matches
+  // `:modal` too, and silenced every shortcut with no dialog open.
+  try {
+    return query.call(host, 'dialog:modal') !== null;
+  } catch {
+    return query.call(host, 'dialog[open]') !== null;
+  }
+}
+
+/**
+ * A `showModal()` dialog the key passed through on its way out of a shadow root: the document's
+ * query cannot see inside one, and a `?` on a button in it reached the page's shortcut. A CLOSED
+ * root hides its nodes from the path too: such a component stops its own keys inside its dialog.
+ */
+export function modalOnPath(event: Pick<Event, 'composedPath'>): boolean {
+  if (typeof event.composedPath !== 'function') return false;
+  return event.composedPath().some((node) => {
+    const el = node as Partial<Pick<Element, 'tagName' | 'matches'>>;
+    if (el.tagName !== 'DIALOG' || typeof el.matches !== 'function') return false;
+    try {
+      return el.matches(':modal');
+    } catch {
+      return el.matches('[open]');
+    }
+  });
+}
+
 /** What the slot needs of a document; the tests hand in a fake one. */
 export interface HotkeyHost {
   addEventListener(type: 'keydown', fn: (event: KeyboardEvent) => void): void;
+  /** Absent on a host that can hold no modal; asked by `modalOpen` on every key. */
+  querySelector?(selector: string): unknown;
 }
 
 interface HotkeySlot {
@@ -63,6 +105,7 @@ function slotOf(host: HotkeyHost, mac: boolean): HotkeySlot {
         isComposing: event.isComposing === true,
         keyCode: event.keyCode,
         editable: editableTarget(event.target),
+        modal: modalOpen(host) || modalOnPath(event),
         at: event.timeStamp,
       },
       slot.state,

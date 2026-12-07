@@ -26,6 +26,12 @@ export interface Tx {
   onCommit?(effect: () => void): void;
 }
 
+/**
+ * A hold's options: `RepoOptions` without `tx`. A hold is taken in the transaction the call runs
+ * in, never one it names, so no driver can lock in one scope and release with another.
+ */
+export type HoldOptions = Omit<RepoOptions, 'tx'> & { readonly tx?: never };
+
 export interface RepoOptions {
   readonly tx?: Tx;
   /**
@@ -267,6 +273,14 @@ export interface Repo<T = unknown> {
     fn: (tx: Tx) => Promise<R> | R,
     options?: RepoOptions,
   ): Promise<R>;
+  /**
+   * `lockKey`'s lock (same table, tenant and hashing) taken in the caller's OPEN transaction and
+   * held to its root's end (or a rollback to a savepoint it was taken in), with no callback and
+   * no savepoint of its own: one statement on Postgres. Outside a transaction it is `X_LOCK_HOLD_OUTSIDE_TX`. Optional, like `lockKey`.
+   */
+  holdKey?(key: string, options?: HoldOptions): Promise<void>;
+  /** `holdKey` over several keys, in `lockKeys`' sorted order, in one statement on Postgres. */
+  holdKeys?(keys: readonly string[], options?: HoldOptions): Promise<void>;
 }
 
 /**

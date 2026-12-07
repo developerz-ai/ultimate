@@ -198,6 +198,8 @@ export function cdpShotDriver(options: CdpShotDriverOptions): ShotDriver {
             name: cookie.name,
             value: cookie.value,
             url: cookie.url,
+            ...(cookie.secure === undefined ? {} : { secure: cookie.secure }),
+            ...(cookie.path === undefined ? {} : { path: cookie.path }),
           });
         }
         const size = init.viewport ?? viewport;

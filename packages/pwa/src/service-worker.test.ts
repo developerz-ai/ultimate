@@ -54,6 +54,29 @@ describe('generateServiceWorker', () => {
   });
 
   /**
+   * The build id is interpolated into a generated line comment. A raw line terminator (including
+   * CRLF, which a JS parser treats as one) would end the comment and become worker syntax.
+   * Terminal controls are escaped too, to keep the generated header readable.
+   */
+  test('a hostile build id stays data inside the generated comment', () => {
+    const hostile = 'build\r\nself.__injected=true;\u2028\u2029\u001b[31m';
+    const source = generateServiceWorker(routes, config, hostile).source;
+    const lines = source.split(/\r\n|[\n\r\u2028\u2029]/);
+    const buildLines = lines.filter((line) => line.includes('// build:'));
+
+    // Without escaping, the statement appears on its own line and the build line is truncated.
+    // The standalone-statement and exact-header assertions catch both regressions.
+    expect(buildLines).toHaveLength(1);
+    expect(lines.some((line) => line.trim() === 'self.__injected=true;')).toBe(false);
+    expect(buildLines[0]).toBe(
+      '// build: build\\r\\nself.__injected=true;\\u2028\\u2029\\u001b[31m',
+    );
+
+    const plain = generateServiceWorker(routes, config, 'build-1').source;
+    expect(plain).toContain('// build: build-1\n// regenerate: x build');
+  });
+
+  /**
    * `ServiceWorkerConfig` carried no way to hand the offline document a content hash, so the one
    * page an offline navigation depends on was stamped with the build id and re-downloaded on every
    * deploy — the exact thing the `Precache revision` rule forbids for every other entry. The

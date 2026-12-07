@@ -3,9 +3,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { statementTables } from './sql-tables';
-import { testName } from './test-types';
 
-describe(testName('unit', 'statementTables'), () => {
+describe('statementTables', () => {
   test('each clause and each name of a comma list, last part of a qualified name, lowercased', () => {
     expect(
       statementTables(

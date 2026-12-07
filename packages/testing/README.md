@@ -52,7 +52,6 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `exercise-crash.ts` | internal: `proveCrash` — a job the pass reached, run through `crashProof` with its control's input and actor, after the tenant proof; the `CrashProof` on `ExerciseRecord.crash` |
 | `scale-sweep.ts` · `scale-sweep-graph.ts` · `scale-sweep-run.ts` · `exercise-sweeps.ts` | `judgeScale(small, large)`, pure · one tenant at a size, its rows of no tenant pointed at the pass's own · the two sized runs · both sweeps after the pass, onto each record's `scale` and `plans` |
 | `scale-sweep-seed.ts` · `scale-sweep-findings.ts` | the sized seed written table by table: a refusal loses that table and the tables pointing at it, and leaves `unproven` (with `seed: ScaleSeedFailure`) only the primitives whose own statements read one · `scaleSeedFindings(records)`: one `X_EXERCISE_SEED_FAILED` per lost table, every reader named |
-| `sql-tables.ts` | `statementTables(sql)`, pure: every table one statement names after `from` / `join` / `update` / `into` / `using`, each name of a comma list there too (`from orgs o, posts p`), last part of a qualified or quoted name, lowercased. The sweep's lost-table reader and `x doctor`'s raw tenant SQL probe read tables by it |
 | `exercise-statement-ceiling.ts` | `judgeStatementCeiling(calls, declared?)`, pure: the busiest call's statements no `expectedQueryLoop` declared (`expected` counts the rest) against `STATEMENTS_MAX` (100) or the entry's `statements.max`, onto `ExerciseRecord.statementCeiling` · `statementCeilingFindings(records)`: `X_STATEMENTS_OVER_BUDGET`, the three busiest shapes named. Whether either finding is red is the caller's (`x exercise`) |
 | `plan-oracle.ts` · `plan-sweep.ts` · `plan-sweep-fix.ts` · `plan-sweep-report.ts` | `judgePlan(answer, tables)`, pure: the red nodes · `sweepPlans(client, sent, entities)`: `PREPARE` + `explain execute` in a read-only transaction · verdict to `indexes:` line · the coded findings `x exercise` prints |
 | `job-crash-proof.ts` | `crashProof(handle, input, { context?, seed? })` — one clean run, then the worker killed at every step boundary it crossed, then each answer lost; `{ boundaries, divergences, reruns }`, a divergence carrying its `X_JOB_CRASH_DIVERGED` |
@@ -380,10 +379,13 @@ fixture that silently no-opped would make the assertion after it read as proof.
 **Real input, `As of 2026-11`.** A raw-CDP tab (`cdpE2eTab`, the `E2eTab` the framework implements)
 sends trusted input the page cannot forge: `tab.touchDrag(from, to, steps)` is a finger
 (`Input.dispatchTouchEvent`, touch emulation on once per tab) and `tab.press(key)` a key
-(`Input.dispatchKeyEvent`, so Tab really moves focus) — a key from `PRESS_KEYS`, a letter or a digit,
-optionally a chord with `Alt`, `Control`, `Meta` or `Shift` held (`Shift+Tab`, `Control+k`). The tab
+(`Input.dispatchKeyEvent`, so Tab really moves focus) — a key from `PRESS_KEYS` or one printable
+ASCII character but `+`, the chord separator (`Shift+=` types it; `?` is Slash with Shift held, as on a US keyboard), optionally a chord with `Alt`,
+`Control`, `Meta` or `Shift` held (`Shift+Tab`, `Control+k`). `tab.viewport({ width, height, zoom })`
+sets the window (`Emulation.setDeviceMetricsOverride`): `zoom: 2` lays a 1280 px window out at 640
+CSS px with twice the pixels, the 200% check, `As of 2026-11-29`. The tab
 also keeps its console (`tab.consoleMessages()`, `tab.clearConsole()`: every `console.*` call and uncaught exception, cross-site iframes included; 1,000 lines of 2,000 characters at most, oldest non-error dropped first).
-An app's e2e test reaches both through its `page`: `pressKey(page, key)`, `consoleMessages(page)`
+An app's e2e test reaches them through its `page`: `pressKey(page, key)`, `setViewport(page, size)`, `consoleMessages(page)`
 (since the running test began) and `expectNoConsoleErrors(page)` (`X_E2E_CONSOLE_ERRORS`).
 A touch `PointerEvent` dispatched from page script is refused by `setPointerCapture`, so a drag
 proven that way proves nothing; `TouchPoint` is the `{ x, y }` both ends take.
@@ -1285,6 +1287,31 @@ their declarations, and refuses a literal, a missing deadline or a sum without t
 
 `As of 2026-10-05`.
 
+## A push message, and the notification it shows
+
+`As of 2026-12`. Two free functions over the e2e browser's session, never members of `E2eSession`
+(an app may implement that shape itself): `deliverPush(session, { origin, data, scope?, tab?,
+timeoutMs? })` runs the `push` listener of the page's active service worker on `origin`, and
+`grantPermissions(session, { origin, permissions, context? })` grants what a headless profile never
+grants by itself — `notifications`, without which the listener's `showNotification` rejects.
+
+```ts
+import { deliverPush, e2eBaseUrl, e2eBrowser, grantPermissions } from '@ultimat3/testing';
+
+const { page, session } = e2eBrowser();
+await page.goto(`${e2eBaseUrl()}/`); // the app registers its worker
+await page.evaluate('navigator.serviceWorker.ready.then(() => true)');
+const origin = new URL(page.url()).origin;
+await grantPermissions(session, { origin, permissions: ['notifications'] });
+await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
+```
+
+`permissions` is the whole set for that origin and context: a later call replaces it, so grant
+`notifications` and `geolocation` in one call. A session the harness did not build is
+`X_TEST_FIXTURE_UNAVAILABLE`; Chrome's refusal of an unknown permission name is
+`X_CDP_CALL_FAILED`. The rules, the refusals and the real-browser proof:
+the wiki's [Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#a-push-message-in-the-e2e-browser).
+
 ## The one assertion that waits
 
 ```ts
@@ -1389,6 +1416,8 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `NondeterministicError` | `X_TEST_NONDETERMINISTIC` | `src/errors.ts` |
 | `PropertyAsyncError` | `X_TEST_PROPERTY_FAILED` | `src/property.ts` |
 | `PropertyFailedError` | `X_TEST_PROPERTY_FAILED` | `src/property.ts` |
+| `PushNoActiveWorkerError` | `X_TEST_PUSH_NO_ACTIVE_WORKER` | `src/errors.ts` |
+| `PushWorkerAmbiguousError` | `X_TEST_PUSH_WORKER_AMBIGUOUS` | `src/errors.ts` |
 | `RegistryLeakError` | `X_TEST_REGISTRY_LEAK` | `src/errors.ts` |
 | `SeedGraphUnsatisfiedError` | `X_SEED_GRAPH_UNSATISFIED` | `src/seed-graph-error.ts` |
 | `SoakHeapGrowthError` | `X_TEST_SOAK_HEAP_GROWTH` | `src/soak.ts` |

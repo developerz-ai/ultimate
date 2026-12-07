@@ -10,6 +10,7 @@ import type { MetaIssue } from '@ultimat3/seo';
 import { llmsDescriptionIssues, validateMeta } from '@ultimat3/seo';
 import { checkAgentsMd } from './app-agents-md';
 import { readAppSources } from './app-boundaries';
+import { loadAppConfig } from './app-config-load';
 import { devImportFindings } from './app-dev-imports';
 import { envExampleFindings } from './app-env';
 import { kitVerdict } from './app-kit-disk';
@@ -61,14 +62,14 @@ import { contractDiffStep } from './verify-contract-diff';
 import { nestedAppRootFindings } from './verify-drift-owner';
 import { exerciseStep } from './verify-exercise';
 import { floorProblemFindings, readVerifyFloor } from './verify-floor';
-import { runLint, runTypecheck } from './verify-heavy-steps';
+import { runLint } from './verify-heavy-steps';
 import { mcpMountFindings } from './verify-mcp-mount';
 import { nativeFormWarnings } from './verify-native-form';
 import { roleLoadFindings } from './verify-role-load';
 import type { VerifyStep } from './verify-step';
-import { fromExec, fromFindings, hostFindings } from './verify-step';
+import { fromFindings, hostFindings } from './verify-step';
 import { TEST_STEPS } from './verify-tests';
-import { typecheckArgs, typecheckFinding } from './verify-typecheck';
+import { typecheckStep } from './verify-typecheck';
 import { checkPackageShape, fileSizeReport, hasWorkspacePackages } from './workspace-checks';
 import { checkExternalDependencies } from './workspace-external-deps';
 import { checkWorkspaceDependencies } from './workspace-graph';
@@ -89,12 +90,8 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
     // way. Absent means `tsc` — the only checker every app already has, since `typescript` is a
     // framework dependency and a drop-in replacement is the app's own devDependency to add, never
     // a default this step could assume. `-b` or `-p .` is `typecheckArgs`' call (#450).
-    async run(ctx) {
-      const floor = await readVerifyFloor(ctx.root);
-      const argv = await typecheckArgs(ctx.root, floor?.typecheckBin ?? 'tsc');
-      const result = await runTypecheck(ctx, argv);
-      return fromExec(result, typecheckFinding(result.stdout));
-    },
+    // A referenced project with missing declarations is refused before `tsc -b` runs (#1408).
+    run: typecheckStep,
   },
   {
     name: 'lint',
@@ -309,7 +306,9 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
         ...asyncPageFindings(),
         ...(measured.findings.length > 0
           ? measured.findings
-          : checkBudgets(manifest, stats, report?.unmeasured)),
+          : checkBudgets(manifest, stats, report?.unmeasured, undefined, {
+              sharedChunks: (await loadAppConfig(ctx.root))?.islands?.sharedChunks,
+            })),
       ]);
       // What no build can weigh, said out loud rather than dropped (`measure-paths.ts`).
       const notes = (report?.unmeasured ?? [])

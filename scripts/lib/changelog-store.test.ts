@@ -57,7 +57,12 @@ describe('unit · changelog-store · one list from two places', () => {
     const dir = await mkdtemp(join(tmpdir(), 'changelog-store-'));
     made.push(dir);
     await Bun.write(join(dir, 'CHANGELOG.md'), INDEX);
-    expect(await readChangelogFiles(dir)).toEqual({ index: INDEX, files: [] });
+    expect(await readChangelogFiles(dir)).toEqual({
+      index: INDEX,
+      raw: INDEX,
+      fragments: [],
+      files: [],
+    });
     expect((await loadChangelog(dir)).map((one) => one.version)).toEqual(['unreleased']);
   });
 });

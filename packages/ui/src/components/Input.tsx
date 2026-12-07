@@ -27,10 +27,27 @@ export interface InputProps {
   size?: Size | undefined;
   required?: boolean | undefined;
   disabled?: boolean | undefined;
+  /**
+   * Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first
+   * field of a form whose first focusable thing is not where typing starts. At most one per scope:
+   * the document, a dialog or a popover.
+   */
+  autofocus?: boolean | undefined;
   readonly?: boolean | undefined;
   autocomplete?: string | undefined;
   inputmode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email' | 'url' | 'search' | undefined;
   maxlength?: number | undefined;
+  /**
+   * The native `minlength`: the browser stops a post whose value is shorter. Only a value a person
+   * typed is checked, and an empty one is not: pair it with `required` to refuse a blank field.
+   */
+  minlength?: number | undefined;
+  /**
+   * The native `pattern`: a regular expression the whole value must match before the post. The
+   * browser applies it to `text`, `search`, `url`, `tel`, `email` and `password` only; `date`,
+   * `time` and `datetime-local` ignore it. An empty value is not checked, as with `minlength`.
+   */
+  pattern?: string | undefined;
   /** Non-interactive adornments; keep them icons or units, never controls. */
   prefix?: JSX.Element | undefined;
   suffix?: JSX.Element | undefined;
@@ -64,9 +81,12 @@ export function Input(props: InputProps): JSX.Element {
         required={props.required === true}
         disabled={props.disabled === true}
         readonly={props.readonly === true}
+        autofocus={props.autofocus === true ? true : undefined}
         autocomplete={props.autocomplete}
         inputmode={props.inputmode}
         maxlength={props.maxlength}
+        minlength={props.minlength}
+        pattern={props.pattern}
         aria-label={props['aria-label']}
         aria-describedby={props['aria-describedby']}
         aria-invalid={ariaBool(props['aria-invalid'])}

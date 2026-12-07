@@ -40,6 +40,12 @@ describe('unreleasedGap', () => {
     expect(input({ headIndex: WRITTEN })).toBeUndefined();
   });
 
+  test('a .changes/ fragment this change added answers it, and the fix asks for one', () => {
+    expect(input({ added: ['.changes/1484-cache-bus.md'] })).toBeUndefined();
+    expect(input({ added: ['.changes/nested/x.md'] })?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    expect(input({})?.fix).toContain('add .changes/<issue>-<slug>.md');
+  });
+
   test('a line the base already had is not this change writing one', () => {
     expect(input({ baseIndex: WRITTEN, headIndex: WRITTEN })?.code).toBe(
       'X_CHANGELOG_UNRELEASED_EMPTY',
@@ -158,6 +164,20 @@ describe('unreleasedCheck, over a real repository', () => {
     expect((await unreleasedCheck(dir, {})).finding).toBeUndefined();
   });
 
+  test('a committed .changes/ fragment answers a shipped source edit, with CHANGELOG.md untouched', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 4;\n');
+    await Bun.write(
+      `${dir}/.changes/1484-bus.md`,
+      '### Fixed\n\n- The bus keeps its subscription.\n',
+    );
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'work');
+    const checked = await unreleasedCheck(dir, { GITHUB_BASE_REF: 'main' });
+    expect(checked.finding).toBeUndefined();
+    expect(await Bun.file(`${dir}/CHANGELOG.md`).text()).toBe(EMPTY);
+  });
+
   test('the label on the event payload opts out', async () => {
     const dir = await repo();
     await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 3;\n');
@@ -174,5 +194,56 @@ describe('unreleasedCheck, over a real repository', () => {
     const dir = await repo();
     await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
     expect((await unreleasedCheck(dir, {})).finding?.cause).toContain('no origin/main');
+  });
+
+  /**
+   * A checkout whose `origin` remote has `main` but whose `origin/main` remote-tracking
+   * ref was never fetched: a CI depth-1 checkout whose `fetch-base` step was skipped.
+   */
+  async function repoWithOrigin(): Promise<string> {
+    const origin = trees.make('changelog-origin-');
+    await git(origin, 'init', '-q', '-b', 'main');
+    await Bun.write(`${origin}/CHANGELOG.md`, EMPTY);
+    await Bun.write(`${origin}/packages/cache/src/bus.ts`, 'export const a = 1;\n');
+    await git(origin, 'add', '.');
+    await git(origin, 'commit', '-q', '-m', 'origin base');
+    await Bun.write(`${origin}/packages/cache/src/bus.ts`, 'export const a = 2;\n');
+    await git(origin, 'add', '.');
+    await git(origin, 'commit', '-q', '-m', 'origin tip');
+
+    const dir = trees.make('changelog-unreleased-no-origin-');
+    await git(dir, 'clone', '-q', '--depth=1', `file://${origin}`, '.');
+    await git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
+    return dir;
+  }
+
+  test('origin/main missing but fetchable: a clean checkout diffs against main instead of refusing', async () => {
+    const dir = await repoWithOrigin();
+    const commands: string[][] = [];
+    const result = await unreleasedCheck(dir, {}, async (command, options) => {
+      commands.push([...command]);
+      return run(command, options);
+    });
+    expect(result.finding).toBeUndefined();
+    expect(commands).toContainEqual([
+      'git',
+      'fetch',
+      '--depth=1',
+      '--no-tags',
+      'origin',
+      '+refs/heads/main:refs/remotes/origin/main',
+    ]);
+  });
+
+  test('origin/main missing but fetchable: a shipped source change with no line still raises', async () => {
+    const dir = await repoWithOrigin();
+    await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 3;\n');
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'shipped change');
+    const result = await unreleasedCheck(dir, {});
+    expect(result.finding?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+    expect(result.finding?.cause).toContain('packages/cache/src/bus.ts');
+    expect(result.finding?.fix).toStartWith('git diff --name-only origin/main');
+    expect(result.blocking).toBe(false);
   });
 });

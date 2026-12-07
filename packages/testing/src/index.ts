@@ -8,6 +8,12 @@
 // `test` is OURS (fixture-injecting); everything else passes through. Re-exported so an app
 // test has one import line, and so `expect` carries this package's matchers already installed.
 export { afterAll, afterEach, beforeAll, beforeEach, describe, expect } from 'bun:test';
+/**
+ * @deprecated Import `statementTables` from `@ultimat3/db`, its one home since #1473, where row
+ * security's bare-statement reader uses it. This second path goes when `next` merges
+ * (`scripts/lib/next-breaks-list.ts`, `#1473`).
+ */
+export { statementTables } from '@ultimat3/db';
 // The two arguments `hooks.authenticate` is handed, for a test of an app's own authenticator.
 // `@ultimat3/http` is imported inside the function.
 export type { AuthRequestInit } from './auth-request';
@@ -41,6 +47,10 @@ export type { E2eContext } from './cdp-e2e-context';
 export { newBrowserContext } from './cdp-e2e-context';
 export type { CdpE2eTabOptions, E2eTab, TouchPoint } from './cdp-e2e-page';
 export { cdpE2eTab, PRESS_KEYS } from './cdp-e2e-page';
+export type { GrantPermissionsOptions } from './cdp-e2e-permissions';
+export { grantPermissions } from './cdp-e2e-permissions';
+export type { DeliverPushOptions } from './cdp-e2e-push';
+export { deliverPush } from './cdp-e2e-push';
 export type { CdpE2eSessionOptions, E2eSession } from './cdp-e2e-session';
 export { cdpE2eSession } from './cdp-e2e-session';
 export type {
@@ -138,9 +148,9 @@ export {
 } from './e2e-errors';
 export type { LocatablePage } from './e2e-locator';
 export { e2eLocator } from './e2e-locator';
-export type { AxTreeRequest, E2eBrowserPage, E2ePageOptions } from './e2e-page';
+export type { AxTreeRequest, E2eBrowserPage, E2ePageOptions, TabViewport } from './e2e-page';
 export { DEFAULT_E2E_TIMEOUT_MS, DEFAULT_SERVICE_WORKER_TIMEOUT_MS, e2ePage } from './e2e-page';
-export { consoleMessages, expectNoConsoleErrors, pressKey } from './e2e-page-input';
+export { consoleMessages, expectNoConsoleErrors, pressKey, setViewport } from './e2e-page-input';
 export type { E2eSelection } from './e2e-selection';
 export type { TestingErrorCode } from './errors';
 export {
@@ -149,6 +159,8 @@ export {
   NetworkOfflineError,
   NetworkSealedError,
   NondeterministicError,
+  PushNoActiveWorkerError,
+  PushWorkerAmbiguousError,
   RegistryLeakError,
   TestDatabaseUnavailableError,
 } from './errors';
@@ -169,6 +181,7 @@ export type {
   TenantLeg,
   TenantProof,
 } from './exercise-report';
+export { EXERCISE_STATEMENTS_COUNTED } from './exercise-report';
 export type { RouteLoadRecord } from './exercise-route-loads';
 export type { RouteLoadSubject } from './exercise-route-subjects';
 export { routeLoadSubjects } from './exercise-route-subjects';
@@ -476,8 +489,6 @@ export { behavesLike, sharedExamples } from './shared-examples';
 // The heap canary: many in-process requests, and the live heap after a full GC under a bound.
 export type { SoakOptions, SoakReport } from './soak';
 export { measureSoak, SoakHeapGrowthError, soak } from './soak';
-// One SQL table scan for the sweep's lost-table reader and `x doctor`'s raw tenant SQL probe.
-export { statementTables } from './sql-tables';
 // Test doubles: `stub(primitive)` replaces an action's, an llm()'s or a job's body, `swapAdapter`
 // an adapter port; both are put back after the test that made them (`test-scope.ts`).
 export { stub } from './stub';

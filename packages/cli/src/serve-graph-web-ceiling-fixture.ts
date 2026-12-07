@@ -340,8 +340,20 @@
  * raised 1797 → 1799, measured 1799 (2026-11-28, x design research): the one on `SERVING_ROLE_CEILING`,
  * `cli/src/messages-design.ts`, and `mcp/src/dev-agent-tools-research.ts`, the `ui.research` tool's
  * declaration the app's MCP endpoint loads beside the other agent tools.
- * raised 1799 → 1801, measured 1801 (2026-11-28, plan 101 next-breaks): `schema/src/error-docs.ts` (the one `errorDocsUrl` builder every
- * error's `docs` derives from) and `jobs/src/settle-result.ts` (a completion's result kept with its
- * `onSettled` debt): the two on `SERVING_ROLE_CEILING`.
+ * raised 1799 → 1800, measured 1800 (2026-11-30, rooted islands): `cli/src/island-file.ts`, the one
+ * rule the web role's island resolver and realtime hold read an island `src` by.
+ * raised 1800 → 1801, measured 1801 (2026-11-30, #1461): the one on `SERVING_ROLE_CEILING`,
+ * `auth/src/users-by-ids.ts`; the web role adds none of its own.
+ * raised 1801 → 1808, measured 1808 (2026-11-30, row security framing, #1473): the seven db modules
+ * named on `MIGRATE_CEILING`, reached through the same barrel.
+ * raised 1808 → 1809, measured 1809 (2026-12-01, #1586): `mcp/src/recipe-target.ts`, the one rule a
+ * recipe step is checked and shown by on the surface served, doors included.
+ * raised 1809 → 1813, measured 1813 (2026-12-02, a native form post answered a text file): the
+ * four modules named on `MIGRATE_CEILING`; the web role adds none of its own.
+ * raised 1813 → 1815, measured 1815 (2026-12-02, #1620): the one on `SERVING_ROLE_CEILING`,
+ * `auth/src/session-events.ts`, and `pwa/src/push-session.ts`, the listener `installWebPush`
+ * registers so a push device ends with the sign-in that subscribed it.
+ * raised 1815 → 1817, measured 1817 (2026-12-07, main merged into next): next's two, `schema/src/error-docs.ts` (the one `errorDocsUrl` builder) and
+ * `jobs/src/settle-result.ts` (a completion's result kept with its `onSettled` debt).
  */
-export const WEB_ROLE_CEILING = 1801;
+export const WEB_ROLE_CEILING = 1817;

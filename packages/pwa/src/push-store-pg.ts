@@ -4,31 +4,67 @@
 // a log is the one to run.
 
 import type { PgExecutor } from '@ultimat3/core';
+import { PwaPushEndpointHeldError } from './errors';
 import type { PushSubscriptionRecord } from './push';
 import type { PushSubscriptionStore } from './push-store';
 import { assertSubscriber } from './push-store';
 
-/** A re-subscribe moves the endpoint to this actor and its new keys; `created_at` stays first. */
+/**
+ * The holder's re-subscribe updates its keys, locale, zone and session — the device now belongs to
+ * the sign-in that re-subscribed it; `created_at` stays first. The
+ * `where` makes a row another actor holds a conflict that writes NOTHING and returns no row — the
+ * refusal decided by the statement itself, under the row lock, never by a read before it.
+ */
 const SQL_PUSH_SAVE = `
 insert into x_push_subscriptions
-  (endpoint, actor_id, p256dh, auth, locale, time_zone, expiration_time, created_at)
-values ($1, $2, $3, $4, $5, $6, $7, $8)
+  (endpoint, actor_id, p256dh, auth, locale, time_zone, expiration_time, created_at, session_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 on conflict (endpoint) do update set
-  actor_id = excluded.actor_id, p256dh = excluded.p256dh, auth = excluded.auth,
+  p256dh = excluded.p256dh, auth = excluded.auth,
   locale = excluded.locale, time_zone = excluded.time_zone,
-  expiration_time = excluded.expiration_time
+  expiration_time = excluded.expiration_time, session_id = excluded.session_id
+where x_push_subscriptions.actor_id = excluded.actor_id
+returning endpoint
 `;
 
 /** `collate "C"`: the memory store orders by code point, and one order is the contract. */
 const SQL_PUSH_LIST = `
-select endpoint, actor_id, p256dh, auth, locale, time_zone, expiration_time, created_at
+select endpoint, actor_id, p256dh, auth, locale, time_zone, expiration_time, created_at, session_id
 from x_push_subscriptions where actor_id = $1 order by endpoint collate "C"
 `;
 
-/** `$2` null deletes whoever holds it — the sender's 404/410; an unsubscribe names its owner. */
+/** `$2` null deletes whoever holds it; an unsubscribe names its owner. */
 const SQL_PUSH_REMOVE = `
 delete from x_push_subscriptions
 where endpoint = $1 and ($2::text is null or actor_id = $2)
+returning endpoint
+`;
+
+/** The row as the sender read it: a re-subscribe in between changed keys or expiry, and it stays. */
+const SQL_PUSH_REMOVE_EXACT = `
+delete from x_push_subscriptions
+where endpoint = $1 and actor_id = $2 and p256dh = $3 and auth = $4
+  and expiration_time is not distinct from $5
+returning endpoint
+`;
+
+/**
+ * A sign-in's end (`PushSessionEnd`): `$2` the ended session, or `$3` the one kept (`null` none).
+ * A row with no session goes with either — it belongs to no sign-in, so nothing narrower finds it.
+ */
+const SQL_PUSH_REMOVE_FOR_SESSION = `
+delete from x_push_subscriptions
+where actor_id = $1
+  and (session_id is null
+    or ($2::text is not null and session_id = $2)
+    or ($2::text is null and ($3::text is null or session_id <> $3)))
+returning endpoint
+`;
+
+/** A rotated session: the same sign-in under a new id keeps its devices. */
+const SQL_PUSH_MOVE_SESSION = `
+update x_push_subscriptions set session_id = $3
+where actor_id = $1 and session_id = $2
 returning endpoint
 `;
 
@@ -41,6 +77,7 @@ interface PushDbRow {
   readonly time_zone: string;
   readonly expiration_time: number | string | null;
   readonly created_at: Date | string;
+  readonly session_id: string | null;
 }
 
 const fromRow = (row: PushDbRow): PushSubscriptionRecord => ({
@@ -49,6 +86,8 @@ const fromRow = (row: PushDbRow): PushSubscriptionRecord => ({
   locale: row.locale,
   timeZone: row.time_zone,
   actorId: row.actor_id,
+  // Absent, never `null`, as `pushSubscribe` writes a record with no session.
+  ...(typeof row.session_id === 'string' ? { sessionId: row.session_id } : {}),
   // `bigint` arrives as a string from some drivers; it is epoch milliseconds either way.
   expirationTime: row.expiration_time === null ? null : Number(row.expiration_time),
   createdAt: (row.created_at instanceof Date ? row.created_at : new Date(row.created_at)).getTime(),
@@ -66,7 +105,7 @@ export function postgresPushSubscriptionStore(
   return {
     async save(record) {
       assertSubscriber(record);
-      await executor.query(SQL_PUSH_SAVE, [
+      const written = await executor.query(SQL_PUSH_SAVE, [
         record.endpoint,
         record.actorId,
         record.keys.p256dh,
@@ -75,7 +114,9 @@ export function postgresPushSubscriptionStore(
         record.timeZone,
         record.expirationTime,
         new Date(record.createdAt),
+        record.sessionId ?? null,
       ]);
+      if (written.length === 0) throw new PwaPushEndpointHeldError();
     },
     async listFor(actorId) {
       return (await executor.query<PushDbRow>(SQL_PUSH_LIST, [actorId])).map(fromRow);
@@ -83,6 +124,27 @@ export function postgresPushSubscriptionStore(
     async remove(endpoint, actorId) {
       const rows = await executor.query(SQL_PUSH_REMOVE, [endpoint, actorId ?? null]);
       return rows.length > 0;
+    },
+    async removeExact({ endpoint, actorId, keys, expirationTime }) {
+      const rows = await executor.query(SQL_PUSH_REMOVE_EXACT, [
+        endpoint,
+        actorId,
+        keys.p256dh,
+        keys.auth,
+        expirationTime,
+      ]);
+      return rows.length > 0;
+    },
+    async removeForSession(end) {
+      const rows = await executor.query(SQL_PUSH_REMOVE_FOR_SESSION, [
+        end.actorId,
+        'sessionId' in end ? end.sessionId : null,
+        'sessionId' in end ? null : end.keepSessionId,
+      ]);
+      return rows.length;
+    },
+    async moveSession(actorId, from, to) {
+      return (await executor.query(SQL_PUSH_MOVE_SESSION, [actorId, from, to])).length;
     },
   };
 }

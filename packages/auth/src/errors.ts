@@ -46,6 +46,7 @@ export const AUTH_OWNED_ERROR_CODES = [
   'X_AUTH_GRANTS_UNSUPPORTED',
   'X_PASSKEY_LABEL_INVALID',
   'X_PASSKEY_RENAME_UNSUPPORTED',
+  'X_AUTH_USER_IDS_TOO_MANY',
 ] as const;
 
 /**
@@ -116,6 +117,7 @@ export const AUTH_ERROR_TITLES: Readonly<Record<AuthOwnedErrorCode, string>> = {
   X_AUTH_GRANTS_UNSUPPORTED: "the authorization server's store cannot list a subject's live grants",
   X_PASSKEY_LABEL_INVALID: 'the passkey label is not one a person can read back',
   X_PASSKEY_RENAME_UNSUPPORTED: 'the auth adapter cannot rename a passkey',
+  X_AUTH_USER_IDS_TOO_MANY: 'more user ids were asked for in one read than findUsersByIds accepts',
 };
 
 // Registered unconditionally, in one call: a second package claiming a code auth owns has to fail

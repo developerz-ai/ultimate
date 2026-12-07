@@ -80,6 +80,22 @@ describe('query({ etag: true }) over HTTP', () => {
     expect(theirs.headers.get('etag')).not.toBe(mine);
   });
 
+  test('a validator for one input never matches another input, even over the same bytes', async () => {
+    const server = serve(feed(), reader('u1'));
+    const at = (search: string, etag?: string) =>
+      server.fetch(
+        new Request(`http://dev.test/_x/query/feed${search}`, {
+          headers: etag === undefined ? {} : { 'if-none-match': etag },
+        }),
+      );
+    const first = await at('?project=a');
+    const mine = first.headers.get('etag') ?? '';
+    const other = await at('?project=b', mine);
+    expect(other.status).toBe(200);
+    expect(other.headers.get('etag')).not.toBe(mine);
+    expect((await at('?project=a', mine)).status).toBe(304);
+  });
+
   test('a denied caller holding a valid validator gets 403, never 304', async () => {
     const etag = (await get(serve(feed(), reader('u1')))).headers.get('etag') ?? '';
     const denied = await get(serve(feed(), stranger('u1')), etag);

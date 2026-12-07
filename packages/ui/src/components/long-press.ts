@@ -1,6 +1,7 @@
 // A touch press held still long enough is a long press: on a board card it ticks the card's
-// selection box, the touch form of a click on it. Pure over an injected timer, so a test holds and
-// lifts a finger with no clock; the binder that wires it to pointer events is `bindLongPress`.
+// selection box, the touch form of a click on it; on a table row it calls `onRowLongPress`. Pure over
+// an injected timer, so a test holds and lifts a finger with no clock; the binder that wires it to
+// pointer events is `bindLongPress`. Both are on the barrel, for an app's own surface.
 
 import { DRAG_THRESHOLD_PX, type DragPoint } from '../drag/pointer-drag';
 

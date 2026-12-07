@@ -4,7 +4,7 @@
 
 Every component and every token, projected from source. Import all of it from `@ultimat3/ui`.
 
-101 components: `Accordion` · `Alert` · `AppShell` · `AsyncRegion` · `Avatar` · `Badge` · `BarChart` · `Board` · `BottomNav` · `Breadcrumb` · `BulkBar` · `Button` · `Calendar` · `Card` · `ChartFrame` · `Checkbox` · `CodeBlock` · `Combobox` · `CommandPalette` · `ConfirmDialog` · `Container` · `CopyButton` · `DataTable` · `DatePicker` · `DateRangePicker` · `DateTime` · `DescriptionList` · `Dialog` · `DiffView` · `Divider` · `DonutChart` · `Drawer` · `Dropzone` · `EmptyState` · `ErrorState` · `Field` · `FileInput` · `Form` · `Gauge` · `Grid` · `HeatStrip` · `Icon` · `IconButton` · `Image` · `InfiniteScroll` · `InlineBar` · `Input` · `JsonView` · `Kbd` · `LineChart` · `AreaChart` · `Link` · `LiveIndicator` · `LocaleSwitcher` · `LogViewer` · `Markdown` · `Menu` · `Meter` · `Money` · `MotionToggle` · `NavList` · `PageHeader` · `Pagination` · `Popover` · `PullToRefresh` · `QrCode` · `Radio` · `RelativeTime` · `SearchableSelect` · `SearchableSelectChips` · `SearchableSelectNative` · `Section` · `Select` · `ShortcutSheet` · `Skeleton` · `Slider` · `SortableList` · `Sparkline` · `Spinner` · `SplitPane` · `Stack` · `StatTile` · `Stepper` · `Switch` · `Table` · `Tabs` · `TerminalView` · `Text` · `Textarea` · `ThemeToggle` · `TimeRangePicker` · `Timeline` · `ToastRegion` · `Toast` · `Toaster` · `Toolbar` · `Tooltip` · `Tree` · `VirtualList` · `TreeLinkNode` · `TreeSelectNode`
+102 components: `Accordion` · `Alert` · `AppShell` · `AsyncRegion` · `Avatar` · `Badge` · `BarChart` · `Board` · `BottomNav` · `Breadcrumb` · `BulkBar` · `Button` · `Calendar` · `Card` · `ChartFrame` · `Checkbox` · `CodeBlock` · `Combobox` · `CommandPalette` · `ConfirmDialog` · `Container` · `CopyButton` · `DataTable` · `DatePicker` · `DateRangePicker` · `DateTime` · `DescriptionList` · `Dialog` · `DiffView` · `Divider` · `DonutChart` · `Drawer` · `Dropzone` · `EmptyState` · `ErrorState` · `Field` · `FileInput` · `Form` · `Gauge` · `Grid` · `HeatStrip` · `Icon` · `IconButton` · `Image` · `InfiniteScroll` · `InlineBar` · `Input` · `JsonView` · `Kbd` · `LineChart` · `AreaChart` · `Link` · `LiveIndicator` · `LocaleSwitcher` · `LogViewer` · `Markdown` · `Menu` · `Meter` · `Money` · `MotionToggle` · `NativePopover` · `NavList` · `PageHeader` · `Pagination` · `Popover` · `PullToRefresh` · `QrCode` · `Radio` · `RelativeTime` · `SearchableSelect` · `SearchableSelectChips` · `SearchableSelectNative` · `Section` · `Select` · `ShortcutSheet` · `Skeleton` · `Slider` · `SortableList` · `Sparkline` · `Spinner` · `SplitPane` · `Stack` · `StatTile` · `Stepper` · `Switch` · `Table` · `Tabs` · `TerminalView` · `Text` · `Textarea` · `ThemeToggle` · `TimeRangePicker` · `Timeline` · `ToastRegion` · `Toast` · `Toaster` · `Toolbar` · `Tooltip` · `Tree` · `VirtualList` · `TreeLinkNode` · `TreeSelectNode`
 
 ## Vocabulary
 
@@ -343,6 +343,8 @@ A destructive confirmation, the one way: a trigger that opens a modal `<dialog>`
 | `id` | `string` | — |  |
 | `class` | `string` | — |  |
 | `action` | `string` | — |  |
+| `formId` | `string` | — | The inner form's `id`. A control outside the dialog — the ticked rows of a table — joins the form with `form="<formId>"`, so a selected batch is confirmed on the page it was selected on. With `action` the form posts natively and those controls go with the post; with `onConfirm` nothing posts natively: the submit handler cancels the browser's POST and `onConfirm` receives their values in its `FormData`. |
+| `reload` | `boolean` | — | Post as a full document load (`data-x-reload` on the form), for a result that must reload. Only where the form posts natively: with `onConfirm` an island runs the act and nothing submits, so there is no load to ask for. |
 | `onConfirm` | `(data: FormData) => Promise<string \| undefined>` | — |  |
 
 ### Container
@@ -397,6 +399,7 @@ Data-driven table: sortable headers, cursor pagination, and the four states a re
 | `onSortChange` | `((sort: SortState \| undefined) => void)` | — | Callback sorting. Never beside `sortHrefFor` — the type refuses the pair. |
 | `onFirst` | `(() => void)` | — | Back to the first page: the pager's "First" button. Pass it only past the first page. |
 | `selection` | `ListSelection<Row>` | — | Row selection — declared on each mode, the same in both: a native checkbox per row posting its `rowKey` under `selection.name`, a tick-all box in the header (callback mode), and a `BulkBar` holding `selection.actions` under the table. Set for the table's life: a table does not grow a column mid-render. |
+| `onRowLongPress` | `((row: Row) => void)` | — | A finger held still on a row (`LONG_PRESS_MS`), bound as a `Board` card's long press is: touch only, never a short tap, a drag or a mouse; the lift's own click is swallowed, a keyboard click never is. Read when the press fires, with the row as it is then. Set for the table's life. |
 | `hrefFor` | `(cursor: string, direction: 'next' \| 'prev') => string` | — | Link paging: the URL of the page a cursor names, handed to `<Pagination hrefFor>`. |
 | `sortHrefFor` | `((sort: SortState \| undefined) => string)` | — | Link sorting: the URL of the list under the NEXT sort state of a header's cycle (`undefined` is "unsorted"). Absent, a sortable header is plain text — never a button with no handler. |
 | `firstHref` | `string` | — | The first page's URL, for the pager's "First" anchor — `listUrl().firstHref`. |
@@ -637,7 +640,9 @@ Form shell. Owns the one thing every form needs and always forgets: a top-of-for
 | `invalidField` | `string` | — | The `name` of the control a failed submit should send the reader to — `form.firstInvalidField()`. Focused in preference to the summary: the summary describes the problem, the control is where it is fixed, and leaving the user on the summary strands them one Tab away from nothing. |
 | `busy` | `boolean` | — | A submit is in flight — `form.pending()`. Suppresses the submit outright, so a double submit is refused HERE and not only on whatever control happened to be clicked: Enter in a text field submits a form with no button involved at all. |
 | `gap` | `SpaceStep` | — |  |
+| `id` | `string` | — | The form's `id`: controls outside it join it with `form="<id>"`. |
 | `method` | `'get' \| 'post'` | — |  |
+| `reload` | `boolean` | — | Submit as a full document load, never through the client router: `data-x-reload`. For a post whose result must reload the page, not swap it in. |
 | `action` | `string` | — |  |
 | `novalidate` | `boolean` | — |  |
 | `class` | `string` | — |  |
@@ -772,10 +777,13 @@ Single-line text control. No `type="number"` convenience wrapper: numeric input 
 | `size` | `Size` | — |  |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |
+| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `autocomplete` | `string` | — |  |
 | `inputmode` | `'text' \| 'numeric' \| 'decimal' \| 'tel' \| 'email' \| 'url' \| 'search'` | — |  |
 | `maxlength` | `number` | — |  |
+| `minlength` | `number` | — | The native `minlength`: the browser stops a post whose value is shorter. Only a value a person typed is checked, and an empty one is not: pair it with `required` to refuse a blank field. |
+| `pattern` | `string` | — | The native `pattern`: a regular expression the whole value must match before the post. The browser applies it to `text`, `search`, `url`, `tel`, `email` and `password` only; `date`, `time` and `datetime-local` ignore it. An empty value is not checked, as with `minlength`. |
 | `prefix` | `JSX.Element` | — | Non-interactive adornments; keep them icons or units, never controls. |
 | `suffix` | `JSX.Element` | — |  |
 | `class` | `string` | — |  |
@@ -964,6 +972,20 @@ The page-wide motion pause, WCAG 2.2.2: one control that stops every animation o
 |---|---|---|---|
 | `class` | `string` | — |  |
 
+### NativePopover
+
+A panel under a button with no script: the platform `popover`, opened by `popovertarget`, closed by the browser on Esc and a press outside, so it costs a page no island (a switcher, an account menu). `Popover` is the controlled one, for a panel whose content is client state. An engine with no popovers shows the panel in flow, always open: its content stays reachable.
+
+| Prop | Type | Required | Notes |
+|---|---|---|---|
+| `trigger` | `JSX.Element` | yes | What the button shows. Text in it is the button's name. |
+| `triggerLabel` | `string` | — | Already-translated button name, for a trigger with no text of its own (an avatar, a glyph). |
+| `label` | `string` | yes | Already-translated accessible name for the open panel. |
+| `children` | `JSX.Element` | yes |  |
+| `id` | `string` | — | The panel's id, unique in the document. Generated when left out. |
+| `align` | `'start' \| 'end'` | — | Which inline edge of the button the panel lines up with, where the engine can anchor it. |
+| `class` | `string` | — |  |
+
 ### NavList
 
 The ways around an app: links only (a command is `Menu`'s), in groups, one marked current by `currentOf` — the longest href covering the page. Server-rendered and scriptless; a collapsible group is a `<details>`, open when it holds the current page.  Renders lists, not a `<nav>`: it sits in `AppShell`'s sidebar, which is already the navigation landmark, and a second one inside it would announce the same region twice.
@@ -1010,7 +1032,7 @@ Cursor-first pagination — the only shape a Postgres-backed list should use; nu
 
 ### Popover
 
-Non-modal anchored panel. Positioning is CSS-only (a relatively positioned anchor plus logical insets and auto-margin centring), so there is no measure/reflow loop and the panel mirrors under `dir="rtl"` — `rtl-sheets.test.ts` holds that.
+Non-modal anchored panel, controlled: it needs a hydrated island. `NativePopover` is the scriptless one, for a panel whose content is no client state. Positioning is CSS-only (a relatively positioned anchor plus logical insets and auto-margin centring), so there is no measure/reflow loop and the panel mirrors under `dir="rtl"` — `rtl-sheets.test.ts` holds that.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
@@ -1036,11 +1058,11 @@ Pull down at the top of a list to refresh it — the gesture an installed app ha
 
 ### QrCode
 
-A QR code of one short value — a link's short URL, a join code — as static SVG from the pure-TypeScript encoder in `qr-encode.ts` / `qr-matrix.ts`. No QR library: a route's JS budget counts raw minified bytes, and one `<rect>` per dark module costs nothing to hydrate, so the server-rendered shell IS the code. Versions 1-3 only (42 bytes); longer is `X_UI_QR_CAPACITY`.
+A QR code of one short value — a short URL, a join code, an authenticator setup URI — as static SVG from the pure-TypeScript encoder in `qr-encode.ts` / `qr-matrix.ts`. No QR library: one `<rect>` per dark module costs nothing to hydrate, so the server-rendered shell IS the code. Versions 1-10 only (213 bytes); longer is `X_UI_QR_CAPACITY`.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
-| `value` | `string` | yes | What the code encodes — a short URL, at most 42 UTF-8 bytes. Longer throws. |
+| `value` | `string` | yes | What the code encodes — a short URL or a setup URI, at most 213 UTF-8 bytes. Longer throws. |
 | `label` | `string` | yes | The accessible name, already translated — say what scanning it does, not "QR code". |
 | `quietZone` | `number` | — | Light modules on every side. Default 4, the minimum a scanner needs to find the finders. |
 | `class` | `string` | — |  |
@@ -1167,7 +1189,7 @@ Native <select>. Deliberately not a custom listbox: the platform control wins on
 
 ### ShortcutSheet
 
-The page's keyboard legend: a `Dialog` listing every row every island registered, opened by `?` — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with scripting off (a shortcut needs a listener) and never offered where nothing hovers: a phone.
+The page's keyboard legend: a `Dialog` listing every row every island registered, opened by `?` — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with scripting off (a shortcut needs a listener) and never offered where the primary pointer is a finger: a phone.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
@@ -1391,8 +1413,10 @@ Multi-line text control. `field-sizing: content` grows the box natively where su
 | `rows` | `number` | — |  |
 | `required` | `boolean` | — |  |
 | `disabled` | `boolean` | — |  |
+| `autofocus` | `boolean` | — | Focus here when the page loads or a dialog opens (`showModal()`, a modal route): the first field of a form whose first focusable thing is not where typing starts. At most one per scope: the document, a dialog or a popover. |
 | `readonly` | `boolean` | — |  |
 | `maxlength` | `number` | — |  |
+| `minlength` | `number` | — | The native `minlength`: the browser stops a post whose value is shorter. Only a value a person typed is checked, and an empty one is not: pair it with `required` to refuse a blank field. |
 | `autoGrow` | `boolean` | — |  |
 | `class` | `string` | — |  |
 | `aria-label` | `string` | — |  |

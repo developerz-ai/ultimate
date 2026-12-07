@@ -189,7 +189,8 @@ describe('unit · x test --workers is bounded by the ceiling it documents', () =
     const summary = (testCommand.spec.flags ?? []).find((flag) => flag.name === 'workers')?.summary;
     expect(summary).not.toContain('CPUs - 1');
     expect(summary).toContain(`max ${WORKER_CEILING}`);
-    expect(summary).toContain(`of a ${BUDGET_RULE} budget, at most one per core`);
+    expect(summary).toContain(BUDGET_RULE);
+    expect(summary).toContain('min(cores');
     expect(summary).not.toContain('min(4 GiB');
     const plenty = { ULTIMATE_TEST_MEMORY_BUDGET: '1024g' };
     expect(defaultWorkers(4, 1, plenty)).toBe(4);

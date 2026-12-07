@@ -260,6 +260,12 @@ describe('the request itself', () => {
     expect(packumentUrl('@ultimat3/core')).toBe('https://registry.npmjs.org/@ultimat3%2fcore');
   });
 
+  test('every slash in a package name is escaped for the packument path', () => {
+    expect(packumentUrl('@ultimat3/core/extra')).toBe(
+      'https://registry.npmjs.org/@ultimat3%2fcore%2fextra',
+    );
+  });
+
   test('a request that never answers aborts on the timeout, as unreachable', async () => {
     const signals: AbortSignal[] = [];
     // Answers only when aborted, which is what a hung connection does — so this passes only while

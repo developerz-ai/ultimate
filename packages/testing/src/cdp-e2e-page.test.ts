@@ -154,6 +154,58 @@ describe('cdpE2eTab', () => {
     expect((thrown as { cause?: string }).cause).toContain('no element');
   });
 
+  test('click hands the selector to the page as data, whatever characters it holds', async () => {
+    const expressions: string[] = [];
+    const connection: CdpConnection = {
+      send(method, params): Promise<CdpResult> {
+        if (method === 'Target.createTarget') return Promise.resolve({ result: { targetId: 't' } });
+        if (method === 'Target.attachToTarget') {
+          return Promise.resolve({ result: { sessionId: 's' } });
+        }
+        if (method === 'Runtime.evaluate') {
+          expressions.push(String((params as { expression?: unknown } | undefined)?.expression));
+          return Promise.resolve({ result: { result: { value: true } } });
+        }
+        return Promise.resolve({ result: {} });
+      },
+      once: () => Promise.resolve(true),
+      on: () => () => undefined,
+      close: () => undefined,
+    };
+    const page = tabOn(connection);
+    const hostile = '</script>\u2028\u2029';
+    const selectors = ['#plain', `[data-x="a'b"]`, '"); globalThis.pwned = 1; ("', 'a\\"\u2028b'];
+
+    for (const selector of [...selectors, hostile]) {
+      expressions.length = 0;
+      await page.click(selector);
+      expect(expressions).toHaveLength(1);
+      const expression = expressions[0] ?? '';
+      // Generated source must not carry the three characters JSON leaves raw, even though CDP
+      // evaluates an expression rather than parsing HTML.
+      expect(expression).not.toContain('<');
+      expect(expression).not.toContain('\u2028');
+      expect(expression).not.toContain('\u2029');
+      if (selector === hostile) expect(expression).toContain('\\u003c');
+      const asked: string[] = [];
+      const document = {
+        querySelector: (given: string) => {
+          asked.push(given);
+          return { click: () => undefined };
+        },
+      };
+      // Runs the exact expression the page would: the selector must arrive intact and nothing else
+      // may run.
+      const ran = new Function('document', 'source', 'return eval(source)')(
+        document,
+        expressions[0],
+      );
+      expect(ran).toBe(true);
+      expect(asked).toEqual([selector]);
+    }
+    expect((globalThis as { pwned?: unknown }).pwned).toBeUndefined();
+  });
+
   test('offline() is the session’s switch, forwarded — never a page-only condition', async () => {
     const { connection } = fakeConnection();
     const recorded: boolean[] = [];
@@ -178,30 +230,6 @@ describe('cdpE2eTab', () => {
       ['Emulation.setScriptExecutionDisabled', true, 'session-1'],
       ['Emulation.setScriptExecutionDisabled', false, 'session-1'],
     ]);
-  });
-
-  test('pointerClick moves, presses and releases at the element centre; a missing one refuses', async () => {
-    const box =
-      '(() => { const el = document.querySelector("#go"); if (!el) return null; const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()';
-    const { connection, calls } = fakeConnection({ [`Runtime.evaluate:${box}`]: value([40, 12]) });
-    const page = tabOn(connection);
-    await page.pointerClick('#go');
-    expect(
-      calls
-        .filter((call) => call.method === 'Input.dispatchMouseEvent')
-        .map((call) => [
-          call.params['type'],
-          call.params['x'],
-          call.params['y'],
-          call.params['button'],
-        ]),
-    ).toEqual([
-      ['mouseMoved', 40, 12, 'none'],
-      ['mousePressed', 40, 12, 'left'],
-      ['mouseReleased', 40, 12, 'left'],
-    ]);
-    const thrown = await page.pointerClick('#missing').catch((error: unknown) => error);
-    expect((thrown as { code?: string }).code).toBe('X_CDP_CALL_FAILED');
   });
 
   test('touchDrag is one finger: touch on once, a start, every step, an end — trusted input', async () => {

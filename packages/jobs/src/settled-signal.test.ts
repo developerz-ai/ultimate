@@ -4,6 +4,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, frozenClock, useContext } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import type { DbClient } from '@ultimat3/db';
 import { pgliteClient, raw, withTransaction } from '@ultimat3/db';
 import { memoryJobDriver } from './driver-memory';
@@ -147,7 +148,7 @@ describe('onSettled has a ceiling of its own', () => {
     const started = performance.now();
     // A tick that stays hung fails this test at its own timeout.
     await drive(hanging(seen, 20));
-    expect(performance.now() - started).toBeLessThan(300);
+    expect(performance.now() - started).toBeLessThan(paced(300));
     expect(seen.aborted).toBe(true);
     expect(seen.code).toBe('X_JOB_TIMEOUT');
     // The hook's own knob: `timeout` is the attempt's, and raising it would not have helped.

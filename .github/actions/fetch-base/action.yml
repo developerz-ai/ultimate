@@ -17,7 +17,9 @@ runs:
       run: |
         base=refs/heads/main
         if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-          base="$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)"
+          # The first parent, read in full: `| head` under pipefail can SIGPIPE the writer (exit 141).
+          base="$(git cat-file -p HEAD | sed -n 's/^parent //p')"
+          base="${base%%$'\n'*}"
           if [ -z "$base" ]; then
             echo "::error title=No base::HEAD names no parent, so this pull request's base is unknown. fix: check out the pull request's merge commit (actions/checkout's default for pull_request)"
             exit 1

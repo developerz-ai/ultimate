@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a directory to a file.
 import { join } from 'node:path';
-import { groupIslands, islandGroups, routeIslandReferences } from './island-groups';
+import { groupIslands, islandGroups, routeIslandReferences, SHARED_MODULES } from './island-groups';
 import { processRoot } from './process-root-fixture';
 
 const LIKE = 'apps/web/app/posts/[id]/like.island.tsx';
@@ -109,6 +109,26 @@ export default function Page() { return <main><Like /><Badge n={1} /><Summary />
     await write(POST, `const Like = island({ src: './like.island.tsx' }); <<<\n`);
     const references = await routeIslandReferences(ROOT, new Set([LIKE]));
     expect(references.get(POST)).toEqual(new Set([LIKE]));
+  });
+
+  // A frame every page renders declares its islands once, from the app root: which routes render
+  // them is not in the source, so they share one key — grouped with each other, as they were when
+  // every page named both, and with no island a single page declares.
+  test('a shared module’s rooted islands are one group, apart from every page’s own', async () => {
+    const PALETTE = 'apps/web/shared/palette.island.tsx';
+    const TOASTS = 'apps/web/shared/toasts.island.tsx';
+    await write(
+      'apps/web/shared/frame.tsx',
+      `island({ src: '~/apps/web/shared/palette.island.tsx' });\nisland({ src: '~/apps/web/shared/toasts.island.tsx' });\n`,
+    );
+    await write(
+      'apps/web/shared/frame.test.tsx',
+      `island({ src: '~/apps/web/shared/ghost.island.tsx' });\n`,
+    );
+    await write(FEED_PAGE, `island({ src: './feed.island.tsx' });\n`);
+    const references = await routeIslandReferences(ROOT, new Set([PALETTE, TOASTS, FEED]));
+    expect(references.get(SHARED_MODULES)).toEqual(new Set([PALETTE, TOASTS]));
+    expect(await islandGroups(ROOT, [FEED, PALETTE, TOASTS])).toEqual([[PALETTE, TOASTS], [FEED]]);
   });
 
   test('islandGroups reads the app and partitions it in one call', async () => {

@@ -11,6 +11,7 @@ import {
   rotateSession,
   sessionCookie,
 } from './session';
+import { endUserSessions } from './session-events';
 
 /**
  * The fields whose change invalidates whatever the current cookie was issued under. `roles`,
@@ -73,10 +74,7 @@ export async function updatePrivileges(
   // change must not leave the lifted cookies it was made to kill alive because of that refusal.
   let sessionsRevoked = 0;
   if (credentialChanged) {
-    sessionsRevoked =
-      own === undefined
-        ? await auth.adapter.deleteSessionsForUser(userId)
-        : await auth.adapter.deleteOtherSessions(userId, own.id);
+    sessionsRevoked = await endUserSessions(auth.adapter, userId, own?.id ?? null);
   }
   const issued =
     own !== undefined && auth.sessions.policy.rotateOnPrivilegeChange
@@ -86,7 +84,7 @@ export async function updatePrivileges(
   // under the old password too. The early sweep stays — it is what still runs when rotation
   // refuses a session that is already gone — and this one keeps only the replacement.
   if (credentialChanged && own !== undefined) {
-    sessionsRevoked += await auth.adapter.deleteOtherSessions(userId, issued?.session.id ?? own.id);
+    sessionsRevoked += await endUserSessions(auth.adapter, userId, issued?.session.id ?? own.id);
   }
   if (issued === undefined) return { user, changed, sessionsRevoked };
   return {

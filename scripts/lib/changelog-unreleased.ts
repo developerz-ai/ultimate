@@ -1,9 +1,10 @@
 // `changelog-check`'s UNRELEASED-ENTRY rule: a change to shipped `packages/*/src` code (not a test,
-// not a README) adds at least one `[Unreleased]` line to CHANGELOG.md, compared against where the
-// branch left `origin/main`. The 31.28.0 release PR (#1153) was refused at the last step with
+// not a README) adds a `.changes/*.md` fragment (`changelog-fragments.ts`) or at least one
+// `[Unreleased]` line to CHANGELOG.md, compared against where the branch left `origin/main`. The 31.28.0 release PR (#1153) was refused at the last step with
 // `X_CHANGELOG_HIGHLIGHTS_MISSING` because the PRs before it shipped code and wrote no line.
 
 import { CHANGELOG_PATH } from './changelog-format';
+import { CHANGES_DIR, isFragment } from './changelog-fragments';
 import { parseChangelog, UNRELEASED } from './changelog-sections';
 import { CHANGELOG_DIR } from './changelog-store';
 import type { Finding } from './log';
@@ -61,8 +62,7 @@ export interface UnreleasedInput {
   readonly labels: readonly string[];
 }
 
-export const UNRELEASED_FIX =
-  "git diff --name-only origin/main -- 'packages/*/src'   # then add a line under ## [Unreleased] in CHANGELOG.md (### Added, ### Changed or ### Fixed) saying what a user of those packages sees; a change no user sees takes the label instead: gh pr edit --add-label no-changelog, then push again (the label is read from the run's event)";
+export const UNRELEASED_FIX = `git diff --name-only origin/main -- 'packages/*/src'   # then add ${CHANGES_DIR}/<issue>-<slug>.md: "### Added", "### Changed" or "### Fixed", a blank line, then "- " and what a user of those packages sees; a change no user sees takes the label instead: gh pr edit --add-label no-changelog, then push again (the label is read from the run's event)`;
 
 /** The one finding this rule makes, or `undefined` when the change owes no line or wrote one. */
 export function unreleasedGap(input: UnreleasedInput): Finding | undefined {
@@ -79,12 +79,13 @@ export function unreleasedGap(input: UnreleasedInput): Finding | undefined {
   if (input.added.some(isReleaseNotes)) return undefined;
   const shipped = input.changed.filter(isShippedSource);
   if (shipped.length === 0) return undefined;
+  if (input.added.some(isFragment)) return undefined;
   if (addedUnreleasedEntries(input.baseIndex, input.headIndex).length > 0) return undefined;
   const named = shipped.slice(0, 5).join(', ');
   const more = shipped.length > 5 ? ` and ${String(shipped.length - 5)} more` : '';
   return {
     code: 'X_CHANGELOG_UNRELEASED_EMPTY',
-    cause: `this change edits shipped source (${named}${more}) and adds no line under ## [Unreleased] in ${CHANGELOG_PATH}, so the release that ships it has nothing to say about it — the 31.28.0 release PR was refused for exactly that (X_CHANGELOG_HIGHLIGHTS_MISSING)`,
+    cause: `this change edits shipped source (${named}${more}) and adds no ${CHANGES_DIR}/ fragment and no line under ## [Unreleased] in ${CHANGELOG_PATH}, so the release that ships it has nothing to say about it — the 31.28.0 release PR was refused for exactly that (X_CHANGELOG_HIGHLIGHTS_MISSING)`,
     fix: UNRELEASED_FIX,
     at: CHANGELOG_PATH,
   };

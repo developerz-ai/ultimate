@@ -123,10 +123,10 @@ export const remoteTagProbe =
   };
 
 /**
- * `@ultimat3/core` -> `@ultimat3%2fcore`. Only the separator is escaped: that is the path npm's own
- * client builds, and `encodeURIComponent` on the whole name would escape the `@` too.
+ * `@ultimat3/core` -> `@ultimat3%2fcore`. Every separator is escaped, as npm's own client builds;
+ * `encodeURIComponent` on the whole name would escape the `@` too.
  */
-export const packumentUrl = (name: string): string => `${REGISTRY}/${name.replace('/', '%2f')}`;
+export const packumentUrl = (name: string): string => `${REGISTRY}/${name.replaceAll('/', '%2f')}`;
 
 /** 27th, not 27nd. The ordinal is what makes the cost of a missing bootstrap legible. */
 export function ordinalLabel(n: number): string {

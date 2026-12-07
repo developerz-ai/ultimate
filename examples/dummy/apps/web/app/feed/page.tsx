@@ -265,11 +265,21 @@ export const config = defineRoute({
   // into view (`inView`) and the rows that arrive together start one beat apart (`stagger`), both
   // over `animate` on the motion tokens, so a stilled page shows every row at rest. Raised
   // 214.7kb → 220.5kb.
-  // measured: 226028 B (2026-11-28; x build --target static, against 225,123) — why: every island that
-  // builds an error carries core's registry, which now derives an error's docs link per code
-  // (`errorDocsUrl`, a framework code only) and treats `docs` as optional — about +120 B in each —
-  // with the rest of the growth from the merged 31.53.0 runtime. Raised 220.5kb → 220.8kb.
-  budget: { js: '220.8kb' },
+  // measured: 226471 B (2026-11-30; x build --target static) — why: the client router +210 B
+  // (32,797 → 33,007): a modal route's focus passes over an element the dialog does not display,
+  // and the island's `Input` / `Textarea` take `autofocus`; the feed island +~400 B for
+  // `useHotkeys`' modal rule (`modalOpen`: no shortcut fires under a dialog) and the shortcut
+  // sheet's primary-pointer query, and `modalOnPath` (a modal dialog inside a shadow root).
+  // Raised 220.5kb → 221.5kb.
+  // measured: 226829 B (2026-11-30; x build --target static) — why: the client router +358 B for a
+  // modal route's focus past a disabled fieldset, a nested dialog's [autofocus] and a hidden image
+  // map area. Raised 221.5kb → 222kb.
+  // measured: 227333 B (2026-11-30; CI x build --target static). why: the client router reserves
+  // the declared modal skeleton dimensions while its destination loads. Raised 222kb to 223kb.
+  // measured: 228,420 B (2026-12-07; x build --target static) — why: main merged into next: main's
+  // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
+  // contracts every island that builds an error carries. Raised 223kb → 224kb.
+  budget: { js: '224kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

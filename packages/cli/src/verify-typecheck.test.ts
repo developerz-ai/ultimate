@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { exec } from './exec';
+import { TSC_BUILDERS } from './heavy-weights';
 import { typecheckArgs, usesProjectReferences } from './verify-typecheck';
 
 const TSC = join(import.meta.dir, '../../../node_modules/.bin/tsc');
@@ -37,7 +38,24 @@ describe('unit · the typecheck step cannot be fooled by an old mtime (#450)', (
       await Bun.write(join(root, 'tsconfig.json'), '{ "include": ["src"] }');
       expect(await usesProjectReferences(root)).toBe(false);
       await Bun.write(join(root, 'tsconfig.json'), '// solution\n{ "references": [] }');
+      // No TypeScript installed: the flag is not known to exist, so `-b` runs plain.
       expect(await typecheckArgs(root, 'tsc')).toEqual(['tsc', '-b', '--pretty', 'false']);
+      // TypeScript 7 installed: `-b` is bounded to TSC_BUILDERS concurrent projects.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"7.0.2"}');
+      expect(await typecheckArgs(root, 'tsc')).toEqual([
+        'tsc',
+        '-b',
+        '--builders',
+        String(TSC_BUILDERS),
+        '--pretty',
+        'false',
+      ]);
+      // An explicit `typecheckBin: "tsc"` backed by TypeScript 5, which refuses `--builders`.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"5.9.3"}');
+      expect(await typecheckArgs(root, 'tsc')).toEqual(['tsc', '-b', '--pretty', 'false']);
+      // A `typecheckBin` of another name runs as written, whatever is installed.
+      await Bun.write(join(root, 'node_modules/typescript/package.json'), '{"version":"7.0.2"}');
+      expect(await typecheckArgs(root, 'tsc5')).toEqual(['tsc5', '-b', '--pretty', 'false']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

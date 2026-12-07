@@ -4,6 +4,14 @@
 // header says the "command not found" failure mode is identical everywhere.
 
 import { describe, expect, test } from 'bun:test';
+// why: Bun has no synchronous file write; the observer is a synchronous callback.
+import { writeFileSync } from 'node:fs';
+// why: Bun ships no temp-directory primitive.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
 import { exec } from './exec';
 
 /** Thrown values are read as data: `expect(fn).toThrow(Class)` passes in Bun 1.4.0 on a RETURN. */
@@ -91,4 +99,28 @@ describe('unit · the pid at spawn', () => {
     });
     expect(pids).toEqual([Number(result.stdout.trim())]);
   });
+});
+
+describe('unit · output as it arrives', () => {
+  test('onOutput hears each piece as it is printed, adding up to what the run returns', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ultimate-exec-output-'));
+    try {
+      const heard = { stdout: '', stderr: '' };
+      const ack = join(root, 'heard');
+      // The child waits — bounded, so a regression cannot leave it behind — for the observer to
+      // have heard its first line, and says whether it was heard: a pipe told only at EOF is not.
+      const script = `printf "one\\n"; i=0; while [ ! -e '${ack}' ] && [ $i -lt 300 ]; do sleep 0.01; i=$((i+1)); done; if [ -e '${ack}' ]; then printf "heard\\n" >&2; else printf "unheard\\n" >&2; fi; printf "three"`;
+      const result = await exec(['sh', '-c', script], {
+        cwd: process.cwd(),
+        onOutput: (stream, text) => {
+          heard[stream] += text;
+          if (heard.stdout === 'one\n') writeFileSync(ack, '');
+        },
+      });
+      expect(heard).toEqual({ stdout: 'one\nthree', stderr: 'heard\n' });
+      expect([result.stdout, result.stderr]).toEqual([heard.stdout, heard.stderr]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 10_000);
 });

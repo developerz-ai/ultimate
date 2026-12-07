@@ -10,6 +10,8 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 
 ## [Unreleased]
 
+Pending notes are the files in `.changes/`, one per change.
+
 ### Changed
 
 - **BREAKING — (#1) `@ultimat3/db`: `recountSql` and `recountDriftSql` are no longer exported.** `x db recount` and the counter migration use them inside the package.
@@ -38,11 +40,28 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major �
 - **BREAKING — (#24) `@ultimat3/cli`: an app with no `.claude/kit.json` is `X_KIT_DRIFT`.** It was a warning; `x upgrade` installs the kit in the same hop.
 - **BREAKING — (#25) `@ultimat3/core`: `ERROR_DOCS_URL` is removed, and only framework codes get a default docs link.** `errorDocsUrl(code)` (from `@ultimat3/schema`, re-exported by core), the docs site's page, is the default for a code an `@ultimat3` package registered with `registerErrorCodes(codes, { owner: 'framework' })`, and for `SchemaError`'s own codes. An app's code (`defineError`) or an unregistered one gets no default link and carries `docs` only when its declaration or throw site sets one; `RemoteActionError` keeps an absolute `http(s)` link the server sent. A string that is not an `X_SCREAMING_SNAKE` code never becomes a URL path: `errorDocsUrl` answers the `/error-codes/` index. So `UltimateError.docs`, `ErrorCodeDescriptor.docs`, `ErrorReport.docs`, `ProblemDocument.docs`, `SchemaError.docs` and `x errors explain`'s `docs` are `string | undefined`. Types: `CORE_ERROR_CODES` holds `ErrorCodeDeclaration`s (no `docs`), not descriptors; `UltimateErrorJSON`, `SchemaErrorJSON`, `ErrorFacts` and `ErrorExplanation` type `docs` as optional, and so does `@ultimat3/ui`'s `errorParts` answer, whose `ErrorState` shows no link without one.
 - **BREAKING — (#26) `@ultimat3/testing`: `paced` and `TEST_PACE_ENV` are no longer re-exported.** Import them from `@ultimat3/core/test-pace`, the only path (deprecated on the testing path since 31.54.0).
+- `x verify` sizes its parallel work against the shared memory budget and cgroup limit, reducing contention when builds and tests run together.
+
+### Fixed
+
+- The development database panel handles long quoted SQL input without regex backtracking stalls.
 
 ## Releases
 
 | Version | Date | Summary |
 |---|---|---|
+| [31.63.2](docs/changelog/31.63.2.md) | 2026-12-03 | A native MCP client that registers `http://localhost/callback` signs in on whatever port it binds: the authorization server matches an `http://localhost` `redirect_uri` on any port, as it does for `127.0.0.1` and `[::1]`. |
+| [31.63.1](docs/changelog/31.63.1.md) | 2026-12-03 | A native client that binds an ephemeral port signs in: the authorization server matches an `http://127.0.0.1` or `http://[::1]` `redirect_uri` on any port (RFC 8252 §7.3). |
+| [31.63.0](docs/changelog/31.63.0.md) | 2026-12-02 | **A push device belongs to the sign-in that made it:** `pushSubscribe()` records the session of a cookie sign-in (an actor with no session stores none), and signing out, revoking a session or disabling the account removes that session's devices through `@ultimat3/auth`'s new `onSessionEvent`; a rotation moves them. |
+| [31.62.0](docs/changelog/31.62.0.md) | 2026-12-02 | **A split surface can answer an unlocated call with the app's own refusal:** `split.miss` on a `'meta-split'` surface is asked when `{ resource, action }` locates nothing the caller can see; returning keeps the hidden not-found, a thrown coded error becomes the answer. |
+| [31.61.1](docs/changelog/31.61.1.md) | 2026-12-02 | **Validators are per request:** a declared read's ETag now hashes the request target as well as the actor and the body, so a validator for one input never revalidates another. |
+| [31.61.0](docs/changelog/31.61.0.md) | 2026-12-02 | **Server code hears channel events:** `subscribeChannelEvents` and `nextChannelEvent` in `@ultimat3/realtime/server` read a channel on the bus the boot installed, from any process, at most once. |
+| [31.60.0](docs/changelog/31.60.0.md) | 2026-12-01 | **An app's own statement can carry the session:** `verifySessionWithUser` takes the app's read, so the session, its user and the app's own rows (the memberships an actor is built from) arrive in one statement; `SESSION_WITH_USER_COLUMNS` and `sessionWithUserOf` are the select list and mapper the builtin adapter uses. |
+| [31.59.0](docs/changelog/31.59.0.md) | 2026-12-01 | **A row-secure transaction joins again:** since 31.58.0, a statement sent inside an open transaction through a client held from before it (an auth adapter's, say) queued behind that transaction on the embedded database until the request timed out; it joins the transaction again, as in 31.57.0. |
+| [31.58.0](docs/changelog/31.58.0.md) | 2026-12-01 | **Row security sends fewer statements:** a plain `select` the typed repository generated, sent outside a transaction, whose every table the client can prove has row security off (no CTE, no app function) goes alone (1 statement, was 4); a read that may reach a protected table, and every raw `sql` read, is framed in 3 (was 4); and a root transaction sends its settings with its `BEGIN`, as one statement. The skip assumes row security and the tenant settings' defaults change only through `x db migrate`: row security enabled by hand, or `x.tenant` / `x.cross` preset by hand on a role or database, needs a restart of the serving roles. |
+| [31.57.0](docs/changelog/31.57.0.md) | 2026-12-01 | **Fewer statements per write:** a filtered write of an entity with an app-only rule judges that rule only when its patch sets a column the rule reads, so such a write by primary key that sets none is one statement (a non-keyed `updateWhereReturning` still counts its rows); and `holdKey` / `holdKeys` take a transaction-scoped lock in the caller's transaction with no savepoint. |
+| [31.56.0](docs/changelog/31.56.0.md) | 2026-11-30 | **A shared frame declares its island once:** `island({ src: '~/apps/web/shared/…' })` resolves from the app root on every route, and the frame's islands build together; an over-budget page whose islands were built apart now names `islands: { sharedChunks: true }` in its fix. |
+| [31.55.0](docs/changelog/31.55.0.md) | 2026-11-29 | **Scraping holds its browser under load:** `localBrowser` and `remoteBrowser` no longer ride Bun's WebSocket client, which misread intact frames and dropped live browsers — `remoteBrowser` uses the package's own validated socket, `localBrowser` a pipe (raw `cdpConnect` still uses Bun's `WebSocket`). |
 | [31.54.0](docs/changelog/31.54.0.md) | 2026-11-29 | **Tests at the machine's pace, in every tier:** `@ultimat3/core/test-pace` gives any package's tests the pace `x verify` measures, and the slow suites now declare paced deadlines instead of fixed ones. |
 | [31.53.1](docs/changelog/31.53.1.md) | 2026-11-29 | **Safer agent kit:** the kit's `audit` agent never runs a reviewed branch's tests outside a sandbox that shares nothing with the host, and the `feature` skill merges only on every required check and review passed on the verified head. |
 | [31.53.0](docs/changelog/31.53.0.md) | 2026-11-28 | **Motion, ours:** `@ultimat3/ui/motion` is one WAAPI engine on the token scale — springs as CSS `linear()`, `Presence`, `layout()` (FLIP), `stagger`, `inView`, `frameLoop` — with a page-wide `MotionToggle` pause and no runtime dependency. |

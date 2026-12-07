@@ -35,7 +35,7 @@ name: ultimate-dev
 # scripts/test-services-shape.test.ts; Dependabot's docker-compose ecosystem moves tag and digest.
 services:
   db:
-    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     # wal_level=logical is what the replicator decodes; a server started on the default `replica`
     # answers ROLE=replicator with X_REPLICATION_FAILED at preflight, not at the first change.
     command: >
@@ -55,7 +55,7 @@ services:
   events:
     # 2.11 is the floor, not a preference: presence is a JetStream KV bucket, and batch direct get
     # plus per-message TTL landed there. An older server is X_TRANSPORT_PROTOCOL on the first dial.
-    image: nats:2.15-alpine@sha256:ac8f88a6494bffc2c2a5289a0ca61cb28a9145c11ba5677cf24265d07f46d8d4
+    image: nats:2.15-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     command: ['-js', '-m', '8222']
     ports: ['127.0.0.1:4222:4222', '127.0.0.1:8222:8222']
 
@@ -66,7 +66,7 @@ services:
   # `auto` unless told — so the gateway's region IS `auto`, and an app that sets no S3_REGION
   # works. :9001 is its web console. Why this server: docs/history/test-services.md.
   storage:
-    image: versity/versitygw:v1.10.0@sha256:89cad13cc981986ee284cbafea4613f9533ce6fd5f37a2c96c4c4fb8adb3a316
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
     environment:
       VGW_BACKEND: posix
       VGW_BACKEND_ARG: /data

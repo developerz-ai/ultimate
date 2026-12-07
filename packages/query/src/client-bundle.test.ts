@@ -90,8 +90,14 @@ describe('@ultimat3/query/client in a browser', () => {
   // constructor now derives `docs` from `errorDocsUrl` on read, which every client graph carries.
   // measured: 16,294 B (2026-11-29, Bun 1.4.4), 16,264 at the last raise. why: +30 B, errorDocsUrl validates the code before building the path (PR #1406):
   // a `..` code escaped `/errors/`. The ceiling moves by the measured growth: 16,265 + 30.
-  test('stays under 16.3 kB minified (16,294 B as of 2026-11-29)', async () => {
+  // measured: 16,199 B (2026-12-02, Bun 1.4.4), 16,182 at the last raise. why: +17 B, core's
+  // `reviveWireDates` adds a terminal `__proto__` check as defense in depth for the existing
+  // traversal guard. This is a stated raise, not a new budget: the ceiling
+  // moves by the measured growth, 16,186 + 17.
+  // measured: 16,311 B (2026-12-07, Bun 1.4.4), main merged into next: next's 16,294 plus main's
+  // +17 B for `reviveWireDates` above. The ceiling moves by the measured growth: 16,295 + 17.
+  test('stays under 16.4 kB minified (16,311 B as of 2026-12-07)', async () => {
     const { bytes } = await build(true);
-    expect(bytes).toBeLessThan(16_295);
+    expect(bytes).toBeLessThan(16_312);
   }, 60_000);
 });

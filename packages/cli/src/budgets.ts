@@ -26,6 +26,7 @@ import {
   SCRIPT_TAG,
   SRC_ATTR,
 } from './budgets-scan';
+import { splitBuildHint } from './budgets-split-hint';
 import { builtUnmeasuredFinding } from './budgets-unmeasured';
 import type { Finding } from './output';
 import type { UnmeasuredRoute } from './static-report';
@@ -115,10 +116,16 @@ const KB = 1024;
  * whole kb, so the raise is the smallest that clears) and the comment `bun run budget-raises`
  * reads above it. The other way out stays beside it — a raise is axiom 9's to allow, not to force.
  */
-function exceededJsFix(url: string, file: string | undefined, bytes: number): string {
+function exceededJsFix(url: string, file: string | undefined, bytes: number, hint = ''): string {
   const where = file ?? `the file declaring ${url}`;
   const kb = Math.ceil(bytes / KB);
-  return `edit ${where} — set budget: { js: '${String(kb)}kb' } with // measured: ${String(bytes)} B (x build --target static) — why: <the function it buys> directly above it, then x manifest (${MANIFEST_FILE} carries the budget); or x routes --json for the chain and move the heavy import behind hydrate: 'interaction'`;
+  return `edit ${where} — set budget: { js: '${String(kb)}kb' } with // measured: ${String(bytes)} B (x build --target static) — why: <the function it buys> directly above it, then x manifest (${MANIFEST_FILE} carries the budget); or x routes --json for the chain and move the heavy import behind hydrate: 'interaction'${hint}`;
+}
+
+/** What `checkBudgets` knows of the app beyond its manifest. */
+export interface BudgetCheckOptions {
+  /** `islands.sharedChunks` from `app.config.ts`: on, there is no split build left to suggest. */
+  readonly sharedChunks?: boolean | undefined;
 }
 
 /**
@@ -199,6 +206,7 @@ export function checkBudgets(
   stats: BuildStats | undefined,
   unmeasured: readonly UnmeasuredRoute[] = [],
   fileOf: RouteFileOf = declaredFileOf,
+  options: BudgetCheckOptions = {},
 ): readonly Finding[] {
   const byPath = new Map((stats?.routes ?? []).map((route) => [route.path, route]));
   // Routes no build can weigh by construction (`UnmeasuredRoute.weighable`): printed by the step,
@@ -227,7 +235,12 @@ export function checkBudgets(
       findings.push({
         code: 'X_BUDGET_EXCEEDED',
         cause: `${route.url} ships ${formatBytes(measured.jsBytes)} of JS (minified, uncompressed) over a ${formatBytes(js)} budget via ${chainOf(measured)}${chargedClause(measured.charged, measured.inlineJsBytes)}`,
-        fix: exceededJsFix(route.url, file, measured.jsBytes),
+        fix: exceededJsFix(
+          route.url,
+          file,
+          measured.jsBytes,
+          splitBuildHint(measured.charged, options.sharedChunks === true),
+        ),
         docs: errorDocsUrl('X_BUDGET_EXCEEDED'),
         ...(file === undefined ? {} : { at: file }),
         ...(charged === undefined ? {} : { meta: charged }),

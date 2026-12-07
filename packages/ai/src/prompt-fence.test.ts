@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { definePrompt, promptHash, resetPrompts } from './prompt';
-import { promptFences } from './prompt-fence';
+import { neutraliseFenced, promptFences } from './prompt-fence';
 
 afterEach(() => {
   resetPrompts();
@@ -173,5 +173,78 @@ describe('a closer is broken whatever follows its name', () => {
     expect(promptHash({ id: fenced.id, version: fenced.version, template: fenced.template })).toBe(
       fenced.hash,
     );
+  });
+});
+
+describe('a fence name is literal data in the closer pattern', () => {
+  test('a fence name with dots stays literal in a rendered prompt', () => {
+    // A `.` in a name is data, not a wildcard: without escaping, `postXbody` would be broken too.
+    const template = '<post.body>\n{{value}}\n</post.body>';
+    const prompt = definePrompt<{ value: string }>({
+      id: 'fence.dotted-name',
+      version: '1',
+      template,
+    });
+    const rendered = prompt.render({ value: 'keep </postXbody> and </post.body> inside' });
+    expect(rendered).toContain(String.raw`keep </postXbody> and <\/post.body> inside`);
+    expect(rendered).toContain('\n</post.body>');
+  });
+
+  test('every regex metacharacter in a fence name is matched literally', () => {
+    // Template names cannot contain most metacharacters, but a caller of the neutraliser can name
+    // any fence: none of these characters may become a pattern operator.
+    const name = String.raw`a\b.c$d^e*f+g(h)i[j]k{l}m|n?o=p!q:r`;
+    const value = 'x</' + name + '>y';
+    expect(neutraliseFenced(value, [{ start: 0, end: value.length }], [name])).toBe(
+      'x<\\/' + name + '>y',
+    );
+  });
+
+  test('a pipe in a name does not introduce alternatives', () => {
+    const value = '</left|right> </left> </right>';
+    expect(neutraliseFenced(value, [{ start: 0, end: value.length }], ['left|right'])).toBe(
+      '<\\/left|right> </left> </right>',
+    );
+  });
+
+  test('a fenced value containing backslashes stays literal inside the fence boundary', () => {
+    // `<\/document>` is the shape neutralisation writes; a value with its own backslash must not
+    // cancel that escape and leave a live closer behind.
+    const template = '<document>\n{{value}}\n</document>';
+    const prompt = definePrompt<{ value: string }>({
+      id: 'fence.backslash',
+      version: '1',
+      template,
+    });
+    const value = String.raw`C:\path\to</document> and <\/document>`;
+    const rendered = prompt.render({ value });
+    expect(rendered.match(/<\s*\/\s*document(?![\w.-])/gi)).toHaveLength(1);
+    expect(rendered).toContain(String.raw`C:\path\to<\/document> and <\/document>`);
+    expect(rendered).toContain('\n</document>');
+  });
+
+  test('ordinary backslash text and every other framing behaviour are unchanged', () => {
+    const rendered = fenced.render({
+      title: String.raw`C:\path\to`,
+      body: 'plain',
+      locale: String.raw`D:\docs\x`,
+    });
+    expect(rendered.startsWith('Summarise. Locale `' + String.raw`D:\docs\x` + '`.')).toBe(true);
+    expect(inside(rendered, 'post_title')).toBe('\n' + String.raw`C:\path\to` + '\n');
+    expect(inside(rendered, 'post_body')).toBe('\nplain\n');
+    expect(fenced.template).toBe(
+      [
+        'Summarise. Locale `{{locale}}`.',
+        '<post_title>',
+        '{{title}}',
+        '</post_title>',
+        '<post_body>',
+        '{{body}}',
+        '</post_body>',
+        '## Rules',
+        '- be terse',
+      ].join('\n'),
+    );
+    expect(fenced.hash).toBe('1fd31c9b894a2aefd5d7a79513ee7e1b');
   });
 });

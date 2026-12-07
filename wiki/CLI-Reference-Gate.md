@@ -42,8 +42,12 @@ config, a catalog) runs every test.
 | `drift-input` | `packages/db/**`, `apps/*/clients/**`, `openapi.json`, any module importing `@ultimat3/entity` and everything it imports | every step |
 | `root-config` · `deleted` · `unknown` · `outside` | a root file, any `app.config.ts`, a vanished module, another directory, a path outside the app | every step |
 
-**`As of 22.7`** — the width is a memory budget (`max(2.75 GiB, 25% of RAM)` at 1.25 GiB a worker — no fixed 4 GiB cap since 2026-11-07,
-at most one per core, printed on the step line; `ULTIMATE_TEST_MEMORY_BUDGET` /
+**`As of 2026-11-29`** — the width is `min(cpu, memory)` read from the cgroup (CPU quota,
+`memory.max`; the machine's figures only when unlimited). On a CI runner (`mode=ci`): every core
+and the whole memory limit less 704 MiB. Elsewhere: cores less one for the parent, and the cgroup
+cap less 2.5 GiB up to 16 GiB (no cap: 50% of RAM up to 10 GiB) less 704 MiB. Either way over each
+suite's MEASURED p95 worker peak (1.25 GiB, 1.75 isolated, until measured), re-planned per batch against live free memory, printed up front with the limit it read
+and the gate's peak at the end; `ULTIMATE_TEST_MEMORY_BUDGET` /
 `ULTIMATE_TEST_MAX_WORKERS` override, `--workers` wins), shared machine-wide across concurrent runs,
 and test files are NOT isolated unless `--isolate` or `x.verify.json` `"isolate": true` says so →
 [Testing](Testing#memory-width-and-isolation). `--shard i/n` (with `--only unit|contract|live|job|e2e`)
@@ -59,7 +63,7 @@ below on `--workers` and batching describe 22.6 and earlier where they differ.
 |---|---|
 | `steps` | steps this repo may never report as skipped (`X_VERIFY_SUITE_VANISHED`) |
 | `coverage` | `{ "lines", "funcs", "why"?, "exclude"?: [{ "glob", "why" }] }` — the `unit` step's floor for the app's whole source tree (`X_COVERAGE_BELOW_FLOOR`, `X_COVERAGE_FLOOR_UNSTATED`, `X_COVERAGE_FLOOR_STALE`) → [Testing](Testing#coverage). `x doctor` prints every `exclude` |
-| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline. Default 8 minutes for the six suites, 5 otherwise; past it, `X_VERIFY_STEP_TIMEOUT`, its processes killed |
+| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, written for pace 1 and multiplied by the measured runner pace like the defaults. Default 8 minutes for the six suites, 5 otherwise; every result is capped at 2^31 - 1 ms, so its timer remains finite. Past it, `X_VERIFY_STEP_TIMEOUT` kills its processes |
 | `localOnly` | `{ "<step>": "<why>" }` — steps a `CI` run leaves out, each why in a line and `data.localOnly`; run locally and by `--only`. An unknown step or empty why is a `manifest`-step problem |
 | `exercise` | `{ "unprovenMax"?: <0–1>, "statementsMax"?: <whole ≥ 1> }` — what the `exercise` step's pass may leave unproven, and statements per call (`X_EXERCISE_UNPROVEN_ABOVE_FLOOR`, `X_STATEMENTS_OVER_BUDGET`); absent, a warning → [`x exercise`](#x-exercise), `As of 31.16.0` |
 | `isolate` · `typecheckBin` · `agentsMdMaxBytes` | a fresh global per test file · the `tsc`-compatible binary · the `AGENTS.md` byte budget |
@@ -157,9 +161,10 @@ gate's `e2e` step does, `As of 2026-11`: in an app root with a browser (`CHROME_
 device zone `America/Los_Angeles` — before, `x test e2e` never opened a browser and every
 browser-backed case skipped. With no browser both skip those cases alike, and under
 `E2E_BROWSER_REQUIRED=1` those cases refuse instead of skipping, in both. The default width is
-a memory budget, `As of 2026-11-07`: `max(2.75 GiB, 25% of RAM)` (`BUDGET_RULE`) at 1.25 GiB a worker
-(`WORKER_BYTES`, `GATE_BUDGET_FLOOR` and `GATE_BUDGET_SHARE` in
-`packages/cli/src/test-workers.ts`), at most one per core — the paragraph under `x verify` above.
+`min(cpu, memory)`, `As of 2026-11-29`: the memory side is `BUDGET_RULE` of the cgroup or machine
+limit over the suite's measured p95 worker peak (`worker-peaks.ts`; `WORKER_BYTES`, `ISOLATED_WORKER_BYTES` isolated, until measured),
+the cpu side the quota or the cores less one for the parent off CI (`packages/cli/src/test-workers.ts`)
+— the paragraph under `x verify` above.
 **No fixed ceiling of 8**: it held a 12-core box with 30 GB free to 8. `--workers` accepts 1 to
 64 on both `x verify` and `x test`; an explicit width is the caller's call and is not held to memory.
 
@@ -237,15 +242,19 @@ $ x verify --json
 ```
 
 A finding is `code`, `cause`, `fix`, and optionally `docs`, `at` and `meta`. `at` is the
-path an agent opens — a file, or the stuck test file for a timed-out step — and is absent
-when there is no such path. `meta` is structured facts behind `cause`, never the only home of
+path to open for that finding and is absent when no file is implicated.
+`meta` is structured facts behind `cause`, never the only home of
 one: an unmeasured budget carries its route in `meta.route` (`X_BUDGET_UNMEASURED` — `at` names
 the file that declares it), while `X_BUDGET_EXCEEDED` carries what the bytes were charged as
 (`meta.jsBytes`, `meta.charged`, `meta.inlineJsBytes`) and spells the route in `cause`.
-`X_VERIFY_STEP_TIMEOUT`
-carries `meta.step`, `meta.deadlineMs`, `meta.killed: [{pid, command}]` and
-`meta.inFlight: [{command, files, workers, stuck}]`; `at` is the stuck test file when
-one could be named, and the failed step's `output` is the tail of what the killed run had printed.
+`X_VERIFY_STEP_TIMEOUT` carries `meta.step`, `meta.deadlineMs`, the pace-1
+`meta.declaredMs`, optional `meta.pace` and `meta.capped`, `meta.killed: [{pid, command}]`, and
+`meta.inFlight: [{command, files, workers, stuck, interrupted?}]`. The timeout names the step,
+not a file in `at`. `interrupted` identifies files still running when the gate stopped their
+workers (a worker that crashed on its own before the stop is not one); `stuck` is a serial run's
+last printed file. Even before the first batch finishes, such a path is only a lead for investigating a
+possible hang. Look for a separate `X_TEST_FAILED` finding and its `at` for a reported test
+failure, which can be in the same file.
 
 Errors: `X_VERIFY_FAILED` (with the failing step names), plus each step's own code.
 
@@ -431,7 +440,8 @@ has an entity on a table. A role left out is in `data.rolesNotPlayed[]`, `{ dril
 one line naming `X_FRAMEWORK_SCHEMA_UNAPPLIED` (`one-wait-line`), and answer `/readyz` 200 once
 migrate has run (`serves-after-migrate`). `ULTIMATE_SCHEMA_WAIT_MS` is inherited: `0` — refuse at
 once — turns it red. Its evidence is `evidence.rollout.roles[]`, each
-`{ role, exit, ready, waitLines, logTail }`.
+`{ role, exit, ready, readyz?, waitLines, logTail }`: `readyz` (`{ status, body }`) only on a role that
+stayed up but unready, whose failing checks and last coded log line `serves-after-migrate` names.
 
 Thresholds come from the app: the request deadline (`@ultimat3/http`'s default, 30 s, because
 `configureHttp` is runtime code the CLI does not run), `drain.deadlineMs` plus
@@ -463,7 +473,7 @@ x test [unit|contract|live|job|e2e|eval] [--filter path[,path…]] [--allow-empt
 | `--filter` | string | — | only files whose path contains this substring — or ANY of several, comma-separated (`--filter apps/web/app/billing/,apps/web/app/case/`), in one run. An empty item (`a,,b`) is refused: `''` matches every path |
 | `--allow-empty` | boolean | off | a selection that matches no test file exits **0**, spawns nothing, and says so (`no test file matches … — 0 test file(s) ran`, `data.files: 0`, `data.empty: true`) instead of `X_TEST_NO_FILES`. For a runner that computes the selection; a hand-typed typo stays red without it |
 | `--sample` | string | — | run at most N files of the selection, deterministically. A fast signal for the eval loop — **never a gate** |
-| `--workers` | string | one per 1.25 GiB of a `max(2.75 GiB, 25% of RAM)` budget, at most one per core (the gate's width) | worker count, 1 to 64; each worker gets its own template-cloned database |
+| `--workers` | string | `min(cpu, memory)` over the measured worker peak: on a CI runner every core and the whole memory limit less 704 MiB; elsewhere cores less one, and the cgroup cap less 2.5 GiB (no cap: half of RAM up to 10 GiB) less 704 MiB (the gate's width) | worker count, 1 to 64; each worker gets its own template-cloned database |
 | `--affected` | boolean | off | narrow the selection to the tests the diff can break: in an app root, by import closure (the files `x affected` reports as `data.tests`); elsewhere, the workspaces the diff touches and everything that depends on them. `--base`/`--dirty` without it are refused, not ignored |
 | `--base` | string | `origin/HEAD`'s branch | the ref to diff against, merge-base (`<base>...HEAD`). Unset: `origin/HEAD`'s target, else `origin/main`, else local `main` — `x affected`'s default. Needs `--affected` |
 | `--dirty` | boolean | off | union the working tree in — uncommitted and untracked. Needs `--affected` |
