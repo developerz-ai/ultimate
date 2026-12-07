@@ -107,6 +107,8 @@ export class McpSplitInvalidError extends UltimateError {
 /**
  * The right action, the wrong dispatcher. Names the dispatcher that runs it; nothing ran.
  * `demanded`: the app's `stricter` hook sent THIS call to the stricter door, by its arguments.
+ * `fields`: the caller's envelope fields the right door takes (a tenant `project`), carried into
+ * the call the fix names — without them following it literally is refused by that door's schema.
  */
 export class McpWrongToolError extends UltimateError {
   readonly useTool: string;
@@ -117,8 +119,9 @@ export class McpWrongToolError extends UltimateError {
     called: string;
     useTool: string;
     demanded?: boolean;
+    fields?: Readonly<Record<string, string>>;
   }) {
-    const call = `${input.useTool}({ resource: "${input.resource}", action: "${input.action}", params })`;
+    const call = `${input.useTool}({ ${fieldsText(input.fields ?? {})}resource: "${input.resource}", action: "${input.action}", params })`;
     const subject =
       input.demanded === true
         ? `this call of ${input.resource}.${input.action}`
@@ -245,6 +248,20 @@ function retryWith(input: {
     live: true,
     confirmed_by_user: true,
   };
+}
+
+/**
+ * Envelope fields as the start of a call's argument list: each echoed as the caller sent it, or by
+ * its name alone (shorthand for the same value) where `echoedEnvelope` keeps the value out — a
+ * name the framework redacts, or fields too large to hand back.
+ */
+function fieldsText(fields: Readonly<Record<string, string>>): string {
+  const echoed = echoedEnvelope(fields);
+  return Object.keys(fields)
+    .map((name) =>
+      Object.hasOwn(echoed, name) ? `${name}: ${JSON.stringify(echoed[name])}, ` : `${name}, `,
+    )
+    .join('');
 }
 
 /** A `delete_resource` commit (`live: true`) without the user's approval. Nothing ran. */

@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { resetJobDriver } from '@ultimat3/jobs/adapter';
 import type { AdminApp } from '../admin';
+import { adminRouteMeta, JOBS_REFRESH_SECONDS } from '../route-config';
 import { ask, jobsAdmin, type Seeded, seedQueue } from './jobs-fixture';
 
 let admin: AdminApp;
@@ -38,7 +39,15 @@ describe('the overview', () => {
     }
     expect(page).toMatch(/data-stat="dead"[^>]*>1</);
     expect(page).toMatch(/data-stat="workers"[^>]*>1</);
-    expect(page).toContain('http-equiv="refresh"');
+    // The refresh is the route's head metadata (#1627), never a tag in the screen's body.
+    expect(page).not.toContain('http-equiv="refresh"');
+    const overview = admin.routes.find((route) => route.view === 'jobs');
+    if (overview === undefined) return expect.unreachable('the admin mounts a jobs overview');
+    expect(adminRouteMeta(overview)()).toMatchObject({
+      refresh: { seconds: JOBS_REFRESH_SECONDS },
+    });
+    const list = admin.routes.find((route) => route.view === 'list');
+    expect(list === undefined ? {} : adminRouteMeta(list)()).not.toHaveProperty('refresh');
     // Each tile is a link to the list it counts.
     expect(page).toContain('href="/ops/jobs/runs?scope=dead"');
   });

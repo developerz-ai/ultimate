@@ -67,7 +67,14 @@ export async function splitCall(
     host.refuse(
       id,
       action,
-      new McpWrongToolError({ resource, action, called: name, useTool: use, demanded }),
+      new McpWrongToolError({
+        resource,
+        action,
+        called: name,
+        useTool: use,
+        demanded,
+        fields: fieldsOf(meta.split, use, args),
+      }),
       caller,
     );
   const hooked = meta.split?.stricter !== undefined;

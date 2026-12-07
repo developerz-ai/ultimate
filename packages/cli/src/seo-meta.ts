@@ -53,6 +53,51 @@ const reasonFor = (entry: RouteEntry): UnresolvedReason | undefined => {
   return undefined;
 };
 
+export interface ReadSiteMetaOptions {
+  /**
+   * Also read a no-params route with a `load` whose `meta` reads none of its data: such a `meta`
+   * says the same of every request, so its `robots` holds without running `load`. The sitemap
+   * asks (#1615: a load route's `noindex` was listed); the gate does not, so what it validates
+   * stays what it always was.
+   */
+  readonly dataFree?: boolean;
+}
+
+/**
+ * A load route's `meta`, called with data that records any read instead of holding any:
+ * `undefined` when `meta` read its data or threw, which leaves the route unresolved as before.
+ * `load` never runs. The wrapper's own status read is a `WeakMap` lookup by identity, no trap.
+ */
+async function dataFreeMeta(
+  entry: RouteEntry,
+  ctx: { readonly url: string; readonly params: Record<string, string> },
+): Promise<RouteRecord['meta'] | undefined> {
+  let read = false;
+  const touched =
+    <T>(answer: T) =>
+    (): T => {
+      read = true;
+      return answer;
+    };
+  const data = new Proxy(
+    {},
+    {
+      get: touched(undefined),
+      has: touched(false),
+      ownKeys: touched([]),
+      getOwnPropertyDescriptor: touched(undefined),
+      getPrototypeOf: touched(null),
+    },
+  );
+  try {
+    const meta = await entry.config.meta(metaContextFor(ctx, data));
+    return read ? undefined : meta;
+  } catch {
+    // A throw from a `meta` handed no data is not this route's defect: at a request it has data.
+    return undefined;
+  }
+}
+
 /**
  * Read every `site/` route's metadata, without rendering and without touching a database.
  *
@@ -74,7 +119,10 @@ export async function scanSiteMeta(root: string): Promise<SiteMetaScan> {
  * the half worth pinning is which routes are reachable and what happens when one throws, and
  * neither of those is a fact about globbing a directory.
  */
-export async function readSiteMeta(locale?: string): Promise<SiteMetaScan> {
+export async function readSiteMeta(
+  locale?: string,
+  options: ReadSiteMetaOptions = {},
+): Promise<SiteMetaScan> {
   // In a locale: each `meta` runs as that locale's document would — `ctx.locale`, `t` and the URL
   // are its own — which is what lets a page that is `noindex` in one language say so.
   const scoped = <T>(run: () => Promise<T>): Promise<T> =>
@@ -88,11 +136,25 @@ export async function readSiteMeta(locale?: string): Promise<SiteMetaScan> {
   for (const entry of routeEntries()) {
     if (entry.surface !== 'site') continue;
     const reason = reasonFor(entry);
+    const ctx = { url: `${PROBE_ORIGIN}${pathOf(entry.path)}`, params: {} };
+    const probed =
+      reason === 'declares-load' && options.dataFree === true
+        ? await scoped(() => dataFreeMeta(entry, ctx))
+        : undefined;
+    if (probed !== undefined) {
+      records.push({
+        path: entry.path,
+        file: entry.file,
+        surface: 'site',
+        render: entry.config.render,
+        meta: probed,
+      });
+      continue;
+    }
     if (reason !== undefined) {
       unresolved.push({ path: entry.path, file: entry.file, reason });
       continue;
     }
-    const ctx = { url: `${PROBE_ORIGIN}${pathOf(entry.path)}`, params: {} };
     try {
       const meta = await scoped(async () =>
         entry.config.meta(metaContextFor(ctx, await routeDataFor(entry.config, ctx))),

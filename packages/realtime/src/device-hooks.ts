@@ -1,6 +1,6 @@
 // `onOpen` and `onClose` of a device socket, run beside the socket and never in its path: each in
-// a per-socket lane (a close never overtakes its open), as the device's actor, a throw reported and
-// nothing more. With `onClose` declared each socket is also on the ledger, so a node that dies
+// a per-socket lane (a close never overtakes its open, nor a frame its open), as the device's
+// actor, a throw reported and nothing more. With `onClose` declared each socket is also on the ledger, so a node that dies
 // holding sockets still yields their close events, from whichever node leads the next pass.
 
 import type { Actor, Ctx } from '@ultimat3/core';
@@ -61,18 +61,24 @@ export class DeviceHooks {
     return this.#lanes.size;
   }
 
-  opened(data: DeviceWsData): void {
-    const { ledger } = this.#options;
+  /**
+   * Settles once the socket's `onOpen` has (a failure reported, never a rejection): the host runs
+   * the socket's frames behind it, so `onFrame` never reads a socket its `onOpen` has not seen.
+   * With no `onOpen` there is nothing to wait for, and frames never wait on the ledger write.
+   */
+  opened(data: DeviceWsData): Promise<void> {
+    const { ledger, onOpen } = this.#options;
     const record = { ...infoOf(data), actor: recordActor(data.grant.actor) };
-    this.#queue(data.socketId, async () => {
+    const lane = this.#queue(data.socketId, async () => {
       if (ledger !== null) await this.#guard(ledger.opened(record), 'device.ledger');
       await this.#open(infoOf(data), data.grant.actor);
     });
+    return onOpen === undefined ? Promise.resolve() : lane;
   }
 
   closed(data: DeviceWsData, reason: string): void {
     const { ledger } = this.#options;
-    this.#queue(data.socketId, async () => {
+    void this.#queue(data.socketId, async () => {
       if (ledger !== null) await this.#guard(ledger.closed(data.socketId), 'device.ledger');
       await this.#close(infoOf(data), data.grant.actor, reason);
     });
@@ -88,7 +94,7 @@ export class DeviceHooks {
     await Promise.all(
       held().map(async (data) => {
         if (await ledger.keep(data.socketId)) return;
-        if (holds(data.socketId)) this.opened(data);
+        if (holds(data.socketId)) void this.opened(data);
       }),
     );
     for (const record of await ledger.reap()) this.#lost(record);
@@ -96,7 +102,7 @@ export class DeviceHooks {
 
   #lost(record: DeviceRecord): void {
     const { socketId, deviceId, tenant } = record;
-    this.#queue(socketId, () =>
+    void this.#queue(socketId, () =>
       this.#close({ deviceId, socketId, tenant }, actorOfRecord(record.actor), DEVICE_NODE_LOST),
     );
   }
@@ -122,12 +128,13 @@ export class DeviceHooks {
   }
 
   /** Appended to the socket's lane; the lane is forgotten once nothing is queued behind it. */
-  #queue(socketId: string, work: () => Promise<void>): void {
+  #queue(socketId: string, work: () => Promise<void>): Promise<void> {
     const lane = (this.#lanes.get(socketId) ?? Promise.resolve()).then(work);
     this.#lanes.set(socketId, lane);
     void lane.then(() => {
       if (this.#lanes.get(socketId) === lane) this.#lanes.delete(socketId);
     });
+    return lane;
   }
 
   /** A hook or a bus write that fails is reported; the lane, and the socket, go on. */

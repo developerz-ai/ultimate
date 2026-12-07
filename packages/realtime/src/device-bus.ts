@@ -160,13 +160,15 @@ export class DeviceBus {
   /**
    * One frame to one device and its answer. Located first, so a device nobody holds is
    * `X_DEVICE_OFFLINE` at once; a holder that finds no socket says so, and a device that never
-   * answers is `X_DEVICE_REQUEST_TIMEOUT` with its pending entry gone.
+   * answers is `X_DEVICE_REQUEST_TIMEOUT` with its pending entry gone. With `socketId`, only that
+   * socket is handed the frame: the holder answers offline when another one holds the device.
    */
   async request(
     tenant: string,
     deviceId: string,
     frame: JsonValue,
     deadlineMs: number,
+    socketId?: string,
   ): Promise<JsonValue> {
     return await this.#ask(tenant, deviceId, deadlineMs, 'request', (id) => ({
       kind: 'request',
@@ -176,6 +178,7 @@ export class DeviceBus {
       deviceId,
       deadlineMs,
       frame,
+      ...(socketId === undefined ? {} : { socketId }),
     }));
   }
 
