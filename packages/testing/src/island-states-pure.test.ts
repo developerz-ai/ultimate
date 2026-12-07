@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path'; // why: same — Bun.write and import() both take a joined path.
+import { paced } from '@ultimat3/core/test-pace';
 import { assertIslandStatesPure, islandStatesFault, moduleEdges } from './island-states-pure';
 import { testName } from './test-types';
 
@@ -113,6 +114,13 @@ describe(
       );
     });
 
+    test('a default import named "type" is a runtime edge, not a type-only import', () => {
+      expect(islandStatesFault("import type from './settings.island';")).toEqual({
+        kind: 'sibling',
+        specifier: './settings.island',
+      });
+    });
+
     test('an identifier that merely starts with "type" is a value import', () => {
       expect(faultAt("import types from './settings.island';")).toBe('./settings.island');
       expect(faultAt("import typeOf from './settings.island';")).toBe('./settings.island');
@@ -126,6 +134,28 @@ describe(
         { specifier: './a', typeOnly: false },
       ]);
     });
+
+    /**
+     * A rejected line must cost linearly, not quadratically: the old `type\s+` capture and the lazy
+     * body could split the same whitespace in O(n²) ways (50k spaces took ~3.8s, 20k ~620ms). The
+     * bound is generous and paced so a slow machine does not fail on speed alone; what it pins is
+     * the shape, with an old regex failing by seconds rather than milliseconds.
+     */
+    test(
+      'a rejected, unbounded whitespace run stays linear and yields no edges',
+      () => {
+        const source = `export type ${' '.repeat(50_000)}X`;
+        const started = performance.now();
+        const edges = moduleEdges(source);
+        const fault = islandStatesFault(source);
+        const elapsed = performance.now() - started;
+
+        expect(edges).toEqual([]);
+        expect(fault).toBeUndefined();
+        expect(elapsed).toBeLessThan(paced(1_000));
+      },
+      paced(10_000),
+    );
   },
 );
 
