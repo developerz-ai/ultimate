@@ -34,7 +34,7 @@ const Widget = island({ src: './widget.island.tsx' });
  * block, which the HTML spec never prepares as a script, so no browser asks the policy about it.
  */
 const uncovered = (body: string, csp: string): readonly string[] =>
-  [...body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
+  [...body.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script[^>]*>/gi)]
     .filter(([, attrs = '']) => !/\bsrc=/.test(attrs) && !/\btype="[^"]*json"/.test(attrs))
     .map(([, , script = '']) => script)
     .filter((script) => script.length > 0 && !csp.includes(cspHashSource(script)));
@@ -103,5 +103,12 @@ describe('the CSP the web role sends admits the scripts it serves', () => {
     const csp = response.headers.get('content-security-policy') ?? '';
     // A policy computed from the route table would cover this page and block the next deploy's.
     expect(uncovered(await response.text(), csp)).toEqual([]);
+  });
+
+  test('an uncovered script is named even when its tag is mixed case', () => {
+    // HTML tag names are case-insensitive. A case-sensitive matcher would skip this script and
+    // report an empty set, turning a real CSP violation into a green build.
+    const body = '<ScRiPt>unhashed()</ScRiPt>';
+    expect(uncovered(body, "script-src 'self'")).toEqual(['unhashed()']);
   });
 });
