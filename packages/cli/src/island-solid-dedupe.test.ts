@@ -38,6 +38,16 @@ const FAKE_SOLID_MANIFEST = JSON.stringify({
   },
 });
 
+/**
+ * A marker becomes a string literal in generated JS. JSON leaves `<` and the two line separators
+ * raw, so escape all three before splicing the value into the fake module's source text.
+ */
+const fakeSolidSource = (marker: string): string =>
+  `export const createSignal = () => ${JSON.stringify(marker)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029')};\n`;
+
 async function writeFixture(): Promise<void> {
   await rm(ROOT, { recursive: true, force: true });
   await mkdir(join(APP, 'node_modules'), { recursive: true });
@@ -50,10 +60,7 @@ async function writeFixture(): Promise<void> {
     "import { createSignal } from 'solid-js';\nexport const helper = (): unknown => createSignal(0);\n",
   );
   await Bun.write(join(DEP, 'node_modules', 'solid-js', 'package.json'), FAKE_SOLID_MANIFEST);
-  await Bun.write(
-    join(DEP, 'node_modules', 'solid-js', 'index.js'),
-    `export const createSignal = () => ${JSON.stringify(MARKER)};\n`,
-  );
+  await Bun.write(join(DEP, 'node_modules', 'solid-js', 'index.js'), fakeSolidSource(MARKER));
   await Bun.write(
     join(DEP, 'node_modules', 'solid-js', 'web.js'),
     'export const render = () => 0;\n',
@@ -77,6 +84,20 @@ beforeEach(writeFixture);
 
 afterEach(async () => {
   await rm(ROOT, { recursive: true, force: true });
+});
+
+describe('the generated fake solid-js source', () => {
+  test('a hostile marker is escaped, never spliced raw into the module', () => {
+    const hostile = '<img src=x onerror=alert(1)>\u2028\u2029';
+    const source = fakeSolidSource(hostile);
+
+    expect(source).not.toContain('<');
+    expect(source).not.toContain('\u2028');
+    expect(source).not.toContain('\u2029');
+    expect(source).toContain('\\u003c');
+    expect(source).toContain('\\u2028');
+    expect(source).toContain('\\u2029');
+  });
 });
 
 describe('unit · the exports walk', () => {
