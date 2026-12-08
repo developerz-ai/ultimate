@@ -10,167 +10,55 @@
   },
   "runs": [
     {
-      "work": "/tmp/first-hour-Jp6gzy",
-      "resolved": "31.56.0",
+      "work": "/tmp/first-hour-osJ2MM",
+      "resolved": "31.63.2",
       "steps": [
         {
           "name": "scaffold",
           "command": "bun x create-ultimate@latest firsthour --no-git",
-          "ms": 1971,
+          "ms": 1713,
           "status": "ok"
         },
         {
           "name": "setup",
           "command": "bun run setup",
-          "ms": 8529,
-          "status": "ok"
-        },
-        {
-          "name": "verify",
-          "command": "bun run verify --json",
-          "ms": 52564,
-          "status": "ok"
-        },
-        {
-          "name": "first feature",
-          "command": "bun x x g resource note --json",
-          "ms": 790,
-          "status": "ok"
-        },
-        {
-          "name": "feature next steps",
-          "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
-          "ms": 7540,
-          "status": "ok"
-        },
-        {
-          "name": "setup after feature",
-          "command": "bun run setup",
-          "ms": 2446,
-          "status": "ok"
-        },
-        {
-          "name": "verify after feature",
-          "command": "bun run verify --json",
-          "ms": 22973,
-          "status": "ok"
-        }
-      ],
-      "sizes": {
-        "appFiles": 319,
-        "nodeModulesMb": 206,
-        "packages": 108,
-        "homeBytes": 3949,
-        "homeJsBytes": 0,
-        "imageMb": null
-      }
-    },
-    {
-      "work": "/tmp/first-hour-8kofBG",
-      "resolved": "31.56.0",
-      "steps": [
-        {
-          "name": "scaffold",
-          "command": "bun x create-ultimate@latest firsthour --no-git",
-          "ms": 1659,
-          "status": "ok"
-        },
-        {
-          "name": "setup",
-          "command": "bun run setup",
-          "ms": 8353,
-          "status": "ok"
-        },
-        {
-          "name": "verify",
-          "command": "bun run verify --json",
-          "ms": 25454,
-          "status": "ok"
-        },
-        {
-          "name": "first feature",
-          "command": "bun x x g resource note --json",
-          "ms": 824,
-          "status": "ok"
-        },
-        {
-          "name": "feature next steps",
-          "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
-          "ms": 7848,
-          "status": "ok"
-        },
-        {
-          "name": "setup after feature",
-          "command": "bun run setup",
-          "ms": 2544,
-          "status": "ok"
-        },
-        {
-          "name": "verify after feature",
-          "command": "bun run verify --json",
-          "ms": 23932,
-          "status": "ok"
-        }
-      ],
-      "sizes": {
-        "appFiles": 319,
-        "nodeModulesMb": 206,
-        "packages": 108,
-        "homeBytes": 3949,
-        "homeJsBytes": 0,
-        "imageMb": null
-      }
-    },
-    {
-      "work": "/tmp/first-hour-t43nwo",
-      "resolved": "31.56.0",
-      "steps": [
-        {
-          "name": "scaffold",
-          "command": "bun x create-ultimate@latest firsthour --no-git",
-          "ms": 1672,
-          "status": "ok"
-        },
-        {
-          "name": "setup",
-          "command": "bun run setup",
-          "ms": 9124,
-          "status": "ok"
-        },
-        {
-          "name": "verify",
-          "command": "bun run verify --json",
-          "ms": 26733,
-          "status": "ok"
-        },
-        {
-          "name": "first feature",
-          "command": "bun x x g resource note --json",
-          "ms": 807,
-          "status": "ok"
-        },
-        {
-          "name": "feature next steps",
-          "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
           "ms": 7903,
           "status": "ok"
         },
         {
+          "name": "verify",
+          "command": "bun run verify --json",
+          "ms": 45885,
+          "status": "ok"
+        },
+        {
+          "name": "first feature",
+          "command": "bun x x g resource note --json",
+          "ms": 738,
+          "status": "ok"
+        },
+        {
+          "name": "feature next steps",
+          "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
+          "ms": 7180,
+          "status": "ok"
+        },
+        {
           "name": "setup after feature",
           "command": "bun run setup",
-          "ms": 2522,
+          "ms": 2331,
           "status": "ok"
         },
         {
           "name": "verify after feature",
           "command": "bun run verify --json",
-          "ms": 24757,
+          "ms": 22805,
           "status": "ok"
         }
       ],
       "sizes": {
         "appFiles": 319,
-        "nodeModulesMb": 206,
+        "nodeModulesMb": 209,
         "packages": 108,
         "homeBytes": 3949,
         "homeJsBytes": 0,
@@ -178,55 +66,55 @@
       }
     },
     {
-      "work": "/tmp/first-hour-gH5voP",
-      "resolved": "31.56.0",
+      "work": "/tmp/first-hour-6FFPwt",
+      "resolved": "31.63.2",
       "steps": [
         {
           "name": "scaffold",
           "command": "bun x create-ultimate@latest firsthour --no-git",
-          "ms": 1819,
+          "ms": 1553,
           "status": "ok"
         },
         {
           "name": "setup",
           "command": "bun run setup",
-          "ms": 8906,
+          "ms": 8096,
           "status": "ok"
         },
         {
           "name": "verify",
           "command": "bun run verify --json",
-          "ms": 28185,
+          "ms": 24511,
           "status": "ok"
         },
         {
           "name": "first feature",
           "command": "bun x x g resource note --json",
-          "ms": 867,
+          "ms": 752,
           "status": "ok"
         },
         {
           "name": "feature next steps",
           "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
-          "ms": 8242,
+          "ms": 7580,
           "status": "ok"
         },
         {
           "name": "setup after feature",
           "command": "bun run setup",
-          "ms": 2631,
+          "ms": 2464,
           "status": "ok"
         },
         {
           "name": "verify after feature",
           "command": "bun run verify --json",
-          "ms": 25280,
+          "ms": 23716,
           "status": "ok"
         }
       ],
       "sizes": {
         "appFiles": 319,
-        "nodeModulesMb": 206,
+        "nodeModulesMb": 209,
         "packages": 108,
         "homeBytes": 3949,
         "homeJsBytes": 0,
@@ -234,55 +122,167 @@
       }
     },
     {
-      "work": "/tmp/first-hour-AWuHnD",
-      "resolved": "31.56.0",
+      "work": "/tmp/first-hour-HtU54l",
+      "resolved": "31.63.2",
       "steps": [
         {
           "name": "scaffold",
           "command": "bun x create-ultimate@latest firsthour --no-git",
-          "ms": 1995,
+          "ms": 1465,
           "status": "ok"
         },
         {
           "name": "setup",
           "command": "bun run setup",
-          "ms": 9092,
+          "ms": 8246,
           "status": "ok"
         },
         {
           "name": "verify",
           "command": "bun run verify --json",
-          "ms": 27749,
+          "ms": 27121,
           "status": "ok"
         },
         {
           "name": "first feature",
           "command": "bun x x g resource note --json",
-          "ms": 831,
+          "ms": 794,
           "status": "ok"
         },
         {
           "name": "feature next steps",
           "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
-          "ms": 8234,
+          "ms": 7763,
           "status": "ok"
         },
         {
           "name": "setup after feature",
           "command": "bun run setup",
-          "ms": 2640,
+          "ms": 2527,
           "status": "ok"
         },
         {
           "name": "verify after feature",
           "command": "bun run verify --json",
-          "ms": 25078,
+          "ms": 22975,
           "status": "ok"
         }
       ],
       "sizes": {
         "appFiles": 319,
-        "nodeModulesMb": 206,
+        "nodeModulesMb": 209,
+        "packages": 108,
+        "homeBytes": 3949,
+        "homeJsBytes": 0,
+        "imageMb": null
+      }
+    },
+    {
+      "work": "/tmp/first-hour-b5y26z",
+      "resolved": "31.63.2",
+      "steps": [
+        {
+          "name": "scaffold",
+          "command": "bun x create-ultimate@latest firsthour --no-git",
+          "ms": 2117,
+          "status": "ok"
+        },
+        {
+          "name": "setup",
+          "command": "bun run setup",
+          "ms": 8498,
+          "status": "ok"
+        },
+        {
+          "name": "verify",
+          "command": "bun run verify --json",
+          "ms": 27893,
+          "status": "ok"
+        },
+        {
+          "name": "first feature",
+          "command": "bun x x g resource note --json",
+          "ms": 799,
+          "status": "ok"
+        },
+        {
+          "name": "feature next steps",
+          "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
+          "ms": 7944,
+          "status": "ok"
+        },
+        {
+          "name": "setup after feature",
+          "command": "bun run setup",
+          "ms": 2675,
+          "status": "ok"
+        },
+        {
+          "name": "verify after feature",
+          "command": "bun run verify --json",
+          "ms": 25920,
+          "status": "ok"
+        }
+      ],
+      "sizes": {
+        "appFiles": 319,
+        "nodeModulesMb": 209,
+        "packages": 108,
+        "homeBytes": 3949,
+        "homeJsBytes": 0,
+        "imageMb": null
+      }
+    },
+    {
+      "work": "/tmp/first-hour-REduqm",
+      "resolved": "31.63.2",
+      "steps": [
+        {
+          "name": "scaffold",
+          "command": "bun x create-ultimate@latest firsthour --no-git",
+          "ms": 1947,
+          "status": "ok"
+        },
+        {
+          "name": "setup",
+          "command": "bun run setup",
+          "ms": 9140,
+          "status": "ok"
+        },
+        {
+          "name": "verify",
+          "command": "bun run verify --json",
+          "ms": 28179,
+          "status": "ok"
+        },
+        {
+          "name": "first feature",
+          "command": "bun x x g resource note --json",
+          "ms": 887,
+          "status": "ok"
+        },
+        {
+          "name": "feature next steps",
+          "command": "bun x x db gen create notes && bun x x db migrate && bun x x verify --only budgets",
+          "ms": 8431,
+          "status": "ok"
+        },
+        {
+          "name": "setup after feature",
+          "command": "bun run setup",
+          "ms": 2737,
+          "status": "ok"
+        },
+        {
+          "name": "verify after feature",
+          "command": "bun run verify --json",
+          "ms": 26748,
+          "status": "ok"
+        }
+      ],
+      "sizes": {
+        "appFiles": 319,
+        "nodeModulesMb": 209,
         "packages": 108,
         "homeBytes": 3949,
         "homeJsBytes": 0,
@@ -292,38 +292,38 @@
   ],
   "spread": {
     "scaffold ms": {
-      "min": 1659,
-      "median": 1819,
+      "min": 1465,
+      "median": 1713,
       "n": 5
     },
     "setup ms": {
-      "min": 8353,
-      "median": 8906,
+      "min": 7903,
+      "median": 8246,
       "n": 5
     },
     "verify ms": {
-      "min": 25454,
-      "median": 27749,
+      "min": 24511,
+      "median": 27893,
       "n": 5
     },
     "first feature ms": {
-      "min": 790,
-      "median": 824,
+      "min": 738,
+      "median": 794,
       "n": 5
     },
     "feature next steps ms": {
-      "min": 7540,
-      "median": 7903,
+      "min": 7180,
+      "median": 7763,
       "n": 5
     },
     "setup after feature ms": {
-      "min": 2446,
-      "median": 2544,
+      "min": 2331,
+      "median": 2527,
       "n": 5
     },
     "verify after feature ms": {
-      "min": 22973,
-      "median": 24757,
+      "min": 22805,
+      "median": 23716,
       "n": 5
     },
     "appFiles": {
@@ -332,8 +332,8 @@
       "n": 5
     },
     "nodeModulesMb": {
-      "min": 206,
-      "median": 206,
+      "min": 209,
+      "median": 209,
       "n": 5
     },
     "packages": {

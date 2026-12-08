@@ -10,95 +10,95 @@
     "bun": "1.4.4",
     "runner": "ubuntu26"
   },
-  "coldStartMs": 1356,
-  "rssMb": 530,
+  "coldStartMs": 1348,
+  "rssMb": 673,
   "spread": {
     "rps": {
-      "min": 995.04,
-      "median": 1036.17,
+      "min": 1026.16,
+      "median": 1061.31,
       "n": 5
     },
     "p50Ms": {
-      "min": 13.69,
-      "median": 13.83,
+      "min": 13.34,
+      "median": 13.57,
       "n": 5
     },
     "p99Ms": {
-      "min": 31.61,
-      "median": 31.69,
+      "min": 30.74,
+      "median": 30.94,
       "n": 5
     }
   },
   "runs": [
     {
-      "requests": 29864,
-      "ok": 29864,
+      "requests": 30798,
+      "ok": 30798,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 29864
+        "200": 30798
       },
-      "durationMs": 30012.76,
-      "rps": 995.04,
-      "p50Ms": 14.39,
-      "p99Ms": 34.67,
-      "bytes": 123607096
+      "durationMs": 30012.91,
+      "rps": 1026.16,
+      "p50Ms": 14.01,
+      "p99Ms": 32.96,
+      "bytes": 127472922
     },
     {
-      "requests": 31181,
-      "ok": 31181,
+      "requests": 32105,
+      "ok": 32105,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 31181
+        "200": 32105
       },
-      "durationMs": 30013.26,
-      "rps": 1038.91,
-      "p50Ms": 13.91,
-      "p99Ms": 31.66,
-      "bytes": 129058159
+      "durationMs": 30016.23,
+      "rps": 1069.59,
+      "p50Ms": 13.34,
+      "p99Ms": 30.79,
+      "bytes": 132882595
     },
     {
-      "requests": 31060,
-      "ok": 31060,
+      "requests": 31808,
+      "ok": 31808,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 31060
+        "200": 31808
       },
-      "durationMs": 30013.41,
-      "rps": 1034.87,
-      "p50Ms": 13.83,
-      "p99Ms": 32.09,
-      "bytes": 128557340
+      "durationMs": 30014.55,
+      "rps": 1059.75,
+      "p50Ms": 13.57,
+      "p99Ms": 31.17,
+      "bytes": 131653312
     },
     {
-      "requests": 31099,
-      "ok": 31099,
+      "requests": 31853,
+      "ok": 31853,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 31099
+        "200": 31853
       },
-      "durationMs": 30013.54,
-      "rps": 1036.17,
-      "p50Ms": 13.74,
-      "p99Ms": 31.69,
-      "bytes": 128718761
+      "durationMs": 30012.92,
+      "rps": 1061.31,
+      "p50Ms": 13.71,
+      "p99Ms": 30.74,
+      "bytes": 131839567
     },
     {
-      "requests": 31230,
-      "ok": 31230,
+      "requests": 32034,
+      "ok": 32034,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 31230
+        "200": 32034
       },
-      "durationMs": 30013.48,
-      "rps": 1040.53,
-      "p50Ms": 13.69,
-      "p99Ms": 31.61,
-      "bytes": 129260970
+      "durationMs": 30013.04,
+      "rps": 1067.34,
+      "p50Ms": 13.39,
+      "p99Ms": 30.94,
+      "bytes": 132588726
     }
   ]
 }
