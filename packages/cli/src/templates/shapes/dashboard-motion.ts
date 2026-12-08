@@ -101,21 +101,22 @@ const source =
 // Named by SPECIFIER from the page, never by import (axiom 6). Timing is the motion scale's:
 // \`snappy\` and \`gentle\` are springs, and under reduced motion every call finishes at once.
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import { mountOver } from '@ultimat3/render/client';
 import { Button, setSolidRuntime } from '@ultimat3/ui';
 import { inView, layout, type MotionFrame, Presence, stagger } from '@ultimat3/ui/motion';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
   createMemo,
   createRoot,
   createSignal,
+  flush,
   onCleanup,
-  onMount,
+  onSettled,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import styles from './${ISLAND}.module.scss';
 
 export interface DashboardMotionProps {
@@ -167,9 +168,19 @@ const flowing = (): readonly Element[] => [
 
 function DashboardMotion(props: DashboardMotionProps): JSX.Element {
   const [shown, setShown] = createSignal(false);
-  onMount(() => onCleanup(revealLists()));
+  // \`onSettled\` runs once the first render is in the document; the stop it returns is its cleanup.
+  onSettled(revealLists);
+  // A write lands on the next microtask; \`flush()\` lands it now, so \`layout\` measures the
+  // panel's new size inside its own callback.
   const toggle = (): void => {
-    layout(flowing(), () => setShown(!shown()), { duration: 'fast', easing: 'snappy' });
+    layout(
+      flowing(),
+      () => {
+        setShown(!shown());
+        flush();
+      },
+      { duration: 'fast', easing: 'snappy' },
+    );
   };
   return (
     <div class={styles.panel}>

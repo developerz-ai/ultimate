@@ -2,6 +2,7 @@
 // markdown file at `/<slug>`, both `render: 'static'` with zero JavaScript, each built once per
 // routed locale (`/es/<slug>`) inside one frame that links the other languages.
 
+import { sortedImports } from '../imports';
 import type { GeneratedFile, NameSet } from '../naming';
 
 const frame = (
@@ -12,9 +13,9 @@ const frame = (
 // The app's catalogs declare which locales are routed: imported here, by the one module that reads
 // them, so the frame links every language whoever loads it first — a page, or this file's test alone.
 import '@${app.kebab}/i18n';
+import type { JSX } from '@solidjs/web';
 import { routedLocales } from '@ultimat3/i18n';
 import { LocaleSwitcher } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './site-frame.module.scss';
 
 /** A proper noun, the same in every language — never a catalog string. */
@@ -104,13 +105,15 @@ const indexPage = (
   app: NameSet,
 ): string => `// The front page: what the site is, and every page it holds in this locale. Zero JavaScript.
 
-import { useT } from '@${app.kebab}/i18n';
-import { Aurora } from '@ultimat3/effects';
-import { currentLocale, localizedPath } from '@ultimat3/i18n';
-import { defineRoute } from '@ultimat3/render';
-import { ld } from '@ultimat3/seo';
-import type { JSX } from 'solid-js';
-import { For } from 'solid-js';
+${sortedImports([
+  `import { useT } from '@${app.kebab}/i18n';`,
+  "import { Aurora } from '@ultimat3/effects';",
+  "import { currentLocale, localizedPath } from '@ultimat3/i18n';",
+  "import { defineRoute } from '@ultimat3/render';",
+  "import { ld } from '@ultimat3/seo';",
+  "import type { JSX } from '@solidjs/web';",
+  "import { For } from 'solid-js';",
+])}
 import { contentPages } from '../shared/content';
 import { SITE_NAME, SiteFrame } from '../shared/site-frame';
 import styles from './page.module.scss';
@@ -233,12 +236,14 @@ const contentRoute = (
 ): string => `// One page per markdown file: \`apps/web/content/en/about.md\` is \`/about\`, its Spanish copy
 // \`/es/about\`. Static, 0 KB: the body is markdown rendered on the server, through \`Markdown\`.
 
-import { useT } from '@${app.kebab}/i18n';
-import { currentLocale, localizedPath, routedLocales } from '@ultimat3/i18n';
-import { defineRoute } from '@ultimat3/render';
-import { ld } from '@ultimat3/seo';
-import { Markdown } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
+${sortedImports([
+  `import { useT } from '@${app.kebab}/i18n';`,
+  "import { currentLocale, localizedPath, routedLocales } from '@ultimat3/i18n';",
+  "import { defineRoute } from '@ultimat3/render';",
+  "import { ld } from '@ultimat3/seo';",
+  "import { Markdown } from '@ultimat3/ui';",
+  "import type { JSX } from '@solidjs/web';",
+])}
 import { contentPage, contentPages } from '../../shared/content';
 import { SiteFrame } from '../../shared/site-frame';
 

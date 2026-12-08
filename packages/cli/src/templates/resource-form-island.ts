@@ -39,11 +39,12 @@ const formIslandSource = (
 //     currency="USD" labels={labels} />
 // A string has no import edge, so the page's bundle graph stays the page's (axiom 6).
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import { clientTransport } from '@ultimat3/core';
 import { fromDecimal } from '@ultimat3/money';
 import { mountOver } from '@ultimat3/render/client';
 import { Button, Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
@@ -53,7 +54,6 @@ import {
   onCleanup,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import styles from './ui.module.scss';
 
 /** Every string this module renders, and the path it posts to. An island's props cross the seam as

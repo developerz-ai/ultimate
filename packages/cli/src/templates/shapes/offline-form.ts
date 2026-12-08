@@ -22,11 +22,12 @@ const island =
 // \`idempotent: true\`, so a replay of a write that did land answers the first result, never a
 // second row. No queue, retry loop or \`navigator.onLine\` check lives here: the outbox owns them.
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import { fromDecimal } from '@ultimat3/money';
 import { type MutatorLike, useMutation, useOutbox } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
 import { Button, Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
@@ -36,7 +37,6 @@ import {
   onCleanup,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import type { Api } from '../../api';
 import styles from './ui.module.scss';
 

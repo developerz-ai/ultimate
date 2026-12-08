@@ -31,12 +31,13 @@ const PROPS = { endpoint: ENDPOINT, locale: 'en', currency: 'USD', labels: LABEL
 const REGISTRATION =
   'setSolidRuntime({\n    createContext,\n    useContext,\n    createSignal,\n    createMemo,\n    createEffect,\n    onCleanup,\n    createRoot,\n  })';
 /**
- * A string only an UN-SHAKEN solid-js carries: `observable()`'s refusal, which no island calls.
- * `setSolidRuntime(solidRuntime)` from `import * as solidRuntime` kept it — and the 14.8 kB around
- * it — in every chunk; the seven-pick registration lets the bundler drop it. A string literal, so it
- * survives minification; the negative control below proves `dist/solid.js` really contains it.
+ * A string only an UN-SHAKEN solid-js carries: the live-source stream's symbol description, which
+ * no island here reaches. `setSolidRuntime(solidRuntime)` from `import * as solidRuntime` kept it —
+ * and the 100 kB around it, measured on 2.0.5 — in every chunk; the seven-pick registration lets
+ * the bundler drop it. A string literal, so it survives minification; the negative control below
+ * proves `dist/solid.js` really contains it.
  */
-const NAMESPACE_ONLY = 'Expected the observer to be an object.';
+const NAMESPACE_ONLY = 'solid.LiveSource';
 
 const emitted = (): readonly { path: string; contents: string }[] =>
   formIslandFiles(names('invoice'), DIR, 'apps/web/app/invoices').map((file) => ({

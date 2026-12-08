@@ -63,10 +63,10 @@ const islandSource = (name: string, effect?: EffectEntry): string => {
 // A string has no import edge, so nothing follows one into this file and the page's bundle graph
 // stays the page's (axiom 6). WHEN it wakes is the route's \`hydrate\`, never a declaration here.
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 ${Effect === undefined ? '' : 'import { ' + Effect + " } from '@ultimat3/effects';\n"}import { mountOver } from '@ultimat3/render/client';
-${Effect === undefined ? '' : "import { setSolidRuntime } from '@ultimat3/ui';\n"}import type { JSX } from 'solid-js';
-${Effect === undefined ? "import { createSignal } from 'solid-js';" : "import {\n  createContext,\n  createEffect,\n  createMemo,\n  createRoot,\n  createSignal,\n  onCleanup,\n  useContext,\n} from 'solid-js';"}
-import { render } from 'solid-js/web';
+${Effect === undefined ? '' : "import { setSolidRuntime } from '@ultimat3/ui';\n"}${Effect === undefined ? "import { createSignal } from 'solid-js';" : "import {\n  createContext,\n  createEffect,\n  createMemo,\n  createRoot,\n  createSignal,\n  onCleanup,\n  useContext,\n} from 'solid-js';"}
 import styles from './${name}.module.scss';
 
 /** What the server sends. Declared here AND in the page's \`island({ props })\` — both, or neither. */
