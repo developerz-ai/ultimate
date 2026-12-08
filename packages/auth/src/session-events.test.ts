@@ -113,7 +113,7 @@ describe('session events', () => {
       createdAt: new Date(START),
     });
     await createSession(auth.sessions, { userId: 'alice' });
-    await createSession(auth.sessions, { userId: 'bob' });
+    const swept = await createSession(auth.sessions, { userId: 'bob' });
     const live: Record<string, number>[] = [];
     const count = async () => ({
       alice: (await adapter.listSessions('alice')).length,
@@ -133,7 +133,8 @@ describe('session events', () => {
 
     expect(events).toEqual([
       { kind: 'ended-for-org', orgId: 'org-1', userIds: ['alice'] },
-      { kind: 'ended-before', before },
+      // The adapter can list them, so the sweep names the sessions it is about to delete.
+      { kind: 'ended-before', before, sessions: [{ userId: 'bob', sessionId: swept.session.id }] },
     ]);
     expect(live).toEqual([
       { alice: 1, bob: 1 },

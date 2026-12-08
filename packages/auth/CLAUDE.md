@@ -131,7 +131,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
 - Every `AuthAdapter` member is REQUIRED — a missing one is a compile error at `defineAuth`, and
   no caller in this package refuses at runtime with `X_NOT_IMPLEMENTED` — except the optional
-  `getSessionWithUser` and `findUsersByIds`, each with a fallback over required members.
+  `getSessionWithUser` and `findUsersByIds`, each with a fallback over required members, and
+  `listSessionsCreatedBefore`, without which `ended-before` names no session.
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret
   matched; `disableUser` revokes their keys. †
 - **`verifyApiKey` refuses an `env` segment that is not the stored prefix's, and touches

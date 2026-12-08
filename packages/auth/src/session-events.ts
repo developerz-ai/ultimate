@@ -22,9 +22,11 @@ import type { SessionStore } from './adapter';
  *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, a member removed.
  * - `rotated`: `rotateSession` gave the session a new id; what hung off `from` belongs to `to`.
  * - `ended-for-org`: `revokeOrgSessions`, with `userIds`, every member (disabled ones included) as
- *   `listUsersByOrg` read them just before the delete: each one's sessions all end.
- * - `ended-before`: `revokeSessionsCreatedBefore`, which deletes by creation instant without naming
- *   a user or a session. `before` is a copy; the cutoff the delete uses is the caller's.
+ *   `listUsersByOrg` read them just before the delete: each one's sessions all end. A member who
+ *   joined meanwhile is named after the delete, in an `ended-for-user` with `keepSessionId: null`.
+ * - `ended-before`: `revokeSessionsCreatedBefore`, which deletes by creation instant. `before` is a
+ *   copy; the cutoff the delete uses is the caller's. `sessions` names the rows the delete takes
+ *   when the adapter can list them (`listSessionsCreatedBefore`), and is absent when it cannot.
  */
 export type SessionEvent =
   | { readonly kind: 'ended'; readonly userId: string; readonly sessionId: string }
@@ -44,7 +46,17 @@ export type SessionEvent =
       readonly orgId: string;
       readonly userIds: readonly string[];
     }
-  | { readonly kind: 'ended-before'; readonly before: Date };
+  | {
+      readonly kind: 'ended-before';
+      readonly before: Date;
+      readonly sessions?: readonly EndedSession[] | undefined;
+    };
+
+/** One session a sweep ends, with the user who held it: an id means something only under its user. */
+export interface EndedSession {
+  readonly userId: string;
+  readonly sessionId: string;
+}
 
 export type SessionEventListener = (event: SessionEvent) => void | Promise<void>;
 

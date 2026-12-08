@@ -17,6 +17,7 @@ import {
   revokeOrgSessions,
   revokeOtherSessions,
   revokeSession,
+  revokeSessionsCreatedBefore,
   rotateSession,
 } from '@ultimat3/auth';
 import type { Actor } from '@ultimat3/core';
@@ -29,6 +30,7 @@ import {
 import { pushSubscribe } from './push-actions';
 import { encodeBase64Url } from './push-bytes';
 import { installWebPush, resetWebPush } from './push-runtime';
+import { pushSessionListener } from './push-session';
 import type { PushSubscriptionStore } from './push-store';
 import { memoryPushSubscriptionStore } from './push-store';
 import { DEV_VAPID_KEYS } from './vapid-keys';
@@ -82,7 +84,10 @@ interface World {
   readonly posted: string[];
   /** What `installWebPush` answered. */
   readonly release: () => void;
-  signIn(): Promise<{ readonly token: string; readonly id: string; readonly actor: Actor }>;
+  /** `bornMs` back-dates the session, as one minted under an older secret reads. */
+  signIn(
+    bornMs?: number,
+  ): Promise<{ readonly token: string; readonly id: string; readonly actor: Actor }>;
   subscribe(actor: Actor, device: string): Promise<void>;
   /** The endpoints one notification to ana reaches. */
   receivers(): Promise<readonly string[]>;
@@ -122,8 +127,11 @@ async function world(store: PushSubscriptionStore): Promise<World> {
     store,
     posted,
     release,
-    async signIn() {
-      const issued = await createSession(auth.sessions, { userId: 'ana' });
+    async signIn(bornMs) {
+      const issued = await createSession(auth.sessions, {
+        userId: 'ana',
+        ...(bornMs === undefined ? {} : { createdAt: new Date(bornMs) }),
+      });
       return {
         token: issued.token,
         id: issued.session.id,
@@ -221,6 +229,19 @@ describe.each(STORES)('unit · a push device and its sign-in, over %s', (_, make
     expect(await revokeOtherSessions(w.auth.sessions, 'ana', phone.id)).toBe(1);
     expect(await w.devices()).toEqual([`${HOST}/phone`]);
   });
+
+  test('a creation-time sweep removes the devices of the sessions it ends, and no other', async () => {
+    const w = await world(makeStore());
+    const phone = await w.signIn();
+    const cutoff = (await w.auth.adapter.getSession(phone.id))?.createdAt;
+    if (cutoff === undefined) return expect.unreachable('the session was not stored');
+    const laptop = await w.signIn(cutoff.getTime() - 60_000);
+    await w.subscribe(laptop.actor, 'laptop');
+    await w.subscribe(phone.actor, 'phone');
+    expect(await revokeSessionsCreatedBefore(w.auth, cutoff, 'SESSION_SECRET rotated')).toBe(1);
+    expect(await w.devices()).toEqual([`${HOST}/phone`]);
+    expect(await w.receivers()).toEqual([`${HOST}/phone`]);
+  });
 });
 
 describe('unit · the session listener and the runtime', () => {
@@ -246,6 +267,57 @@ describe('unit · the session listener and the runtime', () => {
     const [row] = await w.store.listFor('ana');
     expect(row?.endpoint).toBe(`${HOST}/laptop`);
     expect(row !== undefined && 'sessionId' in row).toBe(false);
+  });
+
+  test('a sweep that names no session leaves every device: none can be told apart', async () => {
+    const w = await world(memoryPushSubscriptionStore());
+    const laptop = await w.signIn();
+    await w.subscribe(laptop.actor, 'laptop');
+    await pushSessionListener(w.store)({ kind: 'ended-before', before: new Date(8.64e15) });
+    expect(await w.devices()).toEqual([`${HOST}/laptop`]);
+  });
+
+  test('a subscribe that saves after its sign-out was cleaned up takes its row back', async () => {
+    const w = await world(memoryPushSubscriptionStore());
+    const laptop = await w.signIn();
+    // The request authenticated, then the sign-out ran its listener and deleted the session.
+    expect(await logout(w.auth, laptop.token)).toBe(true);
+    await w.subscribe(laptop.actor, 'laptop');
+    expect(await w.devices()).toEqual([]);
+  });
+
+  test('a sign-out of every session waits for a subscribe in flight, then removes its row', async () => {
+    const inner = memoryPushSubscriptionStore();
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let saving = (): void => undefined;
+    const saveStarted = new Promise<void>((resolve) => {
+      saving = resolve;
+    });
+    const w = await world({
+      ...inner,
+      save: async (record) => {
+        saving();
+        await gate;
+        return await inner.save(record);
+      },
+    });
+    const laptop = await w.signIn();
+    const subscribing = w.subscribe(laptop.actor, 'laptop');
+    await saveStarted;
+    let disabled = false;
+    const disabling = disableUser(w.auth, 'ana', 'offboarded').then(() => {
+      disabled = true;
+    });
+    // Every store call here is a resolved promise: a listener that did not wait would be done.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const waited = !disabled;
+    release();
+    expect(waited).toBe(true);
+    await Promise.all([subscribing, disabling]);
+    expect(await inner.listFor('ana')).toEqual([]);
   });
 
   test("an org sweep removes every member's devices", async () => {

@@ -7,7 +7,7 @@
 // absolute TTL.
 
 import { logger } from '@ultimat3/core';
-import type { AuthUser } from './adapter';
+import type { AuthSession, AuthUser } from './adapter';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
 import { announceSessionEvent, endUserSessions, hasSessionListeners } from './session-events';
@@ -34,6 +34,12 @@ export async function revokeUserSessions(
 /**
  * Every session held by every member of one org. The 03:00 answer to a confirmed credential
  * compromise in one tenant, and the one thing the seam could not express at all.
+ *
+ * The `ended-for-org` event must precede the delete: a listener that fails there leaves every
+ * session in the tenant alive for a retry. That event's membership read is a snapshot, so a user
+ * joining after it would have their sessions deleted with no cleanup announced. Read membership
+ * again after the delete and announce `ended-for-user` for only those late joiners: their
+ * sessions have just gone, so a listener failing there cannot resurrect them.
  */
 export async function revokeOrgSessions(
   auth: Auth,
@@ -41,22 +47,35 @@ export async function revokeOrgSessions(
   reason: string,
 ): Promise<number> {
   record('revokeOrgSessions', orgId, reason);
-  if (hasSessionListeners()) {
-    // Read only when someone listens: the sweep itself joins through `x_users` in one statement.
+  const listening = hasSessionListeners();
+  let announced: readonly string[] = [];
+  if (listening) {
     const members = await auth.adapter.listUsersByOrg(orgId, { includeDisabled: true });
-    await announceSessionEvent({
-      kind: 'ended-for-org',
-      orgId,
-      userIds: members.map((member) => member.id),
-    });
+    announced = members.map((member) => member.id);
+    await announceSessionEvent({ kind: 'ended-for-org', orgId, userIds: announced });
   }
-  return await auth.adapter.deleteSessionsForOrg(orgId);
+  const deleted = await auth.adapter.deleteSessionsForOrg(orgId);
+  if (listening && deleted > 0) {
+    const current = await auth.adapter.listUsersByOrg(orgId, { includeDisabled: true });
+    // Snapshot the second read too: a listener is awaited while membership can change again.
+    const before = new Set(announced);
+    const late = current.map((member) => member.id).filter((id) => !before.has(id));
+    for (const userId of new Set(late)) {
+      await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId: null });
+    }
+  }
+  return deleted;
 }
 
 /**
  * Everything minted before an instant. The sweep that follows a rotated `SESSION_SECRET` or a
  * suspected dump: it needs no enumeration of users, so it is the one that works when the list of
  * affected accounts is exactly what is not known yet.
+ *
+ * When the adapter can list the matching rows, the event names them before the delete, so a push
+ * listener removes exactly the devices on those sessions and leaves live ones alone. The list is
+ * read again after the listeners ran: a session rotated meanwhile keeps its old `createdAt`, so its
+ * new id is swept too, and it is announced in a second event before the delete takes it.
  */
 export async function revokeSessionsCreatedBefore(
   auth: Auth,
@@ -64,9 +83,25 @@ export async function revokeSessionsCreatedBefore(
   reason: string,
 ): Promise<number> {
   record('revokeSessionsCreatedBefore', before.toISOString(), reason);
-  await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
+  const list = auth.adapter.listSessionsCreatedBefore?.bind(auth.adapter);
+  if (list === undefined || !hasSessionListeners()) {
+    await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
+    return await auth.adapter.deleteSessionsCreatedBefore(before);
+  }
+  const first = await list(before);
+  await announceEndedBefore(before, first);
+  const named = new Set(first.map((session) => session.id));
+  const late = (await list(before)).filter((session) => !named.has(session.id));
+  if (late.length > 0) await announceEndedBefore(before, late);
   return await auth.adapter.deleteSessionsCreatedBefore(before);
 }
+
+const announceEndedBefore = (before: Date, sessions: readonly AuthSession[]): Promise<void> =>
+  announceSessionEvent({
+    kind: 'ended-before',
+    before: new Date(before.getTime()),
+    sessions: sessions.map((session) => ({ userId: session.userId, sessionId: session.id })),
+  });
 
 export interface DisabledUser {
   readonly user: AuthUser;
