@@ -6,8 +6,6 @@
 // `@ultimat3/pwa` behind `await import()`: an app with push off — most of them — loads none of it
 // into a worker or a migrate pod (`serve-graph.test.ts`), exactly as the nats client is opened.
 
-import type { SessionStore } from '@ultimat3/auth';
-import { postgresAuthAdapter } from '@ultimat3/auth';
 import type { AppConfig } from '@ultimat3/core';
 import { logger, PWA_PUSH_FIX, pushWired } from '@ultimat3/core';
 import type { DbClient } from '@ultimat3/db';
@@ -84,12 +82,8 @@ export async function installAppWebPush(
   selection: PushSelection,
   client: DbClient,
   store?: PushSubscriptionStore,
-  sessionStore?: SessionStore,
 ): Promise<() => void> {
   const { installWebPush, postgresPushSubscriptionStore } = await import('@ultimat3/pwa');
-  // The boot's auth adapter reads the ambient `db()` per call, so one built here sees the same
-  // sessions as the app; the optional argument lets a caller supply its own.
-  const sessions = sessionStore ?? postgresAuthAdapter();
   if (selection.resolved.source === 'development') {
     // Said once per boot: a reader seeing pushes arrive locally must know they are signed with a
     // pair printed in the framework's source, which no deploy accepts.
@@ -103,6 +97,5 @@ export async function installAppWebPush(
     keys: selection.resolved.keys,
     subject: selection.subject,
     pushHosts: selection.pushHosts,
-    sessionStore: sessions,
   });
 }

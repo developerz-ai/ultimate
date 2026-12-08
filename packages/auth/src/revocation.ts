@@ -73,9 +73,9 @@ export async function revokeOrgSessions(
  * affected accounts is exactly what is not known yet.
  *
  * When the adapter can list the matching rows, the event names them before the delete, so a push
- * listener can remove exactly the devices on those sessions and leave live ones alone. A session
- * created between that read and the delete is named in a per-user follow-up before the delete, the
- * same fence `revokeOrgSessions` uses for a late joiner.
+ * listener removes exactly the devices on those sessions and leaves live ones alone. The list is
+ * read again after the listeners ran: a session rotated meanwhile keeps its old `createdAt`, so its
+ * new id is swept too, and it is announced in a second event before the delete takes it.
  */
 export async function revokeSessionsCreatedBefore(
   auth: Auth,
@@ -83,31 +83,25 @@ export async function revokeSessionsCreatedBefore(
   reason: string,
 ): Promise<number> {
   record('revokeSessionsCreatedBefore', before.toISOString(), reason);
-  const listening = hasSessionListeners();
-  let announced: readonly AuthSession[] = [];
-  if (listening && auth.adapter.listSessionsCreatedBefore !== undefined) {
-    announced = await auth.adapter.listSessionsCreatedBefore(before);
+  const list = auth.adapter.listSessionsCreatedBefore?.bind(auth.adapter);
+  if (list === undefined || !hasSessionListeners()) {
+    await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
+    return await auth.adapter.deleteSessionsCreatedBefore(before);
   }
-  const sessionIds = announced.map((session) => session.id);
-  const userIds = [...new Set(announced.map((session) => session.userId))];
-  await announceSessionEvent({
-    kind: 'ended-before',
-    before: new Date(before.getTime()),
-    ...(auth.adapter.listSessionsCreatedBefore !== undefined ? { sessionIds, userIds } : {}),
-  });
-  if (listening && auth.adapter.listSessionsCreatedBefore !== undefined) {
-    // Re-read after the announcement: a session minted while listeners ran was not in the first
-    // snapshot, but the delete below will take it. Announce it per user before that delete, so a
-    // failing listener leaves both the session and its device alive for a retry.
-    const current = await auth.adapter.listSessionsCreatedBefore(before);
-    const beforeIds = new Set(sessionIds);
-    const late = current.filter((session) => !beforeIds.has(session.id));
-    for (const userId of new Set(late.map((session) => session.userId))) {
-      await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId: null });
-    }
-  }
+  const first = await list(before);
+  await announceEndedBefore(before, first);
+  const named = new Set(first.map((session) => session.id));
+  const late = (await list(before)).filter((session) => !named.has(session.id));
+  if (late.length > 0) await announceEndedBefore(before, late);
   return await auth.adapter.deleteSessionsCreatedBefore(before);
 }
+
+const announceEndedBefore = (before: Date, sessions: readonly AuthSession[]): Promise<void> =>
+  announceSessionEvent({
+    kind: 'ended-before',
+    before: new Date(before.getTime()),
+    sessions: sessions.map((session) => ({ userId: session.userId, sessionId: session.id })),
+  });
 
 export interface DisabledUser {
   readonly user: AuthUser;

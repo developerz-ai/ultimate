@@ -131,4 +131,18 @@ export const AUTH_ADAPTER_SESSION_CHECKS: readonly AuthAdapterCheck[] = [
       ]);
     },
   },
+  {
+    name: 'listSessionsCreatedBefore names what the strict sweep would take, and nothing else',
+    async run({ adapter }) {
+      // Optional on the seam: an adapter without it announces the cutoff alone.
+      if (adapter.listSessionsCreatedBefore === undefined) return;
+      const owner = await seedUser(adapter);
+      const [before, exactly] = [session(owner, at(-1)), session(owner, at(0))];
+      await adapter.createSession(before);
+      await adapter.createSession(exactly);
+      const ids = (await adapter.listSessionsCreatedBefore(at(0))).map((row) => row.id);
+      expect(ids).toContain(before.id);
+      expect(ids).not.toContain(exactly.id);
+    },
+  },
 ];

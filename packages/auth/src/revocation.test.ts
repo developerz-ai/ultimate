@@ -18,8 +18,8 @@ import {
   revokeSessionsCreatedBefore,
   revokeUserSessions,
 } from './revocation';
-import { createSession } from './session';
-import { onSessionEvent } from './session-events';
+import { createSession, rotateSession } from './session';
+import { onSessionEvent, type SessionEvent } from './session-events';
 
 const START = 1_700_000_000_000;
 
@@ -246,9 +246,8 @@ describe('revocation', () => {
     }
   });
 
-  // `ended-before` names a cutoff, not a user. A higher-tier listener gets the event before the
-  // statement runs and decides which devices it owns; this asserts the event and the delete stay
-  // in that order, and that a session minted after the cutoff survives.
+  // A higher-tier listener gets the event before the statement runs; this asserts the event and
+  // the delete stay in that order, and that a session minted after the cutoff survives.
   test('revokeSessionsCreatedBefore announces once and keeps sessions minted after the cutoff', async () => {
     const adapter = memoryAuthAdapter();
     const auth = defineAuth({ adapter, clock: frozenClock(START) });
@@ -286,6 +285,52 @@ describe('revocation', () => {
       expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([late.session.id]);
       expect(await adapter.getSession(early.session.id)).toBeNull();
       expect(await adapter.getSession(late.session.id)).not.toBeNull();
+    } finally {
+      release();
+    }
+  });
+
+  test('a session rotated while the sweep is announced is named in a second event before the delete', async () => {
+    const { auth, adapter } = await setup();
+    const [first] = await adapter.listSessions('alice');
+    if (first === undefined) return expect.unreachable('alice has no session');
+    const named: string[][] = [];
+    let rotated = '';
+    const release = onSessionEvent(async (event) => {
+      if (event.kind !== 'ended-before') return;
+      named.push((event.sessions ?? []).map((session) => session.sessionId));
+      if (rotated !== '') return;
+      // A privilege change mid-sweep: the new id keeps the old `createdAt`, so the delete takes it.
+      rotated = (await rotateSession(auth.sessions, first)).session.id;
+    });
+    try {
+      const killed = await revokeSessionsCreatedBefore(auth, new Date(START + 1), 'IR');
+      expect(killed).toBe(6);
+      expect(named).toHaveLength(2);
+      expect(named[0]).toHaveLength(6);
+      expect(named[0]).toContain(first.id);
+      expect(named[1]).toEqual([rotated]);
+    } finally {
+      release();
+    }
+  });
+
+  test('an adapter that cannot list the sweep announces the cutoff alone', async () => {
+    const { adapter } = await setup();
+    // An app adapter written before the optional member: everything else is the memory adapter's.
+    const bare = new Proxy(adapter, {
+      get(target, key) {
+        if (key === 'listSessionsCreatedBefore') return undefined;
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const events: SessionEvent[] = [];
+    const release = onSessionEvent((event) => void events.push(event));
+    try {
+      const auth = defineAuth({ adapter: bare, clock: frozenClock(START) });
+      expect(await revokeSessionsCreatedBefore(auth, new Date(START + 1), 'IR')).toBe(6);
+      expect(events).toEqual([{ kind: 'ended-before', before: new Date(START + 1) }]);
     } finally {
       release();
     }

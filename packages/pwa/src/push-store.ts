@@ -66,22 +66,6 @@ export interface PushSubscriptionStore {
    * sign-in a new id. Answers how many moved. A store without it is read and re-saved instead.
    */
   moveSession?(actorId: string, from: string, to: string): Promise<number>;
-  /**
-   * Delete the listed actors' ended sessions' devices in one statement. Paired, so a session id
-   * reused by another actor cannot take that actor's device. Authoritative for a creation-time
-   * sweep whose event names its sessions: a device's row time is not its session's creation time,
-   * so the cutoff cannot say which device actually ended. Optional; without it the listener removes
-   * per session via `removeForSession` (or `listFor`/`remove`).
-   */
-  removeForSessionsById?(ends: readonly PushSessionEnd[]): Promise<number>;
-  /**
-   * LEGACY FALLBACK ONLY. Delete subscription rows created before `cutoff` (epoch ms), optionally
-   * for one actor. `createdAt` is the subscription's time, not its session's: it can delete a
-   * device on a session that survives and leave one on a session that ended. Only used for an
-   * `ended-before` event from an adapter that cannot name the sessions it swept. Answers how many
-   * removed.
-   */
-  removeForSessionsBefore?(cutoff: number, actorId?: string): Promise<number>;
 }
 
 /** Whether `end` takes this row of its actor. One rule, read by the memory store and the fallback. */
@@ -175,17 +159,6 @@ export function memoryPushSubscriptionStore(): PushSubscriptionStore {
         moved += 1;
       }
       return Promise.resolve(moved);
-    },
-    removeForSessionsBefore(cutoff, actorId) {
-      let removed = 0;
-      for (const row of [...rows.values()]) {
-        if (actorId !== undefined && row.actorId !== actorId) continue;
-        if (row.createdAt < cutoff) {
-          rows.delete(row.endpoint);
-          removed += 1;
-        }
-      }
-      return Promise.resolve(removed);
     },
   };
 }

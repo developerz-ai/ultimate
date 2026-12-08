@@ -19,7 +19,7 @@ import { t } from '@ultimat3/schema';
 import { subscriptionKeyBytes } from './push-encrypt';
 import { webPushRuntime } from './push-runtime';
 import { assertPushEndpoint } from './push-send';
-import { joinSubscribe } from './push-session';
+import { subscribeSettled } from './push-session';
 
 /** `PushSubscription.toJSON()`, plus the two facts a server-rendered notification needs. */
 const subscribeInput = () =>
@@ -94,24 +94,9 @@ export function pushSubscribe(
         createdAt: ctx.now().getTime(),
         expirationTime: storableExpiry(input.expirationTime),
       };
-      // Track the whole save-and-verify as one unit. A session-end listener waits for it: if the
-      // sign-out lands here, its cleanup sees this row and removes it, whether the listener runs
-      // before the save starts or while it is in flight. And if the session is already gone when
-      // we check, the row is removed here instead.
-      let finished!: () => void;
-      const settlement = new Promise<void>((resolve) => {
-        finished = resolve;
-      });
-      joinSubscribe(ctx.actor.id, settlement);
-      try {
-        await runtime.store.save(record);
-        if (ctx.actor.sessionId !== undefined && runtime.sessionStore !== undefined) {
-          const session = await runtime.sessionStore.getSession(ctx.actor.sessionId);
-          if (session === null) await runtime.store.remove(input.endpoint, ctx.actor.id);
-        }
-      } finally {
-        finished();
-      }
+      // In flight until saved, so a sign-out's cleanup in this process waits for the row; and
+      // taken back if that sign-out's cleanup already ran (`push-session.ts`).
+      await subscribeSettled(runtime.store, record, () => runtime.store.save(record));
       return { endpoint: input.endpoint };
     },
   });

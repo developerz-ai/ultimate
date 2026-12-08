@@ -175,9 +175,9 @@ export interface SessionStore {
    */
   deleteSessionsCreatedBefore(before: Date): Promise<number>;
   /**
-   * The rows the sweep above is about to remove, for listeners that must name the sessions they
-   * end without enumerating users. Optional: an adapter without it keeps the count-only sweep.
-   * Same strictly-before cutoff as the delete: a session created AT `before` is not returned.
+   * The rows `deleteSessionsCreatedBefore(before)` would remove — the same strictly-before cutoff —
+   * so `revokeSessionsCreatedBefore` can name them in its `ended-before` event. Optional: an adapter
+   * without it announces the cutoff alone, and a listener has no session to act on.
    */
   listSessionsCreatedBefore?(before: Date): Promise<readonly AuthSession[]>;
 }

@@ -3,7 +3,6 @@
 // the web role reads its `x-push-key` and `sw.js` push handler from.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { memoryAuthAdapter } from '@ultimat3/auth';
 import { defineConfig } from '@ultimat3/core';
 import type { DbClient } from '@ultimat3/db';
 import {
@@ -88,19 +87,5 @@ describe('unit · web push at boot', () => {
     const release = await installAppWebPush(selection, client, mine);
     expect(webPushRuntime('test').store).toBe(mine);
     release();
-  });
-
-  test('the boot supplies a session store by default, and a caller can override it', async () => {
-    const selection = await selectWebPush(withPush, { ULTIMATE_ENV: 'development' });
-    if (selection === undefined) return expect.unreachable('push is on');
-
-    const defaultRelease = await installAppWebPush(selection, client);
-    expect(webPushRuntime('test').sessionStore).toBeDefined();
-    defaultRelease();
-
-    const mine = memoryAuthAdapter();
-    const overrideRelease = await installAppWebPush(selection, client, undefined, mine);
-    expect(webPushRuntime('test').sessionStore).toBe(mine);
-    overrideRelease();
   });
 });
