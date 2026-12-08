@@ -5,11 +5,11 @@ site in one diff.** `@ultimat3/ui`, `@ultimat3/admin` and `@ultimat3/testing` pe
 and the scaffold pins the exact version this repository runs, so an app meets the new major the day
 it installs the release.
 
-**Rehearsal:** none yet; no stable Solid major exists to adopt. `As of 2026-11-15`
-`npm view solid-js dist-tags --json` answers `latest` 1.9.19, `next` 2.0.0-rc.22, and
-`npm view babel-preset-solid dist-tags --json` answers `latest` 1.9.19, `next` 2.0.0-rc.2. This
-repository runs 1.9.18. Run the sequence first against the `next` tag on a throwaway branch to size
-the work; adopt only a `latest`.
+**Adopted once:** Solid 2 on `next`, `As of 2026-12-08`: `solid-js` and `@solidjs/web` 2.0.5
+(`latest`), compiled by `babel-preset-solid` 2.0.0-rc.2 — that package publishes no 2.x `latest`,
+and the island compiler's output was checked against `@solidjs/web` 2.0.5's exports instead
+(CHANGELOG `[Unreleased]` entry 27). A Solid major from 2 on has two runtime packages: every row
+below that names `solid-js` names `@solidjs/web` beside it.
 
 ## 0. Preconditions
 

@@ -400,7 +400,7 @@ route's — because two islands wanting different timings would leave `RouteDesc
 ### An island node is a JSX child
 
 `island()` returns a component, and `<ContactModal />` is an ordinary element call. That took work:
-an app types its JSX with `jsxImportSource: solid-js`, whose `JSX.Element` is a type **alias** —
+an app types its JSX with `jsxImportSource: @solidjs/web`, whose `JSX.Element` is a type **alias** —
 unaugmentable — and whose only object-shaped member is `ArrayElement`. `IslandNode` is therefore a
 branded (empty) array, which is what makes it assignable. Until `As of 2026-08` it was a plain
 object and every `<ContactModal />` in an app was **TS2786**, so the feature was reachable only
@@ -472,7 +472,7 @@ export const DispatchFor = (host: { readonly id: string }) =>
 ```tsx
 // dispatch.island.tsx — one GET after mount, cached by the browser like any read
 import { createSignal } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 
 type Model = { readonly id: string; readonly label: string };
 type DispatchProps = {

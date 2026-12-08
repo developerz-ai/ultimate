@@ -166,7 +166,7 @@ adapter, its sync URL and its `LiveClient`: the page's one socket is the framewo
 import { useConnection, useQuery } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
 import { For, Match, Switch } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 
 type FeedRow = { id: string; title: string };
 const LIVE_FEED = { name: 'liveFeed', live: true } as const;
