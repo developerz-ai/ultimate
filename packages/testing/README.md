@@ -1043,6 +1043,11 @@ line and makes the direction visible instead of hidden.
 **`fire` answers whether a handler RAN.** A selector that matches nothing and an island that
 attached no handler are the same silence; the second is a bug and the first is a typo in the test.
 
+**`fire`, `resize` and `scroll` take the microtask checkpoint** a browser takes as a listener
+returns: Solid 2 lands a signal write on a microtask, and the fixture drains the queue before it
+answers, so the next line of the test reads the updated DOM. A write the test caused any other way
+— a timer, a hook the island exposed — is on the page after `island.flush()` or any `await`.
+
 **An `async` mount is awaited**, as the shipped hydration runtime awaits it — an island that opens
 a queue or a socket before its first render (`like.island.tsx` does) needs no `settle()` helper in
 the test. Until `As of 2026-08-25` the call was bare, so the fixture answered before such an island

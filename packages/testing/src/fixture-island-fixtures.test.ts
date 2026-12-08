@@ -66,7 +66,7 @@ export const POSTING_ISLAND = `export function mount(el, props) {
 `;
 
 /**
- * `solid-js/web`'s own `setStyleProperty`, verbatim (`web.js:302`). It is what
+ * `@solidjs/web`'s own `setStyleProperty`, verbatim. It is what
  * `babel-preset-solid` emits for every DYNAMIC entry of a `style={{ … }}` prop — checked against
  * the real transform, which turns `<Form style={{ '--form-gap': … }}>` into exactly this call and
  * bakes a static entry into the template's `style` attribute instead.
@@ -104,7 +104,7 @@ export function mount(el, props) {
 `;
 
 /** The other half of Solid's `style` runtime: a STRING style prop is `nodeStyle.cssText = value`,
- *  and clearing one is `setAttribute(node, 'style')` — which is `removeAttribute` (`web.js:237`). */
+ *  and clearing one is `setAttribute(node, 'style')` — which is `removeAttribute`. */
 export const CSS_TEXT_ISLAND = `export function mount(el, props) {
   el.textContent = '';
   const box = document.createElement('div');

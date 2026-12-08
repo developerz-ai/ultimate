@@ -10,6 +10,7 @@ import { islandCoverageDir, recordChunkMap } from './fixture-island-coverage';
 import { createIslandDocument, FakeElement, handlerFor, parseHtml } from './island-dom';
 import { IslandBuildReusedError, islandMountMissing, islandNotBuilt } from './island-errors';
 import { installGlobals } from './island-globals';
+import { microtaskCheckpoint } from './island-microtasks';
 import type { ResizeInput } from './island-observers';
 import { deliverResize } from './island-observers';
 import { createScratchDir, removeScratchDir } from './island-scratch';
@@ -129,6 +130,12 @@ export interface MountedIsland extends Disposable {
   ): boolean;
   /** Whether any live `ResizeObserver` is watching the element — `false` once it disconnected. */
   observing(target: string | FakeElement | null | undefined): boolean;
+  /**
+   * The microtask checkpoint `fire`, `resize` and `scroll` already take: Solid lands a write on a
+   * microtask, so a write the test caused some other way (a timer, a hook the island exposed) is
+   * on the page only after this — or after any `await`.
+   */
+  flush(): void;
 }
 
 /**
@@ -267,7 +274,14 @@ export async function mountIsland(options: MountIslandOptions): Promise<MountedI
       : await shippedCode(options.file, shippedBuild, bundle, chunk);
 
   const { documentElement, globals, resizeObservers } = createIslandDocument();
-  const restore = installGlobals({ ...globals, ...options.globals });
+  // Solid 2 lands a write on a microtask; a browser drains them as each listener returns, so every
+  // driver below takes that checkpoint before it answers (`island-microtasks.ts`).
+  const microtasks = microtaskCheckpoint();
+  const restore = installGlobals({
+    ...globals,
+    queueMicrotask: microtasks.queueMicrotask,
+    ...options.globals,
+  });
   let dir: string | undefined;
   let unmount: (() => void) | undefined;
   let disposed = false;
@@ -344,18 +358,23 @@ export async function mountIsland(options: MountIslandOptions): Promise<MountedI
         const handler = node === null ? undefined : handlerFor(node, type);
         if (handler === undefined) return false;
         handler({ currentTarget: node, target: node, ...event });
+        microtasks.drain();
         return true;
       },
       resize: (target, size) => {
         const node = resolve(target);
-        return node === null ? false : deliverResize(resizeObservers, node, size);
+        const ran = node === null ? false : deliverResize(resizeObservers, node, size);
+        microtasks.drain();
+        return ran;
       },
       scroll: (target, to) => {
         const node = resolve(target);
         if (node === null || handlerFor(node, 'scroll') === undefined) return false;
         node.scrollTo(to);
+        microtasks.drain();
         return true;
       },
+      flush: microtasks.drain,
       observing: (target) => {
         const node = resolve(target);
         return node !== null && [...resizeObservers].some((each) => each.targets.has(node));

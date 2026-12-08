@@ -104,7 +104,7 @@ export function mount(el, props) {
 describe(testName('unit', 'attaching a node MOVES it, as the DOM does'), () => {
   // The half `reconcileArrays` depends on and a stub reaches for last: `parentNode.insertBefore(b,
   // ref)` is called on a child ALREADY in that parent whenever a `<For>` re-orders
-  // (`solid-js/web`'s `web.js:155`, `:163`, `:184`), and `a[i].remove()` is how it drops one. An
+  // (`@solidjs/web`'s `reconcileArrays`), and `a[i].remove()` is how it drops one. An
   // attach that does not detach first leaves the node in BOTH places, so the list grows a duplicate
   // per move; a remove that leaves `parentNode` set makes an orphan answer `nextSibling` with its
   // old parent's FIRST child instead of `null`.
@@ -176,7 +176,7 @@ describe(testName('unit', 'attaching a node MOVES it, as the DOM does'), () => {
 
   test('replaceChild with a row already in the list moves it, leaving two', async () => {
     // `reconcileArrays` calls `parentNode.replaceChild(b[i], a[j])` on nodes from the NEW list
-    // (`web.js:185`), which for a keyed `<For>` re-order are already children of that parent — so
+    //, which for a keyed `<For>` re-order are already children of that parent — so
     // the node has to leave its old index. Without that, `a, b, c` replaced by its own third row
     // reads `c, b, c`: the same node twice, once where it never went.
     using island = await mountList();
@@ -218,7 +218,7 @@ describe(testName('unit', 'attaching a node MOVES it, as the DOM does'), () => {
 
   test('clearing textContent detaches the shell it dropped', async () => {
     // `el.textContent = ''` opens every island's `mount` and closes Solid's own `render` disposer
-    // (`web.js:201`), so a shell node that keeps its parent is a node two trees claim.
+    //, so a shell node that keeps its parent is a node two trees claim.
     using island = await mountList('<p>server</p>');
 
     expect(island.el.getAttribute('data-shell')).toBe('true');
