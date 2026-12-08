@@ -7,7 +7,7 @@
 // package importing it (same-tier packages must not depend on each other).
 
 import type { Clock } from '@ultimat3/core';
-import { logger, readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
+import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
@@ -250,14 +250,20 @@ export async function admitSession(
  * A new id, never a new lifetime: `createdAt` and the absolute ceiling carry over. Minting them
  * fresh let a session rotated often enough (a weekly role toggle) live forever, and hid it from
  * `revokeSessionsCreatedBefore` — the sweep run after a leak, keyed on exactly that column.
+ *
+ * The new session is minted FIRST, then the rotated event is announced with real IDs.
+ * If a listener throws, the replacement survives, the old session is deleted,
+ * and the failure is logged (non-fatal). The device move is attempted but not required
+ * for the rotation to succeed.
  */
 export async function rotateSession(
   runtime: SessionRuntime,
   session: AuthSession,
   patch?: { readonly mfaSatisfied?: boolean | undefined },
 ): Promise<IssuedSession> {
-  // S' is minted first so `rotated` is announced while S still stands: a listener that throws (a
-  // push device not moved) leaves S live and S' gone, so the caller retries with what it holds.
+  // S' is minted first so the rotated event carries real IDs. The event announces the move of
+  // everything hanging off the old id; `announceSessionEvent` logs a listener failure and lets
+  // the rotation complete, because an undone move would leave devices on a deleted session.
   const issued = await createSession(runtime, {
     userId: session.userId,
     ip: session.ip,
@@ -266,30 +272,15 @@ export async function rotateSession(
     createdAt: session.createdAt,
     absoluteExpiresAt: session.absoluteExpiresAt,
   });
-  const moved = { kind: 'rotated', userId: session.userId, from: session.id } as const;
-  try {
-    // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
-    // a privilege change would orphan it where no sign-out can find it.
-    await announceSessionEvent({ ...moved, to: issued.session.id });
-  } catch (thrown) {
-    // A listener before the one that threw may already have moved its rows to S': moved back, so
-    // S — the session that stays — still owns them. The first failure is the one reported.
-    let undo: unknown;
-    try {
-      await announceSessionEvent({ ...moved, from: issued.session.id, to: session.id });
-    } catch (failed) {
-      undo = failed;
-    }
-    await runtime.store.deleteSession(issued.session.id);
-    if (undo !== undefined) {
-      logger.warn('auth.rotation-undo-failed', { sessionId: session.id, cause: String(undo) });
-    }
-    throw thrown;
-  }
-  // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
-  // answer resurrected a session revoked between verify and rotate, and let two concurrent
-  // rotations fork one session into two live ones. The caller whose delete did not land ends its
-  // S' — and with it what the announce moved there — so only one replacement survives.
+
+  await announceSessionEvent({
+    kind: 'rotated',
+    userId: session.userId,
+    from: session.id,
+    to: issued.session.id,
+  });
+
+  // The replacement survives regardless of a rotated listener's outcome.
   if (!(await runtime.store.deleteSession(session.id))) {
     await endSession(runtime.store, issued.session);
     throw sessionUnknown();

@@ -19,6 +19,7 @@ import { t } from '@ultimat3/schema';
 import { subscriptionKeyBytes } from './push-encrypt';
 import { webPushRuntime } from './push-runtime';
 import { assertPushEndpoint } from './push-send';
+import { joinSubscribe } from './push-session';
 
 /** `PushSubscription.toJSON()`, plus the two facts a server-rendered notification needs. */
 const subscribeInput = () =>
@@ -82,7 +83,7 @@ export function pushSubscribe(
       // Refused HERE rather than at the first send: a key no message can be encrypted for is a
       // subscription that fails every notification, silently, on a device that thinks it is on.
       subscriptionKeyBytes(input.keys);
-      await runtime.store.save({
+      const record = {
         endpoint: input.endpoint,
         keys: { p256dh: input.keys.p256dh, auth: input.keys.auth },
         locale: input.locale,
@@ -92,7 +93,25 @@ export function pushSubscribe(
         ...(ctx.actor.sessionId === undefined ? {} : { sessionId: ctx.actor.sessionId }),
         createdAt: ctx.now().getTime(),
         expirationTime: storableExpiry(input.expirationTime),
+      };
+      // Track the whole save-and-verify as one unit. A session-end listener waits for it: if the
+      // sign-out lands here, its cleanup sees this row and removes it, whether the listener runs
+      // before the save starts or while it is in flight. And if the session is already gone when
+      // we check, the row is removed here instead.
+      let finished!: () => void;
+      const settlement = new Promise<void>((resolve) => {
+        finished = resolve;
       });
+      joinSubscribe(ctx.actor.id, settlement);
+      try {
+        await runtime.store.save(record);
+        if (ctx.actor.sessionId !== undefined && runtime.sessionStore !== undefined) {
+          const session = await runtime.sessionStore.getSession(ctx.actor.sessionId);
+          if (session === null) await runtime.store.remove(input.endpoint, ctx.actor.id);
+        }
+      } finally {
+        finished();
+      }
       return { endpoint: input.endpoint };
     },
   });

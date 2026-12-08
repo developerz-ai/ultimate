@@ -68,6 +68,28 @@ where actor_id = $1 and session_id = $2
 returning endpoint
 `;
 
+/**
+ * The ended sessions of a creation-time sweep, named by the event. Each pair is the actor and the
+ * session it held, so another actor's device is never taken by a colliding session id.
+ */
+const SQL_PUSH_REMOVE_SESSIONS_BY_ID = `
+delete from x_push_subscriptions
+where (actor_id, session_id) in (select * from unnest($1::text[], $2::text[]))
+returning endpoint
+`;
+
+/**
+ * LEGACY FALLBACK for an adapter that cannot name the sessions it swept. `created_at` is the
+ * subscription's time, not the session's, so this can over- and under-remove. Kept only for those
+ * listeners; a new sweep deletes by session id.
+ */
+const SQL_PUSH_REMOVE_BEFORE = `
+delete from x_push_subscriptions
+where created_at < to_timestamp($1 / 1000.0)
+  and ($2::text is null or actor_id = $2)
+returning endpoint
+`;
+
 interface PushDbRow {
   readonly endpoint: string;
   readonly actor_id: string;
@@ -145,6 +167,16 @@ export function postgresPushSubscriptionStore(
     },
     async moveSession(actorId, from, to) {
       return (await executor.query(SQL_PUSH_MOVE_SESSION, [actorId, from, to])).length;
+    },
+    async removeForSessionsById(ends) {
+      const actorIds = ends.map((end) => end.actorId);
+      const sessionIds = ends.map((end) => ('sessionId' in end ? end.sessionId : null));
+      const rows = await executor.query(SQL_PUSH_REMOVE_SESSIONS_BY_ID, [actorIds, sessionIds]);
+      return rows.length;
+    },
+    async removeForSessionsBefore(cutoff, actorId) {
+      const rows = await executor.query(SQL_PUSH_REMOVE_BEFORE, [cutoff, actorId ?? null]);
+      return rows.length;
     },
   };
 }

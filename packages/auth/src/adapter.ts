@@ -174,6 +174,12 @@ export interface SessionStore {
    * a session created AT the instant survives.
    */
   deleteSessionsCreatedBefore(before: Date): Promise<number>;
+  /**
+   * The rows the sweep above is about to remove, for listeners that must name the sessions they
+   * end without enumerating users. Optional: an adapter without it keeps the count-only sweep.
+   * Same strictly-before cutoff as the delete: a session created AT `before` is not returned.
+   */
+  listSessionsCreatedBefore?(before: Date): Promise<readonly AuthSession[]>;
 }
 
 export interface AuthAccount {

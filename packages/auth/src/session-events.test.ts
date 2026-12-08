@@ -1,9 +1,10 @@
 // Every function that ends or re-ids a session announces it on `onSessionEvent`, so a higher tier
-// (a push device in `@ultimat3/pwa`) can end what the sign-in owned. The failure case first: a
-// listener that throws fails the revocation and leaves the session alive, so a retry ends both.
+// (a push device in `@ultimat3/pwa`) can end what the sign-in owned. A failed listener on an ending
+// event fails the revocation and leaves the session alive for a retry; a failed `rotated` listener
+// is logged and non-fatal, because the replacement has already been committed.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { type FrozenClock, frozenClock } from '@ultimat3/core';
+import { type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
 import { type Auth, authenticate, defineAuth, logout } from './auth';
 import { AuthError, authWriteFailed } from './errors';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
@@ -145,16 +146,24 @@ describe('session events', () => {
     expect(event.before).not.toBe(before);
   });
 
-  test('a rotation a later listener refuses moves back what an earlier one moved, and keeps the old session', async () => {
+  test('a throwing rotated listener logs the failure and leaves the replacement live', async () => {
     const { auth, adapter } = await setup();
+    // Seed a stale session so this test fails if a listener's throw undoes the rotation: the old
+    // id would then be one of two survivors, not the replacement alone.
+    await createSession(auth.sessions, { userId: 'alice' });
     const own = await createSession(auth.sessions, { userId: 'alice' });
-    // A device's owner, moved as pwa's listener moves it — registered before the one that throws.
+    // The device is moved by an earlier listener; a later listener's failure must not move it back.
     let owner = own.session.id;
     releases.push(
       onSessionEvent((event) => {
         if (event.kind === 'rotated' && event.from === owner) owner = event.to;
       }),
     );
+    const lines: string[] = [];
+    const releaseSink = installLogSink((line) => {
+      lines.push(line);
+    });
+    releases.push(releaseSink);
     let refused = false;
     releases.push(
       onSessionEvent((event) => {
@@ -163,27 +172,58 @@ describe('session events', () => {
         throw authWriteFailed('moveSession', 'a listener');
       }),
     );
-    await expect(rotateSession(auth.sessions, own.session)).rejects.toBeInstanceOf(AuthError);
-    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([own.session.id]);
-    expect(owner).toBe(own.session.id);
+    const rotated = await rotateSession(auth.sessions, own.session);
+    expect((await adapter.listSessions('alice')).map((row) => row.id)).toContain(
+      rotated.session.id,
+    );
+    expect(await adapter.getSession(own.session.id)).toBeNull();
+    expect(owner).toBe(rotated.session.id);
+    expect(owner).not.toBe(own.session.id);
+    const logged = lines.filter((line) => line.includes('auth.rotation-listener-failed'));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain(own.session.id);
+    expect(logged[0]).toContain(rotated.session.id);
+    expect(logged[0]).toContain('X_AUTH_WRITE_FAILED');
+    expect(logged[0]).toContain('moveSession');
   });
 
-  test('a rotation whose undo fails too still deletes the replacement and reports the first failure', async () => {
+  test('two throwing rotated listeners are both logged and the rotation still completes', async () => {
     const { auth, adapter } = await setup();
     const own = await createSession(auth.sessions, { userId: 'alice' });
     const first = authWriteFailed('moveSession', 'the first call');
-    let calls = 0;
+    const lines: string[] = [];
     releases.push(
-      onSessionEvent(() => {
-        calls += 1;
-        throw calls === 1 ? first : authWriteFailed('moveSession', 'the undo');
+      installLogSink((line) => {
+        lines.push(line);
       }),
     );
-    await expect(rotateSession(auth.sessions, own.session)).rejects.toBe(first);
-    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([own.session.id]);
+    let calls = 0;
+    releases.push(
+      onSessionEvent((event) => {
+        if (event.kind !== 'rotated' || calls > 0) return;
+        calls += 1;
+        throw first;
+      }),
+    );
+    releases.push(
+      onSessionEvent((event) => {
+        if (event.kind !== 'rotated') return;
+        calls += 1;
+        throw authWriteFailed('moveSession', 'the second call');
+      }),
+    );
+    const rotated = await rotateSession(auth.sessions, own.session);
+    expect(calls).toBe(2);
+    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([
+      rotated.session.id,
+    ]);
+    const logged = lines.filter((line) => line.includes('auth.rotation-listener-failed'));
+    expect(logged).toHaveLength(2);
+    expect(logged[0]).toContain('the first call');
+    expect(logged[1]).toContain('the second call');
   });
 
-  test('of two rotations of one session, the loser ends its replacement and announces it', async () => {
+  test('a stale second rotation is refused, and its minted replacement ends', async () => {
     const { auth, adapter } = await setup();
     const own = await createSession(auth.sessions, { userId: 'alice' });
     const events = heard();
@@ -242,6 +282,178 @@ describe('session events', () => {
     release();
     await revokeUserSessions(auth, 'alice', 'test');
     expect(events).toEqual([]);
+  });
+
+  // Regression: rotated event announced before replacement is minted
+  test('rotated event is announced after replacement session is created but before old is deleted', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+
+    const observedStates: { kind: string; sessionExists: boolean; replacementExists: boolean }[] =
+      [];
+    releases.push(
+      onSessionEvent(async (event) => {
+        if (event.kind === 'rotated') {
+          const oldExists = (await adapter.getSession(event.from)) !== null;
+          const newExists = (await adapter.getSession(event.to)) !== null;
+          observedStates.push({
+            kind: 'rotated',
+            sessionExists: oldExists,
+            replacementExists: newExists,
+          });
+        }
+      }),
+    );
+
+    const rotated = await rotateSession(auth.sessions, own.session);
+
+    // The rotated event should be announced when BOTH sessions exist
+    // (the replacement was created, the old not yet deleted)
+    expect(observedStates.length).toBe(1);
+    const atAnnouncement = observedStates[0];
+    expect(atAnnouncement).toBeDefined();
+    expect(atAnnouncement?.sessionExists).toBe(true); // old still exists
+    expect(atAnnouncement?.replacementExists).toBe(true); // new already created
+
+    // After rotation completes, old is gone, new remains
+    expect(await adapter.getSession(own.session.id)).toBeNull();
+    expect(await adapter.getSession(rotated.session.id)).not.toBeNull();
+  });
+
+  // Regression: rotated event listener failure does not roll back rotation
+  test('rotated event listener failure does not prevent rotation from completing', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+
+    let listenerThrew = false;
+    releases.push(
+      onSessionEvent((event) => {
+        if (event.kind === 'rotated') {
+          listenerThrew = true;
+          throw authWriteFailed('moveSession', 'listener failure');
+        }
+      }),
+    );
+
+    // Rotation should succeed even though listener threw
+    // The failure is observed but doesn't roll back the rotation
+    const rotated = await rotateSession(auth.sessions, own.session);
+
+    expect(listenerThrew).toBe(true);
+    // Rotation succeeds and answers the replacement despite the throwing listener.
+    expect(rotated.session.id).not.toBe(own.session.id);
+    expect(rotated.session.userId).toBe('alice');
+    // The rotation completed - old session gone, new session exists
+    expect(await adapter.getSession(own.session.id)).toBeNull();
+    expect(await adapter.getSession(rotated.session.id)).not.toBeNull();
+  });
+
+  // Regression: ended-for-org event announced with all members at time of delete
+  test('ended-for-org event is announced with members at time of delete, not earlier', async () => {
+    const adapter = memoryAuthAdapter();
+    const auth = defineAuth({ adapter, clock: frozenClock(START) });
+    await adapter.createUser({
+      id: 'alice',
+      email: 'alice@corp.test',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: ['member'],
+      createdAt: new Date(START),
+    });
+    await createSession(auth.sessions, { userId: 'alice' });
+
+    const announcedMembers: string[] = [];
+    releases.push(
+      onSessionEvent((event) => {
+        if (event.kind === 'ended-for-org') {
+          announcedMembers.push(...event.userIds);
+        }
+      }),
+    );
+
+    // Add a member BEFORE the revokeOrgSessions call
+    await adapter.createUser({
+      id: 'bob',
+      email: 'bob@corp.test',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: ['member'],
+      createdAt: new Date(START),
+    });
+    await createSession(auth.sessions, { userId: 'bob' });
+
+    await revokeOrgSessions(auth, 'org-1', 'IR');
+
+    // Both alice and bob should be in the announced members
+    expect(announcedMembers).toContain('alice');
+    expect(announcedMembers).toContain('bob');
+    expect(announcedMembers.length).toBe(2);
+  });
+
+  // Regression: ended-before event contains a copy of the cutoff, not the original
+  test('ended-before event carries a copy of the cutoff instant', async () => {
+    const { auth } = await setup();
+    const originalBefore = new Date(START + 1000);
+
+    let receivedBefore: Date | null = null;
+    releases.push(
+      onSessionEvent((event) => {
+        receivedBefore = event.kind === 'ended-before' ? event.before : null;
+      }),
+    );
+
+    await revokeSessionsCreatedBefore(auth, originalBefore, 'test');
+
+    // The event should have a copy, not the same object
+    const event: SessionEvent | undefined =
+      receivedBefore === null ? undefined : { kind: 'ended-before', before: receivedBefore };
+    if (event?.kind !== 'ended-before')
+      expect.unreachable('the ended-before event was never announced');
+    expect(event.before.getTime()).toBe(originalBefore.getTime());
+    expect(event.before).not.toBe(originalBefore);
+  });
+
+  // Regression: multiple listeners for rotated - all are called
+  test('all rotated listeners are called in registration order', async () => {
+    const { auth } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+
+    const callOrder: number[] = [];
+    for (let i = 1; i <= 3; i++) {
+      releases.push(
+        onSessionEvent((event) => {
+          if (event.kind === 'rotated') callOrder.push(i);
+        }),
+      );
+    }
+
+    await rotateSession(auth.sessions, own.session);
+    expect(callOrder).toEqual([1, 2, 3]);
+  });
+
+  // Regression: ended-for-user with keepSessionId announced before delete
+  test('ended-for-user event is announced before sessions are deleted', async () => {
+    const { auth, adapter } = await setup();
+    const keep = await createSession(auth.sessions, { userId: 'alice' });
+    await createSession(auth.sessions, { userId: 'alice' });
+    await createSession(auth.sessions, { userId: 'alice' });
+
+    let sessionsAtAnnounce: number | null = null;
+    releases.push(
+      onSessionEvent(async (event) => {
+        if (event.kind === 'ended-for-user') {
+          const sessions = await adapter.listSessions('alice');
+          sessionsAtAnnounce = sessions.length;
+        }
+      }),
+    );
+
+    await revokeOtherSessions(auth.sessions, 'alice', keep.session.id);
+
+    // At announcement time, all 3 sessions should still exist
+    expect(sessionsAtAnnounce ?? -1).toBe(3);
+    // After completion, only the kept one remains
+    expect(await adapter.listSessions('alice')).toHaveLength(1);
   });
 });
 

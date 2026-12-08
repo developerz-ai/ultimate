@@ -6,6 +6,7 @@
 // modules import, and the boot installs this before that (`@ultimat3/cli`'s `runtime-services.ts`)
 // — but a test installs its own after, and a captured value would be the previous test's.
 
+import type { SessionStore } from '@ultimat3/auth';
 import { onSessionEvent } from '@ultimat3/auth';
 import type { Clock } from '@ultimat3/core';
 import { systemClock } from '@ultimat3/core';
@@ -33,6 +34,12 @@ export interface WebPushOptions {
    * registered catalogs — unless a test hands its own.
    */
   readonly translate?: ((locale: string) => Translate) | undefined;
+  /**
+   * Optional session store to verify session validity at subscribe time.
+   * When provided, the subscription is verified against a live session after save.
+   * If the session no longer exists, the subscription is removed.
+   */
+  readonly sessionStore?: SessionStore | undefined;
 }
 
 export interface WebPushRuntime {
@@ -42,6 +49,7 @@ export interface WebPushRuntime {
   readonly clock: Clock;
   readonly translate: (locale: string) => Translate;
   readonly pushHosts: readonly string[];
+  readonly sessionStore: SessionStore | undefined;
 }
 
 let installed: WebPushRuntime | undefined;
@@ -71,6 +79,7 @@ export async function installWebPush(options: WebPushOptions): Promise<() => voi
     clock: options.clock ?? systemClock,
     translate: options.translate ?? ((locale) => translatorFor(locale)),
     pushHosts: options.pushHosts ?? [],
+    sessionStore: options.sessionStore,
   };
   stopListening?.();
   installed = runtime;

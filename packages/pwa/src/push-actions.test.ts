@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { resetActions } from '@ultimat3/action';
 import { registerAction } from '@ultimat3/action/loader';
+import { memoryAuthAdapter } from '@ultimat3/auth';
 import type { Actor } from '@ultimat3/core';
 import { agentActor, anonymousActor, userActor } from '@ultimat3/core';
 import {
@@ -16,6 +17,7 @@ import {
 import { pushSubscribe, pushUnsubscribe } from './push-actions';
 import { encodeBase64Url } from './push-bytes';
 import { installWebPush, resetWebPush } from './push-runtime';
+import { pushSessionListener } from './push-session';
 import type { PushSubscriptionStore } from './push-store';
 import { memoryPushSubscriptionStore } from './push-store';
 import { DEV_VAPID_KEYS } from './vapid-keys';
@@ -183,6 +185,156 @@ describe('unit · pushSubscribe / pushUnsubscribe', () => {
     expect(await store.listFor('ana')).toHaveLength(1);
     expect(await unsubscribe.as(ana, { endpoint: input.endpoint })).toEqual({ removed: true });
     expect(await unsubscribe.as(ana, { endpoint: input.endpoint })).toEqual({ removed: false });
+  });
+
+  test('a subscribe whose session is deleted before the post-save check leaves no stored device', async () => {
+    const store = memoryPushSubscriptionStore();
+    let live = true;
+    const sessions = memoryAuthAdapter();
+    await sessions.createSession({
+      id: 's1',
+      userId: 'ana',
+      tokenHash: 'test',
+      ip: '127.0.0.1',
+      userAgent: 'test',
+      createdAt: new Date(0),
+      absoluteExpiresAt: new Date(1_900_000_000_000),
+      lastSeenAt: new Date(0),
+      mfaSatisfied: false,
+    });
+    const realGetSession = sessions.getSession.bind(sessions);
+    sessions.getSession = async (id) => (live ? await realGetSession(id) : null);
+    await installWebPush({
+      store,
+      sessionStore: sessions,
+      keys: DEV_VAPID_KEYS,
+      subject: 'mailto:ops@example.test',
+      pushHosts: ['fcm.example.test'],
+      fetch: (async () => new Response(null, { status: 201 })) as unknown as typeof fetch,
+    });
+    const subscribe = registerAction(
+      'subscribePush',
+      pushSubscribe({ permission: 'push:subscribe' }),
+    );
+    const input = await body();
+    const actor = userActor({
+      id: 'ana',
+      orgId: 'o1',
+      sessionId: 's1',
+      permissions: ['push:subscribe'],
+    });
+    const run = subscribe.as(actor, input);
+    await Promise.resolve();
+    live = false;
+    await run;
+    expect(await store.listFor('ana')).toEqual([]);
+  });
+
+  test('a sign-out listener that starts while a subscribe is in flight still removes its row', async () => {
+    const store = memoryPushSubscriptionStore();
+    // Hold the post-save liveness check: the subscribe joins the in-flight set, saves, then waits
+    // here. The sign-out listener must wait for it before cleaning up, or the row it just saved
+    // survives the sign-out.
+    let releaseCheck: (() => void) | undefined;
+    const checked = new Promise<void>((resolve) => {
+      releaseCheck = resolve;
+    });
+    const live = true;
+    let checking!: () => void;
+    const atCheck = new Promise<void>((resolve) => {
+      checking = resolve;
+    });
+    const sessions = memoryAuthAdapter();
+    await sessions.createSession({
+      id: 's1',
+      userId: 'ana',
+      tokenHash: 'test',
+      ip: '127.0.0.1',
+      userAgent: 'test',
+      createdAt: new Date(0),
+      absoluteExpiresAt: new Date(1_900_000_000_000),
+      lastSeenAt: new Date(0),
+      mfaSatisfied: false,
+    });
+    const realGetSession = sessions.getSession.bind(sessions);
+    sessions.getSession = async (id) => {
+      checking();
+      await checked;
+      return live ? await realGetSession(id) : null;
+    };
+    await installWebPush({
+      store,
+      sessionStore: sessions,
+      keys: DEV_VAPID_KEYS,
+      subject: 'mailto:ops@example.test',
+      pushHosts: ['fcm.example.test'],
+      fetch: (async () => new Response(null, { status: 201 })) as unknown as typeof fetch,
+    });
+    const subscribe = registerAction(
+      'subscribePush',
+      pushSubscribe({ permission: 'push:subscribe' }),
+    );
+    const input = await body('https://fcm.example.test/send/in-flight');
+    const actor = userActor({
+      id: 'ana',
+      orgId: 'o1',
+      sessionId: 's1',
+      permissions: ['push:subscribe'],
+    });
+
+    // `atCheck` fires only after the save, from the liveness check itself. No sleep, no guess.
+    const inFlight = subscribe.as(actor, input);
+    await atCheck;
+    expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([input.endpoint]);
+    const cleanup = pushSessionListener(store)({
+      kind: 'ended',
+      userId: 'ana',
+      sessionId: 's1',
+    });
+    // If the listener cleans up now, while the subscribe is still holding its row, it must wait
+    // for that subscribe. Otherwise the row it just saved survives the sign-out.
+    await Promise.resolve();
+    expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([input.endpoint]);
+    releaseCheck?.();
+    await Promise.all([inFlight, cleanup]);
+    expect(await store.listFor('ana')).toEqual([]);
+  });
+
+  test('a subscribe under a live session stores its row', async () => {
+    const store = memoryPushSubscriptionStore();
+    const sessions = memoryAuthAdapter();
+    await sessions.createSession({
+      id: 's1',
+      userId: 'ana',
+      tokenHash: 'test',
+      ip: '127.0.0.1',
+      userAgent: 'test',
+      createdAt: new Date(0),
+      absoluteExpiresAt: new Date(1_900_000_000_000),
+      lastSeenAt: new Date(0),
+      mfaSatisfied: false,
+    });
+    await installWebPush({
+      store,
+      sessionStore: sessions,
+      keys: DEV_VAPID_KEYS,
+      subject: 'mailto:ops@example.test',
+      pushHosts: ['fcm.example.test'],
+      fetch: (async () => new Response(null, { status: 201 })) as unknown as typeof fetch,
+    });
+    const subscribe = registerAction(
+      'subscribePush',
+      pushSubscribe({ permission: 'push:subscribe' }),
+    );
+    const input = await body();
+    const actor = userActor({
+      id: 'ana',
+      orgId: 'o1',
+      sessionId: 's1',
+      permissions: ['push:subscribe'],
+    });
+    expect(await subscribe.as(actor, input)).toEqual({ endpoint: input.endpoint });
+    expect(await store.listFor('ana')).toMatchObject([{ endpoint: input.endpoint }]);
   });
 
   test('with no Web Push runtime installed, both refuse by code — never a silent no-op', async () => {
