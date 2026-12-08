@@ -10,6 +10,10 @@
 export const DEPENDENCY_ALLOWLIST_FILE = 'scripts/lib/dependency-allowlist-data.ts';
 
 export const DEPENDENCY_ALLOWLIST: Readonly<Record<string, { readonly reason: string }>> = {
+  'dummy/docs-site/package.json#dependencies#@solidjs/web': {
+    reason:
+      'The Solid 2 DOM renderer every compiled island imports, released with solid-js and pinned to its version.',
+  },
   'dummy/docs-site/package.json#dependencies#solid-js': {
     reason: 'The SolidJS runtime the docs pages render with, as x new writes it.',
   },
@@ -24,6 +28,10 @@ export const DEPENDENCY_ALLOWLIST: Readonly<Record<string, { readonly reason: st
   },
   'dummy/docs-site/package.json#devDependencies#typescript': {
     reason: 'The repository compiler, as x new writes it.',
+  },
+  'dummy/social-media-clone/package.json#dependencies#@solidjs/web': {
+    reason:
+      'The Solid 2 DOM renderer every compiled island imports, released with solid-js and pinned to its version.',
   },
   'dummy/social-media-clone/package.json#dependencies#solid-js': {
     reason: 'The SolidJS runtime the UI and app surfaces render with.',
@@ -40,20 +48,36 @@ export const DEPENDENCY_ALLOWLIST: Readonly<Record<string, { readonly reason: st
   'dummy/social-media-clone/package.json#devDependencies#typescript': {
     reason: 'The repository compiler.',
   },
+  'examples/dummy/apps/web/package.json#dependencies#@solidjs/web': {
+    reason:
+      'The Solid 2 DOM renderer every compiled island imports, released with solid-js and pinned to its version.',
+  },
   'examples/dummy/apps/web/package.json#dependencies#solid-js': {
     reason: 'The SolidJS runtime the UI and app surfaces render with.',
+  },
+  'examples/dummy/package.json#dependencies#@solidjs/web': {
+    reason:
+      'The Solid 2 DOM renderer every compiled island imports, released with solid-js and pinned to its version.',
   },
   'examples/dummy/package.json#dependencies#solid-js': {
     reason:
       'The SolidJS runtime x build resolves from the app root, so every island chunk ships one; apps/web pins the same version (solid-root.test.ts).',
   },
   'examples/dummy/package.json#devDependencies#typescript': { reason: 'The repository compiler.' },
+  'examples/dummy/packages/ui/package.json#dependencies#@solidjs/web': {
+    reason:
+      'The Solid 2 DOM renderer every compiled island imports, released with solid-js and pinned to its version.',
+  },
   'examples/dummy/packages/ui/package.json#dependencies#solid-js': {
     reason: 'The SolidJS runtime the UI and app surfaces render with.',
   },
   'package.json#devDependencies#@biomejs/biome': { reason: 'The repository linter and formatter.' },
   'package.json#devDependencies#@electric-sql/pglite': {
     reason: 'The embedded Postgres driver used by local and test runs.',
+  },
+  'package.json#devDependencies#@solidjs/web': {
+    reason:
+      'The Solid 2 DOM renderer every compiled island imports, released with solid-js and pinned to its version.',
   },
   'package.json#devDependencies#@types/bun': {
     reason: 'Bun runtime type declarations for TypeScript.',

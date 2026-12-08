@@ -50,7 +50,7 @@ jobs:
           - { id: postgres-16, axis: postgres, version: '16', support: supported }
           - { id: postgres-17, axis: postgres, version: '17', support: supported }
           - { id: postgres-18, axis: postgres, version: '18', support: supported }
-          - { id: solid-1, axis: solid, version: '1', support: supported }
+          - { id: solid-2, axis: solid, version: '2', support: supported }
         # The gate's `unit` and `live` in the gate's shards, each with the services and URLs its
         # `ci.yml` part starts (`scripts/ci-workflow-shape-compat.test.ts` holds the two equal).
         part:

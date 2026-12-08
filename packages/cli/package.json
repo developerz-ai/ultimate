@@ -81,6 +81,6 @@
     "@ultimat3/storage": "31.63.2",
     "@ultimat3/testing": "31.63.2",
     "@ultimat3/time": "31.63.2",
-    "babel-preset-solid": "^1.9.19"
+    "babel-preset-solid": "2.0.0-rc.2"
   }
 }

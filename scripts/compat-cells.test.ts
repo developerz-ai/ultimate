@@ -90,7 +90,7 @@ describe('unit · compat cells · the real workflow', () => {
       'postgres-16',
       'postgres-17',
       'postgres-18',
-      'solid-1',
+      'solid-2',
     ]);
     expect(matrix.parts.map((part) => `${part.only} ${part.shard}`)).toEqual([
       'unit 1/3',

@@ -82,8 +82,11 @@ describe('unit · compat cell · the Solid pin', () => {
 
   test('the root manifest gains an override and keeps every other key', () => {
     const before = `${JSON.stringify({ name: 'r', overrides: { x: '1' } }, null, 2)}\n`;
-    const after = JSON.parse(withSolidOverride(before, '1.9.19'));
-    expect(after).toEqual({ name: 'r', overrides: { x: '1', 'solid-js': '1.9.19' } });
+    const after = JSON.parse(withSolidOverride(before, '2.0.5'));
+    expect(after).toEqual({
+      name: 'r',
+      overrides: { x: '1', 'solid-js': '2.0.5', '@solidjs/web': '2.0.5' },
+    });
   });
 });
 

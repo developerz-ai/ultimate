@@ -53,6 +53,7 @@
     "@ultimat3/ui": "31.63.2"
   },
   "peerDependencies": {
-    "solid-js": "^1.9.18"
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5"
   }
 }

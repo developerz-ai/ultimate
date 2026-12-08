@@ -6,7 +6,7 @@
     "lib": ["esnext", "dom", "dom.iterable"],
     "types": ["bun"],
     "jsx": "preserve",
-    "jsxImportSource": "solid-js",
+    "jsxImportSource": "@solidjs/web",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,

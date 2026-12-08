@@ -64,8 +64,8 @@ Ruling 2026-11-09: the clock moved from v30 to v31. v30 shipped 2026-11-07 while
 | Postgres | newest `16.x` image | `compat.yml` cell `postgres-16`, weekly | supported |
 | Postgres | newest `17.x` image | `compat.yml` cell `postgres-17`, weekly | supported |
 | Postgres | newest `18.x` image | `compat.yml` cell `postgres-18`, weekly | supported |
-| Solid | `1.9.20`, the pin (root `package.json`) | the gate, every push and pull request (`ci.yml`) | supported |
-| Solid | newest `1.x` | `compat.yml` cell `solid-1`, weekly | supported |
+| Solid | `2.0.5`, the pin (root `package.json`) | the gate, every push and pull request (`ci.yml`) | supported |
+| Solid | newest `2.x` | `compat.yml` cell `solid-2`, weekly | supported |
 <!-- end generated -->
 
 ## The support window

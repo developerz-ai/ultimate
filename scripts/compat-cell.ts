@@ -77,12 +77,16 @@ export function newestOf(versions: readonly unknown[], major: string): string | 
   return stable.sort((a, b) => Bun.semver.order(a, b)).at(-1);
 }
 
-/** The root manifest with `overrides["solid-js"]` pinned — Bun applies it to every workspace. */
+/**
+ * The root manifest with `overrides` pinning `solid-js` and its DOM renderer `@solidjs/web` to one
+ * version — Bun applies it to every workspace. Solid 2 releases the two in lockstep, and the
+ * renderer reads `solid-js/internal`, so a core moved without its renderer is a pair never shipped.
+ */
 export function withSolidOverride(manifestText: string, version: string): string {
   const manifest = JSON.parse(manifestText) as Record<string, unknown>;
   const overrides = manifest['overrides'];
   const kept = overrides !== null && typeof overrides === 'object' ? overrides : {};
-  manifest['overrides'] = { ...kept, 'solid-js': version };
+  manifest['overrides'] = { ...kept, 'solid-js': version, '@solidjs/web': version };
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
