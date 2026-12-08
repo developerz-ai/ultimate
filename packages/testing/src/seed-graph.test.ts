@@ -19,6 +19,7 @@ import {
 } from '@ultimat3/entity';
 import { defineFactory } from './factories';
 import { seedGraph } from './seed-graph';
+import { seedGraphUnsatisfied } from './seed-graph-error';
 import { insertSeedGraph, type SeedRow, type SeedUpdate } from './seed-graph-plan';
 import { SEED_SOFT_DELETE_PROPERTY } from './seed-graph-shape';
 import { testName } from './test-types';
@@ -267,6 +268,18 @@ describe(testName('unit', 'seedGraph refusals'), () => {
     expect(caught).toBeUltimateError('X_SEED_GRAPH_UNSATISFIED');
     expect(caught).toMatchObject({ fix: expect.stringContaining('code: …') });
     expect(caught).toMatchObject({ cause: expect.stringContaining('sg_code_shape') });
+  });
+
+  test('a diagnostic entity value stays data in the code-shaped fix', () => {
+    const entityName = 'sg_evil\u2028x</script>\u2029';
+    const error = seedGraphUnsatisfied({ entity: entityName, what: 'no row fits', columns: [] });
+    expect(error.fix).toContain('defineFactory(');
+    const literal = '"sg_evil\\u2028x\\u003c/script>\\u2029"';
+    expect(error.fix).toContain(`${literal}: thatFactory } }) — for x exercise`);
+    expect(error.fix).toContain(`${literal}: thatFactory } }) in apps/web/exercise.ts`);
+    expect(error.fix).not.toContain('"sg_evil\u2028x</script>\u2029"');
+    expect(error.cause).toContain('sg_evil');
+    expect(error.cause).toContain('</script>');
   });
 
   test('a registered factory wins, and then the table seeds', () => {
