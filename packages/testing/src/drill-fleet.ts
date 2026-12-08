@@ -19,6 +19,11 @@ import { faultProxy, faultTarget, throughFaultProxy } from './fault-proxy';
 import { bindFreePorts, isPortClash } from './free-port-bind';
 import { testSealKeyEnv } from './test-seal-key';
 
+// Process deadlines are real elapsed time, not the run's deterministic clock: the preload freezes
+// performance.now before this module loads, and a deadline read from it is never reached.
+// process.hrtime.bigint() is the OS monotonic clock determinism does not touch.
+const realNowMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
+
 export interface DrillServiceUrls {
   /** A Postgres URL with rights to CREATE DATABASE: the drill's scratch database is made there. */
   readonly postgres: string;
@@ -102,8 +107,8 @@ const refuse = (step: string, output: string): E2eAppFailedError =>
   });
 
 async function waitReady(url: string, deadlineMs: number, alive: () => boolean): Promise<boolean> {
-  const until = performance.now() + deadlineMs;
-  while (performance.now() < until && alive()) {
+  const until = realNowMs() + deadlineMs;
+  while (realNowMs() < until && alive()) {
     if ((await probeStatus(url, 1_000)) === 200) return true;
     await Bun.sleep(250);
   }
@@ -121,8 +126,8 @@ async function waitWatching(
   deadlineMs: number,
   alive: () => boolean,
 ): Promise<void> {
-  const until = performance.now() + deadlineMs;
-  while (performance.now() < until && alive() && watched() === 0) await Bun.sleep(100);
+  const until = realNowMs() + deadlineMs;
+  while (realNowMs() < until && alive() && watched() === 0) await Bun.sleep(100);
 }
 
 /** The fleet, ready: database created and migrated, every proxy listening, every role answering. */
