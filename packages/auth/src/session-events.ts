@@ -17,7 +17,8 @@ import type { SessionStore } from './adapter';
 /**
  * One change to the sessions of one user, or to a set the deleting statement chose itself.
  *
- * - `ended`: one session, by `logout`, `revokeSession`, an expiry or a disabled account's request.
+ * - `ended`: one session, by `logout`, `revokeSession`, an expiry or a disabled account's request —
+ *   and each session `revokeSessionsCreatedBefore` deletes, when the adapter can list them.
  * - `ended-for-user`: every session of the user but `keepSessionId` (`null`: every one) —
  *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, a member removed.
  * - `rotated`: `rotateSession` gave the session a new id; what hung off `from` belongs to `to`.
@@ -25,8 +26,8 @@ import type { SessionStore } from './adapter';
  *   `listUsersByOrg` read them just before the delete: each one's sessions all end. A member who
  *   joined meanwhile is named after the delete, in an `ended-for-user` with `keepSessionId: null`.
  * - `ended-before`: `revokeSessionsCreatedBefore`, which deletes by creation instant. `before` is a
- *   copy; the cutoff the delete uses is the caller's. `sessions` names the rows the delete takes
- *   when the adapter can list them (`listSessionsCreatedBefore`), and is absent when it cannot.
+ *   copy; the cutoff the delete uses is the caller's. Announced after the `ended` of every session
+ *   the adapter could name (`listSessionsCreatedBefore`); an adapter that cannot names none.
  */
 export type SessionEvent =
   | { readonly kind: 'ended'; readonly userId: string; readonly sessionId: string }
@@ -46,17 +47,7 @@ export type SessionEvent =
       readonly orgId: string;
       readonly userIds: readonly string[];
     }
-  | {
-      readonly kind: 'ended-before';
-      readonly before: Date;
-      readonly sessions?: readonly EndedSession[] | undefined;
-    };
-
-/** One session a sweep ends, with the user who held it: an id means something only under its user. */
-export interface EndedSession {
-  readonly userId: string;
-  readonly sessionId: string;
-}
+  | { readonly kind: 'ended-before'; readonly before: Date };
 
 export type SessionEventListener = (event: SessionEvent) => void | Promise<void>;
 

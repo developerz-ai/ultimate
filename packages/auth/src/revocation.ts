@@ -72,10 +72,11 @@ export async function revokeOrgSessions(
  * suspected dump: it needs no enumeration of users, so it is the one that works when the list of
  * affected accounts is exactly what is not known yet.
  *
- * When the adapter can list the matching rows, the event names them before the delete, so a push
- * listener removes exactly the devices on those sessions and leaves live ones alone. The list is
- * read again after the listeners ran: a session rotated meanwhile keeps its old `createdAt`, so its
- * new id is swept too, and it is announced in a second event before the delete takes it.
+ * When the adapter can list the matching rows, each one is announced as `ended` before the delete,
+ * so a push listener removes exactly the devices on those sessions and leaves live ones alone. The
+ * list is read again after the listeners ran: a session rotated meanwhile keeps its old `createdAt`,
+ * so its new id is swept too, and is announced before the delete takes it. `ended-before` follows,
+ * as it always has, for a listener that keys on the cutoff.
  */
 export async function revokeSessionsCreatedBefore(
   auth: Auth,
@@ -84,24 +85,21 @@ export async function revokeSessionsCreatedBefore(
 ): Promise<number> {
   record('revokeSessionsCreatedBefore', before.toISOString(), reason);
   const list = auth.adapter.listSessionsCreatedBefore?.bind(auth.adapter);
-  if (list === undefined || !hasSessionListeners()) {
-    await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
-    return await auth.adapter.deleteSessionsCreatedBefore(before);
+  if (list !== undefined && hasSessionListeners()) {
+    const first = await list(before);
+    await announceEnded(first);
+    const named = new Set(first.map((session) => session.id));
+    await announceEnded((await list(before)).filter((session) => !named.has(session.id)));
   }
-  const first = await list(before);
-  await announceEndedBefore(before, first);
-  const named = new Set(first.map((session) => session.id));
-  const late = (await list(before)).filter((session) => !named.has(session.id));
-  if (late.length > 0) await announceEndedBefore(before, late);
+  await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
   return await auth.adapter.deleteSessionsCreatedBefore(before);
 }
 
-const announceEndedBefore = (before: Date, sessions: readonly AuthSession[]): Promise<void> =>
-  announceSessionEvent({
-    kind: 'ended-before',
-    before: new Date(before.getTime()),
-    sessions: sessions.map((session) => ({ userId: session.userId, sessionId: session.id })),
-  });
+async function announceEnded(sessions: readonly AuthSession[]): Promise<void> {
+  for (const session of sessions) {
+    await announceSessionEvent({ kind: 'ended', userId: session.userId, sessionId: session.id });
+  }
+}
 
 export interface DisabledUser {
   readonly user: AuthUser;
