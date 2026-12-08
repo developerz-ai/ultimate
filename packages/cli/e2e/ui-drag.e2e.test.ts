@@ -22,7 +22,7 @@ const FILE = 'apps/web/site/drag.island.tsx';
 const ISLAND = `import {
   createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { Board, SplitPane, setSolidRuntime, UiProvider } from '@ultimat3/ui';
 
 interface Card { id: string; title: string }

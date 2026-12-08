@@ -29,7 +29,7 @@ const TICKS = 60;
 const ISLAND = `import {
   createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { Grid, LineChart, LiveIndicator, liveWindow, setSolidRuntime, StatTile, deltaOf } from '@ultimat3/ui';
 
 interface Sample { key: string; at: number; value: number | null }

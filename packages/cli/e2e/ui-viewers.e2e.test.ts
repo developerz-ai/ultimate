@@ -42,7 +42,7 @@ const HOSTILE = [
 const ISLAND = `import {
   createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { LogViewer, Markdown, setSolidRuntime, tsLanguage, UiProvider } from '@ultimat3/ui';
 
 const w = window as unknown as Record<string, unknown>;

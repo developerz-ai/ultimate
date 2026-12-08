@@ -27,7 +27,7 @@ const ISLAND = `import {
   onCleanup,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { ConfirmDialog, setSolidRuntime } from '@ultimat3/ui';
 
 export function mount(el: HTMLElement): void {

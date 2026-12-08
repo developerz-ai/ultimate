@@ -80,7 +80,7 @@ describe('loadAppRuntime', () => {
   test('a component runtime.ts imports is compiled by the framework JSX loader, not React', async () => {
     const root = await fixture('jsx', {
       'tsconfig.json': JSON.stringify({
-        compilerOptions: { jsx: 'preserve', jsxImportSource: 'solid-js' },
+        compilerOptions: { jsx: 'preserve', jsxImportSource: '@solidjs/web' },
       }),
       'apps/web/shared/badge.tsx': 'export const Badge = () => <b>ok</b>;\n',
       'apps/web/runtime.ts':

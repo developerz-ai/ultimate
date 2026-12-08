@@ -1,5 +1,5 @@
-// Solid as ONE output beside the islands: `vendor-solid.<contentHash>.js`, re-exporting `solid-js`,
-// `solid-js/web` and `solid-js/store` whole, once per `buildIslands` call. Every island resolves
+// Solid as ONE output beside the islands: `vendor-solid.<contentHash>.js`, re-exporting `solid-js`
+// and `@solidjs/web` whole, once per `buildIslands` call. Every island resolves
 // them to it as an external, so three islands built apart download one Solid. Its bytes move with
 // a Solid install, never an island edit, so no island's change re-names the file the rest import.
 
@@ -15,21 +15,21 @@ import { frameworkDedupePlugins } from './island-package-dedupe';
 import { solidDedupePlugin } from './island-solid-dedupe';
 
 /**
- * The specifiers the vendor answers. `solid-js/h`, `/html` and `/universal` stay bundled into the
- * island that asks: rare, and each imports `solid-js/web`, which then resolves here.
+ * The specifiers the vendor answers. A subpath (`solid-js/internal`, `@solidjs/web/storage`) stays
+ * bundled into the island that asks: rare, and each imports the package root, which then resolves
+ * here. Solid 2 has no `solid-js/store` or `solid-js/web`: the store is in `solid-js` itself.
  */
-export const VENDOR_SPECIFIER = /^solid-js(?:\/web|\/store)?$/;
+export const VENDOR_SPECIFIER = /^(?:solid-js|@solidjs\/web)$/;
 
 /**
- * The vendor entry. `DEV` is exported by both `solid-js` and `solid-js/store`, and two star
- * exports of one name export NEITHER (measured on 1.9.17: 121 names, `DEV` missing) — an island
- * importing it would fail to link in the browser. The explicit export wins over both stars; under
- * the production condition both are `undefined`.
+ * The vendor entry. `@solidjs/web` re-exports `For`, `Show`, `Loading` and the rest of the flow
+ * components from `solid-js`: the same binding through both stars, which ESM resolves to the one
+ * export rather than dropping it as ambiguous. `DEV` is named explicitly because it is `solid-js`'s
+ * alone and an island reading it must link whatever either star does.
  */
 const VENDOR_SOURCE = [
   `export * from 'solid-js';`,
-  `export * from 'solid-js/web';`,
-  `export * from 'solid-js/store';`,
+  `export * from '@solidjs/web';`,
   `export { DEV } from 'solid-js';`,
   '',
 ].join('\n');

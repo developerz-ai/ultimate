@@ -18,12 +18,12 @@ import { processRoot } from './process-root-fixture';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'vendor-solid'));
 
-/** Solid's reactive core, by a symbol description its minified production build keeps verbatim. */
-const SOLID_INTERNAL = 'Symbol("solid-track")';
+/** Solid's reactive core, by a registered symbol key its minified production build keeps verbatim. */
+const SOLID_INTERNAL = 'solid-js/root-error-hook';
 
 const counter = (label: string): string => `
 import { createSignal } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 export function mount(el: HTMLElement): () => void {
   const [count] = createSignal(0);
   return render(() => '${label}' + String(count()), el);
@@ -128,11 +128,16 @@ describe('islands.vendorSolid in app.config.ts', () => {
 });
 
 describe('VENDOR_SPECIFIER', () => {
-  test('answers solid-js, /web and /store, and leaves the rest to the island', () => {
-    for (const one of ['solid-js', 'solid-js/web', 'solid-js/store']) {
+  test('answers solid-js and @solidjs/web, and leaves the rest to the island', () => {
+    for (const one of ['solid-js', '@solidjs/web']) {
       expect(VENDOR_SPECIFIER.test(one)).toBe(true);
     }
-    for (const one of ['solid-js/html', 'solid-js/h', 'solid-js-extra', 'solid-js/web/x']) {
+    for (const one of [
+      'solid-js/internal',
+      '@solidjs/web/storage',
+      'solid-js-extra',
+      '@solidjs/webx',
+    ]) {
       expect(VENDOR_SPECIFIER.test(one)).toBe(false);
     }
   });

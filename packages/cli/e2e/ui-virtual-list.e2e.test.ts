@@ -28,7 +28,7 @@ const ROWS = 10_000;
 const ISLAND = `import {
   createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { setSolidRuntime, VirtualList } from '@ultimat3/ui';
 
 interface Row { id: string; text: string }

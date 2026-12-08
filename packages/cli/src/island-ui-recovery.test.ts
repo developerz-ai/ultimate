@@ -21,7 +21,7 @@ const ISLAND = `import {
   onCleanup,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { DataTable, setSolidRuntime } from '@ultimat3/ui';
 
 interface Row { id: string }

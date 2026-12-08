@@ -22,7 +22,7 @@ const FILE = 'apps/web/site/roles.island.tsx';
 const ISLAND = `import {
   createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { Field, Menu, SearchableSelect, setSolidRuntime, Table, Tree, UiProvider } from '@ultimat3/ui';
 
 export function mount(el: HTMLElement): void {

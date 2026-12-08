@@ -37,7 +37,7 @@ describe('realtimeBindings', () => {
     expect(realtimeBindings("import type { Row } from '@ultimat3/realtime';\n", 'a.ts')).toEqual(
       [],
     );
-    expect(realtimeBindings("import { render } from 'solid-js/web';\nrender;\n", 'a.tsx')).toEqual(
+    expect(realtimeBindings("import { render } from '@solidjs/web';\nrender;\n", 'a.tsx')).toEqual(
       [],
     );
     // A commented-out import and one inside a string are not imports.

@@ -63,6 +63,11 @@ async function install(): Promise<void> {
     await realpath(join(REPO, 'node_modules/solid-js')),
     join(root, 'node_modules/solid-js'),
   );
+  await mkdir(join(root, 'node_modules/@solidjs'), { recursive: true });
+  await symlink(
+    await realpath(join(REPO, 'node_modules/@solidjs/web')),
+    join(root, 'node_modules/@solidjs/web'),
+  );
   await mkdir(dirname(join(root, 'apps/web/app/live.island.tsx')), { recursive: true });
   await Bun.write(join(root, 'apps/web/app/live.island.tsx'), LIVE);
 }

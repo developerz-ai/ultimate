@@ -30,7 +30,7 @@ const ISLAND = `import {
   onCleanup,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { AppShell, BottomNav, Drawer, NavList, PullToRefresh, setSolidRuntime } from '@ultimat3/ui';
 
 const PLACES = [

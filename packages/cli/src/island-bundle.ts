@@ -210,7 +210,7 @@ async function buildAll(
       // PATH, so `styles['x']` is `undefined` and every element renders unclassed.
       //
       // The dedupe goes FIRST: it answers `solid-js` specifiers before either plugin loads a file,
-      // so the `solid-js/web` helpers the JSX transform writes into a symlinked package resolve
+      // so the `@solidjs/web` helpers the JSX transform writes into a symlinked package resolve
       // to the app's one copy. See `island-solid-dedupe.ts` for the measurement. `@ultimat3/*`
       // gets the same rule (`island-package-dedupe.ts`): a nested copy is a second module where no
       // symlink folds it, which is every `file:` install on Windows.
@@ -227,8 +227,8 @@ async function buildAll(
       ],
       // The third one, and it is a `define` rather than the plugin this used to be: Bun selects
       // the `development`/`production` export condition from the BUILD PROCESS's own `NODE_ENV`,
-      // and a defined `process.env.NODE_ENV` overrides it. Measured on 1.4.0, `solid-js` plus
-      // `solid-js/web` plus `solid-js/store`: unset → dev build, `test` → dev build, `production`
+      // and a defined `process.env.NODE_ENV` overrides it. Measured on 1.4.0 against Solid 1.9's
+      // `solid-js`, `/web` and `/store`: unset → dev build, `test` → dev build, `production`
       // → production build, this line → production build in all three, byte for byte.
       //
       // So without it a chunk built anywhere a container did not run — `x dev`, `x build` on a

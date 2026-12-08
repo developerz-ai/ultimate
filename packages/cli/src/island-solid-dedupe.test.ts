@@ -15,6 +15,7 @@ import {
   resolveAppSolid,
   SOLID_SPECIFIER,
   solidDedupePlugin,
+  solidPackage,
   solidSubpath,
 } from './island-solid-dedupe';
 import { processRoot } from './process-root-fixture';
@@ -34,7 +35,7 @@ const FAKE_SOLID_MANIFEST = JSON.stringify({
   type: 'module',
   exports: {
     '.': { browser: { import: './index.js' }, default: './index.js' },
-    './web': { browser: { import: './web.js' }, default: './web.js' },
+    './internal': { browser: { import: './internal.js' }, default: './internal.js' },
   },
 });
 
@@ -62,7 +63,7 @@ async function writeFixture(): Promise<void> {
   await Bun.write(join(DEP, 'node_modules', 'solid-js', 'package.json'), FAKE_SOLID_MANIFEST);
   await Bun.write(join(DEP, 'node_modules', 'solid-js', 'index.js'), fakeSolidSource(MARKER));
   await Bun.write(
-    join(DEP, 'node_modules', 'solid-js', 'web.js'),
+    join(DEP, 'node_modules', 'solid-js', 'internal.js'),
     'export const render = () => 0;\n',
   );
   await symlink(DEP, join(APP, 'node_modules', 'dep'));
@@ -101,16 +102,22 @@ describe('the generated fake solid-js source', () => {
 });
 
 describe('unit · the exports walk', () => {
-  test('a solid specifier is a subpath key of the exports map', () => {
+  test('a solid specifier is a subpath key of its own package’s exports map', () => {
     expect(solidSubpath('solid-js')).toBe('.');
-    expect(solidSubpath('solid-js/web')).toBe('./web');
-    expect(solidSubpath('solid-js/store')).toBe('./store');
+    expect(solidSubpath('solid-js/internal')).toBe('./internal');
+    expect(solidSubpath('@solidjs/web')).toBe('.');
+    expect(solidSubpath('@solidjs/web/storage')).toBe('./storage');
+    expect(solidPackage('@solidjs/web/storage')).toBe('@solidjs/web');
+    expect(solidPackage('solid-jsx')).toBeUndefined();
   });
 
-  test('the filter takes solid-js and its subpaths and nothing that merely starts the same', () => {
+  test('the filter takes both packages and their subpaths and nothing that merely starts the same', () => {
     expect(SOLID_SPECIFIER.test('solid-js')).toBe(true);
-    expect(SOLID_SPECIFIER.test('solid-js/web')).toBe(true);
+    expect(SOLID_SPECIFIER.test('solid-js/internal')).toBe(true);
+    expect(SOLID_SPECIFIER.test('@solidjs/web')).toBe(true);
+    expect(SOLID_SPECIFIER.test('@solidjs/web/storage')).toBe(true);
     expect(SOLID_SPECIFIER.test('solid-jsx')).toBe(false);
+    expect(SOLID_SPECIFIER.test('@solidjs/webx')).toBe(false);
     expect(SOLID_SPECIFIER.test('@solid/thing')).toBe(false);
   });
 
@@ -134,10 +141,15 @@ describe('unit · the exports walk', () => {
   });
 
   test('a subpath the map does not name is left to Bun rather than guessed', () => {
-    const solid = { dir: '/pkg', exports: { '.': './index.js' } };
+    const solid = { name: 'solid-js', dir: '/pkg', exports: { '.': './index.js' } };
     expect(appSolidPath(solid, 'solid-js')).toBe('/pkg/index.js');
-    expect(appSolidPath(solid, 'solid-js/web')).toBeUndefined();
-    expect(appSolidPath({ dir: '/pkg', exports: undefined }, 'solid-js')).toBeUndefined();
+    expect(appSolidPath(solid, 'solid-js/internal')).toBeUndefined();
+    expect(appSolidPath({ ...solid, exports: undefined }, 'solid-js')).toBeUndefined();
+  });
+
+  test('a specifier of the other package is never answered from this one', () => {
+    const solid = { name: 'solid-js', dir: '/pkg', exports: { '.': './index.js' } };
+    expect(appSolidPath(solid, '@solidjs/web')).toBeUndefined();
   });
 
   test('an app with no solid-js installed resolves to null, not a throw', async () => {
@@ -156,9 +168,9 @@ describe('the island bundler ships one solid-js', () => {
     expect(chunk).toBeDefined();
     // The marker is the dependency's private copy: present, and the chunk carries two runtimes.
     expect(chunk?.code).not.toContain(MARKER);
-    // And the app's copy IS there: real solid-js names its tracking symbol, minified or not, and
-    // the fake never spells it.
-    expect(chunk?.code).toContain('solid-track');
+    // And the app's copy IS there: real solid-js names its hydration context's symbol, minified
+    // or tree-shaken to one `createSignal`, and the fake never spells it.
+    expect(chunk?.code).toContain('NoHydrateContext');
   });
 
   test('without the plugin the same graph carries the second copy, which is the defect', async () => {
