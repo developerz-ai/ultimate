@@ -33,7 +33,7 @@ describe('unit · x new --shape saas', () => {
     expect(pinned).toMatch(/^\d+\.\d+\.\d+/);
     expect(
       Object.keys(JSON.parse(manifest).dependencies).filter(
-        (name) => !name.startsWith('@ultimat3/') && name !== 'solid-js',
+        (name) => !name.startsWith('@ultimat3/') && name !== 'solid-js' && name !== '@solidjs/web',
       ),
     ).toEqual([]);
   });
