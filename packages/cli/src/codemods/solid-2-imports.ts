@@ -31,12 +31,24 @@ function liftJsx(source: string, node: BabelNode): SourceEdit | undefined {
   if (stripComments(statement) !== statement) return undefined;
   const jsx = specifiers.filter((specifier) => specifier.imported?.name === 'JSX');
   const kept = specifiers.filter((specifier) => specifier.imported?.name !== 'JSX');
-  const names = (list: readonly BabelNode[]): string =>
-    list.map((one) => source.slice(one.start ?? 0, one.end ?? 0)).join(', ');
-  const quote = source[node.source?.start ?? 0] === '"' ? '"' : "'";
+  const names = (list: readonly BabelNode[]): string | undefined => {
+    const bindings: string[] = [];
+    for (const { start: from, end: to } of list) {
+      if (typeof from !== 'number' || typeof to !== 'number') return undefined;
+      bindings.push(source.slice(from, to));
+    }
+    return bindings.join(', ');
+  };
+  const keptNames = names(kept);
+  const jsxNames = names(jsx);
+  const literalStart = node.source?.start;
+  if (keptNames === undefined || jsxNames === undefined || typeof literalStart !== 'number') {
+    return undefined;
+  }
+  const quote = source[literalStart] === '"' ? '"' : "'";
   const from =
-    kept.length === 0 ? '' : `import type { ${names(kept)} } from ${quote}solid-js${quote};\n`;
-  const text = `${from}import type { ${names(jsx)} } from ${quote}@solidjs/web${quote};`;
+    keptNames === '' ? '' : `import type { ${keptNames} } from ${quote}solid-js${quote};\n`;
+  const text = `${from}import type { ${jsxNames} } from ${quote}@solidjs/web${quote};`;
   return { start, end, text };
 }
 

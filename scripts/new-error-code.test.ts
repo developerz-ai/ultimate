@@ -139,7 +139,7 @@ test('a flat registry may pass owner options after its literal', () => {
     pkg: 'example',
     title: 'new title',
     cause: 'new cause',
-    fix: 'x example --json',
+    fix: 'x errors explain X_EXAMPLE_NEW --json',
   });
   expect(edited).toContain("  X_EXAMPLE_NEW: { title: 'new title' },\n}, { owner: 'framework' });");
   expect(transpiles(edited)).toBe(true);

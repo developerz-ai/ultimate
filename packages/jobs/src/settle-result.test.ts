@@ -27,9 +27,7 @@ describe('encodeSettleResult / decodeSettleResult', () => {
 
   test('a projection error is logged with the fixed reason', () => {
     const warn = spyOn(logger, 'warn').mockImplementation(() => undefined);
-    const reject = (): never => {
-      throw new TypeError('unexpected projection failure');
-    };
+    const reject = (): unknown => JSON.parse('{');
     expect(encodeSettleResult('notify', reject, 1)).toBeUndefined();
     expect(warn.mock.calls).toEqual([
       [

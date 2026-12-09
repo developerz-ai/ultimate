@@ -2017,13 +2017,14 @@ export const syncAccountWatched = job({
     progress(2, 2);
     return { rows: 2 };
   },
+  settleReplay: ({ rows }) => ({ rows }),
   async onSettled(settled) {
     if (settled.input === undefined) return;
     // `redriven: true`: its worker died before the hook returned, so this may be the second
     // telling — `markBroken` and `markSynced` are written to be repeated.
     if (settled.outcome !== 'completed') await markBroken(settled.input.accountId, settled.code);
     else {
-      // Live: what `run` returned. Re-driven: its JSON form, or `undefined` — narrow first.
+      // Live: what `run` returned. Re-driven: the selected JSON projection, or `undefined` — narrow first.
       const rows = settled.redriven ? settled.result?.rows : settled.result.rows;
       if (rows !== undefined) await markSynced(settled.input.accountId, rows);
     }
