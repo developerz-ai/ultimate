@@ -32,6 +32,12 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
+  ...[
+    'docker/helm/templates/alert-rules.yaml',
+    'packages/cli/src/templates/scaffold-helm-alerts.ts',
+    'packages/cli/src/templates/scaffold-helm-alert-rules.ts',
+    'packages/cli/src/templates/scaffold-helm-alert-deploy.ts',
+  ].map((template) => ({ template, since: '31.64.0', codemod: 'helm-alerts-descriptions' })),
   {
     template: 'package.json',
     since: '31.64.0',

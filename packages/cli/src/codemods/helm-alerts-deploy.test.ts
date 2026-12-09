@@ -30,7 +30,11 @@ const oldRules = (chart: string): string => {
     const end = text.indexOf('        {{- end }}\n', start) + '        {{- end }}\n'.length;
     text = text.slice(0, start) + text.slice(end);
   }
-  return text;
+  // 31.18.0 predates the description annotation.
+  return text
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('description:'))
+    .join('\n');
 };
 
 /** The 13 panels 31.18.0 shipped, before this release's. */
