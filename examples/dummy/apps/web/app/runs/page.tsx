@@ -244,7 +244,10 @@ export const config = defineRoute({
   // measured: 255,721 B (2026-12-07; x build --target static) — why: main merged into next: main's
   // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
   // contracts every island that builds an error carries. Raised 249.5kb → 250kb.
-  budget: { js: '250kb' },
+  // measured: 286,489 B (2026-12-08; x build --target static; was 255,721) — why: Solid 2
+  // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +30,768 B here. A
+  // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 250kb → 280kb.
+  budget: { js: '280kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await memberQueries.runConnections({ orgId: useActor().orgId }),
