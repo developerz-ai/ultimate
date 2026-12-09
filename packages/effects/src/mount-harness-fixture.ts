@@ -1,6 +1,6 @@
 // TEST-ONLY. Mounts an entry the way an island does — DOM present, a Solid runtime registered,
 // refs attached, effects run — over a fake page whose frame clock a test drives by hand. The
-// runtime is a hand-written nine-function one (effects apply after refs, cleanups on unmount), and
+// runtime is a hand-written ten-function one (effects apply after refs, cleanups on unmount), and
 // every element is permissive: the question this harness serves is what an entry CALLS.
 
 import type { JSX } from '@solidjs/web';
@@ -175,7 +175,7 @@ export function installFakePage(): FakePage {
   };
 }
 
-/** A nine-function runtime: effects queued until `flush`, cleanups kept for unmount. */
+/** A ten-function runtime: effects queued until `flush`, cleanups kept for unmount. */
 function harnessRuntime(effects: (() => void)[], cleanups: (() => void)[]): SolidRuntime {
   return {
     // Solid 2's context IS its provider component, with `id` and `defaultValue` on it.
@@ -207,6 +207,7 @@ function harnessRuntime(effects: (() => void)[], cleanups: (() => void)[]): Soli
     // One pass, no reactive graph: there is no owner to hand back, and running under one is a call.
     getOwner: () => null,
     runWithOwner: (_owner, fn) => fn(),
+    untrack: (fn) => fn(),
   };
 }
 

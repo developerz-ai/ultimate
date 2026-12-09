@@ -74,7 +74,8 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const base = props.id ?? useId('searchable-select');
   const listId = `${base}-list`;
   const statusId = `${base}-status`;
-  const initial = valuesOf(props);
+  // The seed, read once on purpose: the effect below follows `value` from here on.
+  const initial = rt.untrack(() => valuesOf(props));
   const [mounted, setMounted] = rt.createSignal(false);
   const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial);
   // `null` is "not typing": the field shows the chosen label. Free text lives only here.
@@ -182,7 +183,8 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   );
   rt.createEffect(
     () => [chosen(), props.required],
-    () => validity(),
+    // The compute tracked both; `validity` reads them again, and an apply's read is meant untracked.
+    () => rt.untrack(validity),
   );
   rt.createEffect(
     () => open(),

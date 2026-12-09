@@ -37,6 +37,7 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import type { Api } from '../../api';
@@ -148,6 +149,7 @@ export function mount(el: HTMLElement, props: PostFormProps): () => void {
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   });
   return mountOver(el, (root) =>
     render(

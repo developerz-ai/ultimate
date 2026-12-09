@@ -1,4 +1,4 @@
-// The solid-2-runtime-owner codemod over an app's islands: `getOwner` and `runWithOwner` join every
+// The solid-2-runtime-owner codemod over an app's islands: `getOwner`, `runWithOwner`, `untrack` join every
 // shorthand `setSolidRuntime({ … })` and the `solid-js` import beside it, in the layout each was
 // written in; a registration it cannot read is reported, never guessed at.
 
@@ -46,6 +46,7 @@ const NEW_TOGGLE = lines(
   '  getOwner,',
   '  onCleanup,',
   '  runWithOwner,',
+  '  untrack,',
   '  useContext,',
   "} from 'solid-js';",
   '',
@@ -60,6 +61,7 @@ const NEW_TOGGLE = lines(
   '    createRoot,',
   '    getOwner,',
   '    runWithOwner,',
+  '    untrack,',
   '  });',
   '}',
 );
@@ -90,8 +92,8 @@ describe('codemod · solid-2-runtime-owner', () => {
     await codemod.run(app);
     expect(app.files['apps/web/site/chart.island.tsx']).toBe(
       lines(
-        "import { useContext, createContext, createSignal, getOwner, runWithOwner } from 'solid-js';",
-        '  setSolidRuntime({ createContext, useContext, createSignal, getOwner, runWithOwner });',
+        "import { useContext, createContext, createSignal, getOwner, runWithOwner, untrack } from 'solid-js';",
+        '  setSolidRuntime({ createContext, useContext, createSignal, getOwner, runWithOwner, untrack });',
       ),
     );
   });
@@ -106,8 +108,10 @@ describe('codemod · solid-2-runtime-owner', () => {
     await codemod.run(app);
     const out = app.files['apps/web/site/wide.island.tsx'] ?? '';
     expect(out).toContain('  setSolidRuntime({\n    createContext,\n');
-    expect(out).toContain('    createRoot,\n    getOwner,\n    runWithOwner,\n  });\n');
-    expect(out).toContain('  getOwner,\n  onCleanup,\n  runWithOwner,\n  useContext,\n} from');
+    expect(out).toContain(
+      '    createRoot,\n    getOwner,\n    runWithOwner,\n    untrack,\n  });\n',
+    );
+    expect(out).toContain('  onCleanup,\n  runWithOwner,\n  untrack,\n  useContext,\n} from');
   });
 
   test('a renamed function or a missing solid-js import is reported and left whole', async () => {
@@ -131,17 +135,18 @@ describe('codemod · solid-2-runtime-owner', () => {
       'apps/web/site/b.island.tsx',
       'apps/web/site/c.island.tsx',
     ]);
-    for (const skip of result.skipped) expect(skip.reason).toContain('getOwner and runWithOwner');
+    for (const skip of result.skipped)
+      expect(skip.reason).toContain('getOwner, runWithOwner and untrack');
     expect(app.files['apps/web/site/a.island.tsx']).toBe(renamed);
     expect(app.files['apps/web/site/c.island.tsx']).toBe(unimported);
   });
 
-  test('a file with no registration, or one that has all nine, is untouched', async () => {
+  test('a file with no registration, or one that has all ten, is untouched', async () => {
     const app = memoryCodemodApp({
       'apps/web/site/page.tsx': "import { For } from 'solid-js';\n",
       'apps/web/site/done.island.tsx': lines(
-        "import { getOwner, runWithOwner } from 'solid-js';",
-        'setSolidRuntime({ getOwner, runWithOwner });',
+        "import { getOwner, runWithOwner, untrack } from 'solid-js';",
+        'setSolidRuntime({ getOwner, runWithOwner, untrack });',
       ),
     });
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });

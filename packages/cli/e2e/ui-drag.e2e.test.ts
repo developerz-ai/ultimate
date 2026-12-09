@@ -29,6 +29,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -38,7 +39,7 @@ interface Card { id: string; title: string }
 const w = window as unknown as Record<string, unknown>;
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const moves: unknown[] = [];
   const sizes: number[] = [];
   w.__moves = moves;

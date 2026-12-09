@@ -57,4 +57,7 @@ export const INERT_SOLID_RUNTIME: SolidRuntime = Object.freeze({
   // No owners on a single pass: there is no tree of computations to hang anything from.
   getOwner: () => null,
   runWithOwner: <T>(_owner: unknown, fn: () => T): T => fn(),
+
+  // Nothing is tracked on a single pass, so every read is already untracked.
+  untrack: <T>(fn: () => T): T => fn(),
 });

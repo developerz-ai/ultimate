@@ -35,6 +35,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -49,7 +50,7 @@ const next = (): Sample => {
 };
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   let start: Sample[] = [];
   for (let i = 0; i < 20; i += 1) start = [...liveWindow(start, next(), { max: 120 })];
   const [samples, setSamples] = createSignal<readonly Sample[]>(start);

@@ -26,10 +26,10 @@ export type SolidContext<T> = Context<T>;
 export type SignalValue<T> = Exclude<T, Function>;
 
 /**
- * The exact slice of Solid 2 the design system touches — nine functions, and the registration is
- * meant to be handed exactly those nine as NAMED imports: `setSolidRuntime({ createContext,
+ * The exact slice of Solid 2 the design system touches — ten functions, and the registration is
+ * meant to be handed exactly those ten as NAMED imports: `setSolidRuntime({ createContext,
  * useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner,
- * runWithOwner })`. Each signature is
+ * runWithOwner, untrack })`. Each signature is
  * the subset of Solid's own overloads this package calls, so the real functions satisfy it — the
  * `runtimeOf` fixture compiles that assignment against the installed `solid-js` — while a fake or
  * the inert runtime implements one plain signature. A `typeof import('solid-js')` namespace still
@@ -71,6 +71,12 @@ export interface SolidRuntime {
    */
   getOwner(): Owner | null;
   runWithOwner<T>(owner: Owner | null, fn: () => T): T;
+  /**
+   * A read on purpose outside the graph: a seed taken once, a value an effect's `apply` consults.
+   * Solid 2's development build warns on any reactive read a body or an apply makes untracked
+   * (`STRICT_READ_UNTRACKED`); `untrack` is how a component says the read is meant.
+   */
+  untrack<T>(fn: () => T): T;
 }
 
 /**
@@ -98,7 +104,7 @@ export function solid(): SolidRuntime {
       // ONE literal, never a concatenation: `fix-scan.ts` reads a single literal in this position
       // and counts anything else `unreadable`, so a fix split across `+` is a fix the gate stops
       // checking.
-      "import { createContext, createEffect, createMemo, createRoot, createSignal, getOwner, onCleanup, runWithOwner, useContext } from 'solid-js';   // at the top of your *.island.tsx, and `setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });` as the first line of its mount(), above render() — nine named imports, never `import * as`, which keeps all of solid-js in the chunk; a server render needs none",
+      "import { createContext, createEffect, createMemo, createRoot, createSignal, getOwner, onCleanup, runWithOwner, untrack, useContext } from 'solid-js';   // at the top of your *.island.tsx, and `setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });` as the first line of its mount(), above render() — ten named imports, never `import * as`, which keeps all of solid-js in the chunk; a server render needs none",
     );
   }
   return INERT_SOLID_RUNTIME;

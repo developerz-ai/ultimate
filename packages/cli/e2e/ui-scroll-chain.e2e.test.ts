@@ -30,6 +30,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -41,7 +42,7 @@ const PLACES = [
 ];
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const drawer = new URLSearchParams(location.search).get('drawer') === '1';
   render(
     () => (

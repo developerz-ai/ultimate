@@ -25,6 +25,7 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import styles from './page.module.scss';
@@ -68,6 +69,7 @@ export function mount(el: HTMLElement, props: DashboardMotionProps): () => void 
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   });
   const disposers: Array<() => void> = [];
   for (const [stat, value] of Object.entries(props.counts)) {

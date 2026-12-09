@@ -53,10 +53,10 @@ describe('solid runtime registration', () => {
     });
     expect(caught).toMatchObject({ code: UI_ERROR_CODES.runtimeMissing });
     const fix = (caught as { fix?: string }).fix ?? '';
-    // The paste line is the nine named imports, in the order the contract lists them — never the
+    // The paste line is the ten named imports, in the order the contract lists them — never the
     // namespace form, which registers just as well and keeps all of solid-js in the chunk.
     expect(fix).toContain(
-      'setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner })',
+      'setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack })',
     );
     expect(fix).not.toContain('setSolidRuntime(solidRuntime)');
   });

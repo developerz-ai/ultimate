@@ -25,6 +25,7 @@ import {
   onCleanup,
   onSettled,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { browserClient } from '../../../shared/browser-client';
@@ -119,6 +120,7 @@ export function mount(el: HTMLElement, props: BoardIslandProps): () => void {
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   });
   // Returned: the router calls it when it swaps this page out, so every effect this island
   // registered — a socket read, a page-wide hotkey — ends with the page that drew it.

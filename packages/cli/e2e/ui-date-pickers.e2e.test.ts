@@ -32,13 +32,14 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
 import { DateRangePicker, setSolidRuntime } from '@ultimat3/ui';
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   render(() => <DateRangePicker legend="Created" fromName="from" toName="to" month="2026-03-01" />, el);
   document.body.dataset.ready = '';
 }

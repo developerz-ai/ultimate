@@ -18,6 +18,7 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 
@@ -44,6 +45,7 @@ export function mount(el: HTMLElement, props: ThemeToggleIslandProps): () => voi
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   });
   return mountOver(el, (root) =>
     render(

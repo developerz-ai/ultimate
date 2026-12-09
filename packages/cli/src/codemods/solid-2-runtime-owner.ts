@@ -1,13 +1,14 @@
-// major 32: `setSolidRuntime` takes nine functions. Solid 2 disposes a root with the computation it
-// was made in, so `@ultimat3/ui` builds a keyed row under the component's owner: `getOwner` and
-// `runWithOwner` join the registration and the `solid-js` import beside it, in every island of the
-// app. A registration it cannot read as shorthand names is reported, never guessed at.
+// major 32: `setSolidRuntime` takes ten functions. Solid 2 disposes a root with the computation it
+// was made in, so `@ultimat3/ui` builds a keyed row under the component's owner (`getOwner`,
+// `runWithOwner`), and its development build warns on a read made outside tracking unless it is
+// marked (`untrack`): the three join the registration and the `solid-js` import beside it, in every
+// island of the app. A registration it cannot read as shorthand names is reported, never guessed.
 
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { mergeResults } from './engine-edits';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
-const ADDED = ['getOwner', 'runWithOwner'] as const;
+const ADDED = ['getOwner', 'runWithOwner', 'untrack'] as const;
 const WIDTH = 100;
 /** `setSolidRuntime({ … })` — shorthand names only, which is how `x new` and the docs write it. */
 const CALL = /^([ \t]*)setSolidRuntime\(\{([^{}]*)\}\);/m;
@@ -45,7 +46,7 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   const names = namesOf(list);
   if (ADDED.every((name) => names.includes(name))) return NOTHING;
   const skip = (reason: string): CodemodResult => ({ changed: [], skipped: [{ path, reason }] });
-  const fix = `add ${ADDED.join(' and ')} to the setSolidRuntime({ … }) call and to its solid-js import`;
+  const fix = `add getOwner, runWithOwner and untrack to the setSolidRuntime({ … }) call and to its solid-js import`;
   if (!names.every((name) => NAME.test(name))) {
     return skip(`setSolidRuntime is given renamed or computed functions; ${fix}`);
   }
@@ -84,7 +85,7 @@ export const codemod: Codemod = {
   id: 'solid-2-runtime-owner',
   since: '32.0.0',
   summary:
-    'every setSolidRuntime({ … }) registers getOwner and runWithOwner, the nine Solid 2 functions',
+    'every setSolidRuntime({ … }) registers getOwner, runWithOwner and untrack: the ten Solid 2 functions',
   async run(app) {
     const results: CodemodResult[] = [];
     for (const path of await app.glob('{apps,packages}/**/*.{ts,tsx}')) {

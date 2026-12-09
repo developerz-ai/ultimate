@@ -34,6 +34,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -45,7 +46,7 @@ const make = (count: number, tag: string): Row[] =>
   Array.from({ length: count }, () => { minted += 1; return { id: tag + minted, text: 'Row ' + tag + minted }; });
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const [reader, setReader] = createSignal<Row[]>(make(${ROWS}, 'r'));
   const [log, setLog] = createSignal<Row[]>(make(${ROWS}, 'l'));
   const w = window as unknown as Record<string, (count: number) => void>;

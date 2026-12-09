@@ -164,7 +164,7 @@ export async function browserSolid(): Promise<Solid> {
   return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
 }
 
-/** The nine functions the adapter takes, picked off a real Solid. */
+/** The ten functions the adapter takes, picked off a real Solid. */
 export function runtimeOf(solid: Solid): SolidRuntime {
   const {
     createContext,
@@ -176,6 +176,7 @@ export function runtimeOf(solid: Solid): SolidRuntime {
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   } = solid;
   return {
     createContext,
@@ -187,5 +188,6 @@ export function runtimeOf(solid: Solid): SolidRuntime {
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   };
 }
