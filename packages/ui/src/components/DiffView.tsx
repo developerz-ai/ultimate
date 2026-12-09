@@ -121,6 +121,7 @@ export function DiffView(props: DiffViewProps): JSX.Element {
       {/* biome-ignore lint/a11y/useSemanticElements: the scroll box holds two tables, one shown per width */}
       <div
         class={styles['scroll']}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable so a keyboard can scroll it (WCAG 2.1.1, axe scrollable-region-focusable)
         tabindex="0"
         role="region"
         aria-label={props.label ?? ui.t(UI_KEYS.diffRegion)}

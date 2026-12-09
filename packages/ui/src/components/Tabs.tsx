@@ -163,6 +163,7 @@ function ButtonTabs(props: TabsButtonProps): JSX.Element {
           id={`${base}-panel-${item.id}`}
           class={styles['panel']}
           aria-labelledby={`${base}-tab-${item.id}`}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the WAI-ARIA tabs pattern makes a tabpanel focusable when its content has nothing focusable
           tabindex={0}
           hidden={props.value !== item.id}
         >

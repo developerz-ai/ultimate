@@ -52,7 +52,7 @@
     "dev": "bun run src/bin.ts dev"
   },
   "dependencies": {
-    "@babel/core": "^8.1.3",
+    "@babel/core": "^8.1.5",
     "@ultimat3/action": "31.63.2",
     "@ultimat3/admin": "31.63.2",
     "@ultimat3/ai": "31.63.2",

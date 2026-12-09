@@ -239,7 +239,6 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
               {row.opensGroup}
             </div>
           )}
-          {/* biome-ignore lint/a11y/useFocusableInteractive: focus never leaves the combobox; the active row is aria-activedescendant */}
           {/* biome-ignore lint/a11y/useKeyWithClickEvents: the combobox's own onKeyDown is the keyboard path to every row */}
           <div
             id={`${base}-row-${index}`}
