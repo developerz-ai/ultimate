@@ -104,7 +104,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@electric-sql/pglite": "0.5.17",
+    "@electric-sql/pglite": "0.6.0",
     "@solidjs/web": "2.0.5",
     "@types/bun": "1.4.4",
     "lefthook": "2.3.2",
