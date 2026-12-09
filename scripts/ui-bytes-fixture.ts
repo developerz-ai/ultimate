@@ -44,6 +44,11 @@ export async function bundle(name: string, source: string, minify: boolean): Pro
     // compiles as it ships. Without it Bun compiles the `.tsx` itself, which Bun 1.4.3 refuses to
     // link (`No matching export … for import "jsxDEV"`, issue #883) and no Bun got right.
     plugins: [solidJsxPlugin],
+    // The island build's own condition choice (`island-bundle.ts`): Bun picks Solid's
+    // `development` export from the BUILD process's NODE_ENV — `test` under `bun test` — and a
+    // defined one overrides it. Unset, this ruler measured Solid 2's dev core (140 kB for
+    // `Presence`) against ceilings for the chunk an island ships.
+    define: { 'process.env.NODE_ENV': '"production"' },
   });
   const output = built.outputs[0];
   if (!built.success || output === undefined) {
