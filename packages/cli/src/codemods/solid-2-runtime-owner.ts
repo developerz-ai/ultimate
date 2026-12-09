@@ -1,8 +1,6 @@
-// major 32: `setSolidRuntime` takes ten functions. Solid 2 disposes a root with the computation it
-// was made in, so `@ultimat3/ui` builds a keyed row under the component's owner (`getOwner`,
-// `runWithOwner`), and its development build warns on a read made outside tracking unless it is
-// marked (`untrack`): the three join the registration and the `solid-js` import beside it, in every
-// island of the app. A registration it cannot read as shorthand names is reported, never guessed.
+// Add Solid 2's owner and untrack helpers to each island's runtime registration and import.
+// Keyed roots must use the component owner, and development builds require explicit untracked
+// reads. Report registrations that do not use shorthand names so the app can update them safely.
 
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { mergeResults } from './engine-edits';
