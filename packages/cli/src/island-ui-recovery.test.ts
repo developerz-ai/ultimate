@@ -18,7 +18,9 @@ const ISLAND = `import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -35,6 +37,8 @@ export function mount(el: HTMLElement): void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   const [error, setError] = createSignal<unknown>({ code: 'X_TEST', cause: 'the query failed', fix: 'retry' });
   const [rows, setRows] = createSignal<Row[]>([]);

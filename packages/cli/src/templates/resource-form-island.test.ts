@@ -27,13 +27,13 @@ const LABELS = {
   retry: 'Try again',
 };
 const PROPS = { endpoint: ENDPOINT, locale: 'en', currency: 'USD', labels: LABELS };
-/** The registration — seven named imports, in the order the contract lists them, as Biome prints it. */
+/** The registration — nine named imports, in the order the contract lists them, as Biome prints it. */
 const REGISTRATION =
-  'setSolidRuntime({\n    createContext,\n    useContext,\n    createSignal,\n    createMemo,\n    createEffect,\n    onCleanup,\n    createRoot,\n  })';
+  'setSolidRuntime({\n    createContext,\n    useContext,\n    createSignal,\n    createMemo,\n    createEffect,\n    onCleanup,\n    createRoot,\n    getOwner,\n    runWithOwner,\n  })';
 /**
  * A string only an UN-SHAKEN solid-js carries: the live-source stream's symbol description, which
  * no island here reaches. `setSolidRuntime(solidRuntime)` from `import * as solidRuntime` kept it —
- * and the 100 kB around it, measured on 2.0.5 — in every chunk; the seven-pick registration lets
+ * and the 100 kB around it, measured on 2.0.5 — in every chunk; the nine-pick registration lets
  * the bundler drop it. A string literal, so it survives minification; the negative control below
  * proves `dist/solid.js` really contains it.
  */
@@ -126,7 +126,7 @@ describe('unit · x g resource emits its form as a client entry', () => {
     expect(source.indexOf(REGISTRATION)).toBeGreaterThan(-1);
     expect(source.indexOf(REGISTRATION)).toBeLessThan(source.indexOf('render('));
     // Named imports, never the namespace: `setSolidRuntime(solidRuntime)` from
-    // `import * as solidRuntime` keeps every export of solid-js alive in the chunk (14.8 kB
+    // `import * as solidRuntime` keeps every export of solid-js alive in the chunk (108.8 kB
     // minified, measured), and the bundle case below is what proves the shaking actually happens.
     expect(source).not.toMatch(/^import \* as /m);
   });
@@ -145,7 +145,7 @@ describe('unit · the form x g resource emits ships a shaken solid-js', () => {
   // not milliseconds — 3.9 s alone, over 5 s under the gate's three workers, where Bun's 5 s
   // default fails a test about what the chunk CONTAINS. The file's own budget, as the mounting
   // cases below declare.
-  test('the chunk carries the seven the contract names and not the exports nothing calls', async () => {
+  test('the chunk carries the nine the contract names and not the exports nothing calls', async () => {
     using root = await fixtureAppRoot('resource-form-shaken', withStylesheet(emitted()));
     const chunk = (await buildIslands(root.path, { only: ENTRY })).chunks[0];
     expect(chunk?.code).not.toContain(NAMESPACE_ONLY);

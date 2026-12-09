@@ -51,7 +51,9 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
 import styles from './ui.module.scss';
@@ -149,9 +151,9 @@ function ${feature.pascal}FormBody(props: ${feature.pascal}FormProps): JSX.Eleme
  * registers. Delete the line and the first \`<UiProvider>\` render throws X_UI_RUNTIME_MISSING —
  * loud on purpose, because a DOM render that lost its runtime is a theme toggle that does nothing.
  *
- * Seven NAMED imports, never \`import * as solidRuntime\`: a namespace object handed to a function
+ * Nine NAMED imports, never \`import * as solidRuntime\`: a namespace object handed to a function
  * keeps every export of solid-js alive, and the bundler cannot shake what it cannot see unused —
- * measured at 14.8 kB minified per island chunk (5.6 kB gzipped) for the namespace form.
+ * measured at 108.8 kB minified per island chunk (39.6 kB gzipped) for the namespace form, Solid 2.0.5.
  *
  * \`mountOver\` clears the shell (Solid's \`render\` APPENDS, so the server's markup would stay above
  * a second, live copy) and puts it back if the render throws — a broken form shows what the server
@@ -166,6 +168,8 @@ export function mount(el: HTMLElement, props: ${feature.pascal}FormProps): () =>
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   // Solid's disposer, returned: the client router calls it when it navigates away, and a mount
   // that returns nothing is X_ISLAND_DISPOSER_MISSING.

@@ -66,7 +66,7 @@ const islandSource = (name: string, effect?: EffectEntry): string => {
 import type { JSX } from '@solidjs/web';
 import { render } from '@solidjs/web';
 ${Effect === undefined ? '' : 'import { ' + Effect + " } from '@ultimat3/effects';\n"}import { mountOver } from '@ultimat3/render/client';
-${Effect === undefined ? '' : "import { setSolidRuntime } from '@ultimat3/ui';\n"}${Effect === undefined ? "import { createSignal } from 'solid-js';" : "import {\n  createContext,\n  createEffect,\n  createMemo,\n  createRoot,\n  createSignal,\n  onCleanup,\n  useContext,\n} from 'solid-js';"}
+${Effect === undefined ? '' : "import { setSolidRuntime } from '@ultimat3/ui';\n"}${Effect === undefined ? "import { createSignal } from 'solid-js';" : "import {\n  createContext,\n  createEffect,\n  createMemo,\n  createRoot,\n  createSignal,\n  getOwner,\n  onCleanup,\n  runWithOwner,\n  useContext,\n} from 'solid-js';"}
 import styles from './${name}.module.scss';
 
 /** What the server sends. Declared here AND in the page's \`island({ props })\` — both, or neither. */
@@ -103,7 +103,7 @@ function ${Name}(props: ${Name}Props): JSX.Element {
  * which marks the root \`data-x-failed\` for the error reporter.
  */
 export function mount(el: HTMLElement, props: ${Name}Props): () => void {
-${Effect === undefined ? '' : '  // The effect reaches the reactive graph through the runtime an entry registers.\n  setSolidRuntime({\n    createContext,\n    useContext,\n    createSignal,\n    createMemo,\n    createEffect,\n    onCleanup,\n    createRoot,\n  });\n'}  // Solid's \`render\` answers its disposer; returning it is what lets the client router and
+${Effect === undefined ? '' : '  // The effect reaches the reactive graph through the runtime an entry registers.\n  setSolidRuntime({\n    createContext,\n    useContext,\n    createSignal,\n    createMemo,\n    createEffect,\n    onCleanup,\n    createRoot,\n    getOwner,\n    runWithOwner,\n  });\n'}  // Solid's \`render\` answers its disposer; returning it is what lets the client router and
   // \`@ultimat3/testing\` stop this island — its timers included — when they are done with it.
   return mountOver(el, (root) => render(() => <${Name} {...props} />, root));
 }

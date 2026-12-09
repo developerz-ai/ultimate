@@ -256,7 +256,9 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
 
@@ -282,6 +284,8 @@ export function mount(el: HTMLElement, props: ThemeToggleIslandProps): () => voi
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   // Solid's disposer, returned: the client router calls it when it navigates away, and a mount
   // that returns nothing is X_ISLAND_DISPOSER_MISSING.

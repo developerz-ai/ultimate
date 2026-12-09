@@ -26,7 +26,15 @@ const UI = join(import.meta.dir, '..', '..', 'ui', 'src');
 
 /** Two columns, a split and a tall tail to scroll into; every `onMove` and resize recorded. */
 const ISLAND = `import {
-  createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
+  createContext,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
 import { Board, SplitPane, setSolidRuntime, UiProvider } from '@ultimat3/ui';
@@ -35,7 +43,7 @@ interface Card { id: string; title: string }
 const w = window as unknown as Record<string, unknown>;
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
   const moves: unknown[] = [];
   const sizes: number[] = [];
   w.__moves = moves;

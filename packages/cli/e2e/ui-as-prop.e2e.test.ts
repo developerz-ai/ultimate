@@ -28,7 +28,9 @@ const ISLAND = `import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -53,6 +55,8 @@ export function mount(el: HTMLElement): void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   render(
     () => (

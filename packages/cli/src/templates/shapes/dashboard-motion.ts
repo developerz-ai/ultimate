@@ -113,8 +113,10 @@ import {
   createRoot,
   createSignal,
   flush,
+  getOwner,
   onCleanup,
   onSettled,
+  runWithOwner,
   useContext,
 } from 'solid-js';
 import styles from './${ISLAND}.module.scss';
@@ -208,6 +210,8 @@ export function mount(el: HTMLElement, props: DashboardMotionProps): () => void 
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   return mountOver(el, (root) => render(() => <DashboardMotion {...props} />, root));
 }

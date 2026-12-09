@@ -34,7 +34,9 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
 import type { Api } from '../../api';
@@ -144,6 +146,8 @@ export function mount(el: HTMLElement, props: PostFormProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   return mountOver(el, (root) =>
     render(
