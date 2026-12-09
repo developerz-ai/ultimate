@@ -147,14 +147,16 @@ describe('selectMailDriver', () => {
   );
 
   test('MAIL_TIMEOUT_MS is the deadline the smtp driver reads under', async () => {
-    const error = await silentServerRefusal({ MAIL_TIMEOUT_MS: '25' });
+    // The same timer bounds the dial and the first read. 25ms loses the race to TCP setup on a
+    // loaded gate and the refusal becomes the connect-stage TLS probe, not the deadline under test.
+    const error = await silentServerRefusal({ MAIL_TIMEOUT_MS: '1000' });
     expect(error.code).toBe('X_MAIL_SEND_FAILED');
-    expect(error.cause).toContain('sent nothing for 25ms');
+    expect(error.cause).toContain('sent nothing for 1000ms');
   });
 
   // The refusal an operator reads when the deadline is too short has to name the key that raises it.
   test('an expired deadline names MAIL_TIMEOUT_MS as the fix', async () => {
-    const error = await silentServerRefusal({ MAIL_TIMEOUT_MS: '25' });
+    const error = await silentServerRefusal({ MAIL_TIMEOUT_MS: '1000' });
     expect(error.fix).toStartWith('MAIL_TIMEOUT_MS=60000');
   });
 

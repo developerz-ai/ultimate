@@ -284,6 +284,12 @@ export class MemoryAuthAdapter implements AuthAdapter {
     return this.#deleteSessionsWhere((session) => session.createdAt.getTime() < before.getTime());
   }
 
+  async listSessionsCreatedBefore(before: Date): Promise<readonly AuthSession[]> {
+    return [...this.#sessions.values()].filter(
+      (session) => session.createdAt.getTime() < before.getTime(),
+    );
+  }
+
   #deleteSessionsWhere(matches: (session: AuthSession) => boolean): number {
     let killed = 0;
     for (const [id, session] of this.#sessions) {

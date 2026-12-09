@@ -33,6 +33,12 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
+  ...[
+    'docker/helm/templates/alert-rules.yaml',
+    'packages/cli/src/templates/scaffold-helm-alerts.ts',
+    'packages/cli/src/templates/scaffold-helm-alert-rules.ts',
+    'packages/cli/src/templates/scaffold-helm-alert-deploy.ts',
+  ].map((template) => ({ template, since: '31.64.0', codemod: 'helm-alerts-descriptions' })),
   ...TEMPLATE_CODEMOD_ROWS_32,
   {
     template: 'package.json',
@@ -486,5 +492,15 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     template: 'docker/docker-compose.test.yml',
     since: '31.57.0',
     none: 'new test stacks use Versity Gateway v1.11.0; existing v1.10.0 stacks still serve the same S3 test API with the same bucket bootstrap, so no image rewrite is required',
+  },
+  {
+    template: 'apps/web/site/icon.png',
+    since: '31.63.3',
+    none: "the lock now hashes the icon's pixels instead of its deflated bytes (a runtime's deflate moved the bytes of the same image); the pixels x new writes are unchanged, so no app's icon moves",
+  },
+  {
+    template: 'biome.json',
+    since: '31.63.3',
+    none: 'the merge moves only the `$schema` editor hint to 2.6.10; an existing app keeps its installed Biome and its own config remains valid, so no codemod moves an app file',
   },
 ];

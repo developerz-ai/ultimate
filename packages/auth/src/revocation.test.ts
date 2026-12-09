@@ -10,6 +10,7 @@ import { issueApiKey, verifyApiKey } from './api-keys';
 import { type Auth, defineAuth } from './auth';
 import { AuthError } from './errors';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
+import { updatePrivileges } from './privileges';
 import {
   disableUser,
   enableUser,
@@ -17,7 +18,8 @@ import {
   revokeSessionsCreatedBefore,
   revokeUserSessions,
 } from './revocation';
-import { createSession } from './session';
+import { createSession, rotateSession } from './session';
+import { onSessionEvent, type SessionEvent } from './session-events';
 
 const START = 1_700_000_000_000;
 
@@ -51,12 +53,14 @@ const liveFor = async (adapter: MemoryAuthAdapter, userId: string): Promise<numb
 describe('revocation', () => {
   test('one org loses every session and no other tenant is touched', async () => {
     const { auth, adapter } = await setup();
+    const surviving = (await adapter.listSessions('carol')).map((row) => row.id);
     const killed = await revokeOrgSessions(auth, 'org-1', 'IR-2026-08-16 credential compromise');
     expect(killed).toBe(4);
     expect(await liveFor(adapter, 'alice')).toBe(0);
     expect(await liveFor(adapter, 'bob')).toBe(0);
-    // The blast radius is the point: org-2 was never in it.
-    expect(await liveFor(adapter, 'carol')).toBe(2);
+    // The blast radius is the point: org-2 was never in it, by id and not merely by count.
+    expect((await adapter.listSessions('carol')).map((row) => row.id)).toEqual(surviving);
+    expect(surviving).toHaveLength(2);
   });
 
   test('one user loses every session, their current one included', async () => {
@@ -69,7 +73,7 @@ describe('revocation', () => {
   test('everything minted before an instant dies, without enumerating a single user', async () => {
     const { auth, adapter } = await setup();
     const later = defineAuth({ adapter, clock: frozenClock(START + 60_000) });
-    await createSession(later.sessions, { userId: 'alice' });
+    const survivor = await createSession(later.sessions, { userId: 'alice' });
 
     const killed = await revokeSessionsCreatedBefore(
       auth,
@@ -80,6 +84,13 @@ describe('revocation', () => {
     // The one issued after the cutoff survives, which is what makes this usable during an
     // incident: the operator signs in again and their new session is not swept behind them.
     expect(await liveFor(adapter, 'alice')).toBe(1);
+    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([
+      survivor.session.id,
+    ]);
+    // The sweep is global, so the other users' pre-cutoff sessions are removed too, and the only
+    // survivors anywhere are sessions minted after the cutoff.
+    expect(await liveFor(adapter, 'bob')).toBe(0);
+    expect(await liveFor(adapter, 'carol')).toBe(0);
   });
 
   test('disableUser stamps the column nothing used to set, and kills the sessions with it', async () => {
@@ -141,5 +152,210 @@ describe('revocation', () => {
       releaseLogSink();
     }
     expect(order).toEqual(['log', 'write']);
+  });
+
+  // Regression: revokeOrgSessions with user joining between lookup and revocation
+  test('revokeOrgSessions includes users who join between lookup and revocation', async () => {
+    const adapter = memoryAuthAdapter();
+    const auth = defineAuth({ adapter, clock: frozenClock(START) });
+    await adapter.createUser({
+      id: 'alice',
+      email: 'alice@corp.test',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: ['member'],
+      createdAt: new Date(START),
+    });
+    await adapter.createUser({
+      id: 'bob',
+      email: 'bob@corp.test',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: ['member'],
+      createdAt: new Date(START),
+    });
+    await createSession(auth.sessions, { userId: 'alice' });
+    await createSession(auth.sessions, { userId: 'bob' });
+
+    // Now a new user joins the org
+    await adapter.createUser({
+      id: 'charlie',
+      email: 'charlie@corp.test',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: ['member'],
+      createdAt: new Date(START + 1000),
+    });
+    await createSession(auth.sessions, { userId: 'charlie' });
+
+    // Revoke org - should include charlie even though they joined after setup
+    const killed = await revokeOrgSessions(auth, 'org-1', 'IR');
+    expect(killed).toBe(3);
+    expect(await liveFor(adapter, 'alice')).toBe(0);
+    expect(await liveFor(adapter, 'bob')).toBe(0);
+    expect(await liveFor(adapter, 'charlie')).toBe(0);
+  });
+
+  // A user joining while the tenant-wide event is being announced is not in its `userIds`
+  // snapshot. Their sessions are still deleted by `deleteSessionsForOrg`, so the cleanup listener
+  // must hear about them separately; otherwise their push devices outlive the sign-in.
+  test('revokeOrgSessions announces cleanup for a member joining during the first announcement', async () => {
+    const adapter = memoryAuthAdapter();
+    const auth = defineAuth({ adapter, clock: frozenClock(START) });
+    await adapter.createUser({
+      id: 'alice',
+      email: 'alice@corp.test',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: ['member'],
+      createdAt: new Date(START),
+    });
+    await createSession(auth.sessions, { userId: 'alice' });
+
+    let joined = false;
+    const events: string[] = [];
+    const release = onSessionEvent(async (event) => {
+      if (event.kind === 'ended-for-org' && !joined) {
+        // Joining while the first event is still being announced: `userIds` is already read, and
+        // no session exists yet, so the per-user event must come from the post-delete membership
+        // re-read rather than from the sessions the new user owns at announcement time.
+        joined = true;
+        await adapter.createUser({
+          id: 'bob',
+          email: 'bob@corp.test',
+          passwordHash: null,
+          orgId: 'org-1',
+          roles: ['member'],
+          createdAt: new Date(START),
+        });
+        await createSession(auth.sessions, { userId: 'bob' });
+      }
+      if (event.kind === 'ended-for-user') events.push(event.userId);
+    });
+
+    try {
+      const killed = await revokeOrgSessions(auth, 'org-1', 'IR');
+      expect(killed).toBe(2);
+      expect(await liveFor(adapter, 'alice')).toBe(0);
+      expect(await liveFor(adapter, 'bob')).toBe(0);
+      // The late joiner's devices are cleaned up too; the already-announced member is not
+      // announced twice.
+      expect(events).toEqual(['bob']);
+    } finally {
+      release();
+    }
+  });
+
+  // A higher-tier listener gets the event before the statement runs; this asserts the event and
+  // the delete stay in that order, and that a session minted after the cutoff survives.
+  test('revokeSessionsCreatedBefore announces once and keeps sessions minted after the cutoff', async () => {
+    const adapter = memoryAuthAdapter();
+    const auth = defineAuth({ adapter, clock: frozenClock(START) });
+    await adapter.createUser({
+      id: 'alice',
+      email: 'alice@corp.test',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: ['member'],
+      createdAt: new Date(START),
+    });
+
+    const early = await createSession(auth.sessions, { userId: 'alice' });
+    const clock = auth.clock as ReturnType<typeof frozenClock>;
+    clock.advance(60_000);
+    const late = await createSession(auth.sessions, { userId: 'alice' });
+
+    const events: string[] = [];
+    const liveAtAnnouncement: number[] = [];
+    const release = onSessionEvent(async (event) => {
+      if (event.kind !== 'ended-before') return;
+      events.push(event.before.toISOString());
+      // Await inside the listener: an unawaited read can resolve after the delete and make this
+      // assertion pass even when the event fires too late.
+      liveAtAnnouncement.push((await adapter.listSessions('alice')).length);
+    });
+
+    try {
+      const before = new Date(START + 30_000);
+      const killed = await revokeSessionsCreatedBefore(auth, before, 'SESSION_SECRET rotated');
+      expect(killed).toBe(1);
+      expect(events).toEqual([before.toISOString()]);
+      expect(liveAtAnnouncement).toEqual([2]);
+      expect(await liveFor(adapter, 'alice')).toBe(1);
+      expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([late.session.id]);
+      expect(await adapter.getSession(early.session.id)).toBeNull();
+      expect(await adapter.getSession(late.session.id)).not.toBeNull();
+    } finally {
+      release();
+    }
+  });
+
+  test('each session the sweep deletes is announced ended first, one rotated meanwhile included', async () => {
+    const { auth, adapter } = await setup();
+    const [first] = await adapter.listSessions('alice');
+    if (first === undefined) return expect.unreachable('alice has no session');
+    const heard: string[] = [];
+    let rotated = '';
+    const release = onSessionEvent(async (event) => {
+      if (event.kind === 'ended-before') heard.push('ended-before');
+      if (event.kind !== 'ended') return;
+      heard.push(event.sessionId);
+      if (event.sessionId !== first.id || rotated !== '') return;
+      // A privilege change mid-sweep: the new id keeps the old `createdAt`, so the delete takes it.
+      rotated = (await rotateSession(auth.sessions, first)).session.id;
+    });
+    try {
+      const killed = await revokeSessionsCreatedBefore(auth, new Date(START + 1), 'IR');
+      expect(killed).toBe(6);
+      expect(heard).toHaveLength(8);
+      expect(heard.slice(0, 6)).toContain(first.id);
+      expect(heard.slice(6)).toEqual([rotated, 'ended-before']);
+    } finally {
+      release();
+    }
+  });
+
+  test('an adapter that cannot list the sweep announces the cutoff alone', async () => {
+    const { adapter } = await setup();
+    // An app adapter written before the optional member: everything else is the memory adapter's.
+    const bare = new Proxy(adapter, {
+      get(target, key) {
+        if (key === 'listSessionsCreatedBefore') return undefined;
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const events: SessionEvent[] = [];
+    const release = onSessionEvent((event) => void events.push(event));
+    try {
+      const auth = defineAuth({ adapter: bare, clock: frozenClock(START) });
+      expect(await revokeSessionsCreatedBefore(auth, new Date(START + 1), 'IR')).toBe(6);
+      expect(events).toEqual([{ kind: 'ended-before', before: new Date(START + 1) }]);
+    } finally {
+      release();
+    }
+  });
+
+  // Regression: password change rotation cleanup
+  test('password change revokes other sessions and rotates current', async () => {
+    const { auth, adapter } = await setup();
+    const session1 = await createSession(auth.sessions, { userId: 'alice' });
+    await createSession(auth.sessions, { userId: 'alice' });
+    await createSession(auth.sessions, { userId: 'alice' });
+
+    // A password change revokes the other sessions and rotates the caller's own.
+    const result = await updatePrivileges(
+      auth,
+      'alice',
+      { passwordHash: 'new-hash' },
+      session1.session,
+    );
+    const rotated = result.session;
+    // Other sessions should be revoked; `rotateSession` always returns a replacement.
+    expect(rotated).not.toBeUndefined();
+    if (rotated === undefined) expect.unreachable('rotation must return a replacement session');
+    expect(await liveFor(adapter, 'alice')).toBe(1);
+    expect(rotated.session.id).not.toBe(session1.session.id);
+    expect((await adapter.listSessions('alice')).map((s) => s.id)).toEqual([rotated.session.id]);
   });
 });

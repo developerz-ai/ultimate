@@ -17,14 +17,17 @@ import type { SessionStore } from './adapter';
 /**
  * One change to the sessions of one user, or to a set the deleting statement chose itself.
  *
- * - `ended`: one session, by `logout`, `revokeSession`, an expiry or a disabled account's request.
+ * - `ended`: one session, by `logout`, `revokeSession`, an expiry or a disabled account's request —
+ *   and each session `revokeSessionsCreatedBefore` deletes, when the adapter can list them.
  * - `ended-for-user`: every session of the user but `keepSessionId` (`null`: every one) —
  *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, a member removed.
  * - `rotated`: `rotateSession` gave the session a new id; what hung off `from` belongs to `to`.
  * - `ended-for-org`: `revokeOrgSessions`, with `userIds`, every member (disabled ones included) as
- *   `listUsersByOrg` read them just before the delete: each one's sessions all end.
- * - `ended-before`: `revokeSessionsCreatedBefore`, which deletes by creation instant without naming
- *   a user or a session. `before` is a copy; the cutoff the delete uses is the caller's.
+ *   `listUsersByOrg` read them just before the delete: each one's sessions all end. A member who
+ *   joined meanwhile is named after the delete, in an `ended-for-user` with `keepSessionId: null`.
+ * - `ended-before`: `revokeSessionsCreatedBefore`, which deletes by creation instant. `before` is a
+ *   copy; the cutoff the delete uses is the caller's. Announced after the `ended` of every session
+ *   the adapter could name (`listSessionsCreatedBefore`); an adapter that cannot names none.
  */
 export type SessionEvent =
   | { readonly kind: 'ended'; readonly userId: string; readonly sessionId: string }

@@ -174,6 +174,12 @@ export interface SessionStore {
    * a session created AT the instant survives.
    */
   deleteSessionsCreatedBefore(before: Date): Promise<number>;
+  /**
+   * The rows `deleteSessionsCreatedBefore(before)` would remove — the same strictly-before cutoff —
+   * so `revokeSessionsCreatedBefore` can name them in its `ended-before` event. Optional: an adapter
+   * without it announces the cutoff alone, and a listener has no session to act on.
+   */
+  listSessionsCreatedBefore?(before: Date): Promise<readonly AuthSession[]>;
 }
 
 export interface AuthAccount {

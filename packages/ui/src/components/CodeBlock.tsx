@@ -62,6 +62,7 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
       <pre
         class={styles['pre']}
         dir="ltr"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable so a keyboard can scroll it (WCAG 2.1.1, axe scrollable-region-focusable)
         tabindex="0"
         role="region"
         aria-label={props.label ?? ui.t(UI_KEYS.codeRegion)}

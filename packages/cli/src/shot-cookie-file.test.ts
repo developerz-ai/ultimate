@@ -1,7 +1,7 @@
 // `--cookie-file <path|->`: the cookies of `--cookie`, from a file or standard input, so a session
 // never sits in the process list. Refusals happen before anything boots and never print a value.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun has no chmod, mkdtemp, rename, recursive remove, symlink, open or read by descriptor.
 import {
   chmodSync,
@@ -304,6 +304,12 @@ describe('unit · readCookieSources', () => {
 });
 
 describe('unit · x shot --cookie-file', () => {
+  // The app root every test here runs in: written before any of them, so none depends on the
+  // order `--randomize` deals them (#1690: the last test ran first and met X_NOT_IN_APP).
+  beforeAll(async () => {
+    await Bun.write(join(dir, 'app.config.ts'), "export const config = { name: 'fixture' };\n");
+  });
+
   const contextFor = (argv: readonly string[]) => ({
     args: parseArgs(argv, [shotCommand.spec]),
     cwd: dir,
@@ -314,7 +320,6 @@ describe('unit · x shot --cookie-file', () => {
   });
 
   test('the flag is parsed, and a world-readable file stops the command before anything boots', async () => {
-    await Bun.write(join(dir, 'app.config.ts'), "export const config = { name: 'fixture' };\n");
     const path = fileWith('wide.txt', `s=${SECRET}\n`, 0o644);
     const error = await thrownBy(() =>
       shotCommand.run(contextFor(['shot', '/', '--cookie-file', path])),

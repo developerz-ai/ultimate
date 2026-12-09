@@ -57,11 +57,11 @@ against 29.4.0. Box and version both changed, so **the times below are not a mea
 read them as one machine's order of magnitude, never as a ceiling.
 
 **First hour** ([`first-hour.ts`](../first-hour.ts), [`first-hour.json`](first-hour.json)): the
-published `create-ultimate@latest` — `31.56.0` in all five runs (`runs[].resolved`) — under a clean
-`HOME` and `BUN_INSTALL`. Scaffold 1.8s, `bun run setup` 8.9s with a cold Bun cache, leaving
-206 MB of `node_modules` across 108 installed packages and 319 app files. **The install got
+published `create-ultimate@latest` — `31.63.2` in all five runs (`runs[].resolved`) — under a clean
+`HOME` and `BUN_INSTALL`. Scaffold 1.7s, `bun run setup` 8.2s with a cold Bun cache, leaving
+209 MB of `node_modules` across 108 installed packages and 319 app files. **The install got
 bigger**: 29.4.0 left 165 MB, 106 packages and 261 app files. The first `bun run verify` is green in
-all five runs, median 27.7s; the runs ranged from 25.5s to 52.6s. On 29.4.0 it was red (`budgets`,
+all five runs, median 27.9s; the runs ranged from 24.5s to 45.9s. On 29.4.0 it was red (`budgets`,
 `X_BUDGET_UNMEASURED`, because nothing had built yet); the step has built first since plan 101's slice 21.
 
 **Requests per second** ([`http-hello.ts`](../http-hello.ts)): the last run's scaffold under `x dev`
@@ -69,11 +69,11 @@ all five runs, median 27.7s; the runs ranged from 25.5s to 52.6s. On 29.4.0 it w
 loaded by one client at concurrency 16, five 30 s runs back to back, every answer 2xx. The
 scaffold's read bucket was raised for the run in its own `apps/web/app/http.ts` (the shipped one
 answers a single client 429 past a 120-request burst, and a 429 is `X_BENCH_RUN_FAILED`). `/`
-([`http-hello.json`](http-hello.json)): median 1,036 req/s, p50 13.83 ms, p99 31.69 ms; cold start
-to the first 2xx 1.4s, 530 MiB resident across the process group (542 MiB in the laptop
+([`http-hello.json`](http-hello.json)): median 1,061 req/s, p50 13.57 ms, p99 30.94 ms; cold start
+to the first 2xx 1.3s, 673 MiB resident across the process group (542 MiB in the laptop
 run). A typed read through the whole pipeline, `/_x/query/post-list?limit=10`
 ([`http-hello-query.json`](http-hello-query.json)): median
-770 req/s, p50 18.49 ms, p99 44.45 ms.
+806 req/s, p50 17.93 ms, p99 40.92 ms.
 
 **Live-query fan-out, unrelated tables** ([`realtime-fanout.bench.ts`](../realtime-fanout.bench.ts)),
 `As of 2026-11-09`: 10,000 windows reading `posts`, 5,000 changes on `comments`, in process. Before

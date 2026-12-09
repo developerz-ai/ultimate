@@ -154,6 +154,13 @@ export async function bootApp(
 }
 
 /**
+ * What one boot may take: it clones a database, and the PGlite fallback on a loaded CI runner
+ * measured past Bun's 5 s hook default (#1696) — the hook was cut off, its teardown never ran, and
+ * the boot's frozen clock reached the rest of the file.
+ */
+const APP_BOOT_TIMEOUT_MS = 120_000;
+
+/**
  * A describe block with the app booted once for every test inside it. The accessor is a function
  * because the app does not exist until beforeAll has run.
  */
@@ -163,14 +170,21 @@ export function describeApp(
   body: (app: () => AppHandle) => void,
 ): void {
   describe(name, () => {
+    let booting: Promise<BootedHarness> | undefined;
     let booted: BootedHarness | undefined;
     beforeAll(async () => {
-      booted = await bootApp(options);
-    });
+      booting = bootApp(options);
+      booted = await booting;
+    }, APP_BOOT_TIMEOUT_MS);
     afterAll(async () => {
-      await booted?.close();
+      // A boot whose hook was cut off is still running: awaited, so its clock, seal and clone are
+      // put back here and not in the middle of a later file. A rejected boot restored all of that
+      // itself and its failure is already the hook's, so it leaves nothing to close.
+      const harness = booted ?? (await booting?.catch(() => undefined));
+      booting = undefined;
       booted = undefined;
-    });
+      await harness?.close();
+    }, APP_BOOT_TIMEOUT_MS);
     body(() => {
       if (booted === undefined) throw new AppNotBootedError({ suite: name });
       return booted.handle;
@@ -185,12 +199,16 @@ export function testApp(
   body: (app: AppHandle) => Promise<void>,
   type: TestType = 'unit',
 ): void {
-  test(testName(type, name), async () => {
-    const booted = await bootApp(options);
-    try {
-      await body(booted.handle);
-    } finally {
-      await booted.close();
-    }
-  });
+  test(
+    testName(type, name),
+    async () => {
+      const booted = await bootApp(options);
+      try {
+        await body(booted.handle);
+      } finally {
+        await booted.close();
+      }
+    },
+    APP_BOOT_TIMEOUT_MS,
+  );
 }

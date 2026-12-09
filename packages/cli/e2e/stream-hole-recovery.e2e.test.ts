@@ -8,6 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 import { paced } from '@ultimat3/core/test-pace';
 import {
+  armBreak,
   cancelOf,
   closeHole,
   freshBefore,
@@ -75,12 +76,13 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
       holdHole();
       await freshBefore(run());
       wire.breakNext = true;
+      const broken = armBreak();
       await tab.pointerClick('#go-broken');
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
       expect(await tab.evaluate('window.__kept')).toBe('same-document');
       // The real load asks for the hole again: it is answered at once.
       wire.gate = Promise.resolve();
-      wire.breakBody();
+      (await broken)();
       await tab.waitFor(
         'window.__kept === undefined && document.getElementById("filled") !== null',
         'a full load of the page, whose URL only differs by its fragment',
@@ -105,11 +107,12 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
         window.__failed = e.detail;
       }, { once: true })`);
       wire.breakNext = true;
+      const broken = armBreak();
       await tab.evaluate(
         `window.__xNavigation.navigate(${JSON.stringify(`${base}/streamed?break`)}, { method: 'POST', body: new FormData() })`,
       );
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
-      wire.breakBody();
+      (await broken)();
       await tab.waitFor('window.__failed !== undefined', 'the error event', WAIT_MS);
       expect(await tab.evaluate('window.__failed.method')).toBe('POST');
       expect(await tab.evaluate('window.__kept')).toBe('same-document');
@@ -126,10 +129,11 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
       holdHole();
       await freshBefore(run());
       wire.breakNext = true;
+      const broken = armBreak();
       await tab.pointerClick('#go-broken-plain');
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
       await tab.pointerClick('#held');
-      wire.breakBody();
+      (await broken)();
       // A load NOT started has no event to await: the claim is watched for a bounded window.
       // real-clock: only Chrome, another process, could start that load.
       await Bun.sleep(QUIET_MS);

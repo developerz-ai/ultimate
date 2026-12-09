@@ -102,33 +102,67 @@ test('reads the isolated test', () => { closed.isolated = isolated.closed; });
 afterAll(() => { console.log('CLOSED ' + JSON.stringify(closed)); });
 `;
 
+/**
+ * A boot slower than the file's default timeout, as a PGlite clone on a loaded runner is (#1696):
+ * a 1 ms default stands in for the 5 s one. The boot's hooks carry their own budget, so the block
+ * runs and the clock it froze is the one put back.
+ */
+const SLOW_BOOT_CHILD = `
+import { afterAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { describeApp, testApp } from ${JSON.stringify(join(import.meta.dir, 'harness.ts'))};
+setDefaultTimeout(1);
+const RealDate = Date;
+const boot = async () => ({ fetch: () => new Response('ok') });
+describeApp('slow block', { boot, now: '2030-01-01T00:00:00.000Z' }, (app) => {
+  test('runs once booted', () => { app(); });
+});
+testApp('slow single', { boot, now: '2030-01-01T00:00:00.000Z' }, async () => {});
+afterAll(() => { console.log('RESTORED ' + String(Date === RealDate)); }, 10_000);
+`;
+
+/** Runs one child `bun test` file; its database is the PGlite fallback, never a server. */
+const runChild = async (source: string): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), 'ultimate-harness-lifecycle-'));
+  try {
+    await Bun.write(join(dir, 'lifecycle.test.ts'), source);
+    const { TEST_DATABASE_URL: _test, DATABASE_URL: _app, ...env } = process.env;
+    const run = Bun.spawn(['bun', 'test', './lifecycle.test.ts'], {
+      cwd: dir,
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [stdout, stderr] = await Promise.all([
+      new Response(run.stdout).text(),
+      new Response(run.stderr).text(),
+    ]);
+    expect(`exit ${await run.exited}\n${stderr}`).toStartWith('exit 0');
+    return stdout;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
 let lifecycleRun: Promise<{ block?: boolean; isolated?: boolean }> | undefined;
 
-/** One child answers both tests below. Its database is the PGlite fallback, never a server. */
+/** One child answers both tests below. */
 const childLifecycle = (): Promise<{ block?: boolean; isolated?: boolean }> => {
   lifecycleRun ??= (async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ultimate-harness-lifecycle-'));
-    try {
-      await Bun.write(join(dir, 'lifecycle.test.ts'), LIFECYCLE_CHILD);
-      const { TEST_DATABASE_URL: _test, DATABASE_URL: _app, ...env } = process.env;
-      const run = Bun.spawn(['bun', 'test', './lifecycle.test.ts'], {
-        cwd: dir,
-        env,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const [stdout, stderr] = await Promise.all([
-        new Response(run.stdout).text(),
-        new Response(run.stderr).text(),
-      ]);
-      expect(`exit ${await run.exited}\n${stderr}`).toStartWith('exit 0');
-      return JSON.parse(/^CLOSED (.*)$/m.exec(stdout)?.[1] ?? '{}');
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const stdout = await runChild(LIFECYCLE_CHILD);
+    return JSON.parse(/^CLOSED (.*)$/m.exec(stdout)?.[1] ?? '{}');
   })();
   return lifecycleRun;
 };
+
+describe(testName('unit', 'a boot slower than the default timeout'), () => {
+  test(
+    'still runs its block and puts back the clock it found',
+    async () => {
+      expect(await runChild(SLOW_BOOT_CHILD)).toContain('RESTORED true');
+    },
+    CHILD_TIMEOUT_MS,
+  );
+});
 
 describe(testName('unit', 'describeApp lifecycle'), () => {
   const rec = recorder();

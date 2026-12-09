@@ -76,8 +76,11 @@ there deletes the new one and the old one stays. The set is process-wide. Events
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
 `revokeUserSessions`, `disableUser`, a password change, a member removed; `null` keeps none),
 `rotated` `{ userId, from, to }` (`rotateSession`), `ended-for-org` `{ orgId, userIds }`
-(`revokeOrgSessions`, every member read just before the delete) and `ended-before` `{ before }`
-(`revokeSessionsCreatedBefore`, a copy of the cutoff; it names no user). `@ultimat3/pwa` registers one so a push device ends with its sign-in
+(`revokeOrgSessions`, every member read just before the delete; a member who joined meanwhile is
+named after it in an `ended-for-user`) and `ended-before` `{ before }`
+(`revokeSessionsCreatedBefore`, a copy of the cutoff, announced after an `ended` for each session
+the delete takes when the adapter has the optional `listSessionsCreatedBefore` — both built-ins do,
+and a session rotated during the sweep is announced too). `@ultimat3/pwa` registers one so a push device ends with its sign-in
 ([PWA](PWA-And-Offline#push)); an app registers its own for a per-sign-in row of its own.
 
 **A sign-in page is one command**, `As of 2026-11`: `x g sign-in --password` (a native form over

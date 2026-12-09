@@ -24,6 +24,25 @@ const BOUND_ROLE = `x_pooler_live_${String(process.pid)}`;
 const IDLE_ROLE = `x_pooler_idle_${String(process.pid)}`;
 const OWN_ROLE = `x_pooler_own_${String(process.pid)}`;
 
+/** Run the printed fix through a real shell and capture the SQL it sends to psql. */
+function runFix(
+  fix: string,
+  url: string,
+): { stdout: string; stderr: string; exitCode: number; sql: readonly string[] } {
+  // A function stub records psql's argv; with a real client installed it is not used.
+  const stub = `psql() { for arg; do printf '%s\\n' "$arg"; done; }\n`;
+  const command = `${stub}${fix}\nprintf '%s' "$DATABASE_POOLER"`;
+  const shell = Bun.spawnSync(['bash', '-c', command], {
+    env: { PATH: process.env['PATH'] ?? '', DATABASE_URL: url },
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: 10_000,
+  });
+  const out = shell.stdout.toString();
+  const sql = out.split('\n').filter((line) => line.startsWith('alter role '));
+  return { stdout: out, stderr: shell.stderr.toString(), exitCode: shell.exitCode, sql };
+}
+
 describe.skipIf(!hasPooler)('live · a transaction pooler in its stock config', () => {
   const clients: PostgresClient[] = [];
 
@@ -119,16 +138,16 @@ describe.skipIf(!hasPooler)('live · a transaction pooler in its stock config', 
       .catch((error: unknown) => error as DbError);
     // The emitted line, its one placeholder filled, then the variable the export left behind.
     const fix = (refused as DbError).fix.replaceAll('<user>', BOUND_ROLE);
-    const shell = Bun.spawnSync(['bash', '-c', `${fix}\nprintf '%s' "$DATABASE_POOLER"`], {
-      env: { PATH: process.env['PATH'] ?? '', DATABASE_URL: poolerUrl ?? '' },
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 10_000,
-    });
-    expect(shell.stderr.toString()).toBe('');
+    const shell = runFix(fix, poolerUrl ?? '');
+    expect(shell.stderr).toBe('');
     expect(shell.exitCode).toBe(0);
-    const exported = shell.stdout.toString().split('\n').at(-1);
+    const exported = shell.stdout.split('\n').at(-1);
     expect(exported).toBe('transaction');
+    // The stub captured exactly the SQL the printed fix sent to psql, so the statements came
+    // from the fix's own text. Apply them through the framework client: the test asserts the
+    // resulting bound, not the presence of one client on this machine.
+    expect(shell.sql.length).toBeGreaterThan(0);
+    for (const statement of shell.sql) await admin.execute(raw(statement));
 
     const login = new URL(poolerUrl ?? '');
     login.username = BOUND_ROLE;
@@ -156,14 +175,11 @@ describe.skipIf(!hasPooler)('live · a transaction pooler in its stock config', 
     expect((refused as DbError).code).toBe('X_DB_POOLER_OPTIONS_REFUSED');
 
     const fix = (refused as DbError).fix.replaceAll('<user>', OWN_ROLE).replaceAll('<value>', '1s');
-    const shell = Bun.spawnSync(['bash', '-c', fix], {
-      env: { PATH: process.env['PATH'] ?? '', DATABASE_URL: carrying.toString() },
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 10_000,
-    });
-    expect(shell.stderr.toString()).toBe('');
+    const shell = runFix(fix, carrying.toString());
+    expect(shell.stderr).toBe('');
     expect(shell.exitCode).toBe(0);
+    expect(shell.sql.length).toBeGreaterThan(0);
+    for (const statement of shell.sql) await admin.execute(raw(statement));
     const row = await admin.one<{ readonly settings: readonly string[] | null }>(
       sql`select setconfig as settings from pg_db_role_setting s join pg_roles r on r.oid = s.setrole where r.rolname = ${OWN_ROLE}`,
     );

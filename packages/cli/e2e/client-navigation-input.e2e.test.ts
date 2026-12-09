@@ -1,10 +1,13 @@
 // Client navigation in a real Chrome, driven by REAL input (`pointerClick`: the pointer moved,
 // pressed, released, hit-tested by the browser): a click during the view transition that follows a
 // swap still navigates, a press during one leaves it running (#621), and a fast click — no resting
-// hover first — sends exactly one request.
+// hover first — sends exactly one request. The fast-click case drives mouseMoved, mousePressed and
+// mouseReleased as trusted CDP input back-to-back: `pointerClick`'s in-page settling probes can
+// otherwise outlast the router's 65 ms hover-intent timer and arm a prefetch before the press.
 //
 //   bun test packages/cli/e2e/client-navigation-input.e2e.test.ts
 import { describe, expect, test } from 'bun:test';
+import { tabPortOf } from '../../testing/src/cdp-ports';
 import {
   currentTab,
   MARK,
@@ -16,6 +19,36 @@ import {
   TIMEOUT_MS,
   useBrowser,
 } from './client-navigation-fixture';
+
+/**
+ * A fast, trusted click: one point read, then move/press/release with no in-page call between
+ * them. `pointerClick` re-probes actionability after the move; under gate load those CDP round
+ * trips can take longer than the router's hover-intent delay, so a prefetch leaves first. The
+ * press is real browser input, not a synthetic `PointerEvent`, so the router's own `pointerdown`
+ * handler still cancels any armed timer normally.
+ */
+const fastClick = async (selector: string): Promise<void> => {
+  const tab = currentTab();
+  const at = (await read(
+    `(() => {
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    })()`,
+  )) as { readonly x: number; readonly y: number };
+  const { connection, sessionId } = tabPortOf(tab, 'fast click');
+  // The tab is already attached; three trusted events, with no in-page call between move and press.
+  for (const [type, button, clickCount] of [
+    ['mouseMoved', 'none', 0],
+    ['mousePressed', 'left', 1],
+    ['mouseReleased', 'left', 1],
+  ] as const) {
+    await connection.send(
+      'Input.dispatchMouseEvent',
+      { type, x: at.x, y: at.y, button, clickCount },
+      sessionId,
+    );
+  }
+};
 
 describe.skipIf(noBrowser)('client navigation · real input', () => {
   useBrowser();
@@ -51,7 +84,7 @@ describe.skipIf(noBrowser)('client navigation · real input', () => {
       await start('/a');
       await read(MARK);
       requests.length = 0;
-      await currentTab().pointerClick(link);
+      await fastClick(link);
       await currentTab().waitFor(`document.title === ${JSON.stringify(title)}`, title);
       // Past the 65 ms rest a hover would have needed, and the focus the press gave the link.
       // real-clock: a request NOT sent has no event; only Chrome's intent timer could send one

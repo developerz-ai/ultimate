@@ -1,8 +1,9 @@
-// The resolver half of the sealed network: every `Bun.dns` resolution function, which is the ROOT
-// every `node:dns` module function calls at call time — so a named import bound before the seal is
-// sealed too (`sealed-dns-paths.test.ts`). `Resolver` instances: `sealed-dns-resolver.ts`. WHAT a
-// name resolves to is `sealed-network.ts`'s one gate, handed in.
+// The resolver half of the sealed network: every `Bun.dns` resolution function; `node:dns`'s module
+// functions (`sealed-dns-module.ts`, a named import included: `sealed-dns-paths.test.ts`) and its
+// `Resolver` instances (`sealed-dns-resolver.ts`). WHAT a name resolves to is `sealed-network.ts`'s
+// one gate, handed in.
 
+import { installModuleSeal } from './sealed-dns-module';
 import { installResolverSeal } from './sealed-dns-resolver';
 
 /** One query's verdict: the addresses to answer, a refusal to raise, or `real` for the resolver. */
@@ -77,9 +78,11 @@ export function installDnsSeal(gate: DnsGate): () => void {
     if ('refused' in verdict) throw verdict.refused;
     if ('real' in verdict) Reflect.apply(originalPrefetch, Bun.dns, args);
   });
+  const restoreModule = installModuleSeal(gate);
   const restoreResolver = installResolverSeal(gate);
   return () => {
     for (const [name, original] of originals) Reflect.set(Bun.dns, name, original);
     restoreResolver();
+    restoreModule();
   };
 }

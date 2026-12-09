@@ -267,6 +267,8 @@ Postgres takes the read load while the shared tier is gone: single-flight still 
 `docker/helm/templates/alert-rules.yaml` (and the chart `x new` writes) links each rule's
 `runbook_url` here. Every rule is scoped to one release in one namespace; `alerts.rules.<alert>` in
 `values.yaml` overrides its `threshold`, `for`, `severity` or turns it off with `enabled: false`.
+Every rule carries a `severity` label, a `summary`, a `description` (what is wrong and the first check) and a
+`for` duration: none fires on first evaluation.
 
 The Postgres rules read gauges ONE role samples, the scheduler, every 15 s
 (`startRolePgStats`, `packages/cli/src/role-pg-stats.ts`), and only over an external database:
