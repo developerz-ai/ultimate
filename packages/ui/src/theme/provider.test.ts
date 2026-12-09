@@ -156,12 +156,13 @@ describe('UiProvider', () => {
         children: null,
       });
       const value = h.published[0];
-      expect([value?.locale, value?.dir, value?.t.locale]).toEqual(['en', 'ltr', 'en']);
+      if (value === undefined) expect.unreachable('expected the provider to publish a context');
+      expect([value.locale, value.dir, value.t.locale]).toEqual(['en', 'ltr', 'en']);
 
       locale = 'ar' as Locale;
       h.flush();
       expect(h.published).toEqual([value]);
-      expect([value?.locale, value?.dir, value?.t.locale]).toEqual(['ar', 'rtl', 'ar']);
+      expect([value.locale, value.dir, value.t.locale]).toEqual(['ar', 'rtl', 'ar']);
       expect(h.attributes).toEqual(['lang=ar', 'dir=rtl']);
     } finally {
       h.restore();

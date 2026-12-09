@@ -151,7 +151,7 @@ export interface ScrapeDefinition<I, Row> {
    * `usage` of its last attempt (`undefined` for a `refused` one, whose body never ran). Same
    * guarantees as the job's: after the row is settled, under the job's tenant, and a hook that
    * throws changes nothing. Every ending is told AT LEAST ONCE across a crash — re-driven,
-   * `redriven: true`: a completion with its report's JSON form (or `undefined`), any other ending
+   * `redriven: true`: a completion with its stored usage counters (or `undefined`), any other ending
    * with `usage: undefined`. Write it to be repeated.
    */
   onSettled?(settled: ScrapeSettled<I, Row>): Promise<void>;
@@ -159,11 +159,28 @@ export interface ScrapeDefinition<I, Row> {
 
 /** How one scrape run ended, as `ScrapeDefinition.onSettled` is told. */
 export type ScrapeSettled<I, Row> =
-  | JobCompleted<I, ScrapeReport<Row>>
+  | JobCompleted<I, ScrapeReport<Row>, ReturnType<typeof settleUsage>>
   | (JobFailed<I> & {
       /** What the last attempt used. A failed run has no report and was billed all the same. */
       readonly usage: ScrapeUsage | undefined;
     });
+
+/** Allow only known usage measurements into the durable settlement payload. */
+function settleUsage({ usage }: ScrapeReport<unknown>) {
+  const { browserMs, navigations, httpRequests, bytesIn, promptsAnswered, browserCost } = usage;
+  return {
+    usage: {
+      browserMs,
+      navigations,
+      httpRequests,
+      bytesIn,
+      promptsAnswered,
+      ...(browserCost === undefined
+        ? {}
+        : { browserCost: { currency: browserCost.currency, minor: browserCost.minor } }),
+    },
+  };
+}
 
 /** What one completed scrape reports — bounded, so `x jobs show` can print it. */
 export interface ScrapeReport<Row> {
@@ -212,7 +229,7 @@ export function scrape<I, Row>(definition: ScrapeDefinition<I, Row>): JobHandle<
     maxDropFraction(definition.name, definition.expect.maxDrop);
   }
   const onSettled = definition.onSettled?.bind(definition);
-  return job<I, ScrapeReport<Row>>({
+  return job<I, ScrapeReport<Row>, ReturnType<typeof settleUsage>>({
     name: definition.name,
     input: definition.input,
     idempotencyKey: definition.idempotencyKey,
@@ -226,6 +243,7 @@ export function scrape<I, Row>(definition: ScrapeDefinition<I, Row>): JobHandle<
     ...(onSettled === undefined
       ? {}
       : {
+          settleReplay: settleUsage,
           onSettled: (settled) => {
             // Read on EVERY ending, the completed one too: a run that failed an attempt and then
             // completed must not leave that attempt's counts behind in this process.

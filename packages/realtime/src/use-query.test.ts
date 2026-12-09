@@ -251,7 +251,9 @@ describe('useQuery — paged', () => {
     const successful = globalThis.fetch;
     const posts = useQuery({ name: 'listPosts', entity: 'posts' }, null, { first: 1 });
     await flush();
-    globalThis.fetch = (() => Promise.reject(new TypeError('network unavailable'))) as typeof fetch;
+    globalThis.fetch = Object.assign(() => Promise.reject(new TypeError('network unavailable')), {
+      preconnect: successful.preconnect,
+    });
     posts.more();
     await flush();
     expect(posts().status).toBe('failed');

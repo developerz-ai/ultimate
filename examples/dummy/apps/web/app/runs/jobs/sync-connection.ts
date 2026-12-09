@@ -128,8 +128,8 @@ export const syncConnection = scrape({
    * the run used, completed or not, as its `usage` event; a refused run used nothing.
    *
    * Told at least once: the leader re-drives an ending whose worker died before this returned
-   * (`redriven: true`). A re-driven completion's report is its stored JSON form — `usage` is plain
-   * numbers, so it survives — or `undefined` when none was stored, and then no usage is written.
+   * (`redriven: true`). The scrape factory stores only the usage measurements for a replay.
+   * When none were stored, there is no usage event to write.
    */
   async onSettled(settled) {
     // A payload that no longer parses names no org to write the events under.
