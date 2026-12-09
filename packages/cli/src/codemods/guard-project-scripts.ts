@@ -42,13 +42,13 @@ export async function guardScripts(app: CodemodApp): Promise<ScriptScan> {
 // Keep quoted words together and treat unquoted shell operators as command boundaries.
 const SHELL_TOKEN = /(?:\\.|"[^"]*"|'[^']*'|[^\s;&|()"'\\])+|[;&|()\r\n]+/g;
 const OPERATORS = /^[;&|()\r\n]+$/;
-const unquote = (token: string): string => token.replace(/^(['"])([\s\S]*)\1$/, '$2');
+const unquote = (argument: string): string => argument.replace(/^(['"])([\s\S]*)\1$/, '$2');
 
 function shellCommands(command: string): readonly (readonly string[])[] {
   const commands: string[][] = [[]];
-  for (const [token] of command.matchAll(SHELL_TOKEN)) {
-    if (OPERATORS.test(token)) commands.push([]);
-    else commands.at(-1)?.push(unquote(token));
+  for (const [argument] of command.matchAll(SHELL_TOKEN)) {
+    if (OPERATORS.test(argument)) commands.push([]);
+    else commands.at(-1)?.push(unquote(argument));
   }
   return commands;
 }
@@ -84,17 +84,17 @@ function selectsGuard(command: string, name: string): boolean {
   return shellCommands(command).some((words) => {
     const bun = words.findIndex((word) => /(?:^|\/)bun$/.test(word));
     const test = bun === -1 ? -1 : words.indexOf('test', bun + 1);
-    return words.some((token, index) => {
-      if (/(?:^|\/)guards\/?$/.test(token)) return true;
-      if (!/[*?[]/.test(token)) {
+    return words.some((argument, index) => {
+      if (/(?:^|\/)guards\/?$/.test(argument)) return true;
+      if (!/[*?[]/.test(argument)) {
         return (
           test !== -1 &&
           index > test &&
-          !token.startsWith('-') &&
-          candidates.some((candidate) => `guards/${candidate}`.includes(token))
+          !argument.startsWith('-') &&
+          candidates.some((candidate) => `guards/${candidate}`.includes(argument))
         );
       }
-      const leaf = token.split('/').at(-1) ?? '';
+      const leaf = argument.split('/').at(-1) ?? '';
       try {
         return candidates.some((candidate) => new Bun.Glob(leaf).match(candidate));
       } catch {
