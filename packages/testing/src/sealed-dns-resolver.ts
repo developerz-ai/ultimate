@@ -1,10 +1,9 @@
 // The `Resolver` half of the sealed resolver: an instance asks its own c-ares channel, never
 // `Bun.dns`, so each class is sealed on its prototype (a named import shares it). A sealed instance
-// answers exactly what the module function of the same name answers — that one is sealed at the root.
+// answers exactly what the module function of the same name answers (`sealed-dns-module.ts`).
 
-// why: `node:dns`'s two `Resolver` classes are what an app's own resolver instance is built from.
-import nodeDns from 'node:dns';
 import type { DnsGate } from './sealed-dns';
+import { nodeDnsModule } from './sealed-dns-module';
 
 /** Each `Resolver` method and the query its arguments ask; `resolve` names its record type. */
 const RESOLVER_QUERIES: Readonly<Record<string, (args: readonly unknown[]) => string>> = {
@@ -45,10 +44,15 @@ const sealPrototype = (prototype: object, moduleApi: object, gate: DnsGate): (()
   };
 };
 
+const prototypeOf = (api: Record<string, unknown>): object =>
+  (api['Resolver'] as { readonly prototype: object }).prototype;
+
 /** Seal both `Resolver` classes — callback and promise — and return the one uninstaller. */
 export function installResolverSeal(gate: DnsGate): () => void {
-  const restoreCallback = sealPrototype(nodeDns.Resolver.prototype, nodeDns, gate);
-  const restorePromise = sealPrototype(nodeDns.promises.Resolver.prototype, nodeDns.promises, gate);
+  // `node:dns`'s two `Resolver` classes are what an app's own resolver instance is built from.
+  const { callback, promise } = nodeDnsModule();
+  const restoreCallback = sealPrototype(prototypeOf(callback), callback, gate);
+  const restorePromise = sealPrototype(prototypeOf(promise), promise, gate);
   return () => {
     restoreCallback();
     restorePromise();

@@ -478,4 +478,9 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     since: '31.57.0',
     none: 'new test stacks use Versity Gateway v1.11.0; existing v1.10.0 stacks still serve the same S3 test API with the same bucket bootstrap, so no image rewrite is required',
   },
+  {
+    template: 'apps/web/site/icon.png',
+    since: '31.63.3',
+    none: "the lock now hashes the icon's pixels instead of its deflated bytes (a runtime's deflate moved the bytes of the same image); the pixels x new writes are unchanged, so no app's icon moves",
+  },
 ];

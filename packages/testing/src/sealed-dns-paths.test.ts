@@ -24,7 +24,13 @@ import {
   resolveSrv as resolveSrvAsync,
   reverse as reverseAsync,
 } from 'node:dns/promises';
-import { MOCKED_HOST_ADDRESS, mockFetch, resetNetwork, sealNetwork } from './sealed-network';
+import {
+  MOCKED_HOST_ADDRESS,
+  mockFetch,
+  resetNetwork,
+  sealNetwork,
+  unsealNetwork,
+} from './sealed-network';
 import { testName } from './test-types';
 
 sealNetwork();
@@ -135,6 +141,16 @@ describe(testName('unit', 'sealed dns, every path'), () => {
     );
     expect(await fixOf(reverseAsync('8.8.4.4'))).toStartWith("allowHost('8.8.4.4')");
     expect(await fixOf(resolve4Async(HOST))).toStartWith(`mockFetch('https://${HOST}/*'`);
+  });
+
+  test('unsealed, a binding taken while sealed resolves for real; sealed again, it refuses', async () => {
+    unsealNetwork();
+    try {
+      expect(await viaCallback((cb) => lookup('localhost', cb))).toBeString();
+    } finally {
+      sealNetwork();
+    }
+    expect(await codeOf(viaCallback((cb) => lookup(HOST, cb)))).toBe('X_TEST_NETWORK_SEALED');
   });
 
   test('a public address literal is refused a reverse query; a lookup of one is local', async () => {

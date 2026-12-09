@@ -80,14 +80,40 @@ const solid = (width: number, height: number, alpha: number): Raster => {
 };
 
 /** Incompressible pixels from a fixed LCG — deterministic, unlike `Math.random`. */
+/**
+ * Pixels no deflate can pack: xorshift32's top byte. A 31-bit LCG's bytes have short-period low
+ * bits that a stronger deflate finds (Bun 1.4.6 packed 640 kB of them into 16 kB).
+ */
 const noise = (width: number, height: number): Raster => {
   const raster = blankRaster(width, height, 'test');
-  let seed = 0x2f6e2b1;
+  let state = 0x2f6e2b1;
   for (let i = 0; i < raster.pixels.length; i += 1) {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-    raster.pixels[i] = (seed >>> 16) & 0xff;
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    raster.pixels[i] = (state >>> 24) & 0xff;
   }
   return raster;
+};
+
+/** The filter byte that opens each row of an 8-bit RGBA PNG's IDAT stream. */
+const rowFilters = (png: Uint8Array): number[] => {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  expect([png[24], png[25]]).toEqual([8, 6]);
+  const parts: Uint8Array[] = [];
+  for (let at = 8; at < png.length; ) {
+    const length = view.getUint32(at);
+    const type = new TextDecoder().decode(png.subarray(at + 4, at + 8));
+    if (type === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + length));
+    at += 12 + length;
+  }
+  // The zlib envelope off, as `png-pixels.ts` reads it: `Bun.inflateSync` inflates RAW deflate.
+  const stream = Buffer.concat(parts);
+  const raw = Bun.inflateSync(stream.subarray(2, stream.length - 4));
+  const stride = 1 + width * 4;
+  return Array.from({ length: height }, (_, row) => raw[row * stride] ?? -1);
 };
 
 type Formula = (x: number, y: number) => readonly [number, number, number];
@@ -335,9 +361,11 @@ describe('transformImageBytes', () => {
       padding: 0.1,
       format: 'png',
     });
-    // Same pixels through `png-pixels.ts` (filter 0) are strictly more bytes. Returning the
-    // transport encoding would ship every PWA icon 1.2-1.8x larger than it needs to be.
-    expect(out.length).toBeLessThan(encodeImage(decodeImage(out)).length);
+    // `png-pixels.ts` writes filter 0 on every row; libspng picks a filter per row, and on rows
+    // of one colour that is never 0 throughout. Read from the stream, not its size: how much
+    // smaller that is depends on the runtime's deflate (Bun 1.4.6's packs filter 0 as tightly).
+    expect(rowFilters(out).some((filter) => filter !== 0)).toBe(true);
+    expect(rowFilters(encodeImage(decodeImage(out))).every((filter) => filter === 0)).toBe(true);
   });
 
   test('backend is pinned to the static codecs, so the bytes do not depend on the OS', async () => {

@@ -6,6 +6,7 @@
 import { planNewApp } from '../packages/cli/src/cmd-new';
 import { NEW_SHAPES } from '../packages/cli/src/new-shapes';
 import { loadVersion } from '../packages/cli/src/version-loader';
+import { decodeImage } from '../packages/core/src/image/png-pixels';
 
 export const RENDER_LOCK_FILE = 'scripts/template-codemods.lock.json';
 
@@ -28,6 +29,17 @@ const hash = (text: string): string =>
   new Bun.CryptoHasher('sha256').update(text).digest('hex').slice(0, 16);
 
 /**
+ * What a file's hash reads. A PNG is its pixels, not its bytes: `x new` deflates the icon at render
+ * time, and a runtime whose deflate packs tighter (Bun 1.4.6's) wrote other bytes of the same image.
+ */
+function fingerprintText(path: string, contents: string | Uint8Array): string {
+  if (typeof contents === 'string') return contents;
+  if (!path.endsWith('.png')) return new TextDecoder().decode(contents);
+  const raster = decodeImage(contents);
+  return `png ${raster.width}x${raster.height} ${new Bun.CryptoHasher('sha256').update(raster.pixels).digest('hex')}`;
+}
+
+/**
  * What `x new` writes, every variant, with the version it prints masked: the version the templates
  * read is the CLI's own stamp (`loadVersion()`), so that is the one to mask — never a caller's.
  */
@@ -36,9 +48,10 @@ export function renderedFiles(): Readonly<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const variant of VARIANTS) {
     for (const file of variant.plan()) {
-      const bytes =
-        typeof file.contents === 'string' ? file.contents : new TextDecoder().decode(file.contents);
-      out[`${variant.key}:${file.path}`] = bytes.replaceAll(version, '0.0.0');
+      out[`${variant.key}:${file.path}`] = fingerprintText(file.path, file.contents).replaceAll(
+        version,
+        '0.0.0',
+      );
     }
   }
   return out;
