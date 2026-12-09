@@ -29,6 +29,7 @@ import { codemod as docsWorkerCommands } from './docs-worker-commands';
 import { codemod as e2eSuiteFloor } from './e2e-suite-floor';
 import { codemod as formatEditedHook } from './format-edited-hook';
 import { codemod as helmAlertsDeploy } from './helm-alerts-deploy';
+import { codemod as helmAlertsDescriptions } from './helm-alerts-descriptions';
 import { codemod as helmAlertsObjective } from './helm-alerts-objective';
 import { codemod as mergeDrivers } from './merge-drivers';
 import { codemod as metricsProbeHealthz } from './metrics-probe-healthz';
@@ -87,4 +88,5 @@ export const CODEMODS: readonly Codemod[] = [
   docsVisualQuality,
   settingsKitAllow,
   agentWorktreesGitignore,
+  helmAlertsDescriptions,
 ];

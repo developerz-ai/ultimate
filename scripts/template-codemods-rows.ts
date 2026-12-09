@@ -33,6 +33,26 @@ const KIT_MANAGED_WHY =
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
   {
+    template: 'docker/helm/templates/alert-rules.yaml',
+    since: '31.64.0',
+    codemod: 'helm-alerts-descriptions',
+  },
+  {
+    template: 'packages/cli/src/templates/scaffold-helm-alerts.ts',
+    since: '31.64.0',
+    codemod: 'helm-alerts-descriptions',
+  },
+  {
+    template: 'packages/cli/src/templates/scaffold-helm-alert-rules.ts',
+    since: '31.64.0',
+    codemod: 'helm-alerts-descriptions',
+  },
+  {
+    template: 'packages/cli/src/templates/scaffold-helm-alert-deploy.ts',
+    since: '31.64.0',
+    codemod: 'helm-alerts-descriptions',
+  },
+  {
     template: 'package.json',
     since: '31.64.0',
     none: 'the root `solid-js` pin moves to 1.9.20, what x new writes; an existing app retains its installed versions, and its own dependency ranges are its to set, so x upgrade leaves it alone',

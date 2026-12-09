@@ -27,6 +27,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     for: '10m',
     severity: 'warning',
     summary: 'The p95 of request duration is above the threshold, in seconds',
+    description:
+      'The release-wide p95 of request duration is above the threshold. First check: which route moved on the chart dashboard, then x db diagnostics --json for slow statements; when every route is slow, read the pool and event loop alerts first, and roll back if it followed a rollout.',
   }),
   rule({
     alert: 'UltimateConnectionsNearMax',
@@ -37,6 +39,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     for: '10m',
     severity: 'warning',
     summary: "The Postgres server's open connections are near its max_connections",
+    description:
+      "The Postgres server's open connections are near max_connections, so the next pod to start is refused (53300). First check: pods times DATABASE_POOL_MAX against max_connections; lower the pool, cap the HPA maxReplicas or put a pooler in front.",
   }),
   rule({
     alert: 'UltimateLongTransaction',
@@ -45,6 +49,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     for: '5m',
     severity: 'warning',
     summary: 'A transaction has been open longer than the threshold, holding back vacuum and locks',
+    description:
+      'A transaction has been open longer than the threshold, holding locks that block migrations and stopping vacuum. First check: x db diagnostics --json (data.activity.rows, data.blockers.rows), end it with pg_terminate_backend(<pid>), then find the code that left it open.',
   }),
   rule({
     alert: 'UltimateAutovacuumLag',
@@ -54,6 +60,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     severity: 'warning',
     summary:
       'A table holds more dead tuples than its autovacuum trigger, and is not being vacuumed',
+    description:
+      'A table has more dead tuples than twice its autovacuum trigger: autovacuum ran and is not keeping up, or cannot reclaim. First check: x db diagnostics --json (data.deadTuples.rows) for the table, and a long transaction pinning vacuum.',
   }),
   rule({
     alert: 'UltimateReplicationSlotRetention',
@@ -63,6 +71,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     for: '15m',
     severity: 'warning',
     summary: 'A replication slot holds more WAL on the primary than the threshold, in bytes',
+    description:
+      "A replication slot holds more WAL on the primary than the threshold: its consumer is down, crash-looping or pointed elsewhere, and the volume fills behind it. First check: the consumer of that slot (select * from pg_replication_slots), then the runbook's replication-slot steps.",
   }),
   rule({
     alert: 'UltimateDbStatsStale',
@@ -73,6 +83,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     severity: 'warning',
     summary:
       'The Postgres stats sampler is failing: the connection, transaction, autovacuum and slot values are stale',
+    description:
+      "The scheduler's Postgres stats sample keeps failing, so the connection, long-transaction, autovacuum and slot alerts read stale values and stay quiet. First check: kubectl logs -l app.kubernetes.io/component=scheduler for db.stats.sample-failed and its cause (a missing grant or a timeout).",
   }),
   rule({
     alert: 'UltimateSchemaUnapplied',
@@ -82,6 +94,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     severity: 'critical',
     summary:
       "A role is waiting: its build's framework schema or app migrations are not applied (x db migrate)",
+    description:
+      "A role is refusing traffic: its build's framework schema or app migrations are not applied to the database (X_FRAMEWORK_SCHEMA_UNAPPLIED, X_APP_MIGRATIONS_UNAPPLIED). First check: run x db migrate --json against that database.",
   }),
   rule({
     alert: 'UltimateVersionSkew',
@@ -89,6 +103,8 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     for: '30m',
     severity: 'warning',
     summary: 'Roles run a different major than the newest applied framework schema',
+    description:
+      "A role serves a build whose major differs from the newest build that applied the framework schema. Mid-rollout it clears on its own; past the duration the rollout stalled or a rollback is half done. First check: kubectl rollout status for each role's deployment, then finish the rollout or roll every role back to one build.",
   }),
   rule({
     alert: 'UltimateVolumeNearFull',
@@ -101,5 +117,7 @@ export const DEPLOY_ALERTS: readonly ChartAlert[] = [
     for: '15m',
     severity: 'warning',
     summary: "A persistent volume in the release's namespace is fuller than the threshold",
+    description:
+      "A PersistentVolumeClaim in the release's namespace is fuller than the threshold, and a full Postgres volume stops every write. First check: df on the database volume, WAL retained by replication slots, then table bloat; grow the claim before it fills.",
   }),
 ];

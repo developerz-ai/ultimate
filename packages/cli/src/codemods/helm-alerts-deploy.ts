@@ -31,12 +31,13 @@ export const unnamed = (text: string, chart: string): string =>
  * Today's bytes over the stock ones; a file already today's, or absent, is left alone. Anything else
  * is the app's, reported with what writing today's would change.
  */
-async function replaceStock(
+export async function replaceStock(
   app: CodemodApp,
   path: string,
   stock: (text: string) => boolean,
   today: string,
   what: string,
+  added = 'deploy-contract additions',
 ): Promise<CodemodResult> {
   const file = await readText(app, path);
   if (file === undefined || file.text === today) return { changed: [], skipped: [] };
@@ -49,7 +50,7 @@ async function replaceStock(
     skipped: [
       {
         path,
-        reason: `the chart's ${what} is the app's own, so the deploy-contract additions were not written: the diff is today's file against yours, to merge by hand`,
+        reason: `the chart's ${what} is the app's own, so the ${added} were not written: the diff is today's file against yours, to merge by hand`,
         diff: unifiedDiff(path, file.text, today),
       },
     ],
