@@ -2,8 +2,10 @@
 // Keyed roots must use the component owner, and development builds require explicit untracked
 // reads. Report registrations that do not use shorthand names so the app can update them safely.
 
+import { maskLiterals } from '@ultimat3/core';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { mergeResults } from './engine-edits';
+import { visitSolidSource } from './solid-2-source';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 const ADDED = ['getOwner', 'runWithOwner', 'untrack'] as const;
@@ -39,8 +41,11 @@ function braces(
 async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   const source = await app.read(path);
   if (source === undefined) return NOTHING;
-  const calls = [...source.matchAll(CALL)];
-  const starts = [...source.matchAll(START)];
+  const masked = maskLiterals(source);
+  const calls = [...source.matchAll(CALL)].filter((match) =>
+    masked.slice(match.index, match.index + match[0].length).includes('setSolidRuntime'),
+  );
+  const starts = [...masked.matchAll(START)];
   if (starts.length === 0) return NOTHING;
   const skip = (reason: string): CodemodResult => ({ changed: [], skipped: [{ path, reason }] });
   const fix =
@@ -54,7 +59,9 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   if (calls.every(([, , list = '']) => ADDED.every((name) => namesOf(list).includes(name))))
     return NOTHING;
 
-  const declarations = [...source.matchAll(SOLID)];
+  const declarations = [...source.matchAll(SOLID)].filter((match) =>
+    masked.startsWith('import', match.index),
+  );
   const imported = declarations[0];
   if (imported === undefined)
     return skip(`no named solid-js import sits beside setSolidRuntime; ${fix}`);
@@ -64,13 +71,39 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   if (missingImports.some((name) => inScope.some((entry) => entry.split(/\s+/).at(-1) === name))) {
     return skip(`a Solid 2 helper name is already bound by a type or alias; ${fix}`);
   }
+  const moduleBindings = new Map<string, unknown>();
+  let collision: string | undefined;
+  const parsed = await visitSolidSource(source, path, ({ node, scope }) => {
+    if (node.type === 'Program') {
+      for (const name of ADDED) moduleBindings.set(name, scope.getBinding(name));
+      collision = missingImports.find((name) => moduleBindings.get(name) !== undefined);
+    } else if (node.type === 'CallExpression' && node.callee?.name === 'setSolidRuntime') {
+      collision ??= ADDED.find((name) => scope.getBinding(name) !== moduleBindings.get(name));
+    }
+  });
+  if (!parsed) return skip(`Solid runtime registration could not be parsed; ${fix}`);
+  if (collision !== undefined) {
+    return skip(`the Solid 2 helper name ${collision} is already bound; ${fix}`);
+  }
 
-  let next = source.replace(CALL, (whole: string, indent: string, list: string, end = '') => {
+  const edits = calls.flatMap(({ index, 0: whole, 1: indent = '', 2: list = '', 3: end = '' }) => {
     const names = namesOf(list);
     const missing = ADDED.filter((name) => !names.includes(name));
     return missing.length === 0
-      ? whole
-      : braces([...names, ...missing], indent, 'setSolidRuntime(', `)${end}`, list.includes('\n'));
+      ? []
+      : [
+          {
+            at: index,
+            length: whole.length,
+            text: braces(
+              [...names, ...missing],
+              indent,
+              'setSolidRuntime(',
+              `)${end}`,
+              list.includes('\n'),
+            ),
+          },
+        ];
   });
   if (missingImports.length > 0) {
     const importNames = namesOf(importList);
@@ -86,7 +119,11 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
       ` from ${quote}solid-js${quote}${terminator}`,
       importList.includes('\n'),
     );
-    next = next.replace(importLine, () => import2);
+    edits.push({ at: imported.index, length: importLine.length, text: import2 });
+  }
+  let next = source;
+  for (const { at, length, text } of edits.sort((a, b) => b.at - a.at)) {
+    next = next.slice(0, at) + text + next.slice(at + length);
   }
   await app.write(path, next);
   return { changed: [path], skipped: [] };

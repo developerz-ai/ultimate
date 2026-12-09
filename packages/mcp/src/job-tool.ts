@@ -11,6 +11,7 @@ import { callerFailure, isJobHandle, jobDriver } from '@ultimat3/jobs';
 import type { KnownPermission } from '@ultimat3/policy';
 import type { AnyQuery } from '@ultimat3/query';
 import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
+import { requiredKeys, tryIntrospect } from '@ultimat3/schema';
 import type { AnyAppToolDefinition } from './app-tool';
 import { McpJobToolInvalidError } from './job-tool-errors';
 
@@ -39,8 +40,8 @@ export interface JobToolDef<TInput extends StandardSchemaV1 = StandardSchemaV1> 
   readonly result: AnyQuery;
   /**
    * The `result` query's input, from the JOB's input (the stored row is all `job_status` holds).
-   * Default: the job's input, unchanged — so REQUIRED beside a `jobInput`, whose added keys the
-   * query does not declare and refuses (`X_INPUT_INVALID`, #1281).
+   * Default: the job's input, unchanged. Supply a projection if the job and query expect
+   * different input keys (`X_INPUT_INVALID`, #1281).
    */
   readonly resultInput?: (input: unknown) => unknown;
   /** How long to answer inline before `running`. Default 5,000 ms, at most 25,000. */
@@ -87,12 +88,25 @@ export function jobTool<TInput extends StandardSchemaV1 = StandardSchemaV1>(
       reason: `was given inlineMs ${String(inlineMs)}; it must be a whole number of ms, 0 to ${String(JOB_TOOL_INLINE_CEILING_MS)}`,
     });
   }
-  // Refused here, not on the first poll: the default hands `result` the job's input, and a
-  // `jobInput` exists to make that differ from the tool's.
-  if (def.jobInput !== undefined && def.resultInput === undefined) {
+  // Where both input shapes are known, refuse an incompatible default at declaration.
+  const jobShape =
+    def.jobInput !== undefined && def.resultInput === undefined
+      ? tryIntrospect(def.job.input)
+      : undefined;
+  const resultShape = jobShape === undefined ? undefined : tryIntrospect(def.result.input);
+  const from = jobShape?.properties;
+  const into = resultShape?.properties;
+  if (
+    def.resultInput === undefined &&
+    from !== undefined &&
+    into !== undefined &&
+    resultShape !== undefined &&
+    (Object.keys(from).some((key) => !Object.hasOwn(into, key)) ||
+      requiredKeys(resultShape).some((key) => !Object.hasOwn(from, key)))
+  ) {
     throw new McpJobToolInvalidError({
       reason:
-        "was given a jobInput and no resultInput, so result would be read with the job's input, carrying keys its schema does not declare",
+        'was given a jobInput and no resultInput, but the job and its result query declare incompatible input keys',
       fix: 'resultInput: (input) => { const { orgId, postId } = input as { orgId: string; postId: string }; return { orgId, postId }; }   # in the jobTool({ … }) declaration: keep jobInput, add this beside it, destructuring every key the result query declares (here orgId and postId) and none jobInput added',
     });
   }

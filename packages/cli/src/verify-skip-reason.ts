@@ -41,13 +41,19 @@ export const ranNothingReason = (tests: TestCounts): string =>
     : msg('cli.verify.allSkipped', { skipped: tests.skipped });
 
 /**
- * What a run adds to the human lines for its zero-check steps: one `skipped:` line each, then —
+ * What a run adds to the human lines for its zero-check steps: one verdict line each, then —
  * on a floor that opted out of strict — the one warning naming the steps no `skip` why excuses.
  */
 export const skipLines = (
   reasons: Readonly<Record<string, string>>,
   unwaived: readonly string[],
+  failed: ReadonlySet<string>,
 ): readonly string[] => [
-  ...Object.entries(reasons).map(([step, reason]) => msg('cli.verify.skip.line', { step, reason })),
+  ...Object.entries(reasons).map(([step, reason]) =>
+    msg(failed.has(step) ? 'cli.verify.zeroChecksFailed' : 'cli.verify.skip.line', {
+      step,
+      reason,
+    }),
+  ),
   ...(unwaived.length === 0 ? [] : [msg('cli.verify.unwaived', { names: unwaived.join(', ') })]),
 ];

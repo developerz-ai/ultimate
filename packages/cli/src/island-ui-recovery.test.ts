@@ -71,7 +71,7 @@ let mounted: MountedIsland | undefined;
 beforeAll(async () => {
   app = await fixtureAppRoot('ui-recovery', [{ path: FILE, contents: ISLAND }]);
   mounted = await mountIsland({
-    build: (root: string) => buildIslands(root, { only: FILE }),
+    build: buildIslands,
     root: app.path,
     file: FILE,
     props: {},

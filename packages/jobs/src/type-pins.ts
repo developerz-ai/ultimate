@@ -105,14 +105,20 @@ export async function waitForEventPins(step: StepApi): Promise<void> {
  */
 export function onSettledResultPins(settled: JobSettled<{ id: string }, Date>): void {
   if (settled.outcome !== 'completed') return;
-  // @ts-expect-error a re-drive hands over the JSON form: narrow on `redriven` first.
+  // @ts-expect-error a replay has no result by default: narrow on `redriven` first.
   void settled.result.getTime();
   if (settled.redriven === true) {
-    const stored: Assert<Same<typeof settled.result, string | undefined>> = true;
+    const stored: Assert<Same<typeof settled.result, undefined>> = true;
     void stored;
     const reason: Assert<Same<typeof settled.reason, 'lost'>> = true;
     void reason;
     return;
   }
   void settled.result.getTime();
+}
+
+export function projectedSettleResultPins(settled: JobSettled<{ id: string }, Date, string>): void {
+  if (settled.outcome !== 'completed' || settled.redriven !== true) return;
+  const stored: Assert<Same<typeof settled.result, string | undefined>> = true;
+  void stored;
 }

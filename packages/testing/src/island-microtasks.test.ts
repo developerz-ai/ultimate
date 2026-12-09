@@ -44,6 +44,16 @@ describe('microtaskCheckpoint', () => {
     expect(runs).toBe(1);
   });
 
+  test('the native queue retains Promise ordering when the checkpoint does not drain early', async () => {
+    const ran: string[] = [];
+    const checkpoint = microtaskCheckpoint();
+    void Promise.resolve().then(() => ran.push('promise'));
+    checkpoint.queueMicrotask(() => ran.push('explicit'));
+
+    await Promise.resolve();
+    expect(ran).toEqual(['promise', 'explicit']);
+  });
+
   test('a task that throws reaches the drain caller, and the rest still run later', async () => {
     const ran: string[] = [];
     const checkpoint = microtaskCheckpoint();

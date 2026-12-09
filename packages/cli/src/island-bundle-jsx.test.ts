@@ -40,12 +40,11 @@ const ISLAND = 'apps/web/site/counter.island.tsx';
  * copy here was ~195 lines that could only drift away from the one the reference app is tested
  * against, which is the whole of issue #260.
  *
- * `only:` because these cases mount ONE island and `buildIslands` otherwise Babel-compiles and
- * bundles every other island in the fixture on every case.
+ * The driver forwards the selected island and the development mode to the builder.
  */
 async function mountCounter(props: unknown, file: string = ISLAND): Promise<MountedIsland> {
   return mountIsland({
-    build: (root: string) => buildIslands(root, { only: file }),
+    build: buildIslands,
     root: ROOT,
     file,
     props,
@@ -281,7 +280,13 @@ describe('an island chunk is built to be shipped, not to match the box that buil
 
   test("the island's own process.env.NODE_ENV is production, not the build box's", async () => {
     await write(ISLAND, ENV_ISLAND);
-    using mounted = await mountCounter({});
+    using mounted = await mountIsland({
+      // This regression exercises the build that ships.
+      build: (root, options) => buildIslands(root, { ...options, development: false }),
+      root: ROOT,
+      file: ISLAND,
+      props: {},
+    });
 
     // An app branching on NODE_ENV — a debug panel, a verbose logger, a mock transport — took the
     // development branch in the file a browser downloads, because the chunk inherited the mode of

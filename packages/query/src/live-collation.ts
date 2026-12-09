@@ -22,12 +22,21 @@ export interface DivergentOrderKey {
   readonly declaration?: string;
   /** A column of the same entity both readers order alike, when it declares one. */
   readonly alternative?: string;
+  /** An unused name for a timestamp when the entity has no suitable key. */
+  readonly newOrderKey?: string;
 }
 
 /** The kinds both readers order alike, best order key first: an instant, then a number, then an id. */
 const AGREED: readonly string[] = ['timestamptz', 'date', 'integer', 'bigint', 'numeric', 'uuid'];
 
 type Columns = NonNullable<ReturnType<typeof entityForTable>>['$columns'];
+
+function unusedOrderKey(columns: Columns): string {
+  if (!Object.hasOwn(columns, 'createdAt')) return 'createdAt';
+  let key = 'liveOrderAt';
+  for (let suffix = 2; Object.hasOwn(columns, key); suffix += 1) key = `liveOrderAt${suffix}`;
+  return key;
+}
 
 /**
  * The best key the matcher and Postgres order alike, other than `except` — a `text().collate('C')`
@@ -71,7 +80,7 @@ export function divergentOrderKey(shape: QueryShape): DivergentOrderKey | undefi
         ...(collatable
           ? { declaration: meta.length === undefined ? 'text()' : `text({ max: ${meta.length} })` }
           : {}),
-        ...(alternative === undefined ? {} : { alternative }),
+        ...(alternative === undefined ? { newOrderKey: unusedOrderKey(columns) } : { alternative }),
       };
     }
   }
@@ -81,11 +90,11 @@ export function divergentOrderKey(shape: QueryShape): DivergentOrderKey | undefi
 /** A window ordered by text would be patched into a place the next read does not put the row. */
 export class QueryLiveOrderCollationError extends UltimateError {
   constructor(name: string, entity: string, divergent: DivergentOrderKey) {
-    const { column, collatable, declaration, alternative } = divergent;
+    const { column, collatable, declaration, alternative, newOrderKey = 'createdAt' } = divergent;
     const reorder =
       alternative === undefined
-        ? `declare a non-text order key in entity ${entity} — createdAt: timestamp().defaultNow() — then x db gen "${entity} createdAt", and order live query "${name}" by it: .orderBy('createdAt')`
-        : `order live query "${name}" by a key both readers order alike: .orderBy('${alternative}')`;
+        ? `${newOrderKey}: timestamp().defaultNow(), // 1. Add to entity ${entity}. 2. Run \`x db gen "${entity} ${newOrderKey}"\`. 3. Use .orderBy('${newOrderKey}') in live query "${name}".`
+        : `.orderBy('${alternative}') // use this order in live query "${name}"`;
     const collate = `${column}: ${declaration ?? 'text()'}.collate('C')  # append .collate('C') to the existing declaration in entity ${entity}, its other modifiers kept, then x db gen "${entity} ${column} collate C"`;
     super({
       code: 'X_LIVE_ORDER_COLLATION',

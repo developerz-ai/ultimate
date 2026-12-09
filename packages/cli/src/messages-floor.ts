@@ -4,6 +4,7 @@
 export const FLOOR_MESSAGES = {
   // One line per step that ran no check (`verify-skip-reason.ts`), under the step table.
   'cli.verify.skip.line': 'skipped: {step} — {reason}',
+  'cli.verify.zeroChecksFailed': 'failed: {step} — {reason}',
   'cli.verify.skip.noTypedFiles': 'no *.{type}.test.ts file in this tree',
   'cli.verify.skip.noEval': 'not an app root, and no *.eval.test.ts file',
   'cli.verify.skip.noApp': 'no {file} here, so there is no app to load',

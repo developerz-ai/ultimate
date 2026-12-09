@@ -2,7 +2,7 @@
 // handle `job()` returns. Types only, so the factory in `job.ts` stays one responsibility.
 
 import type { Ctx } from '@ultimat3/core';
-import type { StandardSchemaV1 } from '@ultimat3/schema';
+import type { JsonValue, StandardSchemaV1 } from '@ultimat3/schema';
 import type { DurationInput } from './clock';
 import type { JobConcurrency, WhenBusy } from './concurrency';
 import type { JobDescriptor } from './describe';
@@ -57,7 +57,7 @@ export interface JobRunArgs<I> {
   readonly runId: string;
 }
 
-export interface JobDefinition<I, R = unknown> {
+export interface JobDefinition<I, R = unknown, Replay extends JsonValue = never> {
   /**
    * Omit it: `defineApi({ jobs })` assigns the export name. Set it only to pin a queue key the
    * export name must not decide — a framework job like `mail.send`, or a name rows already carry.
@@ -148,6 +148,12 @@ export interface JobDefinition<I, R = unknown> {
   readonly compensates?: boolean;
   run(args: JobRunArgs<I>): Promise<R>;
   /**
+   * Select the completion data safe to store for a replay. Omit to keep the result in memory
+   * alone. Select only the replay's required data and exclude credentials and other private data.
+   * Return JSON values, converting dates to strings and omitting unavailable fields.
+   */
+  settleReplay?(result: R): Replay | undefined;
+  /**
    * How the run ENDED: `completed` with what `run` returned, `dead-lettered`, `dropped`
    * (`retry.deadLetter: false`) or `refused` (`whenBusy: 'fail'` over a busy key — the body never
    * ran). Called after the row is settled, by the worker whose settle landed, under the job's
@@ -157,12 +163,12 @@ export interface JobDefinition<I, R = unknown> {
    * in its own write and this call's return pays it; a worker killed between the two leaves it for
    * the scheduler leader, which calls again past `onSettledTimeout` × 3 with `redriven: true,
    * reason: 'lost'`. Write it to be repeated. Only the live telling holds `result` as `R`; the
-   * re-drive's is its stored JSON form (`StepOutput<R>`, a `Date` is a string) or `undefined` for a
-   * value JSON cannot hold — narrow on `redriven` to read it. In one process it gets
+   * re-drive receives the stored `settleReplay` projection or `undefined` when absent or
+   * rejected by JSON validation. Narrow on `redriven` to read it. In one process it gets
    * `ON_SETTLED_ATTEMPTS` tries; if all throw, the failure is logged and reported
    * (`X_JOB_ON_SETTLED_FAILED`), the debt is paid, and the row is untouched.
    */
-  onSettled?(settled: JobSettled<I, R>): Promise<void>;
+  onSettled?(settled: JobSettled<I, R, Replay>): Promise<void>;
 }
 
 /**
@@ -235,12 +241,14 @@ export interface JobHandle<I = unknown> {
   run(args: JobRunArgs<I>): Promise<unknown>;
   /** Whether the definition declared `onSettled` — published by `describe()`. */
   readonly declaresOnSettled: boolean;
+  /** The completion projection to store on behalf of `onSettled`. */
+  settleReplay?(result: unknown): JsonValue | undefined;
   /**
    * The declared hook; a no-op when there is none. A method, for `tenantFor`'s variance reason,
    * and `unknown`-typed on both sides for the same one: the handle carries no result generic, so
    * the definition's own `onSettled` is where `result` and `input` are typed.
    */
-  onSettled(settled: JobSettled<unknown>): Promise<void>;
+  onSettled(settled: JobSettled<unknown, unknown, JsonValue>): Promise<void>;
   /**
    * Put this job on the queue. Joins the caller's transaction when the app installed the
    * outbox — same call site in a request handler, a job, a script or a test.
@@ -271,6 +279,7 @@ export type AnyJobHandle = JobHandle<unknown>;
  * resolved when `handle.retry` is read (`retry-default.ts`). Internal: an app's `job()` states its
  * retry, and widening `JobDefinition.retry` itself is a public-API change.
  */
-export interface FactoryJobDefinition<I, R = unknown> extends Omit<JobDefinition<I, R>, 'retry'> {
+export interface FactoryJobDefinition<I, R = unknown, Replay extends JsonValue = never>
+  extends Omit<JobDefinition<I, R, Replay>, 'retry'> {
   readonly retry: RetryPolicy | undefined;
 }

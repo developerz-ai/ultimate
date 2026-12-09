@@ -80,15 +80,27 @@ export function decodeDeviceFrame(text: string): DeviceInbound | undefined {
 }
 
 /** A node's frame to a device, or `undefined` — the device agent's half of the same whitelist. */
-export function decodeNodeFrame(text: string): DeviceOutbound | undefined {
+export function decodeNodeFrame(
+  text: string,
+  refuseHello?: (version: number | null) => void,
+): DeviceOutbound | undefined {
   const raw = parseJson(text);
   if (!isJsonObject(raw)) return undefined;
   switch (raw['type']) {
     case 'hello': {
-      const { heartbeatMs, maxFrameBytes } = raw;
-      if (typeof heartbeatMs !== 'number' || typeof maxFrameBytes !== 'number') return undefined;
+      // The version belongs to the envelope. A newer wire can change every other field.
+      if (!Object.hasOwn(raw, 'v')) {
+        refuseHello?.(null);
+        return undefined;
+      }
       const { v } = raw;
       if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return undefined;
+      if (refuseHello !== undefined && v > DEVICE_WIRE_VERSION) {
+        refuseHello(v);
+        return undefined;
+      }
+      const { heartbeatMs, maxFrameBytes } = raw;
+      if (typeof heartbeatMs !== 'number' || typeof maxFrameBytes !== 'number') return undefined;
       return { type: 'hello', v, heartbeatMs, maxFrameBytes };
     }
     case 'request':
@@ -110,16 +122,6 @@ export function decodeNodeFrame(text: string): DeviceOutbound | undefined {
     default:
       return undefined;
   }
-}
-
-/**
- * A node `hello` with no `v` key at all — a node from before the field. `decodeNodeFrame` refuses
- * it like any frame it does not speak; the agent asks this of a refused frame, because a hello it
- * cannot place is a wire to close on (`X_DEVICE_WIRE_VERSION`), not one to sit on without a beat.
- */
-export function isUnversionedHello(text: string): boolean {
-  const raw = parseJson(text);
-  return isJsonObject(raw) && raw['type'] === 'hello' && !Object.hasOwn(raw, 'v');
 }
 
 /** A request on its way to the node that holds the device. */

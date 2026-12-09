@@ -4,7 +4,7 @@
 
 import { renderCauseValue } from '@ultimat3/core';
 import { UI_ERROR_CODES, UiError } from '../errors';
-import type { Accessor, Setter, SignalValue, SolidRuntime } from '../theme/solid-adapter';
+import type { Accessor, SolidRuntime } from '../theme/solid-adapter';
 
 /**
  * The slice of Solid the rule needs. `createRoot` under a scope the BODY made is the
@@ -20,7 +20,7 @@ export type KeyedRowsRuntime = Pick<
 interface Cell<Row, Node> {
   /** The object last seen under this key, held plainly: comparing it must not subscribe the body. */
   row: Row;
-  readonly set: Setter<Row>;
+  readonly set: (next: Row) => void;
   readonly node: Node;
   readonly dispose: () => void;
 }
@@ -61,7 +61,7 @@ export function keyedRows<Row, Node>(
     if (kept !== undefined) {
       if (kept.row !== row) {
         kept.row = row;
-        kept.set(row as SignalValue<Row>);
+        kept.set(row);
       }
       return kept;
     }
@@ -69,11 +69,19 @@ export function keyedRows<Row, Node>(
       runtime.createRoot((dispose) => {
         // A row is data, never a function: Solid 2 would read a function as a compute or
         // updater. `ownedWrite`: the map that sets it runs inside the body's computation.
-        const [current, set] = runtime.createSignal<Row>(row as SignalValue<Row>, {
-          ownedWrite: true,
-        });
+        const [current, write] = runtime.createSignal(
+          { row },
+          {
+            ownedWrite: true,
+          },
+        );
         try {
-          return { row, set, node: build(current, key), dispose };
+          return {
+            row,
+            set: (next: Row) => write({ row: next }),
+            node: build(() => current().row, key),
+            dispose,
+          };
         } catch (error) {
           // Never cached, so never disposed by a later run: what the build made so far goes now.
           dispose();

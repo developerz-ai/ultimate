@@ -10,10 +10,31 @@ import { t } from '@ultimat3/schema';
 import { jobTool } from './job-tool';
 
 /** A result query no test here runs: a declaration is judged before any call. */
-const report = { as: () => Promise.resolve([]) } as unknown as AnyQuery;
+const reportInput = t.object({ name: t.string });
+const report = { input: reportInput, as: () => Promise.resolve([]) } as unknown as AnyQuery;
 let seq = 0;
 
 describe('jobTool() declaration', () => {
+  test('normalizing a value keeps the identity result input when the shapes agree', () => {
+    const named = job({
+      tenant: 'none',
+      input: t.object({ name: t.string }),
+      idempotencyKey: (input) => input.name,
+      retry: { attempts: 1 },
+      async run() {},
+    });
+    expect(() =>
+      jobTool({
+        job: named,
+        policy: 'catalog:admin',
+        description: 'For the caller.',
+        input: reportInput,
+        jobInput: (input) => ({ name: input.name.trim() }),
+        result: report,
+      }),
+    ).not.toThrow();
+  });
+
   // `result` is read from the JOB's input, and a `jobInput` that adds a key (a member id) hands the
   // query a key it does not declare — `X_INPUT_INVALID` on every `job_status` (#1281). Said where
   // the tool is declared, never on the first poll.

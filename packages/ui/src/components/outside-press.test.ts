@@ -11,8 +11,12 @@ const realDocument = held.document;
 
 const install = (): void => {
   held.document = {
-    addEventListener: (_type: string, fn: Listener) => listeners.add(fn),
-    removeEventListener: (_type: string, fn: Listener) => listeners.delete(fn),
+    addEventListener: (type: string, fn: Listener, capture: boolean) => {
+      if (type === 'pointerdown' && capture === true) listeners.add(fn);
+    },
+    removeEventListener: (type: string, fn: Listener, capture: boolean) => {
+      if (type === 'pointerdown' && capture === true) listeners.delete(fn);
+    },
   };
 };
 const press = (event: Partial<Event>): void => {

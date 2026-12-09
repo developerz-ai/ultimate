@@ -3,46 +3,39 @@
 // still carries the scaffold's own budget block, its measurement unedited, takes today's block and
 // its test today's figure; a budget the author wrote, or raised past it, is the author's.
 
-import { RESOURCE_PAGE_BUDGET, RESOURCE_PAGE_MEASURED } from '../templates/resource-page';
+import { RESOURCE_PAGE_BUDGET, RESOURCE_PAGE_BUDGET_BLOCK } from '../templates/resource-page';
 import { OFFLINE_BUDGET } from '../templates/shapes/offline';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { mergeResults } from './engine-edits';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 
-/** The resource page's block as every 31.x `x new` and `x g resource` wrote it, any figure. */
-const RESOURCE_BLOCK =
-  /^ {2}\/\/ measured: [\d,]+ B \(`x build --target static`, Bun [\d.]+\) — the form island and the\n {2}\/\/ `visible` runtime\. why: the form is Solid, @ultimat3\/ui's Form\/Input\/Button and the transport\.\n {2}\/\/ A raise states its own measured bytes and why here, in the same diff \(`X_BUDGET_EXCEEDED`\)\.\n {2}budget: \{ js: '(\d+)kb' \},$/m;
-
-/** The offline shape's /posts block: its measurement and every raise the scaffold wrote below. */
-const OFFLINE_BLOCK =
-  /^ {2}\/\/ measured: [\d,]+ B \(`bunx x verify --only budgets`[^\n]*— the page boot\n(?: {2}\/\/[^\n]*\n)*? {2}budget: \{ js: '(\d+)kb' \},$/m;
-
-const RESOURCE_TODAY = [
-  `  // measured: ${RESOURCE_PAGE_MEASURED} (\`x build --target static\`, Bun 1.4.4) — the form island and the`,
-  "  // `visible` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.",
-  '  // A raise states its own measured bytes and why here, in the same diff (`X_BUDGET_EXCEEDED`).',
-  `  budget: { js: '${RESOURCE_PAGE_BUDGET}' },`,
-].join('\n');
-
-const kb = (budget: string): number => Number(/^(\d+)kb$/.exec(budget)?.[1] ?? Number.NaN);
+// Full rendered blocks from the first 31.x tags with each measurement, including each raise.
+const SHIPPED = new Map([
+  ['047565f08c6b9f176608f1f30e6cbd965195fbf5b6ba9d13fd8a44e992b07319', '66kb'], // v31.0.0
+  ['c76a4fd927dc2a62938fd30f3a99723b9e9e0b7635f40d045c04a6e870fb6f17', '155kb'], // v31.38.0
+  ['dce1e46f7b866411d9afb898a705f4fb183c9c48c9a4e8b1c5c563390efc5686', '156kb'], // v31.44.0
+  ['82652f6304cd8133dc1988b6da90df1e6358c9c87711b6af47d614c7985ecac5', '157kb'], // v31.52.0
+]);
+const BLOCK = /^ {2}\/\/ measured: [^\n]*\n(?: {2}\/\/[^\n]*\n)* {2}budget: \{ js: '\d+kb' \},$/m;
 const OFFLINE_TODAY_KB = /budget: \{ js: '(\d+kb)' \}/.exec(OFFLINE_BUDGET)?.[1] ?? '';
 
-/** The block `page` carries, swapped for today's — only when today's is the larger budget. */
 function raise(
   page: string,
 ): { readonly next: string; readonly from: string; readonly to: string } | undefined {
-  for (const [block, today, to] of [
-    [OFFLINE_BLOCK, OFFLINE_BUDGET, OFFLINE_TODAY_KB],
-    [RESOURCE_BLOCK, RESOURCE_TODAY, RESOURCE_PAGE_BUDGET],
-  ] as const) {
-    const found = block.exec(page);
-    if (found === null) continue;
-    const from = `${found[1]}kb`;
-    if (kb(from) >= kb(to)) return undefined;
-    return { next: page.replace(block, () => today), from, to };
-  }
-  return undefined;
+  const newline = page.includes('\r\n') ? '\r\n' : '\n';
+  const source = page.replaceAll('\r\n', '\n');
+  const found = BLOCK.exec(source);
+  if (found === null) return undefined;
+  const from = SHIPPED.get(new Bun.CryptoHasher('sha256').update(found[0]).digest('hex'));
+  if (from === undefined) return undefined;
+  const offline = from !== '66kb';
+  const today = offline ? OFFLINE_BUDGET : RESOURCE_PAGE_BUDGET_BLOCK;
+  return {
+    next: source.replace(BLOCK, () => today).replaceAll('\n', newline),
+    from,
+    to: offline ? OFFLINE_TODAY_KB : RESOURCE_PAGE_BUDGET,
+  };
 }
 
 async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {

@@ -73,8 +73,16 @@ describe('unit · liftSeverity', () => {
     expect(liftSeverity(source)).toEqual({ kind: 'gates' });
   });
 
-  test('an error or absent severity already gates', () => {
-    expect(liftSeverity(guard("  severity: 'error',\n  check,\n"))).toEqual({ kind: 'gates' });
+  test('a severity getter is reported for manual removal', () => {
+    expect(
+      liftSeverity(guard("  get severity() { return 'warning' as const; },\n  check,\n")),
+    ).toEqual({
+      kind: 'unreadable',
+      reason: "its exported `guard`'s severity is an accessor",
+    });
+  });
+
+  test('an absent severity already gates', () => {
     expect(liftSeverity(guard('  check,\n'))).toEqual({ kind: 'gates' });
     expect(liftSeverity('export const helper = 1;\n')).toEqual({ kind: 'gates' });
   });
@@ -82,7 +90,7 @@ describe('unit · liftSeverity', () => {
   test('a form it cannot read is reported with why', () => {
     expect(liftSeverity(guard('  severity: level,\n  check,\n'))).toEqual({
       kind: 'unreadable',
-      reason: "its exported `guard`'s severity is `level`, not a literal",
+      reason: "its exported `guard`'s severity is `level`, not a warning literal",
     });
     expect(liftSeverity(guard('  ...base,\n  check,\n'))).toEqual({
       kind: 'unreadable',

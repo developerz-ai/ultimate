@@ -3,7 +3,7 @@
 // place while it exits and disposed only after; a key back mid-exit reverses from where it is.
 
 import { invalidValueError } from '../errors';
-import type { Accessor, Setter, SignalValue, SolidRuntime } from '../theme/solid-adapter';
+import type { Accessor, SolidRuntime } from '../theme/solid-adapter';
 import type { MotionHandle } from './animate';
 
 /**
@@ -17,7 +17,7 @@ export type PresenceRowsRuntime = Pick<
 
 interface Row<Item, Node> {
   item: Item;
-  readonly set: Setter<Item>;
+  readonly set: (next: Item) => void;
   readonly node: Node;
   readonly dispose: () => void;
   el: Element | undefined;
@@ -94,12 +94,15 @@ export function presenceRows<Item, Node>(
       runtime.createRoot((dispose) => {
         // An item is data, never a function: Solid 2 would read a function as a compute or updater.
         // `ownedWrite`: `update` sets it from the effect that hands the list over.
-        const [current, set] = runtime.createSignal<Item>(item as SignalValue<Item>, {
-          ownedWrite: true,
-        });
+        const [current, write] = runtime.createSignal(
+          { item },
+          {
+            ownedWrite: true,
+          },
+        );
         const row = {
           item,
-          set,
+          set: (next: Item) => write({ item: next }),
           dispose,
           el: undefined,
           leaving: false,
@@ -107,9 +110,13 @@ export function presenceRows<Item, Node>(
           kind: 'enter',
         } as Omit<Row<Item, Node>, 'node'> & { node?: Node };
         try {
-          row.node = build(current, key, (el) => {
-            row.el = el;
-          });
+          row.node = build(
+            () => current().item,
+            key,
+            (el) => {
+              row.el = el;
+            },
+          );
         } catch (error) {
           dispose();
           throw error;
@@ -138,7 +145,7 @@ export function presenceRows<Item, Node>(
         }
         if (kept.item !== item) {
           kept.item = item;
-          kept.set(item as SignalValue<Item>);
+          kept.set(item);
         }
         if (kept.leaving) {
           kept.leaving = false;

@@ -2,7 +2,8 @@
 // any spelling, and a copy whose severity it cannot read is reported with the edit to make by hand.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardSource } from '../templates/scaffold-guards';
+import { SHIPPED_GUARD_CONFIG } from '../guards-built-in';
+import { shippedGuardSource, shippedGuardTest } from '../templates/scaffold-guards';
 import { memoryCodemodApp } from './codemod';
 import { liftToError } from './guards-lift';
 
@@ -21,6 +22,27 @@ describe('unit · liftToError', () => {
     expect(result).toEqual({ changed: [PATH], skipped: [] });
   });
 
+  test('a root script keeps its shipped guard and companion', async () => {
+    const files = {
+      [SHIPPED_GUARD_CONFIG]: '{}',
+      [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
+      'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+      'scripts/check-motion.ts': "import '../guards/raw-frame-loop';",
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await lift(app);
+    expect(app.files).toEqual(files);
+    expect(result.skipped[0]?.reason).toContain('scripts/check-motion.ts');
+  });
+
+  test('a legacy app retains the guard until built-ins can gate', async () => {
+    const before = shippedGuardSource('raw-frame-loop') ?? '';
+    const app = memoryCodemodApp({ [PATH]: before });
+    const result = await lift(app);
+    expect(app.files[PATH]).toBe(before);
+    expect(result.skipped[0]?.reason).toContain(SHIPPED_GUARD_CONFIG);
+  });
+
   test('a severity it cannot read is left as written and reported', async () => {
     const before = edited('  severity: LEVEL,');
     const app = memoryCodemodApp({ [PATH]: before });
@@ -31,7 +53,7 @@ describe('unit · liftToError', () => {
       {
         path: PATH,
         reason:
-          "raw-frame-loop gates as an error from 32.0.0, but its exported `guard`'s severity is `LEVEL`, not a literal: set it to 'error' or delete it in guards/raw-frame-loop.ts",
+          "raw-frame-loop gates as an error from 32.0.0, but its exported `guard`'s severity is `LEVEL`, not a warning literal: remove the severity property in guards/raw-frame-loop.ts",
       },
     ]);
   });

@@ -841,11 +841,11 @@ made it — a key already queued collapses as always, and nothing queued is ever
   | absent — no `sig` key: a client built before 31.52.0, or one that stripped its own | a **cold start**, the same | `registry.cursorsRefused`, `onCursorRefused` (`sig: 'absent'`) |
 
   Anything but a matching `sig` cold-starts (32.0.0, #1280): `ResumeReason` `'signature-mismatch'`,
-  and the event carries `reason` and `sig` but never the ids — they are the forgery. The check is
-  asked LAST, so only a cursor that would otherwise resume reaches it: one naming another window
-  (`qid`), or onto a window marked stale, cold-starts before it — not counted, no
-  `onCursorRefused`, no `signature-mismatch`. A sustained `'mismatched'` rate is tampering only
-  once every `sync` node is confirmed on the same `ULTIMATE_CURSOR_SECRET`: a node with another
+  and the event carries `reason` and `sig` but never the ids — they are the forgery. A different
+  window (`qid`) or a stale window cold-starts before the signature check. A cursor reaching the
+  check is verified before its lag is evaluated, so even an expired cursor can be counted.
+  Check fleet signing-secret consistency before interpreting a sustained `'mismatched'` rate
+  as tampering. Every `sync` node needs the same `ULTIMATE_CURSOR_SECRET`. A node with another
   secret refuses every cursor its peers signed. The ids
   are never intersected with what the policy admits now — that is the fix that loses the withdraw.
   A subscriber's own OLDER cursor still verifies: it is a position it really held. Signing costs

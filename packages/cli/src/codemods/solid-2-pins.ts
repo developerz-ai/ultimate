@@ -3,6 +3,7 @@
 // tsconfig compiling JSX against `solid-js` compiles it against `@solidjs/web`. A range the app
 // wrote itself is reported whole; the app's own `.tsx` still takes Solid's 2.0 migration by hand.
 
+import { isJsonObject } from '@ultimat3/core';
 import { SOLID_VERSION } from '../templates/scaffold-repo';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { mergeResults } from './engine-edits';
@@ -10,8 +11,12 @@ import { mergeResults } from './engine-edits';
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 const MANIFESTS = ['package.json', 'apps/*/package.json', 'packages/*/package.json'];
 const TSCONFIGS = ['tsconfig.json', 'apps/*/tsconfig.json', 'packages/*/tsconfig.json'];
-/** One `"solid-js": "…"` entry with its indentation, so `@solidjs/web` lands on the line below. */
-const DECLARED = /^([ \t]*)"solid-js"(\s*:\s*)"([^"]*)"(,?)$/gm;
+const DEPENDENCIES = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+];
 const PIN = /^([~^]?)(\d+)\.\d+\.\d+$/;
 const JSX_SOURCE = /("jsxImportSource"\s*:\s*)"solid-js"/g;
 
@@ -26,33 +31,58 @@ function raised(range: string): string | null | undefined {
 
 async function pinManifest(app: CodemodApp, path: string): Promise<CodemodResult> {
   const source = await app.read(path);
-  if (source === undefined) return NOTHING;
+  if (source === undefined || !source.includes('solid-js')) return NOTHING;
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(source);
+  } catch {
+    manifest = undefined;
+  }
+  if (!isJsonObject(manifest)) {
+    return {
+      changed: [],
+      skipped: [
+        {
+          path,
+          reason: 'package.json is not a readable JSON object; update Solid dependencies by hand',
+        },
+      ],
+    };
+  }
   const foreign: string[] = [];
-  // `@solidjs/web` is added only where the manifest has none: a block that already names it is
-  // one the author moved by hand, and a second key would be invalid JSON-by-convention.
-  const hasWeb = source.includes('"@solidjs/web"');
-  const next = source.replace(
-    DECLARED,
-    (whole, indent: string, colon: string, range: string, comma: string) => {
-      const to = raised(range);
-      if (to === undefined) {
-        foreign.push(range);
-        return whole;
+  const next = { ...manifest };
+  let changed = false;
+  for (const field of DEPENDENCIES) {
+    const dependencies = manifest[field];
+    if (!isJsonObject(dependencies) || !Object.hasOwn(dependencies, 'solid-js')) continue;
+    const range = dependencies['solid-js'];
+    const to = typeof range === 'string' ? raised(range) : undefined;
+    if (to === undefined) {
+      foreign.push(typeof range === 'string' ? range : JSON.stringify(range));
+      continue;
+    }
+    if (to === null) continue;
+    const updated: [string, unknown][] = [];
+    for (const [name, value] of Object.entries(dependencies)) {
+      if (name === 'solid-js' && !Object.hasOwn(dependencies, '@solidjs/web')) {
+        updated.push(['@solidjs/web', to]);
       }
-      if (to === null) return whole;
-      const solid = `${indent}"solid-js"${colon}"${to}"${comma}`;
-      if (hasWeb) return solid;
-      // `@solidjs/web` sorts before `solid-js`, as a package manager writes the block.
-      return `${indent}"@solidjs/web"${colon}"${to}",\n${solid}`;
-    },
-  );
+      updated.push([name, name === 'solid-js' ? to : value]);
+    }
+    next[field] = Object.fromEntries(updated);
+    changed = true;
+  }
   if (foreign.length > 0) {
     const ranges = foreign.map((range) => `solid-js ${range}`).join(', ');
     const reason = `${ranges} is the app's own range, so the file is left as it is; Solid 2 needs solid-js and @solidjs/web ${SOLID_VERSION}`;
     return { changed: [], skipped: [{ path, reason }] };
   }
-  if (next === source) return NOTHING;
-  await app.write(path, next);
+  if (!changed) return NOTHING;
+  const indent = /\n([ \t]+)"/.exec(source)?.[1];
+  const newline = source.includes('\r\n') ? '\r\n' : '\n';
+  let updated = JSON.stringify(next, null, indent);
+  if (newline === '\r\n') updated = updated.replaceAll('\n', newline);
+  await app.write(path, updated + (source.endsWith('\n') ? newline : ''));
   return { changed: [path], skipped: [] };
 }
 

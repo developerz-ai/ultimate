@@ -4,7 +4,6 @@
 
 import type { Ctx } from '@ultimat3/core';
 import type { JsonValue } from '@ultimat3/schema';
-import type { StepOutput } from './steps-output';
 
 interface JobSettledBase {
   /** The attempt that was the last. A refused run reports the attempts its body had had: 0. */
@@ -30,12 +29,11 @@ export interface JobCompletedLive<I, R> extends JobCompletedBase<I> {
 
 /**
  * Told again by the scheduler leader (`reason: 'lost'`): the worker whose ack landed died before
- * its hook returned. The result was stored with the debt as JSON (`SettleBy.settleResult`), so
- * what arrives is its JSON form — a `Date` is its ISO string — or `undefined` when nothing was
- * stored: the body returned `undefined`, or a value JSON cannot hold (a cycle, a `bigint`).
+ * its hook returned. The result is the job's explicit JSON projection, or `undefined` if
+ * nothing was stored with the debt.
  */
-export interface JobCompletedRedriven<I, R> extends JobCompletedBase<I> {
-  readonly result: StepOutput<R> | undefined;
+export interface JobCompletedRedriven<I, Replay = never> extends JobCompletedBase<I> {
+  readonly result: Replay | undefined;
   readonly redriven: true;
   readonly reason: 'lost';
 }
@@ -44,7 +42,9 @@ export interface JobCompletedRedriven<I, R> extends JobCompletedBase<I> {
  * A completion, told at least once. Narrow on `redriven` before reading `result` as `R`: only the
  * live telling holds the value itself.
  */
-export type JobCompleted<I, R> = JobCompletedLive<I, R> | JobCompletedRedriven<I, R>;
+export type JobCompleted<I, R, Replay = never> =
+  | JobCompletedLive<I, R>
+  | JobCompletedRedriven<I, Replay>;
 
 /**
  * The run ended without completing, for good. `dead-lettered`: parked in the dead-letter queue.
@@ -64,7 +64,7 @@ export interface JobFailed<I> extends JobSettledBase {
   readonly reason?: 'lost';
 }
 
-export type JobSettled<I, R = unknown> = JobCompleted<I, R> | JobFailed<I>;
+export type JobSettled<I, R = unknown, Replay = never> = JobCompleted<I, R, Replay> | JobFailed<I>;
 
 /** What the caller knows about the ending; the run's identity and scope are added here. */
 export type Settlement =

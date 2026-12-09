@@ -1,25 +1,29 @@
-// What a completed run returned, as the JSON text kept with its `onSettled` debt (J11): the ack
-// writes it, the leader's re-drive reads it back. A round trip, not the value: the re-drive hands
-// the hook its JSON form (a `Date` is its ISO string), or `undefined` for one JSON cannot hold.
+// The explicitly selected completion data kept with an onSettled debt. Validate the projection
+// before storing it so values JSON would silently change never reach the replay hook.
 
-import { logger, renderThrowable } from '@ultimat3/core';
-import type { JsonValue } from '@ultimat3/schema';
+import { logger } from '@ultimat3/core';
+import { type JsonValue, jsonSchema } from '@ultimat3/schema';
+
+const replayValue = jsonSchema();
 
 /**
- * The text an ack stores for `result`, or `undefined` when there is nothing to store: the body
- * returned nothing, or a value JSON cannot hold (a cycle, a `bigint`). The debt is still owed in
- * that case and its re-drive hands the hook `undefined` — a warning says which job lost its value.
+ * The text an ack stores after applying the job's projection. A failed projection or validation
+ * leaves the debt owed without replay data. Diagnostic text never comes from the result.
  */
-export function encodeSettleResult(job: string, result: unknown): string | undefined {
-  if (result === undefined) return undefined;
+export function encodeSettleResult(
+  job: string,
+  project: (result: unknown) => unknown,
+  result: unknown,
+): string | undefined {
   try {
-    const text = JSON.stringify(result);
-    if (text !== undefined) return text;
-  } catch (error) {
-    logger.warn('jobs.on-settled.result-unstored', { job, error: renderThrowable(error) });
-    return undefined;
+    const projected = project(result);
+    if (projected === undefined) return undefined;
+    const checked = replayValue.safeParse(projected);
+    if (checked.issues === undefined) return JSON.stringify(checked.value);
+  } catch {
+    // A projection can fail or expose a caller-supplied exception. Report the fixed reason below.
   }
-  logger.warn('jobs.on-settled.result-unstored', { job, error: 'a function or symbol' });
+  logger.warn('jobs.on-settled.result-unstored', { job, error: 'invalid settlement replay data' });
   return undefined;
 }
 
@@ -31,8 +35,8 @@ export function decodeSettleResult(job: string, stored: string | undefined): Jso
   if (stored === undefined) return undefined;
   try {
     return JSON.parse(stored) as JsonValue;
-  } catch (error) {
-    logger.error('jobs.on-settled.result-unreadable', { job, error: renderThrowable(error) });
+  } catch {
+    logger.error('jobs.on-settled.result-unreadable', { job, error: 'invalid stored replay JSON' });
     return undefined;
   }
 }

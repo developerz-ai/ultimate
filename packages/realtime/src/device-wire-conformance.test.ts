@@ -2,12 +2,7 @@
 // and survives a round trip, a rejected one is `undefined`. Also pins the version rules.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  DEVICE_WIRE_VERSION,
-  decodeDeviceFrame,
-  decodeNodeFrame,
-  isUnversionedHello,
-} from './device-wire';
+import { DEVICE_WIRE_VERSION, decodeDeviceFrame, decodeNodeFrame } from './device-wire';
 import { DEVICE_WIRE_FIXTURES } from './device-wire-frames';
 
 const decode = (direction: string, text: string): unknown =>
@@ -35,16 +30,14 @@ describe('unit · device wire conformance', () => {
 
   test('a hello with no v is refused, never read as version 1; only it is unversioned', () => {
     const bare = '{"type":"hello","heartbeatMs":1,"maxFrameBytes":2}';
-    expect(decodeNodeFrame(bare)).toBeUndefined();
-    expect(isUnversionedHello(bare)).toBe(true);
-    expect(isUnversionedHello('{"type":"hello","v":1,"heartbeatMs":1,"maxFrameBytes":2}')).toBe(
-      false,
-    );
-    expect(isUnversionedHello('{"type":"hello","v":null,"heartbeatMs":1,"maxFrameBytes":2}')).toBe(
-      false,
-    );
-    expect(isUnversionedHello('{"type":"frame","frame":1}')).toBe(false);
-    expect(isUnversionedHello('not json')).toBe(false);
+    const refused: (number | null)[] = [];
+    const refuse = (version: number | null) => refused.push(version);
+    expect(decodeNodeFrame(bare, refuse)).toBeUndefined();
+    decodeNodeFrame('{"type":"hello","v":1,"heartbeatMs":1,"maxFrameBytes":2}', refuse);
+    decodeNodeFrame('{"type":"hello","v":null,"heartbeatMs":1,"maxFrameBytes":2}', refuse);
+    decodeNodeFrame('{"type":"frame","frame":1}', refuse);
+    decodeNodeFrame('not json', refuse);
+    expect(refused).toEqual([null]);
     expect(DEVICE_WIRE_VERSION).toBe(1);
   });
 });

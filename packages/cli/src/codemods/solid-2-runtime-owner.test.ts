@@ -165,6 +165,23 @@ describe('codemod · solid-2-runtime-owner', () => {
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 
+  test.each(['const untrack = () => 1;', 'const { untrack } = anotherRuntime;'])(
+    'leaves a Solid helper binding untouched: %s',
+    async (binding) => {
+      const path = 'apps/web/site/local.island.tsx';
+      const source = lines(
+        "import { createSignal } from 'solid-js';",
+        binding,
+        'setSolidRuntime({ createSignal });',
+      );
+      const app = memoryCodemodApp({ [path]: source });
+      const result = await codemod.run(app);
+      expect(result.changed).toEqual([]);
+      expect(result.skipped[0]?.reason).toContain('untrack is already bound');
+      expect(app.files[path]).toBe(source);
+    },
+  );
+
   test('reports an unsupported second registration without editing the file', async () => {
     const path = 'apps/web/site/multiple.island.tsx';
     const source = lines(

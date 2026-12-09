@@ -452,10 +452,12 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
   // lapses and the queue re-delivers, which is the honest outcome for "we could not say it ended".
   await progress.flush();
   let acked = false;
-  // The result is stored with the debt as JSON, so a re-drive hands the hook its JSON form (a `Date`
-  // is its ISO string), or `undefined` for a value JSON cannot hold.
+  // Only the job's explicit replay projection crosses the storage boundary.
   const owesSettle = handle.declaresOnSettled;
-  const settleResult = owesSettle ? encodeSettleResult(handle.name, result) : undefined;
+  const settleResult =
+    owesSettle && handle.settleReplay !== undefined
+      ? encodeSettleResult(handle.name, (value) => handle.settleReplay?.(value), result)
+      : undefined;
   try {
     acked = landed(
       await driver.ack(claimed.id, {

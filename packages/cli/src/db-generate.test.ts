@@ -353,6 +353,12 @@ test('a covered index a snapshot still holds is dropped by plain generation, onc
     expect(first.migration?.up).toContain(covered);
 
     declareLinks('db_gen_redundant', false);
+    const listedIndexes = async () => {
+      const current = declaredSchema(await readMigrations(dir));
+      if (current === undefined) expect.unreachable('migration snapshot must exist');
+      return redundantIndexesProbe(dir, async () => ({ entries: registeredEntities(), current }));
+    };
+    expect((await listedIndexes())?.map((index) => index.name)).toContain(covered);
     const dropped = await generateAppMigration(dir, { name: 'b plain' });
     // A diff that is ONLY a concurrent drop is that one non-transactional migration.
     expect(dropped.migration?.up).toContain('-- transaction: false');
@@ -361,6 +367,7 @@ test('a covered index a snapshot still holds is dropped by plain generation, onc
       table.indexes.map((index) => index.name),
     );
     expect(indexes).not.toContain(covered);
+    expect(await listedIndexes()).toEqual([]);
 
     const again = await generateAppMigration(dir, { name: 'c plain again' });
     expect(again.migration).toBeUndefined();

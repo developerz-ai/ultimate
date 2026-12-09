@@ -445,7 +445,7 @@ export function mergeParts(
   const ok = failed.length === 0 && unknown.length === 0;
   const summary = verifySummary({ results: steps, failed, skipped, totalMs: durationMs });
   const unrun = foldSkipReasons(steps, parts, floor);
-  const lines = skipLines(unrun.reasons, unrun.unwaived);
+  const lines = skipLines(unrun.reasons, unrun.unwaived, new Set(failed));
   return {
     ok,
     command: 'verify',

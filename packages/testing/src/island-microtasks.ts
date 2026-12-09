@@ -1,20 +1,12 @@
-// The browser's microtask checkpoint, taken where a browser takes one. Solid 2 lands a signal write
-// on a microtask (`queueMicrotask`), and a browser drains every microtask as an event listener
-// returns — so a page's next script already reads the DOM the handler's write produced. A test
-// reading the DOM right after `fire` is that next script, and it must see the same.
-
-interface Task {
-  readonly run: () => void;
-  done: boolean;
-}
+// A synchronous checkpoint of the fixture's explicit queueMicrotask callbacks. Promise reactions
+// still belong to the native queue and cannot be flushed by a synchronous fixture call.
 
 export interface MicrotaskCheckpoint {
   /** Installed as the island's `queueMicrotask`: queued here AND on the real queue. */
   readonly queueMicrotask: (callback: () => void) => void;
   /**
-   * Run every callback queued so far — and the ones those queue — now, in order. Each runs once:
-   * the real microtask finds it done and does nothing, so a checkpoint never reorders or repeats
-   * the queue, it only takes it earlier.
+   * Run intercepted callbacks, including the ones those queue. Each runs once.
+   * A native Promise reaction can still be pending when this checkpoint returns.
    */
   readonly drain: () => void;
 }
@@ -26,24 +18,19 @@ export interface MicrotaskCheckpoint {
 export function microtaskCheckpoint(
   real: (callback: () => void) => void = globalThis.queueMicrotask,
 ): MicrotaskCheckpoint {
-  const pending: Task[] = [];
-  const runOnce = (task: Task): void => {
-    if (task.done) return;
-    task.done = true;
-    const at = pending.indexOf(task);
-    if (at >= 0) pending.splice(at, 1);
-    task.run();
-  };
+  const pending = new Set<() => void>();
   return {
     queueMicrotask: (callback) => {
-      const task: Task = { run: callback, done: false };
-      pending.push(task);
-      real(() => runOnce(task));
+      const task = (): void => {
+        if (pending.delete(task)) callback();
+      };
+      pending.add(task);
+      real(task);
     },
     drain: () => {
-      // A throw propagates to the test that fired: it is the handler's own failure. What it left
-      // queued still runs on the real queue.
-      for (let task = pending[0]; task !== undefined; task = pending[0]) runOnce(task);
+      // Set iteration visits callbacks appended by an earlier callback. A callback that throws
+      // leaves the rest on the native queue.
+      for (const task of pending) task();
     },
   };
 }

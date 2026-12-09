@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Clock, Ctx } from '@ultimat3/core';
 import { ctxOf, logger } from '@ultimat3/core';
-import type { StandardSchemaV1 } from '@ultimat3/schema';
+import { type JsonValue, type StandardSchemaV1, t } from '@ultimat3/schema';
 import type { JobDriver, SettleDebt } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
@@ -143,33 +143,36 @@ describe('redriveLostSettles', () => {
     expect(told[1]).toMatchObject({ outcome: 'completed', redriven: true, reason: 'lost' });
   });
 
-  test('a completion that returned a value is owed too, and re-driven with that value', async () => {
+  test('a returned value stays in memory when the job has no replay projection', async () => {
     const clock = fakeClock();
     const told: JobSettled<OrgInput, string | undefined>[] = [];
     const handle = hookedJob(told, false, 'sent');
     const { driver, cleared } = unpaid(memoryJobDriver({ clock }));
+    const ack = spyOn(driver, 'ack');
     const claimed = await claimOne(driver);
     await executeJob({ driver, claimed, handle, ctx: context(), clock });
     expect(told).toMatchObject([{ outcome: 'completed', result: 'sent' }]);
     expect(cleared).toEqual([[claimed.id, claimed.claim]]);
-    // The clear was refused: the debt stands, and the leader hands the hook the stored value.
+    expect(ack.mock.calls[0]?.[1]?.settleResult).toBeUndefined();
     clock.advance(GRACE_MS);
     expect(await redriveLostSettles({ driver, context })).toBe(1);
-    expect(told[1]).toMatchObject({ outcome: 'completed', redriven: true, result: 'sent' });
+    expect(told[1]).toMatchObject({ outcome: 'completed', redriven: true, result: undefined });
   });
 
-  test('a returned Date is the value live and its ISO string on the re-drive', async () => {
+  test('the live hook receives the result and the replay receives only the stored projection', async () => {
     const clock = fakeClock();
     const at = new Date(Date.UTC(2026, 10, 12, 9, 30));
+    const returned = { at, internal: 'local diagnostic' };
     const live: unknown[] = [];
     const redriven: unknown[] = [];
-    const handle = job<OrgInput, Date>({
+    const handle = job<OrgInput, typeof returned, { at: string }>({
       name: 'notifyOrg',
       tenant: 'none',
       input: passthrough,
       idempotencyKey: ({ orgId }) => `notify:${orgId}`,
       retry: { attempts: 1 },
-      run: () => Promise.resolve(at),
+      run: () => Promise.resolve(returned),
+      settleReplay: (result) => ({ at: result.at.toISOString() }),
       onSettled: (settled) => {
         if (settled.outcome !== 'completed') return Promise.resolve();
         if (settled.redriven === true) redriven.push(settled.result);
@@ -178,25 +181,27 @@ describe('redriveLostSettles', () => {
       },
     });
     const { driver } = unpaid(memoryJobDriver({ clock }));
+    const ack = spyOn(driver, 'ack');
     const claimed = await claimOne(driver);
     await executeJob({ driver, claimed, handle, ctx: context(), clock });
-    expect(live).toEqual([at, false, false]);
-    expect(live[0]).toBeInstanceOf(Date);
+    expect(live).toEqual([returned, false, false]);
+    expect(ack.mock.calls[0]?.[1]?.settleResult).toBe(JSON.stringify({ at: at.toISOString() }));
     clock.advance(GRACE_MS);
     expect(await redriveLostSettles({ driver, context })).toBe(1);
-    expect(redriven).toEqual([at.toISOString()]);
+    expect(redriven).toEqual([{ at: at.toISOString() }]);
   });
 
   test('a returned null survives the re-drive as null, not as undefined', async () => {
     const clock = fakeClock();
-    const told: JobSettled<OrgInput, unknown>[] = [];
-    job<OrgInput, null>({
+    const told: JobSettled<OrgInput, unknown, null>[] = [];
+    job<OrgInput, null, null>({
       name: 'notifyOrg',
       tenant: 'none',
       input: passthrough,
       idempotencyKey: ({ orgId }) => `notify:${orgId}`,
       retry: { attempts: 1 },
       run: () => Promise.resolve(null),
+      settleReplay: (result) => result,
       onSettled: (settled) => {
         told.push(settled);
         return Promise.resolve();
@@ -213,6 +218,54 @@ describe('redriveLostSettles', () => {
     clock.advance(GRACE_MS);
     expect(await redriveLostSettles({ driver, context })).toBe(1);
     expect(told[0]).toMatchObject({ redriven: true, result: null });
+  });
+
+  test.each([new Date(Number.NaN), { total: Number.NaN }])(
+    'a lossy projection is absent on replay: %p',
+    async (value) => {
+      const clock = fakeClock();
+      const told: unknown[] = [];
+      const handle = job<OrgInput, unknown, JsonValue>({
+        name: 'notifyOrg',
+        tenant: 'none',
+        input: passthrough,
+        idempotencyKey: ({ orgId }) => `notify:${orgId}`,
+        retry: { attempts: 1 },
+        run: () => Promise.resolve(value),
+        settleReplay: (result) => result as JsonValue,
+        async onSettled(settled) {
+          if (settled.outcome === 'completed') told.push(settled.result);
+        },
+      });
+      const { driver } = unpaid(memoryJobDriver({ clock }));
+      const claimed = await claimOne(driver);
+      await executeJob({ driver, claimed, handle, ctx: context(), clock });
+      clock.advance(GRACE_MS);
+      expect(await redriveLostSettles({ driver, context })).toBe(1);
+      expect(told).toEqual([value, undefined]);
+    },
+  );
+
+  test('a completed debt with obsolete input skips its hook and is cleared', async () => {
+    const clock = fakeClock();
+    const hook = mock(() => Promise.resolve());
+    job({
+      name: 'notifyOrg',
+      tenant: 'none',
+      input: t.object({ orgId: t.string, requiredNow: t.string }),
+      idempotencyKey: ({ orgId }) => `notify:${orgId}`,
+      retry: { attempts: 1 },
+      async run() {},
+      onSettled: hook,
+    });
+    const driver = memoryJobDriver({ clock });
+    const claimed = await claimOne(driver);
+    await driver.ack(claimed.id, { workerId: 'w1', claim: claimed.claim, owesSettle: true });
+    clock.advance(GRACE_MS);
+    expect(await redriveLostSettles({ driver, context })).toBe(1);
+    expect(hook).not.toHaveBeenCalled();
+    clock.advance(GRACE_MS);
+    expect(await redriveLostSettles({ driver, context })).toBe(0);
   });
 
   test('a dead letter is owed too, and re-driven with its recorded failure', async () => {

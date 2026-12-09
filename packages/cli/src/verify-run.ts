@@ -185,7 +185,10 @@ export async function runVerify(
   const unwaived = isStrict(floor)
     ? []
     : skippedSteps.filter((name) => unrun.has(name) && skipWhy(floor, name) === undefined);
-  const lines = [...skipLines(skipReasons, unwaived), ...leftOutLines(leftOut)];
+  const lines = [
+    ...skipLines(skipReasons, unwaived, new Set(failedSteps)),
+    ...leftOutLines(leftOut),
+  ];
   const summary = verifySummary({
     results,
     failed: failedSteps,

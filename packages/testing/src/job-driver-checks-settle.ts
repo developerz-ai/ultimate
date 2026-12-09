@@ -102,6 +102,7 @@ export const SETTLE_DEBT_CHECKS: readonly JobDriverCheck[] = [
       expect(resultOf(paid.id)).toBe('{"sent":1}');
       expect(resultOf(requeued.id)).toBe('{"sent":2}');
       expect(resultOf(nulled.id)).toBe('null');
+      expect(taken.map((row) => row.id)).toContain(bare.id);
       expect(resultOf(bare.id)).toBeUndefined();
       // Paid: owed no longer, at ZERO grace — a grace would hide a debt the take just re-stamped.
       expect(await debt.clear(paid.id, paid.by.claim)).toBe(true);

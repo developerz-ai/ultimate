@@ -145,6 +145,29 @@ describe('UiProvider', () => {
     }
   });
 
+  test('the published context follows locale and direction through one stable object', () => {
+    const h = harness();
+    let locale: Locale = 'en';
+    try {
+      renderNodes(UiProvider, {
+        get locale() {
+          return locale;
+        },
+        children: null,
+      });
+      const value = h.published[0];
+      expect([value?.locale, value?.dir, value?.t.locale]).toEqual(['en', 'ltr', 'en']);
+
+      locale = 'ar' as Locale;
+      h.flush();
+      expect(h.published).toEqual([value]);
+      expect([value?.locale, value?.dir, value?.t.locale]).toEqual(['ar', 'rtl', 'ar']);
+      expect(h.attributes).toEqual(['lang=ar', 'dir=rtl']);
+    } finally {
+      h.restore();
+    }
+  });
+
   test('reflects lang and dir onto <html>, so native controls agree with the locale', () => {
     const h = harness();
     try {

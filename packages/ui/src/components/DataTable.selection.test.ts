@@ -314,6 +314,7 @@ describe('a row that left the list leaves the selection', () => {
       keys: ['r1', 'r3'],
     });
     const seen: RowSelection[] = [];
+    const receiverValues: RowSelection[] = [];
     const dispose = solid.createRoot((done) => {
       DataTable({
         caption: 'Invoices',
@@ -331,7 +332,8 @@ describe('a row that left the list leaves the selection', () => {
           get value() {
             return value();
           },
-          onChange: (next: RowSelection) => {
+          onChange(next: RowSelection) {
+            receiverValues.push(this.value);
             seen.push(next);
             setValue(next);
           },
@@ -350,6 +352,7 @@ describe('a row that left the list leaves the selection', () => {
     setRows(ROWS.filter((row) => row.id !== 'r3'));
     setLoading(false);
     solid.flush();
+    expect(receiverValues).toEqual([{ kind: 'keys', keys: ['r1', 'r3'] }]);
     expect(seen).toEqual([{ kind: 'keys', keys: ['r1'] }]);
     dispose();
   });

@@ -10,7 +10,6 @@ import {
   DEVICE_WIRE_VERSION,
   type DeviceInbound,
   decodeNodeFrame,
-  isUnversionedHello,
 } from './device-wire';
 import type { JsonValue } from './json';
 import {
@@ -125,16 +124,9 @@ export function deviceAgent(options: DeviceAgentOptions): DeviceAgent {
 
   const receive = (current: AgentSocket, data: unknown): void => {
     if (current !== socket || typeof data !== 'string') return;
-    const frame = decodeNodeFrame(data);
-    if (frame === undefined) {
-      if (isUnversionedHello(data)) refuseWire(current, null);
-      return;
-    }
+    const frame = decodeNodeFrame(data, (version) => refuseWire(current, version));
+    if (frame === undefined) return;
     if (frame.type === 'hello') {
-      if (frame.v > DEVICE_WIRE_VERSION) {
-        refuseWire(current, frame.v);
-        return;
-      }
       attempt = 0;
       beat(frame.heartbeatMs);
     } else if (frame.type === 'request') void answer(frame.id, frame.frame);

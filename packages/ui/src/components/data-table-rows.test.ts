@@ -184,6 +184,27 @@ describe('keyedRows under a real Solid runtime', () => {
     expect(released).toBe(2);
   });
 
+  test('function-valued rows keep their identity on creation and same-key replacement', () => {
+    let calls = 0;
+    const first = () => ++calls;
+    const second = () => ++calls;
+    const dispose = solid.createRoot((done) => {
+      const map = keyedRows(
+        runtime,
+        (_row: () => number) => 'only',
+        (read) => read,
+      );
+      const [read] = map([first]);
+      expect(read?.()).toBe(first);
+      expect(map([second])[0]).toBe(read);
+      solid.flush();
+      expect(read?.()).toBe(second);
+      expect(calls).toBe(0);
+      return done;
+    });
+    dispose();
+  });
+
   test('disposing the table releases every row', () => {
     const table = mount([a, b]);
     const nodes = table.rendered();

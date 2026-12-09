@@ -21,6 +21,27 @@ declare module '@babel/core' {
     source: string,
     options: BabelTransformOptions,
   ): Promise<BabelFileResult | null>;
+
+  /** The syntax and scope facts the Solid upgrade codemods consume. */
+  export interface BabelNode {
+    readonly type: string;
+    readonly start?: number | null;
+    readonly end?: number | null;
+    readonly value?: unknown;
+    readonly name?: string;
+    readonly source?: BabelNode | null;
+    readonly callee?: BabelNode;
+    readonly imported?: BabelNode;
+    readonly local?: BabelNode;
+    readonly importKind?: string | null;
+    readonly specifiers?: readonly BabelNode[];
+  }
+  export interface BabelPath {
+    readonly node: BabelNode;
+    readonly scope: { getBinding(name: string): unknown };
+  }
+  export function parseAsync(source: string, options: BabelTransformOptions): Promise<unknown>;
+  export function traverse(ast: unknown, visitors: { enter(path: BabelPath): void }): void;
 }
 
 declare module '@solidjs/babel-plugin' {

@@ -38,9 +38,12 @@ export interface RedriveOptions {
 const codeOf = (error: string): string | undefined => /\b(X_[A-Z0-9_]+):/.exec(error)?.[1];
 
 /** How the row ended, as its own state and failure say; a `done` row's result is the stored one. */
-function settlementOf(row: JobRecord): Settlement {
+function settlementOf(row: JobRecord, handle: AnyJobHandle): Settlement {
   if (row.state === 'done') {
-    const result = decodeSettleResult(row.name, row.settleResult);
+    const result =
+      handle.settleReplay === undefined
+        ? undefined
+        : decodeSettleResult(row.name, row.settleResult);
     return { outcome: 'completed', result, redriven: true };
   }
   const error = row.lastError ?? '';
@@ -96,7 +99,7 @@ export async function redriveLostSettles(options: RedriveOptions): Promise<numbe
       handle,
       claimed: row,
       ctx,
-      settlement: settlementOf(row),
+      settlement: settlementOf(row, handle),
       owed: { debt, claim: row.claim ?? 0 },
     });
   }

@@ -18,10 +18,8 @@ import {
 import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { FakeElement, installFakeDom, keydown } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import { COMBOBOX_LIMIT } from './combobox-filter';
 import { SearchableSelect } from './SearchableSelect';
 import type { SearchableOption } from './searchable-select-view';
-import { checkOptions, searchableView } from './searchable-select-view';
 
 const ZONES: readonly SearchableOption[] = [
   { value: 'Europe/Berlin', label: 'Berlin', group: 'Europe' },
@@ -163,6 +161,26 @@ describe('SearchableSelect under a real Solid runtime', () => {
     view.dispose();
   });
 
+  test('changing an option label reranks the existing query without replacing options', () => {
+    const [label, setLabel] = solid.createSignal('Zurich');
+    const options = [
+      {
+        value: 'ch',
+        get label() {
+          return label();
+        },
+      },
+    ];
+    const view = mount({ name: 'tz', options });
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
+    expect(withAttr(view.nodes(), 'role', 'option')).toHaveLength(1);
+
+    setLabel('Bern');
+    solid.flush();
+    expect(withAttr(view.nodes(), 'role', 'option')).toHaveLength(0);
+    view.dispose();
+  });
+
   test('Tab closes without picking; Backspace on an empty query drops the newest chip', () => {
     const view = mount({ name: 'tz', options: ZONES, multiple: true, value: ['Europe/Berlin'] });
     act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
@@ -264,20 +282,15 @@ describe('SearchableSelect under a real Solid runtime', () => {
     return { options, reads };
   };
 
-  test('one keystroke is one pass over the options, however often the view is read', () => {
+  test('keystrokes reuse the reactive option snapshot for ranking', () => {
     const { options, reads } = counted();
-    checkOptions(options, []);
-    searchableView(options, 'zur', COMBOBOX_LIMIT);
-    const pass = reads.group;
-    expect(pass).toBeGreaterThan(0);
-
     const view = mount({ name: 'tz', options });
+    expect(reads.group).toBeGreaterThan(0);
+
     reads.group = 0;
     act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
-    // The re-render reads the view for the rows, the status text and its class; the keys read it
-    // for the active row. Unmemoised, each of those was its own O(n) pass.
     view.nodes();
-    expect(reads.group).toBe(pass);
+    expect(reads.group).toBe(0);
 
     reads.group = 0;
     act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));

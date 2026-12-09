@@ -27,7 +27,7 @@ export function memorySettleDebt(
 ): MemorySettleDebt {
   /** Row id → when its debt was recorded or last taken. Its claim is the row's own, as `claims`. */
   const owed = new Map<string, number>();
-  /** Row id → what its completed run returned, as JSON text: `x_jobs.settle_result`. */
+  /** Row id → the completed run's replay projection as JSON text: `x_jobs.settle_result`. */
   const results = new Map<string, string>();
   return {
     settled(jobId, by, state) {

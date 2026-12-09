@@ -113,7 +113,7 @@ Tier 0 — `@ultimat3/core` (25) · Tier 1 — `@ultimat3/db` (1), `@ultimat3/se
 
 | What | You see | Do |
 |---|---|---|
-| the shipped guards `repo-await-in-loop`, `repo-raw-sql`, `repo-unbounded`, `motion-adapter`, `raw-frame-loop` and `effect-without-fallback` | their `fix:` lines name the chain write `.where(filter).updateAll(patch)` / `.deleteAll()` instead of `updateWhere`, `repo-unbounded` names `X_ENTITY_ALL_TRUNCATED`, and the three motion and effect guards report as errors (entry 23) | installing the release updates the built-ins. `x upgrade` migrates vendored copies under `guards/`. A retained copy takes precedence over its built-in; an edited companion test keeps both local files and is reported |
+| the shipped guards `repo-await-in-loop`, `repo-raw-sql`, `repo-unbounded`, `motion-adapter`, `raw-frame-loop` and `effect-without-fallback` | their `fix:` lines name the chain write `.where(filter).updateAll(patch)` / `.deleteAll()` instead of `updateWhere`, `repo-unbounded` names `X_ENTITY_ALL_TRUNCATED`, and the three motion and effect guards report as errors (entry 23) | installing the release updates the built-ins. `x upgrade` to 32.0.0 migrates vendored copies under `guards/`. A retained copy takes precedence over its built-in; an edited companion test keeps both local files and is reported |
 
 ## 30.x → 31.0.0, entry by entry
 

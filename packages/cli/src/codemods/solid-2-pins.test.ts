@@ -61,6 +61,17 @@ describe('codemod · solid-2-pins', () => {
     );
   });
 
+  test('handles compact JSON and adds the renderer to the same dependency block', async () => {
+    const source =
+      '{"peerDependencies":{"solid-js":"~1.9.20"},"devDependencies":{"@solidjs/web":"2.0.5"}}';
+    const app = memoryCodemodApp({ 'package.json': source });
+    expect(await codemod.run(app)).toEqual({ changed: ['package.json'], skipped: [] });
+    expect(app.files['package.json']).toBe(
+      `{"peerDependencies":{"@solidjs/web":"~${SOLID_VERSION}","solid-js":"~${SOLID_VERSION}"},"devDependencies":{"@solidjs/web":"2.0.5"}}`,
+    );
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+  });
+
   test('a pin already on 2 is the app’s and untouched', async () => {
     const files = {
       'package.json': manifest('dependencies', '"@solidjs/web": "2.0.5"', '"solid-js": "2.0.5"'),

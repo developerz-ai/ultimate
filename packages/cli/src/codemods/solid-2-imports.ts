@@ -3,27 +3,41 @@
 // every file. A `JSX` riding in a value import is reported; the rest of Solid's 2.0 migration
 // (`onMount`, two-function `createEffect`, `Suspense`) changes behaviour and stays the author's.
 
+import type { BabelNode } from '@babel/core';
+import { maskLiterals, stripComments } from '@ultimat3/core';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { mergeResults } from './engine-edits';
+import { visitSolidSource } from './solid-2-source';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
-const WEB = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])solid-js\/web\2/g;
-/** `import type { … } from 'solid-js'` — the one shape a `JSX` can be lifted out of whole. */
-const TYPE_IMPORT = /^import type \{([^}]*)\} from (['"])solid-js\2;?$/gm;
-/** `JSX` inside a value import's braces: `import { type JSX, For } from 'solid-js'`. */
-const VALUE_JSX = /^import \{[^}]*\btype\s+JSX\b[^}]*\} from (['"])solid-js\1/m;
+const MODULE_SOURCE = new Set([
+  'ImportDeclaration',
+  'ExportNamedDeclaration',
+  'ExportAllDeclaration',
+  'ImportExpression',
+  'TSImportType',
+]);
 
-/** The type import with `JSX` moved to `@solidjs/web`; the rest stay on `solid-js`. */
-function liftJsx(names: string, quote: string): string | undefined {
-  const list = names
-    .split(',')
-    .map((name) => name.trim())
-    .filter((name) => name !== '');
-  if (!list.includes('JSX')) return undefined;
-  const web = `import type { JSX } from ${quote}@solidjs/web${quote};`;
-  const rest = list.filter((name) => name !== 'JSX');
-  if (rest.length === 0) return web;
-  return `import type { ${rest.join(', ')} } from ${quote}solid-js${quote};\n${web}`;
+type SourceEdit = { readonly start: number; readonly end: number; readonly text: string };
+
+/** Lift JSX's imported name, with any local alias intact. */
+function liftJsx(source: string, node: BabelNode): SourceEdit | undefined {
+  const { start, end, specifiers } = node;
+  if (typeof start !== 'number' || typeof end !== 'number' || specifiers === undefined) {
+    return undefined;
+  }
+  const statement = source.slice(start, end);
+  // Rebuilding a declaration with comments could detach them from their binding.
+  if (stripComments(statement) !== statement) return undefined;
+  const jsx = specifiers.filter((specifier) => specifier.imported?.name === 'JSX');
+  const kept = specifiers.filter((specifier) => specifier.imported?.name !== 'JSX');
+  const names = (list: readonly BabelNode[]): string =>
+    list.map((one) => source.slice(one.start ?? 0, one.end ?? 0)).join(', ');
+  const quote = source[node.source?.start ?? 0] === '"' ? '"' : "'";
+  const from =
+    kept.length === 0 ? '' : `import type { ${names(kept)} } from ${quote}solid-js${quote};\n`;
+  const text = `${from}import type { ${names(jsx)} } from ${quote}@solidjs/web${quote};`;
+  return { start, end, text };
 }
 
 /** A one-line `@solidjs/web` import, as the two renames above write it. */
@@ -46,12 +60,13 @@ const rank = (source: string): string =>
  */
 function placeWebImports(source: string): string {
   const lines = source.split('\n');
-  const start = lines.findIndex((line) => line.startsWith('import '));
+  const masked = maskLiterals(source).split('\n');
+  const start = masked.findIndex((line) => line.startsWith('import '));
   if (start === -1) return source;
   // The block: consecutive statements from the first import, each ending on its `from` line.
   const statements: { readonly lines: readonly string[]; readonly from: string | undefined }[] = [];
   let at = start;
-  while (at < lines.length && (lines[at] ?? '').startsWith('import ')) {
+  while (at < lines.length && (masked[at] ?? '').startsWith('import ')) {
     let end = at;
     while (end < lines.length && SOURCE.exec(lines[end] ?? '') === null) end += 1;
     if (end === lines.length) return source;
@@ -63,7 +78,8 @@ function placeWebImports(source: string): string {
     (one) => one.lines.length === 1 && WEB_IMPORT.test(one.lines[0] ?? ''),
   );
   if (moved.length === 0) return source;
-  const kept = statements.filter((one) => !moved.includes(one));
+  const movedSet = new Set(moved);
+  const kept = statements.filter((one) => !movedSet.has(one));
   const after = kept.findIndex(
     (one) => one.from !== undefined && rank(one.from) > rank('@solidjs/web'),
   );
@@ -78,20 +94,46 @@ function placeWebImports(source: string): string {
 
 async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   const source = await app.read(path);
-  if (source === undefined) return NOTHING;
-  const renamed = source
-    .replace(WEB, (_, head: string, quote: string) => `${head}${quote}@solidjs/web${quote}`)
-    .replace(TYPE_IMPORT, (whole, names: string, quote: string) => liftJsx(names, quote) ?? whole);
+  if (source === undefined || !source.includes('solid-js')) return NOTHING;
+  const edits: SourceEdit[] = [];
+  let manualJsx = false;
+  const parsed = await visitSolidSource(source, path, ({ node }) => {
+    if (!MODULE_SOURCE.has(node.type)) return;
+    const dep = node.source;
+    if (dep?.type !== 'StringLiteral') return;
+    if (
+      dep.value === 'solid-js/web' &&
+      typeof dep.start === 'number' &&
+      typeof dep.end === 'number'
+    ) {
+      edits.push({ start: dep.start + 1, end: dep.end - 1, text: '@solidjs/web' });
+    }
+    if (
+      node.type !== 'ImportDeclaration' ||
+      dep.value !== 'solid-js' ||
+      !node.specifiers?.some((one) => one.imported?.name === 'JSX')
+    )
+      return;
+    const edit = node.importKind === 'type' ? liftJsx(source, node) : undefined;
+    if (edit === undefined) manualJsx = true;
+    else edits.push(edit);
+  });
+  const skipped =
+    !parsed || manualJsx
+      ? [
+          {
+            path,
+            reason: !parsed
+              ? 'could not parse Solid imports; move any solid-js/web imports and the JSX type to @solidjs/web'
+              : 'move the solid-js JSX type to a separate @solidjs/web type import, keeping its local name',
+          },
+        ]
+      : [];
+  let renamed = source;
+  for (const { start, end, text } of edits.sort((a, b) => b.start - a.start)) {
+    renamed = renamed.slice(0, start) + text + renamed.slice(end);
+  }
   const next = renamed === source ? source : placeWebImports(renamed);
-  const skipped = VALUE_JSX.test(next)
-    ? [
-        {
-          path,
-          reason:
-            "`type JSX` is imported from solid-js beside values; Solid 2 exports JSX from @solidjs/web — move it to its own `import type { JSX } from '@solidjs/web'`",
-        },
-      ]
-    : [];
   if (next === source) return { changed: [], skipped };
   await app.write(path, next);
   return { changed: [path], skipped };

@@ -83,8 +83,8 @@ export interface CursorDistrusted {
   readonly reason: Extract<ResumeReason, 'signature-mismatch'>;
   /**
    * `absent`: no sig key — a client built before 31.52.0, or one that stripped its own; the two
-   * read the same. `mismatched`: a sig that is not this cursor's, which no honest client sends
-   * except across a signing-secret rotation.
+   * read the same. `mismatched`: the node cannot verify the signature. A rotation or different
+   * signing secrets across nodes can cause this on an honest reconnect.
    */
   readonly sig: 'absent' | 'mismatched';
 }
@@ -92,8 +92,8 @@ export interface CursorDistrusted {
 export interface CursorTrustOptions {
   /**
    * `live.cursors_refused`. A cursor without a sig the node minted for it, answered with a cold
-   * start. Absent ones fade as old builds reload; a steady `mismatched` rate is somebody editing
-   * cursors.
+   * start. Absent ones fade as old builds reload. Check signing-secret consistency across
+   * nodes before interpreting a steady `mismatched` rate as cursor tampering.
    */
   readonly onCursorRefused?: (event: CursorDistrusted) => void;
 }

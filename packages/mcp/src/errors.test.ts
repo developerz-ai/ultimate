@@ -20,11 +20,8 @@ describe('the code table', () => {
     expect(Object.keys(MCP_ERROR_TITLES).sort()).toEqual([...MCP_ERROR_CODES].sort());
   });
 
-  // mcp passes no `docs:`, so the link is whatever the registry resolved: one page for every
-  // code, declared once in `@ultimat3/core`. Pinned against the constant and never a literal — a
-  // hand-copied URL is how the dead `https://ultimate.dev/errors/<code>` host survived every
-  // suite in the tree, with the code interpolated into a fragment no page has an anchor for.
-  test('every code resolves to the one docs page, never a per-code URL', () => {
+  // The registry resolves each code's docs URL through the shared URL builder.
+  test('every code resolves to its registered documentation URL', () => {
     for (const code of MCP_ERROR_CODES) {
       expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }

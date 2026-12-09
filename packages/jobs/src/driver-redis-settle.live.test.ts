@@ -14,7 +14,12 @@ const prefix = `xlive-settle-${crypto.randomUUID()}`;
 const client = url === '' ? undefined : new Bun.RedisClient(url);
 
 /** `count` rows of `name`, each acked owing its hook — the debts a crash after the ack leaves. */
-async function owe(driver: JobDriver, name: string, count: number): Promise<string[]> {
+async function owe(
+  driver: JobDriver,
+  name: string,
+  count: number,
+  settleResult?: string,
+): Promise<string[]> {
   const queue = `q-${name}`;
   await driver.enqueueMany(
     Array.from({ length: count }, (_, n) => ({
@@ -32,7 +37,12 @@ async function owe(driver: JobDriver, name: string, count: number): Promise<stri
     workerId: 'w',
   });
   for (const row of claimed) {
-    await driver.ack(row.id, { workerId: 'w', claim: row.claim, owesSettle: true });
+    await driver.ack(row.id, {
+      workerId: 'w',
+      claim: row.claim,
+      owesSettle: true,
+      ...(settleResult === undefined ? {} : { settleResult }),
+    });
   }
   return claimed.map((row) => row.id);
 }
@@ -67,5 +77,25 @@ describe.skipIf(url === '')('the redis onSettled take, past a page of debts it l
     clock.advance(1);
     const theirs = await debt.takeLost([{ name: 'other-deploy', graceMs: 0 }], 2 * left);
     expect(theirs).toHaveLength(left);
+  });
+
+  test('clearing the debt physically deletes replay data from the job hash', async () => {
+    if (client === undefined) return expect.unreachable('Redis is required for this suite');
+    const clock = frozenClock('2026-11-12T00:00:00.000Z');
+    const driver = redisJobDriver({ prefix, clock, client });
+    const debt = driver.settleDebt;
+    if (debt === undefined) return expect.unreachable('the redis driver records no debt');
+    const projected = '{"sent":1}';
+    const [id] = await owe(driver, 'clear-result', 1, projected);
+    clock.advance(1);
+    const [row] = await debt.takeLost([{ name: 'clear-result', graceMs: 0 }], 1);
+    if (id === undefined || row?.claim === undefined)
+      return expect.unreachable('the completed job owes its hook');
+    const hash = `{${prefix}}:job:${id}`;
+    expect(await client.send('HGET', [hash, 'settleResult'])).toBe(projected);
+    expect(await debt.clear(id, row.claim + 1)).toBe(false);
+    expect(await client.send('HGET', [hash, 'settleResult'])).toBe(projected);
+    expect(await debt.clear(id, row.claim)).toBe(true);
+    expect(await client.send('HGET', [hash, 'settleResult'])).toBeNull();
   });
 });

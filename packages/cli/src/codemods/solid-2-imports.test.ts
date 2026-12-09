@@ -83,6 +83,26 @@ describe('codemod · solid-2-imports', () => {
     );
   });
 
+  test('lifts JSX aliases and only rewrites real module references', async () => {
+    const path = 'apps/web/site/example.tsx';
+    const data = `export const doc = "export { render } from 'solid-js/web'; import('solid-js/web')";`;
+    const source = [
+      "import type { JSX as SolidJSX, Accessor } from 'solid-js';",
+      "import { render } from 'solid-js/web';",
+      "export { hydrate } from 'solid-js/web';",
+      "export const lazy = () => import('solid-js/web');",
+      data,
+    ].join('\n');
+    const app = memoryCodemodApp({ [path]: source });
+    expect(await codemod.run(app)).toEqual({ changed: [path], skipped: [] });
+    expect(app.files[path]).toContain("import type { JSX as SolidJSX } from '@solidjs/web';");
+    expect(app.files[path]).toContain("import type { Accessor } from 'solid-js';");
+    expect(app.files[path]).toContain("import { render } from '@solidjs/web';");
+    expect(app.files[path]).toContain("export { hydrate } from '@solidjs/web';");
+    expect(app.files[path]).toContain("() => import('@solidjs/web')");
+    expect(app.files[path]).toContain(data);
+  });
+
   test('a type JSX beside values is reported, not split', async () => {
     const before = "import { For, type JSX } from 'solid-js';\n";
     const app = memoryCodemodApp({ 'apps/web/app/list.tsx': before });

@@ -18,7 +18,7 @@ describe('unit · codemod filtered-write-chain', () => {
       "import { db } from '@app/db';",
       'export const unlike = () => db.likes.deleteWhere({ orgId, postId });',
       'export const mark = () => tx.participants.updateWhere(key, { lastReadAt }, { orgId });',
-      'export const wipe = () => ctx.db.runs.deleteWhere(...args);',
+      'export const wipe = () => ctx?.db.runs?.deleteWhere(...args);',
       'await db.posts.updateWhere({ id }, { n: await db.likes.deleteWhere({ postId }) });',
       '',
     ].join('\n');
@@ -29,7 +29,7 @@ describe('unit · codemod filtered-write-chain', () => {
     expect(result.skipped).toEqual([
       { path: REPO, reason: notice('db.likes.deleteWhere', 2, 'deleteWhere', DELETE) },
       { path: REPO, reason: notice('tx.participants.updateWhere', 3, 'updateWhere', UPDATE) },
-      { path: REPO, reason: notice('db.runs.deleteWhere', 4, 'deleteWhere', DELETE) },
+      { path: REPO, reason: notice('ctx?.db.runs?.deleteWhere', 4, 'deleteWhere', DELETE) },
       { path: REPO, reason: notice('db.posts.updateWhere', 5, 'updateWhere', UPDATE) },
       { path: REPO, reason: notice('db.likes.deleteWhere', 5, 'deleteWhere', DELETE) },
     ]);

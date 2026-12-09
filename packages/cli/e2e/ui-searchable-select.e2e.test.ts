@@ -181,6 +181,7 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
       await page.waitFor('[data-mounted="true"]', { state: 'attached' });
       await page.type('[role="combobox"]', 'Atlantis');
       await page.press('Tab');
+      expect(await page.evaluate('window.__errors')).toEqual([]);
       expect(await postedAfter(() => page.click('#send'))).toBe('Europe/Berlin');
     },
     HOOK_TIMEOUT_MS,
