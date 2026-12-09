@@ -23,9 +23,15 @@ import { renderFixShellArg } from '@ultimat3/core';
  */
 export const FILES_PER_WORKER = 200;
 
-/** Workers for a unit of `testFiles` files on a runner of `jobs` cores: one per share, capped. */
+/**
+ * Workers for a unit of `testFiles` files on a runner of `jobs` cores: one per share, capped.
+ *
+ * why: at `jobs <= 2` a widened unit would hold every core with per-file isolation, starving the
+ * unit beside it. Staying in one process on a two-core box frees one core for another unit, and
+ * measured coverage is worker-count-invariant; at `jobs > 2` the original counts still apply.
+ */
 export const workersFor = (testFiles: number, jobs: number): number =>
-  Math.max(1, Math.min(jobs, Math.ceil(testFiles / FILES_PER_WORKER)));
+  Math.max(1, Math.min(jobs <= 2 ? 1 : jobs, Math.ceil(testFiles / FILES_PER_WORKER)));
 
 /**
  * How many cores the gate leases out at once. Each unit is already its own `bun test` process —

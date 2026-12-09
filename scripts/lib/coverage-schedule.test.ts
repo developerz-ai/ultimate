@@ -40,6 +40,16 @@ describe('how many workers one unit runs on', () => {
   test('a unit with no test file still runs once, so X_COVERAGE_UNMEASURED can say so', () => {
     expect(workersFor(0, 4)).toBe(1);
   });
+
+  test('on one or two cores a unit stays in one process, leaving a core for the unit beside it', () => {
+    // The local two-core reproduction: `scripts` (448 files) shares the box with a packages unit.
+    // Widening it would lease both cores to one unit's isolated per-file imports. The share is
+    // named, not hard-coded, so a change to `FILES_PER_WORKER` keeps the pin at the boundary.
+    expect(workersFor(FILES_PER_WORKER + 1, 2)).toBe(1);
+    expect(workersFor(448, 2)).toBe(1);
+    expect(workersFor(660, 2)).toBe(1);
+    expect(workersFor(448, 1)).toBe(1);
+  });
 });
 
 describe('--jobs', () => {
