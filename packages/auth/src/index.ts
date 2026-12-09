@@ -433,7 +433,7 @@ export {
   sessionExpiry,
   verifySession,
 } from './session';
-export type { EndedSession, SessionEvent, SessionEventListener } from './session-events';
+export type { SessionEvent, SessionEventListener } from './session-events';
 export { onSessionEvent } from './session-events';
 export type { SessionWithUserRead, VerifiedSession } from './session-user';
 export { verifySessionWithUser } from './session-user';

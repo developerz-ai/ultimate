@@ -4,9 +4,9 @@
 // the sessions are deleted, so a failure here fails the revocation instead of leaving a device on.
 //
 // `revokeOrgSessions` names its members, and each one's devices go; a member who joined during the
-// sweep is named after it. `revokeSessionsCreatedBefore` names the sessions it deletes when its
-// adapter can list them (both built-in ones can); an app adapter that cannot names none, and those
-// devices stay until their holder's next sign-out. An expired session's devices go when the
+// sweep is named after it. `revokeSessionsCreatedBefore` announces each session it deletes as
+// `ended` when its adapter can list them (both built-in ones can); an app adapter that cannot names
+// none, and those devices stay until their holder's next sign-out. An expired session's devices go when the
 // expired cookie is presented again (`authenticate`); a cookie never presented again ends nothing
 // this listener hears.
 //
@@ -94,25 +94,14 @@ async function settle(actorIds: readonly string[]): Promise<void> {
   if (waiting.length > 0) await Promise.allSettled(waiting);
 }
 
-async function endSessions(
-  store: PushSubscriptionStore,
-  sessions: readonly { readonly userId: string; readonly sessionId: string }[],
-): Promise<void> {
-  await settle([...new Set(sessions.map((session) => session.userId))]);
-  for (const session of sessions) noteEnded(session.sessionId);
-  await mapBounded(
-    sessions,
-    (session) => removeFor(store, { actorId: session.userId, sessionId: session.sessionId }),
-    { width: 4 },
-  );
-}
-
 /** The listener over one store. An auth user's id is the actor id `pushSubscribe` stored. */
 export function pushSessionListener(store: PushSubscriptionStore): SessionEventListener {
   return async (event) => {
     switch (event.kind) {
       case 'ended':
-        return await endSessions(store, [event]);
+        await settle([event.userId]);
+        noteEnded(event.sessionId);
+        return await removeFor(store, { actorId: event.userId, sessionId: event.sessionId });
       case 'ended-for-user':
         await settle([event.userId]);
         return await removeFor(store, {
@@ -130,7 +119,9 @@ export function pushSessionListener(store: PushSubscriptionStore): SessionEventL
         );
         return;
       case 'ended-before':
-        return await endSessions(store, event.sessions ?? []);
+        // Each session the sweep could name was announced as `ended` first; the cutoff alone
+        // names no device.
+        return;
     }
   };
 }
