@@ -133,6 +133,7 @@ if (import.meta.main) {
               }),
             {
               render: args.json ? 'json' : 'human',
+              repoGate: REPO_GATE,
               memory: {
                 plan: () =>
                   gateMemoryPlan({

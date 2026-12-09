@@ -57,7 +57,11 @@ test('seeds its first rows inside a development Solid component', () => {
   // browser's development graph and requires Solid to enter the component's own scope.
   const child = Bun.spawnSync(
     [process.execPath, '--conditions=browser', '--conditions=development', '-e', script],
-    { cwd: new URL('../../../../', import.meta.url).pathname, stderr: 'pipe', timeout: 10_000 },
+    {
+      cwd: Bun.fileURLToPath(new URL('../../../../', import.meta.url)),
+      stderr: 'pipe',
+      timeout: 10_000,
+    },
   );
   expect(child.exitCode, child.stderr.toString()).toBe(0);
 });

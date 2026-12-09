@@ -67,6 +67,7 @@ export function PresenceList<T>(props: PresenceListProps<T>): JSX.Element {
   rt.untrack(() => rows.update(props.each));
   const [nodes, writeNodes] = rt.createSignal(initialNodes);
   setNodes = writeNodes;
+  initialNodes = [];
   rt.createEffect(
     () => props.each,
     (each) => {
