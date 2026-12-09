@@ -1,6 +1,7 @@
 // The checkpoint takes the queue early and never twice: a drained task is skipped by the real one.
 
 import { describe, expect, test } from 'bun:test';
+import { UltimateError } from '@ultimat3/core';
 import { microtaskCheckpoint } from './island-microtasks';
 
 describe('microtaskCheckpoint', () => {
@@ -47,7 +48,7 @@ describe('microtaskCheckpoint', () => {
     const ran: string[] = [];
     const checkpoint = microtaskCheckpoint();
     checkpoint.queueMicrotask(() => {
-      throw new TypeError('the handler failed');
+      throw new UltimateError({ code: 'X_INVARIANT', cause: 'the handler failed', fix: 'none' });
     });
     checkpoint.queueMicrotask(() => ran.push('after'));
 

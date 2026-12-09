@@ -404,7 +404,7 @@ board, a deploy button. Declare it in `pages:` and it becomes a real admin route
 // admin/ops/page.tsx — a component, nothing framework-shaped about it
 import { type AdminAuth, type AdminPageProps, type CrudCtx, defineAdmin } from '@ultimat3/admin';
 import { database, entity, uuid } from '@ultimat3/entity';
-import { type JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 type Counts = Readonly<Record<string, number>>;
 declare function mediaStateCounts(ctx: CrudCtx): Promise<Counts>;
@@ -448,7 +448,7 @@ list — no admin instance, no session:
 ```ts
 import { type AdminPageProps, adminTestCtx } from '@ultimat3/admin';
 import { renderView } from '@ultimat3/testing';
-import { type JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 declare function OpsPage(props: AdminPageProps): Promise<JSX.Element>;
 

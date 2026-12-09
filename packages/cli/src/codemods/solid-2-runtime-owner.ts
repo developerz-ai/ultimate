@@ -1,4 +1,4 @@
-// 32.0.0: `setSolidRuntime` takes nine functions. Solid 2 disposes a root with the computation it
+// major 32: `setSolidRuntime` takes nine functions. Solid 2 disposes a root with the computation it
 // was made in, so `@ultimat3/ui` builds a keyed row under the component's owner: `getOwner` and
 // `runWithOwner` join the registration and the `solid-js` import beside it, in every island of the
 // app. A registration it cannot read as shorthand names is reported, never guessed at.

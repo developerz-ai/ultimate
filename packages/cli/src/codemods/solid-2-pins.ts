@@ -1,4 +1,4 @@
-// 32.0.0: Solid 2. An app's `solid-js` 1.x pins move to the 2.x `x new` writes, each in its own
+// major 32: Solid 2. An app's `solid-js` 1.x pins move to the 2.x `x new` writes, each in its own
 // shape, `@solidjs/web` (Solid 2's DOM renderer, its own package) joins beside each one, and a
 // tsconfig compiling JSX against `solid-js` compiles it against `@solidjs/web`. A range the app
 // wrote itself is reported whole; the app's own `.tsx` still takes Solid's 2.0 migration by hand.

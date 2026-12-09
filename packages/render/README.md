@@ -59,7 +59,7 @@ thunk or an async component, started after the shell left, in the request's cont
 ```tsx
 import { Hole } from '@ultimat3/render';
 import { Skeleton } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 // Yours: the components and the read.
 type View = (props: { rows?: readonly unknown[] }) => JSX.Element;
