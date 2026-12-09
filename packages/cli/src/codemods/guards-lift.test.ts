@@ -74,6 +74,12 @@ describe('unit · liftToError', () => {
       'scripts/check.ts': "import '@motion';",
     },
     {
+      'packages/ui/package.json': '{"scripts":{"typecheck":"tsc -p config/build.json"}}',
+      'packages/ui/config/build.json':
+        '{"compilerOptions":{"paths":{"@motion":["../../../guards/raw-frame-loop.ts"]}}}',
+      'packages/ui/src/check.ts': "import '@motion';",
+    },
+    {
       'package.json': '{"imports":{"#motion":"./guards/raw-frame-loop.ts"}}',
       'scripts/check.ts': "import '#motion';",
     },
@@ -95,8 +101,23 @@ describe('unit · liftToError', () => {
       const result = await lift(app);
       expect(app.files).toEqual(present);
       expect(result.skipped).toHaveLength(1);
+      const importer = Object.keys(alias).find((path) => path.endsWith('.ts'));
+      expect(result.skipped[0]?.reason).toContain(`${importer} import it`);
     },
   );
+
+  test('a package script that runs the guard test keeps the shipped pair', async () => {
+    const files = {
+      [SHIPPED_GUARD_CONFIG]: '{}',
+      [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
+      'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+      'package.json': '{"scripts":{"motion":"bun test ./guards/raw-frame-loop.test.ts"}}',
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await lift(app);
+    expect(app.files).toEqual(files);
+    expect(result.skipped[0]?.reason).toContain('package.json scripts.motion');
+  });
 
   test('an unreadable extended config keeps the shipped guard and explains the uncertainty', async () => {
     const files = {
@@ -106,9 +127,17 @@ describe('unit · liftToError', () => {
       'tsconfig.json': '{"extends":"./config/aliases.jsonc"}',
       'scripts/check.ts': "import '@motion';",
     };
-    const app = memoryCodemodApp({ ...files });
+    const base = memoryCodemodApp({ ...files, 'config/aliases.jsonc': '{}' });
+    const app = {
+      ...base,
+      read: (path: string) =>
+        path === 'config/aliases.jsonc'
+          ? Promise.reject(new TypeError('read refused'))
+          : base.read(path),
+    };
     const result = await lift(app);
-    expect(app.files).toEqual(files);
+    expect(app.files[PATH]).toBe(files[PATH]);
+    expect(app.files['guards/raw-frame-loop.test.ts']).toBe(files['guards/raw-frame-loop.test.ts']);
     expect(result.skipped[0]?.reason).toContain(
       'alias settings could not be resolved for tsconfig.json',
     );

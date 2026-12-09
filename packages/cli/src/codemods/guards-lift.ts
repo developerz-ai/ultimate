@@ -14,7 +14,12 @@ import { RELEASED_GUARD_TEST_FORMS } from '../templates/guard-released-forms';
 import { shippedGuardTest } from '../templates/scaffold-guards';
 import type { CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
-import { guardAliases, referencesGuard } from './guards-lift-imports';
+import {
+  guardAliases,
+  guardScripts,
+  referencesGuard,
+  scriptsReferencingGuard,
+} from './guards-lift-imports';
 import { liftSeverity } from './guards-lift-severity';
 
 /** The rows file without these guards' `warning` rows; `undefined` when nothing moves. */
@@ -81,6 +86,7 @@ export const liftToError =
     }
     const held = await app.glob('guards/*.{ts,tsx}');
     let aliases: Awaited<ReturnType<typeof guardAliases>> | undefined;
+    let scripts: Awaited<ReturnType<typeof guardScripts>> | undefined;
     for (const name of guards) {
       const path = vendoredPath(held, name);
       const copy = path === undefined ? undefined : await app.read(path);
@@ -96,16 +102,19 @@ export const liftToError =
       const edited = tests.filter(([, test]) => !shippedTest(name, test));
       let importers: readonly string[] = [];
       if (shipped) {
-        aliases ??= await guardAliases(app);
+        scripts ??= await guardScripts(app);
+        aliases ??= await guardAliases(app, scripts);
         importers = await importersOf(app, name, aliases.aliases);
       }
       // A shipped rule nothing else needs goes with its shipped tests; anything else keeps them all.
       const uncertain = aliases?.uncertain ?? [];
+      const scriptRefs = scriptsReferencingGuard(scripts ?? [], name);
       if (
         shipped &&
         builtInsGate &&
         edited.length === 0 &&
         importers.length === 0 &&
+        scriptRefs.length === 0 &&
         uncertain.length === 0
       ) {
         for (const doomed of [path, ...tests.map(([testPath]) => testPath)]) {
@@ -142,6 +151,10 @@ export const liftToError =
       if (importers.length > 0) {
         why.push(`${importers.join(', ')} import it`);
         steps.push('repoint each importer off it');
+      }
+      if (scriptRefs.length > 0) {
+        why.push(`${scriptRefs.join(', ')} name the guard or its test`);
+        steps.push('update the scripts');
       }
       if (uncertain.length > 0) {
         why.push(`alias settings could not be resolved for ${uncertain.join(', ')}`);
