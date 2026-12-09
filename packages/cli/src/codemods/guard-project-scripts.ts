@@ -39,16 +39,23 @@ export async function guardScripts(app: CodemodApp): Promise<ScriptScan> {
   return { scripts, unreadable };
 }
 
-// Keep quoted words together and treat unquoted shell operators as command boundaries.
-const SHELL_TOKEN = /(?:\\.|"[^"]*"|'[^']*'|[^\s;&|()"'\\])+|[;&|()\r\n]+/g;
+// Keep adjacent quoted fragments in the same word. Only unquoted operators split commands.
+const SHELL_TOKEN = /(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s;&|()"'\\])+|[;&|()\r\n]+/g;
 const OPERATORS = /^[;&|()\r\n]+$/;
-const unquote = (argument: string): string => argument.replace(/^(['"])([\s\S]*)\1$/, '$2');
+const SHELL_FRAGMENT = /'([^']*)'|"((?:\\.|[^"\\])*)"|\\([^\r\n])/g;
+
+const decodeWord = (argument: string): string =>
+  argument.replace(
+    SHELL_FRAGMENT,
+    (_raw, single?: string, double?: string, escaped?: string) =>
+      single ?? double?.replace(/\\([$\x60"\\\n])/g, '$1') ?? escaped ?? '',
+  );
 
 function shellCommands(command: string): readonly (readonly string[])[] {
   const commands: string[][] = [[]];
   for (const [argument] of command.matchAll(SHELL_TOKEN)) {
     if (OPERATORS.test(argument)) commands.push([]);
-    else commands.at(-1)?.push(unquote(argument));
+    else commands.at(-1)?.push(decodeWord(argument));
   }
   return commands;
 }
@@ -64,7 +71,7 @@ export function projectsIn(command: string): readonly string[] {
       const word = words[index] ?? '';
       const [flag, inline] = word.split('=', 2);
       if (flag !== undefined && PROJECT_FLAGS.has(flag)) {
-        const path = inline === undefined ? words[index + 1] : unquote(inline);
+        const path = inline ?? words[index + 1];
         if (path !== undefined && !path.startsWith('-')) projects.add(path);
       } else if (!word.startsWith('-') && /\.jsonc?$/.test(word)) {
         projects.add(word);

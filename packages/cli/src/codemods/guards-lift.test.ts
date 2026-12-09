@@ -120,6 +120,8 @@ describe('unit · liftToError', () => {
     './guards/raw-*.test.ts',
     './guards/raw-*.test.ts&&echo ok',
     'raw-frame',
+    'raw-"frame"',
+    'raw-fr\\ame',
   ])('a package script targeting %s keeps the guard pair', async (selection) => {
     const files = {
       [SHIPPED_GUARD_CONFIG]: '{}',
