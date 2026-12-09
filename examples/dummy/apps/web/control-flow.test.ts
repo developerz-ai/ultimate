@@ -55,7 +55,8 @@ describe('solid control flow renders server-side', () => {
     expect(await renderToHtml(node)).toBe('<ul><li>empty</li></ul>');
   });
 
-  test('For keyed={false} passes an ACCESSOR — the shape keyed For must not have', async () => {
+  // Solid 1's `Index` is Solid 2's `For keyed={false}`; the title is the case's, kept across the move.
+  test('Index passes an ACCESSOR — the shape For must not have', async () => {
     const node = h(
       'ul',
       null,
