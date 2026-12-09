@@ -290,26 +290,26 @@ describe('revocation', () => {
     }
   });
 
-  test('a session rotated while the sweep is announced is named in a second event before the delete', async () => {
+  test('each session the sweep deletes is announced ended first, one rotated meanwhile included', async () => {
     const { auth, adapter } = await setup();
     const [first] = await adapter.listSessions('alice');
     if (first === undefined) return expect.unreachable('alice has no session');
-    const named: string[][] = [];
+    const heard: string[] = [];
     let rotated = '';
     const release = onSessionEvent(async (event) => {
-      if (event.kind !== 'ended-before') return;
-      named.push((event.sessions ?? []).map((session) => session.sessionId));
-      if (rotated !== '') return;
+      if (event.kind === 'ended-before') heard.push('ended-before');
+      if (event.kind !== 'ended') return;
+      heard.push(event.sessionId);
+      if (event.sessionId !== first.id || rotated !== '') return;
       // A privilege change mid-sweep: the new id keeps the old `createdAt`, so the delete takes it.
       rotated = (await rotateSession(auth.sessions, first)).session.id;
     });
     try {
       const killed = await revokeSessionsCreatedBefore(auth, new Date(START + 1), 'IR');
       expect(killed).toBe(6);
-      expect(named).toHaveLength(2);
-      expect(named[0]).toHaveLength(6);
-      expect(named[0]).toContain(first.id);
-      expect(named[1]).toEqual([rotated]);
+      expect(heard).toHaveLength(8);
+      expect(heard.slice(0, 6)).toContain(first.id);
+      expect(heard.slice(6)).toEqual([rotated, 'ended-before']);
     } finally {
       release();
     }

@@ -133,15 +133,17 @@ describe('session events', () => {
 
     expect(events).toEqual([
       { kind: 'ended-for-org', orgId: 'org-1', userIds: ['alice'] },
-      // The adapter can list them, so the sweep names the sessions it is about to delete.
-      { kind: 'ended-before', before, sessions: [{ userId: 'bob', sessionId: swept.session.id }] },
+      // The adapter can list them, so each session the sweep deletes is announced ended first.
+      { kind: 'ended', userId: 'bob', sessionId: swept.session.id },
+      { kind: 'ended-before', before },
     ]);
     expect(live).toEqual([
       { alice: 1, bob: 1 },
       { alice: 0, bob: 2 },
+      { alice: 0, bob: 2 },
     ]);
     // A listener rewriting its copy moves no cutoff.
-    const event = events[1];
+    const event = events[2];
     if (event?.kind !== 'ended-before') return expect.unreachable('no ended-before event');
     expect(event.before).not.toBe(before);
   });
