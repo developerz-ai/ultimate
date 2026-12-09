@@ -489,4 +489,9 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     since: '31.63.3',
     none: "the lock now hashes the icon's pixels instead of its deflated bytes (a runtime's deflate moved the bytes of the same image); the pixels x new writes are unchanged, so no app's icon moves",
   },
+  {
+    template: 'biome.json',
+    since: '31.63.3',
+    none: 'the merge moves only the `$schema` editor hint to 2.6.10; an existing app keeps its installed Biome and its own config remains valid, so no codemod moves an app file',
+  },
 ];

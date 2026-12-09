@@ -62,6 +62,7 @@ export function TerminalView(props: TerminalViewProps): JSX.Element {
     // biome-ignore lint/a11y/useSemanticElements: the focusable region whose Home and End move the list inside it
     <div
       class={cx(styles['terminal'], props.class)}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable so a keyboard can scroll it (WCAG 2.1.1, axe scrollable-region-focusable)
       tabindex="0"
       role="region"
       aria-label={label()}

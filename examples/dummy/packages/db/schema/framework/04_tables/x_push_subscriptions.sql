@@ -9,5 +9,6 @@ create table "x_push_subscriptions" (
   "time_zone" text not null,
   "expiration_time" bigint,
   "created_at" timestamp with time zone default now() not null,
+  "session_id" text,
   constraint "x_push_subscriptions_pkey" PRIMARY KEY (endpoint)
 );

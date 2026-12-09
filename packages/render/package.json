@@ -58,6 +58,6 @@
     "@ultimat3/i18n": "31.63.2",
     "@ultimat3/schema": "31.63.2",
     "@ultimat3/seo": "31.63.2",
-    "sass": "1.108.2"
+    "sass": "1.109.0"
   }
 }

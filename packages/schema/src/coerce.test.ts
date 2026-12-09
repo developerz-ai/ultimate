@@ -11,6 +11,21 @@ const listPosts = t.object({
 });
 
 describe('coerceQuery', () => {
+  test('a repeated key under a union with an array member stays a list; the union decides', () => {
+    // A checkbox group posting to `string[] | string`: every ticked value, not the last one.
+    const input = t.object({
+      picks: t.union(t.array(t.string), t.string),
+      counts: t.optional(t.union(t.string, t.array(t.number.int()))),
+    });
+    const many = coerceQuery(input, new URLSearchParams('picks=a&picks=b&counts=1&counts=2'));
+    expect(parse(input, many)).toEqual({ picks: ['a', 'b'], counts: [1, 2] });
+    // One value is still one value: the string member takes it as it came.
+    expect(parse(input, coerceQuery(input, new URLSearchParams('picks=a&counts=7')))).toEqual({
+      picks: 'a',
+      counts: '7',
+    });
+  });
+
   test('an Object.prototype member is never read as a submitted value', () => {
     // A schema is allowed to declare a field called `toString` — a client that never sent one
     // must not have the INHERITED member coerced in as if it had, and a function must never
