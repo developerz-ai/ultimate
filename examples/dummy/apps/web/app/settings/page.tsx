@@ -10,10 +10,10 @@
 import type { AppTheme } from '@postly/domain';
 import { SUPPORTED_LOCALES, SUPPORTED_ZONES, THEMES } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import { DateTime, DescriptionList, Stack, Text, uiCatalog } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useActor } from '../../shared/actor';
 import { Layout, updateBannerIsland } from '../layout';
 import styles from './page.module.scss';

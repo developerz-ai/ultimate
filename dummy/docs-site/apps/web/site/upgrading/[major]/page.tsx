@@ -1,10 +1,10 @@
 // One page per major in `wiki/Upgrading.md`: `/upgrading/30` is every entry of `29.x → 30.0.0`.
 // The wiki keeps one 380 KB file; split here, "how do I move to 30" is one URL and one screen.
 
+import type { JSX } from '@solidjs/web';
 import { assertCoded } from '@ultimat3/core';
 import { defineRoute } from '@ultimat3/render';
 import { ld } from '@ultimat3/seo';
-import type { JSX } from 'solid-js';
 import { DocArticle } from '../../../shared/doc-article';
 import { docPage, docsCorpus } from '../../../shared/docs';
 

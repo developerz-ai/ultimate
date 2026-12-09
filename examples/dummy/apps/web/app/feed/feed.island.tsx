@@ -21,6 +21,8 @@
  * keyboard layer: `⌘K` and `?`.
  */
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import type { CatalogSubset } from '@ultimat3/i18n/subset';
 import { subsetTranslator } from '@ultimat3/i18n/subset';
 import { useConnection, useMutation, useOutbox, useQuery } from '@ultimat3/realtime';
@@ -38,18 +40,18 @@ import {
   UiProvider,
   VirtualList,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   Show,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import { postHref } from '../../shared/entities';
 import { type PluralForms, pluralText } from '../../shared/plural-text';
 import { LIKE_POST } from '../posts/like-mutation';
@@ -214,6 +216,8 @@ export function mount(el: HTMLElement, props: FeedIslandProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   // Returned: the router calls it when it swaps this page out, so every effect this island
   // registered — a socket read, a page-wide hotkey — ends with the page that drew it.

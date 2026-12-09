@@ -3,8 +3,8 @@
 // — it hands that screen, which asks the SAME `decideAll` every CRUD call and every nav item
 // asks, audits the refusal through this file, and only then calls the author's code.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
-import type { JSX } from 'solid-js';
 import styles from './admin.module.scss';
 import { deniedDraft } from './audit';
 import type { AdminDecision } from './authz';

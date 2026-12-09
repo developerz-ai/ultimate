@@ -8,6 +8,7 @@
  * paragraph the tile drew. `mountOver` puts the server's text back if a render throws.
  */
 
+import { render } from '@solidjs/web';
 import { CountUp } from '@ultimat3/effects';
 import { mountOver } from '@ultimat3/render/client';
 import { setSolidRuntime, UiProvider } from '@ultimat3/ui';
@@ -17,10 +18,11 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 
 export interface HealthCountsProps {
   readonly locale: string;
@@ -37,6 +39,8 @@ export function mount(el: HTMLElement, props: HealthCountsProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   const disposers: Array<() => void> = [];
   for (const [stat, value] of Object.entries(props.counts)) {

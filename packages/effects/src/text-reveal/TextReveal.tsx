@@ -1,8 +1,8 @@
 // Text that arrives piece by piece. One readable node carries the words; the animated split is its
 // `aria-hidden` twin, so a screen reader hears the sentence once and unbroken.
 
+import type { JSX } from '@solidjs/web';
 import { cx, useUi } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './TextReveal.module.scss';
 import { type RevealBy, revealStepMs, splitReveal, TEXT_REVEAL_BACKEND } from './text-reveal-view';
 

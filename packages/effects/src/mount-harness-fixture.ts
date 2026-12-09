@@ -1,10 +1,12 @@
 // TEST-ONLY. Mounts an entry the way an island does — DOM present, a Solid runtime registered,
 // refs attached, effects run — over a fake page whose frame clock a test drives by hand. The
-// runtime is a hand-written seven-function one (effects run after refs, cleanups on unmount), and
+// runtime is a hand-written nine-function one (effects apply after refs, cleanups on unmount), and
 // every element is permissive: the question this harness serves is what an entry CALLS.
 
+import type { JSX } from '@solidjs/web';
 import { attachRef, nodesOf, type RenderNode } from '@ultimat3/core/render-nodes';
 import { type SolidRuntime, setSolidRuntime } from '@ultimat3/ui';
+import type { Accessor, Context, Setter } from 'solid-js';
 // Deep, test-only: the slot's reset is not public API, and a registration left behind would leak
 // into every later test file in this process.
 import { clearSolidRuntime } from '../../ui/src/theme/runtime-slot';
@@ -142,23 +144,38 @@ export function installFakePage(): FakePage {
   };
 }
 
-/** A seven-function runtime: effects queued until `flush`, cleanups kept for unmount. */
+/** A nine-function runtime: effects queued until `flush`, cleanups kept for unmount. */
 function harnessRuntime(effects: (() => void)[], cleanups: (() => void)[]): SolidRuntime {
   return {
-    createContext: (defaultValue) => ({
-      id: Symbol('ctx'),
-      defaultValue,
-      Provider: (p) => p.children,
-    }),
-    useContext: (context) => context.defaultValue,
-    createSignal: (value) => {
-      let current = value;
-      return [() => current, (next) => (current = next)];
+    // Solid 2's context IS its provider component, with `id` and `defaultValue` on it.
+    createContext: (defaultValue) =>
+      Object.assign((p: { children: JSX.Element }): JSX.Element => p.children, {
+        id: Symbol('ctx'),
+        defaultValue,
+      }),
+    useContext: <T>(context: Context<T>): T => context.defaultValue as T,
+    // Solid's setter also takes an updater; a signal never holds a function, so one is always that.
+    // biome-ignore lint/complexity/noBannedTypes: `SolidRuntime.createSignal`'s own parameter, restated.
+    createSignal: <T>(value: Exclude<T, Function>): [Accessor<T>, Setter<T>] => {
+      let current = value as T;
+      const set = (next: unknown): T => {
+        current = typeof next === 'function' ? (next as (prev: T) => T)(current) : (next as T);
+        return current;
+      };
+      return [() => current, set as Setter<T>];
     },
     createMemo: (fn) => fn,
-    createEffect: (fn) => effects.push(fn),
+    // Solid 2's split effect: the apply's returned cleanup runs on unmount, as Solid runs it.
+    createEffect: (compute, apply) =>
+      effects.push(() => {
+        const cleanup = apply(compute());
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+      }),
     onCleanup: (fn) => cleanups.push(fn),
     createRoot: (fn) => fn(() => {}),
+    // One pass, no reactive graph: there is no owner to hand back, and running under one is a call.
+    getOwner: () => null,
+    runWithOwner: (_owner, fn) => fn(),
   };
 }
 

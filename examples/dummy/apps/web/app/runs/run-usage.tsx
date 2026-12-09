@@ -5,8 +5,8 @@
  */
 
 import type { RunUsage } from '@postly/db';
+import type { JSX } from '@solidjs/web';
 import { DescriptionList, JsonView } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './run-console.module.scss';
 
 // A type alias: an island prop must be JSON.

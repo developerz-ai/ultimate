@@ -3,7 +3,7 @@
 // permission pair the generated screens use. Nothing renders here: this file decides a page's
 // path and its permissions, so `routes.ts` has exactly one thing to guard.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { AdminRoute } from './admin';
 import type { CrudCtx } from './crud';
 import { AdminPagePathInvalidError, AdminPageUnguardedError } from './errors';

@@ -17,15 +17,19 @@ export function useCssPause(server: EffectBackend): CssPauseBinding {
   const rt = solid();
   const [backend, setBackend] = rt.createSignal<EffectBackend>(server);
   let rootEl: HTMLElement | undefined;
-  rt.createEffect(() => {
-    if (rootEl === undefined) return;
-    const env = {
-      observeVisible: observeVisibility,
-      allowed: () => motionAllowed(),
-      onChange: (listener: () => void) => onMotionChange(() => listener()),
-    };
-    rt.onCleanup(mountCssPause(rootEl, env, setBackend));
-  });
+  // Nothing to track: the apply runs once, after the render attached the ref.
+  rt.createEffect(
+    () => undefined,
+    () => {
+      if (rootEl === undefined) return;
+      const env = {
+        observeVisible: observeVisibility,
+        allowed: () => motionAllowed(),
+        onChange: (listener: () => void) => onMotionChange(() => listener()),
+      };
+      return mountCssPause(rootEl, env, setBackend);
+    },
+  );
   return {
     backend,
     root: (el) => {

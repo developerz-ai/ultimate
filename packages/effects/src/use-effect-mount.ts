@@ -19,10 +19,14 @@ export function useEffectMount(spec: EffectSpec, server: EffectBackend): EffectB
   const [backend, setBackend] = rt.createSignal<EffectBackend>(server);
   let rootEl: HTMLElement | undefined;
   let canvasEl: HTMLCanvasElement | undefined;
-  rt.createEffect(() => {
-    if (rootEl === undefined) return;
-    rt.onCleanup(mountEffect(rootEl, canvasEl, spec, browserHost(), setBackend));
-  });
+  // Nothing to track: the apply runs once, after the render attached the refs.
+  rt.createEffect(
+    () => undefined,
+    () => {
+      if (rootEl === undefined) return;
+      return mountEffect(rootEl, canvasEl, spec, browserHost(), setBackend);
+    },
+  );
   return {
     backend,
     root: (el) => {

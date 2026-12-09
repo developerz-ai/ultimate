@@ -1,8 +1,8 @@
 // A translucent pane over whatever is behind it, with the palette's text contrast kept (the alpha
 // has a measured floor) and an opaque fill under `prefers-reduced-transparency`.
 
+import type { JSX } from '@solidjs/web';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './GlassSurface.module.scss';
 import { GLASS_BACKEND, GLASS_BLUR_PX, glassAlpha } from './glass-surface-view';
 

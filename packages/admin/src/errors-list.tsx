@@ -2,9 +2,9 @@
 // pick a status. No script, no state: the URL is the screen (`?status=`), and a parameter this
 // screen does not read is the list's 400, never the unfiltered list.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Badge, Card, Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './admin.module.scss';
 import {
   ERROR_GROUP_STATUSES,

@@ -11,6 +11,7 @@
  */
 
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { assertCoded, useContext } from '@ultimat3/core';
 import { isEnabled } from '@ultimat3/flags';
 import type { KnownPermission } from '@ultimat3/policy';
@@ -27,7 +28,6 @@ import {
   Text,
   TimeRangePicker,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useActor } from '../../../shared/actor';
 import { memberQueries } from '../../../shared/client';
 import { Layout, updateBannerIsland } from '../../layout';

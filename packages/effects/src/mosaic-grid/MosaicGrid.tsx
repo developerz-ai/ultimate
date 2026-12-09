@@ -2,9 +2,9 @@
 // real tiles (no blank canvas, no script needed); an island redraws the same function on a
 // Canvas2D that `frameLoop` pauses offscreen, in a hidden tab and under reduced motion.
 
+import type { JSX } from '@solidjs/web';
 import type { ColorRole } from '@ultimat3/ui';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useEffectMount } from '../use-effect-mount';
 import styles from './MosaicGrid.module.scss';
 import { drawMosaic, MOSAIC_GRID_BACKEND, mosaicGridView } from './mosaic-grid-view';

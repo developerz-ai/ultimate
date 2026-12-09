@@ -5,9 +5,9 @@
 // form cannot hold a table that already holds the filter bar's. No script: selection is a checkbox,
 // "every row this filter matches" is a radio, and the server answers with what it did.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Checkbox, Radio, Select } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { actionLabelKey } from './action-label';
 import { BATCH_OPERATION, OPERATION_FIELD } from './actions';
 import styles from './admin.module.scss';

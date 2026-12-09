@@ -4,8 +4,8 @@
  * island in the browser (which adds the calendar), so both post exactly the same thing.
  */
 
+import type { JSX } from '@solidjs/web';
 import { Button, DateRangePicker } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 
 /** The two GET parameters the form posts, which `connection-filter.ts` reads back. */
 export const CREATED_FROM = 'from';

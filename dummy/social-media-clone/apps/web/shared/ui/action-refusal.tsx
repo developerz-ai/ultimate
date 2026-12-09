@@ -2,10 +2,10 @@
 // `load`), as one translated sentence. The flash carries a stable code and no prose, so the words
 // are this app's: a code it names gets its own line, any other the general one.
 
+import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
 import { t } from '@ultimat3/i18n';
 import { Alert } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 
 /** The codes this app's forms are refused with that deserve more than the general line. */
 export const REFUSALS: Readonly<Record<string, string>> = {

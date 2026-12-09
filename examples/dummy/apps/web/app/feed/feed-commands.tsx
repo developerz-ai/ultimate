@@ -12,6 +12,7 @@
  * the unsplit island chunk (96,046 → 99,082 B) and charged by the budget either way.
  */
 
+import type { JSX } from '@solidjs/web';
 import { navigate } from '@ultimat3/render/client';
 import {
   CommandPalette,
@@ -20,7 +21,6 @@ import {
   ShortcutSheet,
   useCommandPalette,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 
 /** Already translated on the server: an island's props cross as JSON. */
 export interface CommandLabels extends CommandPaletteLabels {

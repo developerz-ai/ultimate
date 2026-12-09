@@ -15,7 +15,7 @@
  */
 
 import { useT } from '@postly/i18n';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import styles from './like-button.module.scss';
 
 export type LikeButtonProps = {

@@ -3,9 +3,9 @@
 // exactly what the action would reject. A refused submit re-renders this with the posted values and the
 // issues against the fields they name — there is no client state to lose.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Card, ErrorState, Field, Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './admin.module.scss';
 import { type AdminErrorParts, adminErrorFrom } from './errors';
 import type { AdminField } from './fields';

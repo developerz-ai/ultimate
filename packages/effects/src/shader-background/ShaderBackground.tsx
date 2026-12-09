@@ -2,9 +2,9 @@
 // The server paints frame 0 in CSS (no script, no flash); an island fetches only its preset's
 // chunk, draws on WebGL2 or else Canvas2D, and falls back to that frame under reduced motion.
 
+import type { JSX } from '@solidjs/web';
 import type { ColorRole } from '@ultimat3/ui';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { Noise } from '../noise/Noise';
 import { loadShader } from '../shader-load';
 import { useEffectMount } from '../use-effect-mount';

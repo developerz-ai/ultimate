@@ -10,11 +10,11 @@
  */
 
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { derivePath } from '@ultimat3/action';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import { Board, PageHeader, uiCatalog } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { Api } from '../../../api';
 import { useActor } from '../../../shared/actor';
 import { memberQueries } from '../../../shared/client';

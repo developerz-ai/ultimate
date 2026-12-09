@@ -4,9 +4,9 @@
 // already parses `application/x-www-form-urlencoded`, so the buttons work with nothing loaded. The same `respondFriend` action answers the form, the typed
 // client and the MCP tool, which is the one authz path rather than three.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Stack } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 
 export interface RespondFormProps {
   /** Who asked. The action loads the row by `(requesterId, caller)` and decides on that, not on this. */

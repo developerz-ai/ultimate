@@ -8,8 +8,8 @@
  * is never shown as prose.
  */
 
+import type { JSX } from '@solidjs/web';
 import { DateTime, TerminalView, Timeline, type Tone } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
 import { type PluralForms, pluralText } from '../../shared/plural-text';
 import styles from './run-console.module.scss';

@@ -6,9 +6,9 @@
 
 import type { TranslationKey } from '@postly/i18n';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
 import { Alert } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 
 /** The codes the posts forms can be refused with that deserve more than the general line. */
 const REFUSALS: Readonly<Record<string, TranslationKey>> = {

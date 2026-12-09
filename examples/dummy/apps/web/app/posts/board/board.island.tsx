@@ -8,23 +8,25 @@
  * `preview` exists for `board.island.states.ts` only: a states file cannot make a request.
  */
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import type { CatalogSubset } from '@ultimat3/i18n/subset';
 import { subsetTranslator } from '@ultimat3/i18n/subset';
 import { mountOver } from '@ultimat3/render/client';
 import { Board, type SortMove, setSolidRuntime, UiProvider } from '@ultimat3/ui';
 import { layout, Presence } from '@ultimat3/ui/motion';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
-  onMount,
+  onSettled,
+  runWithOwner,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import { browserClient } from '../../../shared/browser-client';
 import { MOVE_FIELDS, postCard } from './board-card';
 import {
@@ -54,7 +56,7 @@ export function PostBoard(props: BoardIslandProps): JSX.Element {
   // The server's board is already on screen: only a card that arrives AFTER the first paint — one
   // moved into another column — enters with a fade, so loading the page never flickers.
   let painted = false;
-  onMount(() => {
+  onSettled(() => {
     painted = true;
   });
 
@@ -115,6 +117,8 @@ export function mount(el: HTMLElement, props: BoardIslandProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   // Returned: the router calls it when it swaps this page out, so every effect this island
   // registered — a socket read, a page-wide hotkey — ends with the page that drew it.

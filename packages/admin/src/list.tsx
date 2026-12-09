@@ -6,9 +6,9 @@
 // owns — so the page ships no script and there is nothing to hydrate. Prev/Next are the only
 // navigation: there is no page number, because there is no offset.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Card, DataTable, ErrorState } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { decideAction } from './action-gate';
 import { AdminActions } from './actions';
 import type { AdminActor, AdminAuthz } from './authz';

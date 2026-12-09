@@ -1,8 +1,8 @@
 // A number that counts to its value. The server renders the FINAL text, so without script, under
 // reduced motion and for a crawler the figure is already right; the tween is an enhancement.
 
+import type { JSX } from '@solidjs/web';
 import { solid, useUi } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { browserHost } from '../effect-host';
 import { runCountUp } from './count-up-run';
 import {
@@ -32,10 +32,14 @@ export function CountUp(props: CountUpProps): JSX.Element {
   const rt = solid();
   let el: HTMLSpanElement | undefined;
 
-  rt.createEffect(() => {
-    if (el === undefined) return;
-    rt.onCleanup(runCountUp(el, el, { from: props.from ?? 0, to, ms, format }, browserHost()));
-  });
+  // `from` is the one prop read live; the apply runs after the render attached the ref.
+  rt.createEffect(
+    () => props.from ?? 0,
+    (from) => {
+      if (el === undefined) return;
+      return runCountUp(el, el, { from, to, ms, format }, browserHost());
+    },
+  );
 
   return (
     <span

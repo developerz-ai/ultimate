@@ -10,12 +10,12 @@
 // here would be a `.d.ts` in `src/`, which the package-shape gate reads as a build artifact.
 /// <reference path="../../ui/src/scss.d.ts" />
 
+import type { JSX } from '@solidjs/web';
 import { finiteOption } from '@ultimat3/core';
 import { t } from '@ultimat3/i18n';
 import { Icon, Input, UI_KEYS } from '@ultimat3/ui';
 import { iconMenu } from '@ultimat3/ui/icons/menu';
 import { iconX } from '@ultimat3/ui/icons/x';
-import type { JSX } from 'solid-js';
 import type { AdminApp } from './admin';
 import styles from './admin.module.scss';
 import type { AdminActor } from './authz';

@@ -10,10 +10,10 @@
  */
 
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import { Link, Skeleton, Text, Tree, uiCatalog } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useActor } from '../../shared/actor';
 import { memberQueries } from '../../shared/client';
 import { pluralFormsOf } from '../../shared/plural-forms';

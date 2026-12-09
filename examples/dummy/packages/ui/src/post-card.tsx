@@ -5,8 +5,8 @@
 
 import type { PostStatus } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { Badge, Card, DateTime, Stack, Text } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
 import styles from './post-card.module.scss';
 

@@ -4,7 +4,7 @@
 // runtime that a server render through the inert JSX factory does not have. Two auth pages had
 // hand-rolled the same label/input/hint block twice, and they had already drifted.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import styles from './field.module.scss';
 
 export interface FieldProps {

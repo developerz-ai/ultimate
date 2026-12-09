@@ -2,9 +2,9 @@
 // the list it counts, and the same figures as a ring of shares. Server markup only — the admin
 // ships no script — and a pure function of the counts it is handed.
 
+import type { JSX } from '@solidjs/web';
 import { currentLocale, t } from '@ultimat3/i18n';
 import { Card, DonutChart, StatTile } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './screen-home.module.scss';
 import type { ResourceCount } from './screen-home-counts';
 

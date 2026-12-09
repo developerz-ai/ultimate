@@ -1,20 +1,13 @@
 /**
- * The viewer (locale + IANA zone) as a context, so a component three levels down renders a date
- * in the right zone without every page threading a prop. One provider, in `layout.tsx`.
+ * The viewer (locale + IANA zone) of this request, so a component three levels down renders a date
+ * in the right zone without every page threading a prop. Read from the request's actor, never a
+ * Solid context: a server page renders through the framework's inert JSX factory, with no owner —
+ * Solid 2's `useContext` throws there, and Solid 1's quietly answered the UTC default.
  */
 
-import { createContext, type JSX, useContext } from 'solid-js';
+import { useActor } from '../shared/actor';
 import type { Viewer } from '../shared/viewer';
-import { anonymousViewer } from '../shared/viewer';
+import { viewerOf } from '../shared/viewer';
 
-const ViewerContext = createContext<Viewer>(anonymousViewer({}));
-
-export const ViewerProvider = (props: {
-  readonly value: Viewer;
-  readonly children: JSX.Element;
-}): JSX.Element => (
-  <ViewerContext.Provider value={props.value}>{props.children}</ViewerContext.Provider>
-);
-
-/** Never falls back to the server's zone — the default is UTC, which is at least honest. */
-export const useViewer = (): Viewer => useContext(ViewerContext);
+/** The signed-in member's own locale and zone: `app/` renders for a member, always. */
+export const useViewer = (): Viewer => viewerOf(useActor().member);

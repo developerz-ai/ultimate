@@ -2,23 +2,23 @@
  * Solid's control-flow components must render on the SERVER, through the framework's own inert
  * JSX factory. Nothing else in the repo asserts this, and the two halves are owned by different
  * projects: `@ultimat3/render`'s `h` builds inert nodes and may never import `solid-js`, while
- * `For`/`Show`/`Index` are Solid's and change shape across major versions.
+ * `For`/`Show` are Solid's and change shape across major versions.
  *
  * That seam is invisible until it breaks, and it breaks SILENTLY — a `For` the renderer cannot
  * walk emits an empty `<ul>`, not an error. Five pages in this app render lists that way, and a
  * blank feed is indistinguishable from a feed with no posts. It has already happened once: the
  * `solid-js@2.0.0-experimental` pin passed every gate while rendering nothing.
  *
- * `For` vs `Index` is the specific trap. `For` is keyed by value identity and hands the callback
- * the ITEM; `Index` is keyed by position and hands it an ACCESSOR. Solid 2 changed `For` to the
- * accessor shape, so a template written against it typechecks under one major and silently
- * renders nothing under the other. Both shapes are pinned below.
+ * `For`'s keying is the specific trap. Keyed (the default) hands the callback the ITEM; Solid 2's
+ * `keyed={false}` — what `Index` was in Solid 1, gone in 2 — hands it an ACCESSOR. A template
+ * written for one shape typechecks against the other's habits and silently renders nothing.
+ * Both shapes are pinned below.
  */
 
 import { describe, expect, test } from 'bun:test';
 import { h } from '@ultimat3/render';
 import { renderToHtml } from '@ultimat3/render/server';
-import { For, Index, Show } from 'solid-js';
+import { For, Show } from 'solid-js';
 
 interface Row {
   readonly title: string;
@@ -55,11 +55,13 @@ describe('solid control flow renders server-side', () => {
     expect(await renderToHtml(node)).toBe('<ul><li>empty</li></ul>');
   });
 
-  test('Index passes an ACCESSOR — the shape For must not have', async () => {
+  test('For keyed={false} passes an ACCESSOR — the shape keyed For must not have', async () => {
     const node = h(
       'ul',
       null,
-      h(component(Index), { each: rows }, (row: () => Row) => h('li', null, row().title)),
+      h(component(For), { each: rows, keyed: false }, (row: () => Row) =>
+        h('li', null, row().title),
+      ),
     );
     expect(await renderToHtml(node)).toBe('<ul><li>alpha</li><li>beta</li></ul>');
   });
