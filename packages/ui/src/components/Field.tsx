@@ -2,7 +2,7 @@
 // control through a render prop, so `aria-describedby` and `aria-invalid` can
 // never drift out of sync with what is actually rendered.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

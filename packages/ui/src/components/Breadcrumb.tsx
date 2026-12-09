@@ -1,7 +1,7 @@
 // Ancestor trail. The last item is the current page: rendered as text, never a
 // link, and marked `aria-current="page"`. Separators are decorative CSS.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

@@ -58,7 +58,8 @@ async function restamp(
 
 /**
  * Every publishable `@ultimat3/*` workspace under `root/packages`, packed into `dest` and served as
- * release `target` (the next minor, `nextMinor`) — the packs restamped when it differs.
+ * release `target` (`nextRelease`: the next minor, or the next major on the major lane) — the
+ * packs restamped when it differs.
  */
 export async function packHead(
   root: string,

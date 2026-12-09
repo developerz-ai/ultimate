@@ -84,7 +84,7 @@ export async function buildGeneration(
   const schema = loaded.then(({ findings }) => (findings.length > 0 ? [] : build.schema(root)));
   const [{ manifest, findings }, islands, ahead] = await Promise.all([
     loaded,
-    build.islands(root, { persists }),
+    build.islands(root, { persists, development: true }),
     schema,
   ]);
   return { manifest, findings: [...findings, ...ahead], islands };

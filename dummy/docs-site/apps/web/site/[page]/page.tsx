@@ -3,10 +3,10 @@
 // to this site by the reader. The split pages (`/error-codes` and each `/error-codes-<owner>`,
 // `/upgrading`) are indexes here.
 
+import type { JSX } from '@solidjs/web';
 import { assertCoded } from '@ultimat3/core';
 import { defineRoute } from '@ultimat3/render';
 import { ld } from '@ultimat3/seo';
-import type { JSX } from 'solid-js';
 import { DocArticle } from '../../shared/doc-article';
 import { docPage, docsCorpus } from '../../shared/docs';
 import type { DocsNav } from '../../shared/docs-shell';

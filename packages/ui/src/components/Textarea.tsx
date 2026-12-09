@@ -1,8 +1,8 @@
 // Multi-line text control. `field-sizing: content` grows the box natively where
 // supported, with `rows` as the floor — no resize observer, no JS.
 
+import type { JSX } from '@solidjs/web';
 import { finiteOption } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './Textarea.module.scss';

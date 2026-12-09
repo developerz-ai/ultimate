@@ -1,7 +1,7 @@
 // Small status label. Tone maps straight onto the status colour roles so the
 // same component is legible on both themes with no per-theme override.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Badge.module.scss';
 import type { Size, Tone } from './variants';

@@ -12,9 +12,9 @@
 
 import { useT } from '@postly/i18n';
 import { PostCard } from '@postly/ui';
+import type { JSX } from '@solidjs/web';
 import { defineRoute } from '@ultimat3/render';
 import { ld } from '@ultimat3/seo';
-import type { JSX } from 'solid-js';
 import { For } from 'solid-js';
 import { queries } from '../../shared/client';
 import { blogHref, toCardPost } from '../../shared/entities';

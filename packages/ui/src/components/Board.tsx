@@ -3,7 +3,7 @@
 // With `selection`, cards are also ticked for a bulk action, as `DataTable` rows are.
 // No card look and no column rules: `renderItem` and `canDrop` are the caller's.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { CanDrop, SortMove } from '../drag/sort-view';
 import { boardGroups } from './board-view';
 import type { ListSelection } from './selection-control';

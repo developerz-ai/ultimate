@@ -4,8 +4,8 @@
  * `movePostStatus` reads from a card's form. The board's index is not one: a status has no order.
  */
 
+import type { JSX } from '@solidjs/web';
 import { Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { BoardPost } from './board-columns';
 
 export const MOVE_FIELDS = { id: 'id', fromGroup: 'from', toGroup: 'to', toIndex: null } as const;

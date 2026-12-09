@@ -211,11 +211,12 @@ Layering: the last config layer that states `sharedChunks` wins; absent everywhe
 
 ## One Solid for every island
 
-**Off by default, by measurement.** Each island build inlines the part of Solid it uses, ~14 kB
-tree-shaken. `islands: { vendorSolid: true }` in `app.config.ts` builds Solid ONCE instead, as
-`/islands/vendor-solid.<hash>.js` (`solid-js`, `solid-js/web`, `solid-js/store`, whole: 48,083 B,
-17,388 B gzip), and every island imports it. Named by its bytes, like every island output
-(`packages/cli/src/island-vendor.ts`). Measured `As of 2026-11-12`, Bun 1.4.4, solid-js 1.9.17.
+**Off by default, by measurement.** Each island build inlines the part of Solid it uses — a
+one-signal island is 34,377 B minified, 14,112 B gzip. `islands: { vendorSolid: true }` in
+`app.config.ts` builds Solid ONCE instead, as `/islands/vendor-solid.<hash>.js` (`solid-js` and
+`@solidjs/web`, whole: 180,034 B, 66,937 B gzip), and every island imports it. Named by its bytes,
+like every island output (`packages/cli/src/island-vendor.ts`). Measured `As of 2026-12-08`, Bun
+1.4.4, solid-js 2.0.5.
 
 | Turn it on when | Leave it off when |
 |---|---|
@@ -236,7 +237,7 @@ in a chunk; framework-neutral (the caller hands in the draw).
 
 ```tsx
 import { mountOver } from '@ultimat3/render/client';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 
 function Counter(props: { start: number }) {
   return <p>{props.start}</p>;

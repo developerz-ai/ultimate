@@ -2,7 +2,7 @@
 // while the reader is there, and keeps only the newest `cap` lines. With script, a text filter, a
 // level floor and a follow toggle; without it, every line given is in the document.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
@@ -31,7 +31,12 @@ export function LogViewer(props: LogViewerProps): JSX.Element {
   const ui = useUi();
   const rt = solid();
   const [enhanced, setEnhanced] = rt.createSignal(false);
-  rt.createEffect(() => setEnhanced(true));
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(true);
+    },
+  );
   const [query, setQuery] = rt.createSignal('');
   const [minimum, setMinimum] = rt.createSignal<LogViewerLevel | undefined>(undefined);
   const [follow, setFollow] = rt.createSignal(props.follow !== false);

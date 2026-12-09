@@ -41,6 +41,16 @@ describe('unit · browserHost', () => {
     expect(seen.at(-1)).toBe(true);
   });
 
+  test('observeVisible reports leaving the screen and coming back', () => {
+    const seen: boolean[] = [];
+    const stop = browserHost().observeVisible(element(), (visible) => seen.push(visible));
+    page.setOnScreen(false);
+    expect(seen.at(-1)).toBe(false);
+    page.setOnScreen(true);
+    expect(seen.at(-1)).toBe(true);
+    stop();
+  });
+
   test('observeTheme subscribes to the theme attribute and the OS scheme, and stops', () => {
     let changes = 0;
     const stop = browserHost().observeTheme(() => changes++);
@@ -75,8 +85,13 @@ describe('unit · browserMotion', () => {
   test('allowed reads motionAllowed; onChange subscribes and unsubscribes', () => {
     const motion = browserMotion();
     expect(motion.allowed()).toBe(true);
-    const off = motion.onChange(() => {});
-    expect(typeof off).toBe('function');
+    let changes = 0;
+    const off = motion.onChange(() => changes++);
+    page.setReducedMotion(true);
+    expect(changes).toBe(1);
+    expect(motion.allowed()).toBe(false);
     off();
+    page.setReducedMotion(false);
+    expect(changes).toBe(1);
   });
 });

@@ -14,7 +14,7 @@ const ISLAND = 'apps/web/app/posts/like.island.tsx';
 
 /** The mount every scaffold wrote before `mountOver`: what an existing app's islands look like. */
 const CLEARING_MOUNT = [
-  "import { render } from 'solid-js/web';",
+  "import { render } from '@solidjs/web';",
   'export function mount(el: HTMLElement): () => void {',
   "  el.textContent = '';",
   '  return render(() => <Like />, el);',

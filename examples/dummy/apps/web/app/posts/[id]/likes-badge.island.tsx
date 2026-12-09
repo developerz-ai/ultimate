@@ -8,11 +8,11 @@
  * many places", and `useRecord` alone is why this chunk ships none of the connection lifecycle.
  */
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import { useRecord } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
-import type { JSX } from 'solid-js';
 import { onCleanup } from 'solid-js';
-import { render } from 'solid-js/web';
 import { type PluralForms, pluralText } from '../../../shared/plural-text';
 import type { PostRecord } from '../channel-ref';
 

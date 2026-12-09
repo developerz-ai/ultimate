@@ -40,16 +40,24 @@ const HOSTILE = [
 ].join('\n');
 
 const ISLAND = `import {
-  createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
+  createContext,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { LogViewer, Markdown, setSolidRuntime, tsLanguage, UiProvider } from '@ultimat3/ui';
 
 const w = window as unknown as Record<string, unknown>;
 const line = (n: number) => ({ id: String(n), text: 'line ' + n, level: 'info' as const });
 
 export function mount(el: HTMLElement, props: { body: string }): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
   const [lines, setLines] = createSignal(Array.from({ length: 2000 }, (_, i) => line(i)));
   w.__more = () => setLines([...lines(), line(lines().length)]);
   render(

@@ -21,6 +21,8 @@
  * renders, so the two agree by construction.
  */
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import {
   pollEvery,
   useChannel,
@@ -31,9 +33,7 @@ import {
   useRecord,
 } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
-import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
-import { render } from 'solid-js/web';
 import { type PluralForms, pluralText } from '../../../shared/plural-text';
 import { ORG_POSTS, POST_RECORD_READ, type PostRecord } from '../channel-ref';
 import { LIKE_POST } from '../like-mutation';

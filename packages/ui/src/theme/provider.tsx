@@ -3,10 +3,10 @@
 // from `@ultimat3/i18n`: `directionOf` is core's, because a value import of the i18n barrel is
 // the framework catalog in every island chunk with a provider (issue #490).
 
+import type { JSX } from '@solidjs/web';
 import { directionOf } from '@ultimat3/core';
 import type { Locale, Translator } from '@ultimat3/i18n';
 import type { TimeZone } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { providerNeedsRuntimeError } from '../errors';
 import type { Theme } from '../tokens/tokens';
 import {
@@ -40,7 +40,7 @@ export interface UiProviderProps {
 export function UiProvider(props: UiProviderProps): JSX.Element {
   if (!hasSolidRuntime()) throw providerNeedsRuntimeError();
   const rt = solid();
-  const value = rt.createMemo<UiContextValue>(() => {
+  const read = (): UiContextValue => {
     const locale = props.locale ?? UI_DEFAULT_LOCALE;
     return {
       theme: props.theme ?? 'light',
@@ -50,17 +50,22 @@ export function UiProvider(props: UiProviderProps): JSX.Element {
       dir: directionOf(locale),
       t: props.t ?? fallbackTranslator(locale),
     };
-  });
+  };
 
-  rt.createEffect(() => {
-    if (typeof document === 'undefined') return;
-    const root = document.documentElement;
-    const next = value();
-    root.setAttribute('lang', next.locale);
-    root.setAttribute('dir', next.dir);
-    if (props.theme !== undefined) root.setAttribute('data-theme', next.theme);
-  });
+  rt.createEffect(
+    () => ({ next: read(), stampsTheme: props.theme !== undefined }),
+    ({ next, stampsTheme }) => {
+      if (typeof document === 'undefined') return;
+      const root = document.documentElement;
+      root.setAttribute('lang', next.locale);
+      root.setAttribute('dir', next.dir);
+      if (stampsTheme) root.setAttribute('data-theme', next.theme);
+    },
+  );
 
+  // A Solid 2 provider reads its value ONCE, so the value is a plain object read once, here: a memo
+  // handed to it was a reactive read the provider never followed (`STRICT_READ_UNTRACKED`).
+  const value = read();
   const Ctx = uiContext();
-  return <Ctx.Provider value={value()}>{props.children}</Ctx.Provider>;
+  return <Ctx value={value}>{props.children}</Ctx>;
 }

@@ -2,8 +2,8 @@
 // time zone. The attribute is always the UTC instant so crawlers, tests, and
 // other machines read the same value regardless of the viewer's zone.
 
+import type { JSX } from '@solidjs/web';
 import type { TimeZone } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { useUi } from '../theme/context';
 import styles from './DateTime.module.scss';

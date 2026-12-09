@@ -38,9 +38,14 @@ import { LINE_WIDTH, wrapImport } from './wrap';
  * into the major-32 lane): 67,733 B — the island 66,778 + inline 955, over 66kb by 149 B. why:
  * every island that builds an error carries core's per-code `errorDocsUrl` and the major's input
  * and error contracts, beside main's runtime growth since 31.54.0. The same ~3.9 kB of headroom.
+ *
+ * Raised to 92kb (94,208) on 2026-12-09, measured by CI's scaffold smoke on #1712: 90,797 B — the
+ * island 89,842 + inline 955, over 70kb by 19,117 B. why: Solid 2 (solid-js + @solidjs/web 2.0.5):
+ * its runtime is larger than 1.9's — a signal alone costs ~24 kB minified, which every island
+ * pays — and the form's Form/Input/Button compile to Solid 2's DOM output. ~3.4 kB of headroom.
  */
-export const RESOURCE_PAGE_BUDGET = '70kb';
-export const RESOURCE_PAGE_MEASURED = '67,733 B';
+export const RESOURCE_PAGE_BUDGET = '92kb';
+export const RESOURCE_PAGE_MEASURED = '90,797 B';
 
 /** How the page reaches a string — the same rule `route.ts` states, for the same issue (#249). */
 const catalogImport = (module: string | undefined): string =>

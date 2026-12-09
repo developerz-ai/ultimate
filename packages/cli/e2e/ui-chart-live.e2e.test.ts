@@ -27,9 +27,17 @@ const TICKS = 60;
  * live update: the next sample through `liveWindow`, so the oldest key leaves and the rest stay.
  */
 const ISLAND = `import {
-  createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
+  createContext,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { Grid, LineChart, LiveIndicator, liveWindow, setSolidRuntime, StatTile, deltaOf } from '@ultimat3/ui';
 
 interface Sample { key: string; at: number; value: number | null }
@@ -41,7 +49,7 @@ const next = (): Sample => {
 };
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
   let start: Sample[] = [];
   for (let i = 0; i < 20; i += 1) start = [...liveWindow(start, next(), { max: 120 })];
   const [samples, setSamples] = createSignal<readonly Sample[]>(start);

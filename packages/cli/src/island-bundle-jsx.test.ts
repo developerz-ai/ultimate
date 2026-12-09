@@ -68,7 +68,7 @@ const COMPOSED_ISLAND_FILE = `${COMPOSED_DIR}/counter.island.tsx`;
 // number and an evaluated string, outside any tracking scope, and the island paints correctly and
 // never updates again with no error anywhere.
 const NAIVE_ISLAND = `import { createSignal } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 
 export interface CounterProps {
   readonly label: string;
@@ -89,7 +89,7 @@ export function mount(el: HTMLElement, props: CounterProps): void {
 
 /** The same island written with explicit thunks and a fragment. Must keep working. */
 const THUNK_ISLAND = `import { createSignal } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 
 export function mount(el: HTMLElement, props: { readonly label: string }): void {
   const [clicks, setClicks] = createSignal(0);
@@ -106,7 +106,7 @@ export function mount(el: HTMLElement, props: { readonly label: string }): void 
 
 /** An island importing a PLAIN `.tsx` component — the case a `.island.tsx`-only filter breaks. */
 const COMPOSED_ISLAND = `import { createSignal } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { Badge } from './badge';
 
 export function mount(el: HTMLElement): void {
@@ -199,6 +199,23 @@ describe('an island that renders JSX', () => {
     // And the same source is answered from the cache rather than recompiled.
     expect(await transformIslandTsx('export const a = <b>two</b>;\n', path)).toBe(second);
   });
+
+  test('an inline delegated handler lands in the slot the runtime reads', async () => {
+    const out = await transformIslandTsx(
+      'export const a = (f: () => void) => <button onClick={[f, 1]} onInput={() => f()} />;\n',
+      '/app/slots.island.tsx',
+    );
+    // `@solidjs/web`'s delegated listener reads `node[EVENT_KEY + type]`. The key is read off the
+    // runtime itself, so a compiler and a runtime that drift apart fail here, not on every click
+    // in a browser — which is what `babel-preset-solid` 2.0.0-rc.2's `$$click` did.
+    const web = Bun.resolveSync('@solidjs/web/package.json', import.meta.dir);
+    const runtime = await Bun.file(join(dirname(web), 'dist/web.js')).text();
+    expect(runtime).toContain('const EVENT_KEY = "_$$";');
+    expect(out).toMatch(/_el\$\d*\._\$\$input = /);
+    expect(out).toMatch(/_el\$\d*\._\$\$click = /);
+    expect(out).toMatch(/_el\$\d*\._\$\$clickData = /);
+    expect(out).not.toMatch(/_el\$\d*\.\$\$/);
+  });
 });
 
 /**
@@ -210,8 +227,9 @@ describe('an island that renders JSX', () => {
  * whole refusal with a TypeError about reporting it.
  */
 /**
- * A string only Solid's DEVELOPMENT core carries (`dist/dev.js`), and a string literal, so it
- * survives minification. `dist/solid.js` does not contain it — the negative control in the first
+ * A string only Solid's DEVELOPMENT core carries (`@solidjs/signals`' `dist/dev-shared.js`, which
+ * `solid-js` depends on), and a string literal, so it survives minification. The production build
+ * (`dist/prod/`) does not contain it — the negative control in the first
  * case below is what proves that, since an assertion on a string present in neither build passes
  * against both.
  */
@@ -232,7 +250,8 @@ describe('an island chunk is built to be shipped, not to match the box that buil
     // The negative control: the marker IS in the build an unpinned resolution reaches, so the
     // assertion above is a real one rather than a string that appears in neither file.
     const solid = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-    expect(await Bun.file(join(dirname(solid), 'dist/dev.js')).text()).toContain(DEV_ONLY);
+    const signals = Bun.resolveSync('@solidjs/signals/package.json', dirname(solid));
+    expect(await Bun.file(join(dirname(signals), 'dist/dev-shared.js')).text()).toContain(DEV_ONLY);
   });
 
   test('does not depend on the NODE_ENV of the process that built it', async () => {

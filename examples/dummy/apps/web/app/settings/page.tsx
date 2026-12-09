@@ -10,10 +10,10 @@
 import type { AppTheme } from '@postly/domain';
 import { SUPPORTED_LOCALES, SUPPORTED_ZONES, THEMES } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import { DateTime, DescriptionList, Stack, Text, uiCatalog } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useActor } from '../../shared/actor';
 import { Layout, updateBannerIsland } from '../layout';
 import styles from './page.module.scss';
@@ -214,7 +214,10 @@ export const config = defineRoute({
   // measured: 115,362 B (2026-12-07; x build --target static) — why: main merged into next: main's
   // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
   // contracts every island that builds an error carries. Raised 112.5kb → 113kb.
-  budget: { js: '113kb' },
+  // measured: 142,227 B (2026-12-08; x build --target static; was 115,362) — why: Solid 2
+  // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +26,865 B here. A
+  // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 113kb → 139kb.
+  budget: { js: '139kb' },
   meta: ({ t }) => ({ title: t('app.settings.metaTitle'), robots: { index: false } }),
 });
 

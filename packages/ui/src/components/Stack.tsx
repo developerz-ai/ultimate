@@ -2,7 +2,7 @@
 // there is no class per step, and `row` uses `flex-direction: row` — which the
 // browser already mirrors under `dir="rtl"`.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Stack.module.scss';
 import type { Align, SpaceStep } from './variants';

@@ -1,8 +1,8 @@
 // The island fixture DISPOSES what it mounted, and imports its chunk from a file — split out of
 // `fixture-island.test.ts` on 2026-09-07 (the 500-line ceiling). Fixtures are shared.
-// The fixture's own contract, against modules written in the exact idiom `babel-preset-solid`
+// The fixture's own contract, against modules written in the exact idiom `@solidjs/babel-plugin`
 // emits — a `<template>` whose `innerHTML` is parsed, `importNode`, a `firstChild`/`nextSibling`
-// walk, a text node updated through `.data`, and a delegated `$$click`. No bundler and no Solid
+// walk, a text node updated through `.data`, and a delegated `_$$click`. No bundler and no Solid
 // runtime here on purpose: `@ultimat3/testing` cannot import `@ultimat3/cli` (both tier 5, and the
 // one declared edge runs the other way), and the whole-chain proof — real Babel, real Solid, a
 // real island — is `examples/dummy/apps/web/app/settings/settings.island.test.ts`.

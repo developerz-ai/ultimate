@@ -7,9 +7,9 @@
 // the browser's own form handling is the client. These were `type="button"` with an `onClick`
 // until the screens were mounted — markup that reads as a control and can never act.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Field, Input, Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { actionButtons } from './action-gate';
 import styles from './admin.module.scss';
 import type { AdminActor, AdminAuthz, AdminSubject } from './authz';

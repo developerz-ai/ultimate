@@ -2,9 +2,9 @@
 // on transform. 0 B of JavaScript on a `site/` page; under reduced motion the global rule stills
 // the drift and the bands' base position (frame 0) is what remains.
 
+import type { JSX } from '@solidjs/web';
 import type { ColorRole } from '@ultimat3/ui';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './Aurora.module.scss';
 import { AURORA_BACKEND, auroraVars } from './aurora-view';
 

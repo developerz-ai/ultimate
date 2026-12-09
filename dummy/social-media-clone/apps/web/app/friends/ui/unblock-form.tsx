@@ -5,9 +5,9 @@
 // view-only is a permission, never a hidden button. The call is idempotent: submitting it for a
 // person who is not blocked answers with the same pair rather than an error.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 
 export interface UnblockFormProps {
   readonly userId: string;

@@ -3,6 +3,7 @@
 // `codemods/index.ts` with the same `since`), or the written reason no app needs one. One row per
 // template per release; a row at or below the last release tag is history and binds nothing.
 import { TEMPLATE_CODEMOD_ROWS_31_40 } from './template-codemods-rows-31.40';
+import { TEMPLATE_CODEMOD_ROWS_32 } from './template-codemods-rows-32';
 import { TEMPLATE_CODEMOD_HISTORY } from './template-codemods-rows-history';
 
 export type TemplateCodemodRow =
@@ -32,17 +33,7 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
-  // Major 32 on main's runtime: the resource page's form island measures 67,733 B, past 66kb.
-  ...[
-    'apps/web/app/posts/page.tsx',
-    'apps/web/app/posts/page.test.ts',
-    'packages/cli/src/templates/resource-page.ts',
-    'packages/cli/src/templates/shapes/offline.ts',
-  ].map((template) => ({
-    template,
-    since: '32.0.0',
-    none: "x new and x g resource now write a 70kb page budget (measured 67,733 B), was 66kb, and the offline shape's /posts 158kb (161,206 B), was 157kb; an existing app keeps its own budget, and one that lands over it gets X_BUDGET_EXCEEDED naming the measured bytes, so it raises its budget there with the reason, as every budget raise is the app's",
-  })),
+  ...TEMPLATE_CODEMOD_ROWS_32,
   {
     template: 'package.json',
     since: '31.64.0',

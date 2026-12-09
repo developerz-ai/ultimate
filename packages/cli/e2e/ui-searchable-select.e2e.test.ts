@@ -28,13 +28,21 @@ const ZONES = [
 
 /** The same control the server rendered, mounted over it: the island replaces its shell. */
 const ISLAND = `import {
-  createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
+  createContext,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { SearchableSelect, setSolidRuntime } from '@ultimat3/ui';
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
   el.textContent = '';
   render(
     () => <SearchableSelect id="tz" name="tz" required options={${JSON.stringify(ZONES)}} value="Europe/Berlin" />,

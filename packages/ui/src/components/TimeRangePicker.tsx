@@ -2,8 +2,8 @@
 // two `datetime-local` inputs in a `<details>`. Links and a form, so 0 B of script on a static
 // route; the URL is the state (`timeRangeUrl`), so a window survives reload, share and paging.
 
+import type { JSX } from '@solidjs/web';
 import type { TimeZone } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { invalidValueError } from '../errors';

@@ -3,7 +3,7 @@
 // `<rect>` per dark module costs nothing to hydrate, so the server-rendered shell IS the code.
 // Versions 1-10 only (213 bytes); longer is `X_UI_QR_CAPACITY`.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './QrCode.module.scss';
 import { encodeQr, quietZoneOf } from './qr-matrix';

@@ -1,7 +1,7 @@
 // Any value as nested native `<details>`: keyboard and no-script for free, keys in the order given,
 // long strings wrapped. A webhook body, an event, a tool call — whatever arrived prints as text.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './JsonView.module.scss';
 import { type JsonViewNode, jsonViewTree } from './json-view-view';

@@ -6,8 +6,8 @@
  */
 
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { defineRoute } from '@ultimat3/render';
-import type { JSX } from 'solid-js';
 import styles from './page.module.scss';
 
 export const config = defineRoute({

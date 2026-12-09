@@ -2,7 +2,7 @@
 // content; day headers come from `groupBy`, already formatted. Server-only, no signal: an activity
 // feed is this plus `InfiniteScroll` and `RelativeTime`, never a component of its own.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { Icon } from './Icon';
 import type { IconGlyph } from './icon-glyph';

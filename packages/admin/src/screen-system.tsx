@@ -2,9 +2,9 @@
 // audit trail and cross-entity search. Each is decided by its own route's permission pair through
 // `decideAll` — the same gate a custom page gets — before anything is read.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Card, Checkbox, Field, Input, Link, Select } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { AdminApp, AdminRoute } from './admin';
 import styles from './admin.module.scss';
 import { type AuditEntry, type AuditQuery, auditCursorOf, auditEntryMatches } from './audit';

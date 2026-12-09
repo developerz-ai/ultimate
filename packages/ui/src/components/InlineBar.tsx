@@ -3,7 +3,7 @@
 // bar is `Meter`'s decorative form, so the share rule and its clamping are written once.
 // The figure arrives formatted, as `StatTile`'s does: this component never guesses a locale.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './InlineBar.module.scss';
 import { Meter } from './Meter';

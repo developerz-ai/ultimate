@@ -29,6 +29,7 @@ import {
   uiContext,
   useUi,
 } from './context';
+import { INERT_SOLID_RUNTIME } from './inert-runtime';
 import { clearSolidRuntime, setSolidRuntime } from './runtime-slot';
 import type { SolidContext, SolidRuntime } from './solid-adapter';
 
@@ -44,28 +45,7 @@ function withDom<T>(fn: () => T): T {
 }
 
 function fakeRuntime(overrides: Partial<SolidRuntime> = {}): SolidRuntime {
-  return {
-    createContext: <T>(defaultValue: T): SolidContext<T> => ({
-      id: Symbol(),
-      defaultValue,
-      Provider: () => null as never,
-    }),
-    useContext: <T>(context: SolidContext<T>): T => context.defaultValue,
-    createSignal: <T>(value: T) => {
-      let current = value;
-      return [
-        () => current,
-        (next: T) => {
-          current = next;
-        },
-      ] as const;
-    },
-    createMemo: <T>(fn: () => T) => fn,
-    createEffect: () => {},
-    onCleanup: () => {},
-    createRoot: <T>(fn: (dispose: () => void) => T): T => fn(() => {}),
-    ...overrides,
-  };
+  return { ...INERT_SOLID_RUNTIME, ...overrides };
 }
 
 describe('defaults', () => {
@@ -204,7 +184,7 @@ describe('uiContext', () => {
 
   test('builds against the inert runtime when none is registered, rather than throwing', () => {
     const context = uiContext();
-    expect(context.defaultValue.locale).toBe(UI_DEFAULT_LOCALE);
+    expect(context.defaultValue?.locale).toBe(UI_DEFAULT_LOCALE);
     expect(uiContext()).toBe(context);
   });
 
@@ -227,7 +207,7 @@ describe('uiContext', () => {
       createContext: <T>(defaultValue: T): SolidContext<T> => {
         calls += 1;
         receivedDefault = defaultValue as unknown as UiContextValue;
-        return { id: Symbol(), defaultValue, Provider: () => null as never };
+        return INERT_SOLID_RUNTIME.createContext(defaultValue);
       },
     });
     setSolidRuntime(runtime);

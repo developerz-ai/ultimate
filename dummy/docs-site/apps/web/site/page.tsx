@@ -5,10 +5,10 @@
 // @ultimat3/i18n: that import is what registers the catalogs (issue #249). The commands are code,
 // not prose: the same in every locale, so they are constants and never catalog strings.
 import { useT } from '@docs-site/i18n';
+import type { JSX } from '@solidjs/web';
 import { defineRoute } from '@ultimat3/render';
 import { ld } from '@ultimat3/seo';
 import { Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { For } from 'solid-js';
 import { DocsShell } from '../shared/docs-shell';
 import styles from './page.module.scss';

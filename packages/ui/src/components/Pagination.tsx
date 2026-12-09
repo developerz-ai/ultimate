@@ -3,7 +3,7 @@
 // anchors with no script. Keyset paging has no way back, so Previous is drawn only when there is
 // one, and `firstHref`/`onFirst` restart the list.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

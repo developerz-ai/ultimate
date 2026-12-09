@@ -1,26 +1,63 @@
-// The shared reorder machine, with a plain-signal runtime: keyboard lift, move and drop call
+// The shared reorder machine, with signals that land at the end of each event: keyboard lift, move and drop call
 // `onMove` once with the right index; Esc calls nothing; each step is said; a refused move puts the
 // row back and says so; a pointer drag lands where the measured rows put it.
 
 import { describe, expect, test } from 'bun:test';
-import type { Accessor, Setter } from '../theme/solid-adapter';
-import { type SortControllerInput, type SortMeasure, sortController } from './sort-controller';
+import type { Accessor, Setter, SignalValue } from '../theme/solid-adapter';
+import {
+  type SortControllerInput,
+  type SortMeasure,
+  type SortRuntime,
+  sortController,
+} from './sort-controller';
 import type { SortGroup, SortMove } from './sort-view';
 
-const plain = {
-  createSignal<T>(value: T): [Accessor<T>, Setter<T>] {
-    let current = value;
-    const set = (next: T): void => {
-      current = next;
+/**
+ * Signals that land a write when the handler returns — Solid 2's flush, without Solid — so a
+ * handler that reads back what it just wrote sees the OLD value here exactly as in an island.
+ */
+const pending: (() => void)[] = [];
+const land = (): void => {
+  for (const write of pending.splice(0)) write();
+};
+const deferred: SortRuntime = {
+  createSignal: <T>(value: SignalValue<T>): [Accessor<T>, Setter<T>] => {
+    let current = value as T;
+    const set = (next: SignalValue<T>): T => {
+      pending.push(() => {
+        current = next;
+      });
+      return next;
     };
-    return [() => current, set];
+    return [() => current, set as Setter<T>];
   },
 };
+
+/** Every call into the controller — and into the drag handlers it hands out — is one event. */
+function landing<O extends object>(target: O): O {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(target)) {
+    out[name] =
+      typeof value === 'function'
+        ? (...args: unknown[]): unknown => {
+            const result: unknown = value(...args);
+            land();
+            return result !== null && typeof result === 'object' && !Array.isArray(result)
+              ? landing(result)
+              : result;
+          }
+        : value;
+  }
+  return out as O;
+}
 
 const key = (k: string) => ({ key: k, altKey: false });
 /** Drains the microtask queue far enough for `onMove`'s answer to land: no clock involved. */
 const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  for (let turn = 0; turn < 10; turn += 1) {
+    await Promise.resolve();
+    land();
+  }
 };
 
 function harness(
@@ -30,18 +67,20 @@ function harness(
 ) {
   const said: string[] = [];
   const moves: SortMove[] = [];
-  const controller = sortController(plain, {
-    groups: () => groups,
-    itemKey: (item) => item,
-    onMove: (move) => {
-      moves.push(move);
-      return onMove(move);
-    },
-    dir: () => 'ltr',
-    groupLabel: (id) => id,
-    say: (what, p) => said.push(`${what} ${p.position}/${p.total} ${p.group}`),
-    ...extra,
-  });
+  const controller = landing(
+    sortController(deferred, {
+      groups: () => groups,
+      itemKey: (item) => item,
+      onMove: (move) => {
+        moves.push(move);
+        return onMove(move);
+      },
+      dir: () => 'ltr',
+      groupLabel: (id) => id,
+      say: (what, p) => said.push(`${what} ${p.position}/${p.total} ${p.group}`),
+      ...extra,
+    }),
+  );
   const order = (): string[][] => controller.view().map((group) => [...group.items]);
   return { controller, said, moves, order };
 }

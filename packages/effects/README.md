@@ -11,7 +11,7 @@ bun add @ultimat3/effects
 
 ```tsx
 import { Aurora, ShaderBackground } from '@ultimat3/effects';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 // CSS only: 0 B of JavaScript on a site/ page.
 export const Hero = (props: { title: string }): JSX.Element => (

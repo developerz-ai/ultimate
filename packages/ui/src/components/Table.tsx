@@ -2,7 +2,7 @@
 // column that stays put while the rest scrolls, and horizontal overflow contained inside the
 // table's own scroll container so the page body never scrolls sideways.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Table.module.scss';
 

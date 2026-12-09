@@ -8,6 +8,7 @@ import { fakeFrames, fakeMatchMedia, installGlobals } from '../browser-fake-fixt
 import { sortController } from '../drag/sort-controller';
 import type { SortMove } from '../drag/sort-view';
 import { FakeDocument, FakeElement } from '../fake-dom-fixture';
+import { INERT_SOLID_RUNTIME } from '../theme/inert-runtime';
 import { bindSortRow, placeRows, sortGeometry } from './sort-pointer';
 
 let restore: (() => void) | undefined;
@@ -195,17 +196,7 @@ describe('sortGeometry', () => {
 });
 
 describe('bindSortRow', () => {
-  const plain = {
-    createSignal<T>(value: T): [() => T, (next: T) => void] {
-      let current = value;
-      return [
-        () => current,
-        (next: T) => {
-          current = next;
-        },
-      ];
-    },
-  };
+  const plain = INERT_SOLID_RUNTIME;
 
   const setup = (withDom = true, capture = true) => {
     const frames = fakeFrames();

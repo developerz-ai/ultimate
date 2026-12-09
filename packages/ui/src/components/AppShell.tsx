@@ -6,7 +6,7 @@
 // `<dialog>` opened from an effect, so it needs a hydrated island, and a `<dialog>` cannot also be
 // the in-flow `navigation` landmark at `md` and up. An engine with no popovers keeps the old band.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { LIVE_REGION_LEVELS, liveRegionAttrs, useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

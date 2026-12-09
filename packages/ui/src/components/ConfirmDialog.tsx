@@ -7,7 +7,7 @@
 // `<dialog>` and `Dialog`'s sheet, not `Dialog` itself: that one opens from an effect and closes
 // from a script button, and this one must open, cancel and post with scripting off.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

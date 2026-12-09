@@ -2,7 +2,7 @@
 // `role="alert"` (assertive); the rest use `role="status"`, so an informational
 // banner never interrupts what a screen-reader user is doing.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Alert.module.scss';
 import type { HeadingLevel } from './heading-level';

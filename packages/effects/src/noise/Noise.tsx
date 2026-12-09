@@ -2,9 +2,9 @@
 // (no animation, no frame loop, no script), so it costs a `site/` page nothing and has no motion
 // for reduced motion to take away.
 
+import type { JSX } from '@solidjs/web';
 import type { ColorRole } from '@ultimat3/ui';
 import { cx, useId } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './Noise.module.scss';
 import { NOISE_ALPHA_MATRIX, NOISE_BACKEND, NOISE_TURBULENCE, noiseView } from './noise-view';
 

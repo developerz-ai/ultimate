@@ -14,13 +14,18 @@ export function useToasts(store: ToastStore): () => ToastQueue {
   const runtime = solid();
   const [queue, setQueue] = runtime.createSignal<ToastQueue>(store.queue());
 
-  runtime.createEffect(() => {
-    const unsubscribe = store.subscribe(setQueue);
-    // A toast shown between the render and this effect would otherwise never be seen: the signal
-    // holds the queue as it was when the component body ran.
-    setQueue(store.queue());
-    runtime.onCleanup(unsubscribe);
-  });
+  runtime.createEffect(
+    () => undefined,
+    () => {
+      const unsubscribe = store.subscribe((next) => {
+        setQueue(next);
+      });
+      // A toast shown between the render and this effect would otherwise never be seen: the
+      // signal holds the queue as it was when the component body ran.
+      setQueue(store.queue());
+      return unsubscribe;
+    },
+  );
 
   return queue;
 }

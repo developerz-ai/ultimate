@@ -39,6 +39,11 @@ import { codemod as repoUnboundedError } from './repo-unbounded-error';
 import { codemod as reproGitignore } from './repro-gitignore';
 import { codemod as runtimePin } from './runtime-pin';
 import { codemod as settingsKitAllow } from './settings-kit-allow';
+import { codemod as solid2Budgets } from './solid-2-budgets';
+import { codemod as solid2Imports } from './solid-2-imports';
+import { codemod as solid2OfflineE2e } from './solid-2-offline-e2e';
+import { codemod as solid2Pins } from './solid-2-pins';
+import { codemod as solid2RuntimeOwner } from './solid-2-runtime-owner';
 import { codemod as solidFloor } from './solid-floor';
 import { codemod as testPorts } from './test-ports';
 import { codemod as testServices } from './test-services';
@@ -93,4 +98,9 @@ export const CODEMODS: readonly Codemod[] = [
   filteredWriteChain,
   motionGuardsError,
   repoUnboundedError,
+  solid2Budgets,
+  solid2Imports,
+  solid2OfflineE2e,
+  solid2Pins,
+  solid2RuntimeOwner,
 ];

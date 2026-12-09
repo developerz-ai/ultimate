@@ -2,7 +2,7 @@
 // node), a handle button carrying the keyboard and pointer gesture, and — with scripting off — a
 // real form per row. One module, so the two components cannot drift on the gesture.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { announce } from '../a11y';
 import { cx } from '../cx';
 import { type SortController, type SortSpeech, sortController } from '../drag/sort-controller';
@@ -15,6 +15,7 @@ import boardStyles from './Board.module.scss';
 import { keyedRows } from './data-table-rows';
 import { Icon } from './Icon';
 import { bindLongPress } from './long-press';
+import { ownedRef, type RefCleanup } from './owned-ref';
 import styles from './SortableList.module.scss';
 import { type ListSelection, selectionControls } from './selection-control';
 import { bindSortRow, placeRows, type SortGeometry, sortGeometry } from './sort-pointer';
@@ -61,7 +62,12 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
   const rt = solid();
   const [enhanced, setEnhanced] = rt.createSignal(false);
   // Effects never run on the server, so the no-script form is what the document carries.
-  rt.createEffect(() => setEnhanced(true));
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(true);
+    },
+  );
   const labelOf = (id: string): string =>
     input.groups().find((group) => group.id === id)?.label ?? id;
   const controller: SortController<T> = sortController(rt, {
@@ -90,9 +96,8 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
    * Touch has no Shift+click: a finger held on a card ticks its box. Callback mode only. A card
    * that leaves while the finger is still down takes its pending press with it.
    */
-  const bindPress = (id: string, el: HTMLElement): void => {
-    if (selectionOf()?.onChange !== undefined)
-      rt.onCleanup(bindLongPress(el, () => select.toggle(id)));
+  const bindPress = (id: string, el: HTMLElement, cleanup: RefCleanup): void => {
+    if (selectionOf()?.onChange !== undefined) cleanup(bindLongPress(el, () => select.toggle(id)));
   };
 
   const hidden = (name: string | null, value: string): JSX.Element =>
@@ -169,7 +174,9 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
         aria-label={ui.t(UI_KEYS.sortHandle)}
         aria-pressed={controller.lifted() === id ? 'true' : 'false'}
         data-sort-handle={id}
-        ref={(el: HTMLButtonElement) => bindSortRow(rt, geometry, controller, id, el)}
+        ref={ownedRef(rt, (el: HTMLButtonElement, onCleanup) =>
+          bindSortRow({ onCleanup }, geometry, controller, id, el),
+        )}
         onKeyDown={(event: KeyboardEvent) => {
           if (!controller.key(id, event)) return;
           event.preventDefault();
@@ -181,7 +188,10 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
       >
         <Icon glyph={iconGripVertical} size="sm" />
       </button>
-      <div class={styles['body']} ref={(el: HTMLDivElement) => bindPress(id, el)}>
+      <div
+        class={styles['body']}
+        ref={ownedRef(rt, (el: HTMLDivElement, cleanup) => bindPress(id, el, cleanup))}
+      >
         {input.renderItem(row())}
       </div>
       {fallback(row(), id)}
@@ -219,8 +229,7 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
   // removes a row it no longer lists with `node.remove()` — and when the destination list ran
   // first, that detached the card it had just received. One pass only ever moves a node. A server
   // render has no effects and writes the rows as children above.
-  rt.createEffect(() => {
-    const nodes = groupNodes();
+  rt.createEffect(groupNodes, (nodes) => {
     for (const [id, list] of geometry.lists()) placeRows(list, nodes.get(id) ?? []);
   });
 

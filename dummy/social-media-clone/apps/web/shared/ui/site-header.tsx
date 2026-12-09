@@ -5,12 +5,12 @@
 // hydrates — `site/` ships 0kb of JS — so the session control is a native form and the narrow
 // layout is a scroll strip rather than a menu that would need a script to open.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Icon } from '@ultimat3/ui';
 import { iconAtSign } from '@ultimat3/ui/icons/at-sign';
 import { iconLogIn } from '@ultimat3/ui/icons/log-in';
 import { iconLogOut } from '@ultimat3/ui/icons/log-out';
-import type { JSX } from 'solid-js';
 import { isCurrent, navFor } from './nav';
 import styles from './site-header.module.scss';
 

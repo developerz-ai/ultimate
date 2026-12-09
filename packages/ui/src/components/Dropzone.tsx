@@ -5,7 +5,7 @@
 // renders. A `<div onClick>` with `tabindex` would reimplement all four and get one of them wrong.
 // Dragging is the enhancement on top, never the only way in.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool, useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

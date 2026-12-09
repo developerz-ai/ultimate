@@ -6,11 +6,11 @@
 //
 // `useT()`, not `t` from @ultimat3/i18n — see apps/web/site/page.tsx for why.
 import { useT } from '@docs-site/i18n';
+import type { JSX } from '@solidjs/web';
 import { tryResolveEnvironment } from '@ultimat3/core';
 import { AppShell, Icon, type IconGlyph, Link } from '@ultimat3/ui';
 import { iconHexagon } from '@ultimat3/ui/icons/hexagon';
 import { iconLayoutDashboard } from '@ultimat3/ui/icons/layout-dashboard';
-import type { JSX } from 'solid-js';
 import styles from './shell.module.scss';
 
 /** The routes the sidebar knows about. A page names itself so its link can carry aria-current. */

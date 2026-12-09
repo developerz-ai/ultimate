@@ -2,7 +2,7 @@
 // list stacks. A `Table` of two columns is the wrong landmark for facts about one thing.
 // Server-only: no signal, no effect, 0 B of script on a static route.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './DescriptionList.module.scss';
 

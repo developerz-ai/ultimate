@@ -3,9 +3,9 @@
 // `action-gate.ts` or `page-guard.tsx` — and only then builds a body, so the frame is the one
 // place a status meets a document.
 
+import type { JSX } from '@solidjs/web';
 import { localeConfig, t } from '@ultimat3/i18n';
 import { ErrorState } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { AdminApp, AdminRoute } from './admin';
 import { type AdminDecision, decideAll } from './authz';
 import { type CrudCtx, canOperate } from './crud';

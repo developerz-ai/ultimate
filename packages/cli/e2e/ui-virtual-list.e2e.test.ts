@@ -26,9 +26,17 @@ const ROWS = 10_000;
  * (`max-block-size`), in a parent of no height: the box must bound itself under it.
  */
 const ISLAND = `import {
-  createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
+  createContext,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { setSolidRuntime, VirtualList } from '@ultimat3/ui';
 
 interface Row { id: string; text: string }
@@ -37,7 +45,7 @@ const make = (count: number, tag: string): Row[] =>
   Array.from({ length: count }, () => { minted += 1; return { id: tag + minted, text: 'Row ' + tag + minted }; });
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
   const [reader, setReader] = createSignal<Row[]>(make(${ROWS}, 'r'));
   const [log, setLog] = createSignal<Row[]>(make(${ROWS}, 'l'));
   const w = window as unknown as Record<string, (count: number) => void>;

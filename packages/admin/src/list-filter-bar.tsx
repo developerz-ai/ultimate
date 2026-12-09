@@ -2,9 +2,9 @@
 // navigation — every input is named for the URL parameter it sets (`list-filters.ts`), an empty
 // one is no parameter, and the list's scope and sort ride along hidden. No script, no handler.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Field, type FieldControl, Input, Link, Select } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './admin.module.scss';
 import type { AdminField, AdminFilterKind } from './fields';
 import { filterParam } from './list-filters';

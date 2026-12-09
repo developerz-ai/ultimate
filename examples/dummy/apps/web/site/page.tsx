@@ -6,11 +6,11 @@
 
 import { priceDecimalOf } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { Aurora } from '@ultimat3/effects';
 import { asset, defineRoute } from '@ultimat3/render';
 import { ld, responsiveImage } from '@ultimat3/seo';
 import { Stack } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { For } from 'solid-js';
 import { currencyFromUrl } from '../shared/currency';
 import styles from './page.module.scss';

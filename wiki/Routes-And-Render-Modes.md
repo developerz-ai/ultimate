@@ -288,7 +288,7 @@ An authed page needs fresh data and fast first paint. `ssr` gives freshness and 
 
 ```tsx
 import { Hole } from '@ultimat3/render';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 // Yours: the components and the two reads.
 type View = (props: { children?: JSX.Element; rows?: readonly unknown[] }) => JSX.Element;

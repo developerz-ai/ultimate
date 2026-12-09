@@ -4,11 +4,11 @@
 
 import { clipText, plainText, siblingPath } from '@docs-site/docs-source';
 import { useT } from '@docs-site/i18n';
+import type { JSX } from '@solidjs/web';
 import { assertCoded } from '@ultimat3/core';
 import { defineRoute } from '@ultimat3/render';
 import { DESCRIPTION_MAX_LENGTH, ld } from '@ultimat3/seo';
 import { Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { For } from 'solid-js';
 import { DocBody } from '../../../shared/doc-body';
 import { codePage, docsCorpus } from '../../../shared/docs';

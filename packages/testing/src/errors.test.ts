@@ -154,7 +154,7 @@ describe(testName('unit', 'X_TEST_ISLAND_NO_MOUNT pastes names that resolve'), (
     expect(error.fix).toContain('<Counter {...props} />');
     expect(error.fix).toContain('Parameters<typeof Counter>[0]');
     // The import too: `render` is not a global, and a paste that assumes one is a second error.
-    expect(error.fix).toContain("import { render } from 'solid-js/web';");
+    expect(error.fix).toContain("import { render } from '@solidjs/web';");
     // The mount every generator writes: `island-mount-clears` refuses a bare clear.
     expect(error.fix).toContain("import { mountOver } from '@ultimat3/render/client';");
     expect(error.fix).toContain(

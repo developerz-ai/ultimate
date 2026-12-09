@@ -9,7 +9,7 @@
 // under one `role="group"` heading per run; `useCommandPalette` is the shell that owns the open
 // flag, the query, `⌘K` and focus.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -66,15 +66,18 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   // assignment on the client, which a fake DOM never reflects; `setAttribute` is what a browser
   // and a harness answer alike. Focus follows the write — an element under `display: none`
   // ignores `.focus()`, so it cannot be called from the caller's own open handler.
-  rt.createEffect(() => {
-    if (dialogEl === undefined) return;
-    if (props.open) {
-      dialogEl.setAttribute('open', '');
-      if (filterEl !== undefined && typeof filterEl.focus === 'function') filterEl.focus();
-    } else {
-      dialogEl.removeAttribute('open');
-    }
-  });
+  rt.createEffect(
+    () => props.open,
+    (open) => {
+      if (dialogEl === undefined) return;
+      if (open) {
+        dialogEl.setAttribute('open', '');
+        if (filterEl !== undefined && typeof filterEl.focus === 'function') filterEl.focus();
+      } else {
+        dialogEl.removeAttribute('open');
+      }
+    },
+  );
 
   const row = (item: CommandPaletteItem): JSX.Element => (
     <li>
@@ -83,7 +86,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         type="button"
         class={styles['item']}
         data-active={item.id === props.activeId ? 'true' : undefined}
-        tabIndex={item.id === props.activeId ? 0 : -1}
+        tabindex={item.id === props.activeId ? 0 : -1}
         onClick={() => props.onRunItem(item.id)}
         onMouseEnter={() => props.onHoverItem(item.id)}
         onKeyDown={props.onFilterKeyDown}

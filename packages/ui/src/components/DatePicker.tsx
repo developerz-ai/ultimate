@@ -2,8 +2,8 @@
 // off and on a coarse pointer it is all there is, and it is the value either way, so the form posts
 // the same thing. A fine pointer with a script also gets a button opening a `Calendar` popover.
 
+import type { JSX } from '@solidjs/web';
 import type { PlainDate } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { ariaBool, useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -56,9 +56,12 @@ export function DatePicker(props: DatePickerProps): JSX.Element {
   let input: HTMLInputElement | undefined;
 
   // After mount, never during render: the first client render equals the server's input.
-  rt.createEffect(() => {
-    setEnhanced(enhancesWithCalendar(typeof matchMedia === 'function' ? matchMedia : undefined));
-  });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(enhancesWithCalendar(typeof matchMedia === 'function' ? matchMedia : undefined));
+    },
+  );
 
   const pick = (date: PlainDate): void => {
     if (input !== undefined) writeInputDate(input, date);

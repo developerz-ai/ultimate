@@ -6,7 +6,7 @@
 // nothing — the caller's toolbar button is the way there, and the way for every keyboard. Inert
 // with scripting off; the scroll position stays.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { announce } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -45,37 +45,40 @@ export function PullToRefresh(props: PullToRefreshProps): JSX.Element {
     (error) => props.onError(error),
   );
 
-  rt.createEffect(() => {
-    const el = root;
-    if (el === undefined) return;
-    let startY = 0;
-    const onStart = (event: TouchEvent): void => {
-      const touch = event.touches[0];
-      if (touch === undefined || event.touches.length !== 1) return;
-      startY = touch.clientY;
-      pull.send({ type: 'start', atTop: scrolledToTop(el), touch: !finePointer() });
-    };
-    const onMove = (event: TouchEvent): void => {
-      const touch = event.touches[0];
-      if (touch === undefined || pull.state().kind !== 'pulling') return;
-      const dy = touch.clientY - startY;
-      // An upward move is the list's scroll, handed back to the browser.
-      if (dy <= 0) return;
-      event.preventDefault();
-      pull.send({ type: 'move', dy });
-    };
-    const onEnd = (): void => pull.send({ type: 'end' });
-    el.addEventListener('touchstart', onStart, { passive: true });
-    el.addEventListener('touchmove', onMove, { passive: false });
-    el.addEventListener('touchend', onEnd);
-    el.addEventListener('touchcancel', onEnd);
-    rt.onCleanup(() => {
-      el.removeEventListener('touchstart', onStart);
-      el.removeEventListener('touchmove', onMove);
-      el.removeEventListener('touchend', onEnd);
-      el.removeEventListener('touchcancel', onEnd);
-    });
-  });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      const el = root;
+      if (el === undefined) return;
+      let startY = 0;
+      const onStart = (event: TouchEvent): void => {
+        const touch = event.touches[0];
+        if (touch === undefined || event.touches.length !== 1) return;
+        startY = touch.clientY;
+        pull.send({ type: 'start', atTop: scrolledToTop(el), touch: !finePointer() });
+      };
+      const onMove = (event: TouchEvent): void => {
+        const touch = event.touches[0];
+        if (touch === undefined || pull.state().kind !== 'pulling') return;
+        const dy = touch.clientY - startY;
+        // An upward move is the list's scroll, handed back to the browser.
+        if (dy <= 0) return;
+        event.preventDefault();
+        pull.send({ type: 'move', dy });
+      };
+      const onEnd = (): void => pull.send({ type: 'end' });
+      el.addEventListener('touchstart', onStart, { passive: true });
+      el.addEventListener('touchmove', onMove, { passive: false });
+      el.addEventListener('touchend', onEnd);
+      el.addEventListener('touchcancel', onEnd);
+      return () => {
+        el.removeEventListener('touchstart', onStart);
+        el.removeEventListener('touchmove', onMove);
+        el.removeEventListener('touchend', onEnd);
+        el.removeEventListener('touchcancel', onEnd);
+      };
+    },
+  );
 
   const hint = (): string => {
     const now = state();

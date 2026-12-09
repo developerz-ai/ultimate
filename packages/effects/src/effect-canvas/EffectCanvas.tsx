@@ -2,9 +2,9 @@
 // WebGL2 `shader`, mounted on the same budget, pause and lost-context rules as every built-in.
 // `fallback` is REQUIRED by type — it is the server frame, the reduced-motion frame, the no-GPU frame.
 
+import type { JSX } from '@solidjs/web';
 import type { ColorRole } from '@ultimat3/ui';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { CanvasDraw } from '../canvas-mount';
 import type { Rgb } from '../palette';
 import type { ShaderProgram } from '../shader-mount';

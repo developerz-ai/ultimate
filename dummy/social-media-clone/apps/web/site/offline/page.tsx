@@ -9,10 +9,10 @@
 // `site/` and `render: 'static'`, deliberately: a fallback must render with no network, no session
 // and no database, which is exactly what `site/` guarantees and what `app/` (ssr | stream) cannot.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { defineRoute } from '@ultimat3/render';
 import { iconWifiOff } from '@ultimat3/ui/icons/wifi-off';
-import type { JSX } from 'solid-js';
 import { AppShell } from '../../shared/ui/app-shell';
 import { EmptyState } from '../../shared/ui/empty-state';
 import styles from './page.module.scss';

@@ -2,6 +2,7 @@
 // switch, so money is a Money widget and a timestamp is a DateTime widget with a zone in
 // every one of those places — there is no second place to get it wrong.
 
+import type { JSX } from '@solidjs/web';
 import { safeUrl } from '@ultimat3/core';
 import { isMiss, registeredLocales, t } from '@ultimat3/i18n';
 import {
@@ -15,7 +16,6 @@ import {
   Select,
   Textarea,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { AdminField } from './fields';
 import { currencyFieldOf, datetimeInputValue } from './form-decode';
 import { type WidgetContext, type WidgetProps, widgetProps } from './widget-value';

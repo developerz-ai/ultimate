@@ -21,7 +21,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const WIDGET = `// A widget.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 export interface WidgetProps {
   label: string;

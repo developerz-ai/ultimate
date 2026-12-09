@@ -27,10 +27,13 @@ const ISLAND = `import {
   createMemo,
   createRoot,
   createSignal,
+  flush,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { DataTable, setSolidRuntime } from '@ultimat3/ui';
 
 interface Row { id: string; title: string }
@@ -44,11 +47,17 @@ export function mount(el: HTMLElement): void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   const b: Row = { id: 'b', title: 'B' };
   const [rows, setRows] = createSignal<Row[]>([{ id: 'a', title: 'A' }, b]);
-  (window as unknown as { __tick: (title: string) => void }).__tick = (title) =>
+  // Solid 2 lands a write at the next flush: flushed here, so the probe reads the update in the
+  // same evaluation it made it.
+  (window as unknown as { __tick: (title: string) => void }).__tick = (title) => {
     setRows([{ id: 'a', title }, b]);
+    flush();
+  };
   render(
     () => (
       <DataTable

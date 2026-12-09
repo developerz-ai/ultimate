@@ -1,8 +1,8 @@
 // A surface with a highlight that follows the pointer and, for a keyboard user, the focused
 // control. The highlight is CSS; the script only writes two custom properties.
 
+import type { JSX } from '@solidjs/web';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './SpotlightCard.module.scss';
 import { SPOTLIGHT_BACKEND } from './spotlight-card-view';
 import { spotlightFocus, spotlightPointer } from './spotlight-wire';

@@ -3,7 +3,7 @@
 // `aria-current`, server-rendered. Its padding clears the home indicator (`safe-area-padding`);
 // `AppShell bottomNav` shows it below `md` and reserves the space so no content hides under it.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

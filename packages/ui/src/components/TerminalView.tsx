@@ -2,8 +2,8 @@
 // dropped, wrapped by default, left-to-right under `dir="rtl"`. A focusable region where Home and
 // End jump. Output only: keystrokes are an app's island over its own transport.
 
+import type { JSX } from '@solidjs/web';
 import { finiteCount } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { type AnsiLine, parseAnsi } from '../content/ansi';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

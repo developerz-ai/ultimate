@@ -2,7 +2,7 @@
 // landmark with a real heading — `aria-labelledby` wired to the heading it renders — instead of
 // a <div> with bold text, which is what an unassisted layout always becomes.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { type HeadingLevel, headingTag } from './heading-level';

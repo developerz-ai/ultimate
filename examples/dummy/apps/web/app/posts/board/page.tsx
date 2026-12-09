@@ -10,11 +10,11 @@
  */
 
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { derivePath } from '@ultimat3/action';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import { Board, PageHeader, uiCatalog } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { Api } from '../../../api';
 import { useActor } from '../../../shared/actor';
 import { memberQueries } from '../../../shared/client';
@@ -139,7 +139,10 @@ export const config = defineRoute({
   // measured: 134,874 B (2026-12-07; x build --target static) — why: main merged into next: main's
   // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
   // contracts every island that builds an error carries. Raised 131.5kb → 132kb.
-  budget: { js: '132kb' },
+  // measured: 158,700 B (2026-12-08; x build --target static; was 134,874) — why: Solid 2
+  // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +23,826 B here. A
+  // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 132kb → 155.5kb.
+  budget: { js: '155.5kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });

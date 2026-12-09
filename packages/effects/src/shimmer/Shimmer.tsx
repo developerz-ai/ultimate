@@ -1,8 +1,8 @@
 // Text with the shared highlight sweep. The sweep is ui's `@mixin shimmer` (the one Skeleton
 // paints); this component only clips it to the glyphs.
 
+import type { JSX } from '@solidjs/web';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './Shimmer.module.scss';
 
 export interface ShimmerProps {

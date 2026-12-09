@@ -4,7 +4,7 @@
 // One component rather than twelve hand-written `<h1>` blocks — that is where the heading level,
 // the measure and the spacing rhythm drift apart, and a reader moving between two screens sees it.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import styles from './page-heading.module.scss';
 
 export interface PageHeadingProps {

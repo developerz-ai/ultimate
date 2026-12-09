@@ -4,8 +4,8 @@
 import type { DocPiece } from '@docs-site/docs-source';
 import { siblingPath } from '@docs-site/docs-source';
 import { useT } from '@docs-site/i18n';
+import type { JSX } from '@solidjs/web';
 import { Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './doc-article.module.scss';
 import { DocBody } from './doc-body';
 import { wikiSourceUrl } from './docs-links';

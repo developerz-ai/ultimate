@@ -3,9 +3,9 @@
 // A native `<form method="post">` at the row's URL (or the list's, for a batch) — the page ships
 // no script, so the round trip to the server IS the confirmation dialog.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Card, Checkbox, Field, Input, Link, Select, Textarea } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { ACTION_INPUT_PREFIX, type ActionInputField, actionInputFields } from './action-input';
 import { actionLabelKey } from './action-label';
 import { ConfirmationField, OPERATION_FIELD } from './actions';

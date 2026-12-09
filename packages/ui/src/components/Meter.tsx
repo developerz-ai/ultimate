@@ -6,7 +6,7 @@
 // An SVG with a `width` ATTRIBUTE rather than a styled box: it paints identically on the server
 // copy and the hydrated one and asks nothing of the CSP's `style-src-attr`.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Meter.module.scss';
 import { meterAria, meterShare, meterWidth } from './meter-view';

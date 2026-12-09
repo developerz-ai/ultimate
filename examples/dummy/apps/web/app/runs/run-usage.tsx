@@ -5,8 +5,8 @@
  */
 
 import type { RunUsage } from '@postly/db';
+import type { JSX } from '@solidjs/web';
 import { DescriptionList, JsonView } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './run-console.module.scss';
 
 // A type alias: an island prop must be JSON.
@@ -45,22 +45,23 @@ export function usageFigures(usage: RunUsage, locale: string): readonly string[]
 }
 
 export function RunUsageBlock(props: RunUsageBlockProps): JSX.Element {
-  const figures = usageFigures(props.usage, props.locale);
-  const terms = [
-    props.labels.browser,
-    props.labels.navigations,
-    props.labels.requests,
-    props.labels.bytes,
-    props.labels.prompts,
-  ];
+  // Read where they are drawn, not in the body: the usage is live, and a body read is a snapshot
+  // Solid 2's development build reports (`STRICT_READ_UNTRACKED`).
+  const items = () => {
+    const figures = usageFigures(props.usage, props.locale);
+    return [
+      props.labels.browser,
+      props.labels.navigations,
+      props.labels.requests,
+      props.labels.bytes,
+      props.labels.prompts,
+    ].map((term, index) => ({ term, detail: figures[index] }));
+  };
 
   return (
     <section class={styles.usage} data-role="run-usage" aria-label={props.labels.heading}>
       <h3 class={styles.usageHeading}>{props.labels.heading}</h3>
-      <DescriptionList
-        class={styles.figures}
-        items={terms.map((term, index) => ({ term, detail: figures[index] }))}
-      />
+      <DescriptionList class={styles.figures} items={items()} />
       <JsonView value={props.usage} label={props.labels.raw} open={0} />
     </section>
   );

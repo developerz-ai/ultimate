@@ -5,11 +5,11 @@
 // Presentational only: the caller formats the date, because a date is never formatted without an
 // explicit IANA zone and only the caller knows which one this render is in.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Icon } from '@ultimat3/ui';
 import { iconHeart } from '@ultimat3/ui/icons/heart';
 import { iconMessageCircle } from '@ultimat3/ui/icons/message-circle';
-import type { JSX } from 'solid-js';
 import styles from './post-card.module.scss';
 
 export interface PostCardAuthor {

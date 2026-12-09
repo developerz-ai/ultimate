@@ -2,7 +2,7 @@
 // step a link (its `href`) or a button (`onSelect`) and an upcoming one plain text. Exactly one
 // current, by `stepperModel`. Below `sm` the list folds into one line, "Step {n} of {total}: Details".
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

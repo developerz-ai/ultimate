@@ -103,7 +103,9 @@ describe(testName('unit', 'mountIslandState'), () => {
     await expect(mountIslandState(states, 'idle', flakyIsland)).rejects.toThrow('bundler down');
     using mounted = await mountIslandState(states, 'idle', flakyIsland);
     expect(mounted.text('[data-role="count"]')).toBe('count 0');
-    expect(calls).toBe(2);
+    // Mount one asked for the development build (refused) and the shipped one (kept); mount two
+    // asked again only for the one that was refused.
+    expect(calls).toBe(3);
   });
 
   // Under the gate's coverage run a mount builds twice — covered to run, shipped for `code` — and
@@ -143,10 +145,11 @@ describeIslandState(states, 'idle', island, (mounted) => {
 });
 
 afterAll(() => {
-  // Both blocks ran, each disposed its mount, and the island was built ONCE for the file — the
-  // four mounts above (three blocks and one `using`) share one bundle.
+  // Both blocks ran, each disposed its mount, and the island was built ONCE per flavour for the
+  // file — the development build it mounts and the shipped one `code` reads — the four mounts
+  // above (three blocks and one `using`) share the two bundles.
   expect(seen.toSorted()).toEqual(['idle', 'long-label']);
-  expect(builds).toBe(1);
+  expect(builds).toBe(2);
   expect(documentInstalled()).toBe(false);
   // `teardown` ran once, for its block only, and AFTER the dispose: the document was gone.
   expect(tornDown).toEqual([false]);

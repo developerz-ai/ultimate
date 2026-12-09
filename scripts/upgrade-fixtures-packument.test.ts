@@ -6,6 +6,7 @@ import type { PackedPackage } from './upgrade-fixtures-packument';
 import {
   asOf,
   nextMinor,
+  nextRelease,
   packageOfPath,
   retargetManifest,
   scopeLine,
@@ -94,6 +95,12 @@ describe('HEAD as the next release', () => {
     expect(nextMinor('9.99.0')).toBe('9.100.0');
     expect(nextMinor('31.27')).toBeUndefined();
     expect(nextMinor('32.0.0-rc.1')).toBeUndefined();
+  });
+
+  test('the next major on the major lane, where every codemod of the major is `since` <major>.0.0', () => {
+    expect(nextRelease('31.63.2', true)).toBe('32.0.0');
+    expect(nextRelease('31.63.2', false)).toBe('31.64.0');
+    expect(nextRelease('31.63', true)).toBeUndefined();
   });
 
   test('restamping moves the version and the lockstep @ultimat3 pins, nothing else', () => {

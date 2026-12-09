@@ -385,7 +385,7 @@ enrolment banner) or needs an island on a page: every other admin route ships no
 // apps/admin/app/admin/credits/page.tsx — the file at the page's own path
 import { type AdminApp, type AdminClaimData, claimAdminRoute } from '@ultimat3/admin';
 import { island } from '@ultimat3/render';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 declare const admin: AdminApp; // `import { admin } from '../admin'` — the defineAdmin() module
 declare function AppShell(props: {

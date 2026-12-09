@@ -131,14 +131,14 @@ approximately nothing. Verified `As of 2026-08`:
 
 Across all 32 published packages the only third-party runtime dependencies are **`nats`**
 (`@ultimat3/realtime`) and **`sass`** (`@ultimat3/render`), both at a driver/transport seam, and
-**`@babel/core`** + **`babel-preset-solid`** (`@ultimat3/cli`, the tier-5 build tool: Solid's
+**`@babel/core`** + **`@solidjs/babel-plugin`** (`@ultimat3/cli`, the tier-5 build tool: Solid's
 reactivity is a compile-time contract the island bundler runs) — all under
 [`18-build-vs-wrap.md`](./18-build-vs-wrap.md)'s criterion. Verified `As of 2026-10`:
 
 ```sh
 jq -r '(.dependencies // {}) | keys[]' packages/*/package.json | grep -v '^@ultimat3/' | sort -u
 # @babel/core
-# babel-preset-solid
+# @solidjs/babel-plugin
 # nats
 # sass
 ```

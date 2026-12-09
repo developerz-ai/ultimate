@@ -9,8 +9,8 @@
 // A narrow table is the SAME table restyled as labelled cards (`DataTable.module.scss`), never a
 // second copy: a duplicate is read twice or, hidden, is links the reader is told are not there.
 
+import type { JSX } from '@solidjs/web';
 import { type AsyncState, finiteCount } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -30,6 +30,7 @@ import {
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
 import { bindLongPress } from './long-press';
+import { ownedRef } from './owned-ref';
 import { Pagination } from './Pagination';
 import { Skeleton } from './Skeleton';
 import { type ListSelection, selectionControls } from './selection-control';
@@ -226,10 +227,10 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
   /** Read once, like the selection column: a row binds its press when it is built. */
   const pressable = props.onRowLongPress !== undefined;
   /** A row that leaves while the finger is still down takes its pending press with it. */
-  const bindPress =
-    (row: Accessor<Row>) =>
-    (el: HTMLTableRowElement): void =>
-      rt.onCleanup(bindLongPress(el, () => props.onRowLongPress?.(row())));
+  const bindPress = (row: Accessor<Row>): ((el: HTMLTableRowElement) => void) =>
+    ownedRef(rt, (el: HTMLTableRowElement, cleanup) =>
+      cleanup(bindLongPress(el, () => props.onRowLongPress?.(row()))),
+    );
 
   /** One `<tr>` per key, built once; only what reads `row()` redraws when its object changes. */
   const rowNode = (row: Accessor<Row>, key: string): JSX.Element => {

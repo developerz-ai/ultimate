@@ -5,13 +5,14 @@
 // Scripting off, every box is a plain form control in one form (`form`), and the submit is the
 // caller's action button in the bar. With `onChange` the boxes are controlled and call back.
 
+import type { JSX } from '@solidjs/web';
 import { renderCauseValue } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { UI_ERROR_CODES, UiError } from '../errors';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { BulkBar, type SelectionMatching } from './BulkBar';
+import { ownedRef, type RefCleanup } from './owned-ref';
 import {
   NO_SELECTION,
   pageState,
@@ -140,12 +141,16 @@ export function selectionControls<Item>(
     if (next !== shown()) selection()?.onChange?.(next);
   };
 
-  rt.createEffect(() => {
-    const s = selection();
-    if (s?.onChange === undefined || !settled()) return;
-    const pruned = shown();
-    if (pruned !== s.value) s.onChange(pruned);
-  });
+  rt.createEffect(
+    () => {
+      const s = selection();
+      if (s?.onChange === undefined || !settled()) return undefined;
+      return { onChange: s.onChange, held: s.value, pruned: shown() };
+    },
+    (next) => {
+      if (next !== undefined && next.pruned !== next.held) next.onChange(next.pruned);
+    },
+  );
 
   const allMatching = (on: boolean): void => {
     const matching = selection()?.matching;
@@ -191,9 +196,9 @@ export function selectionControls<Item>(
     boxes.get(target)?.focus();
   };
 
-  const track = (key: string, el: HTMLInputElement): void => {
+  const track = (key: string, el: HTMLInputElement, cleanup: RefCleanup): void => {
     boxes.set(key, el);
-    rt.onCleanup(() => {
+    cleanup(() => {
       if (boxes.get(key) === el) boxes.delete(key);
     });
   };
@@ -209,7 +214,7 @@ export function selectionControls<Item>(
         form={selection()?.form}
         checked={has(key)}
         aria-label={selection()?.label(item())}
-        ref={(el: HTMLInputElement) => track(key, el)}
+        ref={ownedRef(rt, (el: HTMLInputElement, cleanup) => track(key, el, cleanup))}
         onClick={callbacks ? (event: BoxClickEvent) => onClick(key, event) : undefined}
         onKeyDown={callbacks ? (event: BoxKeyEvent) => onKeyDown(key, event) : undefined}
       />
@@ -241,7 +246,7 @@ export function selectionControls<Item>(
       disabled={keys().length === 0}
       aria-checked={state() === 'some' ? 'mixed' : undefined}
       data-mixed={state() === 'some' ? 'true' : undefined}
-      ref={(el: HTMLInputElement) => rt.createEffect(() => paint(el))}
+      ref={(el: HTMLInputElement) => rt.createEffect(state, () => paint(el))}
       onClick={(event: BoxClickEvent) => {
         change(togglePage(shown(), keys()));
         paint(event.currentTarget);

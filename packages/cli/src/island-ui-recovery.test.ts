@@ -18,10 +18,12 @@ const ISLAND = `import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { DataTable, setSolidRuntime } from '@ultimat3/ui';
 
 interface Row { id: string }
@@ -35,6 +37,8 @@ export function mount(el: HTMLElement): void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   const [error, setError] = createSignal<unknown>({ code: 'X_TEST', cause: 'the query failed', fix: 'retry' });
   const [rows, setRows] = createSignal<Row[]>([]);

@@ -5,8 +5,8 @@
 // The shell owns the `<main>` landmark and the content measure, so a page component returns its
 // content and never its own landmark: twelve hand-rolled `<main>`s is twelve chances to ship two.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
-import type { JSX } from 'solid-js';
 import styles from './app-shell.module.scss';
 import { pathnameOf } from './nav';
 import { SiteFooter } from './site-footer';

@@ -162,7 +162,7 @@ describe(
 describe(testName('unit', 'what the scanner still refuses, and what it never did'), () => {
   test('solid-js and a JSX specifier are unchanged', () => {
     expect(faultAt("import { createSignal } from 'solid-js';")).toBe('solid-js');
-    expect(faultAt("require('solid-js/web');")).toBe('solid-js/web');
+    expect(faultAt("require('@solidjs/web');")).toBe('@solidjs/web');
     expect(faultAt("import { Settings } from './settings.island.tsx';")).toBe(
       './settings.island.tsx',
     );

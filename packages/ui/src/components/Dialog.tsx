@@ -3,7 +3,7 @@
 // affordance. Body scroll locking is one CSS rule in `tokens/reset.scss` (`html:has(dialog:modal)`)
 // rather than anything here, so it covers Drawer too and cannot leak when a close path throws.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -34,12 +34,15 @@ export function Dialog(props: DialogProps): JSX.Element {
   // fires `click` on the <dialog> itself, and closed the dialog mid-selection.
   let pressedBackdrop = false;
 
-  rt.createEffect(() => {
-    const dialog = element;
-    if (dialog === undefined) return;
-    if (props.open && !dialog.open) dialog.showModal();
-    if (!props.open && dialog.open) dialog.close();
-  });
+  rt.createEffect(
+    () => props.open,
+    (open) => {
+      const dialog = element;
+      if (dialog === undefined) return;
+      if (open && !dialog.open) dialog.showModal();
+      if (!open && dialog.open) dialog.close();
+    },
+  );
 
   return (
     // The backdrop's keyboard equivalent is Esc, which <dialog> raises as `cancel`, and

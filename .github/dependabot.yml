@@ -38,10 +38,12 @@ updates:
       # other pin site on `next` (docs/ops/08-raise-bun.md), never alone (#1685 was red for it).
       - dependency-name: '@types/bun'
       # A Solid major is adopted on `next` by docs/ops/10-solid-major.md (it breaks every island),
-      # never by a bot PR against `main`; compat.yml's `solid-1` cell watches the newest 1.x.
+      # never by a bot PR against `main`; compat.yml's `solid-2` cell watches the newest 2.x.
       - dependency-name: solid-js
         update-types: ['version-update:semver-major']
-      - dependency-name: babel-preset-solid
+      - dependency-name: '@solidjs/web'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@solidjs/babel-plugin'
         update-types: ['version-update:semver-major']
 
   # `/` reaches `.github/workflows/` only; the composite in `.github/actions/setup/` pins actions by

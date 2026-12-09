@@ -27,8 +27,10 @@ const PROPS = {
   likes: { locale: 'en', forms: { one: '{count} like', other: '{count} likes' } },
 } as const;
 
+/** A write from outside the island: Solid 2 lands it on a microtask, which `flush()` drains. */
 const adopt = (likeCount: number): void => {
   pageClient().store?.adopt('posts', { [POST_ID]: { id: POST_ID, likeCount } });
+  mounted.flush();
 };
 
 let mounted: MountedIsland;

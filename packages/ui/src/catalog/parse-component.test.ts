@@ -8,7 +8,7 @@ import { headerComment, parseComponents, parseProps } from './parse-component';
 const SOURCE = `// A widget.
 // Second line of the purpose.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 export interface WidgetProps {
   /** Already-translated label. */

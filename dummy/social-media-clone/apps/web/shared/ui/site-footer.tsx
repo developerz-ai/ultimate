@@ -1,10 +1,10 @@
 // The page's closing landmark: what this deployment is, where else to go, and the disclaimer that
 // keeps a seeded demo from reading as a real network.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Icon } from '@ultimat3/ui';
 import { iconAtSign } from '@ultimat3/ui/icons/at-sign';
-import type { JSX } from 'solid-js';
 import { footerLinksFor } from './nav';
 import styles from './site-footer.module.scss';
 

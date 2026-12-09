@@ -1,9 +1,9 @@
 // Soft role-coloured orbs drifting behind a surface, moved on transform and opacity only. The
 // server frame floats in CSS; in an island the drift also holds offscreen and in a hidden tab.
 
+import type { JSX } from '@solidjs/web';
 import type { ColorRole } from '@ultimat3/ui';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useCssPause } from '../use-css-pause';
 import styles from './GradientOrbs.module.scss';
 import { GRADIENT_ORBS_BACKEND, gradientOrbsView, orbVars } from './gradient-orbs-view';

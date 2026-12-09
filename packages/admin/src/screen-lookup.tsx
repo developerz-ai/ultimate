@@ -3,9 +3,9 @@
 // a filter it carries `return` and `as`, and each result links back to that list with the
 // parameter set to the row's id; opened on its own, a result opens the row.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Card, ErrorState, Input, Pagination } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { AdminApp } from './admin';
 import styles from './admin.module.scss';
 import { canOperate } from './crud';

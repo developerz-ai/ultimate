@@ -26,6 +26,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "@solidjs/web": "2.0.5",
     "@ultimat3/action": "31.63.2",
     "@ultimat3/admin": "31.63.2",
     "@ultimat3/auth": "31.63.2",
@@ -45,7 +46,7 @@
     "@ultimat3/realtime": "31.63.2",
     "@ultimat3/render": "31.63.2",
     "@ultimat3/ui": "31.63.2",
-    "solid-js": "1.9.20"
+    "solid-js": "2.0.5"
   },
   "engines": {
     "bun": ">=1.4.4"

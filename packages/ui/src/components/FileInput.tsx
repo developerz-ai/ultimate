@@ -3,7 +3,7 @@
 // so replacing them with a div buys nothing and costs an accessible name. What the platform has
 // no opinion about is added here: a determinate progress bar, and a partition of what it refused.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

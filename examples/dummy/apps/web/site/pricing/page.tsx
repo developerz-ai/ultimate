@@ -18,11 +18,11 @@ import {
 } from '@postly/domain';
 import { useT } from '@postly/i18n';
 import { PlanBadge } from '@postly/ui';
+import type { JSX } from '@solidjs/web';
 import { derivePath } from '@ultimat3/action';
 import { SpotlightCard } from '@ultimat3/effects';
 import { defineRoute, island } from '@ultimat3/render';
 import { ld } from '@ultimat3/seo';
-import type { JSX } from 'solid-js';
 import { For } from 'solid-js';
 import type { Api } from '../../api';
 import { currencyFromUrl, currencyOf } from '../../shared/currency';
@@ -184,7 +184,10 @@ export function Page(props: { readonly query: { currency?: string } }): JSX.Elem
       <nav class={styles.currency} aria-label={t('site.pricing.currencyLabel')}>
         <For each={BILLING_CURRENCIES}>
           {(code) => (
-            <a href={`/pricing?currency=${code}`} aria-current={currency() === code}>
+            <a
+              href={`/pricing?currency=${code}`}
+              aria-current={currency() === code ? 'true' : undefined}
+            >
               {code}
             </a>
           )}

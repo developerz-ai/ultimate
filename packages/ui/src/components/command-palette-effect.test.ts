@@ -69,15 +69,18 @@ describe('CommandPalette under a real Solid runtime', () => {
       attachRef(one(byTag(nodes, 'dialog'), '<dialog>'), dialog);
       attachRef(one(byTag(nodes, 'input'), '<input>'), filter);
     });
+    solid.flush();
     expect(refs).toEqual([
       ['dialog', dialog],
       ['filter', filter],
     ]);
     expect(attrs).toEqual(['-open']);
     setOpen(true);
+    solid.flush();
     expect(attrs).toEqual(['-open', '+open']);
     expect(focused).toBe(1);
     setOpen(false);
+    solid.flush();
     expect(attrs).toEqual(['-open', '+open', '-open']);
     expect(focused).toBe(1);
     dispose();
@@ -96,6 +99,7 @@ describe('CommandPalette under a real Solid runtime', () => {
       });
       attachRef(one(byTag(nodes, 'input'), '<input>'), {});
     });
+    solid.flush();
     expect(attrs).toEqual(['+open']);
     dispose();
   });

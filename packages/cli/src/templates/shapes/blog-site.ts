@@ -3,6 +3,7 @@
 // so a page reaches the slice the way a stranger's client would, and the build prerenders it.
 
 import { catalogJson } from '../catalog-json';
+import { sortedImports } from '../imports';
 import { catalogPath } from '../locales';
 import type { GeneratedFile, NameSet } from '../naming';
 
@@ -78,12 +79,14 @@ const indexPage = (
   app: NameSet,
 ): string => `// The blog index: every published post, newest first. Zero JavaScript.
 
-import { useT } from '@${app.kebab}/i18n';
-import { Aurora } from '@ultimat3/effects';
-import { defineRoute } from '@ultimat3/render';
-import { DateTime } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
-import { For, Show } from 'solid-js';
+${sortedImports([
+  `import { useT } from '@${app.kebab}/i18n';`,
+  "import { Aurora } from '@ultimat3/effects';",
+  "import { defineRoute } from '@ultimat3/render';",
+  "import { DateTime } from '@ultimat3/ui';",
+  "import type { JSX } from '@solidjs/web';",
+  "import { For, Show } from 'solid-js';",
+])}
 import { queries } from '../shared/client';
 import styles from './page.module.scss';
 
@@ -174,11 +177,13 @@ const postPage = (
   app: NameSet,
 ): string => `// One published post. Prerendered at build for every published slug, then regenerated on read.
 
-import { useT } from '@${app.kebab}/i18n';
-import { defineRoute } from '@ultimat3/render';
-import { DateTime } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
-import { Show } from 'solid-js';
+${sortedImports([
+  `import { useT } from '@${app.kebab}/i18n';`,
+  "import { defineRoute } from '@ultimat3/render';",
+  "import { DateTime } from '@ultimat3/ui';",
+  "import type { JSX } from '@solidjs/web';",
+  "import { Show } from 'solid-js';",
+])}
 import { queries } from '../../../shared/client';
 import { oneRow } from '../../../shared/rows';
 import styles from './page.module.scss';

@@ -2,7 +2,7 @@
 // weight are keys of the type scale — so body copy, captions and inline status
 // text come from one component and stay legible on both themes.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import type { fontSizeTokens, fontWeightTokens } from '../tokens/tokens';
 import styles from './Text.module.scss';
