@@ -5,6 +5,7 @@ import { posix } from 'node:path';
 import { isJsonObject, maskLiterals } from '@ultimat3/core';
 import { scanAllImports } from '../import-scan';
 import type { CodemodApp } from './codemod';
+import { changesDirectory, type GuardScript, projectsIn } from './guard-project-scripts';
 
 type Alias = { readonly key: string; readonly target: string };
 const modulePath = (path: string): string =>
@@ -60,53 +61,6 @@ function compilerOption(
   return undefined;
 }
 
-export interface GuardScript {
-  readonly path: string;
-  readonly name: string;
-  readonly command: string;
-}
-
-/** Package scripts can name both the compiler project and the guard without a JS import. */
-export async function guardScripts(app: CodemodApp): Promise<readonly GuardScript[]> {
-  const scripts: GuardScript[] = [];
-  for (const path of await app.glob('**/package.json')) {
-    if (path.split('/').includes('node_modules')) continue;
-    const manifest = await readConfig(app, path);
-    const commands = manifest?.['scripts'];
-    if (!isJsonObject(commands)) continue;
-    for (const [name, command] of Object.entries(commands)) {
-      if (typeof command === 'string') scripts.push({ path, name, command });
-    }
-  }
-  return scripts;
-}
-
-const TSC_CALL = /(?:^|[;&|\s])(?:[^\s;&|]*\/)?tsc(?=\s)([^;&|\r\n]*)/g;
-const PROJECT_FLAG =
-  /(?:^|\s)(?:-p|--project|-b|--build)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g;
-const CONFIG_ARGUMENT = /(?:"([^"]+\.jsonc?)"|'([^']+\.jsonc?)'|([^\s"';&|]+\.jsonc?))(?=\s|$)/g;
-
-function projectsIn(command: string): readonly string[] {
-  const projects = new Set<string>();
-  for (const call of command.matchAll(TSC_CALL)) {
-    for (const pattern of [PROJECT_FLAG, CONFIG_ARGUMENT]) {
-      for (const match of (call[1] ?? '').matchAll(pattern)) {
-        const file = match[1] ?? match[2] ?? match[3];
-        if (file !== undefined && !file.startsWith('-')) projects.add(file);
-      }
-    }
-  }
-  return [...projects];
-}
-
-export const scriptsReferencingGuard = (
-  scripts: readonly GuardScript[],
-  name: string,
-): readonly string[] =>
-  scripts
-    .filter(({ command }) => command.includes(name))
-    .map(({ path, name: script }) => `${path} scripts.${script}`);
-
 interface GuardAliases {
   readonly aliases: readonly Alias[];
   readonly uncertain: readonly string[];
@@ -128,7 +82,7 @@ export async function guardAliases(
   for (const { path, name, command } of scripts) {
     for (const project of projectsIn(command)) {
       const base = project.startsWith('.') ? project : `./${project}`;
-      const selected = await resolveBase(app, path, base);
+      const selected = changesDirectory(command) ? undefined : await resolveBase(app, path, base);
       if (selected === undefined) {
         uncertain.add(`${path} scripts.${name}`);
         continue;
@@ -159,6 +113,20 @@ export async function guardAliases(
       bases.push(match.path);
       inherited.set(match.path, match.config);
       paths.add(match.path);
+    }
+    // References are separate projects, not compiler settings inherited by this one.
+    if (Array.isArray(config['references'])) {
+      for (const reference of config['references']) {
+        const name = isJsonObject(reference) ? reference['path'] : undefined;
+        const target = typeof name === 'string' && !name.startsWith('.') ? `./${name}` : name;
+        const selected = await resolveBase(app, path, target);
+        if (selected === undefined) {
+          uncertain.add(path);
+          continue;
+        }
+        inherited.set(selected.path, selected.config);
+        paths.add(selected.path);
+      }
     }
     configs.set(path, { config, bases });
   }

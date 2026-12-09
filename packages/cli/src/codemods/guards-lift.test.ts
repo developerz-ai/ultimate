@@ -80,6 +80,13 @@ describe('unit · liftToError', () => {
       'packages/ui/src/check.ts': "import '@motion';",
     },
     {
+      'package.json': '{"scripts":{"build":"tsc -b"}}',
+      'tsconfig.json': '{"references":[{"path":"./config/build.json"}]}',
+      'config/build.json':
+        '{"compilerOptions":{"paths":{"@motion":["../guards/raw-frame-loop.ts"]}}}',
+      'scripts/check.ts': "import '@motion';",
+    },
+    {
       'package.json': '{"imports":{"#motion":"./guards/raw-frame-loop.ts"}}',
       'scripts/check.ts': "import '#motion';",
     },
@@ -106,17 +113,39 @@ describe('unit · liftToError', () => {
     },
   );
 
-  test('a package script that runs the guard test keeps the shipped pair', async () => {
+  test.each(['./guards/raw-frame-loop.test.ts', './guards/raw-*.test.ts'])(
+    'a package script targeting %s keeps the guard pair',
+    async (selection) => {
+      const files = {
+        [SHIPPED_GUARD_CONFIG]: '{}',
+        [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
+        'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+        'package.json': JSON.stringify({ scripts: { motion: `bun test ${selection}` } }),
+      };
+      const app = memoryCodemodApp({ ...files });
+      const result = await lift(app);
+      expect(app.files).toEqual(files);
+      expect(result.skipped[0]?.reason).toContain('package.json scripts.motion');
+    },
+  );
+
+  test('a compiler project under a changed script directory is kept for verification', async () => {
     const files = {
       [SHIPPED_GUARD_CONFIG]: '{}',
       [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
       'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
-      'package.json': '{"scripts":{"motion":"bun test ./guards/raw-frame-loop.test.ts"}}',
+      'package.json': '{"scripts":{"types":"cd packages/ui && tsc -p config/build.json"}}',
+      'config/build.json': '{"compilerOptions":{"paths":{"@motion":["./other.ts"]}}}',
+      'packages/ui/config/build.json':
+        '{"compilerOptions":{"paths":{"@motion":["../../../guards/raw-frame-loop.ts"]}}}',
+      'packages/ui/src/check.ts': "import '@motion';",
     };
     const app = memoryCodemodApp({ ...files });
     const result = await lift(app);
     expect(app.files).toEqual(files);
-    expect(result.skipped[0]?.reason).toContain('package.json scripts.motion');
+    expect(result.skipped[0]?.reason).toContain(
+      'alias settings could not be resolved for package.json scripts.types',
+    );
   });
 
   test('an unreadable extended config keeps the shipped guard and explains the uncertainty', async () => {

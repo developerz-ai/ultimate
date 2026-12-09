@@ -14,12 +14,8 @@ import { RELEASED_GUARD_TEST_FORMS } from '../templates/guard-released-forms';
 import { shippedGuardTest } from '../templates/scaffold-guards';
 import type { CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
-import {
-  guardAliases,
-  guardScripts,
-  referencesGuard,
-  scriptsReferencingGuard,
-} from './guards-lift-imports';
+import { guardScripts, scriptsReferencingGuard } from './guard-project-scripts';
+import { guardAliases, referencesGuard } from './guards-lift-imports';
 import { liftSeverity } from './guards-lift-severity';
 
 /** The rows file without these guards' `warning` rows; `undefined` when nothing moves. */
@@ -103,12 +99,12 @@ export const liftToError =
       let importers: readonly string[] = [];
       if (shipped) {
         scripts ??= await guardScripts(app);
-        aliases ??= await guardAliases(app, scripts);
+        aliases ??= await guardAliases(app, scripts.scripts);
         importers = await importersOf(app, name, aliases.aliases);
       }
       // A shipped rule nothing else needs goes with its shipped tests; anything else keeps them all.
-      const uncertain = aliases?.uncertain ?? [];
-      const scriptRefs = scriptsReferencingGuard(scripts ?? [], name);
+      const uncertain = [...(aliases?.uncertain ?? []), ...(scripts?.unreadable ?? [])];
+      const scriptRefs = scriptsReferencingGuard(scripts?.scripts ?? [], name);
       if (
         shipped &&
         builtInsGate &&
@@ -153,7 +149,7 @@ export const liftToError =
         steps.push('repoint each importer off it');
       }
       if (scriptRefs.length > 0) {
-        why.push(`${scriptRefs.join(', ')} name the guard or its test`);
+        why.push(`${scriptRefs.join(', ')} select the guard or its test`);
         steps.push('update the scripts');
       }
       if (uncertain.length > 0) {
