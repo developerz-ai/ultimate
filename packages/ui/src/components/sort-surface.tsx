@@ -15,6 +15,7 @@ import boardStyles from './Board.module.scss';
 import { keyedRows } from './data-table-rows';
 import { Icon } from './Icon';
 import { bindLongPress } from './long-press';
+import { ownedRef, type RefCleanup } from './owned-ref';
 import styles from './SortableList.module.scss';
 import { type ListSelection, selectionControls } from './selection-control';
 import { bindSortRow, placeRows, type SortGeometry, sortGeometry } from './sort-pointer';
@@ -95,9 +96,8 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
    * Touch has no Shift+click: a finger held on a card ticks its box. Callback mode only. A card
    * that leaves while the finger is still down takes its pending press with it.
    */
-  const bindPress = (id: string, el: HTMLElement): void => {
-    if (selectionOf()?.onChange !== undefined)
-      rt.onCleanup(bindLongPress(el, () => select.toggle(id)));
+  const bindPress = (id: string, el: HTMLElement, cleanup: RefCleanup): void => {
+    if (selectionOf()?.onChange !== undefined) cleanup(bindLongPress(el, () => select.toggle(id)));
   };
 
   const hidden = (name: string | null, value: string): JSX.Element =>
@@ -174,7 +174,9 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
         aria-label={ui.t(UI_KEYS.sortHandle)}
         aria-pressed={controller.lifted() === id ? 'true' : 'false'}
         data-sort-handle={id}
-        ref={(el: HTMLButtonElement) => bindSortRow(rt, geometry, controller, id, el)}
+        ref={ownedRef(rt, (el: HTMLButtonElement, onCleanup) =>
+          bindSortRow({ onCleanup }, geometry, controller, id, el),
+        )}
         onKeyDown={(event: KeyboardEvent) => {
           if (!controller.key(id, event)) return;
           event.preventDefault();
@@ -186,7 +188,10 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
       >
         <Icon glyph={iconGripVertical} size="sm" />
       </button>
-      <div class={styles['body']} ref={(el: HTMLDivElement) => bindPress(id, el)}>
+      <div
+        class={styles['body']}
+        ref={ownedRef(rt, (el: HTMLDivElement, cleanup) => bindPress(id, el, cleanup))}
+      >
         {input.renderItem(row())}
       </div>
       {fallback(row(), id)}

@@ -11,6 +11,7 @@ import { useUi } from '../theme/context';
 import type { Accessor } from '../theme/solid-adapter';
 import { solid } from '../theme/solid-adapter';
 import { keyedRows } from './data-table-rows';
+import { ownedRef } from './owned-ref';
 import styles from './VirtualList.module.scss';
 import { domRowOffset, readDomAnchor } from './virtual-list-anchor';
 import { createVirtualListObserver, type VirtualListObserver } from './virtual-list-observer';
@@ -149,14 +150,14 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
       data-key={key}
       aria-setsize={layout().keys.length}
       aria-posinset={(layout().positions.get(key) ?? 0) + 1}
-      ref={(el: HTMLLIElement) => {
+      ref={ownedRef(rt, (el: HTMLLIElement, cleanup) => {
         mounted.add(el);
         observer?.observe(el);
-        rt.onCleanup(() => {
+        cleanup(() => {
           mounted.delete(el);
           observer?.unobserve(el);
         });
-      }}
+      })}
     >
       {props.renderItem(item())}
     </li>

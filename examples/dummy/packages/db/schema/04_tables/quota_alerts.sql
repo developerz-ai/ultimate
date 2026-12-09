@@ -12,10 +12,10 @@ create table "quota_alerts" (
   constraint "quota_alerts_quota_alert_used_non_negative_check" CHECK ((used >= 0))
 ) partition by RANGE (day);
 
-create table "quota_alerts_p20261101" partition of "quota_alerts" FOR VALUES FROM ('2026-11-01') TO ('2026-12-01');
-
 create table "quota_alerts_p20261201" partition of "quota_alerts" FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
 
 create table "quota_alerts_p20270101" partition of "quota_alerts" FOR VALUES FROM ('2027-01-01') TO ('2027-02-01');
 
 create table "quota_alerts_p20270201" partition of "quota_alerts" FOR VALUES FROM ('2027-02-01') TO ('2027-03-01');
+
+create table "quota_alerts_p20270301" partition of "quota_alerts" FOR VALUES FROM ('2027-03-01') TO ('2027-04-01');

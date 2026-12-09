@@ -42,18 +42,23 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
   const rt = solid();
   const ui = useUi();
   const id = useId('range');
-  assertBounds('DateRangePicker', {
-    min: optionalDateProp('DateRangePicker min', props.min),
-    max: optionalDateProp('DateRangePicker max', props.max),
+  // The props' range, validated where it is read: a memo, so a changed `from`/`to` is followed until
+  // the reader picks one. Read in the body, the props were a snapshot Solid 2's development build
+  // reports (`STRICT_READ_UNTRACKED`) — the bounds check runs on the same first read either way.
+  const given = rt.createMemo((): DateRange => {
+    assertBounds('DateRangePicker', {
+      min: optionalDateProp('DateRangePicker min', props.min),
+      max: optionalDateProp('DateRangePicker max', props.max),
+    });
+    return orderedRange({
+      from: optionalDateProp('DateRangePicker from', props.from),
+      to: optionalDateProp('DateRangePicker to', props.to),
+    });
   });
   const [enhanced, setEnhanced] = rt.createSignal(false);
   const [open, setOpen] = rt.createSignal(false);
-  const [range, setRange] = rt.createSignal<DateRange>(
-    orderedRange({
-      from: optionalDateProp('DateRangePicker from', props.from),
-      to: optionalDateProp('DateRangePicker to', props.to),
-    }),
-  );
+  const [picked, setRange] = rt.createSignal<DateRange | undefined>(undefined);
+  const range = (): DateRange => picked() ?? given();
   let fromInput: HTMLInputElement | undefined;
   let toInput: HTMLInputElement | undefined;
 

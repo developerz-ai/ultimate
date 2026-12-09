@@ -12,6 +12,7 @@ import { buildIslands } from './island-bundle';
 import {
   appSolidPath,
   conditionTarget,
+  nodeEnv,
   resolveAppSolid,
   SOLID_SPECIFIER,
   solidDedupePlugin,
@@ -138,6 +139,18 @@ describe('unit · the exports walk', () => {
     expect(conditionTarget({ node: './server.js', require: './x.cjs' })).toBeUndefined();
     expect(conditionTarget(null)).toBeUndefined();
     expect(conditionTarget(['./a.js'])).toBeUndefined();
+  });
+
+  test('a development build takes the development branch, and only it', () => {
+    // @solidjs/web 2.0.5's shape for `.`, abridged: `development` nested inside `browser`.
+    const entry = {
+      worker: { development: { default: './dist/server.dev.js' }, default: './dist/server.js' },
+      browser: { development: { default: './dist/web.dev.js' }, default: './dist/web.js' },
+    };
+    expect(conditionTarget(entry, true)).toBe('./dist/web.dev.js');
+    expect(conditionTarget(entry, false)).toBe('./dist/web.js');
+    expect(nodeEnv(true)).toBe('"development"');
+    expect(nodeEnv(false)).toBe('"production"');
   });
 
   test('a subpath the map does not name is left to Bun rather than guessed', () => {

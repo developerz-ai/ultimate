@@ -24,7 +24,10 @@ export function useOutbox(): OutboxView {
   if (isServerRender()) return SERVER_RENDER;
   const page = installedPage('useOutbox');
   const [version, setVersion] = signal(0);
-  const moved = (): void => setVersion(version() + 1);
+  // Counted here, never read back off the signal: a read in the callback is a reactive read
+  // outside any tracking scope, which Solid 2's development build reports.
+  let moves = 0;
+  const moved = (): void => setVersion(++moves);
   let unsubscribe: () => void = () => undefined;
   let released = false;
   // After the boot: it seats the outbox, and a queue a previous load left is on disk until then.

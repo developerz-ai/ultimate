@@ -26,12 +26,63 @@ function liftJsx(names: string, quote: string): string | undefined {
   return `import type { ${rest.join(', ')} } from ${quote}solid-js${quote};\n${web}`;
 }
 
+/** A one-line `@solidjs/web` import, as the two renames above write it. */
+const WEB_IMPORT = /^import (?:type )?\{[^}]*\} from (['"])@solidjs\/web\1;?$/;
+/** The specifier a top-level import statement's last line names. */
+const SOURCE = /from\s*(['"])([^'"]+)\1;?\s*$|^import\s*(['"])([^'"]+)\3;?\s*$/;
+
+/**
+ * Where Biome's import sorter wants a package specifier: `node:`/`bun:` first, then packages in
+ * order, then relative paths. A renamed import left where `solid-js/web` sat is out of that order,
+ * and `x verify`'s lint refuses the file (`organizeImports`).
+ */
+const rank = (source: string): string =>
+  source.startsWith('.') ? `2${source}` : /^[a-z]+:/.test(source) ? `0${source}` : `1${source}`;
+
+/**
+ * Moves each one-line `@solidjs/web` import of the file's first import block to its sorted place,
+ * keeping the order between two of them (the type import before the value one, as written). Any
+ * statement this cannot read — a multi-line import's opening lines — stays exactly where it is.
+ */
+function placeWebImports(source: string): string {
+  const lines = source.split('\n');
+  const start = lines.findIndex((line) => line.startsWith('import '));
+  if (start === -1) return source;
+  // The block: consecutive statements from the first import, each ending on its `from` line.
+  const statements: { readonly lines: readonly string[]; readonly from: string | undefined }[] = [];
+  let at = start;
+  while (at < lines.length && (lines[at] ?? '').startsWith('import ')) {
+    let end = at;
+    while (end < lines.length && SOURCE.exec(lines[end] ?? '') === null) end += 1;
+    if (end === lines.length) return source;
+    const match = SOURCE.exec(lines[end] ?? '');
+    statements.push({ lines: lines.slice(at, end + 1), from: match?.[2] ?? match?.[4] });
+    at = end + 1;
+  }
+  const moved = statements.filter(
+    (one) => one.lines.length === 1 && WEB_IMPORT.test(one.lines[0] ?? ''),
+  );
+  if (moved.length === 0) return source;
+  const kept = statements.filter((one) => !moved.includes(one));
+  const after = kept.findIndex(
+    (one) => one.from !== undefined && rank(one.from) > rank('@solidjs/web'),
+  );
+  const index = after === -1 ? kept.length : after;
+  const ordered = [...kept.slice(0, index), ...moved, ...kept.slice(index)];
+  return [
+    ...lines.slice(0, start),
+    ...ordered.flatMap((one) => one.lines),
+    ...lines.slice(at),
+  ].join('\n');
+}
+
 async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   const source = await app.read(path);
   if (source === undefined) return NOTHING;
-  const next = source
+  const renamed = source
     .replace(WEB, (_, head: string, quote: string) => `${head}${quote}@solidjs/web${quote}`)
     .replace(TYPE_IMPORT, (whole, names: string, quote: string) => liftJsx(names, quote) ?? whole);
+  const next = renamed === source ? source : placeWebImports(renamed);
   const skipped = VALUE_JSX.test(next)
     ? [
         {

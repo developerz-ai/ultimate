@@ -31,18 +31,56 @@ describe('codemod · solid-2-imports', () => {
     expect(app.files['apps/web/site/counter.island.tsx']).toBe(
       [
         "import type { JSX } from '@solidjs/web';",
-        "import { createSignal } from 'solid-js';",
         "import { render } from '@solidjs/web';",
+        "import { createSignal } from 'solid-js';",
         'const lazy = () => import("@solidjs/web");',
         '',
       ].join('\n'),
     );
     expect(app.files['packages/ui/src/card.tsx']).toBe(
-      "import type { Component } from 'solid-js';\nimport type { JSX } from '@solidjs/web';\n",
+      "import type { JSX } from '@solidjs/web';\nimport type { Component } from 'solid-js';\n",
     );
     // A string that only spells the path is no import.
     expect(app.files['apps/web/app/plain.ts']).toBe("export const unrelated = 'solid-js/web';\n");
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+  });
+
+  // The import lands where Biome's sorter wants it, or the app's lint refuses the file: between
+  // the scoped packages, before `solid-js` and the relative paths — a multi-line import stays whole.
+  test('each moved import takes its sorted place in the import block', async () => {
+    const app = memoryCodemodApp({
+      'apps/web/shared/toggle.island.tsx': [
+        '// header',
+        "import { useT } from '@app/i18n';",
+        "import { mountOver } from '@ultimat3/render/client';",
+        'import {',
+        '  createSignal,',
+        "} from 'solid-js';",
+        "import type { JSX } from 'solid-js';",
+        "import { render } from 'solid-js/web';",
+        "import styles from './toggle.module.scss';",
+        '',
+        'export const x = 1;',
+        '',
+      ].join('\n'),
+    });
+    await codemod.run(app);
+    expect(app.files['apps/web/shared/toggle.island.tsx']).toBe(
+      [
+        '// header',
+        "import { useT } from '@app/i18n';",
+        "import type { JSX } from '@solidjs/web';",
+        "import { render } from '@solidjs/web';",
+        "import { mountOver } from '@ultimat3/render/client';",
+        'import {',
+        '  createSignal,',
+        "} from 'solid-js';",
+        "import styles from './toggle.module.scss';",
+        '',
+        'export const x = 1;',
+        '',
+      ].join('\n'),
+    );
   });
 
   test('a type JSX beside values is reported, not split', async () => {

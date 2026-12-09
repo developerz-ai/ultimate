@@ -56,7 +56,7 @@ import {
 import { appPersistsRecords, type IslandRealtime } from './island-realtime-state';
 import type { Runtimes } from './island-runtime';
 import { loadingRuntime, mergeBuilds, runtimeBuilder, runtimeShared } from './island-runtime';
-import { solidDedupePlugin } from './island-solid-dedupe';
+import { nodeEnv, solidDedupePlugin } from './island-solid-dedupe';
 import type { SourcePaths } from './island-sources';
 import type { IslandStyles } from './island-styles';
 import { islandStylesPlugin, stylesheetsOf } from './island-styles';
@@ -64,7 +64,7 @@ import type { Vendors } from './island-vendor';
 import { loadingVendor, vendorBuilder, vendorExternalPlugin, vendorShared } from './island-vendor';
 import { hasPathSegment } from './path-segments';
 import { posixRelative } from './posix-path';
-import { solidJsxCoveragePlugin, solidJsxPlugin } from './solid-loader';
+import { islandCompiler, solidJsxCoveragePlugin, solidJsxPlugin } from './solid-loader';
 
 // `dev-rebuild.ts` names the options type here, where it lived before the split.
 export type { BuildIslandsOptions } from './island-bundle-options';
@@ -197,8 +197,12 @@ async function buildAll(
       // a chunk's Bun hash is only a placeholder — `island-link.ts` renames every one by its bytes.
       naming: { entry: '[dir]/[name].[ext]', chunk: 'chunk-[hash].[ext]' },
       // A coverage build keeps the lines its map names, and only them: identifiers and syntax are
-      // minified as shipped, so the code a test mounts is the shipped code laid out on lines.
-      minify: context.coverage ? { whitespace: false, syntax: true, identifiers: true } : true,
+      // minified as shipped, so the code a test mounts is the shipped code laid out on lines. A
+      // development build is not minified at all: Solid's checks name the component they caught
+      // (`in <LikeButton>`), and a minified name (`in <EE>`) sends its reader nowhere.
+      minify: context.coverage
+        ? { whitespace: false, syntax: true, identifiers: true }
+        : !context.development,
       // A build with no `plugins` is a build with no JSX transform: `Bun.plugin` installs into the
       // RUNTIME's loader and `Bun.build` walks its own graph, so render's `.tsx` loader never sees
       // an island. The app's tsconfig says `jsx: "preserve"`, which makes the bundler fall back to
@@ -220,7 +224,7 @@ async function buildAll(
         ...(runtime === undefined
           ? []
           : [islandRealtimePlugin(root, runtime, follows, live.length === files.length)]),
-        solidDedupePlugin(root),
+        solidDedupePlugin(root, context.development),
         ...frameworkDedupePlugins(root),
         context.coverage ? solidJsxCoveragePlugin : solidJsxPlugin,
         context.styles,
@@ -231,14 +235,12 @@ async function buildAll(
       // `solid-js`, `/web` and `/store`: unset → dev build, `test` → dev build, `production`
       // → production build, this line → production build in all three, byte for byte.
       //
-      // So without it a chunk built anywhere a container did not run — `x dev`, `x build` on a
-      // laptop, `bun test` — ships Solid's development build, and the island's own
-      // `process.env.NODE_ENV` reads `"development"` in the file a browser downloads.
-      //
-      // Pinned rather than inherited, because an island chunk is only ever built to be shipped:
-      // `x dev` serves the same chunk the container does, and bytes that depend on the ambient
-      // NODE_ENV are a content hash and a byte budget measured on a build nobody ships.
-      define: { 'process.env.NODE_ENV': '"production"' },
+      // So it is never inherited: an ambient NODE_ENV would make a chunk's content hash and byte
+      // budget depend on the shell that built it. The CALLER names the build instead
+      // (`BuildIslandsOptions.development`): `x dev` and `mountIsland` ask for Solid's development
+      // build, whose checks throw on what production silently runs; every shipped chunk is the
+      // production one.
+      define: { 'process.env.NODE_ENV': nodeEnv(context.development) },
       // The fourth, and it is asked for its INPUT list rather than its output: `sources` are the
       // files each output was built from, which the island store re-checks a prebuilt chunk
       // against (`island-sources.ts`). Measured on 1.4.0 against a 131 kB island: 277ms with it and
@@ -332,6 +334,8 @@ interface BuildContext {
   readonly vendors: Vendors | undefined;
   /** `BuildIslandsOptions.coverage`. */
   readonly coverage: boolean;
+  /** `BuildIslandsOptions.development`: Solid's development build in every chunk. */
+  readonly development: boolean;
 }
 
 /** The `islands` block off the one loader (`app-config-load.ts`) — both off with no config file. */
@@ -367,12 +371,14 @@ export async function buildIslands(
     files.length > 0 && (options.sharedChunks === undefined || options.vendorSolid === undefined);
   const configured = asks ? await loadIslandsConfig(root) : undefined;
   const vendorSolid = files.length > 0 && (options.vendorSolid ?? configured?.vendorSolid ?? false);
+  const development = options.development === true;
   const context: BuildContext = {
     runtimes: runtimeBuilder(root, ISLAND_BASE_PATH),
     styles: islandStylesPlugin(),
     io: memoizedIo(hostIo()),
-    vendors: vendorSolid ? vendorBuilder(root, ISLAND_BASE_PATH) : undefined,
+    vendors: vendorSolid ? vendorBuilder(root, ISLAND_BASE_PATH, development) : undefined,
     coverage: options.coverage === true,
+    development,
   };
   let asked: Promise<boolean | undefined> | undefined;
   const persistsOnce = (): Promise<boolean | undefined> => {
@@ -389,6 +395,7 @@ export async function buildIslands(
   const reuse = (options.reuse ?? true) && options.coverage !== true;
   const cache = {
     environment: reuse ? await environmentDigest(root) : '',
+    compiler: reuse ? await islandCompiler() : '',
     digestOf: inputDigester(),
     // One per call, shared by every read and write: a listing hashed before a build is the one
     // its entry is stamped with.
@@ -409,8 +416,10 @@ export async function buildIslands(
       group,
       splitting,
       environment: cache.environment,
+      compiler: cache.compiler,
       persists,
       vendor: vendorSolid,
+      development,
     });
     const hit = await readGroup(root, key, cache.digestOf, cache.listingOf);
     if (hit !== undefined) return hit;

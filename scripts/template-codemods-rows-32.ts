@@ -37,15 +37,16 @@ export const TEMPLATE_CODEMOD_ROWS_32: readonly TemplateCodemodRow[] = [
     since: '32.0.0',
     none: "a comment in the generated list page now names <For keyed={false}> where it named Solid 1's <Index>; an existing page's comment is the app's prose and its code is untouched, so x upgrade leaves it alone",
   },
-  // Major 32 on main's runtime: the resource page's form island measures 67,733 B, past 66kb.
+  // Major 32: the resource page's form island measures 90,797 B under Solid 2, past 66kb; the
+  // scaffold's own budget blocks rise with it (`solid-2-budgets`).
   ...[
     'apps/web/app/posts/page.tsx',
     'apps/web/app/posts/page.test.ts',
     'packages/cli/src/templates/resource-page.ts',
     'packages/cli/src/templates/shapes/offline.ts',
-  ].map((template) => ({
-    template,
-    since: '32.0.0',
-    none: "x new and x g resource now write a 70kb page budget (measured 67,733 B), was 66kb, and the offline shape's /posts 158kb (161,206 B), was 157kb; an existing app keeps its own budget, and one that lands over it gets X_BUDGET_EXCEEDED naming the measured bytes, so it raises its budget there with the reason, as every budget raise is the app's",
-  })),
+  ].map((template) => ({ template, since: '32.0.0', codemod: 'solid-2-budgets' })),
+  ...[
+    'apps/web/app/posts/offline-write.e2e.test.ts',
+    'packages/cli/src/templates/shapes/offline-e2e.ts',
+  ].map((template) => ({ template, since: '32.0.0', codemod: 'solid-2-offline-e2e' })),
 ];

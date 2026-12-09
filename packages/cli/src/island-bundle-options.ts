@@ -45,4 +45,12 @@ export interface BuildIslandsOptions {
    * every chunk — so the chunk's lines count for the island's source. Never cached, never shipped.
    */
   readonly coverage?: boolean;
+  /**
+   * Solid's DEVELOPMENT build, not the production one every shipped chunk carries: its checks
+   * throw where production stays silent — a signal written in a component body
+   * (`REACTIVE_WRITE_IN_OWNED_SCOPE`), an `onCleanup` in a ref callback. `x dev` and `mountIsland`
+   * build this way, so a mistake the production build would hide fails in front of the author;
+   * `x build` and `x serve` never do. Its own cache entries: other bytes, so another key.
+   */
+  readonly development?: boolean;
 }

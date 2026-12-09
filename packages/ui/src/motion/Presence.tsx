@@ -43,7 +43,6 @@ const SETTLED: MotionHandle = { finished: Promise.resolve(), cancel: () => {}, r
 export function Presence<T>(props: PresenceProps<T>): JSX.Element {
   const rt = solid();
   let node: HTMLElement | undefined;
-  const [state, setState] = rt.createSignal<PresenceState<T>>({ phase: 'absent', shown: null });
 
   const play = (kind: 'enter' | 'exit'): MotionHandle => {
     if (node === undefined) return SETTLED;
@@ -55,17 +54,23 @@ export function Presence<T>(props: PresenceProps<T>): JSX.Element {
       fill: kind === 'exit' ? 'both' : 'backwards',
     });
   };
+  // Assigned once the signal exists, below: the view is built first so the signal STARTS at its
+  // state. A write here, in the body, is what Solid 2's development build refuses
+  // (`REACTIVE_WRITE_IN_OWNED_SCOPE`); the production build skips the check, so only a dev run saw it.
+  let setState: ((next: PresenceState<T>) => void) | undefined;
   // A wrapper that has left the document is never animated again: the next one is a new node.
   const publish = (next: PresenceState<T>): void => {
     if (next.shown === null) node = undefined;
-    setState(next);
+    setState?.(next);
   };
+  // `props.when` is read once here, untracked by design: the effect below follows it.
   const view = presenceView<T>(props.when, { play }, publish, {
     exitBeforeEnter: props.exitBeforeEnter,
     appear: props.appear,
     onExit: () => props.onExit?.(),
   });
-  setState(view.state());
+  const [state, write] = rt.createSignal<PresenceState<T>>(view.state());
+  setState = write;
 
   rt.createEffect(
     () => props.when,

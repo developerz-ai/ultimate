@@ -63,6 +63,12 @@ export type IslandBuilder = (
      * map on every chunk. A builder that ignores it still mounts; its chunk just credits nothing.
      */
     readonly coverage?: boolean;
+    /**
+     * Always asked for the build a test MOUNTS: Solid's development build, whose checks throw on
+     * what production silently runs (a signal written in a component body). A builder that ignores
+     * it still mounts — the production build, with those checks off.
+     */
+    readonly development?: boolean;
   },
 ) => Promise<IslandBundleLike>;
 
@@ -223,11 +229,14 @@ onFileBoundary(disposeLiveIslands);
 async function shippedCode(
   file: string,
   shipped: Promise<IslandBundleLike>,
-  covered: IslandBundleLike,
+  mounted: IslandBundleLike,
   chunk: IslandChunkLike,
+  covered: boolean,
 ): Promise<string> {
   const bundle = await shipped;
-  if (bundle === covered) throw new IslandBuildReusedError({ file });
+  // Only a coverage build's reuse is a wrong number; a builder that ignored `development` handed
+  // back the production build both times, which is what ships.
+  if (bundle === mounted && covered) throw new IslandBuildReusedError({ file });
   return bundle.chunks.find((each) => each.file === file)?.code ?? chunk.code;
 }
 
@@ -245,18 +254,24 @@ export async function mountIsland(options: MountIslandOptions): Promise<MountedI
   // `bun test`, fixed in 1.4.0, and asking for the island we actually want walks around it while
   // being the faster and more honest call regardless. A builder that ignores the argument still
   // works: the `find` below is unchanged.
+  //
+  // The island MOUNTS on Solid's development build: its checks throw where production stays silent
+  // — a signal written in a component body (`REACTIVE_WRITE_IN_OWNED_SCOPE`), an `onCleanup` in a
+  // ref callback — and a test is where an author must meet them, never a reader's dev server. Solid
+  // 2.0.5's development build caught three such in `@ultimat3/ui` that every production-built
+  // island test had passed. `code` stays the production chunk: it is what ships.
   const coverage = islandCoverageDir();
-  const covered = options.build(options.root, {
+  const mountedBuild = options.build(options.root, {
     only: options.file,
+    development: true,
     ...(coverage === undefined ? {} : { coverage: true }),
   });
-  // Under coverage the shipped build is asked at the same time, not after: two builds in sequence
-  // doubled a mount's time and sent a 5 s test over its budget on a loaded runner.
-  const shippedBuild =
-    coverage === undefined ? undefined : options.build(options.root, { only: options.file });
-  // A covered build that rejects is what the caller sees; the shipped one is not left unawaited.
-  shippedBuild?.catch(() => undefined);
-  const bundle = await covered;
+  // The shipped build is asked at the same time, not after: two builds in sequence doubled a
+  // mount's time and sent a 5 s test over its budget on a loaded runner.
+  const shippedBuild = options.build(options.root, { only: options.file });
+  // A mounted build that rejects is what the caller sees; the shipped one is not left unawaited.
+  shippedBuild.catch(() => undefined);
+  const bundle = await mountedBuild;
   const chunk = bundle.chunks.find((each) => each.file === options.file);
   if (chunk === undefined) {
     throw islandNotBuilt(
@@ -268,10 +283,13 @@ export async function mountIsland(options: MountIslandOptions): Promise<MountedI
 
   // What `code` answers is what ships: a coverage build keeps whitespace for its map, and an app's
   // size ceiling read it as the chunk (31.27–31.40: green under `bun test`, red in `x verify`).
-  const shipped =
-    shippedBuild === undefined
-      ? chunk.code
-      : await shippedCode(options.file, shippedBuild, bundle, chunk);
+  const shipped = await shippedCode(
+    options.file,
+    shippedBuild,
+    bundle,
+    chunk,
+    coverage !== undefined,
+  );
 
   const { documentElement, globals, resizeObservers } = createIslandDocument();
   // Solid 2 lands a write on a microtask; a browser drains them as each listener returns, so every

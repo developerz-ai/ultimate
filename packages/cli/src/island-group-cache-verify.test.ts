@@ -19,6 +19,7 @@ import {
 } from './island-group-cache';
 import { clearIslandChunkCache } from './island-identity';
 import { processRoot } from './process-root-fixture';
+import { islandCompiler } from './solid-loader';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'group-cache-verify'));
 const CACHE = join(ROOT, ISLAND_CACHE_DIR);
@@ -43,7 +44,13 @@ const output = (over: Partial<GroupOutput> = {}): GroupOutput => ({
   ...over,
 });
 
-const key = groupKey({ group: ['one'], splitting: false, environment: 'e', persists: undefined });
+const key = groupKey({
+  group: ['one'],
+  splitting: false,
+  environment: 'e',
+  compiler: 'c',
+  persists: undefined,
+});
 const entryFile = (name = key): string => join(CACHE, `${name}.json`);
 /** Well after every fixture file's mtime: the build "started" after they were written. */
 const later = (): number => performance.timeOrigin + performance.now() + 10_000;
@@ -187,6 +194,7 @@ describe('sweepGroupCache', () => {
       group: ['old'],
       splitting: false,
       environment: 'e',
+      compiler: 'c',
       persists: undefined,
     });
     await Bun.write(entryFile(stale), '{}');
@@ -209,6 +217,7 @@ describe('groupKey', () => {
       group: ['one'],
       splitting: false,
       environment: 'e',
+      compiler: '@solidjs/babel-plugin@2.0.4 @babel/core@8.1.4',
       persists: undefined,
     } as const;
     const same = groupKey(base);
@@ -217,5 +226,18 @@ describe('groupKey', () => {
     expect(groupKey({ ...base, splitting: true })).not.toBe(same);
     expect(groupKey({ ...base, environment: 'other' })).not.toBe(same);
     expect(groupKey({ ...base, persists: true })).not.toBe(same);
+    // The compiler swap that served stale islands: same framework version, another compiler.
+    expect(
+      groupKey({ ...base, compiler: '@solidjs/babel-plugin@2.0.5 @babel/core@8.1.4' }),
+    ).not.toBe(same);
+    // Solid's development build is other bytes; the production build keeps its key.
+    expect(groupKey({ ...base, development: true })).not.toBe(same);
+    expect(groupKey({ ...base, development: false })).toBe(same);
+  });
+
+  test('islandCompiler names the installed compiler and Babel, by version', async () => {
+    expect(await islandCompiler()).toMatch(
+      /^@solidjs\/babel-plugin@\d+\.\d+\.\d+\S* @babel\/core@\d+/,
+    );
   });
 });

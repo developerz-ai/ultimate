@@ -8,6 +8,7 @@ import { bindPointerDrag } from '../drag/pointer-drag';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
+import { ownedRef } from './owned-ref';
 import styles from './SplitPane.module.scss';
 import { paneBounds, paneKey, panePercentAt, paneValue } from './split-pane-view';
 
@@ -41,7 +42,9 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
   };
   let root: HTMLDivElement | undefined;
 
-  const bind = (separator: HTMLDivElement): void => {
+  // `ownedRef`: the drag's teardown belongs to this body, never the ref callback (Solid 2 refuses
+  // `onCleanup` there). The micro-DOM has no `setPointerCapture`, so only a browser reached it.
+  const bind = ownedRef(rt, (separator: HTMLDivElement, cleanup) => {
     if (typeof document === 'undefined' || typeof separator.setPointerCapture !== 'function')
       return;
     let before = value();
@@ -51,7 +54,7 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
         ? value()
         : panePercentAt(x, { start: rect.left, size: rect.width }, bounds(), ui.dir);
     };
-    rt.onCleanup(
+    cleanup(
       bindPointerDrag(separator, {
         start: () => {
           before = value();
@@ -61,7 +64,7 @@ export function SplitPane(props: SplitPaneProps): JSX.Element {
         cancel: () => set(before),
       }),
     );
-  };
+  });
 
   return (
     <div

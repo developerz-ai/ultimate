@@ -7,9 +7,9 @@ import { UI_ERROR_CODES, UiError } from '../errors';
 import type { Accessor, Setter, SignalValue, SolidRuntime } from '../theme/solid-adapter';
 
 /**
- * The slice of Solid the rule needs. `createRoot` under the BODY's owner is the load-bearing pair:
- * a row built inside the body's computation is owned by it, and Solid disposes what a computation
- * owns each time it re-runs — so a kept node would keep its markup and lose every binding inside
+ * The slice of Solid the rule needs. `createRoot` under a scope the BODY made is the
+ * load-bearing pair: a row built inside the body's computation is owned by it, and Solid disposes
+ * what a computation owns each time it re-runs — so a kept node would keep its markup and lose every binding inside
  * it on the next tick. Solid 2 links even a root to the owner it is made in, hence `runWithOwner`.
  */
 export type KeyedRowsRuntime = Pick<
@@ -46,7 +46,11 @@ export function keyedRows<Row, Node>(
   build: (row: Accessor<Row>, key: string) => Node,
 ): (rows: readonly Row[]) => Node[] {
   const cells = new Map<string, Cell<Row, Node>>();
-  const owner = runtime.getOwner();
+  // A scope of the rows' own, made here and linked to the body: rows are built under it from the
+  // computation that maps them. Under the body's owner itself they would land on an ANCESTOR of
+  // that computation, which Solid 2 reports (`RUN_WITH_ANCESTOR_OWNER`) — such children shift
+  // their place among the body's, and with it the ids hydration matches.
+  const owner = runtime.createRoot(() => runtime.getOwner());
   runtime.onCleanup(() => {
     for (const cell of cells.values()) cell.dispose();
     cells.clear();

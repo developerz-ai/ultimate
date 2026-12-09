@@ -173,26 +173,36 @@ function Feed(props: FeedIslandProps): JSX.Element {
                 itemKey={(post: FeedRow) => post.id}
                 label={props.labels.list}
                 estimate={ROW_ESTIMATE_PX}
-                renderItem={(post: FeedRow) => (
-                  <article ref={(row: HTMLElement) => onCleanup(revealRow(row))}>
-                    <a href={postHref(post)}>{post.title}</a>
-                    <DateTime value={post.publishedAt ?? post.createdAt} format={dayOnly} />
-                    <p>{post.excerpt}</p>
-                    <button
-                      type="button"
-                      data-like-button={post.id}
-                      onClick={() => {
-                        // A refusal has already taken its overlay back; the count IS the answer.
-                        void like({ postId: post.id, orgId: props.orgId }).catch(() => undefined);
+                renderItem={(post: FeedRow) => {
+                  // The row's teardown is registered HERE, where it is built: Solid 2 refuses
+                  // `onCleanup` inside a ref callback (`CLEANUP_IN_FORBIDDEN_SCOPE`).
+                  let reveal: (() => void) | undefined;
+                  onCleanup(() => reveal?.());
+                  return (
+                    <article
+                      ref={(row: HTMLElement) => {
+                        reveal = revealRow(row);
                       }}
                     >
-                      {props.labels.like}
-                    </button>
-                    <span data-role="likes" data-like-count={post.likeCount} data-post={post.id}>
-                      {pluralText(props.labels.likes, post.likeCount)}
-                    </span>
-                  </article>
-                )}
+                      <a href={postHref(post)}>{post.title}</a>
+                      <DateTime value={post.publishedAt ?? post.createdAt} format={dayOnly} />
+                      <p>{post.excerpt}</p>
+                      <button
+                        type="button"
+                        data-like-button={post.id}
+                        onClick={() => {
+                          // A refusal has already taken its overlay back; the count IS the answer.
+                          void like({ postId: post.id, orgId: props.orgId }).catch(() => undefined);
+                        }}
+                      >
+                        {props.labels.like}
+                      </button>
+                      <span data-role="likes" data-like-count={post.likeCount} data-post={post.id}>
+                        {pluralText(props.labels.likes, post.likeCount)}
+                      </span>
+                    </article>
+                  );
+                }}
               />
             </div>
           )}

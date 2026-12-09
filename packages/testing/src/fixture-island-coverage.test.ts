@@ -35,7 +35,7 @@ describe('mountIsland under a coverage run', () => {
       const mounted = await mountIsland({ build, root: '/app', file: 'apps/web/x.island.tsx' });
       mounted[Symbol.dispose]();
       expect(asked).toEqual([
-        { only: 'apps/web/x.island.tsx', coverage: true },
+        { only: 'apps/web/x.island.tsx', development: true, coverage: true },
         { only: 'apps/web/x.island.tsx' },
       ]);
       const names = (await readdir(dir)).sort();
@@ -90,10 +90,16 @@ describe('mountIsland under a coverage run', () => {
     }
   });
 
-  test('outside one, the builder is asked for the shipped build and nothing is recorded', async () => {
+  // The island runs on Solid's development build, whose checks throw on what production runs on
+  // (a write in a component body); `code` is the shipped build's chunk all the same.
+  test('outside one, the island mounts on the development build, code reads the shipped one, nothing is recorded', async () => {
     const mounted = await mountIsland({ build, root: '/app', file: 'apps/web/x.island.tsx' });
     mounted[Symbol.dispose]();
-    expect(asked).toEqual([{ only: 'apps/web/x.island.tsx' }]);
+    expect(asked).toEqual([
+      { only: 'apps/web/x.island.tsx', development: true },
+      { only: 'apps/web/x.island.tsx' },
+    ]);
+    expect(mounted.code).toBe(SHIPPED);
     expect(islandCoverageDir()).toBeUndefined();
     expect(islandCoverageDir({ [ISLAND_COVERAGE_ENV]: '' })).toBeUndefined();
   });

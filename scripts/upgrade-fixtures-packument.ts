@@ -100,6 +100,17 @@ export const nextMinor = (version: string): string | undefined => {
 };
 
 /**
+ * The release HEAD ships as: the next MAJOR when `[Unreleased]` holds a `BREAKING —` entry — the
+ * major lane, `next`, where every codemod of the major is registered `since` `<major>.0.0` and a
+ * hop to the next minor ran none of them — else the next minor.
+ */
+export const nextRelease = (version: string, breaking: boolean): string | undefined => {
+  if (!breaking) return nextMinor(version);
+  const match = /^(\d+)\.\d+\.\d+$/.exec(version);
+  return match === null ? undefined : `${String(Number(match[1]) + 1)}.0.0`;
+};
+
+/**
  * A packed manifest restamped from `from` to `to`: its own version, and every `@ultimat3/*`
  * dependency pinned at `from` — the lockstep pins a release rewrites — moved with it.
  */

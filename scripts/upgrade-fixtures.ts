@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { renderFixShellArg } from '../packages/core/src/error-render';
 import { flagBool, flagList, flagString, parseScriptArgs } from './lib/args';
+import { breakingBySection } from './lib/changelog-pairing';
+import { loadChangelog } from './lib/changelog-store';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -23,7 +25,7 @@ import { strangerEnvAt } from './lib/stranger-env';
 import { loopbackEntries, purgeLoopbackEntries } from './upgrade-fixtures-cache';
 import type { FixtureRun } from './upgrade-fixtures-findings';
 import { fixtureFindings, fixtureLines } from './upgrade-fixtures-findings';
-import { nextMinor } from './upgrade-fixtures-packument';
+import { nextRelease } from './upgrade-fixtures-packument';
 import { packHead } from './upgrade-fixtures-registry';
 import { runFixture, scaffoldHead } from './upgrade-fixtures-run';
 
@@ -99,7 +101,8 @@ if (import.meta.main) {
   }
   // HEAD as the release that will ship it: codemods are registered `since` that version, and a hop
   // to the stamped one would skip them all. `headVersionOf` admitted a release, so this is one too.
-  const target = nextMinor(headVersion) ?? headVersion;
+  const unreleased = breakingBySection(await loadChangelog(root)).get('unreleased') ?? [];
+  const target = nextRelease(headVersion, unreleased.length > 0) ?? headVersion;
   // The fixtures run code this checkout did not write: an allowlisted env, a throwaway home.
   const env = strangerEnvAt(root);
   const installCache = env['BUN_INSTALL_CACHE_DIR'];

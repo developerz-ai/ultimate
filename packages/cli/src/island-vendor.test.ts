@@ -154,6 +154,7 @@ describe('the group cache key', () => {
     group: ['a.island.tsx'],
     splitting: false,
     environment: 'e',
+    compiler: 'c',
     persists: undefined,
   };
 

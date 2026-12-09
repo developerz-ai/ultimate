@@ -12,7 +12,7 @@ import type { IslandChunk, SharedChunk } from './island-bundle';
 import { inputFiles } from './island-cache-inputs';
 import { describeBuildError, stableChunk, stripDebugId } from './island-identity';
 import { frameworkDedupePlugins } from './island-package-dedupe';
-import { solidDedupePlugin } from './island-solid-dedupe';
+import { nodeEnv, solidDedupePlugin } from './island-solid-dedupe';
 
 /**
  * The specifiers the vendor answers. A subpath (`solid-js/internal`, `@solidjs/web/storage`) stays
@@ -61,15 +61,19 @@ export interface VendorChunk {
 /** The vendor a build's islands import — built at most once per `buildIslands` call. */
 export type Vendors = () => Promise<VendorChunk>;
 
-export function vendorBuilder(root: string, basePath: string): Vendors {
+export function vendorBuilder(root: string, basePath: string, development = false): Vendors {
   let built: Promise<VendorChunk> | undefined;
   return () => {
-    built ??= buildVendor(root, basePath);
+    built ??= buildVendor(root, basePath, development);
     return built;
   };
 }
 
-async function buildVendor(root: string, basePath: string): Promise<VendorChunk> {
+async function buildVendor(
+  root: string,
+  basePath: string,
+  development: boolean,
+): Promise<VendorChunk> {
   let built: Awaited<ReturnType<typeof Bun.build>>;
   try {
     built = await Bun.build({
@@ -79,9 +83,13 @@ async function buildVendor(root: string, basePath: string): Promise<VendorChunk>
       format: 'esm',
       minify: true,
       // The app's one Solid copy (`island-solid-dedupe.ts`) — the copy every island was built
-      // against before this file existed — under `island-bundle.ts`'s production `define`.
-      plugins: [vendorEntryPlugin(), solidDedupePlugin(root), ...frameworkDedupePlugins(root)],
-      define: { 'process.env.NODE_ENV': '"production"' },
+      // against before this file existed — under the same build `island-bundle.ts` defines.
+      plugins: [
+        vendorEntryPlugin(),
+        solidDedupePlugin(root, development),
+        ...frameworkDedupePlugins(root),
+      ],
+      define: { 'process.env.NODE_ENV': nodeEnv(development) },
       metafile: true,
     });
   } catch (error) {

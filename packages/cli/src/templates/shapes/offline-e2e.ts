@@ -89,6 +89,11 @@ e2eTest(
         title.dispatchEvent(new Event('input', { bubbles: true }));
         price.value = '3.50';
         price.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      });
+      // The click in a turn of its own, as a reader's is: Solid 2 lands a signal write on the next
+      // microtask, so a submit in the same turn as the typing read the fields still empty.
+      await page.evaluate(() => {
         document.querySelector<HTMLButtonElement>('[data-x-island] form button')?.click();
         return true;
       });

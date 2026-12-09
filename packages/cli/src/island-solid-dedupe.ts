@@ -32,12 +32,17 @@ export function solidPackage(specifier: string): string | undefined {
 
 /**
  * The conditions an island is built under, in the order they are tried: `browser` because the
- * chunk runs there, `import` because it is ESM, `default` as the map's own fallback. NOT
- * `development` — `island-bundle.ts` defines `process.env.NODE_ENV` as `"production"` for the
- * same reason, and solid nests `development` INSIDE `browser`, so walking without it is what
- * selects `dist/solid.js` over `dist/dev.js`.
+ * chunk runs there, `import` because it is ESM, `default` as the map's own fallback. `development`
+ * only for a development build (`BuildIslandsOptions.development`) — solid nests it INSIDE
+ * `browser`, so walking without it is what selects `dist/solid.js` over `dist/solid.dev.js`.
  */
 const BROWSER_CONDITIONS: readonly string[] = ['browser', 'import', 'default'];
+const DEVELOPMENT_CONDITIONS: readonly string[] = ['development', ...BROWSER_CONDITIONS];
+
+/** `process.env.NODE_ENV` as an island build defines it: the same answer the conditions give. */
+export function nodeEnv(development: boolean): string {
+  return development ? '"development"' : '"production"';
+}
 
 /** `solid-js` → `.`, `solid-js/internal` → `./internal`: the key the package's `exports` map uses. */
 export function solidSubpath(specifier: string): string {
@@ -52,12 +57,13 @@ export function solidSubpath(specifier: string): string {
  * `require`, `types`, `development`) is skipped. `undefined` when nothing matched, and the
  * caller then leaves the specifier to Bun's own resolver rather than guessing.
  */
-export function conditionTarget(entry: unknown): string | undefined {
+export function conditionTarget(entry: unknown, development = false): string | undefined {
   if (typeof entry === 'string') return entry;
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return undefined;
+  const conditions = development ? DEVELOPMENT_CONDITIONS : BROWSER_CONDITIONS;
   for (const [condition, nested] of Object.entries(entry)) {
-    if (!BROWSER_CONDITIONS.includes(condition)) continue;
-    const target = conditionTarget(nested);
+    if (!conditions.includes(condition)) continue;
+    const target = conditionTarget(nested, development);
     if (target !== undefined) return target;
   }
   return undefined;
@@ -89,14 +95,18 @@ export async function resolveAppSolid(root: string, name = 'solid-js'): Promise<
 }
 
 /** Where `specifier` lands in the app's own copy, or `undefined` to leave it to Bun. */
-export function appSolidPath(solid: AppSolid, specifier: string): string | undefined {
+export function appSolidPath(
+  solid: AppSolid,
+  specifier: string,
+  development = false,
+): string | undefined {
   if (solidPackage(specifier) !== solid.name) return undefined;
   const exports = solid.exports;
   if (exports === null || typeof exports !== 'object') return undefined;
   const entry = Object.hasOwn(exports, solidSubpath(specifier))
     ? (exports as Record<string, unknown>)[solidSubpath(specifier)]
     : undefined;
-  const target = conditionTarget(entry);
+  const target = conditionTarget(entry, development);
   return target === undefined ? undefined : join(solid.dir, target);
 }
 
@@ -105,7 +115,7 @@ export function appSolidPath(solid: AppSolid, specifier: string): string | undef
  * and style plugins do. Resolved once per package per build and cached: each map is read from disk
  * at most one time however many modules import solid.
  */
-export function solidDedupePlugin(root: string): BunPlugin {
+export function solidDedupePlugin(root: string, development = false): BunPlugin {
   const apps = new Map<string, Promise<AppSolid | null>>();
   return {
     name: 'ultimate-solid-dedupe',
@@ -120,7 +130,7 @@ export function solidDedupePlugin(root: string): BunPlugin {
         }
         const solid = await app;
         if (solid === null) return undefined;
-        const path = appSolidPath(solid, args.path);
+        const path = appSolidPath(solid, args.path, development);
         return path === undefined ? undefined : { path };
       });
     },

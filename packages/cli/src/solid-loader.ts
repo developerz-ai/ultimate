@@ -10,6 +10,27 @@ import { contentHash } from '@ultimat3/render/server';
 import type { BunPlugin } from 'bun';
 import { IslandBuildFailedError } from './errors';
 
+/** The two packages whose code an island's bytes are: the compiler and the Babel that runs it. */
+const COMPILER_PACKAGES = ['@solidjs/babel-plugin', '@babel/core'] as const;
+let compilerIdentity: Promise<string> | undefined;
+
+/**
+ * The compiler every island goes through, by name and INSTALLED version — read off the two
+ * manifests, which loads nothing of Babel. Part of the island cache key (`island-group-cache.ts`):
+ * the framework's version alone held across an in-repo compiler swap, and the cache served the old
+ * compiler's islands, every event handler dead, until it was deleted by hand.
+ */
+export function islandCompiler(): Promise<string> {
+  compilerIdentity ??= Promise.all(
+    COMPILER_PACKAGES.map(async (name) => {
+      const manifest = Bun.resolveSync(`${name}/package.json`, import.meta.dir);
+      const { version } = (await Bun.file(manifest).json()) as { readonly version?: unknown };
+      return `${name}@${String(version)}`;
+    }),
+  ).then((each) => each.join(' '));
+  return compilerIdentity;
+}
+
 /**
  * Each is the plugin's own default, said here so a default that moves cannot silently change what
  * every island compiles to. `generate: 'dom'` because an island runs in a browser and nowhere else; `hydratable: false`

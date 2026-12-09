@@ -12,6 +12,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import { BulkBar, type SelectionMatching } from './BulkBar';
+import { ownedRef, type RefCleanup } from './owned-ref';
 import {
   NO_SELECTION,
   pageState,
@@ -195,9 +196,9 @@ export function selectionControls<Item>(
     boxes.get(target)?.focus();
   };
 
-  const track = (key: string, el: HTMLInputElement): void => {
+  const track = (key: string, el: HTMLInputElement, cleanup: RefCleanup): void => {
     boxes.set(key, el);
-    rt.onCleanup(() => {
+    cleanup(() => {
       if (boxes.get(key) === el) boxes.delete(key);
     });
   };
@@ -213,7 +214,7 @@ export function selectionControls<Item>(
         form={selection()?.form}
         checked={has(key)}
         aria-label={selection()?.label(item())}
-        ref={(el: HTMLInputElement) => track(key, el)}
+        ref={ownedRef(rt, (el: HTMLInputElement, cleanup) => track(key, el, cleanup))}
         onClick={callbacks ? (event: BoxClickEvent) => onClick(key, event) : undefined}
         onKeyDown={callbacks ? (event: BoxKeyEvent) => onKeyDown(key, event) : undefined}
       />
