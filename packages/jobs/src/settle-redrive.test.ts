@@ -172,7 +172,10 @@ describe('redriveLostSettles', () => {
       idempotencyKey: ({ orgId }) => `notify:${orgId}`,
       retry: { attempts: 1 },
       run: () => Promise.resolve(returned),
-      settleReplay: (result) => ({ at: result.at.toISOString() }),
+      settleReplay: {
+        schema: t.object({ at: t.string }),
+        project: (result) => ({ at: result.at.toISOString() }),
+      },
       onSettled: (settled) => {
         if (settled.outcome !== 'completed') return Promise.resolve();
         if (settled.redriven === true) redriven.push(settled.result);
@@ -193,15 +196,15 @@ describe('redriveLostSettles', () => {
 
   test('a returned null survives the re-drive as null, not as undefined', async () => {
     const clock = fakeClock();
-    const told: JobSettled<OrgInput, unknown, null>[] = [];
-    job<OrgInput, null, null>({
+    const told: JobSettled<OrgInput, unknown, JsonValue>[] = [];
+    job<OrgInput, null, JsonValue>({
       name: 'notifyOrg',
       tenant: 'none',
       input: passthrough,
       idempotencyKey: ({ orgId }) => `notify:${orgId}`,
       retry: { attempts: 1 },
       run: () => Promise.resolve(null),
-      settleReplay: (result) => result,
+      settleReplay: { schema: t.json(), project: (result) => result },
       onSettled: (settled) => {
         told.push(settled);
         return Promise.resolve();
@@ -232,7 +235,7 @@ describe('redriveLostSettles', () => {
         idempotencyKey: ({ orgId }) => `notify:${orgId}`,
         retry: { attempts: 1 },
         run: () => Promise.resolve(value),
-        settleReplay: (result) => result as JsonValue,
+        settleReplay: { schema: t.json(), project: (result) => result as JsonValue },
         async onSettled(settled) {
           if (settled.outcome === 'completed') told.push(settled.result);
         },
@@ -245,6 +248,39 @@ describe('redriveLostSettles', () => {
       expect(told).toEqual([value, undefined]);
     },
   );
+
+  test('a projection from an older schema does not reach the hook as the new type', async () => {
+    const clock = fakeClock();
+    const told: unknown[] = [];
+    job({
+      name: 'notifyOrg',
+      tenant: 'none',
+      input: passthrough,
+      idempotencyKey: ({ orgId }) => `notify:${orgId}`,
+      retry: { attempts: 1 },
+      run: () => Promise.resolve('two'),
+      settleReplay: {
+        schema: t.object({ rows: t.string }),
+        project: (rows) => ({ rows }),
+      },
+      async onSettled(settled) {
+        if (settled.outcome === 'completed' && settled.redriven === true) {
+          told.push(settled.result?.rows.trim());
+        }
+      },
+    });
+    const driver = memoryJobDriver({ clock });
+    const claimed = await claimOne(driver);
+    await driver.ack(claimed.id, {
+      workerId: 'w1',
+      claim: claimed.claim,
+      owesSettle: true,
+      settleResult: '{"rows":2}',
+    });
+    clock.advance(GRACE_MS);
+    expect(await redriveLostSettles({ driver, context })).toBe(1);
+    expect(told).toEqual([undefined]);
+  });
 
   test('a completed debt with obsolete input skips its hook and is cleared', async () => {
     const clock = fakeClock();

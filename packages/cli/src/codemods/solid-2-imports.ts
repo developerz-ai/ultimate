@@ -20,7 +20,13 @@ const MODULE_SOURCE = new Set([
 
 type SourceEdit = { readonly start: number; readonly end: number; readonly text: string };
 
-/** Lift JSX's imported name, with any local alias intact. */
+/** The source-side name of a named import or re-export. */
+function isJsxName(specifier: BabelNode): boolean {
+  const original = specifier.type === 'ExportSpecifier' ? specifier.local : specifier.imported;
+  return original?.name === 'JSX' || original?.value === 'JSX';
+}
+
+/** Lift JSX with its local import or public export name intact. */
 function liftJsx(source: string, node: BabelNode): SourceEdit | undefined {
   const { start, end, specifiers } = node;
   if (typeof start !== 'number' || typeof end !== 'number' || specifiers === undefined) {
@@ -29,8 +35,8 @@ function liftJsx(source: string, node: BabelNode): SourceEdit | undefined {
   const statement = source.slice(start, end);
   // Rebuilding a declaration with comments could detach them from their binding.
   if (stripComments(statement) !== statement) return undefined;
-  const jsx = specifiers.filter((specifier) => specifier.imported?.name === 'JSX');
-  const kept = specifiers.filter((specifier) => specifier.imported?.name !== 'JSX');
+  const jsx = specifiers.filter(isJsxName);
+  const kept = specifiers.filter((specifier) => !isJsxName(specifier));
   const names = (list: readonly BabelNode[]): string | undefined => {
     const bindings: string[] = [];
     for (const { start: from, end: to } of list) {
@@ -46,9 +52,10 @@ function liftJsx(source: string, node: BabelNode): SourceEdit | undefined {
     return undefined;
   }
   const quote = source[literalStart] === '"' ? '"' : "'";
+  const verb = node.type === 'ImportDeclaration' ? 'import' : 'export';
   const from =
-    keptNames === '' ? '' : `import type { ${keptNames} } from ${quote}solid-js${quote};\n`;
-  const text = `${from}import type { ${jsxNames} } from ${quote}@solidjs/web${quote};`;
+    keptNames === '' ? '' : `${verb} type { ${keptNames} } from ${quote}solid-js${quote};\n`;
+  const text = `${from}${verb} type { ${jsxNames} } from ${quote}@solidjs/web${quote};`;
   return { start, end, text };
 }
 
@@ -121,12 +128,13 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
       edits.push({ start: dep.start + 1, end: dep.end - 1, text: '@solidjs/web' });
     }
     if (
-      node.type !== 'ImportDeclaration' ||
+      (node.type !== 'ImportDeclaration' && node.type !== 'ExportNamedDeclaration') ||
       dep.value !== 'solid-js' ||
-      !node.specifiers?.some((one) => one.imported?.name === 'JSX')
+      !node.specifiers?.some(isJsxName)
     )
       return;
-    const edit = node.importKind === 'type' ? liftJsx(source, node) : undefined;
+    const edit =
+      node.importKind === 'type' || node.exportKind === 'type' ? liftJsx(source, node) : undefined;
     if (edit === undefined) manualJsx = true;
     else edits.push(edit);
   });
@@ -137,7 +145,7 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
             path,
             reason: !parsed
               ? 'could not parse Solid imports; move any solid-js/web imports and the JSX type to @solidjs/web'
-              : 'move the solid-js JSX type to a separate @solidjs/web type import, keeping its local name',
+              : 'move the solid-js JSX type to a separate @solidjs/web type import or export, preserving any rename',
           },
         ]
       : [];

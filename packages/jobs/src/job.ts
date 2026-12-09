@@ -89,7 +89,7 @@ interface JobOrigin {
 
 const origin = new WeakMap<object, JobOrigin>();
 
-export function job<I, R = unknown, Replay extends JsonValue = never>(
+export function job<I, R = unknown, Replay = never>(
   definition: JobDefinition<I, R, Replay>,
 ): JobHandle<I> {
   return declareJob(definition, false);
@@ -99,13 +99,13 @@ export function job<I, R = unknown, Replay extends JsonValue = never>(
  * `job()` for a factory over it (`purge()`, `backfill()`, …): `retry: undefined` is "declares
  * none", the app's default read when `handle.retry` is. Internal — not on the barrel.
  */
-export function factoryJob<I, R = unknown, Replay extends JsonValue = never>(
+export function factoryJob<I, R = unknown, Replay = never>(
   definition: FactoryJobDefinition<I, R, Replay>,
 ): JobHandle<I> {
   return declareJob(definition, true);
 }
 
-function declareJob<I, R, Replay extends JsonValue>(
+function declareJob<I, R, Replay>(
   definition: FactoryJobDefinition<I, R, Replay>,
   factory: boolean,
 ): JobHandle<I> {
@@ -190,6 +190,7 @@ function declareJob<I, R, Replay extends JsonValue>(
     `set a finite positive eventPoll on job("${name}") — "5s" or 5_000 — or omit the field for the 30s default`,
   );
 
+  const settleReplay = definition.settleReplay;
   const handle: JobHandle<I> = {
     kind: 'job',
     name,
@@ -239,9 +240,14 @@ function declareJob<I, R, Replay extends JsonValue>(
       return limiterGateFor(declared).run(handle.name, args.runId, () => definition.run(args));
     },
     declaresOnSettled: typeof definition.onSettled === 'function',
-    ...(definition.settleReplay === undefined
+    ...(settleReplay === undefined
       ? {}
-      : { settleReplay: (result: unknown) => definition.settleReplay?.(result as R) }),
+      : {
+          settleReplay: {
+            schema: settleReplay.schema,
+            project: (result: unknown) => settleReplay.project(result as R),
+          },
+        }),
     onSettled(settled: JobSettled<unknown, unknown, JsonValue>): Promise<void> {
       // The runner supplies the job's own parsed input, live result, or stored projection.
       return definition.onSettled?.(settled as JobSettled<I, R, Replay>) ?? Promise.resolve();

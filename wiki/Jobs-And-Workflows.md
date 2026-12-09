@@ -440,7 +440,10 @@ export const syncAccount = job({
     }
     return { rows: rows.length };
   },
-  settleReplay: ({ rows }) => ({ rows }),
+  settleReplay: {
+    schema: t.object({ rows: t.number }),
+    project: ({ rows }) => ({ rows }),
+  },
   // ONE hook for every ending, told at least once: `markAccountSynced` must be safe to repeat.
   async onSettled(settled) {
     if (settled.outcome === 'completed') {
@@ -456,7 +459,7 @@ export const syncAccount = job({
 
 | `onSettled` | Rule |
 |---|---|
-| `completed` | the body returned and the ack landed. The live hook receives its original `result` as `R`. On replay, `redriven: true` and `result` carries only the JSON selected by `settleReplay(result)` or `undefined`. Use a small projection without secrets. If the saved input no longer validates, the replay is reported without calling the hook |
+| `completed` | the body returned and the ack landed. The live hook receives its original `result` as `R`. On replay, `redriven: true` and `result` carries only the JSON selected by `settleReplay.project(result)`. The schema validates it both before storage and on replay. Handle `undefined` when it is missing or no longer validates. Select a small projection without secrets. If the saved input no longer validates, the replay is reported without calling the hook |
 | `dead-lettered` / `dropped` | failed for good; `dropped` is a job declaring `retry.deadLetter: false`. Carries `error` (the row's `lastError`), `code` (its `X_*` code, when it has one) and `input` — `undefined` when the stored payload no longer parses |
 | `refused` | `whenBusy: 'fail'` over a busy key. The body never ran; `code` is `X_JOB_KEY_BUSY` |
 | never called for | a retry, a suspension, a drain, a row cancelled or removed by a caller, a settle that did not land |

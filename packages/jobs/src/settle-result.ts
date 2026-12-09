@@ -1,10 +1,14 @@
 // The explicitly selected completion data kept with an onSettled debt. Validate the projection
-// before storing it so values JSON would silently change never reach the replay hook.
+// before storing it and again before replay, when the job's schema may have changed.
 
 import { logger } from '@ultimat3/core';
-import { type JsonValue, jsonSchema } from '@ultimat3/schema';
+import { type JsonValue, jsonSchema, parse, type StandardSchemaV1 } from '@ultimat3/schema';
+import type { JobReplayProjection } from './job-types';
 
 const replayValue = jsonSchema();
+
+const validated = (schema: StandardSchemaV1, value: unknown): JsonValue =>
+  parse(replayValue, parse(schema, value));
 
 /**
  * The text an ack stores after applying the job's projection. A failed projection or validation
@@ -12,14 +16,13 @@ const replayValue = jsonSchema();
  */
 export function encodeSettleResult(
   job: string,
-  project: (result: unknown) => unknown,
+  replay: JobReplayProjection<unknown, unknown>,
   result: unknown,
 ): string | undefined {
   try {
-    const projected = project(result);
+    const projected = replay.project(result);
     if (projected === undefined) return undefined;
-    const checked = replayValue.safeParse(projected);
-    if (checked.issues === undefined) return JSON.stringify(checked.value);
+    return JSON.stringify(validated(replay.schema, projected));
   } catch {
     // A projection can fail or expose a caller-supplied exception. Report the fixed reason below.
   }
@@ -28,15 +31,21 @@ export function encodeSettleResult(
 }
 
 /**
- * The JSON form of the value `encodeSettleResult` stored — `JSON.parse` yields nothing else — or
- * `undefined` when none was stored or it no longer parses.
+ * The stored projection as the current hook expects it, or `undefined` when it no longer fits.
  */
-export function decodeSettleResult(job: string, stored: string | undefined): JsonValue | undefined {
+export function decodeSettleResult(
+  job: string,
+  schema: StandardSchemaV1,
+  stored: string | undefined,
+): JsonValue | undefined {
   if (stored === undefined) return undefined;
   try {
-    return JSON.parse(stored) as JsonValue;
+    return validated(schema, JSON.parse(stored) as unknown);
   } catch {
-    logger.error('jobs.on-settled.result-unreadable', { job, error: 'invalid stored replay JSON' });
+    logger.error('jobs.on-settled.result-unreadable', {
+      job,
+      error: 'stored replay data did not match its schema',
+    });
     return undefined;
   }
 }

@@ -456,7 +456,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
   const owesSettle = handle.declaresOnSettled;
   const settleResult =
     owesSettle && handle.settleReplay !== undefined
-      ? encodeSettleResult(handle.name, (value) => handle.settleReplay?.(value), result)
+      ? encodeSettleResult(handle.name, handle.settleReplay, result)
       : undefined;
   try {
     acked = landed(

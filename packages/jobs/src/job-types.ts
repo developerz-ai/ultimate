@@ -57,7 +57,12 @@ export interface JobRunArgs<I> {
   readonly runId: string;
 }
 
-export interface JobDefinition<I, R = unknown, Replay extends JsonValue = never> {
+export interface JobReplayProjection<R, Replay> {
+  readonly schema: StandardSchemaV1<unknown, Replay>;
+  project(result: R): Replay | undefined;
+}
+
+export interface JobDefinition<I, R = unknown, Replay = never> {
   /**
    * Omit it: `defineApi({ jobs })` assigns the export name. Set it only to pin a queue key the
    * export name must not decide — a framework job like `mail.send`, or a name rows already carry.
@@ -150,9 +155,10 @@ export interface JobDefinition<I, R = unknown, Replay extends JsonValue = never>
   /**
    * Select the completion data safe to store for a replay. Omit to keep the result in memory
    * alone. Select only the replay's required data and exclude credentials and other private data.
-   * Return JSON values, converting dates to strings and omitting unavailable fields.
+   * Project JSON data, converting dates to strings. The schema also checks data from older runs
+   * before the current hook receives it.
    */
-  settleReplay?(result: R): Replay | undefined;
+  readonly settleReplay?: JobReplayProjection<R, Replay>;
   /**
    * How the run ENDED: `completed` with what `run` returned, `dead-lettered`, `dropped`
    * (`retry.deadLetter: false`) or `refused` (`whenBusy: 'fail'` over a busy key — the body never
@@ -242,7 +248,7 @@ export interface JobHandle<I = unknown> {
   /** Whether the definition declared `onSettled` — published by `describe()`. */
   readonly declaresOnSettled: boolean;
   /** The completion projection to store on behalf of `onSettled`. */
-  settleReplay?(result: unknown): JsonValue | undefined;
+  readonly settleReplay?: JobReplayProjection<unknown, unknown>;
   /**
    * The declared hook; a no-op when there is none. A method, for `tenantFor`'s variance reason,
    * and `unknown`-typed on both sides for the same one: the handle carries no result generic, so
@@ -279,7 +285,7 @@ export type AnyJobHandle = JobHandle<unknown>;
  * resolved when `handle.retry` is read (`retry-default.ts`). Internal: an app's `job()` states its
  * retry, and widening `JobDefinition.retry` itself is a public-API change.
  */
-export interface FactoryJobDefinition<I, R = unknown, Replay extends JsonValue = never>
+export interface FactoryJobDefinition<I, R = unknown, Replay = never>
   extends Omit<JobDefinition<I, R, Replay>, 'retry'> {
   readonly retry: RetryPolicy | undefined;
 }

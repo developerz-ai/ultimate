@@ -98,10 +98,11 @@ export function jobTool<TInput extends StandardSchemaV1 = StandardSchemaV1>(
   const into = resultShape?.properties;
   if (
     def.resultInput === undefined &&
+    jobShape !== undefined &&
     from !== undefined &&
     into !== undefined &&
     resultShape !== undefined &&
-    (Object.keys(from).some((key) => !Object.hasOwn(into, key)) ||
+    (requiredKeys(jobShape).some((key) => !Object.hasOwn(into, key)) ||
       requiredKeys(resultShape).some((key) => !Object.hasOwn(from, key)))
   ) {
     throw new McpJobToolInvalidError({

@@ -103,6 +103,28 @@ describe('codemod · solid-2-imports', () => {
     expect(app.files[path]).toContain(data);
   });
 
+  test('moves JSX from a barrel without changing the exported alias', async () => {
+    const path = 'packages/ui/src/index.ts';
+    const app = memoryCodemodApp({
+      [path]: "export type { Component, JSX as ViewJSX } from 'solid-js';\n",
+    });
+    expect(await codemod.run(app)).toEqual({ changed: [path], skipped: [] });
+    expect(app.files[path]).toBe(
+      "export type { Component } from 'solid-js';\nexport type { JSX as ViewJSX } from '@solidjs/web';\n",
+    );
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('reports an inline JSX type in a value re-export', async () => {
+    const path = 'packages/ui/src/index.ts';
+    const text = "export { createSignal, type JSX as ViewJSX } from 'solid-js';\n";
+    const app = memoryCodemodApp({ [path]: text });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain('@solidjs/web type import or export');
+    expect(app.files[path]).toBe(text);
+  });
+
   test('a type JSX beside values is reported, not split', async () => {
     const before = "import { For, type JSX } from 'solid-js';\n";
     const app = memoryCodemodApp({ 'apps/web/app/list.tsx': before });

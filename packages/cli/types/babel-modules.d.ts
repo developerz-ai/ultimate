@@ -34,6 +34,7 @@ declare module '@babel/core' {
     readonly imported?: BabelNode;
     readonly local?: BabelNode;
     readonly importKind?: string | null;
+    readonly exportKind?: string | null;
     readonly specifiers?: readonly BabelNode[];
   }
   export interface BabelPath {

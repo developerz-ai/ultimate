@@ -43,7 +43,7 @@ function settlementOf(row: JobRecord, handle: AnyJobHandle): Settlement {
     const result =
       handle.settleReplay === undefined
         ? undefined
-        : decodeSettleResult(row.name, row.settleResult);
+        : decodeSettleResult(row.name, handle.settleReplay.schema, row.settleResult);
     return { outcome: 'completed', result, redriven: true };
   }
   const error = row.lastError ?? '';

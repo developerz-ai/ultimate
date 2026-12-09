@@ -35,6 +35,24 @@ describe('unit · liftToError', () => {
     expect(result.skipped[0]?.reason).toContain('scripts/check-motion.ts');
   });
 
+  test.each([
+    ["import '@guards/raw-frame-loop';", { '@guards/*': ['guards/*'] }],
+    ["import '@alias';", { '@alias': ['./guards/raw-frame-loop.ts'] }],
+  ])('keeps the guard referenced through tsconfig paths: %s', async (source, paths) => {
+    const files = {
+      [SHIPPED_GUARD_CONFIG]: '{}',
+      [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
+      'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+      'scripts/check-motion.ts': source,
+      'tsconfig.json': '{"extends": "./config/aliases.json"}',
+      'config/aliases.json': JSON.stringify({ compilerOptions: { baseUrl: '..', paths } }),
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await lift(app);
+    expect(app.files).toEqual(files);
+    expect(result.skipped[0]?.reason).toContain('scripts/check-motion.ts');
+  });
+
   test('a legacy app retains the guard until built-ins can gate', async () => {
     const before = shippedGuardSource('raw-frame-loop') ?? '';
     const app = memoryCodemodApp({ [PATH]: before });

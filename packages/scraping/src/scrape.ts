@@ -22,7 +22,8 @@ import type {
   StepApi,
 } from '@ultimat3/jobs';
 import { DEFAULT_RETRY, job } from '@ultimat3/jobs';
-import type { StandardSchemaV1 } from '@ultimat3/schema';
+import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
+import { t } from '@ultimat3/schema';
 import type { StorageDriver } from '@ultimat3/storage';
 import type { ArtifactWriter } from './artifacts';
 import type { PromptHandler, ScrapeAuth } from './auth';
@@ -165,8 +166,19 @@ export type ScrapeSettled<I, Row> =
       readonly usage: ScrapeUsage | undefined;
     });
 
+const settleUsageSchema = t.object({
+  usage: t.object({
+    browserMs: t.number,
+    navigations: t.number,
+    httpRequests: t.number,
+    bytesIn: t.number,
+    promptsAnswered: t.number,
+    browserCost: t.money.optional(),
+  }),
+});
+
 /** Allow only known usage measurements into the durable settlement payload. */
-function settleUsage({ usage }: ScrapeReport<unknown>) {
+function settleUsage({ usage }: ScrapeReport<unknown>): InferOutput<typeof settleUsageSchema> {
   const { browserMs, navigations, httpRequests, bytesIn, promptsAnswered, browserCost } = usage;
   return {
     usage: {
@@ -177,7 +189,13 @@ function settleUsage({ usage }: ScrapeReport<unknown>) {
       promptsAnswered,
       ...(browserCost === undefined
         ? {}
-        : { browserCost: { currency: browserCost.currency, minor: browserCost.minor } }),
+        : {
+            browserCost: {
+              currency: browserCost.currency,
+              minor: browserCost.minor,
+              ...(browserCost.scale === undefined ? {} : { scale: browserCost.scale }),
+            },
+          }),
     },
   };
 }
@@ -243,7 +261,7 @@ export function scrape<I, Row>(definition: ScrapeDefinition<I, Row>): JobHandle<
     ...(onSettled === undefined
       ? {}
       : {
-          settleReplay: settleUsage,
+          settleReplay: { schema: settleUsageSchema, project: settleUsage },
           onSettled: (settled) => {
             // Read on EVERY ending, the completed one too: a run that failed an attempt and then
             // completed must not leave that attempt's counts behind in this process.

@@ -15,10 +15,10 @@ const report = { input: reportInput, as: () => Promise.resolve([]) } as unknown 
 let seq = 0;
 
 describe('jobTool() declaration', () => {
-  test('normalizing a value keeps the identity result input when the shapes agree', () => {
+  test('a jobInput can omit an optional job key and keep the identity result input', () => {
     const named = job({
       tenant: 'none',
-      input: t.object({ name: t.string }),
+      input: t.object({ name: t.string, memberId: t.string.optional() }),
       idempotencyKey: (input) => input.name,
       retry: { attempts: 1 },
       async run() {},

@@ -3,9 +3,6 @@
 // app's own cases or another file imports it (all kept, reported once); an edited copy loses only
 // its `warning` severity (`guards-lift-severity.ts`). An `error` or `off` row is the app's and stays.
 
-// why: Bun ships no path normaliser; an importer's relative specifier is resolved against its file.
-import { posix } from 'node:path';
-import { maskLiterals } from '@ultimat3/core';
 import {
   parseShippedConfig,
   SHIPPED_GUARD_CONFIG,
@@ -13,11 +10,11 @@ import {
   vendoredPath,
 } from '../guards-built-in';
 import { guardFormHash, sameText, shippedFormSeverity } from '../guards-vendored';
-import { scanAllImports } from '../import-scan';
 import { RELEASED_GUARD_TEST_FORMS } from '../templates/guard-released-forms';
 import { shippedGuardTest } from '../templates/scaffold-guards';
 import type { CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
+import { guardAliases, referencesGuard } from './guards-lift-imports';
 import { liftSeverity } from './guards-lift-severity';
 
 /** The rows file without these guards' `warning` rows; `undefined` when nothing moves. */
@@ -46,26 +43,15 @@ function shippedTest(name: string, test: string): boolean {
   return (known ?? []).some((released) => released === form);
 }
 
-/** An unreadable candidate mentioning the guard is kept for manual review. */
-function referencesGuard(path: string, source: string, target: string): boolean {
-  try {
-    return scanAllImports({ path, source }, maskLiterals(source)).some((specifier) => {
-      if (!specifier.startsWith('.')) return false;
-      const resolved = posix
-        .normalize(posix.join(posix.dirname(path), specifier))
-        .replace(/\.(?:[cm]?[jt]sx?)$/, '');
-      return resolved === target || resolved === `${target}.test`;
-    });
-  } catch {
-    return source.includes(target.split('/').at(-1) ?? target);
-  }
-}
-
 /**
  * Every app source besides the guard's own companions that imports `guards/<name>`.
  * Root scripts and tests can use the guard just like workspace source does.
  */
-async function importersOf(app: CodemodApp, name: string): Promise<readonly string[]> {
+async function importersOf(
+  app: CodemodApp,
+  name: string,
+  aliases: Awaited<ReturnType<typeof guardAliases>>,
+): Promise<readonly string[]> {
   const target = `guards/${name}`;
   const own = new Set([`${target}.ts`, `${target}.tsx`, `${target}.test.ts`, `${target}.test.tsx`]);
   const candidates = (await app.glob('**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}')).filter(
@@ -74,7 +60,7 @@ async function importersOf(app: CodemodApp, name: string): Promise<readonly stri
   const found: string[] = [];
   for (const path of [...new Set(candidates)].sort()) {
     const source = (await app.read(path)) ?? '';
-    if (referencesGuard(path, source, target)) found.push(path);
+    if (referencesGuard(path, source, target, aliases)) found.push(path);
   }
   return found;
 }
@@ -94,6 +80,7 @@ export const liftToError =
       changed.push(SHIPPED_GUARD_CONFIG);
     }
     const held = await app.glob('guards/*.{ts,tsx}');
+    let aliases: Awaited<ReturnType<typeof guardAliases>> | undefined;
     for (const name of guards) {
       const path = vendoredPath(held, name);
       const copy = path === undefined ? undefined : await app.read(path);
@@ -107,7 +94,11 @@ export const liftToError =
       const shipped = shippedFormSeverity(name, copy) !== undefined;
       const every = [path, ...tests.map(([testPath]) => testPath)].join(' ');
       const edited = tests.filter(([, test]) => !shippedTest(name, test));
-      const importers = shipped ? await importersOf(app, name) : [];
+      let importers: readonly string[] = [];
+      if (shipped) {
+        aliases ??= await guardAliases(app);
+        importers = await importersOf(app, name, aliases);
+      }
       // A shipped rule nothing else needs goes with its shipped tests; anything else keeps them all.
       if (shipped && builtInsGate && edited.length === 0 && importers.length === 0) {
         for (const doomed of [path, ...tests.map(([testPath]) => testPath)]) {

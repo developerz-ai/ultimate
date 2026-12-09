@@ -2017,7 +2017,10 @@ export const syncAccountWatched = job({
     progress(2, 2);
     return { rows: 2 };
   },
-  settleReplay: ({ rows }) => ({ rows }),
+  settleReplay: {
+    schema: t.object({ rows: t.number }),
+    project: ({ rows }) => ({ rows }),
+  },
   async onSettled(settled) {
     if (settled.input === undefined) return;
     // `redriven: true`: its worker died before the hook returned, so this may be the second
@@ -2058,10 +2061,10 @@ export const syncAccountWatched = job({
 | `result` | the live hook and `JobExecution.result` receive the body's original return. With `redriven: true`, the result is the optional `settleReplay` projection. Without a valid stored projection it is `undefined`. When the stored input no longer parses, the scheduler reports and clears the completed debt without calling the hook |
 | idempotency | every hook, a value-returning completion's included: any ending may be told twice — a re-drive after a crash, a retried try. Key the write on `jobId` / `runId` (an upsert, an idempotency key on the outbound call) so a second telling changes nothing. What needs the body's own live values is recorded by the BODY, inside a `step.run`; the hook is for a notification, a status column, a usage line |
 
-Declare `settleReplay` only for data the scheduler needs to deliver again. For example,
-`settleReplay: (result) => ({ receiptId: result.receiptId })` stores the receipt identifier and
-keeps the rest of the live result in memory. The projection must return JSON data or
-`undefined`. Convert a valid date explicitly, and exclude credentials and private fields.
+Declare `settleReplay.project` for the data the scheduler needs to deliver again. Its
+`schema` validates the projection before it is stored and validates older projections before
+the current hook receives them. The projection must return JSON data or `undefined`.
+Convert dates explicitly and exclude credentials and private fields.
 
 ## Introspection
 
