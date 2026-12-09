@@ -8,7 +8,9 @@ import { codemod } from './solid-2-offline-e2e';
 
 const today = (): string => {
   const file = offlineE2eFiles({ kebab: 'app' } as never).find((one) => one.path === WRITE_E2E);
-  if (file === undefined) expect.unreachable('the offline shape writes its write e2e');
+  if (file === undefined || typeof file.contents !== 'string') {
+    expect.unreachable('the offline shape writes its write e2e, as text');
+  }
   return file.contents;
 };
 
