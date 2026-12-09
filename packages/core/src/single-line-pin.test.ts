@@ -1,5 +1,4 @@
-// Pins `@ultimat3/schema`'s deliberate copies of two core declarations — `singleLine` and
-// `ERROR_DOCS_URL` — against core's own, and that the brand symbol is ONE declaration: schema's,
+// Pins `@ultimat3/schema`'s deliberate copy of core's `singleLine` against core's own, and that the brand symbol is ONE declaration: schema's,
 // which core imports.
 //
 // THIS IS THE HALF THE `core -> schema` EDGE DOES NOT FIX, which is why it is the one pin that
@@ -20,7 +19,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { SchemaError, ULTIMATE_ERROR_BRAND } from '@ultimat3/schema';
-import { ERROR_DOCS_URL } from './error-codes';
+import { errorDocsUrl } from './error-codes';
 import { isUltimateError, UltimateError } from './errors';
 
 /** Closes the sentence, then forges a whole framework line. */
@@ -78,13 +77,7 @@ describe('schema and core escape a hostile cause identically', () => {
     }
   });
 
-  /**
-   * `packages/schema/src/errors.ts` spells this URL out because it may not import core's
-   * `ERROR_DOCS_URL`, and its own doc-block said the pin for it "is NOT written yet" — so the one
-   * copy with no mechanical check was the one that decides where every schema refusal sends its
-   * reader. `wiki/` has no per-code anchor, so a wrong host here is a 404 and not a wrong section;
-   * `bun run dead-docs-host` already refuses `ultimate.dev`, and this refuses a drift to anything.
-   */
+  /** Schema owns `errorDocsUrl` and core re-exports it: the two classes cannot disagree. */
   test('both send a reader to the same docs URL, which was the copy nothing pinned', () => {
     const core = new UltimateError({ code: 'X_INVARIANT', cause: 'c', fix: 'x doctor --json' });
     const schema = new SchemaError({
@@ -92,8 +85,8 @@ describe('schema and core escape a hostile cause identically', () => {
       cause: 'c',
       fix: 'x doctor --json',
     });
-    expect(schema.docs).toBe(core.docs);
-    expect(core.docs).toBe(ERROR_DOCS_URL);
+    expect(schema.docs).toBe(errorDocsUrl(schema.code));
+    expect(core.docs).toBe(errorDocsUrl(core.code));
   });
 
   /**

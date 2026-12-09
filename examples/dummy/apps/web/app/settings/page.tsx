@@ -10,10 +10,10 @@
 import type { AppTheme } from '@postly/domain';
 import { SUPPORTED_LOCALES, SUPPORTED_ZONES, THEMES } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute, island } from '@ultimat3/render';
 import { DateTime, DescriptionList, Stack, Text, uiCatalog } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useActor } from '../../shared/actor';
 import { Layout, updateBannerIsland } from '../layout';
 import styles from './page.module.scss';
@@ -211,7 +211,15 @@ export const config = defineRoute({
   // route's declared `reserve` and sizes its loading skeleton to it. Raised 111.5kb → 112kb.
   // measured: 114843 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
   // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 112kb → 112.5kb.
-  budget: { js: '112.5kb' },
+  // measured: 115,362 B (2026-12-07; x build --target static) — why: main merged into next: main's
+  // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
+  // contracts every island that builds an error carries. Raised 112.5kb → 113kb.
+  // measured: 142,227 B (2026-12-08; x build --target static; was 115,362) — why: Solid 2
+  // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +26,865 B here. A
+  // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 113kb → 139kb.
+  // measured: 142,657 B (2026-12-09; bunx x build --target static; +430 B) — why: Solid 2
+  // review fixes for reactive locale and translator context. Raised 139kb → 140kb.
+  budget: { js: '140kb' },
   meta: ({ t }) => ({ title: t('app.settings.metaTitle'), robots: { index: false } }),
 });
 

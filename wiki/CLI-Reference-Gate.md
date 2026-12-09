@@ -67,7 +67,7 @@ below on `--workers` and batching describe 22.6 and earlier where they differ.
 | `localOnly` | `{ "<step>": "<why>" }` — steps a `CI` run leaves out, each why in a line and `data.localOnly`; run locally and by `--only`. An unknown step or empty why is a `manifest`-step problem |
 | `exercise` | `{ "unprovenMax"?: <0–1>, "statementsMax"?: <whole ≥ 1> }` — what the `exercise` step's pass may leave unproven, and statements per call (`X_EXERCISE_UNPROVEN_ABOVE_FLOOR`, `X_STATEMENTS_OVER_BUDGET`); absent, a warning → [`x exercise`](#x-exercise), `As of 31.16.0` |
 | `isolate` · `typecheckBin` · `agentsMdMaxBytes` | a fresh global per test file · the `tsc`-compatible binary · the `AGENTS.md` byte budget |
-| `strict` | `true`: each step the run selects runs a check or has a `skip` why, else red (`X_VERIFY_STRICT_UNRUN`). Otherwise a warning line and `data.unwaived` name the steps that ran none. `As of 2026-11-15`; the default flips to `true` on `next` |
+| `strict` | the default since 32.0.0, with or without the key (and with no `x.verify.json` at all): each step the run selects runs a check or has a `skip` why, else red (`X_VERIFY_STRICT_UNRUN`). `false` is the one written opt-out: a warning line and `data.unwaived` name the steps that ran none |
 | `skip` | `{ "<step>": "<why>" }` — why a step runs no check here: a gate step not in `steps`, a non-empty why. A why over a step that ran warns `drop its entry` |
 | `guardBaseline` | `{ "<guard>": n }` — a `guards/<guard>.ts` may still report `n` findings: up to `n` notices on `boundaries`, above it red (`X_GUARD_OVER_BASELINE`), below it red naming the lower number (`X_GUARD_BASELINE_STALE`): it only falls. A baseline for a removed guard is stale; a report-only guard (`severity: 'warning'`) is never judged |
 
@@ -235,7 +235,7 @@ $ x verify --json
   {"name":"budgets","ok":false,"durationMs":812,"skipped":false,"findings":[
     {"code":"X_BUDGET_EXCEEDED","cause":"/pricing ships 61.2kb of JS (minified, uncompressed) over a 40kb budget via site/pricing/page.tsx -> islands/post-form-04f75f18.js; charged: /islands/post-form-04f75f18.js 50123 B, inline scripts 855 B",
      "fix":"edit apps/web/site/pricing/page.tsx — set budget: { js: '62kb' } with // measured: 62682 B (x build --target static) — why: <the function it buys> directly above it, then x manifest (x.manifest.json carries the budget); or x routes --json for the chain and move the heavy import behind hydrate: 'interaction'",
-     "docs":"https://github.com/developerz-ai/ultimate/wiki/Error-Codes",
+     "docs":"https://ultimate.developerz.ai/errors/X_BUDGET_EXCEEDED/",
      "at":"apps/web/site/pricing/page.tsx",
      "meta":{"jsBytes":62682,"charged":[{"url":"/islands/post-form-04f75f18.js","bytes":50123}],"inlineJsBytes":855}}]}],
  "data":{"failed":["budgets"],"skipped":["e2e","contract-diff","roadmap"],"durationMs":11153}}

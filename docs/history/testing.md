@@ -487,3 +487,12 @@ holds both sides.
 `e2e-a11y-tabs.ts` audits every raw tab too: checked after each `goto`/`reload` and at the test's end
 from the preload's `afterEach`. The full AX tree is read only in `cdp-e2e-page.ts` (`FULL_AX_TREE`, a
 convention). Exceptions are `allowA11y([{ role, selector, because }])`, never a switch.
+
+## A Worker-backed promise is settled by hand
+
+Moved out of [`packages/testing/CLAUDE.md`](../../packages/testing/CLAUDE.md) for its size pin,
+`As of 2026-12-08`. Bun 1.4.4: once a test has awaited one Worker reply,
+`expect(p).rejects`/`.resolves` wait for the next one without ever delivering it, and the file
+hangs until killed (an image transform runs on core's raster Worker). So the promise is settled
+by hand — `expect(await p.then(() => 'passed', () => 'refused')).toBe('refused')`. Repro and fix:
+`image-transform-conformance.test.ts`.

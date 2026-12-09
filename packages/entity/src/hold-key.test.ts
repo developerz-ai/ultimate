@@ -62,7 +62,7 @@ describe('unit · postgres · what holdKey sends', () => {
       inOrg(() =>
         withTransaction(async () => {
           await db().things.holdKey('k');
-          await db().things.deleteWhere({ label: 'x' });
+          await db().things.where({ label: 'x' }).deleteAll();
         }),
       ),
     );
@@ -74,7 +74,7 @@ describe('unit · postgres · what holdKey sends', () => {
     const sent = await recorded(() =>
       inOrg(() =>
         withTransaction(() =>
-          db().things.lockKey('k', () => db().things.deleteWhere({ label: 'x' })),
+          db().things.lockKey('k', () => db().things.where({ label: 'x' }).deleteAll()),
         ),
       ),
     );

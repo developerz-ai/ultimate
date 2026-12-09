@@ -3,7 +3,7 @@
 // `defineAppMcp({ confirmations })` refuses that at boot for its own server; this is every other layout.
 
 import { gatedToolNames, knownToolNames, listActions } from '@ultimat3/action';
-import { ERROR_DOCS_URL, isMcpExposed } from '@ultimat3/core';
+import { errorDocsUrl, isMcpExposed } from '@ultimat3/core';
 import { listQueries } from '@ultimat3/query';
 import { loadApp } from './app-load';
 import type { AppLoader } from './app-permissions';
@@ -29,6 +29,6 @@ export async function unknownToolGateFindings(
       code: 'X_MCP_CONFIRMATION_TOOL_UNKNOWN',
       cause: `mcpConfirmations({ tools }) names ${name}, which no exposed action, exposed query, MCP tool or in-process tool answers to, so the gate holds nothing and the tool it meant runs unconfirmed`,
       fix: `mcpConfirmations({ tools: [...] })   # name tools this app declares: ${shown}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_MCP_CONFIRMATION_TOOL_UNKNOWN'),
     }));
 }

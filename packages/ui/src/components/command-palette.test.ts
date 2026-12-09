@@ -52,7 +52,7 @@ describe('CommandPalette', () => {
     const nodes = renderNodes(CommandPalette, { ...base, open: true, activeId: 'settings' });
     const buttons = byTag(nodes, 'button');
     expect(buttons).toHaveLength(2);
-    expect(buttons.map((b) => b.props['tabIndex'])).toEqual([-1, 0]);
+    expect(buttons.map((b) => b.props['tabindex'])).toEqual([-1, 0]);
     expect(withAttr(nodes, 'data-active', 'true')).toHaveLength(1);
   });
 

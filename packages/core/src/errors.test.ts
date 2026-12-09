@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   describeErrorCode,
-  ERROR_DOCS_URL,
   errorCodeSnapshot,
+  errorDocsUrl,
   hasErrorCode,
   listErrorCodes,
   registerErrorCodes,
@@ -28,7 +28,10 @@ afterAll(restoreRegistry);
 describe('UltimateError', () => {
   test('renders the contract 3-line format with aligned labels', () => {
     resetErrorCodes();
-    registerErrorCodes({ X_DB_DRIFT: { title: 'schema differs from migrations' } });
+    registerErrorCodes(
+      { X_DB_DRIFT: { title: 'schema differs from migrations' } },
+      { owner: 'framework' },
+    );
     const error = new UltimateError({
       code: 'X_DB_DRIFT',
       cause: 'table "posts" has column "publish_at" not present in any migration',
@@ -43,7 +46,9 @@ describe('UltimateError', () => {
       ].join('\n'),
     );
     expect(error.format().split('\n')).toHaveLength(3);
-    expect(error.format({ docs: true }).split('\n')[3]).toBe(`  docs:  ${ERROR_DOCS_URL}`);
+    expect(error.format({ docs: true }).split('\n')[3]).toBe(
+      `  docs:  ${errorDocsUrl('X_DB_DRIFT')}`,
+    );
     resetErrorCodes();
   });
 
@@ -57,7 +62,7 @@ describe('UltimateError', () => {
 
     expect(json['code']).toBe('X_CONFIG_INVALID');
     expect(json['title']).toBe('app.config.ts is invalid');
-    expect(json['docs']).toBe(ERROR_DOCS_URL);
+    expect(json['docs']).toBe('https://ultimate.developerz.ai/errors/X_CONFIG_INVALID/');
     expect(json['cause']).toBe('defaultLocale "de" is not in locales');
     expect(json['fix']).toBe('edit app.config.ts');
     expect(json['meta']).toEqual({ field: 'defaultLocale' });

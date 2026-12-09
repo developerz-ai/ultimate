@@ -268,7 +268,7 @@ describe('unit · the repo gate is the CLI gate', () => {
   test('the root tsconfig tells the runtime which JSX runtime this repo uses', async () => {
     const options = field(await readJson(join(repoRoot(), 'tsconfig.json')), 'compilerOptions');
     expect(field(options, 'jsx')).toBe('preserve');
-    expect(field(options, 'jsxImportSource')).toBe('solid-js');
+    expect(field(options, 'jsxImportSource')).toBe('@solidjs/web');
   });
 
   /**

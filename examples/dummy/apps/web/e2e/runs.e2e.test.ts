@@ -66,6 +66,18 @@ const runState = `(document.querySelector('[data-role="run"]')?.dataset.state ??
 const eventKinds = `[...document.querySelectorAll('[data-role="run-events"] li')].map((row) => row.querySelector('[data-kind]').dataset.kind).join(',')`;
 const eventSeqs = `[...document.querySelectorAll('[data-role="run-events"] li')].map((row) => row.dataset.key).join(',')`;
 
+/** The created-range calendar's control, inside the run console island. */
+const CALENDAR = '[data-x-island*="run-console"] button[aria-haspopup="dialog"]';
+const calendarExpanded = `(document.querySelector('${CALENDAR}')?.getAttribute('aria-expanded') ?? '')`;
+/** `(pointer: fine)` answered as a desktop with a mouse answers it; every other query as before. */
+const FINE_POINTER = `(() => {
+  const real = window.matchMedia.bind(window);
+  window.matchMedia = (query) => query.includes('pointer: fine')
+    ? { matches: true, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }
+    : real(query);
+  return true;
+})()`;
+
 const act = async (tab: E2eTab, expression: string, what: string): Promise<void> => {
   if (!(await readFlag(tab, expression))) fail(`could not ${what}`);
 };
@@ -140,5 +152,32 @@ describe.skipIf(noBrowser)('the run console', () => {
       'what the run used',
     );
     expect(await readText(tab, eventSeqs)).toBe('1,2,3,4,5');
+  }, 60_000);
+  // A REAL press, never `el.click()`: Solid 2 runs the opening effect between the click's own
+  // listeners, so a layer that listens for an outside press on open can see the press that opened
+  // it and close at once — green under every script-dispatched click, broken under a person's.
+  test('a real click opens the created-range calendar, and it stays open', async () => {
+    // Headless Chrome has no fine pointer, so the picker would stay two native date fields: the
+    // page answers as a desktop's does, then soft-navigates so the island mounts again under it.
+    await tab.evaluate(FINE_POINTER);
+    await tab.evaluate(
+      `(() => { window.__landed = undefined; document.addEventListener('ultimate:navigated', () => { window.__landed = location.pathname; }, { once: true }); const a = document.createElement('a'); a.id = 'to-runs'; a.href = '/runs?calendar=1'; a.textContent = 'x'; document.querySelector('main').append(a); return true; })()`,
+    );
+    await tab.click('#to-runs');
+    await tab.waitFor(`window.__landed === '/runs'`, 'the soft navigation back to /runs');
+    await tab.waitFor(`document.querySelector('${CALENDAR}') !== null`, 'the calendar control');
+
+    await tab.pointerClick(CALENDAR);
+    await tab.waitFor(`${calendarExpanded} === 'true'`, 'the calendar to open');
+    // Two frames on: every listener of that click, and every effect it scheduled, has run.
+    await tab.evaluate(
+      'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))',
+    );
+    expect(await readText(tab, calendarExpanded)).toBe('true');
+    expect(await readFlag(tab, `document.querySelector('[role="dialog"][id]') !== null`)).toBe(
+      true,
+    );
+    await tab.press('Escape');
+    await tab.waitFor(`${calendarExpanded} === 'false'`, 'Escape to close it');
   }, 60_000);
 });

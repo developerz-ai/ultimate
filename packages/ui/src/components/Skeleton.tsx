@@ -1,8 +1,8 @@
 // Loading placeholder. Sized by the caller so the real content lands in the same
 // box — a skeleton that changes size on load is just a slower layout shift.
 
+import type { JSX } from '@solidjs/web';
 import { finiteCount } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import styles from './Skeleton.module.scss';
 

@@ -2,7 +2,7 @@
 // real combobox in every engine — typing, filtering, keyboard and mobile are the platform's, and
 // the field still works with scripting off. `onFilter` is the debounced enhancement on top.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool, useId } from '../a11y';
 import { cx } from '../cx';
 import { DEBOUNCE_DEFAULT_MS, debounce } from '../debounce';
@@ -55,9 +55,7 @@ export function Combobox(props: ComboboxProps): JSX.Element {
     (query: string) => props.onFilter?.(query),
     props.debounceMs ?? DEBOUNCE_DEFAULT_MS,
   );
-  rt.createEffect(() => {
-    rt.onCleanup(() => notify.cancel());
-  });
+  rt.onCleanup(() => notify.cancel());
 
   // One filter pass per change of query or options: the datalist, the status class and its count
   // all read it, and a plain function ran the O(n) pass once per read.

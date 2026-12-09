@@ -6,8 +6,8 @@
 import { join } from 'node:path';
 import {
   APP_CONFIG_FILE,
-  ERROR_DOCS_URL,
   endOfLiteral,
+  errorDocsUrl,
   maskLiterals,
   resolveRole,
   stripComments,
@@ -80,7 +80,7 @@ export function rowSecurityOffFindings(fact: RowSecurityOffFact): readonly Findi
       code: ROW_SECURITY_OFF,
       cause: `database.rowSecurity is off and ${fact.touches.length} raw sql statement(s) name tenant table(s) ${tables.join(', ')} — ${sites.join(', ')}: the repository's tenant scope does not reach a raw statement, so one missing tenant predicate reads every tenant's rows`,
       fix: `database: { rowSecurity: true }   # in defineConfig, ${APP_CONFIG_FILE}; then: x db gen "row security" --json && x db migrate --json && x doctor --json`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(ROW_SECURITY_OFF),
       at: APP_CONFIG_FILE,
     },
   ];

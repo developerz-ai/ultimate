@@ -69,28 +69,36 @@ interface Entry {
 
 /**
  * Everything a group's output depends on besides what it read: the group, how it is split, the
- * framework and Bun that build it, the shared environment (`environmentDigest`), and the realtime
- * answer the app gives (`null` for a group no island of which reaches realtime).
+ * framework, Bun and compiler (`islandCompiler`) that build it, which Solid build it carries, the
+ * shared environment (`environmentDigest`), and the realtime answer the app gives (`null` for a
+ * group no island of which reaches realtime).
  */
 export function groupKey(parts: {
   readonly group: readonly string[];
   readonly splitting: boolean;
   readonly environment: string;
   readonly persists: boolean | undefined;
+  /** `islandCompiler()`: the compiler and Babel, by installed version. */
+  readonly compiler: string;
   /** Solid as one shared output (`island-vendor.ts`): other bytes, so another entry. */
   readonly vendor?: boolean;
+  /** Solid's development build (`BuildIslandsOptions.development`): other bytes, another entry. */
+  readonly development?: boolean;
 }): string {
   return contentHash(
     JSON.stringify([
       FORMAT,
       frameworkVersion(),
       Bun.version,
+      // Not the framework's version: an in-repo swap of the compiler kept it (`islandCompiler`).
+      parts.compiler,
       parts.environment,
       parts.group,
       parts.splitting,
       parts.persists ?? null,
       // Appended only when on, so every entry written before the vendor existed keeps its key.
       ...(parts.vendor === true ? ['vendor-solid'] : []),
+      ...(parts.development === true ? ['solid-development'] : []),
     ]),
   );
 }

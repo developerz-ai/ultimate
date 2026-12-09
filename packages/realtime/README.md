@@ -100,7 +100,7 @@ class — stay on `.`.
 |---|---|---|
 | tier 1 | `./server` | `ChannelHub`, `PresenceRegistry`, `SyncSocket`, `SocketRegistry`; `publishChannelEvent` — a channel event from a job or an action, on the bus the boot installed; `subscribeChannelEvents`, `nextChannelEvent` — server code hearing one |
 | a bus driver | `./adapter` | `Transport` and its parts (`TransportHandler`, `TransportSet`, `TransportSetEntry`, `TransportSubscription`), the errors a driver throws (`TransportUnavailableError`, also on `.`; `TransportProtocolError`, only on this entry), and `installChannelTransport` — the boot's installer and `@ultimat3/testing`'s seam, on no other entry. The offline stores (`LocalStore` / `openLocalStore` / `pageLocalStore` / `memoryLocalStore()`, `QueueStore` / `memoryQueueStore()`, `RecordStoreOptions`, `SignalFactory`) are on `.`: no `runtime.ts` field takes one. An app hands its bus to `transport` in `apps/<app>/runtime.ts`, never to the installer |
-| tier 2 | `./server` | `LiveQueryRegistry`, its resume-cursor events `CursorDistrusted` / `CursorTrustOptions` (`onUnsignedCursor`, `onCursorRefused`), `memoryChangeFeed()`, `postgresChangeFeed()`, `selectChangeFeed`, `changeFeedReplicator`, `postgresAdvisoryLock()`, `matcherFor` |
+| tier 2 | `./server` | `LiveQueryRegistry`, its resume-cursor events `CursorDistrusted` / `CursorTrustOptions` (`onCursorRefused`), `memoryChangeFeed()`, `postgresChangeFeed()`, `selectChangeFeed`, `changeFeedReplicator`, `postgresAdvisoryLock()`, `matcherFor` |
 | replication | `./server` | `parsePgUrl`, `bunPgStream`, `entityRow`, `changeLsn`, `commitPositionOf` |
 | the in-process change source | `./server` | `startLiveReplicator` — a repository's own writes (core's `entity.row` / `entity.bulk` bus events, subscribed) as `ChangeEvent`s, for the embedded database `x dev` runs on (PGlite has no walsender). `ChangeEvent.table` is the entity's TABLE on it as on the WAL decoder and `recordPublisher`, so an `entity(name, { table })` reaches channels and live windows (25.0.0). Moved from `@ultimat3/testing`, which no longer re-exports it |
 | fanout | `./server` | `Transport`, `InProcessTransport`, `NatsTransport`, `selectTransport`, `subjectMatches` |
@@ -696,7 +696,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   not implement `position`/`onResume`, and every older replicator or node still gap — either roll
   order is safe; sync nodes first is what lets the replicator's own roll chain. Durable replay (JetStream) is a separate decision — retention,
   storage and replay window — and is deliberately not this mechanism.
-- **A bulk write re-reads only the windows over its entity.** `updateWhere`/`deleteWhere` name a
+- **A bulk write re-reads only the windows over its entity.** `updateAll`/`deleteAll` name a
   filter, not rows, so the in-process replicator calls `registry.invalidate(entity)`: windows whose
   shape reads that entity go stale and their subscribers desynced. The next change re-reads the
   window and re-snapshots every subscriber, whether or not that change matches the query. The
@@ -837,11 +837,16 @@ made it — a key already queued collapses as always, and nothing queued is ever
   | The cursor's `sig` | The resume | Counted as |
   |---|---|---|
   | this cursor's, for this subscriber | decided from the cursor, ids trusted — so a row really held and revoked while away is still withdrawn | — |
-  | present, and not this cursor's — edited ids or lsn, another subscriber's, another window's, a rotated secret, or a value that is no sig at all (kept by the decoder as a marker, never read as absent) | a **cold start**: one snapshot, nothing replayed | `registry.cursorsRefused`, `onCursorRefused` |
-  | absent — no `sig` key: a client built before the signature, or one that stripped its own | as before 2026-11, ids trusted | `registry.unsignedCursors`, `onUnsignedCursor` |
+  | present, and not this cursor's — edited ids or lsn, another subscriber's, a rotated secret, a node with a different secret, or a value that is no sig at all (kept by the decoder as a marker, never read as absent) | a **cold start**: one snapshot, nothing replayed | `registry.cursorsRefused`, `onCursorRefused` (`sig: 'mismatched'`) |
+  | absent — no `sig` key: a client built before 31.52.0, or one that stripped its own | a **cold start**, the same | `registry.cursorsRefused`, `onCursorRefused` (`sig: 'absent'`) |
 
-  The absent row is the gap that stays open on `main` and closes on `next`, where an unsigned
-  cursor cold-starts too; `unsignedCursors` counts resumes sending no `sig` (old builds, or tampering); at zero, none is left. The ids
+  Anything but a matching `sig` cold-starts (32.0.0, #1280): `ResumeReason` `'signature-mismatch'`,
+  and the event carries `reason` and `sig` but never the ids — they are the forgery. A different
+  window (`qid`) or a stale window cold-starts before the signature check. A cursor reaching the
+  check is verified before its lag is evaluated, so even an expired cursor can be counted.
+  Check fleet signing-secret consistency before interpreting a sustained `'mismatched'` rate
+  as tampering. Every `sync` node needs the same `ULTIMATE_CURSOR_SECRET`. A node with another
+  secret refuses every cursor its peers signed. The ids
   are never intersected with what the policy admits now — that is the fix that loses the withdraw.
   A subscriber's own OLDER cursor still verifies: it is a position it really held. Signing costs
   one keyed fingerprint per subscriber per patch frame (≈ 11 µs, measured 2026-11-27); the id
@@ -1032,7 +1037,7 @@ onRequest })` is the Bun client. Every rule (credential, caps, frame limit, beat
 | `device-hooks.ts` | `onOpen` / `onClose`, beside the socket path, one lane per socket |
 | `device-ledger.ts` | the open sockets in the bus's shared set, so a dead node's still close |
 | `device-bus.ts` | where a device is and how a request reaches it and comes back |
-| `device-wire.ts` | both hops' frames, the frame limit and `DEVICE_WIRE_VERSION` — the node's `hello` carries it as `v`, and an agent older than the node refuses with `X_DEVICE_WIRE_VERSION` (`DeviceWireVersionError`) rather than misread a frame |
+| `device-wire.ts` | both hops' frames, the frame limit and `DEVICE_WIRE_VERSION` — the node's `hello` carries it as `v`, and an agent older than the node — or meeting a hello with no `v`, never read as 1 — refuses with `X_DEVICE_WIRE_VERSION` (`DeviceWireVersionError`) rather than misread a frame |
 | `device-agent.ts` | the device's half, on Bun |
 | `device-errors.ts` | its refusals |
 | `device-declarer.ts` | the file that called `deviceSocket()`, so `x dev` refuses another module taking a path |

@@ -1,9 +1,9 @@
 // Scope tabs, as links: each tab is the list's URL under that scope, with the filters and the
 // sort kept. A count is drawn only on the tabs that asked for one — the page read exactly those.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Badge } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './admin.module.scss';
 import type { AdminResource } from './resource';
 import type { AdminScope } from './resource-list';

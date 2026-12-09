@@ -16,13 +16,14 @@
  * reaches this markup by tag, from the `.editor` wrapper the page renders around it.
  */
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import type { CatalogSubset } from '@ultimat3/i18n/subset';
 import { subsetTranslator } from '@ultimat3/i18n/subset';
 import { subscribeToPush } from '@ultimat3/pwa/client';
 import { mountOver } from '@ultimat3/render/client';
 import type { SearchableOption } from '@ultimat3/ui';
 import { Radio, SearchableSelect, setSolidRuntime, UiProvider } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
@@ -30,10 +31,12 @@ import {
   createRoot,
   createSignal,
   For,
+  getOwner,
   onCleanup,
+  runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import type { Api } from '../../api';
 import { browserClient } from '../../shared/browser-client';
 import { pushStatus } from './push-status';
@@ -127,8 +130,7 @@ function Preferences(props: SettingsProps): JSX.Element {
    * head script and the OS decide again, which is why this is an attribute write rather than a
    * value passed down a provider — a provider can only ever set one.
    */
-  createEffect(() => {
-    const next = theme();
+  createEffect(theme, (next) => {
     if (next === 'system') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = next;
   });
@@ -269,6 +271,9 @@ export function mount(el: HTMLElement, props: SettingsProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
+    untrack,
   });
   // Returned: the router calls it when it swaps this page out, so every effect this island
   // registered — a socket read, a page-wide hotkey — ends with the page that drew it.

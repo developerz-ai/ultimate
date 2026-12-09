@@ -10,7 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { AGENTS_MD_MAX_BYTES } from '@ultimat3/manifest';
 import { fixProblem } from './error-contract';
 import { explainErrorCode } from './mcp-errors';
@@ -187,7 +187,7 @@ describe('unit · the suite floor', () => {
       expect(finding.code).toBe('X_VERIFY_SUITE_VANISHED');
       expect(finding.cause).toContain('job');
       expect(finding.fix).toContain(VERIFY_FLOOR_FILE);
-      expect(finding.docs).toBe(ERROR_DOCS_URL);
+      expect(finding.docs).toBe(errorDocsUrl(finding.code));
     });
 
     // "Runnable as written" is decided against this build, not by shape: everything before the `#`
@@ -434,9 +434,17 @@ describe('strict: every step runs, or carries a written why', () => {
     expect(judgeUnrun(excused, 'e2e', 'r', false)).toEqual([]);
   });
 
-  test('not strict: a missing step is never red — the run warns instead', () => {
-    expect(judgeUnrun(parse('{"steps":[]}'), 'e2e', 'r', false)).toEqual([]);
-    expect(judgeUnrun(undefined, 'e2e', 'r', false)).toEqual([]);
+  // 32.0.0: strict is the default — no floor, and a floor silent on the key, are strict.
+  test('strict by default: a missing step is red with no floor or no key', () => {
+    for (const floor of [parse('{"steps":[]}'), undefined]) {
+      expect(judgeUnrun(floor, 'e2e', 'r', false).map((one) => one.code)).toEqual([
+        'X_VERIFY_STRICT_UNRUN',
+      ]);
+    }
+  });
+
+  test('"strict": false is the opt-out: a missing step is never red — the run warns instead', () => {
+    expect(judgeUnrun(parse('{"steps":[],"strict":false}'), 'e2e', 'r', false)).toEqual([]);
   });
 
   test('strict never judges a step the floor requires twice: that is the vanished suite', () => {
@@ -447,6 +455,7 @@ describe('strict: every step runs, or carries a written why', () => {
   test('a strict fix runs verbatim: a shipped command first, the edit behind the #', () => {
     const fix = strictUnrunFinding('live', 'r').fix;
     expect(fix.startsWith('x verify --only live --json')).toBe(true);
+    expect(fix).toContain('{ "steps": [], "skip": { "live": "<why>" } }');
     expect(fixProblem(fix)).toBeUndefined();
   });
 

@@ -32,9 +32,16 @@ describe('finished · gate-whole', () => {
     expect(row.findings[0]?.fix).toStartWith('edit apps/one/x.verify.json:1 — ');
   });
 
-  test('a floor that is not strict, or not readable, is red', () => {
-    expect(gateRow([app({ floor: { ...whole, strict: false } })], STEPS).verdict).toBe('red');
+  test('a floor that opts out of strict, or is not readable, is red', () => {
+    const optOut = gateRow([app({ floor: { ...whole, strict: false } })], STEPS);
+    expect(optOut.verdict).toBe('red');
+    expect(optOut.findings[0]?.fix).toContain('delete "strict": false');
     expect(gateRow([app({ floor: undefined })], STEPS).verdict).toBe('red');
+  });
+
+  test('a floor silent on strict is strict: x verify defaults to it since major 32', () => {
+    const { strict: _strict, ...silent } = whole;
+    expect(gateRow([app({ floor: silent })], STEPS).verdict).toBe('green');
   });
 
   test('no tracked app at all is red, never a vacuous green', () => {

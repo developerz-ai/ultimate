@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { CoreErrorCode } from '../core-error-codes';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '../error-codes';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '../error-codes';
 import { UltimateError } from '../errors';
 import {
   ImageDecodeFailedError,
@@ -35,7 +35,7 @@ describe('registration', () => {
   });
 
   test.each(CODES)('%s has a docs URL', (code) => {
-    expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+    expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
   });
 });
 
@@ -93,7 +93,7 @@ describe('every image error', () => {
       title: 'the built-in image pipeline cannot read or write this format',
       cause: 'encoding webp is not built in',
       fix: 'request png or jpeg',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_IMAGE_UNSUPPORTED'),
     });
   });
 });

@@ -64,6 +64,10 @@ describe('unit · x doctor unfloored steps', () => {
     expect(rest).toEqual([]);
     expect(finding?.code).toBe(STEP_UNFLOORED);
     expect(finding?.fix.startsWith('x verify --only live,job --json')).toBe(true);
+    // Strict by default, a deleted suite already reds; the floor is what outlasts a waiver of it.
+    expect(finding?.cause).toBe(
+      'live, job apply to this app and x.verify.json "steps" does not hold them: a deleted suite reds the gate only while it stays strict — a "skip" why for the step or "strict": false turns it into skipped-and-green; floored, it is X_VERIFY_SUITE_VANISHED whatever else the file says',
+    );
     expect(unflooredStepFindings([])).toEqual([]);
     // The edit the fix names, applied: the floor holds both, and the probe is silent.
     await withFloor({ steps: ['live', 'job'] }, async (root) => {

@@ -1,8 +1,8 @@
 // A wrapper that leans toward the pointer. Off — not merely softer — for a coarse pointer, inside
 // a modal's focus trap, and whenever motion is not allowed; the angle never passes `TILT_MAX_DEG`.
 
+import type { JSX } from '@solidjs/web';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { browserHost } from '../effect-host';
 import styles from './Tilt.module.scss';
 import { TILT_BACKEND, tiltCap } from './tilt-view';

@@ -5,12 +5,14 @@
 // tree exists rather than during it.
 
 import { afterEach, describe, expect, test } from 'bun:test';
+import type { JSX } from '@solidjs/web';
 import { renderNodes } from '@ultimat3/core/render-nodes';
 import type { Locale, Translator } from '@ultimat3/i18n';
 import type { TimeZone } from '@ultimat3/time';
 import { UI_ERROR_CODES } from '../errors';
 import type { UiContextValue } from './context';
 import { UI_DEFAULT_CURRENCY, UI_DEFAULT_LOCALE, UI_DEFAULT_TIME_ZONE } from './context';
+import { INERT_SOLID_RUNTIME } from './inert-runtime';
 import { UiProvider } from './provider';
 import { clearSolidRuntime, setSolidRuntime } from './runtime-slot';
 import type { SolidContext, SolidRuntime } from './solid-adapter';
@@ -35,30 +37,21 @@ function harness(withDocument = true): Harness {
   const attributes: string[] = [];
 
   const runtime: SolidRuntime = {
-    createContext: <T>(defaultValue: T): SolidContext<T> => ({
-      id: Symbol('test.context'),
-      defaultValue,
-      Provider: (props: { value: T; children?: unknown }) => {
-        published.push(props.value as UiContextValue);
-        return props.children as never;
-      },
-    }),
-    useContext: <T>(context: SolidContext<T>): T => context.defaultValue,
-    createSignal: <T>(value: T) => {
-      let current = value;
-      return [
-        (): T => current,
-        (next: T): void => {
-          current = next;
+    ...INERT_SOLID_RUNTIME,
+    // Solid 2's context IS its provider component: the fake records the value it is handed.
+    createContext: <T>(defaultValue: T): SolidContext<T> =>
+      Object.assign(
+        (props: { value: T; children: JSX.Element }): JSX.Element => {
+          published.push(props.value as UiContextValue);
+          return props.children;
         },
-      ] as [() => T, (next: T) => void];
+        { id: Symbol('test.context'), defaultValue },
+      ),
+    createEffect: <T>(compute: () => T, apply: (value: T) => unknown): void => {
+      effects.push(() => {
+        apply(compute());
+      });
     },
-    createMemo: <T>(fn: () => T) => fn,
-    createEffect: (fn: () => void): void => {
-      effects.push(fn);
-    },
-    onCleanup: (): void => undefined,
-    createRoot: <T>(fn: (dispose: () => void) => T): T => fn(() => {}),
   };
 
   setSolidRuntime(runtime);
@@ -147,6 +140,30 @@ describe('UiProvider', () => {
       expect(h.published[0]?.currency).toBe('EUR');
       expect(h.published[0]?.timeZone).toBe('Europe/Berlin');
       expect(h.published[0]?.theme).toBe('dark');
+    } finally {
+      h.restore();
+    }
+  });
+
+  test('the published context follows locale and direction through one stable object', () => {
+    const h = harness();
+    let locale: Locale = 'en';
+    try {
+      renderNodes(UiProvider, {
+        get locale() {
+          return locale;
+        },
+        children: null,
+      });
+      const value = h.published[0];
+      if (value === undefined) expect.unreachable('expected the provider to publish a context');
+      expect([value.locale, value.dir, value.t.locale]).toEqual(['en', 'ltr', 'en']);
+
+      locale = 'ar' as Locale;
+      h.flush();
+      expect(h.published).toEqual([value]);
+      expect([value.locale, value.dir, value.t.locale]).toEqual(['ar', 'rtl', 'ar']);
+      expect(h.attributes).toEqual(['lang=ar', 'dir=rtl']);
     } finally {
       h.restore();
     }

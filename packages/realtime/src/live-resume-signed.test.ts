@@ -1,8 +1,8 @@
 // A resume trusts `cursor.ids` only as far as the server signed them (#1280). The ids are client
 // data, and `subscriber-gate.ts` reads them as "rows this subscriber holds": a forged id gets that
-// row's `delete` — its existence and the instant it went. A sig that does not match is a cold
-// start; a cursor with none is the legacy path, counted. And the designed case stays whole: a row
-// the subscriber really held, revoked while it was away, is still withdrawn.
+// row's `delete` — its existence and the instant it went. Anything but a matching sig — a forged
+// one, another's, or none at all — is a cold start, counted. And the designed case stays whole: a
+// row the subscriber really held, revoked while it was away, is still withdrawn.
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
@@ -57,7 +57,6 @@ const otherInput: JsonValue = { orgId: 'o1', tab: 'other' };
 function world(): {
   registry: LiveQueryRegistry;
   grants: Set<string>;
-  unsigned: unknown[];
   refused: unknown[];
 } {
   const grants = new Set<string>(['alice:p5']);
@@ -80,15 +79,13 @@ function world(): {
       };
     },
   };
-  const unsigned: unknown[] = [];
   const refused: unknown[] = [];
   const registry = new LiveQueryRegistry({
     source: new RingChangeBuffer(),
     clock,
-    onUnsignedCursor: (event) => unsigned.push(event),
     onCursorRefused: (event) => refused.push(event),
   }).register(liveFeed);
-  return { registry, grants, unsigned, refused };
+  return { registry, grants, refused };
 }
 
 function socketFor(id: string, who: Actor): { socket: SyncSocket; ws: FakeWs } {
@@ -195,7 +192,7 @@ describe('a signed cursor', () => {
   });
 
   test('resumes from the delta, counted nowhere, and is signed again where it lands', async () => {
-    const { registry, unsigned, refused } = world();
+    const { registry, refused } = world();
     const { cursor } = await aliceAway(registry);
     await registry.deliver(change('insert', { ...P1, id: 'p4' }, 2));
 
@@ -205,8 +202,8 @@ describe('a signed cursor', () => {
     expect([...seated]).toEqual(['p1', 'p5', 'p4']);
     expect(typeof frame.sig).toBe('string');
     expect(frame.sig).not.toBe(cursor.sig);
-    expect([registry.unsignedCursors, registry.cursorsRefused]).toEqual([0, 0]);
-    expect([unsigned, refused]).toEqual([[], []]);
+    expect(registry.cursorsRefused).toBe(0);
+    expect(refused).toEqual([]);
   });
 
   test('a row genuinely held, revoked while away, is still withdrawn', async () => {
@@ -251,7 +248,6 @@ describe('a cursor whose sig does not match cold-starts', () => {
     expect([...seated]).toEqual(['p1', 'p5']);
     expect([...frame.cursor.ids]).toEqual(['p1', 'p5']);
     expect(registry.cursorsRefused).toBe(1);
-    expect(registry.unsignedCursors).toBe(0);
     return ws;
   }
 
@@ -268,7 +264,15 @@ describe('a cursor whose sig does not match cold-starts', () => {
 
     expect(mentions(ws.frames, 'p2')).toEqual([]);
     expect(mentions(ws.frames, 'p6')).toEqual([]);
-    expect(refused).toEqual([{ qid: cursor.qid, sid: 'a2', actorId: 'alice' }]);
+    expect(refused).toEqual([
+      {
+        qid: cursor.qid,
+        sid: 'a2',
+        actorId: 'alice',
+        reason: 'signature-mismatch',
+        sig: 'mismatched',
+      },
+    ]);
   });
 
   test("another subscriber's cursor, replayed whole", async () => {
@@ -332,11 +336,11 @@ describe('a cursor whose sig does not match cold-starts', () => {
   });
 
   // Off the WIRE, where the hole was: the decoder dropped a malformed sig, and the cursor then
-  // took the unsigned path with its forged ids trusted.
+  // took the unsigned path with its forged ids trusted. A malformed sig is a mismatched one.
   test.each([['NOT-A-SIG!'], ['H1:AB:CD'], [''], ['x'.repeat(200)], [7], [null], [{}]])(
     'a malformed sig on a subscribe frame (%p) cold-starts and is counted refused',
     async (sig) => {
-      const { registry, unsigned } = world();
+      const { registry, refused } = world();
       const { cursor } = await aliceAway(registry);
       await registry.deliver(change('delete', P2, 2));
       const { sig: _own, ...bare } = cursor;
@@ -361,7 +365,7 @@ describe('a cursor whose sig does not match cold-starts', () => {
       const ws = await expectColdStart(registry, sent.target.cursor);
 
       expect(mentions(ws.frames, 'p2')).toEqual([]);
-      expect(unsigned).toEqual([]);
+      expect(refused).toEqual([expect.objectContaining({ sig: 'mismatched' })]);
     },
   );
 
@@ -372,28 +376,52 @@ describe('a cursor whose sig does not match cold-starts', () => {
   });
 });
 
-describe('a cursor with no sig', () => {
-  test('takes the legacy path — a delta — and is counted', async () => {
-    const { registry, unsigned } = world();
+describe('a cursor with no sig cold-starts', () => {
+  test('an honest cursor stripped of its sig gets a snapshot, not a delta, and is counted', async () => {
+    const { registry, refused } = world();
     const { cursor } = await aliceAway(registry);
-    const { sig: _dropped, ...legacy } = cursor;
+    const { sig: _dropped, ...stripped } = cursor;
     await registry.deliver(change('insert', { ...P1, id: 'p4' }, 2));
 
-    const { frame, seated } = await resumeAlice(registry, legacy);
+    const { frame, seated } = await resumeAlice(registry, stripped);
 
-    expect(frame.type).toBe('patch');
+    if (frame.type !== 'snapshot') return expect.unreachable(`resumed with a ${frame.type}`);
+    expect(frame.rows.map((row) => row.id)).toEqual(['p1', 'p5', 'p4']);
     expect([...seated]).toEqual(['p1', 'p5', 'p4']);
-    expect(registry.unsignedCursors).toBe(1);
-    expect(registry.cursorsRefused).toBe(0);
-    expect(unsigned).toEqual([{ qid: cursor.qid, sid: 'a2', actorId: 'alice' }]);
+    expect(cursorVerdict(frame.cursor, { sid: 'a2', actor: actor('alice') })).toBe('signed');
+    expect(registry.cursorsRefused).toBe(1);
+    expect(refused).toEqual([
+      { qid: cursor.qid, sid: 'a2', actorId: 'alice', reason: 'signature-mismatch', sig: 'absent' },
+    ]);
+  });
+
+  test('forged ids with no sig get no delete — not from the retained window, not later', async () => {
+    const { registry } = world();
+    const { cursor } = await aliceAway(registry);
+    const { sig: _dropped, ...stripped } = cursor;
+    await registry.deliver(change('delete', P2, 2));
+
+    const { frame, seated, ws } = await resumeAlice(registry, {
+      ...stripped,
+      ids: [...stripped.ids, 'p2', 'p6'],
+    });
+    await registry.deliver(change('insert', { ...P2, id: 'p6' }, 3));
+    await registry.deliver(change('delete', { ...P2, id: 'p6' }, 4));
+
+    // Today's leak first: the stripped cursor's forged ids were trusted, and p2's delete replayed.
+    expect(mentions([frame, ...ws.frames], 'p2')).toEqual([]);
+    expect(mentions([frame, ...ws.frames], 'p6')).toEqual([]);
+    if (frame.type !== 'snapshot') return expect.unreachable(`resumed with a ${frame.type}`);
+    expect([...seated]).toEqual(['p1', 'p5']);
   });
 
   test('a cursor for another window is a cold start before its sig is asked about', async () => {
-    const { registry } = world();
+    const { registry, refused } = world();
     const { cursor } = await aliceAway(registry);
     const { frame } = await resumeAlice(registry, { ...cursor, qid: 'not-this-window' });
     expect(frame.type).toBe('snapshot');
-    expect([registry.unsignedCursors, registry.cursorsRefused]).toEqual([0, 0]);
+    expect(registry.cursorsRefused).toBe(0);
+    expect(refused).toEqual([]);
   });
 });
 
@@ -455,7 +483,7 @@ describe('the client round trip', () => {
     });
 
     expect(resumed.frame.type).toBe('patch');
-    expect([registry.unsignedCursors, registry.cursorsRefused]).toEqual([0, 0]);
+    expect(registry.cursorsRefused).toBe(0);
     page.deliver(decode(JSON.stringify(resumed.frame)));
     expect(handle.cursor()?.sig).toBe(resumed.subscription.cursor.sig);
     expect([...(handle.cursor()?.ids ?? [])]).toEqual(['p1', 'p4', 'p7']);

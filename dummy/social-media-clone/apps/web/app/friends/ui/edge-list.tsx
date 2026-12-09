@@ -6,10 +6,10 @@
 // pinned solid-js@2.0.0-experimental.16 registers no server runtime, so rendering one throws
 // X_UI_RUNTIME_MISSING. A `Text` in the same slot says the same thing and survives SSR.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import type { Tone } from '@ultimat3/ui';
 import { Avatar, Badge, Card, Link, Section, Stack, Text } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { EdgeView } from '../screen';
 import { day } from './day';
 import styles from './edge-list.module.scss';

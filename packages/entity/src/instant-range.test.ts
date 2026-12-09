@@ -75,7 +75,9 @@ describe.each(drivers)('%s · an instant outside years 0001–9999', (_name, dri
     expect(await table.insert(row).catch(codeOf)).toBe('X_INVARIANT_VIOLATED');
     expect(await table.insertAll([row]).catch(codeOf)).toBe('X_INVARIANT_VIOLATED');
     expect(await table.update(ID, { at }).catch(codeOf)).toBe('X_INVARIANT_VIOLATED');
-    expect(await table.updateWhere({ id: ID }, { at }).catch(codeOf)).toBe('X_INVARIANT_VIOLATED');
+    expect(await table.where({ id: ID }).updateAll({ at }).catch(codeOf)).toBe(
+      'X_INVARIANT_VIOLATED',
+    );
     expect(
       await table.insert({ id: OTHER, label: 'out', at: FIRST, seen: [at] }).catch(codeOf),
     ).toBe('X_INVARIANT_VIOLATED');

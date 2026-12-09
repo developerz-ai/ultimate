@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
 import { LOCK_HEAVY_MARKER } from '@ultimat3/db';
+import { expectDocsLink } from './docs-link-fixture';
 import { checkLockHeavyMigrations } from './migration-lock-check';
 import { MIGRATIONS_DIR } from './migrations';
 
@@ -44,7 +44,7 @@ describe('unit · the lock-heavy rail', () => {
     expect(finding?.at).toBe(`${MIGRATIONS_DIR}/${NEW}.sql`);
     expect(finding?.cause).toContain('create index "runs_status_idx" on "runs" ("status")');
     expect(finding?.fix).toContain(LOCK_HEAVY_MARKER);
-    expect(finding?.docs).toBe(ERROR_DOCS_URL);
+    expectDocsLink(finding);
   });
 
   test('the marker clears the statement directly under it', async () => {

@@ -8,12 +8,17 @@ import { INERT_SOLID_RUNTIME } from './inert-runtime';
 const rt = INERT_SOLID_RUNTIME;
 
 describe('INERT_SOLID_RUNTIME', () => {
-  test('createEffect never runs the function it is given', () => {
-    let ran = false;
-    rt.createEffect(() => {
-      ran = true;
-    });
-    expect(ran).toBe(false);
+  test('createEffect runs neither its compute nor its apply', () => {
+    let ran = 0;
+    rt.createEffect(
+      () => {
+        ran += 1;
+      },
+      () => {
+        ran += 1;
+      },
+    );
+    expect(ran).toBe(0);
   });
 
   test('onCleanup never runs either — nothing was set up to tear down', () => {
@@ -29,11 +34,13 @@ describe('INERT_SOLID_RUNTIME', () => {
     expect(rt.useContext(context)).toBe('default');
   });
 
-  test('a Provider passes its children through and provides nothing', () => {
+  test('the context is its own provider: it passes its children through and provides nothing', () => {
     const context = rt.createContext('default');
     const children = { marker: true } as never;
-    expect(context.Provider({ value: 'provided', children })).toBe(children);
+    expect(context({ value: 'provided', children })).toBe(children);
     expect(rt.useContext(context)).toBe('default');
+    expect(context.defaultValue).toBe('default');
+    expect(typeof context.id).toBe('symbol');
   });
 
   test('createSignal round-trips a write, so a value derived during render reads back', () => {
@@ -41,6 +48,12 @@ describe('INERT_SOLID_RUNTIME', () => {
     expect(read()).toBe(1);
     write(2);
     expect(read()).toBe(2);
+  });
+
+  test("createSignal's setter takes Solid's updater form too", () => {
+    const [read, write] = rt.createSignal(1);
+    write((previous) => previous + 10);
+    expect(read()).toBe(11);
   });
 
   test('createRoot is the call itself: a server render has nothing to outlive', () => {

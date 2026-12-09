@@ -43,7 +43,7 @@
 
 // why: Bun ships no path-join primitive; the timings cache lives under the run's root.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { ISOLATED_ENV } from '@ultimat3/testing';
 import type { AffectedSelection } from './affected';
 import type { ExecResult, Runner } from './exec';
@@ -272,7 +272,7 @@ export const failureOf = (
     code: 'X_TEST_FAILED',
     cause: `${plan.type ?? 'test'} run exited ${code} across ${plan.workers} worker(s) (${files} file(s))${named}`,
     fix: reproduceFor(first === undefined ? plan : narrowedTo(plan, first)),
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_TEST_FAILED'),
   };
 };
 

@@ -20,22 +20,37 @@ const FILE = 'apps/web/site/drag.island.tsx';
 
 /** Three columns, `canDrop` refusing `done`; every `onMove` recorded; `__tick` a live update. */
 const ISLAND = `import {
-  createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
+  createContext,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  untrack,
+  useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { Board, SplitPane, setSolidRuntime, UiProvider } from '@ultimat3/ui';
 
 interface Card { id: string; title: string }
 const w = window as unknown as Record<string, unknown>;
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const moves: unknown[] = [];
   const sizes: number[] = [];
   w.__moves = moves;
   w.__sizes = sizes;
   const [cards, setCards] = createSignal<Card[]>([{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }]);
-  w.__tick = (title: string) => setCards([{ id: 'a', title }, { id: 'b', title: 'B' }]);
+  // Solid 2 lands writes at the next flush: the probe reads the tick (and the lift before it) in
+  // the same evaluation, so the tick flushes.
+  w.__tick = (title: string) => {
+    setCards([{ id: 'a', title }, { id: 'b', title: 'B' }]);
+    flush();
+  };
   render(
     () => (
       <UiProvider locale={document.documentElement.dir === 'rtl' ? 'ar' : 'en'}>
@@ -252,16 +267,25 @@ describe.skipIf(chrome === undefined && !required)('Board and SplitPane in a bro
       separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       const box = separator.parentElement.getBoundingClientRect();
       const r = separator.getBoundingClientRect();
+      // One task per event, as a person's input arrives: a script's back-to-back dispatches get no
+      // microtask checkpoint between them, and Solid 2 lands each handler's writes on one.
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
       const at = (x, type, buttons) => separator.dispatchEvent(new PointerEvent(type, {
         pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons,
         clientX: x, clientY: r.top + 5, bubbles: true, cancelable: true,
       }));
+      await settle();
       at(r.left + 2, 'pointerdown', 1);
+      await settle();
       at(box.left + box.width * 0.7, 'pointermove', 1);
+      await settle();
+      const during = separator.getAttribute('aria-valuenow');
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return JSON.stringify({ sizes: window.__sizes, now: separator.getAttribute('aria-valuenow') });
-    })()`)) as { sizes: number[]; now: string };
+      await settle();
+      return JSON.stringify({ sizes: window.__sizes, during, now: separator.getAttribute('aria-valuenow') });
+    })()`)) as { sizes: number[]; during: string; now: string };
       expect(sizes.sizes[0]).toBe(45);
+      expect(sizes.during).toBe('70');
       expect(sizes.sizes.at(-1)).toBe(45);
       expect(sizes.now).toBe('45');
     },

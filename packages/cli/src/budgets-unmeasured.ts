@@ -2,7 +2,7 @@
 // the static report's `unmeasured` entry — under the failure's own code when that code is the
 // instruction, as an actor edit when the measurement actor was refused, the report otherwise.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Finding } from './output';
 import type { UnmeasuredRoute } from './static-report';
 
@@ -53,11 +53,12 @@ const locatorOf = (file: string | undefined, url: string): Pick<Finding, 'at' | 
 });
 
 function ownCodeFinding(url: string, file: string | undefined, entry: UnmeasuredRoute): Finding {
+  const code = entry.code ?? 'X_BUDGET_UNMEASURED';
   return {
-    code: entry.code ?? 'X_BUDGET_UNMEASURED',
+    code,
     cause: entry.cause ?? entry.reason,
     fix: entry.fix ?? `x build --target static --json   # its "unmeasured" list has ${url}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl(code),
     ...locatorOf(file, url),
   };
 }
@@ -93,7 +94,7 @@ export function builtUnmeasuredFinding(
       cause: `${base}: rendered as ${actor}, it was refused ${refusalOf(entry)}`,
       // The paste: one declaration in the one file every build imports.
       fix: "defineMeasurementActor(() => userActor({ id: 'measure', orgId: '<an org your dev seed creates>', roles: ['<the role this page requires>'] }))   # in app.config.ts",
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_BUDGET_UNMEASURED'),
       ...locatorOf(file, url),
     };
   }
@@ -103,7 +104,7 @@ export function builtUnmeasuredFinding(
     // When a build already ran, the report is where the rest of the answer is — it names every
     // route it could not weigh, and why.
     fix: `x build --target static --json   # its "unmeasured" list says why ${url} could not be weighed`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_BUDGET_UNMEASURED'),
     ...locatorOf(file, url),
   };
 }

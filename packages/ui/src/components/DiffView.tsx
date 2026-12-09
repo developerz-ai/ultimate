@@ -2,7 +2,7 @@
 // word marks inside a changed pair, line numbers on each side. Unified below `md`, side by side
 // from it, by `@container`. Two texts or a unified patch — one parser to rows.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { DiffRow } from '../content/line-diff';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -52,8 +52,13 @@ const changeStarts = (pairs: readonly SidePair[], index: number): boolean =>
 export function DiffView(props: DiffViewProps): JSX.Element {
   const ui = useUi();
   const rt = solid();
-  const [enhanced, setEnhanced] = rt.createSignal(false);
-  rt.createEffect(() => setEnhanced(true));
+  const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(true);
+    },
+  );
   const rows = rt.createMemo(() =>
     diffViewRows({ old: props.old, new: props.new, patch: props.patch, maxLines: props.maxLines }),
   );

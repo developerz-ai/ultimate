@@ -5,6 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { repoUnboundedGuardFiles } from './guard-repo-unbounded';
+import { shippedGuardSource, shippedGuardSources } from './scaffold-guards';
 import { shippedGuardFindings, shippedGuardReport } from './shipped-guard-fixture';
 
 const REPO = 'apps/web/app/posts/repo.ts';
@@ -65,11 +66,12 @@ describe('unit · shipped guard · repo-unbounded', () => {
     expect(String(rule?.contents)).not.toContain('severity');
   });
 
-  test('the report-only form an existing app holds is still one template away', () => {
-    const rule = repoUnboundedGuardFiles('warning').find(
-      (file) => file.path === 'guards/repo-unbounded.ts',
-    );
-    expect(String(rule?.contents)).toContain("severity: 'warning',");
-    expect(String(rule?.contents)).toContain('REPORT ONLY');
+  // Major 32: the report-only form an app scaffolded before 31.23 held is no form at all — the
+  // template takes no severity, and only the gating text reads as current (`repo-unbounded-error`).
+  test('there is no report-only form: one template, and it is the only current text', () => {
+    expect(repoUnboundedGuardFiles.length).toBe(0);
+    const current = shippedGuardSource('repo-unbounded');
+    if (current === undefined) return expect.unreachable('repo-unbounded ships a current text');
+    expect(shippedGuardSources('repo-unbounded')).toEqual([current]);
   });
 });

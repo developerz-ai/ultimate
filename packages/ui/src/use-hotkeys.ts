@@ -166,10 +166,10 @@ export function watchHotkeys(host: HotkeyHost, fn: () => void, mac: boolean = is
 /** Bind `table` for this component's life. Inert on the server: a shortcut needs a keyboard. */
 export function useHotkeys(table: HotkeyTable): void {
   const rt = solid();
-  rt.createEffect(() => {
-    if (typeof document === 'undefined') return;
-    rt.onCleanup(registerHotkeys(document, table));
-  });
+  rt.createEffect(
+    () => undefined,
+    () => (typeof document === 'undefined' ? undefined : registerHotkeys(document, table)),
+  );
 }
 
 /** The page's merged rows, kept current — what `ShortcutSheet` lists. */
@@ -178,12 +178,19 @@ export function useHotkeyRows(): Accessor<{
   readonly mac: boolean;
 }> {
   const rt = solid();
-  const [rows, setRows] = rt.createSignal(hotkeyRowsOn({ addEventListener: () => {} }));
-  rt.createEffect(() => {
-    if (typeof document === 'undefined') return;
-    const read = (): void => setRows(hotkeyRowsOn(document));
-    read();
-    rt.onCleanup(watchHotkeys(document, read));
+  const [rows, setRows] = rt.createSignal(hotkeyRowsOn({ addEventListener: () => {} }), {
+    ownedWrite: true,
   });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      if (typeof document === 'undefined') return;
+      const read = (): void => {
+        setRows(hotkeyRowsOn(document));
+      };
+      read();
+      return watchHotkeys(document, read);
+    },
+  );
   return rows;
 }

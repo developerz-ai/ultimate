@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   declaredErrorRetry,
   describeErrorCode,
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   isRetryableStatus,
   listErrorCodes,
   RETRYABLE_STATUSES,
@@ -149,12 +149,9 @@ describe('unit · the classification is load-bearing, not documentation', () => 
   });
 });
 
-// `ScrapeError` passes no `docs:`, so the link is whatever the registry resolved: one page for
-// every code, declared once in `@ultimat3/core`. Pinned against the constant and never a literal —
-// a hand-copied URL is how the dead `https://ultimate.dev/errors/<code>` host survived every suite
-// in the tree, with the code interpolated into a fragment no page has ever had an anchor for.
+// Error instances use the code's documentation URL from core's resolver.
 describe('unit · docs', () => {
-  test('a constructed scrape error points at the one page, never a per-code URL', () => {
+  test('a constructed scrape error points at the URL core resolves for its code', () => {
     const errors = [
       authFailed('shop.test', 'no cookie'),
       httpFailed('https://api.test/x', 429, 'slow'),
@@ -162,14 +159,13 @@ describe('unit · docs', () => {
       wedged('https://shop.test', 30_000),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
+      expect(error.docs).toBe(errorDocsUrl(error.code));
     }
   });
 
   test('and every owned code resolves to that same link through the registry', () => {
     for (const code of SCRAPE_OWNED_ERROR_CODES) {
-      expect(describeErrorCode(code).docs, code).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs, code).toBe(errorDocsUrl(code));
       expect(describeErrorCode(code).title, code).toBe(SCRAPE_ERROR_TITLES[code]);
     }
   });

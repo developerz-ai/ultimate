@@ -44,7 +44,7 @@ const roleOf = (node: RenderNode): string | undefined => {
 /** Every node a Tab lands on that has no role — the deferred `focusable-without-role` rule. */
 const unrolledStops = (nodes: readonly RenderNode[]): RenderNode[] =>
   nodes.filter((node) => {
-    const tabindex = node.props['tabindex'] ?? node.props['tabIndex'];
+    const tabindex = node.props['tabindex'];
     return tabindex !== undefined && Number(tabindex) >= 0 && roleOf(node) === undefined;
   });
 

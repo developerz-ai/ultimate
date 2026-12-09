@@ -60,6 +60,27 @@ const dataOf = (data: unknown): RunJson => data as RunJson;
  * not apply — every shape `runVerify` has to count differently. */
 const ctx: VerifyContext = { root: '/nowhere', runner };
 
+/**
+ * A root whose floor writes why each named step runs no check: strict is the default (32.0.0), so
+ * a skip is only a skip once `skip` excuses it — the shape these tests are about.
+ */
+const excusing = async (
+  steps: readonly string[],
+  run: (root: string) => Promise<void>,
+): Promise<void> => {
+  const root = await mkdtemp(join(tmpdir(), 'x-verify-excused-'));
+  try {
+    const skip = Object.fromEntries(
+      steps.map((step) => [step, 'nothing to check in this fixture']),
+    );
+    await Bun.write(join(root, VERIFY_FLOOR_FILE), JSON.stringify({ steps: [], skip }));
+    await run(root);
+  } finally {
+    resetTestDiscovery();
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
 const stubs: readonly VerifyStep[] = [
   { name: 'typecheck', summary: 'tsc', run: async () => ({ ok: true, findings: [] }) },
   {
@@ -165,27 +186,41 @@ describe('skips are counted apart from passes, and named', () => {
   });
 
   test('a green run with a skip reports the smaller pass count and names the step', async () => {
-    const result = await runVerify([...green, inapplicable('job')], ctx);
-    expect(result.ok).toBe(true);
-    expect(result.summary).toContain('2 of 3 steps passed');
-    expect(result.summary).toContain('1 skipped: job');
-    expect(result.data).toMatchObject({ skipped: ['job'] });
+    await excusing(['job'], async (root) => {
+      const result = await runVerify([...green, inapplicable('job')], { ...ctx, root });
+      expect(result.ok).toBe(true);
+      expect(result.summary).toContain('2 of 3 steps passed');
+      expect(result.summary).toContain('1 skipped: job');
+      expect(result.data).toMatchObject({ skipped: ['job'] });
+    });
   });
 
   test('every skipped step is named, in step order', async () => {
-    const result = await runVerify([...green, inapplicable('job'), inapplicable('eval')], ctx);
-    expect(result.summary).toContain('2 of 4 steps passed');
-    expect(result.summary).toContain('2 skipped: job, eval');
-    expect(result.data).toMatchObject({ skipped: ['job', 'eval'] });
+    await excusing(['job', 'eval'], async (root) => {
+      const steps = [...green, inapplicable('job'), inapplicable('eval')];
+      const result = await runVerify(steps, { ...ctx, root });
+      expect(result.summary).toContain('2 of 4 steps passed');
+      expect(result.summary).toContain('2 skipped: job, eval');
+      expect(result.data).toMatchObject({ skipped: ['job', 'eval'] });
+    });
   });
 
   // A red gate hides skips just as well as a green one: the reader fixes the failure, sees
   // green, and never learns two suites were never there.
   test('a red run carries the skips too', async () => {
-    const result = await runVerify(stubs, ctx);
-    expect(result.summary).toContain('1 of 3 steps failed');
-    expect(result.summary).toContain('1 skipped: e2e');
-    expect(result.data).toMatchObject({ failed: ['drift'], skipped: ['e2e'] });
+    await excusing(['e2e'], async (root) => {
+      const result = await runVerify(stubs, { ...ctx, root });
+      expect(result.summary).toContain('1 of 3 steps failed');
+      expect(result.summary).toContain('1 skipped: e2e');
+      expect(result.data).toMatchObject({ failed: ['drift'], skipped: ['e2e'] });
+    });
+  });
+
+  // Strict by default (32.0.0): with no floor to excuse it, a step that does not apply is red.
+  test('no floor: an inapplicable step is red, never a silent skip', async () => {
+    const result = await runVerify([...green, inapplicable('job')], ctx);
+    expect(result.ok).toBe(false);
+    expect(result.data).toMatchObject({ failed: ['job'], skipped: [] });
   });
 });
 
@@ -221,15 +256,8 @@ describe('a suite that executed nothing is a skip, never a pass', () => {
     return runVerify([...STEPS.slice(0, 2), step], { root, runner: suite(stdout) });
   };
 
-  const inTempRoot = async (run: (root: string) => Promise<void>): Promise<void> => {
-    const root = await mkdtemp(join(tmpdir(), 'x-verify-e2e-'));
-    try {
-      await run(root);
-    } finally {
-      resetTestDiscovery();
-      await rm(root, { recursive: true, force: true });
-    }
-  };
+  const inTempRoot = (run: (root: string) => Promise<void>): Promise<void> =>
+    excusing(['e2e'], run);
 
   test('the step reports itself skipped, the way roadmap does', async () => {
     await inTempRoot(async (root) => {
@@ -283,8 +311,7 @@ describe('runVerify · test discovery is per run', () => {
   });
 
   test('a suite added after one run applies on the next', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'x-verify-rediscover-'));
-    try {
+    await excusing(['e2e'], async (root) => {
       const step = TEST_STEPS.find((candidate) => candidate.name === 'e2e');
       if (step === undefined) return expect.unreachable('the e2e step is registered');
       const before = await runVerify([step], { root, runner: onePass });
@@ -292,10 +319,7 @@ describe('runVerify · test discovery is per run', () => {
       await Bun.write(join(root, 'apps/web/app/posts/page.e2e.test.ts'), '// e2e\n');
       const after = await runVerify([step], { root, runner: onePass });
       expect(after.steps?.find((one) => one.name === 'e2e')?.skipped).not.toBe(true);
-    } finally {
-      resetTestDiscovery();
-      await rm(root, { recursive: true, force: true });
-    }
+    });
   });
 });
 

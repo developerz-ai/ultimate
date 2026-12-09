@@ -5,9 +5,9 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { byTag, fire, one, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
+import { manualRuntime } from '../browser-fake-fixture';
 import { UI_KEYS } from '../i18n-keys';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import type { SolidContext, SolidRuntime } from '../theme/solid-adapter';
 import type { Theme, ThemeEnv } from '../theme/theme';
 import { InfiniteScroll } from './InfiniteScroll';
 import { ThemeToggle } from './ThemeToggle';
@@ -19,39 +19,9 @@ interface Runtime {
 }
 
 function runtime(): Runtime {
-  const effects: (() => void)[] = [];
-  const cleanups: (() => void)[] = [];
-  const rt: SolidRuntime = {
-    createContext: <T>(defaultValue: T): SolidContext<T> => ({
-      id: Symbol('test.context'),
-      defaultValue,
-      Provider: (props: { children?: unknown }) => props.children as never,
-    }),
-    useContext: <T>(context: SolidContext<T>): T => context.defaultValue,
-    createSignal: <T>(value: T) => {
-      let current = value;
-      const set = (next: T): void => {
-        current = next;
-      };
-      return [(): T => current, set] as [() => T, (next: T) => void];
-    },
-    createMemo: <T>(fn: () => T) => fn,
-    createEffect: (fn: () => void): void => void effects.push(fn),
-    onCleanup: (fn: () => void): void => void cleanups.push(fn),
-    createRoot: <T>(fn: (dispose: () => void) => T): T => fn(() => {}),
-  };
-  setSolidRuntime(rt);
-  return {
-    flush: () => {
-      for (const effect of effects) effect();
-    },
-    cleanup: () => {
-      for (const fn of cleanups.splice(0)) fn();
-    },
-    restore: () => {
-      clearSolidRuntime();
-    },
-  };
+  const fake = manualRuntime();
+  setSolidRuntime(fake.runtime);
+  return { flush: fake.flush, cleanup: fake.cleanup, restore: clearSolidRuntime };
 }
 
 interface FakeThemeEnv extends ThemeEnv {

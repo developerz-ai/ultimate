@@ -53,7 +53,7 @@ export interface ErrorReport {
   readonly title: string;
   readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  readonly docs?: string | undefined;
   readonly meta: Readonly<Record<string, unknown>> | undefined;
   readonly stack: string | undefined;
   readonly resource: SpanResource;
@@ -216,7 +216,7 @@ export function errorReport(error: unknown, options: ReportErrorOptions): ErrorR
     title: normalized.title,
     cause: normalized.cause,
     fix: normalized.fix,
-    docs: normalized.docs,
+    ...(normalized.docs === undefined ? {} : { docs: normalized.docs }),
     meta: normalized.meta,
     // The thrown value's own stack, not the wrapper's: `toUltimateError` builds its `InternalError`
     // at this line, so the wrapper's stack points here rather than at the throw. Read through

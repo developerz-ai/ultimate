@@ -53,7 +53,7 @@ export function useMigratedDatabase(): void {
 }
 ```
 
-**Shared test support lives in `apps/<app>/test/`** (a package's in `packages/<pkg>/test/`), never under `site/`, `app/`, `api/` or `shared/`. The boot scan imports the modules there, all but tests, client islands (`*.island.tsx`) and their `*.island.states.ts`, so a helper named `board.fixture.ts` beside its tests is evaluated by a role, `@ultimat3/cli` and `@ultimat3/testing` with it. Tests alone import what is in `test/`. The `boundaries` step warns `X_BOUNDARY_DEV_IMPORT`, naming the import to cut and the chain.
+**Shared test support lives in `apps/<app>/test/`** (a package's in `packages/<pkg>/test/`), never under `site/`, `app/`, `api/` or `shared/`. The boot scan imports the modules there, all but tests, client islands (`*.island.tsx`) and their `*.island.states.ts`, so a helper named `board.fixture.ts` beside its tests is evaluated by a role, `@ultimat3/cli` and `@ultimat3/testing` with it. Tests alone import what is in `test/`. The `boundaries` step refuses it, `X_BOUNDARY_DEV_IMPORT`, naming the import to cut and the chain.
 
 | Scope | What it gets |
 |---|---|
@@ -340,10 +340,11 @@ The `job` example is the one that matters: finished steps replay, and a refused 
 
 | Rule | Fails |
 |---|---|
-| `name` | a node of a `NAMED_ROLES` role with a blank accessible name: button, link, textbox, searchbox, combobox, checkbox, radio, switch, slider, spinbutton, tab, menuitem, image, heading, iframe, `<summary>` |
+| `name` | a node of a `NAMED_ROLES` role with a blank accessible name: button, link, textbox, searchbox, combobox, checkbox, radio, switch, slider, spinbutton, tab, menuitem, menuitemcheckbox, menuitemradio, listbox, option, treeitem, image, heading, iframe, `<summary>` |
 | `title` | the document with no `<title>` |
 | `lang` | `<html>` with no `lang` |
 | `aria-hidden-focus` | a Tab-reachable element inside `aria-hidden="true"` |
+| `focusable-no-role` | a node the browser says takes focus and gives no role (`generic`): a `<div tabindex="0">`. A labelled `<section>` is a `region`, so it passes |
 
 Name what it lists: visible text, `aria-label`, `<label for>`, `alt` (`alt=""` for a decorative image, which the browser then leaves out of the tree), a `<title>`, `<html lang>`. A deliberate exception is per test and per element, with a reason:
 

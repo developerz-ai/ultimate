@@ -8,7 +8,7 @@ import type { EnvSchema, EnvVarDecl } from '@ultimat3/core';
 import {
   APP_CONFIG_FILE,
   ENV_EXAMPLE_PATH,
-  ERROR_DOCS_URL,
+  errorDocsUrl,
   isJsonObject,
   parseEnvKeys,
   pushWired,
@@ -78,7 +78,7 @@ const driftFinding = (cause: string): Finding => ({
   // The generator, never a `Bun.write(…)` call: that needs a schema object in scope, and a gate
   // reader has a shell.
   fix: 'x env example',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_ENV_EXAMPLE_DRIFT'),
   at: ENV_EXAMPLE_PATH,
 });
 

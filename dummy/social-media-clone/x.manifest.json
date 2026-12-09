@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "f2e1462968da3948",
+  "buildId": "35aee3369df1dd2d",
   "app": {
     "name": "social-media-clone",
     "version": "1.0.0"
@@ -281,7 +281,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "60kb"
+        "js": "82.5kb"
       }
     },
     {

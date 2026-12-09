@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { INERT_SOLID_RUNTIME } from '../theme/inert-runtime';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import type { Accessor, Setter, SolidRuntime } from '../theme/solid-adapter';
+import type { Accessor, Setter, SignalValue, SolidRuntime } from '../theme/solid-adapter';
 import type { FormIssue } from './form-issue';
 import { useForm } from './use-form';
 
@@ -22,17 +22,18 @@ function countingRuntime(): Counted {
   const counted: Counted = { runtime: INERT_SOLID_RUNTIME, reads: 0, writes: 0 };
   counted.runtime = {
     ...INERT_SOLID_RUNTIME,
-    createSignal: <T>(value: T): [Accessor<T>, Setter<T>] => {
-      let current = value;
+    createSignal: <T>(value: SignalValue<T>): [Accessor<T>, Setter<T>] => {
+      const [read, write] = INERT_SOLID_RUNTIME.createSignal<T>(value);
+      const set = (next: SignalValue<T>): T => {
+        counted.writes += 1;
+        return write(next);
+      };
       return [
         () => {
           counted.reads += 1;
-          return current;
+          return read();
         },
-        (next: T) => {
-          counted.writes += 1;
-          current = next;
-        },
+        set as Setter<T>,
       ];
     },
   };

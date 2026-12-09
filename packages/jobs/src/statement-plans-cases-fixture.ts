@@ -179,7 +179,7 @@ export const planned = (NOW: number): Readonly<Record<string, PlannedStatement>>
       },
     ],
   },
-  SQL_ACK: { sql: SQL_ACK, cases: one([SEEDED.running, SEEDED.worker, 1, false]) },
+  SQL_ACK: { sql: SQL_ACK, cases: one([SEEDED.running, SEEDED.worker, 1, false, null]) },
   SQL_NACK: {
     sql: SQL_NACK,
     cases: one([SEEDED.running, 'ready', true, 1_000, 'boom', SEEDED.worker, 'at x', 1, false]),

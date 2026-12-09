@@ -6,6 +6,7 @@
 // SAME screen the catch-all serves (`screenFor`), unframed. `claims.ts` records the config issued,
 // and the route table accepts no other on that path.
 
+import type { JSX } from '@solidjs/web';
 import { type HydrateStrategy, hasContext, isUltimateError } from '@ultimat3/core';
 import { setRedirect, useRequestHeaders } from '@ultimat3/http';
 import {
@@ -16,7 +17,6 @@ import {
   routeStatusOf,
   withStatus,
 } from '@ultimat3/render';
-import type { JSX } from 'solid-js';
 import type { AdminApp, AdminView } from './admin';
 import { issueClaim } from './claims';
 import type { CrudCtx } from './crud';

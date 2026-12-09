@@ -3,7 +3,7 @@
 // menu). `Popover` is the controlled one, for a panel whose content is client state. An engine with
 // no popovers shows the panel in flow, always open: its content stays reachable.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import styles from './NativePopover.module.scss';

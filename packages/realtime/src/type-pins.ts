@@ -7,6 +7,8 @@ import type { AsyncState, Row } from '@ultimat3/core';
 import type { LiveHandle, Unsubscribe } from './client-contract';
 import type { CursorTrustOptions } from './cursor-sign';
 import type { LiveQueryRegistryOptions } from './live-query-options';
+import type { LiveReplicatorOptions } from './live-replicator';
+import type { RecordPublisherOptions } from './record-publisher';
 import type { QueryAccessor, QueryRef } from './use-query';
 import type { RecordAccessor, useRecords } from './use-record';
 
@@ -74,4 +76,16 @@ export type _RegistryHooksAreTheTrustHooks = Assert<
     Pick<LiveQueryRegistryOptions, keyof CursorTrustOptions>,
     Pick<CursorTrustOptions, keyof CursorTrustOptions>
   >
+>;
+
+/**
+ * The tenant is the column the ENTITY declares (`entity(name, { tenant })`), read as
+ * `$tenantColumn` by every producer: no producer takes a `tenantColumn` option naming another,
+ * and one coming back is a build error here.
+ */
+export type _ReplicatorTakesNoTenantColumn = Assert<
+  'tenantColumn' extends keyof LiveReplicatorOptions ? false : true
+>;
+export type _PublisherTakesNoTenantColumn = Assert<
+  'tenantColumn' extends keyof RecordPublisherOptions ? false : true
 >;

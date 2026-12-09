@@ -60,6 +60,8 @@ export interface JobRow {
   /** `jsonb`: an object from a client with a type map, its text from one without. */
   readonly progress?: unknown;
   readonly last_error_stack?: string | null;
+  /** Only `SQL_SETTLE_TAKE_LOST` projects it: the owed completion's result, as JSON text. */
+  readonly settle_result?: string | null;
 }
 
 /**
@@ -116,6 +118,9 @@ export function toJobRecord(row: JobRow): JobRecord {
     ...(row.last_error_stack === null || row.last_error_stack === undefined
       ? {}
       : { lastErrorStack: row.last_error_stack }),
+    ...(row.settle_result === null || row.settle_result === undefined
+      ? {}
+      : { settleResult: row.settle_result }),
     ...progressOf(row.progress),
   };
 }

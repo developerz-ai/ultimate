@@ -13,7 +13,7 @@ const uiIndex =
 export { Card } from './card';
 `;
 
-const uiCard = (): string => `import type { JSX } from 'solid-js';
+const uiCard = (): string => `import type { JSX } from '@solidjs/web';
 import styles from './card.module.scss';
 
 export interface CardProps {

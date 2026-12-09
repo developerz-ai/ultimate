@@ -5,7 +5,7 @@
 // `side="block-end"` is the bottom sheet: with `grabber`, a drag from the grabber (only — the body
 // keeps its scroll) moves it between `half` and `full` or closes it (`drawer-gesture-view.ts`).
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -45,7 +45,7 @@ export function Drawer(props: DrawerProps): JSX.Element {
   // over the backdrop fires `click` on the <dialog> itself, and closed the drawer mid-selection.
   let pressedBackdrop = false;
   const sheet = (): boolean => props.grabber === true && props.side === 'block-end';
-  const [snap, setSnap] = rt.createSignal<DrawerSnap>(props.snap ?? 'half');
+  const [snap, setSnap] = rt.createSignal<DrawerSnap>(props.snap ?? 'half', { ownedWrite: true });
   let drag: { readonly pointer: number; readonly y: number; readonly height: number } | undefined;
 
   const endDrag = (event: PointerEvent, release: boolean): void => {
@@ -61,16 +61,19 @@ export function Drawer(props: DrawerProps): JSX.Element {
     else setSnap(next);
   };
 
-  rt.createEffect(() => {
-    const dialog = element;
-    if (dialog === undefined) return;
-    if (props.open && !dialog.open) {
-      // `snap` is where a sheet OPENS: last time's drag to `full` does not decide this time.
-      setSnap(props.snap ?? 'half');
-      dialog.showModal();
-    }
-    if (!props.open && dialog.open) dialog.close();
-  });
+  rt.createEffect(
+    () => props.open,
+    (open) => {
+      const dialog = element;
+      if (dialog === undefined) return;
+      if (open && !dialog.open) {
+        // `snap` is where a sheet OPENS: last time's drag to `full` does not decide this time.
+        setSnap(props.snap ?? 'half');
+        dialog.showModal();
+      }
+      if (!open && dialog.open) dialog.close();
+    },
+  );
 
   return (
     // The backdrop's keyboard equivalent is Esc, which <dialog> raises as `cancel`, and

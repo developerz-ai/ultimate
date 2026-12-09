@@ -126,6 +126,10 @@ export const syncConnection = scrape({
    * How the run ended. A run that did not complete — dead-lettered, or refused because its
    * connection was busy — becomes its `failed` event: the `X_*` code, never a message. Then what
    * the run used, completed or not, as its `usage` event; a refused run used nothing.
+   *
+   * Told at least once: the leader re-drives an ending whose worker died before this returned
+   * (`redriven: true`). The scrape factory stores only the usage measurements for a replay.
+   * When none were stored, there is no usage event to write.
    */
   async onSettled(settled) {
     // A payload that no longer parses names no org to write the events under.
@@ -134,7 +138,12 @@ export const syncConnection = scrape({
     if (settled.outcome !== 'completed') {
       await repo.appendEvent({ ...run, kind: 'failed', message: settled.code ?? UNCLASSIFIED });
     }
-    const usage = settled.outcome === 'completed' ? settled.result.usage : settled.usage;
+    const usage =
+      settled.outcome !== 'completed'
+        ? settled.usage
+        : settled.redriven
+          ? settled.result?.usage
+          : settled.result.usage;
     if (usage === undefined) return;
     await repo.appendEvent({ ...run, kind: 'usage', message: '', usage: recordedUsage(usage) });
   },

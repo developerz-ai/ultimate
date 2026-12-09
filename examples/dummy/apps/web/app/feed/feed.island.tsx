@@ -21,6 +21,8 @@
  * keyboard layer: `⌘K` and `?`.
  */
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import type { CatalogSubset } from '@ultimat3/i18n/subset';
 import { subsetTranslator } from '@ultimat3/i18n/subset';
 import { useConnection, useMutation, useOutbox, useQuery } from '@ultimat3/realtime';
@@ -38,18 +40,19 @@ import {
   UiProvider,
   VirtualList,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   Show,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import { postHref } from '../../shared/entities';
 import { type PluralForms, pluralText } from '../../shared/plural-text';
 import { LIKE_POST } from '../posts/like-mutation';
@@ -171,26 +174,36 @@ function Feed(props: FeedIslandProps): JSX.Element {
                 itemKey={(post: FeedRow) => post.id}
                 label={props.labels.list}
                 estimate={ROW_ESTIMATE_PX}
-                renderItem={(post: FeedRow) => (
-                  <article ref={(row: HTMLElement) => onCleanup(revealRow(row))}>
-                    <a href={postHref(post)}>{post.title}</a>
-                    <DateTime value={post.publishedAt ?? post.createdAt} format={dayOnly} />
-                    <p>{post.excerpt}</p>
-                    <button
-                      type="button"
-                      data-like-button={post.id}
-                      onClick={() => {
-                        // A refusal has already taken its overlay back; the count IS the answer.
-                        void like({ postId: post.id, orgId: props.orgId }).catch(() => undefined);
+                renderItem={(post: FeedRow) => {
+                  // The row's teardown is registered HERE, where it is built: Solid 2 refuses
+                  // `onCleanup` inside a ref callback (`CLEANUP_IN_FORBIDDEN_SCOPE`).
+                  let reveal: (() => void) | undefined;
+                  onCleanup(() => reveal?.());
+                  return (
+                    <article
+                      ref={(row: HTMLElement) => {
+                        reveal = revealRow(row);
                       }}
                     >
-                      {props.labels.like}
-                    </button>
-                    <span data-role="likes" data-like-count={post.likeCount} data-post={post.id}>
-                      {pluralText(props.labels.likes, post.likeCount)}
-                    </span>
-                  </article>
-                )}
+                      <a href={postHref(post)}>{post.title}</a>
+                      <DateTime value={post.publishedAt ?? post.createdAt} format={dayOnly} />
+                      <p>{post.excerpt}</p>
+                      <button
+                        type="button"
+                        data-like-button={post.id}
+                        onClick={() => {
+                          // A refusal has already taken its overlay back; the count IS the answer.
+                          void like({ postId: post.id, orgId: props.orgId }).catch(() => undefined);
+                        }}
+                      >
+                        {props.labels.like}
+                      </button>
+                      <span data-role="likes" data-like-count={post.likeCount} data-post={post.id}>
+                        {pluralText(props.labels.likes, post.likeCount)}
+                      </span>
+                    </article>
+                  );
+                }}
               />
             </div>
           )}
@@ -214,6 +227,9 @@ export function mount(el: HTMLElement, props: FeedIslandProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
+    untrack,
   });
   // Returned: the router calls it when it swaps this page out, so every effect this island
   // registered — a socket read, a page-wide hotkey — ends with the page that drew it.

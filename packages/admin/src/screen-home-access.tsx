@@ -2,9 +2,9 @@
 // operation it offers — the same decision the call obeys. Data-second on the page, so each matrix is
 // a native `<details>`, closed, its summary the resource and how many of its operations are allowed.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Badge } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './admin.module.scss';
 import type { CrudCtx } from './crud';
 import { decideOperation, permissionsForOperation } from './crud';

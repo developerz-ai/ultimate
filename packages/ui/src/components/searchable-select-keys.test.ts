@@ -13,39 +13,67 @@ const FRUIT: readonly SearchableOption[] = [
   { value: 'c', label: 'Cherry' },
 ];
 
+/**
+ * Plain state that lands a write the way Solid 2 does — at the end of the handler, not inside it —
+ * so a handler that reads back what it just wrote sees the OLD value here exactly as in an island.
+ */
 function controller(multiple: boolean, options: readonly SearchableOption[] = FRUIT, limit = 50) {
   let chosen: readonly string[] = [];
   let open = false;
   let active = -1;
   let query: string | null = null;
-  const view = () => searchableView(options, query ?? '', limit);
+  const pending: (() => void)[] = [];
+  const later =
+    <T>(write: (next: T) => void) =>
+    (next: T): void => {
+      pending.push(() => write(next));
+    };
+  const land = (): void => {
+    for (const write of pending.splice(0)) write();
+  };
+  const viewAt = (text: string | null) => searchableView(options, text ?? '', limit);
+  const view = () => viewAt(query);
   const keys = searchableKeys({
     view,
+    viewAt,
     chosen: () => chosen,
     multiple: () => multiple,
     open: () => open,
     active: () => active,
     query: () => query,
-    setOpen: (next) => {
+    setOpen: later((next: boolean) => {
       open = next;
-    },
-    setActive: (next) => {
+    }),
+    setActive: later((next: number) => {
       active = next;
-    },
-    setQuery: (next) => {
+    }),
+    setQuery: later((next: string | null) => {
       query = next;
-    },
-    commit: (next) => {
+    }),
+    commit: later((next: readonly string[]) => {
       chosen = next;
-    },
+    }),
   });
-  const press = (key: string): void => {
+  /** One handler call, then the flush that lands its writes. */
+  const handled =
+    <A extends unknown[]>(fn: (...args: A) => void) =>
+    (...args: A): void => {
+      fn(...args);
+      land();
+    };
+  const press = handled((key: string): void => {
     const event: SearchableKey = { key, preventDefault: () => undefined };
     keys.onKeyDown(event);
-  };
+  });
   const activeValue = (): string | undefined => view().rows[active]?.option.value;
   return {
-    keys,
+    keys: {
+      onKeyDown: handled(keys.onKeyDown),
+      typed: handled(keys.typed),
+      pickRow: handled(keys.pickRow),
+      toggle: handled(keys.toggle),
+      close: handled(keys.close),
+    },
     press,
     activeValue,
     chosen: () => chosen,

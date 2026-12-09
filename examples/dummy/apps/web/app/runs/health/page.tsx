@@ -11,6 +11,7 @@
  */
 
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { assertCoded, useContext } from '@ultimat3/core';
 import { isEnabled } from '@ultimat3/flags';
 import type { KnownPermission } from '@ultimat3/policy';
@@ -27,7 +28,6 @@ import {
   Text,
   TimeRangePicker,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { useActor } from '../../../shared/actor';
 import { memberQueries } from '../../../shared/client';
 import { Layout, updateBannerIsland } from '../../layout';
@@ -104,7 +104,13 @@ export const config = defineRoute({
   // route's declared `reserve` and sizes its loading skeleton to it. Raised 87kb → 87.5kb.
   // measured: 89913 B (2026-12-01; x build --target static) — why: solid-js 1.9.19's runtime and
   // compiled output are about 550 B larger than 1.9.18's on every island page. Raised 87.5kb → 88kb.
-  budget: { js: '88kb' },
+  // measured: 90,322 B (2026-12-07; x build --target static) — why: main merged into next: main's
+  // runtime above plus next's `errorDocsUrl` per-code docs link and the major-32 error and input
+  // contracts every island that builds an error carries. Raised 88kb → 89kb.
+  // measured: 113,790 B (2026-12-08; x build --target static; was 90,322) — why: Solid 2
+  // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +23,468 B here. A
+  // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 89kb → 111.5kb.
+  budget: { js: '111.5kb' },
   load: async ({ url }): Promise<RunHealthData> => {
     // The kill switch first: switched off, the page does not exist and neither read is sent.
     assertCoded(

@@ -3,7 +3,7 @@
 // `error-map.test.ts`, which is at the 500-line ceiling `x verify`'s `filesize` step enforces.
 
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { problemTypeFor, toProblem } from './error-facts';
 import { bodyInvalid, forbidden, routeNotFound } from './errors';
 
@@ -15,8 +15,11 @@ import { bodyInvalid, forbidden, routeNotFound } from './errors';
  * would have given a 422 and a 403 the same identifier, which is the one thing a `type` may not
  * do. Two members, two jobs, and neither may name a host that answers 404.
  */
+// The retired docs host; the docs site (`ultimate.developerz.ai`) merely begins with the same text.
+const DEAD_HOST = /ultimate\.dev(?![\w-])/;
+
 describe("the problem document's type and docs are different questions", () => {
-  test('type discriminates by code; docs is one page for every code', () => {
+  test('type discriminates by code; docs is each code’s own page', () => {
     const invalid = toProblem(bodyInvalid('/posts', ['title: required']));
     const denied = toProblem(forbidden('/posts/1', 'not an owner'));
 
@@ -24,9 +27,9 @@ describe("the problem document's type and docs are different questions", () => {
     expect(denied.type).toBe(problemTypeFor('X_FORBIDDEN'));
     expect(invalid.type).not.toBe(denied.type);
 
-    expect(invalid.docs).toBe(ERROR_DOCS_URL);
-    expect(denied.docs).toBe(ERROR_DOCS_URL);
-    expect(invalid.docs).toBe(denied.docs);
+    expect(invalid.docs).toBe(errorDocsUrl(invalid.code));
+    expect(denied.docs).toBe(errorDocsUrl(denied.code));
+    expect(invalid.docs).not.toBe(denied.docs);
   });
 
   test('neither member carries the host that answers 404', () => {
@@ -36,11 +39,9 @@ describe("the problem document's type and docs are different questions", () => {
       toProblem(routeNotFound('GET', '/missing')),
       toProblem(new TypeError('x is not a function')),
     ]) {
-      expect(document.docs).toBe(ERROR_DOCS_URL);
-      expect(document.type).not.toContain('ultimate.dev');
-      expect(document.docs).not.toContain('ultimate.dev');
-      // No per-code fragment either: a code lives in a table row, which has no anchor.
-      expect(document.docs).not.toContain(document.code);
+      expect(document.docs).toBe(errorDocsUrl(document.code));
+      expect(document.type).not.toMatch(DEAD_HOST);
+      expect(document.docs).not.toMatch(DEAD_HOST);
     }
   });
 

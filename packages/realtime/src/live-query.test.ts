@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type Actor, ERROR_DOCS_URL, userActor } from '@ultimat3/core';
+import { type Actor, errorDocsUrl, userActor } from '@ultimat3/core';
 import { RingChangeBuffer } from './change-buffer';
 import type { ChangeEvent } from './changefeed';
 import { formatLsn } from './changefeed';
@@ -158,13 +158,13 @@ describe('live queries', () => {
       .subscribe({ socket: alice.socket, name: 'liveFed', input: null })
       .then(
         () => null,
-        (thrown: unknown) => thrown as { cause: string; fix: string; docs: string },
+        (thrown: unknown) => thrown as { code: string; cause: string; fix: string; docs: string },
       );
     if (error === null) expect.unreachable('expected the subscribe to be refused');
     expect(error.cause).toContain('liveFed');
     expect(error.fix).toContain('x queries list');
     expect(error.fix).not.toContain('redeploy');
-    expect(error.docs).toBe(ERROR_DOCS_URL);
+    expect(error.docs).toBe(errorDocsUrl(error.code));
     // The registry is not read back to a socket that has not been allowed anything yet.
     expect(error.cause).not.toContain('liveFeed');
   });

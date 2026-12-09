@@ -3,7 +3,7 @@
 // invented one is refused instead of explained.
 
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { REQUIRED_BUN } from './app-root';
 import { ERRORS_SUBCOMMANDS, errorsCommand } from './cmd-errors';
 import type { CommandContext } from './command';
@@ -59,13 +59,13 @@ describe('unit · x errors explain', () => {
     const data = record(result.data);
     expect(data['code']).toBe('X_DB_DRIFT');
     expect(data['cause']).toBe('schema differs from migrations');
-    expect(data['docs']).toBe(ERROR_DOCS_URL);
+    expect(data['docs']).toBe(errorDocsUrl('X_DB_DRIFT'));
     expect(String(data['fix'])).toStartWith('x db gen ');
     expect(String(data['fix'])).not.toBe('x verify --json');
     expect(result.lines).toEqual([
       '  cause: schema differs from migrations',
       `  fix:   ${String(data['fix'])}`,
-      `  docs:  ${ERROR_DOCS_URL}`,
+      `  docs:  ${errorDocsUrl('X_DB_DRIFT')}`,
     ]);
   });
 

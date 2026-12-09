@@ -87,16 +87,16 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **Two reads of one entry are ordered by a READ GENERATION**, never an lsn (`QueryEntry.lsn` may be
   `''`): `entry.generation` / `entry.applied`. The lsn guard answers the other question — a read
   that resolved behind a change the fanout already folded.
-- **The definition's read is once per entry**: a cold subscriber joins the in-flight read (a share,
-  cleared on settle), and the result lands in the lane and never backwards.
+- **One in-flight read per entry**: cold subscribers join it. The share clears on settle and the
+  lane applies the result in generation order.
 - **The shared read carries a deadline and frees the SLOT**: `startRead` races it against
   `DEFAULT_READ_DEADLINE_MS` (30 s; `new LiveQueryRegistry({ readDeadlineMs, schedule })`), rejects
   joined callers with `X_TIMEOUT` (never an empty window), and puts `stale` back. No "off" spelling;
   a non-positive or non-finite value takes the default (`query-window.test.ts`).
 - The retained change window stores **pre-policy** patches; resume re-filters them per subscriber,
   outside the lane, against the live window.
-- **`cursor.ids` is trusted only under the node's `sig`** (`cursor-sign.ts`, SERVER-only):
-  mismatch = cold start; none = legacy, counted.
+- **`cursor.ids` needs the node's `sig`** (`cursor-sign.ts`, server-only): checked after window
+  identity and staleness, before replay. Mismatch/none cold-starts (`cursorsRefused`).
 - **`desynced` is a mark with a reader**: the next delivery re-snapshots out of the shared window,
   then clears it; `result.refill` is checked BEFORE the mark. A quiet query's three other readers
   (drain, a landed read, `repairMarked`): `docs/history/realtime.md` (2026-11-09). A bus
@@ -115,7 +115,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   service actor carrying ONLY that org, never the subscriber. †
 - **A change's tenant is its entity's `$tenantColumn`, on every producer and in `normalize`** (`change-tenant.ts`, `replicator-tenant.test.ts`),
   never a property assumed to be `orgId`; a window's org is its TENANT alone, `null` untenanted —
-  never the input's `orgId` (`query-window-tenant.test.ts`; `orgIdOf` is deprecated, unused); a window lists its tenanted tables (`shape.tenantTables`)
+  never the input's `orgId` (`query-window-tenant.test.ts`); a window lists its tenanted tables (`shape.tenantTables`)
   and `canAffect` refuses a tenant-less insert/update on one for an org-scoped window; a
   tenant-less DELETE (key-only image) passes, and `bridgeChange` keeps a delete only for an id
   the window holds (`live-tenant-column.test.ts`, `tenant-less-delete.test.ts`).

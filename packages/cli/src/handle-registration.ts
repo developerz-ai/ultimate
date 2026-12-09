@@ -5,7 +5,7 @@
 // did not compile. Performed here; where the file is not the scaffold's shape, the finding names
 // the two lines.
 
-import { ERROR_DOCS_URL, stripComments } from '@ultimat3/core';
+import { errorDocsUrl, stripComments } from '@ultimat3/core';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
 import type { Finding } from './output';
@@ -44,7 +44,7 @@ export const handleUnregisteredFinding = (entry: HandleEntry, reason: string): F
   cause: `${HANDLE_FILE} ${reason}, so db.${entry.key} does not exist and the generated repo.ts does not compile`,
   // Opened with the import itself: `handleImportLine`'s own text, so the two can never disagree.
   fix: `import ${handleImportLine(entry).slice('import '.length)}   // in ${HANDLE_FILE}, with the line "${handleEntryLine(entry).trim()}" in the entity set passed to database()`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_DB_HANDLE_UNREGISTERED'),
   at: HANDLE_FILE,
 });
 
@@ -171,7 +171,7 @@ const ownDbPackageFinding = (entry: HandleEntry, dbModule: string): Finding => (
   cause: `${DB_WORKSPACE} has its own ${INDEX_FILE} and no typed handle (${HANDLE_FILE}), so "import { db } from '${dbModule}'" in the generated repo is not database()'s and db.${entry.key} does not exist — no handle was created in a package that does not export one`,
   // Command first, the edit behind a `#`: the line runs as printed and names what it then proves.
   fix: `x verify --only typecheck   # after rewriting the generated repo over this app's own client, or adopting the typed handle: create ${HANDLE_FILE} exporting "db = database({ ${entry.key}: ${entry.binding} }, { driver })" with ${handleImportLine(entry)} and add export { db, driver, selectDriver } from './client'; to ${INDEX_FILE}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_DB_HANDLE_UNREGISTERED'),
   at: INDEX_FILE,
 });
 
@@ -183,7 +183,7 @@ async function indexFindings(disk: GenerateDisk, dbModule: string): Promise<read
       code: 'X_DB_HANDLE_UNREGISTERED',
       cause: `${INDEX_FILE} does not export the typed handle, so "import { db } from '${dbModule}'" in the generated repo.ts is not database()'s`,
       fix: `export { db, driver, selectDriver } from './client';   // in ${INDEX_FILE} — and drop db from its '@ultimat3/db' re-export`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_DB_HANDLE_UNREGISTERED'),
       at: INDEX_FILE,
     },
   ];
@@ -243,7 +243,7 @@ export async function registerGeneratedEntities(
       code: 'X_DB_HANDLE_UNREGISTERED',
       cause: `${DB_WORKSPACE}/package.json supplies no "name", so the generated repo.ts imports the placeholder ${PLACEHOLDER_DB_MODULE}`,
       fix: `{ "name": "@<app>/db" }   // in ${DB_WORKSPACE}/package.json, then re-run this command with --force`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_DB_HANDLE_UNREGISTERED'),
       at: `${DB_WORKSPACE}/package.json`,
     });
   } else findings.push(...(await indexFindings(disk, dbModule)));

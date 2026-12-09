@@ -81,7 +81,7 @@ const script = async (db: Db): Promise<readonly (readonly [string, number, numbe
   await read('re-parent');
   await db.likes.update(like(3), { deletedAt: new Date('2026-11-06T00:00:00.000Z') });
   await read('soft delete');
-  await db.likes.deleteWhere({ postId: B });
+  await db.likes.where({ postId: B }).deleteAll();
   await read('deleteWhere');
   await db.posts.update(A, { title: 'renamed' });
   await read('parent update');

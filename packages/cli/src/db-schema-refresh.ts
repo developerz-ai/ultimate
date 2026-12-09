@@ -5,7 +5,7 @@
 // when the dump was written, was already right, was not owed, or could not be produced — and holds
 // the two findings that are about the dump as a whole rather than about one file in it.
 
-import { ERROR_DOCS_URL, renderThrowable } from '@ultimat3/core';
+import { errorDocsUrl, renderThrowable } from '@ultimat3/core';
 import type { Migration } from '@ultimat3/db';
 import { PGLITE_MISSING } from '@ultimat3/db';
 import type { CatalogDescription } from '@ultimat3/db/schema-dump';
@@ -33,7 +33,7 @@ import { findingFrom, isUltimateErrorShape } from './output';
  */
 export function replayFailure(error: unknown): Finding {
   if (isUltimateErrorShape(error) && error.code === 'X_SCHEMA_DUMP_DRIFT') {
-    return { ...findingFrom(error), docs: ERROR_DOCS_URL, at: MIGRATIONS_DIR };
+    return { ...findingFrom(error), docs: errorDocsUrl('X_SCHEMA_DUMP_DRIFT'), at: MIGRATIONS_DIR };
   }
   const detail = isUltimateErrorShape(error) ? findingFrom(error).cause : renderThrowable(error);
   const missing = detail.startsWith(PGLITE_MISSING);
@@ -47,7 +47,7 @@ export function replayFailure(error: unknown): Finding {
         // command position, and `db-schema-refresh.test.ts` holds it equal to `PGLITE_PACKAGE`.
         'bun add -d @electric-sql/pglite   # then: x db gen'
       : 'x db migrate --json   # applies the same migrations to the dev database; a statement refused there too is the one to repair — then: x db gen',
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_SCHEMA_DUMP_DRIFT'),
     at: missing ? SCHEMA_DUMP_DIR : MIGRATIONS_DIR,
   };
 }
@@ -68,7 +68,7 @@ export const dumpNeverGenerated = (): Finding => ({
   code: 'X_SCHEMA_DUMP_DRIFT',
   cause: `${MIGRATIONS_DIR} holds migrations and ${SCHEMA_DUMP_DIR} does not exist: the schema dump was never generated`,
   fix: 'x db gen',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_SCHEMA_DUMP_DRIFT'),
   at: SCHEMA_DUMP_DIR,
 });
 

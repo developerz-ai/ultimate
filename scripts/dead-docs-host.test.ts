@@ -90,7 +90,7 @@ describe('a URL the process can emit', () => {
     expect(lines('const d = (c) => `https://ultimate.dev/errors/${c}`;')).toEqual([1]);
   });
 
-  test('the finding names ERROR_DOCS_URL rather than a second URL to paste', () => {
+  test('the finding names errorDocsUrl rather than a second URL to paste', () => {
     const gaps = checkDeadHost({
       files: [
         { path: 'packages/x/src/errors.ts', source: "const d = 'https://ultimate.dev/errors/A';" },
@@ -100,8 +100,13 @@ describe('a URL the process can emit', () => {
     const finding = deadHostFindingFor(gaps[0] as never);
     expect(finding.code).toBe('X_DEAD_DOCS_HOST');
     expect(finding.at).toBe('packages/x/src/errors.ts:1');
-    expect(finding.fix).toContain('ERROR_DOCS_URL');
-    expect(finding.fix).not.toContain('ultimate.dev');
+    expect(finding.fix).toContain('errorDocsUrl');
+    expect(finding.fix).not.toMatch(/ultimate\.dev(?![\w-])/);
+    // A project or page link has no code: errorDocsUrl cannot build it, the repository URL can.
+    expect(finding.fix).toContain(
+      'a link to the project is https://github.com/developerz-ai/ultimate, to a page https://github.com/developerz-ai/ultimate/wiki/<Page>',
+    );
+    expect(finding.fix).not.toContain(`not an error link, call errorDocsUrl`);
   });
 });
 
@@ -111,6 +116,18 @@ describe('what the rule stays silent about', () => {
    * `packages/core/src/error-codes.ts:26` and `packages/ai/src/errors.ts:71` set that precedent.
    * A comment cannot answer 404.
    */
+  test('a host containing the retired hostname is allowed', () => {
+    for (const host of [
+      'notultimate.dev',
+      'ultimate.dev.example',
+      'sub.ultimate.dev',
+      'other.test/ultimate.dev',
+    ]) {
+      expect(lines(`const d = 'https://${host}/errors/X_A';`)).toEqual([]);
+      expect(scanDeadHostDoc('guide.md', `[docs](https://${host}/errors/X_A)`)).toEqual([]);
+    }
+  });
+
   test('a comment naming the host as the thing that went is not a link', () => {
     expect(
       lines('// The `https://ultimate.dev/errors/<code>` links this file built answered 404'),

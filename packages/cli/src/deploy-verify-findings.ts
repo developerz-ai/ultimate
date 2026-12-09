@@ -2,7 +2,7 @@
 // run every server-named build through `renderCauseValue`, and fixes every value through
 // `renderFixShellArg`, because a load balancer writes those strings.
 
-import { ERROR_DOCS_URL, renderCauseValue, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderCauseValue, renderFixShellArg } from '@ultimat3/core';
 import type { VerifyOptions } from './deploy-verify-flags';
 import type { QueueGrade, SampleFailure, SampleTally, UnservedQueue } from './deploy-verify-grade';
 import { tallyToJson } from './deploy-verify-grade';
@@ -25,7 +25,7 @@ export const unservedFinding = (unserved: UnservedQueue, origin: string): Findin
     code: 'X_DEPLOY_QUEUE_UNSERVED',
     cause: `queue ${renderCauseValue(unserved.queue)} has no serving worker of this build, with ${unserved.depth} job(s) due or running: ${running}`,
     fix: `x jobs list --json   # then WORKER_QUEUES=${queue} on a worker Deployment, or x deploy verify --url ${renderFixShellArg(origin, 'https://app.example.com')} --idle-ok ${queue} --json for a scale-to-zero pool`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_DEPLOY_QUEUE_UNSERVED'),
     meta: { queue: unserved.queue, builds: [...unserved.builds], depth: unserved.depth },
   };
 };
@@ -35,7 +35,7 @@ export const queueReadFinding = (lastFailure: string | undefined): Finding => ({
   code: 'X_DB_UNAVAILABLE',
   cause: `no read of x_job_workers succeeded before --timeout passed${lastFailure === undefined ? '' : `: ${renderCauseValue(lastFailure)}`}`,
   fix: 'x jobs list --json   # the same rows, over the same DATABASE_URL',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_DB_UNAVAILABLE'),
   ...(lastFailure === undefined ? {} : { meta: { lastFailure } }),
 });
 
@@ -66,7 +66,7 @@ export function sampleFinding(
   return {
     code: failure,
     ...texts[failure],
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl(failure),
     meta: {
       build,
       byBuild: samples.byBuild,

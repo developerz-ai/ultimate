@@ -2,7 +2,7 @@
 // `multiple` for many and `<optgroup>` for groups, posting the same `name` and values the enhanced
 // control does. Split from `SearchableSelect.tsx` by the 200-line target; it holds no state.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './SearchableSelect.module.scss';

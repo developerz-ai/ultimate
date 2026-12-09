@@ -105,7 +105,7 @@ describe('a new code, registered and documented in one edit', () => {
     );
   });
 
-  test('seo: a literal registerErrorCodes({ … }) gets a { title } entry', async () => {
+  test('seo: a literal registerErrorCodes({ … }, …) gets a { title } entry', async () => {
     const dir = await fixtureRoot();
     await newErrorCode(dir, [
       'X_SEO_ALT_MISSING',
@@ -120,9 +120,29 @@ describe('a new code, registered and documented in one edit', () => {
       '--off-socket',
     ]);
     const errors = await read(dir, 'packages/seo/src/errors.ts');
-    expect(errors).toContain("  X_SEO_ALT_MISSING: { title: 'an image with no alt text' },\n});");
+    // seo's call carries `{ owner: 'framework' }`, so Biome wraps its literal one level deeper.
+    expect(errors).toContain(
+      "    X_SEO_ALT_MISSING: { title: 'an image with no alt text' },\n  },\n  { owner: 'framework' },",
+    );
     expect(transpiles(errors)).toBe(true);
   });
+});
+
+test('a flat registry may pass owner options after its literal', () => {
+  const source = [
+    'registerErrorCodes({',
+    "  X_EXAMPLE_OLD: { title: 'old' },",
+    "}, { owner: 'framework' });",
+  ].join('\n');
+  const edited = registerIn(source, 'packages/example/src/errors.ts', {
+    code: 'X_EXAMPLE_NEW',
+    pkg: 'example',
+    title: 'new title',
+    cause: 'new cause',
+    fix: 'x errors explain X_EXAMPLE_NEW --json',
+  });
+  expect(edited).toContain("  X_EXAMPLE_NEW: { title: 'new title' },\n}, { owner: 'framework' });");
+  expect(transpiles(edited)).toBe(true);
 });
 
 describe('a registry kept as frozen declarations, not titles', () => {

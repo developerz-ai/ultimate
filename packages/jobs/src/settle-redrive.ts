@@ -9,6 +9,7 @@ import { nowMs } from './clock';
 import type { JobDriver, JobRecord } from './driver';
 import type { AnyJobHandle } from './job';
 import { registeredJobs } from './job';
+import { decodeSettleResult } from './settle-result';
 import { announceSettled } from './settled';
 import type { Settlement } from './settled-types';
 
@@ -36,12 +37,15 @@ export interface RedriveOptions {
 /** The leading `X_*` code of a recorded failure — read from the row, never invented. */
 const codeOf = (error: string): string | undefined => /\b(X_[A-Z0-9_]+):/.exec(error)?.[1];
 
-/**
- * How the row ended, as its own state and failure say. A `done` row owes a hook only when its body
- * returned `undefined` (`executeJob`'s ack), so `undefined` IS the result, not a stand-in for one.
- */
-function settlementOf(row: JobRecord): Settlement {
-  if (row.state === 'done') return { outcome: 'completed', result: undefined, redriven: true };
+/** How the row ended, as its own state and failure say; a `done` row's result is the stored one. */
+function settlementOf(row: JobRecord, handle: AnyJobHandle): Settlement {
+  if (row.state === 'done') {
+    const result =
+      handle.settleReplay === undefined
+        ? undefined
+        : decodeSettleResult(row.name, handle.settleReplay.schema, row.settleResult);
+    return { outcome: 'completed', result, redriven: true };
+  }
   const error = row.lastError ?? '';
   const code = codeOf(error);
   // `failed` is a `whenBusy: 'fail'` refusal or a `retry.deadLetter: false` drop: the code tells.
@@ -95,7 +99,7 @@ export async function redriveLostSettles(options: RedriveOptions): Promise<numbe
       handle,
       claimed: row,
       ctx,
-      settlement: settlementOf(row),
+      settlement: settlementOf(row, handle),
       owed: { debt, claim: row.claim ?? 0 },
     });
   }

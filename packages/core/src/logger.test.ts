@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 // proving the threshold it sets means writing that exact binding.
 import process from 'node:process';
 import { type Clock, frozenClock } from './clock';
-import { ERROR_DOCS_URL } from './error-codes';
+import { errorDocsUrl } from './error-codes';
 import { UltimateError } from './errors';
 import type { LogLevel } from './logger';
 import { LOG_LEVELS, REDACTED, structuredLogger } from './logger';
@@ -240,7 +240,7 @@ describe('logger', () => {
       code: 'X_INTERNAL',
       cause: 'boom',
       fix: 'x verify',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_INTERNAL'),
     });
   });
 });

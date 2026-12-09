@@ -16,8 +16,9 @@ export const DEVICE_FRAME_MAX_BYTES = 256 * 1024;
 /**
  * The device wire's version, spoken in the node's `hello` (`v`). A node newer than an agent says so
  * there, and the agent refuses with `X_DEVICE_WIRE_VERSION` instead of misreading a frame. An
- * additive optional field never bumps it; a changed or removed one does. A hello with no `v` is a
- * node from before the field existed and reads as 1.
+ * additive optional field never bumps it; a changed or removed one does. A hello with no `v` is
+ * closed the same way: guessing which version an unversioned node speaks is the misreading this
+ * number exists to prevent.
  */
 export const DEVICE_WIRE_VERSION = 1;
 
@@ -79,15 +80,27 @@ export function decodeDeviceFrame(text: string): DeviceInbound | undefined {
 }
 
 /** A node's frame to a device, or `undefined` — the device agent's half of the same whitelist. */
-export function decodeNodeFrame(text: string): DeviceOutbound | undefined {
+export function decodeNodeFrame(
+  text: string,
+  refuseHello?: (version: number | null) => void,
+): DeviceOutbound | undefined {
   const raw = parseJson(text);
   if (!isJsonObject(raw)) return undefined;
   switch (raw['type']) {
     case 'hello': {
+      // The version belongs to the envelope. A newer wire can change every other field.
+      if (!Object.hasOwn(raw, 'v')) {
+        refuseHello?.(null);
+        return undefined;
+      }
+      const { v } = raw;
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return undefined;
+      if (refuseHello !== undefined && v > DEVICE_WIRE_VERSION) {
+        refuseHello(v);
+        return undefined;
+      }
       const { heartbeatMs, maxFrameBytes } = raw;
       if (typeof heartbeatMs !== 'number' || typeof maxFrameBytes !== 'number') return undefined;
-      const v = Object.hasOwn(raw, 'v') ? raw['v'] : 1;
-      if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return undefined;
       return { type: 'hello', v, heartbeatMs, maxFrameBytes };
     }
     case 'request':

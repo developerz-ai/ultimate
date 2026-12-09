@@ -2,7 +2,7 @@
 // `<details>` with links — open and close are the platform's, 0 B of script. With `onSelect` it is
 // an APG `role="tree"` with one tab stop, arrows, type-ahead and lazy children: an island's.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { TREE_ITEM_SELECTOR } from '../roving';
 import { useUi } from '../theme/context';
@@ -99,7 +99,9 @@ export function Tree(props: TreeProps): JSX.Element {
     const onExpand = props.onExpand;
     if (!next || onExpand === undefined || node?.lazy !== true || loaded().has(id)) return;
     setLoading(new Set([...loading(), id]));
-    const settle = (): void => setLoading(new Set([...loading()].filter((each) => each !== id)));
+    const settle = (): void => {
+      setLoading(new Set([...loading()].filter((each) => each !== id)));
+    };
     void onExpand(id).then(
       (children) => {
         setLoaded(new Map([...loaded(), [id, children]]));

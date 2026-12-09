@@ -359,7 +359,8 @@ describe('onStep', () => {
     });
     expect(told.map((step) => step.name)).toEqual(['typecheck', 'e2e', 'drift']);
     expect(told).toEqual([...(result.steps ?? [])]);
-    expect(told[1]?.skipped).toBe(true);
+    // No floor is strict (32.0.0): the listener hears the red verdict the table carries.
+    expect(told[1]?.findings[0]?.code).toBe('X_VERIFY_STRICT_UNRUN');
   });
 
   test('a listener that throws does not take the gate down with it', async () => {

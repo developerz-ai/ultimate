@@ -7,7 +7,7 @@
 // cannot tell the two apart. A cursor the node signed can.
 
 import { compareFingerprint, keyedFingerprint } from '@ultimat3/core';
-import type { LiveCursor } from './cursor';
+import type { LiveCursor, ResumeReason } from './cursor';
 import { liveTenantOf } from './live-tenant';
 import type { Subscriber } from './subscriber-gate';
 
@@ -16,10 +16,10 @@ const PURPOSE = 'realtime-live-cursor';
 
 /**
  * `signed`: the node minted this sig over exactly this cursor, for this subscriber. `unsigned`: no
- * sig — a client older than the signature. `refused`: a sig is present and is not this cursor's —
- * tampered ids or lsn, another subscriber's or another window's, a rotated secret, or no sig format
- * at all (the decoder keeps one as `CURSOR_SIG_MALFORMED`, never as absent). Only the node mints
- * one, so no honest client ever sends the third.
+ * sig — a client older than the signature, or one that stripped its own. `refused`: a sig is
+ * present and is not this cursor's — tampered ids or lsn, another subscriber's or another window's,
+ * a rotated secret, or no sig format at all (the decoder keeps one as `CURSOR_SIG_MALFORMED`, never
+ * as absent). Only `signed` resumes: the other two are a cold start (`CursorTrust.admits`).
  */
 export type CursorVerdict = 'signed' | 'unsigned' | 'refused';
 
@@ -75,44 +75,39 @@ export function cursorVerdict(cursor: LiveCursor, who: Subscriber): CursorVerdic
   return match === 'match' ? 'signed' : 'refused';
 }
 
-/** One cursor a resume was not decided from as signed. Carries no ids: they are the forgery. */
+/** One cursor a resume was refused, answered with a cold start. No ids: they are the forgery. */
 export interface CursorDistrusted {
   readonly qid: string;
   readonly sid: string;
   readonly actorId: string | null;
+  readonly reason: Extract<ResumeReason, 'signature-mismatch'>;
+  /**
+   * `absent`: no sig key — a client built before 31.52.0, or one that stripped its own; the two
+   * read the same. `mismatched`: the node cannot verify the signature. A rotation or different
+   * signing secrets across nodes can cause this on an honest reconnect.
+   */
+  readonly sig: 'absent' | 'mismatched';
 }
 
 export interface CursorTrustOptions {
   /**
-   * `live.cursors_unsigned`. A resume from a cursor with NO sig key: a client built before the
-   * signature — or one that stripped its own, which reads the same. Served as it always was, ids
-   * trusted; the count is how many such resumes are left for `next` to cold-start.
-   */
-  readonly onUnsignedCursor?: (event: CursorDistrusted) => void;
-  /**
-   * `live.cursors_refused`. A cursor whose sig is not its own, answered with a cold start. No
-   * honest client produces one except across a signing-secret rotation, so a steady rate is
-   * somebody editing cursors.
+   * `live.cursors_refused`. A cursor without a sig the node minted for it, answered with a cold
+   * start. Absent ones fade as old builds reload. Check signing-secret consistency across
+   * nodes before interpreting a steady `mismatched` rate as cursor tampering.
    */
   readonly onCursorRefused?: (event: CursorDistrusted) => void;
 }
 
-/** Both counters and the one decision behind them. Owned per registry, as `SubscriberGate` is. */
+/** The counter and the one decision behind it. Owned per registry, as `SubscriberGate` is. */
 export class CursorTrust {
   readonly #options: CursorTrustOptions;
-  #unsigned = 0;
   #refused = 0;
 
   constructor(options: CursorTrustOptions) {
     this.#options = options;
   }
 
-  /** Resumes from an unsigned cursor since boot. */
-  get unsignedCursors(): number {
-    return this.#unsigned;
-  }
-
-  /** Cursors whose sig did not match since boot, each answered with a cold start. */
+  /** Cursors without a matching sig since boot, each answered with a cold start. */
   get cursorsRefused(): number {
     return this.#refused;
   }
@@ -121,14 +116,14 @@ export class CursorTrust {
   admits(cursor: LiveCursor, who: Subscriber): boolean {
     const verdict = cursorVerdict(cursor, who);
     if (verdict === 'signed') return true;
-    const event = { qid: cursor.qid, sid: who.sid, actorId: who.actor?.id ?? null };
-    if (verdict === 'unsigned') {
-      this.#unsigned += 1;
-      this.#options.onUnsignedCursor?.(event);
-      return true;
-    }
     this.#refused += 1;
-    this.#options.onCursorRefused?.(event);
+    this.#options.onCursorRefused?.({
+      qid: cursor.qid,
+      sid: who.sid,
+      actorId: who.actor?.id ?? null,
+      reason: 'signature-mismatch',
+      sig: verdict === 'unsigned' ? 'absent' : 'mismatched',
+    });
     return false;
   }
 }

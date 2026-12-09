@@ -3,12 +3,7 @@
 // page. These tests are what keeps that contract from rotting silently.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  describeErrorCode,
-  ERROR_DOCS_URL,
-  hasErrorCode,
-  NotImplementedError,
-} from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode, NotImplementedError } from '@ultimat3/core';
 import {
   ADMIN_BORROWED_ERROR_CODES,
   ADMIN_ERROR_CODES,
@@ -55,15 +50,11 @@ describe('registration', () => {
   });
 });
 
-// Admin passes no `docs:`, so the link is whatever the registry resolved: one page for every
-// code, declared once in `@ultimat3/core`. Pinned against the constant and never a literal — a
-// hand-copied URL is how the dead `https://ultimate.dev/errors/<code>` host survived every suite
-// in the tree, with the code interpolated into a fragment no page has ever had an anchor for.
+// Error instances use the code's documentation URL from core's resolver.
 describe('docs', () => {
-  test('every code resolves to the one docs page, never a per-code URL', () => {
+  test('every code resolves to its own documentation URL', () => {
     for (const code of ADMIN_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 
@@ -74,8 +65,7 @@ describe('docs', () => {
       new AdminActionDuplicateError({ name: 'publish', entities: ['posts'] }),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
+      expect(error.docs).toBe(errorDocsUrl(error.code));
     }
   });
 });

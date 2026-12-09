@@ -421,7 +421,7 @@ export function ensurePostsEntity(): void {
   if (entityForTable('posts') !== undefined) return;
   entity('posts', {
     columns: {
-      id: text().primaryKey(),
+      id: text().collate('C').primaryKey(),
       title: text().nullable(),
       orgId: text(),
       price: money().nullable(),

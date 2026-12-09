@@ -143,7 +143,7 @@ describe(testName('unit', 'island states purity'), () => {
     expect(islandStatesImportFault("const m = await import('./x.island.tsx');")).toBe(
       './x.island.tsx',
     );
-    expect(islandStatesImportFault("require('solid-js/web');")).toBe('solid-js/web');
+    expect(islandStatesImportFault("require('@solidjs/web');")).toBe('@solidjs/web');
     expect(islandStatesImportFault("export { Settings } from './settings.island.tsx';")).toBe(
       './settings.island.tsx',
     );

@@ -10,7 +10,7 @@
 // announces, and is still where a form-level rejection (a policy refusal, an unmatched issue) puts
 // the reader, because that one names no control to send them to.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool, useId } from '../a11y';
 import { cx } from '../cx';
 import { fieldSelector } from '../form/field-path';
@@ -84,18 +84,19 @@ export function Form(props: FormProps): JSX.Element {
     field: undefined,
     error: undefined,
   };
-  rt.createEffect(() => {
-    const field = props.invalidField;
-    const error = props.error;
-    if (field === aimed.field && error === aimed.error) return;
-    aimed = { field, error };
-    const control = invalidControl(field);
-    if (control !== null) {
-      control.focus();
-      return;
-    }
-    if (error !== undefined) summary?.focus();
-  });
+  rt.createEffect(
+    () => ({ field: props.invalidField, error: props.error }),
+    ({ field, error }) => {
+      if (field === aimed.field && error === aimed.error) return;
+      aimed = { field, error };
+      const control = invalidControl(field);
+      if (control !== null) {
+        control.focus();
+        return;
+      }
+      if (error !== undefined) summary?.focus();
+    },
+  );
 
   /**
    * A form already submitting cannot submit again. `aria-disabled` on the button is advisory and

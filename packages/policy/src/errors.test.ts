@@ -4,12 +4,7 @@
 // visible from the cause, which is why `message` alone is never the assertion.
 
 import { describe, expect, test } from 'bun:test';
-import {
-  declaredErrorRetry,
-  describeErrorCode,
-  ERROR_DOCS_URL,
-  hasErrorCode,
-} from '@ultimat3/core';
+import { declaredErrorRetry, describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import {
   emptyClauseList,
   POLICY_ERROR_CODES,
@@ -96,10 +91,7 @@ describe('permissionUnknown()', () => {
   });
 });
 
-// `PolicyError` passes no `docs:`, so the link is whatever the registry resolved: one page for
-// every code, declared once in `@ultimat3/core`. Pinned against the constant and never a literal —
-// a hand-copied URL is how the dead `https://ultimate.dev/errors/<code>` host survived every suite
-// in the tree, with the code interpolated into a fragment no page has ever had an anchor for.
+// Error instances use the code's documentation URL from core's resolver.
 // The two halves of one refusal, and they say opposite things: an empty `and()` ALLOWS everyone
 // and an empty `or()` DENIES everyone, so a shared sentence would be wrong for one of them. Each
 // fix names the explicit spelling for its own half, which is what makes refusing cost a caller
@@ -124,7 +116,7 @@ describe('emptyClauseList()', () => {
 });
 
 describe('docs', () => {
-  test('a constructed policy error points at the one page, never a per-code URL', () => {
+  test('a constructed policy error points at the URL core resolves for its code', () => {
     const errors = [
       policyForbidden('post:publish', 'no'),
       policyMissing('publishPost'),
@@ -134,8 +126,7 @@ describe('docs', () => {
       emptyClauseList('or'),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
+      expect(error.docs).toBe(errorDocsUrl(error.code));
     }
   });
 
@@ -157,7 +148,7 @@ describe('docs', () => {
     for (const code of POLICY_ERROR_CODES) {
       expect(hasErrorCode(code)).toBe(true);
       expect(describeErrorCode(code).title).toBe(POLICY_ERROR_TITLES[code]);
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

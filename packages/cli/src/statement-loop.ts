@@ -14,7 +14,7 @@ import type { Finding } from './output';
  * The verdict, as an error — built here rather than in the ledger because the count keeps rising
  * after a shape is promoted: a loop of fifty reads `ran 50 times` when a surface asks, not
  * `ran 5 times` because that is where the threshold sat. `nPlusOne` is `@ultimat3/entity`'s, and
- * deliberately: the `fix:` names `preload`, `insertAll` and `updateWhere`, which are that package's
+ * deliberately: the `fix:` names `preload`, `insertAll` and `updateAll`, which are that package's
  * vocabulary and derived from the relations the schema already declared — a line composed here
  * would be a second answer to "what ends this loop", one the schema never agreed to.
  */

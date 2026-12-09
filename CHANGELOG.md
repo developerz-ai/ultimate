@@ -6,24 +6,17 @@ Framework packages version in **lockstep** — a release bumps every package to 
 
 Semver applies from 1.0.0. A breaking change to a documented API needs a major — [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading) says what "documented API" covers. From 23.0.0 on, each `BREAKING —` line names its migration as `(#N)` straight after the dash — row N of that major's `Entry by entry` table in Upgrading — and `bun run changelog-check` refuses a line without one (`X_DOC_MIGRATION_UNPAIRED`).
 
-**Majors 1 through 30 were the pre-stability line**: shipped from 2026-08 under semver, often weeks apart, each with its edit in [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading). v31 is the stable line: from it, at most one major every 90 days (`X_RELEASE_MAJOR_WINDOW`), breaking changes wait on `next` (`X_BREAKING_ON_MAIN`), and the previous major gets security fixes for six months — [Stability](https://github.com/developerz-ai/ultimate/wiki/Stability).
+**Majors 1 through 30 were the pre-stability line**: shipped from 2026-08 under semver, often weeks apart, each with its edit in [Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading). v31 started the stability cadence of one major every 90 days (`X_RELEASE_MAJOR_WINDOW`), breaking changes wait on `next` (`X_BREAKING_ON_MAIN`), and the previous major gets security fixes for six months — [Stability](https://github.com/developerz-ai/ultimate/wiki/Stability).
 
 ## [Unreleased]
 
 Pending notes are the files in `.changes/`, one per change.
 
-### Changed
-
-- `x verify` sizes its parallel work against the shared memory budget and cgroup limit, reducing contention when builds and tests run together.
-
-### Fixed
-
-- The development database panel handles long quoted SQL input without regex backtracking stalls.
-
 ## Releases
 
 | Version | Date | Summary |
 |---|---|---|
+| [32.0.0](docs/changelog/32.0.0.md) | 2026-12-09 | Solid 2 powers framework islands, generated apps, and the UI and admin packages. |
 | [31.63.2](docs/changelog/31.63.2.md) | 2026-12-03 | A native MCP client that registers `http://localhost/callback` signs in on whatever port it binds: the authorization server matches an `http://localhost` `redirect_uri` on any port, as it does for `127.0.0.1` and `[::1]`. |
 | [31.63.1](docs/changelog/31.63.1.md) | 2026-12-03 | A native client that binds an ephemeral port signs in: the authorization server matches an `http://127.0.0.1` or `http://[::1]` `redirect_uri` on any port (RFC 8252 §7.3). |
 | [31.63.0](docs/changelog/31.63.0.md) | 2026-12-02 | **A push device belongs to the sign-in that made it:** `pushSubscribe()` records the session of a cookie sign-in (an actor with no session stores none), and signing out, revoking a session or disabling the account removes that session's devices through `@ultimat3/auth`'s new `onSessionEvent`; a rotation moves them. |

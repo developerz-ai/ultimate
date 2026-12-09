@@ -3,7 +3,7 @@
 // `envSchema`, so `x env example` lists them. Text edits at anchors `x new` writes; a file reshaped
 // past them gets a finding with the exact lines, never a guess.
 
-import { ERROR_DOCS_URL, stripComments } from '@ultimat3/core';
+import { errorDocsUrl, stripComments } from '@ultimat3/core';
 import type { Finding } from './output';
 
 export const APP_CONFIG = 'app.config.ts';
@@ -26,7 +26,7 @@ const unplaced = (what: string, lines: string): Finding => ({
   code: 'X_GENERATE_CONFLICT',
   cause: `${APP_CONFIG} has no ${what} where x new writes one, so x g sign-in did not edit it`,
   fix: `${lines}   # paste into ${what} in ${APP_CONFIG}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_GENERATE_CONFLICT'),
   at: APP_CONFIG,
 });
 

@@ -2,7 +2,7 @@
 // live, reconnecting, paused, offline. Never blinks: a pulse is motion a reader cannot stop and
 // says nothing the word does not. A change of state is announced once; a tick never is.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { announce } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -31,11 +31,13 @@ export function LiveIndicator(props: LiveIndicatorProps): JSX.Element {
   const word = (): string => ui.t(WORDS[props.state]);
   // The first state is what the page rendered with — on screen already, not news.
   let previous: LiveIndicatorState | undefined;
-  rt.createEffect(() => {
-    const state = props.state;
-    if (previous !== undefined && previous !== state) announce(ui.t(WORDS[state]));
-    previous = state;
-  });
+  rt.createEffect(
+    () => props.state,
+    (state) => {
+      if (previous !== undefined && previous !== state) announce(ui.t(WORDS[state]));
+      previous = state;
+    },
+  );
   return (
     <span class={cx(styles['indicator'], props.class)} data-live={props.state}>
       <span class={styles['dot']} aria-hidden="true" />

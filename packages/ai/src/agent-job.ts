@@ -46,7 +46,7 @@ export interface AgentJobOptions<I> {
    * least once by construction, a replayed page re-runs every agent on it.
    *
    * What that means for `tools`: **every tool the agent may call has to be idempotent** — an
-   * `upsertAll`, an `updateWhere`, a statement whose second run changes nothing — because a
+   * `upsertAll`, an `updateAll`, a statement whose second run changes nothing — because a
    * replayed attempt issues a second `issueRefund` otherwise. The framework does NOT check this and
    * cannot: `mutates` is not a fact an `action()` declares (`@ultimat3/mcp` sets it to `true` for
    * every action it projects), so a read-only `lookupOrder` and a destructive `issueRefund` are

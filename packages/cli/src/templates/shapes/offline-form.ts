@@ -22,21 +22,24 @@ const island =
 // \`idempotent: true\`, so a replay of a write that did land answers the first result, never a
 // second row. No queue, retry loop or \`navigator.onLine\` check lives here: the outbox owns them.
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import { fromDecimal } from '@ultimat3/money';
 import { type MutatorLike, useMutation, useOutbox } from '@ultimat3/realtime';
 import { mountOver } from '@ultimat3/render/client';
 import { Button, Form, Input, setSolidRuntime, UiProvider } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import type { Api } from '../../api';
 import styles from './ui.module.scss';
 
@@ -131,7 +134,7 @@ function PostFormBody(props: PostFormProps): JSX.Element {
 /**
  * The one export the hydration runtime calls. \`setSolidRuntime\` comes FIRST — \`@ultimat3/ui\`
  * imports solid-js types only, so the reactive graph is the one this entry registers (else
- * X_UI_RUNTIME_MISSING). Seven NAMED imports, never \`import * as\`: a namespace keeps every export
+ * X_UI_RUNTIME_MISSING). Use named imports, never \`import * as\`: a namespace keeps every export
  * of solid-js alive in the chunk. \`mountOver\` clears the server's shell and restores it if the
  * render throws; the disposer it returns is what the client router calls on navigation.
  */
@@ -144,6 +147,9 @@ export function mount(el: HTMLElement, props: PostFormProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
+    untrack,
   });
   return mountOver(el, (root) =>
     render(

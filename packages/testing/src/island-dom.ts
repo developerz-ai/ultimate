@@ -14,8 +14,8 @@ import { matchesSelector, parseSelector } from './island-selector';
 /**
  * A node belongs to ONE parent, and the DOM enforces that by moving it: every attach detaches the
  * node from wherever it was first. Not a nicety — `reconcileArrays` re-orders a `<For>` by calling
- * `parentNode.insertBefore(child, ref)` on a child already in that parent (`solid-js/web`'s
- * `web.js:155`, `:163`, `:184`), so an attach that only pushes leaves the node in BOTH positions
+ * `parentNode.insertBefore(child, ref)` on a child already in that parent (`@solidjs/web`'s
+ * `reconcileArrays`), so an attach that only pushes leaves the node in BOTH positions
  * and a five-row list becomes ten in an order no assertion can read back.
  */
 function detach(node: FakeNode): void {
@@ -90,7 +90,7 @@ export class FakeNode {
     return this.children.map((child) => child.textContent).join('');
   }
   /** The dropped children are DETACHED, not merely forgotten: `el.textContent = ''` opens every
-   *  island's `mount` and closes Solid's `render` disposer (`web.js:201`), and a shell node left
+   *  island's `mount` and closes Solid's `render` disposer, and a shell node left
    *  holding its old parent is a node two trees claim. */
   set textContent(text: string) {
     for (const child of this.children) child.parentNode = null;
@@ -119,7 +119,7 @@ export class FakeText extends FakeNode {
 
 /**
  * The three writes compiled Solid makes to `style`, over ONE declaration map: `setProperty` and
- * `removeProperty` (`setStyleProperty`, `solid-js/web`'s `web.js:302`, which is what the compiler
+ * `removeProperty` (`setStyleProperty`, `@solidjs/web`'s, which is what the compiler
  * emits per dynamic entry of a `style={{ … }}` prop) and `cssText` (its `style()` runtime, for a
  * whole-object or string prop). It RECORDS: `<Form>`, `<Stack>`, `<Grid>` and `<Container>` each
  * set a custom property, so `style = {}` killed every one of them inside `mount`, and a no-op that
@@ -246,7 +246,7 @@ export class FakeElement extends FakeNode {
    * `style` is the declaration map wearing an attribute's name, in all four calls. Both spellings
    * are Solid's own: the compiler bakes a STATIC style entry into the template's `style=` attribute
    * — which `parseHtml` sets here — and clears a whole-object prop through `removeAttribute`
-   * (`setAttribute(node, 'style')` with no value, `web.js:237`), while every dynamic entry goes to
+   * (`setAttribute(node, 'style')` with no value), while every dynamic entry goes to
    * `style.setProperty`. Two stores would let one element answer `getAttribute('style')` and
    * `style.getPropertyValue` differently.
    */
@@ -401,7 +401,7 @@ const TOKEN =
   /<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=/>]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<!(?:--[\s\S]*?--|[^>]*)>)/g;
 const ATTRIBUTE = /([^\s=/>]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
-/** Only what `babel-preset-solid` emits into a template: tags, static attributes and text. */
+/** Only what `@solidjs/babel-plugin` emits into a template: tags, static attributes and text. */
 export function parseHtml(html: string): FakeNode {
   const root = new FakeNode();
   const open: FakeNode[] = [root];
@@ -479,13 +479,19 @@ export function createIslandDocument(): IslandDocument {
   };
 }
 
-/** The delegated handler Solid parks on the node as `$$click`, or EVERY listener attached with
- *  `addEventListener` — a compiled island uses one or the other and a driver must accept both. */
+/** The delegated handler Solid 2 parks on the node as `_$$click` — the slot `@solidjs/web`'s own
+ *  listener reads, with `onClick={[fn, datum]}`'s datum beside it in `_$$clickData` — or EVERY
+ *  listener attached with `addEventListener`: a compiled island uses one or the other and a driver
+ *  must accept both. Solid 1's `$$click` is NOT read: no Solid 2 runtime calls it, so a driver that
+ *  did would pass a handler no browser ever runs. */
 export function handlerFor(
   element: FakeElement,
   type: string,
 ): ((event: unknown) => void) | undefined {
-  const delegated = (element as unknown as Record<string, unknown>)[`$$${type}`];
-  if (typeof delegated === 'function') return delegated as (event: unknown) => void;
-  return element.listenerFor(type);
+  const slots = element as unknown as Record<string, unknown>;
+  const delegated = slots[`_$$${type}`];
+  if (typeof delegated !== 'function') return element.listenerFor(type);
+  const data = slots[`_$$${type}Data`];
+  if (data === undefined) return delegated as (event: unknown) => void;
+  return (event) => (delegated as (datum: unknown, event: unknown) => void)(data, event);
 }

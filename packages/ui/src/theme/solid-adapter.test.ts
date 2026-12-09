@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { UI_ERROR_CODES } from '../errors';
 import { INERT_SOLID_RUNTIME } from './inert-runtime';
 import { clearSolidRuntime, hasSolidRuntime, setSolidRuntime } from './runtime-slot';
-import { type SolidContext, type SolidRuntime, solid } from './solid-adapter';
+import { type SolidRuntime, solid } from './solid-adapter';
 
 /** Bun's test process has no DOM, so a browser is what has to be faked, never a server. */
 function withDom<T>(fn: () => T): T {
@@ -20,28 +20,9 @@ function withDom<T>(fn: () => T): T {
   }
 }
 
+/** A distinct object each call, so identity assertions below mean something. */
 function fakeRuntime(): SolidRuntime {
-  return {
-    createContext: <T>(defaultValue: T): SolidContext<T> => ({
-      id: Symbol(),
-      defaultValue,
-      Provider: () => null as never,
-    }),
-    useContext: <T>(context: SolidContext<T>): T => context.defaultValue,
-    createSignal: <T>(value: T) => {
-      let current = value;
-      return [
-        () => current,
-        (next: T) => {
-          current = next;
-        },
-      ] as const;
-    },
-    createMemo: <T>(fn: () => T) => fn,
-    createEffect: () => {},
-    onCleanup: () => {},
-    createRoot: <T>(fn: (dispose: () => void) => T): T => fn(() => {}),
-  };
+  return { ...INERT_SOLID_RUNTIME };
 }
 
 describe('solid runtime registration', () => {
@@ -72,18 +53,19 @@ describe('solid runtime registration', () => {
     });
     expect(caught).toMatchObject({ code: UI_ERROR_CODES.runtimeMissing });
     const fix = (caught as { fix?: string }).fix ?? '';
-    // The paste line is the seven named imports, in the order the contract lists them — never the
-    // namespace form, which registers just as well and costs 14.8 kB of unshaken solid-js.
+    // The paste line is the ten named imports, in the order the contract lists them — never the
+    // namespace form, which registers just as well and keeps all of solid-js in the chunk.
     expect(fix).toContain(
-      'setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot })',
+      'setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack })',
     );
     expect(fix).not.toContain('setSolidRuntime(solidRuntime)');
   });
 
   test('a whole solid-js namespace still registers — the contract is a subset of it', () => {
     // Type-level half: `typeof import('solid-js')` must stay assignable to `SolidRuntime`, so an
-    // island written before the seven-pick paste line keeps compiling. The `children` REQUIRED note
-    // on `SolidContext` is what makes this line type-check at all.
+    // island written before the seven-pick paste line keeps compiling. `SolidContext` IS Solid's
+    // `Context`, and each method is a subset of Solid's own overloads, which is what makes this
+    // line type-check at all.
     const registersNamespace = (namespace: typeof import('solid-js')): void =>
       setSolidRuntime(namespace);
     expect(typeof registersNamespace).toBe('function');

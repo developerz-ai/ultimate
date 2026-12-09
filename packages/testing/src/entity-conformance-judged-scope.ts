@@ -53,7 +53,7 @@ export const JUDGED_SCOPE_CHECKS: readonly EntityDriverCheck[] = [
         // The patch sets no column the rule reads: keyed, filtered, chained — each one writes.
         expect(await db.ranged.where({ id: ONE }).updateAll({ label: 'a' })).toBe(1);
         expect((await db.ranged.where({ id: ONE }).one())?.label).toBe('a');
-        expect(await db.ranged.updateWhere({ kind: 'k' }, { label: 'b' })).toBe(2);
+        expect(await db.ranged.where({ kind: 'k' }).updateAll({ label: 'b' })).toBe(2);
         if (driver.repo(ranged).updateWhereReturning !== undefined) {
           const rows = await db.ranged.updateWhereReturning({ id: TWO }, { label: 'c' });
           expect(rows.map((row) => row.label)).toEqual(['c']);
@@ -62,7 +62,7 @@ export const JUDGED_SCOPE_CHECKS: readonly EntityDriverCheck[] = [
         expect(await codeOf(() => db.ranged.where({ id: ONE }).updateAll({ low: 0 }))).toBe(
           VIOLATED,
         );
-        expect(await codeOf(() => db.ranged.updateWhere({ kind: 'k' }, { high: 9 }))).toBe(
+        expect(await codeOf(() => db.ranged.where({ kind: 'k' }).updateAll({ high: 9 }))).toBe(
           VIOLATED,
         );
         // A soft delete's stamp is no column the rule reads.

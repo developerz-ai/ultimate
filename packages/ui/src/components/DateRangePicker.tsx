@@ -2,8 +2,8 @@
 // works with scripting off and on a phone. A fine pointer with a script also gets one calendar:
 // the first pick sets the start, the second completes the range. Rules: `date-range-view.ts`.
 
+import type { JSX } from '@solidjs/web';
 import type { PlainDate } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { ariaBool, useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -42,24 +42,32 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
   const rt = solid();
   const ui = useUi();
   const id = useId('range');
-  assertBounds('DateRangePicker', {
-    min: optionalDateProp('DateRangePicker min', props.min),
-    max: optionalDateProp('DateRangePicker max', props.max),
-  });
-  const [enhanced, setEnhanced] = rt.createSignal(false);
-  const [open, setOpen] = rt.createSignal(false);
-  const [range, setRange] = rt.createSignal<DateRange>(
-    orderedRange({
+  // The props' range, validated where it is read: a memo, so a changed `from`/`to` is followed until
+  // the reader picks one. Read in the body, the props were a snapshot Solid 2's development build
+  // reports (`STRICT_READ_UNTRACKED`) — the bounds check runs on the same first read either way.
+  const given = rt.createMemo((): DateRange => {
+    assertBounds('DateRangePicker', {
+      min: optionalDateProp('DateRangePicker min', props.min),
+      max: optionalDateProp('DateRangePicker max', props.max),
+    });
+    return orderedRange({
       from: optionalDateProp('DateRangePicker from', props.from),
       to: optionalDateProp('DateRangePicker to', props.to),
-    }),
-  );
+    });
+  });
+  const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
+  const [open, setOpen] = rt.createSignal(false);
+  const [picked, setRange] = rt.createSignal<DateRange | undefined>(undefined);
+  const range = (): DateRange => picked() ?? given();
   let fromInput: HTMLInputElement | undefined;
   let toInput: HTMLInputElement | undefined;
 
-  rt.createEffect(() => {
-    setEnhanced(enhancesWithCalendar(typeof matchMedia === 'function' ? matchMedia : undefined));
-  });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(enhancesWithCalendar(typeof matchMedia === 'function' ? matchMedia : undefined));
+    },
+  );
 
   const commit = (next: DateRange): void => {
     setRange(next);

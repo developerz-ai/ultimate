@@ -2,7 +2,7 @@
 // rewritten only when it differs; `app-*` files, `apps/web/DESIGN.md` and any entry `.claude/kit.json`
 // lists under "off" are never touched, and `.claude/kit.json` is written once, when it is absent.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { activeKit, judgeKit, parseKitMarker } from './app-kit';
 import { diskAt, managedKit } from './app-kit-disk';
 import { requireAppRoot } from './app-root';
@@ -35,7 +35,7 @@ const escapeFinding = (path: string): Finding => ({
   code: 'X_SCAFFOLD_PATH_ESCAPE',
   cause: `${path} resolves outside the app (a symlink on the way leaves it), so x kit did not write it`,
   fix: 'find .claude -type l -ls   # each link that leaves the app: rm it, make the path a real file or directory, then: bunx x kit',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_SCAFFOLD_PATH_ESCAPE'),
   at: path,
 });
 

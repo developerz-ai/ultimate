@@ -212,10 +212,9 @@ test('withComments is the aggregate, ordered, and empty for a post that is not t
       authorId: at.authorId,
       body: String(body),
     });
-    await db.comments.updateWhere(
-      { orgId: at.orgId, postId: id, body: String(body) },
-      { createdAt: new Date(`2026-04-${String(day)}T00:00:00Z`) },
-    );
+    await db.comments
+      .where({ orgId: at.orgId, postId: id, body: String(body) })
+      .updateAll({ createdAt: new Date(`2026-04-${String(day)}T00:00:00Z`) });
   }
 
   const [aggregate] = await repo.withComments(at.orgId, id);

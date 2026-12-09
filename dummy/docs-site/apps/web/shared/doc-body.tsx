@@ -2,8 +2,8 @@
 // fence through its `CodeBlock` with every language — on the server, where a language costs 0 B.
 // No `innerHTML` anywhere: raw HTML in a wiki page prints as text.
 
+import type { JSX } from '@solidjs/web';
 import { allLanguages, Markdown } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './doc-body.module.scss';
 
 export function DocBody(props: { readonly markdown: string }): JSX.Element {

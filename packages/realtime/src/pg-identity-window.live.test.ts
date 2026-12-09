@@ -46,7 +46,9 @@ const everyone: QueryPolicy = {
 
 if (entityForTable(TABLE) === undefined) {
   entity(TABLE, {
-    columns: { id: text().primaryKey(), orgId: text(), status: text(), title: text() },
+    // `collate('C')`: the window is ordered by `id`, and a live order over a text column the matcher
+    // orders by code point must say so (`X_LIVE_ORDER_COLLATION`); the table below matches it.
+    columns: { id: text().collate('C').primaryKey(), orgId: text(), status: text(), title: text() },
   });
 }
 
@@ -121,7 +123,7 @@ describe.skipIf(!ready)('live · a keyed table on REPLICA IDENTITY DEFAULT', () 
     reader = await connect();
     await reset();
     await sql.query(
-      `CREATE TABLE ${TABLE} (id text PRIMARY KEY, org_id text NOT NULL, status text NOT NULL, title text NOT NULL)`,
+      `CREATE TABLE ${TABLE} (id text COLLATE "C" PRIMARY KEY, org_id text NOT NULL, status text NOT NULL, title text NOT NULL)`,
     );
     // DEFAULT, stated so the case cannot drift: the identity under test.
     await sql.query(`ALTER TABLE ${TABLE} REPLICA IDENTITY DEFAULT`);

@@ -2,7 +2,7 @@
 // never in it. On `main` an app that upgrades with no change keeps a green doctor
 // (`X_BREAKING_ON_MAIN`); on `next` these move into `runDoctor`'s findings and the verdict.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { reservedEnvFindings } from './doctor-env-reserved';
 import { unflooredStepFindings } from './doctor-floor';
 import { pinRangeFindings } from './doctor-pins';
@@ -17,7 +17,7 @@ const MERGE_DRIVER_UNSET: Finding = {
   code: 'X_MERGE_DRIVER_UNSET',
   cause: `.gitattributes names merge=${REGISTRY_DRIVER}, and this clone has no such driver, so two branches' generated features conflict`,
   fix: 'bunx x merge-driver install',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_MERGE_DRIVER_UNSET'),
   at: '.gitattributes',
 };
 

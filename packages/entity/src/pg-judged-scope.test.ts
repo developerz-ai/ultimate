@@ -103,10 +103,10 @@ describe('a patch that sets no column an app-only rule reads', () => {
     expect((await db().things.where({ id: ONE }).one())?.label).toBe('x');
   });
 
-  test('a filtered updateWhere sends the update alone, and answers its count', async () => {
+  test('a filtered chain updateAll sends the update alone, and answers its count', async () => {
     let count = 0;
     const statements = await sent(async () => {
-      count = await db().things.updateWhere({ kind: 'k' }, { label: 'y' });
+      count = await db().things.where({ kind: 'k' }).updateAll({ label: 'y' });
     });
     expect(statements).toEqual(['BEGIN', 'UPDATE', 'COMMIT']);
     expect(count).toBe(2);
@@ -162,7 +162,7 @@ describe('a patch that sets a column an app-only rule reads', () => {
   });
 
   test('a filtered write still counts what it matches first', async () => {
-    expect(await sent(() => db().things.updateWhere({ kind: 'k' }, { a: 0 }))).toEqual([
+    expect(await sent(() => db().things.where({ kind: 'k' }).updateAll({ a: 0 }))).toEqual([
       'BEGIN',
       'SELECT COUNT(*)',
       'SAVEPOINT',
@@ -183,7 +183,7 @@ describe('a patch that sets a column an app-only rule reads', () => {
 
   test('a refused filtered write rolls back every row it wrote', async () => {
     const after = await withTransaction(async () => {
-      const code = await codeOf(() => db().things.updateWhere({ kind: 'k' }, { b: 1 }));
+      const code = await codeOf(() => db().things.where({ kind: 'k' }).updateAll({ b: 1 }));
       return { code, rows: (await db().things.orderBy('id').all()).map((row) => row.b) };
     });
     expect(after.code).toBe('X_INVARIANT_VIOLATED');

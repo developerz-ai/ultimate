@@ -4,7 +4,7 @@
 // answers "what does a reader see", which is three audiences and one opacity rule.
 import type { ErrorRetry } from '@ultimat3/core';
 import {
-  ERROR_DOCS_URL,
+  describeErrorCode,
   errorRetry,
   FRAMEWORK_CODE,
   failureStack,
@@ -32,7 +32,7 @@ export interface ErrorFacts {
    * rule. A production problem document carries it in place of `fix`; the terminal never does.
    */
   readonly callerFix: string | undefined;
-  readonly docs: string;
+  readonly docs?: string | undefined;
   readonly status: number;
   /**
    * Rendered on FIRST READ, never at construction: only the dev overlay prints it, so a refusal
@@ -107,12 +107,9 @@ export const factsOf = (error: unknown): ErrorFacts => {
         ? `x errors explain ${renderFixShellArg(code, '<the code above>')} --json   # then fix the throwing call site`
         : 'x errors list --json   # then fix the throwing call site'),
     callerFix: isUltimateError(error) ? str(error, 'callerFix') : undefined,
-    // Core's one constant, never a per-code URL: `wiki/` is the only public documentation surface
-    // and a code lives there in a table row, which has no anchor. An `UltimateError` already
-    // resolved this at construction, so the fallback only fires for a throwable the framework did
-    // not build — and it must not be the `https://ultimate.dev/errors/<code>` link that answered
-    // 404 on every problem document this package has ever rendered.
-    docs: str(error, 'docs') ?? ERROR_DOCS_URL,
+    // An `UltimateError` already resolved this at construction, so the fallback only fires for a
+    // throwable the framework did not build: the registry's answer, a docs-site page for a framework code.
+    docs: str(error, 'docs') ?? describeErrorCode(code).docs,
     status: statusFor(code),
     // Its header restored when Bun dropped it (#773); an empty one is dropped, as `str` does.
     get stack(): string | undefined {
@@ -246,9 +243,8 @@ function metaOf(error: unknown, code: string): ProblemMeta | undefined {
 /**
  * RFC-9457 `type`, per code. A URN, and deliberately not a URL: `type` is the document's PRIMARY
  * identifier for the problem KIND — a client switches on it — while `docs` is where a human goes
- * to read about it, and those stopped being the same string when `docs` became one wiki page for
- * every code. Collapsing `type` onto that page too would have given a 422 body-invalid and a 403
- * forbidden the same identifier, which is the one thing a `type` may not do.
+ * to read about it. `type` stays a URN so it needs no host that can go dark, while `docs` is the
+ * docs site's page for the code (`errorDocsUrl`).
  *
  * A URN has no host to resolve, so it cannot rot the way `https://ultimate.dev/errors/<code>` did
  * — it was never dereferenceable and never claimed to be, which RFC 9457 §3.1.1 explicitly allows.
@@ -279,7 +275,7 @@ export interface ProblemDocument {
   readonly code: string;
   readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  readonly docs?: string | undefined;
   /**
    * May the same call be sent again: core's class, the one a thrown `UltimateError` carries. On
    * every document, hidden ones included: it says what to do, never what happened.
@@ -401,7 +397,8 @@ export const toProblem = (
     // authored FOR the caller and still goes; otherwise the line names the code and nothing else.
     fix:
       meta.dev === true ? facts.fix : (facts.callerFix ?? (hidden ? explainFix(code) : facts.fix)),
-    docs: facts.docs,
+    // The served code's page: a foreign code served as `X_INTERNAL` must not leak in its link.
+    docs: code === facts.code ? facts.docs : describeErrorCode(code).docs,
     retry: retryOf(error),
     requestId: meta.requestId,
     ...(issues === undefined ? {} : { issues }),

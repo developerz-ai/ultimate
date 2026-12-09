@@ -2,6 +2,7 @@
 // HELD in place while it exits and disposed only after, a returning key reversed mid-exit.
 
 import { describe, expect, test } from 'bun:test';
+import { browserSolid, runtimeOf } from '../browser-fake-fixture';
 import { UiError } from '../errors';
 import { INERT_SOLID_RUNTIME } from '../theme/inert-runtime';
 import type { MotionHandle } from './animate';
@@ -150,4 +151,34 @@ describe('presenceRows — turning back and forth', () => {
     expect(h.log).toEqual(['build a', 'build b', 'exit b', 'reverse b', 'cancel b']);
     expect(h.rendered()).toEqual(['node:a', 'node:b']);
   });
+});
+
+test('function-valued items stay callable on creation and same-key replacement', async () => {
+  const solid = await browserSolid();
+  let calls = 0;
+  const first = () => ++calls;
+  const second = () => ++calls;
+  const dispose = solid.createRoot((done) => {
+    let rendered: readonly (() => () => number)[] = [];
+    const rows = presenceRows(
+      runtimeOf(solid),
+      (_item: () => number) => 'only',
+      (read) => read,
+      () => expect.unreachable('no DOM element was mounted'),
+      (nodes) => {
+        rendered = nodes;
+      },
+    );
+    rows.update([first]);
+    const [read] = rendered;
+    expect(read?.()).toBe(first);
+    rows.update([second]);
+    solid.flush();
+    expect(rendered[0]).toBe(read);
+    expect(read?.()).toBe(second);
+    expect(calls).toBe(0);
+    rows.dispose();
+    return done;
+  });
+  dispose();
 });

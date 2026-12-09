@@ -7,7 +7,7 @@
 // `pathToFileURL` is the only spelling of an absolute path `import()` accepts on every host.
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ERROR_DOCS_URL, isJsonObject, renderCauseValue, renderThrowable } from '@ultimat3/core';
+import { errorDocsUrl, isJsonObject, renderCauseValue, renderThrowable } from '@ultimat3/core';
 import { fixProblem } from './error-contract';
 import { type GuardSources, guardSources } from './guard-sources';
 import {
@@ -117,7 +117,7 @@ const failed = (path: string, cause: string): Finding => ({
   code: 'X_GUARD_FAILED',
   cause,
   fix: `{ code: 'X_<YOURS>', cause: '<what is wrong>', fix: '<a command or a file>' }   // what ${path} returns instead of throwing — then: x verify --only boundaries --json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_GUARD_FAILED'),
   at: path,
 });
 
@@ -125,7 +125,7 @@ const invalid = (path: string, cause: string): Finding => ({
   code: 'X_GUARD_INVALID',
   cause,
   fix: `export a \`guard\` object — { summary, check } — from ${path}, then: x verify --only boundaries --json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_GUARD_INVALID'),
   at: path,
 });
 
@@ -150,7 +150,7 @@ const notADirectory: Finding = {
   code: 'X_GUARD_INVALID',
   cause: `${GUARD_DIR} is not a directory, so none of this app's own guards can run beside the shipped ones`,
   fix: `mv ${quoteArg(GUARD_DIR)} ${quoteArg(GUARD_DIR)}.txt && mkdir ${quoteArg(GUARD_DIR)} && x verify --only boundaries --json   # ${GUARD_DIR}/ is the directory the gate discovers; a rule of yours goes in it as ${GUARD_DIR}/<name>.ts`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_GUARD_INVALID'),
   at: GUARD_DIR,
 };
 
@@ -158,7 +158,7 @@ const findingInvalid = (path: string, cause: string): Finding => ({
   code: 'X_GUARD_FINDING_INVALID',
   cause: `${path} returned a finding that is not one: ${cause}`,
   fix: `{ code: 'X_<YOURS>', cause: '<what is wrong>', fix: '<a command or a file>' }   // what ${path} returns, then: x verify --only boundaries --json`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_GUARD_FINDING_INVALID'),
   at: path,
 });
 

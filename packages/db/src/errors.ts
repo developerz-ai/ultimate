@@ -143,6 +143,7 @@ export const DB_ERROR_TITLES: Readonly<Record<DbOwnedErrorCode, string>> = {
 // loudly as X_ERROR_CODE_DUPLICATE at import instead of silently losing to whoever loaded first.
 registerErrorCodes(
   Object.fromEntries(Object.entries(DB_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /**

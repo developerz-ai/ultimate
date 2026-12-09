@@ -1,8 +1,8 @@
 // An endless strip. The duplicate track is `aria-hidden` and `inert` (a link inside must not be
 // tabbable twice); pausing and RTL are CSS, so the strip needs no script.
 
+import type { JSX } from '@solidjs/web';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './Marquee.module.scss';
 import { MARQUEE_BACKEND, marqueeVars } from './marquee-view';
 

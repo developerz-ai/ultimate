@@ -146,9 +146,8 @@ describe('assertCoded', () => {
     }
     const error = caught as UltimateError;
     expect(error.meta).toBeUndefined();
-    // `docs` falls back to the error-code registry's description when not given — it is
-    // populated by `describeErrorCode`, never left `undefined`, so it must be a string here.
-    expect(typeof error.docs).toBe('string');
+    // `docs` falls back to the registry: `X_TEST` is no framework code, so it has no page to link.
+    expect(error.docs).toBeUndefined();
   });
 });
 

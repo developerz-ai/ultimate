@@ -7,7 +7,7 @@
 // answer for a root that has no `tsconfig.json` at all, so an `existsSync` ahead of it was a second
 // question with one answer.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, maskLiterals, stripComments, trimTrailingSlashes } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals, stripComments, trimTrailingSlashes } from '@ultimat3/core';
 import type { Finding } from './output';
 
 const ROOT_TSCONFIG = 'tsconfig.json';
@@ -81,7 +81,7 @@ export const unreferencedFinding = (dir: string): Finding => ({
   code: 'X_PACKAGE_UNREFERENCED',
   cause: `packages/${dir} is a published workspace and ${ROOT_TSCONFIG} has no reference to it, so tsc -b never builds it`,
   fix: `{ "path": "./packages/${dir}" }   // in "references" of ${ROOT_TSCONFIG}, then: bunx tsc -b --pretty false`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_PACKAGE_UNREFERENCED'),
   at: ROOT_TSCONFIG,
 });
 

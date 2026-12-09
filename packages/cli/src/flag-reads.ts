@@ -9,7 +9,7 @@
 
 // why: `join` is `node:`-only by necessity: Bun exposes no path-join primitive.
 import { join, posix } from 'node:path';
-import { ERROR_DOCS_URL, stripComments } from '@ultimat3/core';
+import { errorDocsUrl, stripComments } from '@ultimat3/core';
 import type { Finding } from './output';
 import type { CommandSpec, FlagSpec } from './parse';
 import { GLOBAL_FLAGS } from './parse';
@@ -67,7 +67,7 @@ const unreadFinding = (declared: DeclaredFlag, at: string): Finding => ({
     declared.flag.type === 'boolean'
       ? `flagBool(ctx.args, '${declared.flag.name}')   // read it in ${at} — or delete it from the spec's flags`
       : `flagString(ctx.args, '${declared.flag.name}')   // read it in ${at} — or delete it from the spec's flags`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_CLI_FLAG_UNREAD'),
   at,
 });
 

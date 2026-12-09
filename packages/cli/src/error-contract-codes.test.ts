@@ -9,16 +9,12 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import {
-  checkErrorCodeDocs,
   checkErrorCodeDocsIn,
-  checkErrorCodeRegistry,
   checkErrorCodeRegistryIn,
   checkErrorCodeResolution,
   collectDeclaredCodes,
-  documentedCodes,
   documentedCodesIn,
   type ErrorCodePage,
-  liveCodes,
   liveCodesIn,
   RESERVED_HEADING,
 } from './error-contract';
@@ -282,6 +278,10 @@ describe('the code checks, over a repo', () => {
     expect(finding?.cause).toContain('X_GHOST');
     expect(finding?.cause).toContain(HTTP_PAGE);
     expect(finding?.fix).toContain('src/errors.ts');
+    // A framework package's call: without the owner a registered code links no docs page.
+    expect(finding?.fix).toContain(
+      "registerErrorCodes({ X_GHOST: { title: '<what it means>' } }, { owner: 'framework' })",
+    );
     expect(finding?.fix).toContain(RESERVED_HEADING);
     expect(finding?.fix).toContain(INDEX);
     expect(finding?.at).toBe(HTTP_PAGE);
@@ -358,44 +358,21 @@ describe('liveCodesIn', () => {
   });
 });
 
-// The deprecated single-page names, kept for a minor: each still answers the way it did, one page.
-describe('the deprecated single-page names', () => {
-  test('documentedCodes and liveCodes read one markdown string into a Set', () => {
-    const markdown = `\`X_LIVE\`\n${RESERVED_HEADING}\n\`X_RESERVED\`\n`;
-    expect(documentedCodes(markdown)).toEqual(new Set(['X_LIVE', 'X_RESERVED']));
-    expect(liveCodes(markdown)).toEqual(new Set(['X_LIVE']));
-  });
-
-  describe('over a repo', () => {
-    let root = '';
-    beforeEach(async () => {
-      root = await mkdtemp(join(tmpdir(), 'error-codes-legacy-'));
-    });
-    afterEach(async () => {
-      await rm(root, { recursive: true, force: true });
-    });
-
-    test('checkErrorCodeDocs reads its one page and owes the row to that page', async () => {
-      const db = "export const DB_ERROR_CODES = ['X_A', 'X_B'] as const;\n";
-      await Bun.write(join(root, 'packages/db/src/errors.ts'), db);
-      expect((await checkErrorCodeDocs(root, INDEX))[0]?.cause).toContain('does not exist');
-      await Bun.write(join(root, INDEX), '| `X_A` | means | cause | fix |\n');
-      const [finding, ...rest] = await checkErrorCodeDocs(root, INDEX);
-      expect(rest).toEqual([]);
-      expect(finding?.fix).toBe(
-        'x errors explain X_B --json   # its title and fix: add a row for X_B to wiki/Error-Codes.md, with its cause and the command that fixes it',
-      );
-    });
-
-    test('checkErrorCodeRegistry stays async over its one page, silent when it is absent', async () => {
-      // Any page name the host chose, as before: that one page is its own index.
-      const own = 'docs/errors.md';
-      expect(await checkErrorCodeRegistry(root, own, new Set())).toEqual([]);
-      await Bun.write(join(root, own), '| `X_GHOST` | means | cause | fix |\n');
-      const [finding] = await checkErrorCodeRegistry(root, own, new Set());
-      expect(finding?.at).toBe(own);
-      expect(finding?.fix).toContain(`"${RESERVED_HEADING}" in ${own}`);
-    });
+// 32.0.0 removed the single-page names: the reference is a page set, and the `…In` names are the
+// one way to read it. A second reader taking one page would read every other owner's code as
+// undocumented again — the defect the set closed.
+describe('the single-page names', () => {
+  test('are gone from the module', async () => {
+    const contract: Record<string, unknown> = await import('./error-contract');
+    for (const name of [
+      'documentedCodes',
+      'liveCodes',
+      'checkErrorCodeRegistry',
+      'checkErrorCodeDocs',
+      'readLegacyPage',
+    ]) {
+      expect(contract[name]).toBeUndefined();
+    }
   });
 });
 

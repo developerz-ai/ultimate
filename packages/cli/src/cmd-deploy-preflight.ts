@@ -5,7 +5,7 @@
 // why: Bun ships no path-join primitive; the env file is app-root-relative.
 import { join } from 'node:path';
 import type { EnvSchema } from '@ultimat3/core';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { composeRequiredVars } from './cmd-deploy-compose';
 import { requiredAtBoot } from './env-production';
 import type { ExecOptions, Runner } from './exec';
@@ -19,7 +19,7 @@ const missingFinding = (cause: string): Finding => ({
   code: 'X_DEPLOY_ENV_MISSING',
   cause,
   fix: 'x env init --production --json',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_DEPLOY_ENV_MISSING'),
   at: PROD_ENV_FILE,
 });
 

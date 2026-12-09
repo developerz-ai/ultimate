@@ -10,7 +10,7 @@
 // server. `aria-disabled` says unavailable and keeps the control focusable, the click is refused
 // here, and the form refuses it again — `Form busy` — because the button is not the only way in.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './Button.module.scss';

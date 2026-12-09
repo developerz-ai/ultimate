@@ -403,5 +403,7 @@
  * raised 1607 → 1608, measured 1608 (2026-12-02, #1620, serve-graph.test.ts):
  * `auth/src/session-events.ts`, `onSessionEvent` and the announce every session revocation calls,
  * imported by `session.ts` and re-exported by the auth barrel.
+ * raised 1608 → 1610, measured 1610 (2026-12-07, main merged into next): next's two, `schema/src/error-docs.ts` (the one `errorDocsUrl` builder) and
+ * `jobs/src/settle-result.ts` (a completion's result kept with its `onSettled` debt).
  */
-export const SERVING_ROLE_CEILING = 1608;
+export const SERVING_ROLE_CEILING = 1610;

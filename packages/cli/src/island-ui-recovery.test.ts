@@ -18,10 +18,13 @@ const ISLAND = `import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { DataTable, setSolidRuntime } from '@ultimat3/ui';
 
 interface Row { id: string }
@@ -35,6 +38,9 @@ export function mount(el: HTMLElement): void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
+    untrack,
   });
   const [error, setError] = createSignal<unknown>({ code: 'X_TEST', cause: 'the query failed', fix: 'retry' });
   const [rows, setRows] = createSignal<Row[]>([]);
@@ -65,7 +71,7 @@ let mounted: MountedIsland | undefined;
 beforeAll(async () => {
   app = await fixtureAppRoot('ui-recovery', [{ path: FILE, contents: ISLAND }]);
   mounted = await mountIsland({
-    build: (root: string) => buildIslands(root, { only: FILE }),
+    build: buildIslands,
     root: app.path,
     file: FILE,
     props: {},

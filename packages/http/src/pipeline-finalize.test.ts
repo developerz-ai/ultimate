@@ -401,7 +401,7 @@ describe("recoverWith's own fallback is inside the guard", () => {
     // that literal equal to what every other problem document carries. It shipped
     // `https://ultimate.dev/errors/X_INTERNAL`, a host that answers 404, until 9.x.
     expect(body['type']).toBe(problemTypeFor('X_INTERNAL'));
-    expect(body['type']).not.toContain('ultimate.dev');
+    expect(body['type']).not.toMatch(/ultimate\.dev(?![\w-])/);
     // The same literal rule for the class: this document is one a client maps too, and what an
     // unclassified `X_INTERNAL` renders is what it must equal.
     expect(body['retry']).toBe(toProblem(new TypeError('boom')).retry);

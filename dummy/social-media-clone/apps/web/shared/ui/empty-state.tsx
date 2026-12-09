@@ -5,8 +5,8 @@
 // JSX factory does not have (`X_UI_RUNTIME_MISSING`). Three screens reached for it and every one of
 // them threw the moment its list was empty — which, on the seeded demo, is always.
 
+import type { JSX } from '@solidjs/web';
 import { Icon, type IconGlyph } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './empty-state.module.scss';
 
 export interface EmptyStateProps {

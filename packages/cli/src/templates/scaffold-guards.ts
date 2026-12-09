@@ -26,12 +26,12 @@
 // One is about the QUESTION: a destructive act asks through `ConfirmDialog`, never `confirm(`.
 // One is about the POOL: a database call per row runs through `mapBounded`, never all at once.
 // Two more are about the REPO: an `await` per turn of a loop, REPORT ONLY (`severity: 'warning'`)
-// until the apps are clean of it, and a `.all()` that says no bound — failing the gate in an app
-// scaffolded from 31.23 on, while an older app keeps the report-only copy it was given. One is
+// until the apps are clean of it, and a `.all()` that says no bound — failing the gate in every
+// app since major 32 (an older app's report-only copy is lifted by `x upgrade`). One is
 // about the ENVIRONMENT: a variable is read only once `app.config.ts` declares it. Five are about
-// MOTION and EFFECTS (`motion-adapter`, `raw-frame-loop`, `effect-without-fallback`, and the SCRIPT
-// halves of two stylesheet rules, `raw-motion-script` and `animated-layout-script`): report-only
-// by their own declaration, since a stricter rule on `main` is a break; `x new` writes their
+// MOTION and EFFECTS: `motion-adapter`, `raw-frame-loop` and `effect-without-fallback` are errors
+// everywhere since major 32; the SCRIPT halves of two stylesheet rules, `raw-motion-script` and
+// `animated-layout-script`, are report-only by their own declaration, and `x new` writes their
 // `"error"` rows into `guards/shipped.json` (`STRICT_FROM_NEW`).
 
 import { SHIPPED_GUARD_NAMES as NAMES, type ShippedGuardName } from '../guards-shipped-names';
@@ -99,7 +99,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'raw-z-index': rawZIndexGuardFiles,
   'repo-await-in-loop': repoAwaitInLoopGuardFiles,
   'repo-raw-sql': repoRawSqlGuardFiles,
-  'repo-unbounded': () => repoUnboundedGuardFiles('error'),
+  'repo-unbounded': () => repoUnboundedGuardFiles(),
   'runtime-pin': runtimePinGuardFiles,
   'semantic-interactive': semanticInteractiveGuardFiles,
   'unbounded-fanout': unboundedFanoutGuardFiles,
@@ -116,9 +116,6 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
  */
 const STRICT_FROM_NEW: readonly ShippedGuardName[] = [
   'animated-layout-script',
-  'effect-without-fallback',
-  'motion-adapter',
-  'raw-frame-loop',
   'raw-motion-script',
 ];
 
@@ -145,25 +142,13 @@ export const shippedGuardSource = (name: string): string | undefined => {
 };
 
 /**
- * A shipped guard's earlier form that still counts as current for an app holding it: the template
- * moved for NEW apps only. `repo-unbounded` became failing in 31.23; an app scaffolded before keeps
- * its report-only copy, and `x doctor` must not call that copy stale.
- */
-const ALSO_CURRENT: Readonly<Record<string, () => readonly GeneratedFile[]>> = {
-  'repo-unbounded': () => repoUnboundedGuardFiles('warning'),
-};
-
-/**
- * Every rule-file text that reads as current for a shipped guard — the template first, then any
- * earlier form an existing app is allowed to keep. Empty when the name was never shipped.
+ * Every rule-file text that reads as current for a shipped guard: the template, alone since major
+ * 32 lifted the one earlier form an app could keep (`repo-unbounded`'s report-only copy). Empty
+ * when the name was never shipped.
  */
 export const shippedGuardSources = (name: string): readonly string[] => {
   const current = shippedGuardSource(name);
-  if (current === undefined) return [];
-  const earlier = (Object.hasOwn(ALSO_CURRENT, name) ? ALSO_CURRENT[name] : undefined)?.().find(
-    (file) => file.path === `guards/${name}.ts`,
-  );
-  return typeof earlier?.contents === 'string' ? [current, earlier.contents] : [current];
+  return current === undefined ? [] : [current];
 };
 
 /** A rule-file text a shipped guard has been emitted as, and how that form reports. */

@@ -2,6 +2,7 @@
 // code, cause, fix. Identical text in the CLI, the overlay, and `--json` is the
 // whole point of the error contract — this component must not paraphrase.
 
+import type { JSX } from '@solidjs/web';
 import {
   describeErrorCode,
   isUltimateError,
@@ -9,7 +10,6 @@ import {
   renderFixShellArg,
   stringField,
 } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
@@ -32,7 +32,7 @@ interface ErrorParts {
   readonly title: string;
   readonly cause: string;
   readonly fix: string;
-  readonly docs: string;
+  readonly docs: string | undefined;
 }
 
 export function errorParts(error: unknown): ErrorParts {
@@ -117,7 +117,7 @@ export function ErrorState(props: ErrorStateProps): JSX.Element {
             {props.retryLabel ?? ui.t(UI_KEYS.retry)}
           </Button>
         )}
-        {props.showDocs === false ? null : (
+        {props.showDocs === false || parts().docs === undefined ? null : (
           <a class={styles['docs']} href={parts().docs} target="_blank" rel="noopener noreferrer">
             {parts().code}
           </a>

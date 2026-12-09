@@ -28,7 +28,9 @@ const stranger = (id: string): Actor => ({ ...userActor({ id }), permissions: []
 
 function feed(options: { etag?: true; limit?: number } = { etag: true }): AnyQuery {
   return query({
-    input: t.object({}),
+    // `project` is declared so `?project=` is input, not an undeclared key (refused since 32.0.0);
+    // the read ignores it, so two projects answer the same bytes.
+    input: t.object({ project: t.string.optional() }),
     policy: can('feed:read'),
     ...(options.etag === undefined ? {} : { etag: options.etag }),
     ...(options.limit === undefined

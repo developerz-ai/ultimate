@@ -79,7 +79,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   argument, expiry the server's clock. **The handshake COOKIE is `oauthLogin`'s own**:
   `handshakeCookieName` IS `identityStateCookieName` (`__Host-x_sso_<p>`) and `handshakeCookie`
   seals `encodeOidcState`, so a built-in leg and a hand-built one read each other
-  (`oauth-handshake-cookie.test.ts`). The read-only `__Host-x_oauth_<p>` fallback goes in 32.0.0.
+  (`oauth-handshake-cookie.test.ts`). The read-only `__Host-x_oauth_<p>` fallback went in 32.0.0.
 - **`oauthLogin({ callbackPath })` is the one movable path** (`sign-in-callback-path.ts`): mount,
   `redirect_uri` and the checked URL from one pattern, refused if URL normalisation would rewrite
   it; the start path never moves.

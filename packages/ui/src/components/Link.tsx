@@ -2,7 +2,7 @@
 // "opens in a new tab" hint automatically — never a bare `target="_blank"`.
 // `appearance="button"` is Button's look on the same anchor: a control that navigates is a link.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import buttonStyles from './Button.module.scss';
 import styles from './Link.module.scss';

@@ -5,7 +5,7 @@
 // would need — checked on the source, because a component held in a client entry is a client
 // cost by construction and the 0 B is what a `site/` page pays when nothing imports it into one.
 // (2) Every other entry has a per-entry ceiling on its own minified chunk, built from a one-entry
-// island, with `solid-js` left external (the island build dedupes it; it is not this package's).
+// island, with `solid-js` and `@solidjs/web` left external (the island build dedupes them; they are not this package's).
 // (3) `ShaderBackground` pays for the preset it uses and no other: the entry chunk holds no GLSL,
 // and each of `mesh`, `grain`, `dots` is its own lazy chunk.
 //
@@ -109,7 +109,7 @@ async function build(name: string, entry: Entry, splitting: boolean) {
     format: 'esm',
     splitting,
     minify: true,
-    external: ['solid-js', 'solid-js/*'],
+    external: ['solid-js', 'solid-js/*', '@solidjs/web', '@solidjs/web/*'],
     plugins: [solidJsxPlugin],
   });
   if (!built.success) {

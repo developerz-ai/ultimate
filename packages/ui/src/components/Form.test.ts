@@ -5,17 +5,11 @@
 
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { attachRef, byTag, one, renderNodes } from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import type { FormIssue } from '../form/form-issue';
 import { useForm } from '../form/use-form';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { Form } from './Form';
-
-type Solid = typeof import('solid-js');
-
-async function browserSolid(): Promise<Solid> {
-  const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
-}
 
 const raw = (found: FormIssue): string => found.message;
 
@@ -28,24 +22,7 @@ describe('Form focus under a real Solid runtime', () => {
   afterEach(clearSolidRuntime);
 
   test('a failed submit focuses once; touching and editing afterwards never pull focus back', async () => {
-    const {
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    } = solid;
-    setSolidRuntime({
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    });
+    setSolidRuntime(runtimeOf(solid));
 
     const focused: string[] = [];
     const control = (name: string) => ({ focus: () => focused.push(name) });

@@ -135,7 +135,7 @@ test('a composite-key row is written, rewritten and removed — the friends feat
     onConflict: ['blockerId', 'blockedId'],
     onMatch: 'nothing',
   });
-  expect(await db.blocks.deleteWhere({ blockerId: ana.id, blockedId: ben.id })).toBe(1);
+  expect(await db.blocks.where({ blockerId: ana.id, blockedId: ben.id }).deleteAll()).toBe(1);
   expect(await db.blocks.where({ blockerId: ana.id, blockedId: ben.id }).one()).toBeNull();
 });
 
@@ -157,7 +157,7 @@ test('re-adding a thread member changes nothing, and does not collide', async ()
   const upsert = { onConflict: ['conversationId', 'userId'] as const, onMatch: 'nothing' as const };
 
   await db.participants.upsertAll([key], upsert);
-  await db.participants.updateWhere(key, { lastReadAt: new Date('2026-08-11T12:00:00Z') });
+  await db.participants.where(key).updateAll({ lastReadAt: new Date('2026-08-11T12:00:00Z') });
   // The second add: `nothing` writes no row, so the result is empty AND the read state survives.
   expect(await db.participants.upsertAll([key], upsert)).toHaveLength(0);
   expect((await db.participants.where(key).one())?.lastReadAt).toEqual(

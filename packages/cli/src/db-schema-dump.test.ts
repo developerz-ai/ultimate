@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import { dbPanel, staticDevSources } from '@ultimat3/admin/dev';
+import { type DbPanelData, DEV_PANELS, staticDevSources } from '@ultimat3/admin/dev';
 import type { Migration } from '@ultimat3/db';
 import type { SchemaDumpFile } from '@ultimat3/db/schema-dump';
 import {
@@ -88,8 +88,9 @@ describe('SCHEMA_DUMP_DIR', () => {
   // `@ultimat3/admin` sits below this package and cannot import the constant, so its `/_x`
   // database panel repeats the path. This is what keeps the repeat from becoming a second answer.
   test('is the directory the /_x database panel points at', async () => {
-    const data = await dbPanel.data(staticDevSources({}), new URLSearchParams());
-    expect(data.schemaDump.directory).toBe(SCHEMA_DUMP_DIR);
+    const dbPanel = DEV_PANELS.find((panel) => panel.key === 'db');
+    const data = await dbPanel?.data(staticDevSources({}), new URLSearchParams());
+    expect((data as DbPanelData).schemaDump.directory).toBe(SCHEMA_DUMP_DIR);
   });
 });
 

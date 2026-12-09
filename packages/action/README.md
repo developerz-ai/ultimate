@@ -420,10 +420,12 @@ aborted transaction (`X_DB_TRANSACTION_ABORTED`). Busting at the handler's retur
 concurrent read refill the cache from the pre-commit rows, which then stayed for the TTL. With no
 transaction open the bust runs when the handler returns, as it always did.
 
-**An undeclared input key is reported, not refused** (#1281). After a good parse, a key the input
-schema does not declare is logged once per action and path set as `input.unknown_key`
-(`X_INPUT_UNKNOWN_KEY`, naming the nearest declared key) and added to the call's span on every
-call. The answer is byte-identical; refusing the key waits on `next`.
+**An undeclared input key is refused** (#1281, 32.0.0). A key the input schema does not declare is
+`X_INPUT_INVALID` on every surface — HTTP, MCP, `.job()`, a direct call — one issue per key,
+addressed by its path (`filter.stauts`) and naming the nearest declared key (`did you mean
+"status"?`). Unknown-key checks on a plain union consider the declared keys of all arms together. A discriminated union checks the arm selected by its tag. A `t.record`,
+`t.json()` or `t.money` member stays open; a schema the active provider cannot describe is judged
+by its own parse alone.
 
 ### `decide(rows)` — the action's own policy, per row
 

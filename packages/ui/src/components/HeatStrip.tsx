@@ -2,7 +2,7 @@
 // cell is one element named by its whole reading, shaped by its tone, and a link when it has a
 // page. Arrow keys never: a linked cell is a tab stop like any link, an unlinked one is none.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './HeatStrip.module.scss';
 import type { HeatCellView, HeatRow } from './heat-strip-view';

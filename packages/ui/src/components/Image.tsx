@@ -5,7 +5,7 @@
 // build step; the URLs come from `asset('assets/…')` in the page. This component emits exactly
 // what it is handed and fabricates nothing, except the one thing it insists on: a reserved box.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Image.module.scss';
 import {

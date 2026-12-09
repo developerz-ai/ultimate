@@ -2,8 +2,8 @@
 // below by what is not drawn. Server-rendered, and with scripting off, every row renders — the
 // document carries the whole list. The arithmetic is `virtual-list-view.ts`; this file is wiring.
 
+import type { JSX } from '@solidjs/web';
 import { finiteCount, finiteOption } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { invalidValueError } from '../errors';
 import { UI_KEYS } from '../i18n-keys';
@@ -11,6 +11,7 @@ import { useUi } from '../theme/context';
 import type { Accessor } from '../theme/solid-adapter';
 import { solid } from '../theme/solid-adapter';
 import { keyedRows } from './data-table-rows';
+import { ownedRef } from './owned-ref';
 import styles from './VirtualList.module.scss';
 import { domRowOffset, readDomAnchor } from './virtual-list-anchor';
 import { createVirtualListObserver, type VirtualListObserver } from './virtual-list-observer';
@@ -71,9 +72,10 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
   // the box until the box has been measured, so the first paint is a screenful, not the list.
   const [viewport, setViewport] = rt.createSignal<number | undefined>(
     typeof window === 'undefined' ? undefined : window.innerHeight,
+    { ownedWrite: true },
   );
-  const [scrollTop, setScrollTop] = rt.createSignal(0);
-  const [behind, setBehind] = rt.createSignal(false);
+  const [scrollTop, setScrollTop] = rt.createSignal(0, { ownedWrite: true });
+  const [behind, setBehind] = rt.createSignal(false, { ownedWrite: true });
   let box: HTMLDivElement | undefined;
   let observer: VirtualListObserver | undefined;
   const mounted = new Set<HTMLElement>();
@@ -149,14 +151,14 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
       data-key={key}
       aria-setsize={layout().keys.length}
       aria-posinset={(layout().positions.get(key) ?? 0) + 1}
-      ref={(el: HTMLLIElement) => {
+      ref={ownedRef(rt, (el: HTMLLIElement, cleanup) => {
         mounted.add(el);
         observer?.observe(el);
-        rt.onCleanup(() => {
+        cleanup(() => {
           mounted.delete(el);
           observer?.unobserve(el);
         });
-      }}
+      })}
     >
       {props.renderItem(item())}
     </li>
@@ -164,54 +166,61 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
   const rowNodes = keyedRows<T, JSX.Element>(rt, (item) => props.itemKey(item), rowNode);
 
   /** Where the box is now, as the next layout change will need it. */
-  const settle = (): void => {
-    if (box === undefined) return;
-    layout();
-    capture();
-    setScrollTop(box.scrollTop);
-    setBehind(props.follow === true && !atEnd);
-  };
-
-  rt.createEffect(() => {
-    if (box === undefined) return;
-    const target = box;
-    observer = createVirtualListObserver(target, (sizes) => {
-      let changed = false;
-      for (const [key, size] of sizes.rows) {
-        if (heights.get(key) !== size) {
-          heights.set(key, size);
-          changed = true;
-        }
-      }
-      if (sizes.viewport !== undefined) setViewport(sizes.viewport);
-      if (changed) setMeasured(measured() + 1);
+  // Called from an effect's apply and from scroll handlers: its reads are a snapshot, never tracked.
+  const settle = (): void =>
+    rt.untrack(() => {
+      if (box === undefined) return;
+      layout();
+      capture();
+      setScrollTop(box.scrollTop);
+      setBehind(props.follow === true && !atEnd);
     });
-    for (const element of mounted) observer?.observe(element);
-    setViewport(target.clientHeight);
-    rt.onCleanup(() => observer?.disconnect());
-  });
+
+  rt.createEffect(
+    () => undefined,
+    () => {
+      if (box === undefined) return;
+      const target = box;
+      observer = createVirtualListObserver(target, (sizes) => {
+        let changed = false;
+        for (const [key, size] of sizes.rows) {
+          if (heights.get(key) !== size) {
+            heights.set(key, size);
+            changed = true;
+          }
+        }
+        if (sizes.viewport !== undefined) setViewport(sizes.viewport);
+        if (changed) setMeasured(measured() + 1);
+      });
+      for (const element of mounted) observer?.observe(element);
+      setViewport(target.clientHeight);
+      return () => observer?.disconnect();
+    },
+  );
 
   // After every layout change AND every move of the drawn range: follow the end if the reader is
   // there, otherwise put the row they were reading back where it was. The range moves on its own
   // (the box measured, a scroll settled), and each move swaps drawn rows for estimated padding:
   // rows measured 31 px against a 48 px estimate left a follower 52 px short, which the hysteresis
   // then read as scrolled away. The platform's `overflow-anchor` is off; this is the one rule.
-  rt.createEffect(() => {
-    const { keys, offsets } = layout();
-    range();
-    if (box === undefined) return;
-    if (props.follow === true && atEnd) {
-      box.scrollTop = box.scrollHeight;
-    } else if (anchor !== undefined) {
-      const drawn = domRowOffset(box, mounted, anchor.key);
-      const delta =
-        drawn === undefined
-          ? targetTop(keys, offsets, box.clientHeight) - box.scrollTop
-          : anchorCorrection(anchor, drawn);
-      if (Math.abs(delta) >= 1) box.scrollTop += delta;
-    }
-    settle();
-  });
+  rt.createEffect(
+    () => ({ drawn: layout(), range: range(), follow: props.follow === true }),
+    ({ drawn: { keys, offsets }, follow }) => {
+      const target = box;
+      if (target === undefined) return;
+      if (follow && atEnd) {
+        target.scrollTop = target.scrollHeight;
+      } else if (anchor !== undefined) {
+        const drawn = domRowOffset(target, mounted, anchor.key);
+        const delta =
+          drawn === undefined
+            ? rt.untrack(() => targetTop(keys, offsets, target.clientHeight)) - target.scrollTop
+            : anchorCorrection(anchor, drawn);
+        if (Math.abs(delta) >= 1) target.scrollTop += delta;
+      }
+      settle();
+    },
+  );
 
   const toEnd = (): void => {
     box?.scrollTo({ top: box.scrollHeight, behavior: scrollBehavior() });

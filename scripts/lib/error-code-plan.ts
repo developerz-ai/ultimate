@@ -71,6 +71,13 @@ const entry = (key: string, value: string): string => {
   return flat.length <= 100 ? flat : `  ${key}:\n    ${value},`;
 };
 
+/** `line` pushed in by `by` spaces, every row of it. */
+const indented = (line: string, by: number): string =>
+  line
+    .split('\n')
+    .map((row) => `${' '.repeat(by)}${row}`)
+    .join('\n');
+
 /** Insert `line` before the `close` that ends the literal opening at `open`, or `undefined`. */
 function insertBefore(
   source: string,
@@ -114,7 +121,7 @@ function titlesClose(source: string, open: number): string {
 const unknownShape = (path: string, code: string): ScriptError =>
   new ScriptError({
     code: 'X_NEW_ERROR_CODE_PATTERN_UNKNOWN',
-    cause: `${path} has no …TITLES object, no literal registerErrorCodes({ … }) and no frozen …ERROR_CODES declarations this planner can add to, so there is no shape to add ${code} to without guessing`,
+    cause: `${path} has no …TITLES object, no literal registerErrorCodes({ … }, …) and no frozen …ERROR_CODES declarations this planner can add to, so there is no shape to add ${code} to without guessing`,
     fix: `grep -nE 'TITLES|registerErrorCodes|ERROR_CODES' ${quoteArg(path)}   # register ${code} there by hand, and add its row to wiki/Error-Codes-<package>.md in the same change, then: bun run scripts/error-code-pages.ts --write`,
   });
 
@@ -146,16 +153,23 @@ export function registerIn(errorsTs: string, path: string, input: NewErrorCode):
     if (codes === undefined) return next;
     return insertBefore(next, codes, '\n] as const;', `  '${input.code}',`) ?? next;
   }
-  const literal = /\bregisterErrorCodes\(\{/.exec(errorsTs);
+  const literal = /\bregisterErrorCodes\(\s*\{/.exec(errorsTs);
+  const rest = literal === null ? '' : errorsTs.slice(literal.index + literal[0].length);
+  const closer = /\n([ \t]*)\}(?=\s*(?:\)|,\s*\{\s*owner\s*:))/.exec(rest);
   const registered =
     literal === null
       ? frozenDeclarationIn(errorsTs, input)
-      : insertBefore(
-          errorsTs,
-          literal.index,
-          '\n});',
-          entry(input.code, `{ title: ${tsString(input.title)} }`),
-        );
+      : closer === null
+        ? undefined
+        : insertBefore(
+            errorsTs,
+            literal.index + literal[0].length + closer.index,
+            closer[0],
+            indented(
+              entry(input.code, `{ title: ${tsString(input.title)} }`),
+              closer[1]?.length ?? 0,
+            ),
+          );
   if (registered === undefined) throw unknownShape(path, input.code);
   return registered;
 }

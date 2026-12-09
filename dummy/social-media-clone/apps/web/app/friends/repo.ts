@@ -83,9 +83,9 @@ export const saveBlock = async (row: Block): Promise<Block> => {
 };
 
 /**
- * Lift a block. `deleteWhere` is the only way to remove a composite-key row — `Table.delete(id)`
+ * Lift a block. `.where(…).deleteAll()` removes a composite-key row — `Table.delete(id)`
  * cannot name one — and it answers with a count rather than throwing, so "there was no block"
  * reaches the service as `0` and not as an error about a row nobody asked to exist.
  */
 export const removeBlock = (blockerId: string, blockedId: string): Promise<number> =>
-  db.blocks.deleteWhere({ blockerId, blockedId });
+  db.blocks.where({ blockerId, blockedId }).deleteAll();

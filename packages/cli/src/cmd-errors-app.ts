@@ -2,7 +2,7 @@
 // slice). Loading the app registers it, and the answer is the registry's alone: title and status.
 // A cause and a fix are functions of params only a throw has, so the declaring line is named instead.
 
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode, UltimateError } from '@ultimat3/core';
+import { describeErrorCode, hasErrorCode, UltimateError } from '@ultimat3/core';
 import { definedErrorStatus } from '@ultimat3/core/internal/error-status';
 import { loadApp } from './app-load';
 import { findAppRoot } from './app-root';
@@ -13,7 +13,7 @@ import { quoteArg } from './shell-quote';
 export interface AppCodeExplanation {
   readonly code: string;
   readonly title: string;
-  readonly docs: string;
+  readonly docs?: string | undefined;
   /** `null` for an `offSocket` declaration. */
   readonly status: number | null;
   readonly site: { readonly at: string; readonly line: number } | null;
@@ -38,7 +38,7 @@ export async function explainAppCode(
   return {
     code,
     title: described.title,
-    docs: described.docs ?? ERROR_DOCS_URL,
+    docs: described.docs,
     status: definedErrorStatus(code)?.status ?? null,
     site: declared === undefined ? null : { at: declared.at, line: declared.line },
   };

@@ -175,9 +175,21 @@ describe('unit · shipped guard · repo-raw-sql', () => {
     );
   });
 
-  // `deleteWhere` takes equalities only, so naming it for a range would advise a wider write. The
-  // adopters' copies silenced ranges for that reason; the chain's `deleteAll()` keeps the range.
-  test('a range in a delete names the chain write, never deleteWhere', async () => {
+  // An equality filter is a chain too: `.where({ … })` then the one-statement write (major 32 removed
+  // `updateWhere`/`deleteWhere`, so a fix naming them would not compile).
+  test('an equality update or delete names the chain write', async () => {
+    const findings = await shippedGuardFindings('repo-raw-sql', {
+      [REPO]: `export const a = sql\`delete from likes where post_id = ${hole('post')} and user_id = ${hole('user')}\`;\nexport const b = sql\`update posts set title = ${hole('t')} where org_id = ${hole('org')} and slug = ${hole('slug')}\`;\n`,
+    });
+    expect(findings.map((finding) => finding.fix?.split(' — ')[0])).toEqual([
+      'db.likes.where({ postId, userId }).deleteAll()',
+      'db.posts.where({ orgId, slug }).updateAll({ … })',
+    ]);
+  });
+
+  // The adopters' copies silenced ranges, since an equality filter would drop one and advise a
+  // wider write; the chain's `deleteAll()` keeps the range.
+  test('a range in a delete names the chain write that keeps it', async () => {
     const findings = await shippedGuardFindings('repo-raw-sql', {
       [REPO]: `export const q = sql\`delete from run_logs where run_id = ${hole('run')} and seq <= ${hole('seq')}\`;\n`,
     });

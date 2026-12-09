@@ -376,6 +376,7 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
         by.workerId,
         by.claim,
         owes,
+        owes ? (by.settleResult ?? null) : null,
       ]);
       const settled = rows[0];
       if (settled === undefined) return false;

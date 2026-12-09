@@ -57,7 +57,10 @@ export const config = defineRoute({
   // (`dashboard-motion.island.tsx`, 57,391 B): `CountUp` on every figure, `Presence` for the
   // waiting-requests notice, `inView` + `stagger` on the destination cards, over Solid's client
   // runtime. Inside the 60kb the route already declared, so unchanged.
-  budget: { js: '60kb' },
+  // measured: 84,077 B (2026-12-08; x build --target static; was 58,346) — why: Solid 2
+  // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +25,731 B here. A
+  // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 60kb → 82.5kb.
+  budget: { js: '82.5kb' },
   // A loader is not the place to assert a viewer exists: an empty page beats a thrown TypeError.
   load: async (): Promise<DashboardData> => {
     const viewer = currentViewer();

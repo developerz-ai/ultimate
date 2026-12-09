@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { BOUNDARY_CODES } from './app-boundaries';
-import { devImportFindings, devImportWarnings } from './app-dev-imports';
+import { devImportFindings } from './app-dev-imports';
 import { VERIFY_STEPS } from './cmd-verify';
 import { exec } from './exec';
 
@@ -44,7 +44,7 @@ describe('a module the boot scan imports', () => {
         code: 'X_BOUNDARY_DEV_IMPORT',
         cause: `the boot scan imports apps/web/app/board/board.fixture.ts, and it imports "${specifier}", a development entry: an image that leaves the test packages out boots no role`,
         fix: `grep -nF -- ${specifier} apps/web/app/board/board.fixture.ts   # test support moves to apps/web/test/, which no role loads; a module a role needs drops this import`,
-        docs: 'https://github.com/developerz-ai/ultimate/wiki/Error-Codes',
+        docs: 'https://ultimate.developerz.ai/errors/X_BOUNDARY_DEV_IMPORT/',
         at: 'apps/web/app/board/board.fixture.ts',
         meta: { specifier, chain: ['apps/web/app/board/board.fixture.ts'] },
       },
@@ -185,23 +185,23 @@ describe('a module the boot scan imports', () => {
 });
 
 describe('the gate', () => {
-  test('carries it as a warning: an app that passed yesterday passes today', async () => {
-    await write('apps/web/app/a.ts', "import '@ultimat3/cli';\n");
-    const [line, ...rest] = await devImportWarnings(root);
-    expect(rest).toEqual([]);
-    expect(line).toStartWith('X_BOUNDARY_DEV_IMPORT the boot scan imports apps/web/app/a.ts');
-    expect(line).toContain(' — fix: grep -nF -- @ultimat3/cli apps/web/app/a.ts');
-  });
-
-  test('the boundaries step lists it and stays green', async () => {
+  // 32.0.0: red, never a warning. An image that leaves the test packages out boots no role, and
+  // a warning on a green gate is how `@ultimat3/cli`'s barrel reached every role in the first place.
+  test('the boundaries step refuses it, and passes once the import is gone', async () => {
     await write('apps/web/app/a.ts', "import '@ultimat3/cli';\n");
     const step = VERIFY_STEPS.find((one) => one.name === 'boundaries');
     const outcome = await step?.run({ root, runner: exec });
-    expect(outcome?.ok).toBe(true);
-    expect(outcome?.warnings).toEqual(expect.arrayContaining([...(await devImportWarnings(root))]));
+    expect(outcome?.ok).toBe(false);
+    expect(outcome?.findings).toEqual(expect.arrayContaining([...(await devImportFindings(root))]));
+    expect(
+      (outcome?.warnings ?? []).filter((line) => line.includes('X_BOUNDARY_DEV_IMPORT')),
+    ).toEqual([]);
     await write('apps/web/app/a.ts', 'export const a = 1;\n');
-    const cleared = (await step?.run({ root, runner: exec }))?.warnings ?? [];
-    expect(cleared.filter((line) => line.startsWith('X_BOUNDARY_DEV_IMPORT'))).toEqual([]);
+    const cleared = await step?.run({ root, runner: exec });
+    expect(cleared?.ok).toBe(true);
+    expect(cleared?.findings?.filter((one) => one.code === 'X_BOUNDARY_DEV_IMPORT') ?? []).toEqual(
+      [],
+    );
   });
 
   test('is one of the boundary codes', () => {

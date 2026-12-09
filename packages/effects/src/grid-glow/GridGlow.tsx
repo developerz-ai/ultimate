@@ -2,9 +2,9 @@
 // alone. Both are withdrawn under `prefers-contrast: more` and `forced-colors`, where texture
 // behind text is noise.
 
+import type { JSX } from '@solidjs/web';
 import type { ColorRole } from '@ultimat3/ui';
 import { cx } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './GridGlow.module.scss';
 import { GRID_GLOW_BACKEND, gridGlowView } from './grid-glow-view';
 

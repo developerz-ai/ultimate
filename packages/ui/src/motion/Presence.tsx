@@ -2,7 +2,7 @@
 // never resolves children: the wrapper is what animates, and what stays in the document while it
 // exits. The rule is `presence-view.ts`; this file is markup on ui's own Solid runtime.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { solid } from '../theme/solid-adapter';
 import type { DurationName, EasingName, SpringName } from '../tokens/tokens';
 import { animate, type MotionFrame, type MotionHandle } from './animate';
@@ -43,7 +43,6 @@ const SETTLED: MotionHandle = { finished: Promise.resolve(), cancel: () => {}, r
 export function Presence<T>(props: PresenceProps<T>): JSX.Element {
   const rt = solid();
   let node: HTMLElement | undefined;
-  const [state, setState] = rt.createSignal<PresenceState<T>>({ phase: 'absent', shown: null });
 
   const play = (kind: 'enter' | 'exit'): MotionHandle => {
     if (node === undefined) return SETTLED;
@@ -55,19 +54,32 @@ export function Presence<T>(props: PresenceProps<T>): JSX.Element {
       fill: kind === 'exit' ? 'both' : 'backwards',
     });
   };
+  // Assigned once the signal exists, below: the view is built first so the signal STARTS at its
+  // state. A write here, in the body, is what Solid 2's development build refuses
+  // (`REACTIVE_WRITE_IN_OWNED_SCOPE`); the production build skips the check, so only a dev run saw it.
+  let setState: ((next: PresenceState<T>) => void) | undefined;
   // A wrapper that has left the document is never animated again: the next one is a new node.
   const publish = (next: PresenceState<T>): void => {
     if (next.shown === null) node = undefined;
-    setState(next);
+    setState?.(next);
   };
-  const view = presenceView<T>(props.when, { play }, publish, {
-    exitBeforeEnter: props.exitBeforeEnter,
-    appear: props.appear,
-    onExit: () => props.onExit?.(),
-  });
-  setState(view.state());
+  // Seed the view once. The effect follows later changes.
+  const view = rt.untrack(() =>
+    presenceView<T>(props.when, { play }, publish, {
+      exitBeforeEnter: props.exitBeforeEnter,
+      appear: props.appear,
+      onExit: () => props.onExit?.(),
+    }),
+  );
+  const [state, write] = rt.createSignal<PresenceState<T>>(view.state());
+  setState = write;
 
-  rt.createEffect(() => view.set(props.when));
+  rt.createEffect(
+    () => props.when,
+    (when) => {
+      view.set(when);
+    },
+  );
   rt.onCleanup(() => view.dispose());
 
   // The enter starts HERE, on the wrapper just built — never from the effect that flipped `when`,

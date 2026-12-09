@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Seed, SeedRun } from '@ultimat3/entity';
 import { memoryDriver } from '@ultimat3/entity';
 import { REQUIRED_BUN } from './app-root';
@@ -24,6 +24,7 @@ import {
   seedTotals,
   selectSeeds,
 } from './db-seed';
+import { expectDocsLink } from './docs-link-fixture';
 import { CLI_ERROR_TITLES } from './error-codes';
 import { fixProblem } from './error-contract';
 import { exec } from './exec';
@@ -194,7 +195,7 @@ describe('unit · x db seed · which seeds this environment runs', () => {
     expect(explained?.fix).toContain('--tier dev');
     expect(explained?.fix).toContain('--json');
     expect(fixProblem(explained?.fix ?? '')).toBeUndefined();
-    expect(explained?.docs).toBe(ERROR_DOCS_URL);
+    expectDocsLink(explained);
   });
 
   test('naming the tier is the consent: --tier dev runs it in production', () => {
@@ -329,7 +330,7 @@ describe('unit · x db seed · the command', () => {
         code: 'X_SEED_ENVIRONMENT',
         cause: (error as { cause: string }).cause,
         fix: 'x db seed dev --tier dev --json',
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_SEED_ENVIRONMENT'),
       });
     });
   });

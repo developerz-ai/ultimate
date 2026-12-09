@@ -127,7 +127,7 @@ describe('unit · x dev boots the app', () => {
     const finding = findings[findings.length - 1];
     expect(finding?.code).toBe('X_N_PLUS_ONE_QUERY');
     expect(finding?.at).toBe(LOOPED_REQUEST);
-    expect(finding?.fix).toContain("db.members.andWhere('id', 'in', ids).all()");
+    expect(finding?.fix).toContain("db.members.andWhere('id', 'in', ids).inBatches(500)");
 
     // 2. the timeline panel, through the source only this process can answer.
     const panel = (await (await dev.fetchDev('/_x/timeline?json=1')).json()) as {

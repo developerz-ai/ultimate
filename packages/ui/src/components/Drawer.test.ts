@@ -4,16 +4,10 @@
 
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { attachRef, byTag, fire, nodesOf, one, withAttr } from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { Drawer } from './Drawer';
 import type { DrawerSnap } from './drawer-gesture-view';
-
-type Solid = typeof import('solid-js');
-
-async function browserSolid(): Promise<Solid> {
-  const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
-}
 
 /** The `<dialog>` surface the drawer touches: modal state, and the drag's height and offset. */
 const fakeDialog = () => {
@@ -52,16 +46,7 @@ describe('Drawer sheet snap, under a real Solid runtime', () => {
   afterEach(clearSolidRuntime);
 
   const mount = (snap?: DrawerSnap) => {
-    const { createContext, useContext, createSignal, createMemo, createEffect, onCleanup } = solid;
-    setSolidRuntime({
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot: solid.createRoot,
-    });
+    setSolidRuntime(runtimeOf(solid));
     const [open, setOpen] = solid.createSignal(true);
     const dialog = fakeDialog();
     let output: unknown;
@@ -82,6 +67,13 @@ describe('Drawer sheet snap, under a real Solid runtime', () => {
       // The ref Solid would hand out during render — attached before the open effect runs.
       attachRef(one(byTag(nodesOf(output), 'dialog'), '<dialog>'), dialog);
     });
+    // Solid 2 lands writes and runs effects at the next flush: the open effect runs here.
+    solid.flush();
+    /** A pointer event, then the flush that lands what its handler wrote — as a browser task does. */
+    const press = (...args: Parameters<typeof fire>): void => {
+      fire(...args);
+      solid.flush();
+    };
     const grabber = () =>
       one(
         withAttr(nodesOf(output), 'aria-hidden', 'true').filter(
@@ -94,21 +86,25 @@ describe('Drawer sheet snap, under a real Solid runtime', () => {
      * upward drag follows at a third from `half` and not at all from `full` (`dragOffset`).
      */
     const at = (): DrawerSnap => {
-      fire(grabber(), 'onPointerDown', pointer(400));
-      fire(grabber(), 'onPointerMove', pointer(100));
+      press(grabber(), 'onPointerDown', pointer(400));
+      press(grabber(), 'onPointerMove', pointer(100));
       const offset = dialog.drag();
-      fire(grabber(), 'onPointerCancel', pointer(100));
+      press(grabber(), 'onPointerCancel', pointer(100));
       return offset === '0px' ? 'full' : 'half';
     };
-    return { at, grabber, dialog, setOpen, dispose: () => dispose() };
+    const reopen = (next: boolean): void => {
+      setOpen(next);
+      solid.flush();
+    };
+    return { at, press, grabber, dialog, setOpen: reopen, dispose: () => dispose() };
   };
 
   test('dragged to full, closed and reopened, it opens at the prop’s height again', () => {
     const view = mount();
     expect(view.dialog.open).toBe(true);
     expect(view.at()).toBe('half');
-    fire(view.grabber(), 'onPointerDown', pointer(300));
-    fire(view.grabber(), 'onPointerUp', pointer(100));
+    view.press(view.grabber(), 'onPointerDown', pointer(300));
+    view.press(view.grabber(), 'onPointerUp', pointer(100));
     expect(view.at()).toBe('full');
 
     view.setOpen(false);
@@ -122,8 +118,8 @@ describe('Drawer sheet snap, under a real Solid runtime', () => {
   test('snap="full", settled to half by a drag, reopens at full', () => {
     const view = mount('full');
     expect(view.at()).toBe('full');
-    fire(view.grabber(), 'onPointerDown', pointer(100));
-    fire(view.grabber(), 'onPointerUp', pointer(200));
+    view.press(view.grabber(), 'onPointerDown', pointer(100));
+    view.press(view.grabber(), 'onPointerUp', pointer(200));
     expect(view.at()).toBe('half');
     view.setOpen(false);
     view.setOpen(true);

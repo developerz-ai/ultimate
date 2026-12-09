@@ -6,51 +6,77 @@
 // `../errors`, which is side-effectful and unshakeable, so an island that only registers a runtime
 // would pay the error registry for it (`scripts/ui-barrel-bytes.test.ts`).
 
-import type { JSX } from 'solid-js';
+import type { Accessor, Context, EffectFunction, Owner, Setter, SignalOptions } from 'solid-js';
 import { runtimeMissingError } from '../errors';
 import { INERT_SOLID_RUNTIME } from './inert-runtime';
 import { registeredSolidRuntime } from './runtime-slot';
 
-export type Accessor<T> = () => T;
-export type Setter<T> = (next: T) => void;
+export type { Accessor, Owner, Setter };
 
 /**
- * `children` is REQUIRED, and that one keyword is what makes `setSolidRuntime(solidRuntime)`
- * compile at all. Solid's own `ContextProviderComponent` takes `FlowProps`, whose `children` is
- * required, and a function taking `children?` is not assignable to one taking `children` — so
- * `typeof import('solid-js')` did not satisfy `SolidRuntime` and the registration this package
- * documents was a type error nobody had ever compiled: it had zero non-test callers (issue #246),
- * and every test passed a hand-written fake that matched the declaration instead of the runtime.
- * `JSX.Element` already includes `undefined`, so a provider with no children still type-checks.
+ * Solid 2's own context type, never a restatement: the context IS its provider component
+ * (`<Ctx value={…}>`), with `id` and `defaultValue` on it. A hand-written copy drifted once
+ * already — it declared `children?` where Solid's provider takes `children`, so a real Solid did
+ * not satisfy the shape this package documented (issue #246).
  */
-export interface SolidContext<T> {
-  readonly id: symbol;
-  readonly defaultValue: T;
-  readonly Provider: (props: { value: T; children: JSX.Element }) => JSX.Element;
-}
+export type SolidContext<T> = Context<T>;
+
+/** What a signal may hold: anything but a function, which Solid 2 reads as a compute or updater. */
+// biome-ignore lint/complexity/noBannedTypes: Solid's own signature excludes exactly `Function`
+export type SignalValue<T> = Exclude<T, Function>;
 
 /**
- * The exact slice of solid-js the design system touches — seven functions, and the registration is
- * meant to be handed exactly those seven as NAMED imports: `setSolidRuntime({ createContext,
- * useContext, createSignal, createMemo, createEffect, onCleanup, createRoot })`. A `typeof import('solid-js')`
- * namespace still satisfies this shape and still registers, but a namespace object passed to a
- * function is one the bundler cannot shake — every export of solid-js stays in the chunk. Measured
- * with the island bundler's own settings (minified, production, no splitting): the namespace form
- * is 28,556 B against 13,708 B for the picks (six, then), 14.8 kB per island that nothing ever calls.
+ * The exact slice of Solid 2 the design system touches — ten functions, and the registration is
+ * meant to be handed exactly those ten as NAMED imports: `setSolidRuntime({ createContext,
+ * useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner,
+ * runWithOwner, untrack })`. Each signature is
+ * the subset of Solid's own overloads this package calls, so the real functions satisfy it — the
+ * `runtimeOf` fixture compiles that assignment against the installed `solid-js` — while a fake or
+ * the inert runtime implements one plain signature. A `typeof import('solid-js')` namespace still
+ * satisfies this shape, but a namespace object passed to a function is one the bundler cannot
+ * shake: every export of solid-js stays in the chunk.
  */
 export interface SolidRuntime {
   createContext<T>(defaultValue: T): SolidContext<T>;
   useContext<T>(context: SolidContext<T>): T;
-  createSignal<T>(value: T): [Accessor<T>, Setter<T>];
-  createMemo<T>(fn: () => T): Accessor<T>;
-  createEffect(fn: () => void): void;
+  /**
+   * A signal never holds a function: Solid 2 reads one as a writable memo's compute. `ownedWrite`
+   * admits writes from the owning computation for intentional synchronization, such as a keyed
+   * row update or a mount effect flushed under the island's owner.
+   */
+  createSignal<T>(
+    value: SignalValue<T>,
+    options?: Pick<SignalOptions<T>, 'ownedWrite'>,
+  ): [Accessor<T>, Setter<T>];
+  createMemo<T>(compute: () => T): Accessor<T>;
+  /**
+   * Solid 2's split effect: `compute` tracks and must not write, `apply` runs untracked after the
+   * graph settles and may return the cleanup that runs before the next apply and on disposal.
+   * The one-function form is gone from Solid 2 — calling it there throws inside the scheduler.
+   */
+  createEffect<T>(compute: () => T, apply: EffectFunction<T, T>): void;
   onCleanup(fn: () => void): void;
   /**
-   * An owner that outlives the computation it was created in. `DataTable`'s keyed rows need it:
-   * Solid disposes what a computation owns each time it re-runs, so a row built inside the body
-   * kept its markup and lost every binding in it on the next live update. v30.
+   * An owner of its own for a keyed row, disposed by the row rule rather than by a re-run. Solid 2
+   * links a root to the owner it is created under, so `createRoot` alone is not enough: see
+   * `getOwner` and `runWithOwner`.
    */
   createRoot<T>(fn: (dispose: () => void) => T): T;
+  /**
+   * `getOwner` in a component body, then `runWithOwner(owner, () => createRoot(…))` from the
+   * computation that maps the rows: a row is the BODY's child, never the computation's. Solid
+   * disposes what a computation owns each time it re-runs, so a row built under it kept its markup
+   * and lost every binding in it on the next live update (v30; again under Solid 2's linked roots).
+   * The body's owner also carries the contexts — `useUi()` in a cell reads the provider's value.
+   */
+  getOwner(): Owner | null;
+  runWithOwner<T>(owner: Owner | null, fn: () => T): T;
+  /**
+   * A read on purpose outside the graph: a seed taken once, a value an effect's `apply` consults.
+   * Solid 2's development build warns on any reactive read a body or an apply makes untracked
+   * (`STRICT_READ_UNTRACKED`); `untrack` is how a component says the read is meant.
+   */
+  untrack<T>(fn: () => T): T;
 }
 
 /**
@@ -78,7 +104,7 @@ export function solid(): SolidRuntime {
       // ONE literal, never a concatenation: `fix-scan.ts` reads a single literal in this position
       // and counts anything else `unreadable`, so a fix split across `+` is a fix the gate stops
       // checking.
-      "import { createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext } from 'solid-js';   // at the top of your *.island.tsx, and `setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });` as the first line of its mount(), above render() — seven named imports, never `import * as`, which keeps all of solid-js in the chunk; a server render needs none",
+      "import { createContext, createEffect, createMemo, createRoot, createSignal, getOwner, onCleanup, runWithOwner, untrack, useContext } from 'solid-js';   // at the top of your *.island.tsx, and `setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });` as the first line of its mount(), above render() — ten named imports, never `import * as`, which keeps all of solid-js in the chunk; a server render needs none",
     );
   }
   return INERT_SOLID_RUNTIME;

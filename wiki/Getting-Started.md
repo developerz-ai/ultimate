@@ -194,7 +194,7 @@ The agent now sees `publishPost` as a tool with JSON Schema from `input`, the de
 ```json
 { "code": "X_FORBIDDEN", "cause": "actor user_2 lacks post:publish on post_9",
   "fix": "grant post:publish to the actor's role, or call as the post owner",
-  "docs": "https://github.com/developerz-ai/ultimate/wiki/Error-Codes" }
+  "docs": "https://ultimate.developerz.ai/errors/X_FORBIDDEN/" }
 ```
 
 Introspection an agent should use instead of grepping:

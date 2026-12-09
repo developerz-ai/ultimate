@@ -6,12 +6,12 @@
 
 import { TITLE_MAX } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
 import { derivePath, useActionAnswer } from '@ultimat3/action';
 import type { KnownPermission } from '@ultimat3/policy';
 import { defineRoute } from '@ultimat3/render';
 import { Button, Stack, Stepper, Text } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { Api } from '../../../api';
 import { useActor } from '../../../shared/actor';
 import { Layout, updateBannerIsland } from '../../layout';

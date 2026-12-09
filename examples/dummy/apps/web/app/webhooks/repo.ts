@@ -42,7 +42,7 @@ export async function usedSlots(orgId: string): Promise<ReadonlySet<WebhookEndpo
 
 /** Revoke one endpoint of the org. Its deliveries cascade with it. Answers how many rows went. */
 export function deleteEndpoint(orgId: string, id: string): Promise<number> {
-  return db.webhookEndpoints.deleteWhere({ orgId, id });
+  return db.webhookEndpoints.where({ orgId, id }).deleteAll();
 }
 
 export function insertEndpoint(row: {
@@ -66,7 +66,9 @@ export function insertEndpoint(row: {
  * already in flight when the first crossed `disableAfter` changes nothing — the FIRST reason stays.
  */
 export function disableEndpoint(id: string, reason: string): Promise<number> {
-  return db.webhookEndpoints.updateWhere({ id, disabledReason: null }, { disabledReason: reason });
+  return db.webhookEndpoints
+    .where({ id, disabledReason: null })
+    .updateAll({ disabledReason: reason });
 }
 
 /** The endpoint's newest attempt — what the consecutive-failure count continues from. */

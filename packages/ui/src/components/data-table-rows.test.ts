@@ -5,17 +5,11 @@
 import '../theme/ambient';
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { renderNodes } from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { invalidValueError } from '../errors';
 import type { Accessor } from '../theme/solid-adapter';
 import { DataTable } from './DataTable';
 import { type KeyedRowsRuntime, keyedRows } from './data-table-rows';
-
-type Solid = typeof import('solid-js');
-
-async function browserSolid(): Promise<Solid> {
-  const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
-}
 
 interface Row {
   readonly id: string;
@@ -35,11 +29,7 @@ describe('keyedRows under a real Solid runtime', () => {
 
   beforeAll(async () => {
     solid = await browserSolid();
-    runtime = {
-      createSignal: solid.createSignal,
-      createRoot: solid.createRoot,
-      onCleanup: solid.onCleanup,
-    };
+    runtime = runtimeOf(solid);
   });
 
   /** The table body: a computation over `rows` that maps them through the keyed rule, as JSX does. */
@@ -56,26 +46,39 @@ describe('keyedRows under a real Solid runtime', () => {
         (row: Accessor<Row>, key) => {
           builds += 1;
           const tr: Tr = { key, cell: '', disposed: false };
-          solid.createComputed(() => {
-            tr.cell = row().title;
-          });
+          solid.createRenderEffect(
+            () => row().title,
+            (title) => {
+              tr.cell = title;
+            },
+          );
           solid.onCleanup(() => {
             tr.disposed = true;
           });
           return tr;
         },
       );
-      solid.createComputed(() => {
-        try {
-          rendered = map(rows());
-        } catch (error) {
-          failure = error;
-        }
-      });
+      // The body's JSX expression: a render effect whose compute maps the rows, re-run on change.
+      solid.createRenderEffect(
+        () => {
+          try {
+            return map(rows());
+          } catch (error) {
+            failure = error;
+            return rendered;
+          }
+        },
+        (next) => {
+          rendered = next;
+        },
+      );
       return done;
     });
     return {
-      set: setRows,
+      set: (next: readonly Row[]): void => {
+        setRows(next);
+        solid.flush();
+      },
       rendered: () => rendered,
       builds: () => builds,
       failure: () => failure,
@@ -156,22 +159,50 @@ describe('keyedRows under a real Solid runtime', () => {
           return key;
         },
       );
-      solid.createComputed(() => {
-        try {
-          rendered = map(rows());
-        } catch (error) {
-          failure = error;
-        }
-      });
+      solid.createRenderEffect(
+        () => {
+          try {
+            return map(rows());
+          } catch (error) {
+            failure = error;
+            return rendered;
+          }
+        },
+        (next) => {
+          rendered = next;
+        },
+      );
       return done;
     });
     expect(failure).toBeDefined();
     expect(released).toBe(1);
     fail = false;
     setRows([{ ...a }]);
+    solid.flush();
     expect(rendered).toEqual(['a']);
     dispose();
     expect(released).toBe(2);
+  });
+
+  test('function-valued rows keep their identity on creation and same-key replacement', () => {
+    let calls = 0;
+    const first = () => ++calls;
+    const second = () => ++calls;
+    const dispose = solid.createRoot((done) => {
+      const map = keyedRows(
+        runtime,
+        (_row: () => number) => 'only',
+        (read) => read,
+      );
+      const [read] = map([first]);
+      expect(read?.()).toBe(first);
+      expect(map([second])[0]).toBe(read);
+      solid.flush();
+      expect(read?.()).toBe(second);
+      expect(calls).toBe(0);
+      return done;
+    });
+    dispose();
   });
 
   test('disposing the table releases every row', () => {

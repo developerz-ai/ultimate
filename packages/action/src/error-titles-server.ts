@@ -13,4 +13,5 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(ACTION_SERVER_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );

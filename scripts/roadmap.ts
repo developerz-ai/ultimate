@@ -147,7 +147,7 @@ export function milestoneRow(markdown: string, n: number): MilestoneRow | undefi
 
 // No `docs:` line, deliberately. This file used to build `https://ultimate.dev/errors/<code>`,
 // a host that answered 404 on every error the framework ever threw; `UltimateError`'s constructor
-// now resolves the registered descriptor from `ERROR_DOCS_URL` in `@ultimat3/core`, and a `Finding`
+// now resolves the registered descriptor from `errorDocsUrl` in `@ultimat3/core`, and a `Finding`
 // that omits the field inherits that instead of hard-coding a second, wrong answer.
 
 const missingFileFinding = (): Finding => ({

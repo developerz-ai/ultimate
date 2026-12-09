@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL, singleLine } from '@ultimat3/core';
+import { errorDocsUrl, singleLine } from '@ultimat3/core';
 import { findingsFrom } from './ci-log';
 import { msg } from './messages';
 import type { CommandResult, StepResult, UltimateErrorShape } from './output';
@@ -273,12 +273,12 @@ describe('unit · renderUltimateError', () => {
     }) as UltimateErrorShape;
 
   test('the head is the code and its summary, and every contract line follows', () => {
-    expect(renderUltimateError(error({ docs: ERROR_DOCS_URL }))).toBe(
+    expect(renderUltimateError(error({ docs: errorDocsUrl('X_DB_DRIFT') }))).toBe(
       [
         'X_DB_DRIFT: schema differs from migrations',
         '  cause: table "posts" has column "publish_at" not present in any migration',
         '  fix:   x db gen "add publish_at"',
-        `  docs:  ${ERROR_DOCS_URL}`,
+        `  docs:  ${errorDocsUrl('X_DB_DRIFT')}`,
       ].join('\n'),
     );
   });

@@ -1,7 +1,7 @@
 // Native <select>. Deliberately not a custom listbox: the platform control wins
 // on mobile, on keyboard, and with screen readers.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './Select.module.scss';

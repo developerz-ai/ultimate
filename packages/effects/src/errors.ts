@@ -1,7 +1,7 @@
 // The X_* codes owned by @ultimat3/effects. Each names the exact change that resolves it.
 //
 // No `docs:` line, and that is deliberate: `UltimateError`'s constructor resolves the registered
-// descriptor, whose default is `ERROR_DOCS_URL` in @ultimat3/core. A URL written out here is a
+// descriptor, whose default is `errorDocsUrl` in @ultimat3/core. A URL written out here is a
 // second answer to a question core already answers, and the last one went stale host and all.
 import { registerErrorCodes, UltimateError } from '@ultimat3/core';
 
@@ -23,6 +23,7 @@ registerErrorCodes(
   Object.fromEntries(
     Object.entries(EFFECTS_ERROR_TITLES).map(([code, title]) => [code, { title }]),
   ),
+  { owner: 'framework' },
 );
 
 /** A prop an effect cannot draw: out of its range, not finite, or not one of its names. */

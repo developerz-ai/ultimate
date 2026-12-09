@@ -6,7 +6,7 @@
 // why: Bun ships no path primitives; `dirname`/`join`/`resolve` place each config and the
 // directory it emits into.
 import { dirname, join, resolve } from 'node:path';
-import { ERROR_DOCS_URL, trimTrailingSlashes } from '@ultimat3/core';
+import { errorDocsUrl, trimTrailingSlashes } from '@ultimat3/core';
 import type { Finding } from './output';
 import { posixRelative, toPosix } from './posix-path';
 import { quoteArg } from './shell-quote';
@@ -132,7 +132,7 @@ export async function incompleteReferenceFindings(
         rerun === 'verify'
           ? `rm ${quoteArg(info)} && x verify --only typecheck`
           : `rm ${quoteArg(info)} && bun run typecheck`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_TYPECHECK_REFERENCE_INCOMPLETE'),
     });
   }
   return findings;

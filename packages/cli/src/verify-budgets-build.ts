@@ -5,7 +5,7 @@
 
 // why: Bun exposes no path-join primitive; every path here is assembled from the app root.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, isCompiledBundle } from '@ultimat3/core';
+import { errorDocsUrl, isCompiledBundle } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import { BUILD_STATS_FILE, readBuildStats } from './budgets';
 import type { BudgetsFreshness } from './budgets-freshness';
@@ -111,7 +111,7 @@ export async function measureIfStale(ctx: {
             code: 'X_BUILD_FAILED',
             cause: `${command.slice(-8).join(' ')} exited ${String(result.code)} with no JSON report, so x verify could not weigh this tree`,
             fix: 'x build --target static --json',
-            docs: ERROR_DOCS_URL,
+            docs: errorDocsUrl('X_BUILD_FAILED'),
           },
         ];
   return { state, built: true, findings, output: [ran, output].join('\n') };

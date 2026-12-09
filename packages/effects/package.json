@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/effects",
-  "version": "31.63.2",
+  "version": "32.0.0",
   "description": "Server-rendered-first visual effects: backgrounds, shaders, interaction and text, each with a static frame and zero network",
   "keywords": [
     "ultimate",
@@ -48,11 +48,12 @@
     "catalog": "bun run ../ui/src/catalog/build-catalog.ts . 'src/*/[A-Z]*.tsx' @ultimat3/effects"
   },
   "dependencies": {
-    "@ultimat3/core": "31.63.2",
-    "@ultimat3/money": "31.63.2",
-    "@ultimat3/ui": "31.63.2"
+    "@ultimat3/core": "32.0.0",
+    "@ultimat3/money": "32.0.0",
+    "@ultimat3/ui": "32.0.0"
   },
   "peerDependencies": {
-    "solid-js": "^1.9.18"
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5"
   }
 }

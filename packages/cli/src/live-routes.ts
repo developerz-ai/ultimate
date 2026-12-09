@@ -9,7 +9,7 @@
 
 // why: Bun exposes no path API, and a route file's imports are resolved against its own directory.
 import { join, posix } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { RouteEntry } from '@ultimat3/render';
 import { ISLAND_EXTENSION, routeEntries } from '@ultimat3/render';
 import { discoverIslands } from './island-bundle';
@@ -209,7 +209,7 @@ export const liveRouteFindingFor = (gap: LiveRouteGap): Finding => ({
   fix:
     `x g island ${quoteArg(posix.basename(dirOf(gap)))} --at ${quoteArg(dirOf(gap))}   # moves it into an island: import ${gap.at} from that island's mount(), and declare it with island({ src: './${posix.basename(posix.dirname(gap.file))}${ISLAND_EXTENSION}' }) in ${gap.file}` +
     (gap.hydrate === 'never' ? `, with a hydrate other than 'never'` : ''),
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_LIVE_ROUTE_NO_ISLAND'),
   at: gap.at,
 });
 

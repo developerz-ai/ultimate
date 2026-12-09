@@ -2,7 +2,7 @@
 // HEAD's version read off a manifest that might not carry one — never a `0.0.0` to hop to.
 
 import { describe, expect, test } from 'bun:test';
-import { FIXTURE_VERSIONS, headVersionOf, readVersions } from './upgrade-fixtures';
+import { FIXTURE_VERSIONS, fixtureTarget, headVersionOf, readVersions } from './upgrade-fixtures';
 
 describe('upgrade-fixtures', () => {
   test('the default set is the plan`s four scaffolds, oldest first', () => {
@@ -25,4 +25,11 @@ describe('upgrade-fixtures', () => {
     expect(headVersionOf({})).toBeUndefined();
     expect(headVersionOf(undefined)).toBeUndefined();
   });
+});
+
+test('release PRs and explicit rehearsals pack the stamped version', () => {
+  expect(fixtureTarget('32.0.0', false, false, 'chore: release 32.0.0 (#1715)')).toBe('32.0.0');
+  expect(fixtureTarget('32.0.0', false, true, '')).toBe('32.0.0');
+  expect(fixtureTarget('32.0.0', false, false, '')).toBe('32.1.0');
+  expect(fixtureTarget('32.0.0', true, false, 'docs: mention release 32.0.0')).toBe('33.0.0');
 });

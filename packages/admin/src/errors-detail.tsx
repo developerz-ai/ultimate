@@ -2,9 +2,9 @@
 // kept. Instants are printed as the ISO text the store holds (UTC, said so), never formatted in an
 // ambient zone. A fingerprint with no group is a not-found body, not a blank page.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Card, Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import styles from './admin.module.scss';
 import type { ErrorGroupsStore } from './error-groups-store';
 import { jsonText } from './json-text';

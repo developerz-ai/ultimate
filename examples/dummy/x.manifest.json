@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "6827284937c1833d",
+  "buildId": "082e78dda1226d18",
   "app": {
     "name": "@postly/root",
     "version": "0.0.1"
@@ -495,7 +495,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "223kb"
+        "js": "250kb"
       }
     },
     {
@@ -539,7 +539,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "131.5kb"
+        "js": "156kb"
       }
     },
     {
@@ -578,7 +578,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "249.5kb"
+        "js": "281kb"
       }
     },
     {
@@ -589,7 +589,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "88kb"
+        "js": "111.5kb"
       }
     },
     {
@@ -600,7 +600,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "112.5kb"
+        "js": "140kb"
       }
     }
   ],

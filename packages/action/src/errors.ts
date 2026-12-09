@@ -6,8 +6,6 @@
  */
 import {
   deniedCallerFix,
-  ERROR_DOCS_URL,
-  hasErrorCode,
   renderFixShellArg,
   retryForStatus,
   UltimateError,
@@ -167,7 +165,19 @@ export class InputInvalidError extends UltimateError {
      */
     subject: 'action' | 'tool' = 'action',
     issuesTruncated = false,
+    /**
+     * The first undeclared key a declared one is near (#1281). Spliced AFTER the `#`, as JSON: a
+     * shell comment, one line, so the caller's own text in it never runs. `taken`: the object
+     * already carries the near name, so the extra key is removed — a rename would send it twice.
+     */
+    rename?: { readonly path: string; readonly nearest: string; readonly taken?: boolean },
   ) {
+    const renamed =
+      rename === undefined
+        ? ''
+        : rename.taken === true
+          ? `; remove ${JSON.stringify(rename.path)} in the caller — ${JSON.stringify(rename.nearest)} is already sent`
+          : `; rename ${JSON.stringify(rename.path)} to ${JSON.stringify(rename.nearest)} in the caller`;
     super({
       code: 'X_INPUT_INVALID',
       cause: `input for ${subject} "${name}" failed validation: ${detail}`,
@@ -175,8 +185,8 @@ export class InputInvalidError extends UltimateError {
       // so it answered a dev tool's refused arguments (`schema.describe {entity}`) with nothing.
       fix:
         subject === 'tool'
-          ? `{"jsonrpc":"2.0","id":1,"method":"tools/list"}  # the inputSchema of ${renderFixShellArg(name, '<tool-name>')} names every field: correct the ones in cause, then call it again`
-          : `x actions show ${renderFixShellArg(name, '<action-name>')} --json  # prints the expected input schema`,
+          ? `{"jsonrpc":"2.0","id":1,"method":"tools/list"}  # the inputSchema of ${renderFixShellArg(name, '<tool-name>')} names every field: correct the ones in cause, then call it again${renamed}`
+          : `x actions show ${renderFixShellArg(name, '<action-name>')} --json  # prints the expected input schema${renamed}`,
       // A remote caller holds the published schema — the MCP `inputSchema`, the OpenAPI request
       // body — and cannot run `x actions show`.
       callerFix:
@@ -266,7 +276,7 @@ export interface RemoteFailure {
 const ABSOLUTE_HTTP_URL = /^https?:\/\//;
 
 /**
- * The docs link the SERVER offered, or the framework's own. It never synthesizes a per-code URL:
+ * The docs link the SERVER offered. It never synthesizes a per-code URL:
  * a code the server owns — `X_SIGNUP_CLOSED`, declared by the app through `registerErrorStatus` —
  * is one this bundle never registered, and a `https://…/errors/X_SIGNUP_CLOSED` invented for it
  * would be a 404 printed under `docs:` as if the framework wrote the page.
@@ -275,18 +285,12 @@ const ABSOLUTE_HTTP_URL = /^https?:\/\//;
  * sent RFC-9457's `type`, and taking the first *resolvable* candidate means the unusable one
  * costs nothing. Testing only the preferred slot would have dropped a valid link on the floor.
  *
- * The two fallbacks agree by construction since `ERROR_DOCS_URL` replaced the per-code base:
- * `describeErrorCode` answers an unregistered code with that same constant, so `hasErrorCode`
- * only still distinguishes a package that declared its OWN `docs:` on a registered code. Kept
- * explicit rather than collapsed to `undefined`, because that declaration is the seam that would
- * make them differ again.
+ * Nothing else is offered: `undefined` lets the constructor resolve the REGISTERED descriptor, which
+ * links a framework code to its docs-site page, and answers nothing for a code this bundle never
+ * registered — an app's, whose page the docs site does not serve.
  */
-function remoteDocs(code: string, sent: readonly (string | undefined)[] = []): string | undefined {
-  const link = sent.find((value) => value !== undefined && ABSOLUTE_HTTP_URL.test(value));
-  if (link !== undefined) return link;
-  // `undefined` lets the constructor resolve the REGISTERED descriptor, whose docs a package
-  // may have declared as something other than the default URL.
-  return hasErrorCode(code) ? undefined : ERROR_DOCS_URL;
+function remoteDocs(sent: readonly (string | undefined)[] = []): string | undefined {
+  return sent.find((value) => value !== undefined && ABSOLUTE_HTTP_URL.test(value));
 }
 
 /**
@@ -307,7 +311,7 @@ export class RemoteActionError extends UltimateError {
       code: failure.code,
       cause: failure.cause,
       fix: failure.fix,
-      docs: remoteDocs(failure.code, failure.docs),
+      docs: remoteDocs(failure.docs),
       // The status is what says "send it again", and only where nobody has classified the code
       // this build may never have heard of. `UltimateError` otherwise fills `retry` from
       // `retryFor(code)`, which fails closed — so a 503 out of a typed call announced itself as

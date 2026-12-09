@@ -7,9 +7,9 @@
 import '../theme/ambient';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { attachRef, byTag, fire, one, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
+import { syncRuntime } from '../browser-fake-fixture';
 import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import type { SolidContext, SolidRuntime } from '../theme/solid-adapter';
 import {
   type HotkeyHost,
   hotkeyRowsOn,
@@ -20,36 +20,10 @@ import {
 import { ConfirmDialog } from './ConfirmDialog';
 import { ShortcutSheet } from './ShortcutSheet';
 
-/** Every `onCleanup` the runtime was handed: a test's unmount. */
-const cleanups: (() => void)[] = [];
-const unmount = (): void => {
-  for (const fn of cleanups.splice(0)) fn();
-};
-
 /** Signals that hold, effects that run at once: enough for a render to see what it registered. */
-const syncRuntime: SolidRuntime = {
-  createContext: <T>(defaultValue: T): SolidContext<T> => ({
-    id: Symbol('test.context'),
-    defaultValue,
-    Provider: (props: { value: T; children?: unknown }) => props.children as never,
-  }),
-  useContext: <T>(context: SolidContext<T>): T => context.defaultValue,
-  createSignal: <T>(value: T) => {
-    let current = value;
-    return [
-      (): T => current,
-      (next: T): void => {
-        current = next;
-      },
-    ] as [() => T, (next: T) => void];
-  },
-  createMemo: <T>(fn: () => T) => fn,
-  createEffect: (fn: () => void): void => fn(),
-  onCleanup: (fn: () => void): void => {
-    cleanups.push(fn);
-  },
-  createRoot: <T>(fn: (dispose: () => void) => T): T => fn(() => {}),
-};
+const sync = syncRuntime();
+/** Every cleanup the runtime was handed — `onCleanup`'s and every effect's: a test's unmount. */
+const unmount = sync.unmount;
 
 const keyEvent = (key: string, extra: Record<string, unknown> = {}) => {
   const event = {
@@ -130,7 +104,7 @@ describe('ConfirmDialog, in an island', () => {
   });
 
   test('a double submit calls onConfirm once; done closes the dialog', async () => {
-    setSolidRuntime(syncRuntime);
+    setSolidRuntime(sync.runtime);
     let calls = 0;
     let settle: (value: string | undefined) => void = () => {};
     const nodes = renderNodes(ConfirmDialog, {
@@ -157,7 +131,7 @@ describe('ConfirmDialog, in an island', () => {
   });
 
   test('a refusal leaves the dialog open, and Cancel is never treated as a confirm', async () => {
-    setSolidRuntime(syncRuntime);
+    setSolidRuntime(sync.runtime);
     let calls = 0;
     const nodes = renderNodes(ConfirmDialog, {
       ...base,
@@ -314,7 +288,7 @@ describe('a modal owns its keys', () => {
 
 describe('ShortcutSheet reads the same table', () => {
   test('it lists mod+k and its own ?, and a removed row leaves the binding and the line', () => {
-    setSolidRuntime(syncRuntime);
+    setSolidRuntime(sync.runtime);
     const dom = installFakeDom(new FakeElement('div'));
     try {
       const ran: string[] = [];

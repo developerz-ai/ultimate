@@ -1,7 +1,7 @@
 // One `x doctor` check that throws costs that check, never the report. The whole command used to
 // die as `X_CLI_UNEXPECTED`, whose fix is `x doctor --json`: the diagnostic told you to run itself.
 
-import { ERROR_DOCS_URL, renderThrowable } from '@ultimat3/core';
+import { errorDocsUrl, renderThrowable } from '@ultimat3/core';
 import type { Finding } from './output';
 
 export const probeFailedFinding = (check: string, error: unknown): Finding => ({
@@ -9,7 +9,7 @@ export const probeFailedFinding = (check: string, error: unknown): Finding => ({
   cause: `the ${check} check could not run: ${renderThrowable(error)}`,
   // `x manifest` loads the app the same way and names the module that fails.
   fix: 'bunx x manifest --json',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_DOCTOR_PROBE_FAILED'),
 });
 
 /** Runs `check`, recording a throw on `findings` as that check's own finding. */

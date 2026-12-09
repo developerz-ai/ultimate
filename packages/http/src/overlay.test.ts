@@ -2,7 +2,7 @@
 // agent debugs from, and it must show the same facts the terminal and `--json` do. An
 // escaping slip or a field silently dropped from the render turns that screen into a lie.
 import { describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { defineHttpConfig } from './config';
 import { bodyInvalid, routeNotFound } from './errors';
 import type { OverlayNotice } from './overlay';
@@ -39,7 +39,7 @@ describe('renderOverlay', () => {
     expect(markup).toContain('X_ROUTE_NOT_FOUND');
     expect(markup).toContain('no route registered for GET /missing');
     expect(markup).toContain('x routes --json');
-    expect(markup).toContain(ERROR_DOCS_URL);
+    expect(markup).toContain(errorDocsUrl('X_ROUTE_NOT_FOUND'));
   });
 
   test('is a whole document: a language and a title an accessibility audit reads', () => {
@@ -171,7 +171,8 @@ describe('renderOverlay notices', () => {
   });
 
   test('docs is a link when the notice carries one, and no anchor at all when it does not', () => {
-    const url = ERROR_DOCS_URL;
+    const url = errorDocsUrl(nPlusOne.code);
+    expect(new URL(url).pathname).toBe('/errors/X_N_PLUS_ONE_QUERY/');
     const linked = noticesCardOf(renderOverlay(error, { notices: [{ ...nPlusOne, docs: url }] }));
     expect(linked).toContain(`<a href="${url}">${url}</a>`);
 

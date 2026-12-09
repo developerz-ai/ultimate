@@ -410,8 +410,10 @@
  * `action/src/error-titles-server.ts` (its title, kept out of the island chunk) on the action barrel, and
  * `http/src/content-disposition.ts` (the one header naming a saved file, moved out of query's
  * `download-http.ts` so both share it) on the http barrel.
+ * raised 1033 → 1035, measured 1035 (2026-12-07, main merged into next): next's two, `schema/src/error-docs.ts` (the one `errorDocsUrl` builder) and
+ * `jobs/src/settle-result.ts` (a completion's result kept with its `onSettled` debt).
  */
-export const MIGRATE_CEILING = 1033;
+export const MIGRATE_CEILING = 1035;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

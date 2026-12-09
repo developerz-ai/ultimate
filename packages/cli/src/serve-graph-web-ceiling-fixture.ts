@@ -353,5 +353,7 @@
  * raised 1813 → 1815, measured 1815 (2026-12-02, #1620): the one on `SERVING_ROLE_CEILING`,
  * `auth/src/session-events.ts`, and `pwa/src/push-session.ts`, the listener `installWebPush`
  * registers so a push device ends with the sign-in that subscribed it.
+ * raised 1815 → 1817, measured 1817 (2026-12-07, main merged into next): next's two, `schema/src/error-docs.ts` (the one `errorDocsUrl` builder) and
+ * `jobs/src/settle-result.ts` (a completion's result kept with its `onSettled` debt).
  */
-export const WEB_ROLE_CEILING = 1815;
+export const WEB_ROLE_CEILING = 1817;

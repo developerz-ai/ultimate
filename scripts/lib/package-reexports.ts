@@ -57,14 +57,12 @@ export const PACKAGE_REEXPORT_EXEMPT: readonly ReexportExemption[] = [
     from: '@ultimat3/schema',
     why: 'ui and flags judge a date string and depend on core, not schema: the ONE rule `t.date` and `timestamp()` use reaches them over the declared core -> schema edge instead of a second copy of it',
   },
-  ...['paced', 'TEST_PACE_ENV'].map(
-    (name): ReexportExemption => ({
-      at: 'packages/testing/src/index.ts',
-      name,
-      from: '@ultimat3/core/test-pace',
-      why: "moved down to core in 31.54.0 so a test below tier 5 can read the gate's pace; testing exported it at 31.53.0, and wiki/Stability.md lets a public name go only after a release that marked it @deprecated, so this path stays, deprecated, until `next` merges (the #1401 row of scripts/lib/next-breaks-list.ts), and no caller in this repository uses it",
-    }),
-  ),
+  {
+    at: 'packages/core/src/error-codes.ts',
+    name: 'errorDocsUrl',
+    from: '@ultimat3/schema',
+    why: "every package's error `docs:` and a hundred CLI findings reach the docs-site URL through core, which they depend on and schema they mostly do not; the one builder is schema's, over the declared core -> schema edge, and `SchemaError` needs the same one",
+  },
   {
     at: 'packages/testing/src/index.ts',
     name: 'statementTables',

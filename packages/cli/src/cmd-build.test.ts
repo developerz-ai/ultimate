@@ -197,6 +197,11 @@ async function buildRoot(): Promise<string> {
     JSON.stringify({ name: 'build-run', version: '1.0.0' }),
   );
   await Bun.write(join(dir, 'docker', 'Dockerfile'), 'FROM oven/bun:1.3-alpine\n');
+  // Strict is the default: the fixture has no workspace package, so the step that reads them says why.
+  await Bun.write(
+    join(dir, 'x.verify.json'),
+    JSON.stringify({ skip: { 'package-shape': 'the fixture declares no workspace package' } }),
+  );
   return dir;
 }
 

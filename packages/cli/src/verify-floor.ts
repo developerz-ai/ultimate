@@ -5,7 +5,7 @@
 
 // why: Bun ships no path API; `join` builds the host-separator path to the floor file.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, renderThrowable } from '@ultimat3/core';
+import { errorDocsUrl, renderThrowable } from '@ultimat3/core';
 import { AGENTS_MD_MAX_BYTES } from '@ultimat3/manifest';
 import type { CoverageFloor } from './coverage-floor';
 import { COVERAGE_FIELD, readCoverageFloor } from './coverage-floor';
@@ -89,7 +89,8 @@ export interface VerifyFloor {
   readonly exercise?: ExerciseFloor;
   /**
    * Every one of the 21 steps must run a check or carry a `skip` why (`verify-strict.ts`): red is
-   * `X_VERIFY_STRICT_UNRUN`. Absent or `false` is a warning naming the steps that ran none.
+   * `X_VERIFY_STRICT_UNRUN`. Absent is strict (major 32); `false` is a warning naming the steps that
+   * ran none.
    */
   readonly strict?: boolean;
   /** Step → the written reason it runs no check in this repository (`verify-strict.ts`). */
@@ -308,7 +309,7 @@ export const vanishedSuiteFinding = (step: string, command: string = GATE_COMMAN
   code: 'X_VERIFY_SUITE_VANISHED',
   cause: `${VERIFY_FLOOR_FILE} requires the ${step} step and this run found nothing for it to check`,
   fix: `${command} --json   # restore the ${step} suite, or drop "${step}" from ${VERIFY_FLOOR_FILE} in the commit that says why`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_VERIFY_SUITE_VANISHED'),
   at: VERIFY_FLOOR_FILE,
 });
 
@@ -327,7 +328,7 @@ export const skippedSuiteFinding = (step: string, skipped: number): Finding => (
   code: 'X_VERIFY_SUITE_VANISHED',
   cause: `${VERIFY_FLOOR_FILE} requires the ${step} step and all ${skipped} test(s) it found skipped themselves, so nothing ran`,
   fix: `x test ${quoteArg(step)} --json   # then set what the suite skips without, or drop "${step}" from ${VERIFY_FLOOR_FILE} in the commit that says why`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_VERIFY_SUITE_VANISHED'),
   at: VERIFY_FLOOR_FILE,
 });
 
@@ -344,7 +345,7 @@ export const floorProblemFindings = (floor: VerifyFloor | undefined): readonly F
     code: 'X_CONFIG_INVALID',
     cause: `${VERIFY_FLOOR_FILE} is not a suite floor: ${problem}`,
     fix: fixFor(problem),
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_CONFIG_INVALID'),
     at: VERIFY_FLOOR_FILE,
   }));
 

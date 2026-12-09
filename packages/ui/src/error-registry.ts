@@ -14,12 +14,15 @@ import { registerErrorCodes } from '@ultimat3/core';
 // Unconditional like every other package: every code here is ui's own, and a second package
 // claiming one has to throw X_ERROR_CODE_DUPLICATE at import. Taking the process down there is the
 // point — the alternative is two packages shipping two meanings for one code, decided by load order.
-registerErrorCodes({
-  X_TOKEN_UNKNOWN: { title: 'design token role does not exist' },
-  X_THEME_INVALID: { title: 'theme is not "light" or "dark"' },
-  X_UI_RUNTIME_MISSING: { title: 'a host capability @ultimat3/ui needs is absent' },
-  X_UI_INVALID_VALUE: { title: 'a formatting component received an unrenderable value' },
-  X_UI_FORM_PATH_INVALID: { title: 'a form control name is not a usable field path' },
-  X_UI_CONTRAST_INSUFFICIENT: { title: 'a brand palette pairing does not meet WCAG 2.2 AA' },
-  X_UI_QR_CAPACITY: { title: 'text is too long for a QR code this component can draw' },
-});
+registerErrorCodes(
+  {
+    X_TOKEN_UNKNOWN: { title: 'design token role does not exist' },
+    X_THEME_INVALID: { title: 'theme is not "light" or "dark"' },
+    X_UI_RUNTIME_MISSING: { title: 'a host capability @ultimat3/ui needs is absent' },
+    X_UI_INVALID_VALUE: { title: 'a formatting component received an unrenderable value' },
+    X_UI_FORM_PATH_INVALID: { title: 'a form control name is not a usable field path' },
+    X_UI_CONTRAST_INSUFFICIENT: { title: 'a brand palette pairing does not meet WCAG 2.2 AA' },
+    X_UI_QR_CAPACITY: { title: 'text is too long for a QR code this component can draw' },
+  },
+  { owner: 'framework' },
+);

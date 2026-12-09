@@ -28,16 +28,26 @@ const ZONES = [
 
 /** The same control the server rendered, mounted over it: the island replaces its shell. */
 const ISLAND = `import {
-  createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext,
+  createContext,
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  getOwner,
+  onCleanup,
+  runWithOwner,
+  untrack,
+  useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { SearchableSelect, setSolidRuntime } from '@ultimat3/ui';
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
+  const [value] = createSignal('Europe/Berlin');
   el.textContent = '';
   render(
-    () => <SearchableSelect id="tz" name="tz" required options={${JSON.stringify(ZONES)}} value="Europe/Berlin" />,
+    () => <SearchableSelect id="tz" name="tz" required options={${JSON.stringify(ZONES)}} value={value()} />,
     el,
   );
 }
@@ -52,6 +62,13 @@ const page = (css: string, control: string, script: string): string => `<!doctyp
 
 const islandScript = (url: string): string => `<script type="module">
 window.__errors = [];
+const warn = console.warn.bind(console);
+console.warn = (...args) => {
+  if (args.some((arg) => String(arg).includes('STRICT_READ_UNTRACKED'))) {
+    window.__errors.push(args.map(String).join(' '));
+  }
+  warn(...args);
+};
 addEventListener('error', (event) => window.__errors.push(String(event.message)));
 import(${JSON.stringify(url)}).then((island) => island.mount(document.getElementById('slot'), {}))
   .catch((error) => window.__errors.push(String(error)));
@@ -97,7 +114,7 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
 
   beforeAll(async () => {
     app = await fixtureAppRoot('ui-searchable-select', [{ path: FILE, contents: ISLAND }]);
-    const bundle = await buildIslands(app.path, { only: FILE });
+    const bundle = await buildIslands(app.path, { only: FILE, development: true });
     const chunk = bundle.chunks[0] ?? expect.unreachable(`no chunk was built for ${FILE}`);
     const shell = await renderComponent(
       SearchableSelect as never,
@@ -164,6 +181,7 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
       await page.waitFor('[data-mounted="true"]', { state: 'attached' });
       await page.type('[role="combobox"]', 'Atlantis');
       await page.press('Tab');
+      expect(await page.evaluate('window.__errors')).toEqual([]);
       expect(await postedAfter(() => page.click('#send'))).toBe('Europe/Berlin');
     },
     HOOK_TIMEOUT_MS,
@@ -188,10 +206,9 @@ describe.skipIf(chrome === undefined && !required)('SearchableSelect at 390px', 
         true,
       );
       await page.press('Enter');
-      const fits = await page.evaluate(
-        'document.documentElement.scrollWidth <= window.innerWidth && !window.__errors.length',
-      );
+      const fits = await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth');
       expect(fits).toBe(true);
+      expect(await page.evaluate('window.__errors')).toEqual([]);
       expect(await postedAfter(() => page.click('#send'))).toBe('Asia/Tokyo');
     },
     HOOK_TIMEOUT_MS,

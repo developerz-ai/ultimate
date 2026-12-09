@@ -4,7 +4,7 @@
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { Finding } from './output';
 import { readManifests, readPins } from './upgrade-pins';
@@ -69,7 +69,7 @@ export function pinRangeFindings(fact: PinFact): readonly Finding[] {
       code: PIN_RANGE,
       cause: `${file} pins ${pins.map((pin) => `${pin.name} ${pin.spec}`).join(', ')} as a range; the framework releases in lockstep, so the next install may move one package without the rest`,
       fix: `edit ${file}:${line} — write ${exact.join(', ')}; then: bun install && x doctor --json`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl(PIN_RANGE),
       at: file,
     };
   });

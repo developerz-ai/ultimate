@@ -1,7 +1,7 @@
 // Radio group. Rendered as a <fieldset>/<legend> so the group has a name, and as
 // one native radio per option so arrow-key navigation is the platform's job.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import styles from './Radio.module.scss';

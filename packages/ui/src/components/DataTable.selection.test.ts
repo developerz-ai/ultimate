@@ -314,6 +314,7 @@ describe('a row that left the list leaves the selection', () => {
       keys: ['r1', 'r3'],
     });
     const seen: RowSelection[] = [];
+    const receiverValues: RowSelection[] = [];
     const dispose = solid.createRoot((done) => {
       DataTable({
         caption: 'Invoices',
@@ -331,7 +332,8 @@ describe('a row that left the list leaves the selection', () => {
           get value() {
             return value();
           },
-          onChange: (next: RowSelection) => {
+          onChange(next: RowSelection) {
+            receiverValues.push(this.value);
             seen.push(next);
             setValue(next);
           },
@@ -341,12 +343,16 @@ describe('a row that left the list leaves the selection', () => {
     });
     expect(seen).toEqual([]);
 
+    solid.flush();
     setLoading(true);
     setRows([]);
+    solid.flush();
     expect(seen).toEqual([]);
 
     setRows(ROWS.filter((row) => row.id !== 'r3'));
     setLoading(false);
+    solid.flush();
+    expect(receiverValues).toEqual([{ kind: 'keys', keys: ['r1', 'r3'] }]);
     expect(seen).toEqual([{ kind: 'keys', keys: ['r1'] }]);
     dispose();
   });
@@ -382,8 +388,10 @@ describe('a row that left the list leaves the selection', () => {
       });
       return done;
     });
+    solid.flush();
     expect(seen).toEqual([]);
     setFilter('q=closed');
+    solid.flush();
     // The caller's bulk action must not keep acting on the old filter's rows.
     expect(seen).toEqual([NO_SELECTION]);
     expect(value()).toEqual(NO_SELECTION);
@@ -412,10 +420,13 @@ describe('a row that left the list leaves the selection', () => {
       attachRef(pageBoxOf(nodes), el);
       return done;
     });
+    solid.flush();
     expect(el).toEqual({ checked: false, indeterminate: true });
     setValue({ kind: 'keys', keys: ['r1', 'r2', 'r3'] });
+    solid.flush();
     expect(el).toEqual({ checked: true, indeterminate: false });
     setValue(NO_SELECTION);
+    solid.flush();
     expect(el).toEqual({ checked: false, indeterminate: false });
     dispose();
   });

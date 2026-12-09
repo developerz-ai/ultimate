@@ -5,9 +5,7 @@ import { renderFixShellArg, UltimateError } from '@ultimat3/core';
 import './error-codes';
 
 // No `docs:` on any class below, here or in `backfill-errors.ts`. `UltimateError` fills it from
-// `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `ERROR_DOCS_URL` — one page for every
-// code, never one per code, because `wiki/` is the framework's only public documentation surface
-// and a code lives there in a TABLE ROW, which has no anchor. The `docsFor` that stood here built
+// `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `errorDocsUrl(code)` — one page per code, served by the docs site. The `docsFor` that stood here built
 // `https://ultimate.dev/errors/<code>`, which answered 404, host included, on every job failure
 // this package has ever put in a dead-letter row.
 

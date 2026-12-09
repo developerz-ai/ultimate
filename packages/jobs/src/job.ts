@@ -8,7 +8,7 @@
 // deletes that class of bug: there is no way to define a job that cannot be deduped.
 
 import { assert, finiteCount } from '@ultimat3/core';
-import { parse } from '@ultimat3/schema';
+import { type JsonValue, parse } from '@ultimat3/schema';
 import { finiteDurationMs } from './clock';
 import { resolveConcurrency } from './concurrency';
 import type { JobDescriptor } from './describe';
@@ -89,7 +89,9 @@ interface JobOrigin {
 
 const origin = new WeakMap<object, JobOrigin>();
 
-export function job<I, R = unknown>(definition: JobDefinition<I, R>): JobHandle<I> {
+export function job<I, R = unknown, Replay = never>(
+  definition: JobDefinition<I, R, Replay>,
+): JobHandle<I> {
   return declareJob(definition, false);
 }
 
@@ -97,11 +99,16 @@ export function job<I, R = unknown>(definition: JobDefinition<I, R>): JobHandle<
  * `job()` for a factory over it (`purge()`, `backfill()`, …): `retry: undefined` is "declares
  * none", the app's default read when `handle.retry` is. Internal — not on the barrel.
  */
-export function factoryJob<I, R = unknown>(definition: FactoryJobDefinition<I, R>): JobHandle<I> {
+export function factoryJob<I, R = unknown, Replay = never>(
+  definition: FactoryJobDefinition<I, R, Replay>,
+): JobHandle<I> {
   return declareJob(definition, true);
 }
 
-function declareJob<I, R>(definition: FactoryJobDefinition<I, R>, factory: boolean): JobHandle<I> {
+function declareJob<I, R, Replay>(
+  definition: FactoryJobDefinition<I, R, Replay>,
+  factory: boolean,
+): JobHandle<I> {
   anonymous += 1;
   const name = definition.name ?? `anonymous-job-${anonymous}`;
 
@@ -183,6 +190,7 @@ function declareJob<I, R>(definition: FactoryJobDefinition<I, R>, factory: boole
     `set a finite positive eventPoll on job("${name}") — "5s" or 5_000 — or omit the field for the 30s default`,
   );
 
+  const settleReplay = definition.settleReplay;
   const handle: JobHandle<I> = {
     kind: 'job',
     name,
@@ -232,10 +240,17 @@ function declareJob<I, R>(definition: FactoryJobDefinition<I, R>, factory: boole
       return limiterGateFor(declared).run(handle.name, args.runId, () => definition.run(args));
     },
     declaresOnSettled: typeof definition.onSettled === 'function',
-    onSettled(settled: JobSettled<unknown>): Promise<void> {
-      // The runner hands back this job's own parsed input and this body's own return value, so
-      // the cast restores exactly the types the declaration wrote.
-      return definition.onSettled?.(settled as JobSettled<I, R>) ?? Promise.resolve();
+    ...(settleReplay === undefined
+      ? {}
+      : {
+          settleReplay: {
+            schema: settleReplay.schema,
+            project: (result: unknown) => settleReplay.project(result as R),
+          },
+        }),
+    onSettled(settled: JobSettled<unknown, unknown, JsonValue>): Promise<void> {
+      // The runner supplies the job's own parsed input, live result, or stored projection.
+      return definition.onSettled?.(settled as JobSettled<I, R, Replay>) ?? Promise.resolve();
     },
     // Under the producer span, so the row's `traceparent` is the enqueue's own (`job-instrument.ts`).
     enqueue(input: I, options?: EnqueueOptions): Promise<EnqueueResult> {

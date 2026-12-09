@@ -9,7 +9,7 @@ import { join as joinPath } from 'node:path';
 // why: no Bun path API; the POSIX variants resolve specifiers against repo-relative keys, which
 // are POSIX on every host.
 import { dirname, join, normalize } from 'node:path/posix';
-import { ERROR_DOCS_URL, stringField } from '@ultimat3/core';
+import { errorDocsUrl, stringField } from '@ultimat3/core';
 import type { SourceFile } from './app-boundaries';
 import { commentSafe } from './comment-safe';
 import { scanRuntimeImports } from './import-scan';
@@ -63,7 +63,7 @@ export function packageToAppFindings(
           code: 'X_BOUNDARY_PACKAGE_TO_APP',
           cause: `package source imports an app ("${specifier}", in ${target}) — a package an app depends on cannot depend back on one app`,
           fix: `x verify --only boundaries --json   # after moving ${commentSafe(target)} into the package, or importing in the opposite direction`,
-          docs: ERROR_DOCS_URL,
+          docs: errorDocsUrl('X_BOUNDARY_PACKAGE_TO_APP'),
           at: file.path,
         },
       ];

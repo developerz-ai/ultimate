@@ -363,7 +363,7 @@ test's own deadline (`TestOptions`), at this machine's pace. Absent is Bun's 5 s
 **`paced(ms)`** is a declared deadline at this machine's pace, for a bare `test(…, paced(90_000))`:
 `ms` times `ULTIMATE_TEST_PACE`, which `x verify` measures and sets on every test run it starts —
 1 on a 4-core CI runner, more on a 2-core or slower box. Absent (a hand-run `bun test`) is 1; a
-value that is not a number at or above 1 is `X_TEST_PACE_INVALID`. Its home is `@ultimat3/core/test-pace` since 31.54.0 (`import { paced } from '@ultimat3/core/test-pace'`); this package's re-export is `@deprecated` and goes when `next` merges. `unitTest`, `contractTest`, `liveTest` and `jobTest` hand their body the
+value that is not a number at or above 1 is `X_TEST_PACE_INVALID`. It lives in `@ultimat3/core/test-pace` (`import { paced } from '@ultimat3/core/test-pace'`). `unitTest`, `contractTest`, `liveTest` and `jobTest` hand their body the
 [fixture bag](#fixtures); `e2eTest` hands its own (`E2eFixtures`).
 
 **Registering one, `As of 2026-08-25`.** `@ultimat3/cli`'s `installE2eDriver({ page, baseUrl })` is
@@ -1042,6 +1042,11 @@ line and makes the direction visible instead of hidden.
 
 **`fire` answers whether a handler RAN.** A selector that matches nothing and an island that
 attached no handler are the same silence; the second is a bug and the first is a typo in the test.
+
+**`fire`, `resize`, `scroll`, and `flush` drain intercepted `queueMicrotask` callbacks.**
+Solid 2's signal writes use that queue, so a synchronous handler's changes are available to the
+next assertion. Await a handler's Promise-based work before checking its outcome. A synchronous
+checkpoint can run an intercepted callback ahead of a pending native Promise reaction.
 
 **An `async` mount is awaited**, as the shipped hydration runtime awaits it — an island that opens
 a queue or a socket before its first render (`like.island.tsx` does) needs no `settle()` helper in

@@ -6,9 +6,9 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { attachRef, byTag, fire, one, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
+import { manualRuntime } from '../browser-fake-fixture';
 import { FakeElement, type InstalledDom, installFakeDom, keydown } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import type { SolidContext, SolidRuntime } from '../theme/solid-adapter';
 import { Dialog } from './Dialog';
 import { Drawer } from './Drawer';
 import { Menu } from './Menu';
@@ -22,41 +22,9 @@ interface Runtime {
 
 /** Queued effects and cleanups — nothing here decides anything the components decide. */
 function runtime(): Runtime {
-  const effects: (() => void)[] = [];
-  const cleanups: (() => void)[] = [];
-  const rt: SolidRuntime = {
-    createContext: <T>(defaultValue: T): SolidContext<T> => ({
-      id: Symbol('test.context'),
-      defaultValue,
-      Provider: (props: { children?: unknown }) => props.children as never,
-    }),
-    useContext: <T>(context: SolidContext<T>): T => context.defaultValue,
-    createSignal: <T>(value: T) => {
-      let current = value;
-      const set = (next: T): void => {
-        current = next;
-      };
-      return [(): T => current, set] as [() => T, (next: T) => void];
-    },
-    createMemo: <T>(fn: () => T) => fn,
-    createEffect: (fn: () => void): void => void effects.push(fn),
-    onCleanup: (fn: () => void): void => void cleanups.push(fn),
-    createRoot: <T>(fn: (dispose: () => void) => T): T => fn(() => {}),
-  };
-  setSolidRuntime(rt);
-  return {
-    // Re-runnable, the way Solid re-runs an effect when a dependency changes — an effect that is
-    // only ever run once cannot be caught doing its work twice.
-    flush: () => {
-      for (const effect of effects) effect();
-    },
-    cleanup: () => {
-      for (const fn of cleanups.splice(0)) fn();
-    },
-    restore: () => {
-      clearSolidRuntime();
-    },
-  };
+  const fake = manualRuntime();
+  setSolidRuntime(fake.runtime);
+  return { flush: fake.flush, cleanup: fake.cleanup, restore: clearSolidRuntime };
 }
 
 /** The `<dialog>` API the two modal components use, and nothing else. */

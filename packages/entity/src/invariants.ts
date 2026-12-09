@@ -126,8 +126,8 @@ export const returnedBound = (entityName: string, matched: number): void => {
   if (matched <= MAX_ASSERTED_ROWS) return;
   throw new EntityError({
     code: 'X_INVARIANT_VIOLATED',
-    cause: `${entityName}.${CALL}() matches ${matched} rows and answers every one it writes — past ${MAX_ASSERTED_ROWS} that is the whole table in memory. Read the same filter with .where(filter).inBatches(1000) and write each page, or use updateWhere(filter, patch), which answers a count and has no bound`,
-    fix: `${describeCommand(entityName)}   # then sweep the filter with inBatches(), or count it with updateWhere()`,
+    cause: `${entityName}.${CALL}() matches ${matched} rows and answers every one it writes — past ${MAX_ASSERTED_ROWS} that is the whole table in memory. Read the same filter with .where(filter).inBatches(1000) and write each page, or use .where(filter).updateAll(patch) if a count is enough and the patch does not require a JavaScript invariant check`,
+    fix: `${describeCommand(entityName)}   # then sweep the filter with inBatches(); for a patch with no JavaScript invariant checks, .where(filter).updateAll(patch) returns a count`,
   });
 };
 
@@ -135,7 +135,7 @@ export const returnedBound = (entityName: string, matched: number): void => {
 export const returningUnsupported = (entityName: string): EntityError =>
   new EntityError({
     code: 'X_INVARIANT_VIOLATED',
-    cause: `${entityName}.${CALL}() reached a repository that does not implement it: the contract lets a hand-written Repo omit it, and its updateWhere answers a count, never the rows. Nothing was written`,
+    cause: `${entityName}.${CALL}() reached a repository that does not implement it: the contract lets a hand-written Repo omit it, and its filtered update answers a count, never the rows. Nothing was written`,
     fix: `${describeCommand(entityName)}   # then implement ${CALL} on that Repo, or serve ${entityName} with postgresDriver() or memoryDriver()`,
   });
 

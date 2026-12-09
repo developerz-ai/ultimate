@@ -5,8 +5,8 @@
 // "All matching" is a native checkbox posting the FILTER under its own name, never a list of ids:
 // with scripting off it is the same control in the same form as the row boxes.
 
+import type { JSX } from '@solidjs/web';
 import { finiteCount } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

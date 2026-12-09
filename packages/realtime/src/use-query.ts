@@ -104,7 +104,11 @@ export function useQuery<R extends object = Row>(
   }
   const page = installedPage('useQuery');
   const [version, setVersion] = signal(0);
-  const bump = (): void => setVersion(version() + 1);
+  // Counted here, never read back off the signal: a read in the bump is a reactive read wherever
+  // the bump runs — the component body, for the first load — which Solid 2's development build
+  // reports (`STRICT_READ_UNTRACKED`).
+  let bumps = 0;
+  const bump = (): void => setVersion(++bumps);
   return ref.live === true
     ? liveAccessor<R>(page.services.socket('useQuery').subscribeLive<R>(ref, input), version, bump)
     : readAccessor<R>(page.store, page.services.read(ref.name), ref, input, options, version, bump);
@@ -241,8 +245,13 @@ function readAccessor<R extends object>(
   /** Settles when this read's answer is applied or refused — never rejects. */
   const load = (append = false): Promise<void> => {
     const mine = ++generation;
-    if (state.status === 'ready') state = { status: 'refreshing', data: rows() };
-    bump();
+    // A change only from `ready`: the first load runs in the component body, where a signal write
+    // is what Solid 2's development build refuses (`REACTIVE_WRITE_IN_OWNED_SCOPE`) — and it
+    // changes nothing a reader could see, the state is already pending.
+    if (state.status === 'ready') {
+      state = { status: 'refreshing', data: rows() };
+      bump();
+    }
     return readAnswer(append).then(
       (answer) => {
         if (released || mine !== generation) return;
@@ -293,7 +302,9 @@ function readAccessor<R extends object>(
     return answer;
   };
   const refetch = (): Promise<void> => {
+    const notifyCursorReset = after !== null && state.status !== 'ready';
     after = null;
+    if (notifyCursorReset) bump();
     return load();
   };
   // The poll awaits each read, so a slow answer is never overlapped by the next one.

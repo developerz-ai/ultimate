@@ -28,11 +28,24 @@ const fixFor = (entityName: string, call: AppendOnlyRefusedCall): string => {
   return `${entityName}.insert({ … })   # append ${what} as a new row that names the one it supersedes — ${LIFT}`;
 };
 
+/**
+ * The call as the author spelled it: a filtered write reaches the repository as `updateWhere` /
+ * `deleteWhere`, but the typed handle's only spelling of it is the chain's.
+ */
+const SPELLED: Readonly<Record<string, string>> = {
+  updateWhere: 'where(…).updateAll',
+  deleteWhere: 'where(…).deleteAll',
+};
+
+/** A repository operation's name as a refusal shows it: the handle's spelling, when it differs. */
+export const spelledCall = (operation: string): string =>
+  Object.hasOwn(SPELLED, operation) ? (SPELLED[operation] ?? operation) : operation;
+
 export const appendOnlyRefused = (entityName: string, call: AppendOnlyRefusedCall): EntityError =>
   new EntityError({
     code: APPEND_ONLY_CODE,
     cause:
-      `${entityName}.${call}() would ${call.startsWith('delete') ? 'remove' : 'rewrite'} a stored row, ` +
+      `${entityName}.${spelledCall(call)}() would ${call.startsWith('delete') ? 'remove' : 'rewrite'} a stored row, ` +
       `and ${entityName} is declared appendOnly: true — its rows are written once and never ` +
       'changed or removed; the table trigger refuses the same statement in raw SQL',
     fix: fixFor(entityName, call),

@@ -3,7 +3,7 @@
 // `skipIf(!process.env.TYPO)` was green. Judged where the verdict is (CI, and `x verify merge`),
 // never on a laptop without services, which stays a dev loop.
 
-import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
 import type { Finding } from './output';
 import type { TestCounts } from './test-counts';
 
@@ -84,7 +84,7 @@ export function judgeSkips(
         code: 'X_VERIFY_SKIPS_OVER_CEILING',
         cause: `the ${step} step skipped ${String(tests.skipped)} test(s) and ran ${String(tests.ran)}; x.verify.json "${SKIP_CEILING_FIELD}" allows ${String(allowed)}`,
         fix: `x test ${renderFixShellArg(step, '<step>')} --json   # then set what the skipped tests need, or raise "${SKIP_CEILING_FIELD}" for ${step} in x.verify.json with the reason in the diff`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_VERIFY_SKIPS_OVER_CEILING'),
         at: 'x.verify.json',
       },
     ],

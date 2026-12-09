@@ -2,7 +2,7 @@
 // in its centre and its label under it. `null` is unknown: the track alone and `ui.chart.none`,
 // never an empty dial that reads as zero. Thresholds pick the tone; a target is a tick.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

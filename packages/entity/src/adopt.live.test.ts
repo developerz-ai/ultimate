@@ -125,10 +125,9 @@ describe.skipIf(!hasPostgres)('live · postgres · adopting an existing table', 
     await db().accounts.update(found?.id ?? '', { githubLogin: 'bruno-2' });
     expect(await db().accounts.where({ githubLogin: 'bruno-2' }).count()).toBe(1);
     expect(
-      await db().accounts.updateWhere(
-        { githubLogin: 'bruno-2' },
-        { balance: { minor: 1, currency: 'USD' } },
-      ),
+      await db()
+        .accounts.where({ githubLogin: 'bruno-2' })
+        .updateAll({ balance: { minor: 1, currency: 'USD' } }),
     ).toBe(1);
     const after = await db().accounts.where({ githubLogin: 'bruno-2' }).one();
     expect(after?.balance).toEqual({ minor: 1, currency: 'USD' });

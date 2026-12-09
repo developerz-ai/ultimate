@@ -6,6 +6,7 @@
 import { catalogJson } from '../catalog-json';
 import { catalogPath } from '../locales';
 import type { GeneratedFile, NameSet } from '../naming';
+import { RESOURCE_PAGE_BUDGET, RESOURCE_PAGE_BUDGET_BLOCK } from '../resource-page';
 import { FALLBACK_E2E, offlineE2eFiles, WRITE_E2E } from './offline-e2e';
 import { offlineFormFiles } from './offline-form';
 import type { ShapeEdit, ShapeOverlay } from './overlay';
@@ -15,12 +16,7 @@ const PAGE = 'apps/web/app/posts/page.tsx';
 const CREATE = 'apps/web/app/post/actions/create-post.ts';
 const README_LAYOUT = '## 🗺 Layout\n';
 
-const BUDGET = `  // measured: 64,167 B (\`x build --target static\`, Bun 1.4.4) — the form island and the
-  // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.
-  // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
-  budget: { js: '66kb' },`;
-
-const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only budgets\`, Bun 1.4.4, 2026-11-16) — the page boot
+export const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only budgets\`, Bun 1.4.4, 2026-11-16) — the page boot
   // 84,606 + the form island 72,293 + inline scripts 1,272. why: the form writes through
   // \`@ultimat3/realtime\`'s outbox, so this page loads the page boot (the record store and the
   // IndexedDB outbox that replays a write made offline) beside the form; the default form's
@@ -32,7 +28,13 @@ const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only budgets
   // raised 156kb → 157kb, measured: 159,827 B (2026-11-28) — the page boot 85,564 + the island
   // 72,891 + inline 1,372. why: the page boot carries realtime's live cursor and now keeps the
   // \`sig\` each patch carries to hand back on resume (+253 B, #1280).
-  budget: { js: '157kb' },`;
+  // raised 157kb → 158kb, measured: 161,206 B (2026-12-07, CI's scaffold smoke on \`next\`) — the
+  // page boot 85,751 + the island 74,083 + inline 1,372. why: main merged into the major-32 lane:
+  // the island carries core's per-code \`errorDocsUrl\` and the major's input and error contracts.
+  // raised 158kb → 182kb, measured: 184,234 B (2026-12-09, CI's scaffold smoke on #1712) — the page
+  // boot 85,751 + the island 97,111 + inline 1,372. why: Solid 2 (solid-js + @solidjs/web 2.0.5),
+  // whose runtime every island carries: a signal alone costs ~24 kB minified (+23,028 B here).
+  budget: { js: '182kb' },`;
 
 const lan = (): string => `## 📶 Offline, and on your LAN
 
@@ -75,11 +77,11 @@ const edits = (): readonly ShapeEdit[] => [
     replace:
       "              queued: t('app.post.queued'),\n              retry: t('app.post.retry'),\n",
   },
-  { path: PAGE, find: BUDGET, replace: OFFLINE_BUDGET },
+  { path: PAGE, find: RESOURCE_PAGE_BUDGET_BLOCK, replace: OFFLINE_BUDGET },
   {
     path: 'apps/web/app/posts/page.test.ts',
-    find: "  expect(page.config.budget.js).toBe('66kb');",
-    replace: "  expect(page.config.budget.js).toBe('157kb');",
+    find: `  expect(page.config.budget.js).toBe('${RESOURCE_PAGE_BUDGET}');`,
+    replace: "  expect(page.config.budget.js).toBe('182kb');",
   },
   // A write replayed from the outbox may already have landed: the key answers it, never twice.
   {

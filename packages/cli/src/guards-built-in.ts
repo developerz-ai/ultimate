@@ -5,7 +5,7 @@
 
 // why: Bun ships no path joiner; `guards/shipped.json` sits under the app root.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, isJsonObject } from '@ultimat3/core';
+import { errorDocsUrl, isJsonObject } from '@ultimat3/core';
 import { SHIPPED_GUARD_NAMES, type ShippedGuardName } from './guards-shipped-names';
 import type { Finding } from './output';
 
@@ -126,6 +126,6 @@ export const shippedConfigFindings = (problems: readonly string[]): readonly Fin
     code: 'X_CONFIG_INVALID',
     cause: `${SHIPPED_GUARD_CONFIG} is not a shipped-guard config: ${problem}`,
     fix: `x verify --only boundaries --json   # then write ${SHIPPED_GUARD_CONFIG} as { "${SHIPPED_SEVERITY_FIELD}": { "<guard>": "off" } } — "error", "warning" or "off" per shipped guard: ${SHIPPED_GUARD_NAMES.join(', ')}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_CONFIG_INVALID'),
     at: SHIPPED_GUARD_CONFIG,
   }));

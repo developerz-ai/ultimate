@@ -183,8 +183,39 @@ runtime resolution is the `exports` map either way.
   the whole adapter 39,363 (15,420 gzip) — against `Button` alone at 29,997. A barrel-only island
   retains no motion module; `scripts/ui-motion-bytes.test.ts` pins that and a ceiling per entry.
 - **`Presence` owns its wrapper.** `solid-transition-group` and `solid-motionone` resolve children
-  through `children()` and `@solid-primitives`, which ui's seven-function runtime has not got; a
+  through `children()` and `@solid-primitives`, which ui's runtime seam has not got; a
   wrapper element is what animates and what stays in the document while it exits. `animate` holds
   nothing after an enter (`fill: 'backwards'`) and the last frame on an exit (`both`), so no WAAPI
   fill outlives the node it styled.
 
+
+## The Solid 2 runtime seam
+
+`As of 2026-12-08`, on `next`: `solid-js` and `@solidjs/web` 2.0.5.
+
+- **Ten functions, Solid's own signatures.** `setSolidRuntime({ createContext, useContext,
+  createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack })`. Each
+  method of `SolidRuntime` is the subset of Solid 2's overloads ui calls, so the real functions
+  satisfy it (`runtimeOf` in `browser-fake-fixture.ts` compiles that assignment) and a fake or
+  `INERT_SOLID_RUNTIME` implements one plain signature. `SolidContext<T>` IS Solid's `Context<T>`:
+  the context is its own provider, `<Ctx value={…}>`. The one-function `createEffect` was the
+  crash (`t.effect` undefined in the scheduler); every effect is `createEffect(compute, apply)`,
+  and an apply returns its cleanup.
+- **Why `getOwner` and `runWithOwner`.** Solid 2 links even a `createRoot` to the owner it is made
+  in and disposes it when that computation re-runs. `keyedRows` and `presenceRows` build a row's
+  root from inside the computation that maps the rows, so a kept row lost every binding on the
+  next update — the v30 bug, back. Each now takes `getOwner()` once in the body and builds a row
+  under `runWithOwner(owner, () => createRoot(…))`; the body's owner also carries the contexts a
+  cell's `useUi()` reads. Measured: the two picks cost an island 28 B; the namespace form
+  (`import * as`) is 144,006 B against 35,197 B for the original nine picks, minified.
+- **A handler never reads back its own write.** Solid 2 lands a write at the next flush, so
+  `setQuery(t); view()` answers the OLD query. `searchableKeys` asks `viewAt(query)` for the view a
+  write leads to (one O(n) pass, cached), `sortController` says a step against `viewWith(moving)`
+  and drops the lift it was handed rather than re-reading `lift()`. Their pure tests land writes at
+  the end of each call, as Solid does, so a read-after-write fails there too.
+- **A signal never holds a function** (`SignalValue<T>`): Solid 2 reads a function argument as a
+  writable memo's compute and a function passed to a setter as an updater. A predicate in a signal
+  is boxed (`{ test }`).
+- **Tests on real Solid flush.** Effects run after the build and writes land at the flush, so a
+  test calls `solid.flush()` after mounting and after each write or event — as a browser runs each
+  event as its own task.

@@ -191,7 +191,7 @@ io.observe(el)})
 // hit-tested again with `elementFromPoint`. That is the same answer the browser would have given
 // had the visitor pressed a moment later, and it reaches a fresh descendant's own handler —
 // dispatching at the island ROOT does not, because Solid's delegated listener sits on `document`
-// and walks UP from the target (`solid-js/web`'s `eventHandler`), so a handler on a child of the
+// and walks UP from the target (`@solidjs/web`'s `eventHandler`), so a handler on a child of the
 // root is never visited. The root is the last resort, not the repair: it is where an event with no
 // coordinates goes (a `keydown` has no `clientX`), and where a hit landing outside this island goes
 // — synthesizing a click on an element the visitor never pressed is worse than losing the replay.

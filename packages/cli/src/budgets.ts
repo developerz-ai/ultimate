@@ -8,7 +8,7 @@
 
 // why: Bun ships no path API; `join` builds the host-separator path to the build-stats file.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL, formatBytes } from '@ultimat3/core';
+import { errorDocsUrl, formatBytes } from '@ultimat3/core';
 import type { Manifest, RouteFact } from '@ultimat3/manifest';
 import { describePages, parseByteBudget, themeScriptBody } from '@ultimat3/render';
 import { MANIFEST_FILE } from './app-root';
@@ -160,7 +160,7 @@ function unmeasuredFinding(
       code: 'X_BUDGET_UNMEASURED',
       cause: `${url} declares a ${declared} budget and ${BUILD_STATS_FILE} was written by an earlier measurement rule than this gate's (v${String(BUILD_STATS_RULES)}), so its numbers are not this gate's to read`,
       fix: 'x build --target static --json && x verify --json',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_BUDGET_UNMEASURED'),
       ...(file === undefined ? {} : { at: file }),
       meta: { route: url },
     };
@@ -181,7 +181,7 @@ function unmeasuredFinding(
     // flag defaults to `docker`, and only the static target runs `apps/web/prerender.ts`, which is
     // the one caller of `writeBuildStats`.
     fix: 'x build --target static --json && x verify --json',
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_BUDGET_UNMEASURED'),
     ...(file === undefined ? {} : { at: file }),
     meta: { route: url },
   };
@@ -241,7 +241,7 @@ export function checkBudgets(
           measured.jsBytes,
           splitBuildHint(measured.charged, options.sharedChunks === true),
         ),
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_BUDGET_EXCEEDED'),
         ...(file === undefined ? {} : { at: file }),
         ...(charged === undefined ? {} : { meta: charged }),
       });

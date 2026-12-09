@@ -3,9 +3,9 @@
 // what it answered: a row-level rule sees the row, a refusal is audited by the gate that made it,
 // and no screen holds a decision of its own.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { ErrorState, Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   ACTION_OPERATION,
   ACTION_PARAM,

@@ -2,7 +2,7 @@
 // loopback one must name the port `x dev` serves on — OAuth's redirect, absolute links and the sync
 // node's admitted origin all read it, and a laptop origin on another port reaches another server.
 
-import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
 import { isLoopbackHostname } from './loopback-host';
 import type { Finding } from './output';
 import { findingFrom } from './output';
@@ -33,7 +33,7 @@ export function appUrlFindings(raw: string | undefined, port: number): readonly 
       code: 'X_APP_URL_PORT_MISMATCH',
       cause: `APP_URL is ${origin}, but x dev serves this app on port ${String(port)} — OAuth redirects, absolute links and the sync origin would point at another server`,
       fix: `export APP_URL=${renderFixShellArg(wanted, 'http://localhost:3000')}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_APP_URL_PORT_MISMATCH'),
     },
   ];
 }

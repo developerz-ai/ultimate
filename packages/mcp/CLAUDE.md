@@ -260,7 +260,7 @@ import. The CLI wires it.
 - **Invalid arguments are an `isError` RESULT (`X_INPUT_INVALID`), `As of 22.10`** — clients hide a
   `-32602` from the model. Audit outcome stays `invalid-args`. `-32602` only for a call that is not
   one. An app server renders `callerFix` (`errorAudience: 'caller'`); a `docs` other than
-  `ERROR_DOCS_URL` is a 4th line — branded errors only, `fix`'s trust rule.
+  `errorDocsUrl` is a 4th line — branded errors only, `fix`'s trust rule.
 
 ## Commands
 

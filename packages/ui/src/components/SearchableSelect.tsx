@@ -3,8 +3,8 @@
 // `name` and values; with script an effect swaps in a WAI-ARIA combobox whose text is never posted:
 // hidden inputs carry the chosen values, so a half-typed name cannot reach the server.
 
+import type { JSX } from '@solidjs/web';
 import { finiteCount, finiteOption } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { ariaBool, labelIds, useId } from '../a11y';
 import { cx } from '../cx';
 import { DEBOUNCE_DEFAULT_MS, debounce } from '../debounce';
@@ -74,9 +74,10 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const base = props.id ?? useId('searchable-select');
   const listId = `${base}-list`;
   const statusId = `${base}-status`;
-  const initial = valuesOf(props);
-  const [mounted, setMounted] = rt.createSignal(false);
-  const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial);
+  // The seed, read once on purpose: the effect below follows `value` from here on.
+  const initial = rt.untrack(() => valuesOf(props));
+  const [mounted, setMounted] = rt.createSignal(false, { ownedWrite: true });
+  const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial, { ownedWrite: true });
   // `null` is "not typing": the field shows the chosen label. Free text lives only here.
   const [query, setQuery] = rt.createSignal<string | null>(null);
   const [open, setOpen] = rt.createSignal(false);
@@ -94,13 +95,33 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
 
   // One pass per keystroke: the rows, the status text and its class, and every key handler read
   // the view, and a plain function re-ran the O(n) check and ranking once per read.
-  const view = rt.createMemo((): SearchableView => {
-    checkOptions(props.options, chosen());
+  // A keystroke's handler asks for the view its new query WILL draw (Solid 2 lands the write at the
+  // next flush), and the memo then asks for the same one: the last answer is kept, so it is one
+  // O(n) pass per keystroke, not two.
+  // Observe option properties even when a caller keeps the same array, such as translated labels.
+  const rankedOptions = rt.createMemo(() =>
+    props.options.map(({ value, label, group, disabled, description, keywords }) => ({
+      value,
+      label,
+      group,
+      disabled,
+      description,
+      keywords: keywords === undefined ? undefined : [...keywords],
+    })),
+  );
+  let last: { options: unknown; text: string; limit: number; view: SearchableView } | undefined;
+  const viewAt = (query: string | null): SearchableView => {
     const limit = finiteCount('SearchableSelect', 'limit', props.limit ?? COMBOBOX_LIMIT, 0);
     // Under `onSearch` the caller already matched: ranking again could drop what it found.
-    return props.onSearch === undefined
-      ? searchableView(props.options, query() ?? '', limit)
-      : searchableView(props.options, '', limit);
+    const text = props.onSearch === undefined ? (query ?? '') : '';
+    const options = rankedOptions();
+    if (last?.options === options && last.text === text && last.limit === limit) return last.view;
+    last = { options, text, limit, view: searchableView(options, text, limit) };
+    return last.view;
+  };
+  const view = rt.createMemo((): SearchableView => {
+    checkOptions(rankedOptions(), chosen());
+    return viewAt(query());
   });
   const picked = (): readonly SearchableOption[] => chosenOptions(props.options, chosen());
   const text = (): string => query() ?? (many() ? '' : (picked()[0]?.label ?? ''));
@@ -113,6 +134,7 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
 
   const keys = searchableKeys({
     view,
+    viewAt,
     chosen,
     multiple: many,
     open,
@@ -124,10 +146,12 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
     commit,
   });
 
-  rt.createEffect(() => {
-    const value = valuesOf(props);
-    setChosen(value);
-  });
+  rt.createEffect(
+    () => valuesOf(props),
+    (value) => {
+      setChosen(value);
+    },
+  );
   let held = false;
   let form: HTMLFormElement | null = null;
   const reset = (): void => {
@@ -157,30 +181,40 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
       form?.addEventListener('reset', reset);
     });
   };
-  rt.createEffect(() => {
-    held = select !== undefined && document.activeElement === select;
-    setMounted(true);
-    rt.onCleanup(() => {
-      form?.removeEventListener('reset', reset);
-      notify.cancel();
-    });
-  });
-  rt.createEffect(() => {
-    chosen();
-    validity();
-  });
-  rt.createEffect(() => {
-    // On a touch screen the keyboard takes the lower half: the field goes to the top on open, so
-    // the list opens into the half that is still visible.
-    if (!open() || typeof matchMedia !== 'function') return;
-    if (matchMedia('(pointer: coarse)').matches) root?.scrollIntoView?.({ block: 'start' });
-  });
-  rt.createEffect(() => {
-    if (!open() || active() < 0) return;
-    // `?.()`: a DOM with no layout (jsdom, a test harness) has no `scrollIntoView`, and a missing
-    // scroll is no reason to lose the keystroke that asked for it.
-    list?.querySelector(`[id="${base}-row-${active()}"]`)?.scrollIntoView?.({ block: 'nearest' });
-  });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      held = select !== undefined && document.activeElement === select;
+      setMounted(true);
+      return () => {
+        form?.removeEventListener('reset', reset);
+        notify.cancel();
+      };
+    },
+  );
+  rt.createEffect(
+    () => [chosen(), props.required],
+    // The compute tracked both; `validity` reads them again, and an apply's read is meant untracked.
+    () => rt.untrack(validity),
+  );
+  rt.createEffect(
+    () => open(),
+    (isOpen) => {
+      // On a touch screen the keyboard takes the lower half: the field goes to the top on open, so
+      // the list opens into the half that is still visible.
+      if (!isOpen || typeof matchMedia !== 'function') return;
+      if (matchMedia('(pointer: coarse)').matches) root?.scrollIntoView?.({ block: 'start' });
+    },
+  );
+  rt.createEffect(
+    () => (open() ? active() : -1),
+    (row) => {
+      if (row < 0) return;
+      // `?.()`: a DOM with no layout (jsdom, a test harness) has no `scrollIntoView`, and a missing
+      // scroll is no reason to lose the keystroke that asked for it.
+      list?.querySelector(`[id="${base}-row-${row}"]`)?.scrollIntoView?.({ block: 'nearest' });
+    },
+  );
 
   const status = (): string => {
     if (!open()) return '';

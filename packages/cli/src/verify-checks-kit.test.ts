@@ -1,5 +1,5 @@
-// The agent kit in the `manifest` step: errors once `.claude/kit.json` opts the app in, one warning
-// until then — an app that passed yesterday never goes red for a rule it has not adopted.
+// The agent kit in the `manifest` step: a managed file missing or edited, and an absent
+// `.claude/kit.json`, are X_KIT_DRIFT errors (a warning until 32.0.0).
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun ships no mkdtemp and no recursive remove.
@@ -36,12 +36,11 @@ const kitCodes = async (root: string): Promise<{ codes: string[]; warnings: stri
 };
 
 describe('unit · the manifest step and the agent kit', () => {
-  test('no marker: one warning with the fix, no kit finding', async () => {
+  test('no marker: X_KIT_DRIFT, an error, and no warning', async () => {
     await withApp(async (root) => {
       const { codes, warnings } = await kitCodes(root);
-      expect(codes).toEqual([]);
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain('fix: bunx x kit');
+      expect(codes).toEqual(['X_KIT_DRIFT']);
+      expect(warnings).toEqual([]);
     });
   });
 

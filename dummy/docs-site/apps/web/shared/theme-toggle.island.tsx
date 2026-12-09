@@ -6,6 +6,7 @@
 // reads the browser on its own: the theme the boot stamped on `<html>`, then `theme.defaultMode`
 // (stamped beside it), then the OS.
 
+import { render } from '@solidjs/web';
 import { mountOver } from '@ultimat3/render/client';
 import { setSolidRuntime, ThemeToggle, UiProvider } from '@ultimat3/ui';
 import {
@@ -14,10 +15,12 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 
 export interface ThemeToggleIslandProps {
   /** The request's own locale, for the control's labels. A browser has no ambient one. */
@@ -40,6 +43,9 @@ export function mount(el: HTMLElement, props: ThemeToggleIslandProps): () => voi
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
+    untrack,
   });
   return mountOver(el, (root) =>
     render(

@@ -4,6 +4,7 @@
 // exercise pass's seed graph leaves the table empty, as it does a view.
 
 import { renderFixShellArg } from '@ultimat3/core';
+import { spelledCall } from './append-only-errors';
 import { EntityError } from './entity-error';
 
 /**
@@ -48,6 +49,6 @@ export const assertReadOnly = (
 export const readOnlyRefused = (entityName: string, operation: string, reason: string) =>
   new EntityError({
     code: 'X_ENTITY_READ_ONLY',
-    cause: `${entityName}.${operation}() — ${entityName} is declared readOnly (${reason}), so the app never writes a row of it`,
+    cause: `${entityName}.${spelledCall(operation)}() — ${entityName} is declared readOnly (${reason}), so the app never writes a row of it`,
     fix: `x entities show ${renderFixShellArg(entityName, '<entity>')} --json   # write the table the app owns; drop readOnly from entity('<entity>', { … }) only once the table takes writes again`,
   });

@@ -3,7 +3,7 @@
 // (`docs/architecture/02-boundaries.md`) — a caller runs the printed edit, or the generated
 // `git mv`, itself.
 
-import { ERROR_DOCS_URL, nearestName } from '@ultimat3/core';
+import { errorDocsUrl, nearestName } from '@ultimat3/core';
 import { appImportGraph, readAppSources } from './app-boundaries';
 import { requireAppRoot } from './app-root';
 import { appTransportFindings } from './app-transport';
@@ -82,7 +82,7 @@ const findingForCut = (cut: BoundaryCut): Finding => ({
   code: cut.code,
   cause: cut.cause,
   fix: cut.edit,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(cut.code),
   at: cut.at,
 });
 

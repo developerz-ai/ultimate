@@ -1,6 +1,7 @@
 // `--shape dashboard`'s detail: one post by id, read through a `single` query as the request's
 // actor, and the page `/posts` links each title to. Tests beside each, against the in-memory driver.
 
+import { sortedImports } from '../imports';
 import type { GeneratedFile, NameSet } from '../naming';
 
 const DIR = 'apps/web/app/post/queries';
@@ -80,11 +81,12 @@ const page = (
 // through the slice's own query as the request's actor, so the policy and the tenancy are the
 // query's: another org's id is the not-found state, never its row.
 
-import { useT } from '@${app.kebab}/i18n';
-import type { AsyncState } from '@ultimat3/core';
-import type { KnownPermission } from '@ultimat3/policy';
-import { defineRoute } from '@ultimat3/render';
-import {
+${sortedImports([
+  `import { useT } from '@${app.kebab}/i18n';`,
+  "import type { AsyncState } from '@ultimat3/core';",
+  "import type { KnownPermission } from '@ultimat3/policy';",
+  "import { defineRoute } from '@ultimat3/render';",
+  `import {
   DateTime,
   DescriptionList,
   EmptyState,
@@ -92,8 +94,9 @@ import {
   Money,
   PageHeader,
   Section,
-} from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
+} from '@ultimat3/ui';`,
+  "import type { JSX } from '@solidjs/web';",
+])}
 import { Shell } from '../../../shared/shell';
 import type { Post } from '../../post/entity';
 import { postById } from '../../post/queries/post-by-id';

@@ -3,5 +3,3 @@
 CREATE INDEX comments_author_id_idx ON public.comments USING btree (author_id);
 
 CREATE INDEX comments_post_id_created_at_id_idx ON public.comments USING btree (post_id, created_at, id);
-
-CREATE INDEX comments_post_id_idx ON public.comments USING btree (post_id);

@@ -48,7 +48,7 @@ test('unit · the dashboard renders on the server, is gated, and has an offline 
   expect(page.config.render).toBe('ssr');
   expect(page.config.policy?.permission).toBe('dashboard:read');
   expect(page.config.offline).toBe('runtime');
-  expect(page.config.budget?.js).toBe('60kb');
+  expect(page.config.budget?.js).toBe('82.5kb');
 });
 
 test('unit · the figures, both charts and the table render from the screen, with no script', async () => {

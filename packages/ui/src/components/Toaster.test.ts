@@ -13,6 +13,7 @@ import {
   renderNodes,
   withAttr,
 } from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { TOAST_MAX_VISIBLE, type ToastHold } from '../toast/toast-state';
 import { INERT_TOAST_ENV, type ToastStore, toastStore } from '../toast/toast-store';
@@ -121,13 +122,6 @@ describe('Toaster', () => {
   });
 });
 
-type Solid = typeof import('solid-js');
-
-async function browserSolid(): Promise<Solid> {
-  const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
-}
-
 describe('Toaster under a real Solid runtime: one node per toast id', () => {
   let solid: Solid;
   beforeAll(async () => {
@@ -136,22 +130,15 @@ describe('Toaster under a real Solid runtime: one node per toast id', () => {
   afterEach(clearSolidRuntime);
 
   const mount = (store: ToastStore) => {
-    const { createContext, useContext, createSignal, createMemo, createEffect, onCleanup } = solid;
-    setSolidRuntime({
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot: solid.createRoot,
-    });
+    setSolidRuntime(runtimeOf(solid));
     let output: unknown;
     let dispose = (): void => {};
     solid.createRoot((done) => {
       dispose = done;
       output = Toaster({ store, label: 'Notifications' });
     });
+    // The subscription is the effect's: it lands at the flush after the build.
+    solid.flush();
     // The `<Toast>` elements themselves: a rebuilt list is new ones, a kept toast is the same one.
     const toasts = (): RenderNode[] =>
       nodesOf(output, { components: 'keep' }).filter((node) => (node.type as unknown) === Toast);
@@ -164,6 +151,7 @@ describe('Toaster under a real Solid runtime: one node per toast id', () => {
     const [first] = view.toasts();
     expect(first).toBeDefined();
     store.show({ message: 'two' });
+    solid.flush();
     const after = view.toasts();
     expect(after).toHaveLength(2);
     // A rebuilt <li> is a new node in the live region, read again; focus on its Undo is dropped.
@@ -177,9 +165,11 @@ describe('Toaster under a real Solid runtime: one node per toast id', () => {
     const [first, second] = view.toasts();
     const firstId = store.queue().items[0]?.id ?? '';
     store.dismiss(firstId);
+    solid.flush();
     expect(view.toasts()).toEqual([second as RenderNode]);
     expect(view.toasts()[0]).toBe(second as RenderNode);
     store.show({ message: 'one' });
+    solid.flush();
     const [, again] = view.toasts();
     expect(again).toBeDefined();
     expect(again).not.toBe(first as RenderNode);

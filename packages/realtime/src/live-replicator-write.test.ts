@@ -137,11 +137,11 @@ describe('a bulk write reopens the channels carrying its table', () => {
     const gaps = (): number => ws.frames.filter((frame) => frame['type'] === 'replay-gap').length;
     const before = gaps();
 
-    await db.others.updateWhere({ orgId: ORG, label: 'a' }, { label: 'b' });
+    await db.others.where({ orgId: ORG, label: 'a' }).updateAll({ label: 'b' });
     await replicator.settled();
     expect(gaps()).toBe(before);
 
-    await db.notes.updateWhere({ orgId: ORG, label: 'a' }, { label: 'b' });
+    await db.notes.where({ orgId: ORG, label: 'a' }).updateAll({ label: 'b' });
     await replicator.settled();
     replicator.stop();
     expect(gaps()).toBe(before + 1);
@@ -203,14 +203,14 @@ describe('an entity a record publisher claims', () => {
     const gaps = (): number => ws.frames.filter((frame) => frame['type'] === 'replay-gap').length;
     const before = gaps();
 
-    await db.notes.updateWhere({ orgId: ORG, label: 'a' }, { label: 'b' });
+    await db.notes.where({ orgId: ORG, label: 'a' }).updateAll({ label: 'b' });
     await replicator.settled();
     expect(gaps()).toBe(before);
     expect(invalidated).toEqual(['echoed_notes']);
 
     // Released, the bridge is the table's channel source again, bulk re-reads included.
     publisher.close();
-    await db.notes.updateWhere({ orgId: ORG, label: 'b' }, { label: 'c' });
+    await db.notes.where({ orgId: ORG, label: 'b' }).updateAll({ label: 'c' });
     await replicator.settled();
     replicator.stop();
     expect(gaps()).toBe(before + 1);
@@ -274,7 +274,7 @@ describe('an entity whose table is not its name', () => {
     await replicator.settled();
     const gaps = (): number => ws.frames.filter((frame) => frame['type'] === 'replay-gap').length;
     const before = gaps();
-    await db.ledger.updateWhere({ orgId: ORG, label: 'a' }, { label: 'b' });
+    await db.ledger.where({ orgId: ORG, label: 'a' }).updateAll({ label: 'b' });
     await replicator.settled();
     replicator.stop();
 

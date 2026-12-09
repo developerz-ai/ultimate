@@ -1,13 +1,14 @@
 // Action menu: a trigger plus a `role="menu"` list with roving tabindex.
 // Distinct from Select — a menu runs commands, it does not hold a form value.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { focusTrap, rovingTabindex, useId } from '../a11y';
 import { cx } from '../cx';
 import { MENU_ITEM_SELECTOR, tabStopIndex } from '../roving';
 import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import styles from './Menu.module.scss';
+import { listenOutsidePress } from './outside-press';
 
 export interface MenuItem {
   id: string;
@@ -62,31 +63,34 @@ export function Menu(props: MenuProps): JSX.Element {
     else roving(event);
   };
 
-  rt.createEffect(() => {
-    if (!props.open || typeof document === 'undefined') return;
-    const onPointerDown = (event: Event): void => {
-      if (root !== undefined && !root.contains(event.target as Node)) props.onOpenChange(false);
-    };
-    // Cancelled, so the press is this layer's alone: an Escape nobody cancelled is also the
-    // platform's close request, and a `<dialog>` holding this overlay closed on the same press.
-    const onEscape = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      props.onOpenChange(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onEscape);
-    // Closing unmounts the panel with focus inside it, which resets focus to <body> and makes the
-    // next Tab restart at the top of the document. The trap moves focus in on open and hands it
-    // back to the trigger on close, so Escape returns the user where they were.
-    const trap = list === undefined ? undefined : focusTrap(list);
-    trap?.activate();
-    rt.onCleanup(() => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onEscape);
-      trap?.release();
-    });
-  });
+  rt.createEffect(
+    () => props.open,
+    (open) => {
+      if (!open || typeof document === 'undefined') return;
+      // Cancelled, so the press is this layer's alone: an Escape nobody cancelled is also the
+      // platform's close request, and a `<dialog>` holding this overlay closed on the same press.
+      const onEscape = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        props.onOpenChange(false);
+      };
+      const stopOutside = listenOutsidePress(
+        () => root,
+        () => props.onOpenChange(false),
+      );
+      document.addEventListener('keydown', onEscape);
+      // Closing unmounts the panel with focus inside it, which resets focus to <body> and makes the
+      // next Tab restart at the top of the document. The trap moves focus in on open and hands it
+      // back to the trigger on close, so Escape returns the user where they were.
+      const trap = list === undefined ? undefined : focusTrap(list);
+      trap?.activate();
+      return () => {
+        stopOutside();
+        document.removeEventListener('keydown', onEscape);
+        trap?.release();
+      };
+    },
+  );
 
   return (
     <div

@@ -4,7 +4,7 @@
 // host owes: no CPU budget declared, and N > 1 with `net.ipv4.tcp_migrate_req` off.
 
 import type { Environment, Role } from '@ultimat3/core';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
 import type { ProcessCount } from './supervise-count';
@@ -59,7 +59,7 @@ export function processesWarnings(fact: ProcessesFact): readonly Finding[] {
       code: 'X_PROCESSES_CPU_UNDECLARED',
       cause: `this container declares no CPU budget on a host with ${fact.cores} cores, so ULTIMATE_PROCESSES=auto runs 1 process per role`,
       fix: `cpus: '2'   # on the role's service in ${COMPOSE} (resources.limits.cpu in Kubernetes); or ULTIMATE_PROCESSES=1 to say one is meant`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_PROCESSES_CPU_UNDECLARED'),
     });
   }
   // Only where the knob exists and reads 0: a kernel before 5.14 has none (`migrateReq` undefined),
@@ -71,7 +71,7 @@ export function processesWarnings(fact: ProcessesFact): readonly Finding[] {
       code: 'X_PROCESSES_MIGRATE_REQ_OFF',
       cause: `this kernel has net.ipv4.tcp_migrate_req and it reads 0 while ${roles} share a port: a process that closes its listener resets every connection queued on it (measured 93–109 of 200; 0 with the sysctl)`,
       fix: `sysctls: { net.ipv4.tcp_migrate_req: 1 }   # uncomment it on web and sync in ${COMPOSE}; Linux >= 5.14 only — this host has the knob, an older kernel refuses to create the container`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_PROCESSES_MIGRATE_REQ_OFF'),
     });
   }
   return warnings;

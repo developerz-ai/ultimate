@@ -30,7 +30,6 @@ export {
   memoryChangeFeed,
   type PostgresChangeFeed,
   type PostgresChangeFeedOptions,
-  parseLsn,
   postgresChangeFeed,
 } from './changefeed';
 export {
@@ -153,8 +152,6 @@ export {
   type IncrementalMatcher,
   matcherFor,
   NO_CHANGE,
-  normalizePatch,
-  patchFromChange,
   type SubscriptionShape,
   toBridgeResult,
 } from './matcher-bridge';
@@ -183,8 +180,6 @@ export {
   type KvRecord,
   kvGet,
   kvLast,
-  kvStream,
-  kvSubject,
   kvWrite,
 } from './nats-jetstream';
 export { decodeToken, encodeToken, NatsKvSet, type NatsKvSetOptions } from './nats-kv';
@@ -208,7 +203,7 @@ export { bunPgStream, type PgTarget, parsePgUrl, type SslMode } from './pg-socke
 export { answersWeakAuth } from './pg-tls';
 // The value domain a WAL tuple lands in. Public because it is `PgOutputMessage`'s and
 // `entityRow`'s: a caller naming either type has to be able to name what is inside one.
-export { decodeValue, type PhysicalRow, type PhysicalValue } from './pg-values';
+export type { PhysicalRow, PhysicalValue } from './pg-values';
 export type { PgStream } from './pg-wire';
 export type {
   PgColumn,
@@ -231,8 +226,6 @@ export {
   DEFAULT_READ_DEADLINE_MS,
   type EntryOptions,
   fillWindow,
-  // Deprecated and unused by the framework; kept for semver, removed at the next major.
-  orgIdOf,
   type PendingRead,
   type QueryEntry,
   queryEntry,
@@ -248,7 +241,6 @@ export {
 export {
   CHANGE_SUBJECT_PREFIX,
   changeFeedReplicator,
-  changeSubject,
   normalize,
   type Replicator,
   type ReplicatorOptions,
@@ -264,7 +256,6 @@ export {
 } from './replicator-envelope';
 export type { PassHeartbeat } from './replicator-heartbeat';
 export {
-  actorIdOf,
   CLOSE,
   SocketRegistry,
   type SocketRegistryOptions,

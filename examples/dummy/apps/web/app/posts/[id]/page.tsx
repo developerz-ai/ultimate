@@ -11,6 +11,7 @@
 
 import { excerptOf } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { ActionAnswer } from '@ultimat3/action';
 import { actionHttpPath, derivePath, useActionAnswer } from '@ultimat3/action';
 import type { KnownPermission } from '@ultimat3/policy';
@@ -27,7 +28,6 @@ import {
   Text,
   Timeline,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
 import type { Api } from '../../../api';
 import { useActor, useCan } from '../../../shared/actor';

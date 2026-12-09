@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/seo",
-  "version": "31.63.2",
+  "version": "32.0.0",
   "description": "Enforced SEO: typed meta, JSON-LD, sitemap, robots, feeds, responsive images, perf budgets",
   "keywords": [
     "ultimate",
@@ -43,7 +43,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "31.63.2",
-    "@ultimat3/schema": "31.63.2"
+    "@ultimat3/core": "32.0.0",
+    "@ultimat3/schema": "32.0.0"
   }
 }

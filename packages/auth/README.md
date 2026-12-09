@@ -1173,10 +1173,7 @@ cookie, for an app that would rather keep it server-side.
 the name `__Host-x_sso_<provider>`, the seal, the encoding — so either leg can be the built-in one
 and the other hand-built: `oauthLogin().start` with a callback over `readHandshakeCookie` /
 `completeOAuthLogin`, or a `beginOAuth` + `handshakeCookie` start with `oauthLogin().callback`.
-31.1 and before wrote `__Host-x_oauth_<provider>` from this family, which the start leg never
-read and never wrote. `readHandshakeCookie` still opens that cookie, read-only, for one release —
-a handshake begun on an old pod mid-deploy finishes on a new one — and stops in 32.0.0.
-`clearHandshakeCookie` clears only the current name; a legacy one expires on its own `Max-Age`.
+A custom start that wrote `__Host-x_oauth_<provider>` or sealed the handshake in the former format must restart after the upgrade. Starts using the built-in 31.1 helper already wrote `__Host-x_sso_<provider>`.
 
 **One cookie per provider:** `handshakeCookieName(provider)` → `__Host-x_sso_github`. A browser
 is one cookie jar and a user is allowed two tabs, so a single shared name means the `google`

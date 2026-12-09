@@ -2,7 +2,7 @@
 // belong to the page rather than to a row in it. Hand-rolled, this is where the heading level,
 // the landmark and the action alignment go wrong; here it is one component with one shape.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb';
 import { type HeadingLevel, headingTag } from './heading-level';

@@ -29,7 +29,7 @@ const motionSource = (names: readonly string[]): string =>
 /**
  * Per-entry ceilings for `@ultimat3/ui/motion`, minified as an island ships, `As of 2026-11-28`
  * (Bun 1.4.4): motionTiming 2,711 B · animate 7,272 · inView+stagger 8,866 · layout 7,982 ·
- * frameLoop 6,539 · scrollLinked 2,019 · Presence 32,338 · PresenceList 32,172 (each component
+ * frameLoop 6,539 · scrollLinked 2,019 · Presence 32,338 · PresenceList 32,172 on Solid 1.9 (each component
  * pays the same runtime adapter and error registry `Button` does: 29,997). A ceiling is the
  * measurement plus ~10%, so a regression is noticed and a raise states its bytes here.
  *
@@ -38,6 +38,12 @@ const motionSource = (names: readonly string[]): string =>
  * (`bun run scripts/finite-bounds.ts`), which brings `UltimateError` into a script-only island.
  * A NaN delay or amount is a refusal with a code and a fix, not a silent WAAPI 0 (axiom 4). An
  * island holding any ui component already carries it: Presence moved +319 B.
+ *
+ * Raised 2026-12-08, measured on Solid 2.0.5's production build: Presence 48,112 B (+15,774),
+ * PresenceList 52,196 (+20,024). Solid 2's scheduler (async, transitions, optimistic writes) is
+ * ~24.5 kB minified for `createSignal` alone, and the row roots now carry `getOwner` /
+ * `runWithOwner`; the ruler had also been reading Solid's dev core under `bun test` until
+ * `ui-bytes-fixture.ts` defined NODE_ENV as an island build does.
  */
 const MOTION_CEILINGS: readonly (readonly [string, readonly string[], number])[] = [
   ['motionTiming', ['motionTiming'], 3_000],
@@ -46,8 +52,8 @@ const MOTION_CEILINGS: readonly (readonly [string, readonly string[], number])[]
   ['layout', ['layout'], 8_750],
   ['frameLoop', ['frameLoop'], 7_250],
   ['scrollLinked', ['scrollLinked'], 2_250],
-  ['Presence', ['Presence'], 35_500],
-  ['PresenceList', ['PresenceList'], 35_500],
+  ['Presence', ['Presence'], 53_000],
+  ['PresenceList', ['PresenceList'], 57_500],
 ];
 
 describe('@ultimat3/ui/motion: a subpath, measured', () => {

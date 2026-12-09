@@ -122,7 +122,13 @@ afterEach(() => {
 describe('a run’s ending reaches the app', () => {
   test('completed: the report — rows and usage — is handed over, and progress was written', async () => {
     const seen: ScrapeSettled<Input, Row>[] = [];
+    const inner = fakeBrowser(PAGES);
+    const browserCost = { minor: 3500, currency: 'USD', scale: 3 };
     const handle = define({
+      driver: {
+        name: inner.name,
+        open: async (init) => ({ ...(await inner.open(init)), browserCost }),
+      },
       onSettled: (settled) => {
         seen.push(settled);
         return Promise.resolve();
@@ -134,8 +140,16 @@ describe('a run’s ending reaches the app', () => {
 
     const [settled] = seen;
     if (settled?.outcome !== 'completed') return expect.unreachable('expected a completed run');
+    // The worker that ran the body told it: the live report, never a re-drive's JSON form.
+    if (settled.redriven) return expect.unreachable('expected the live telling');
     expect(settled.result.rows).toEqual([{ id: 'acct-1' }]);
-    expect(settled.result.usage).toMatchObject({ navigations: 1, promptsAnswered: 0 });
+    expect(settled.result.usage).toMatchObject({ navigations: 1, promptsAnswered: 0, browserCost });
+    const projection = handle.settleReplay;
+    if (projection === undefined) return expect.unreachable('expected a replay projection');
+    const stored: unknown = JSON.parse(JSON.stringify(projection.project(settled.result)));
+    expect(projection.schema['~standard'].validate(stored)).toEqual({
+      value: { usage: settled.result.usage },
+    });
     expect(settled.input).toEqual({ connectionId: 'conn-1', orgId: ORG });
     // The job's own `progress`, passed through to the scrape body.
     expect((await queue.introspect?.job(id))?.progress).toMatchObject({

@@ -1,7 +1,7 @@
 // Markdown tree → elements. Every string is a JSX text node and every element is written out here,
 // so a body cannot name a tag or an attribute. Fences go through `CodeBlock`: one path for code.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { Language } from '../content/highlight';
 import type { MarkdownBlock, MarkdownInline } from '../content/markdown-tree';
 import { invalidValueError } from '../errors';

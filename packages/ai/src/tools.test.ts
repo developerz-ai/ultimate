@@ -460,11 +460,18 @@ describe('asProjectableAction', () => {
     await runWithContext(ctxOf({}), async () => {
       const result = await runLlmToolCall(
         [asProjectableAction(probe)],
-        // The model names an actor and an extra field. Neither survives the action's own parse.
-        { id: 'call-9', name: 'probe', input: { id: 'p1', actor: 'admin' } },
+        { id: 'call-9', name: 'probe', input: { id: 'p1' } },
         actor,
       );
       expect(result).toEqual({ toolUseId: 'call-9', content: '{"id":"p1"}' });
+      // The model names an actor and an extra field: the action's own parse refuses the key it
+      // does not declare (#1281), so no handler runs as anyone the model named.
+      const named = await runLlmToolCall(
+        [asProjectableAction(probe)],
+        { id: 'call-10', name: 'probe', input: { id: 'p1', actor: 'admin' } },
+        actor,
+      );
+      expect(named.content).toStartWith('X_INPUT_INVALID');
     });
     expect(seen).toEqual(['agent-1:{"id":"p1"}']);
   });

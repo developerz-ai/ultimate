@@ -8,7 +8,7 @@
 // process-global and a sibling test in this package clears it.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ERROR_DOCS_URL, logger } from '@ultimat3/core';
+import { errorDocsUrl, logger } from '@ultimat3/core';
 import type { StatementAttribution } from '@ultimat3/db';
 import type { RepeatedStatement } from './dev-n-plus-one';
 import { renderFinding } from './output';
@@ -55,14 +55,14 @@ describe('unit · a verdict becomes the error @ultimat3/entity owns', () => {
     // `loopFacts` copies the error's own `docs`, so this pins @ultimat3/entity's link THROUGH the
     // projection — against the CONSTANT, never a literal, which is how the dead per-code host
     // survived every suite in the tree while each one asserted its own hand-copied spelling of it.
-    expect(facts.docs).toBe(ERROR_DOCS_URL);
+    expect(facts.docs).toBe(errorDocsUrl(facts.code));
   });
 
   test('an attributed read names the batched call on the entity that repeated', () => {
     const facts = loopFacts(repeat({ fingerprint: 'members.findById', attribution: FIND_BY_ID }));
 
     expect(facts.subject).toBe('members.findById');
-    expect(facts.fix).toContain("db.members.andWhere('id', 'in', ids).all()");
+    expect(facts.fix).toContain("db.members.andWhere('id', 'in', ids).inBatches(500)");
   });
 
   test('a write loop is X_N_PLUS_ONE_WRITE, and its fix names the bulk call', () => {
@@ -77,7 +77,7 @@ describe('unit · a verdict becomes the error @ultimat3/entity owns', () => {
 
     expect(facts.code).toBe('X_N_PLUS_ONE_WRITE');
     expect(facts.cause).toContain('posts.delete ran 12 times');
-    expect(facts.fix).toContain('db.posts.deleteWhere(filter)');
+    expect(facts.fix).toContain('db.posts.where(filter).deleteAll()');
   });
 
   test('hand-written SQL keeps its own text as the subject and gets the statement fix', () => {

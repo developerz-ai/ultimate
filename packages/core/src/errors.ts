@@ -66,7 +66,7 @@ export interface UltimateErrorJSON {
   readonly fix: string;
   /** Present only when the error declared one. See `UltimateErrorInit.callerFix`. */
   readonly callerFix?: string | undefined;
-  readonly docs: string;
+  readonly docs?: string | undefined;
   /** Whether a client may try again. Always present — a client never has to infer it. */
   readonly retry: ErrorRetry;
   readonly meta?: Readonly<Record<string, unknown>> | undefined;
@@ -104,7 +104,8 @@ export class UltimateError extends Error {
   declare readonly cause: string;
   readonly fix: string;
   readonly callerFix: string | undefined;
-  readonly docs: string;
+  /** The docs-site page for a framework code, or the declaration's own; absent for an app's code. */
+  readonly docs: string | undefined;
   readonly retry: ErrorRetry;
   readonly meta: Readonly<Record<string, unknown>> | undefined;
   readonly sourceError: unknown;
@@ -134,7 +135,8 @@ export class UltimateError extends Error {
     this.title = title;
     this.fix = singleLine(init.fix);
     this.callerFix = init.callerFix === undefined ? undefined : singleLine(init.callerFix);
-    this.docs = singleLine(init.docs ?? described.docs);
+    const docs = init.docs ?? described.docs;
+    this.docs = docs === undefined ? undefined : singleLine(docs);
     this.retry = init.retry ?? retryFor(init.code);
     this.meta = init.meta;
     this.sourceError = init.sourceError;
@@ -156,7 +158,7 @@ export class UltimateError extends Error {
     // a line break, not because this joiner removes them.
     const fix = fixFor(this, options?.audience);
     const lines = [`${this.code}: ${this.title}`, `  cause: ${this.cause}`, `  fix:   ${fix}`];
-    if (options?.docs === true) lines.push(`  docs:  ${this.docs}`);
+    if (options?.docs === true && this.docs !== undefined) lines.push(`  docs:  ${this.docs}`);
     return lines.join('\n');
   }
 
@@ -174,7 +176,7 @@ export class UltimateError extends Error {
       cause: this.cause,
       fix: this.fix,
       ...(this.callerFix === undefined ? {} : { callerFix: this.callerFix }),
-      docs: this.docs,
+      ...(this.docs === undefined ? {} : { docs: this.docs }),
       retry: this.retry,
       meta: renderMetaRecord(this.meta),
       stack: this.stack,

@@ -2,7 +2,7 @@
 // `cmd-verify.ts` because `x build` and the MCP host run the gate without going through the
 // command: what a run means — never bail early, count what actually ran — belongs to neither.
 
-import { ERROR_DOCS_URL, isUltimateError, renderThrowable, stringField } from '@ultimat3/core';
+import { errorDocsUrl, isUltimateError, renderThrowable, stringField } from '@ultimat3/core';
 import type { PoolInput } from './concurrency-budget';
 import { budgetReadings, withinLane } from './concurrency-budget';
 import type { CoverageMap } from './coverage-lcov';
@@ -33,7 +33,7 @@ import type {
 import { GATE_COMMAND } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { stepDeadline } from './verify-step-deadline';
-import { judgeUnrun, skipWhy } from './verify-strict';
+import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
 import { resetTestDiscovery } from './verify-tests';
 
 /**
@@ -174,19 +174,21 @@ export async function runVerify(
   // WALL time, not the sum of step times: with steps overlapping, the sum overstates what a run
   // costs, and the wall clock is the number a CI job waits on.
   const totalMs = Math.round(performance.now() - began);
-  // In declared order, like the table. Not strict: the skipped steps no `skip` why excuses are a
-  // WARNING, never red — an existing app meets this on `main` (X_BREAKING_ON_MAIN); `next` flips it.
+  // In declared order, like the table. Under `"strict": false`, the written opt-out, the skipped
+  // steps no `skip` why excuses are a WARNING on every run; strict (the default) made each one red.
   const skipReasons = Object.fromEntries(
     results.flatMap((step) => {
       const reason = unrun.get(step.name);
       return reason === undefined ? [] : [[step.name, reason] as const];
     }),
   );
-  const unwaived =
-    floor?.strict === true
-      ? []
-      : skippedSteps.filter((name) => unrun.has(name) && skipWhy(floor, name) === undefined);
-  const lines = [...skipLines(skipReasons, unwaived), ...leftOutLines(leftOut)];
+  const unwaived = isStrict(floor)
+    ? []
+    : skippedSteps.filter((name) => unrun.has(name) && skipWhy(floor, name) === undefined);
+  const lines = [
+    ...skipLines(skipReasons, unwaived, new Set(failedSteps)),
+    ...leftOutLines(leftOut),
+  ];
   const summary = verifySummary({
     results,
     failed: failedSteps,
@@ -387,7 +389,7 @@ async function runStep(
   const skips =
     outcome.shard === undefined && inCi(ctx.env ?? Bun.env)
       ? judgeSkips(step.name, tests, floor?.skipCeiling, {
-          strictWithDatabase: floor?.strict === true && required && outcome.services === 'reached',
+          strictWithDatabase: isStrict(floor) && required && outcome.services === 'reached',
         })
       : { findings: [], warnings: [] };
   const warnings = [...(outcome.warnings ?? []), ...skips.warnings, ...staleWhy];
@@ -449,7 +451,7 @@ function findingOf(error: unknown, step: string, command: string): Finding {
         code: 'X_VERIFY_FAILED',
         cause: `step "${step}" threw ${code}: ${cause}`,
         fix,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_VERIFY_FAILED'),
       };
     }
   }
@@ -461,6 +463,6 @@ function findingOf(error: unknown, step: string, command: string): Finding {
     code: 'X_VERIFY_FAILED',
     cause: `step "${step}" threw: ${cause}`,
     fix: `${command} --json`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_VERIFY_FAILED'),
   };
 }

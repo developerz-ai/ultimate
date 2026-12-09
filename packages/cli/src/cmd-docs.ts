@@ -6,7 +6,7 @@
 
 // why: Bun ships no path module; the CLI's own scope is its package directory's parent.
 import { dirname } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { DocEntry, DocHit } from '@ultimat3/manifest';
 import { nearestTopics, searchDocs } from '@ultimat3/manifest';
 import { DEFAULT_LIMIT, docsSpec } from './cmd-docs-spec';
@@ -27,7 +27,7 @@ const unresolvedFinding = (): Finding => ({
   code: 'X_CLI_UNEXPECTED',
   cause: '@ultimat3/core does not resolve from the installed CLI, so no docs could be read',
   fix: 'bun install && x doctor --json',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_CLI_UNEXPECTED'),
   at: import.meta.dir,
 });
 
@@ -53,7 +53,7 @@ const noWikiFinding = (): Finding => ({
   code: 'X_CLI_UNEXPECTED',
   cause: '@ultimat3/cli ships no wiki/ directory, so no wiki page could be searched',
   fix: 'bun install && x doctor --json',
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_CLI_UNEXPECTED'),
   at: import.meta.dir,
 });
 

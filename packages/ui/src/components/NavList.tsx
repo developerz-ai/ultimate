@@ -5,7 +5,7 @@
 // Renders lists, not a `<nav>`: it sits in `AppShell`'s sidebar, which is already the navigation
 // landmark, and a second one inside it would announce the same region twice.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { linkTarget } from './link-target';

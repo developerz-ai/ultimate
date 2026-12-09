@@ -5,7 +5,7 @@
 
 // why: Bun ships no path API; `posix` because the fix prints an import specifier on every OS.
 import { join, posix } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import {
   isJobHandle,
   isPartitionsJob,
@@ -124,7 +124,7 @@ export function unmaintainedPartitionFindings(
       code: 'X_PARTITIONS_UNMAINTAINED',
       cause: `${[...tables].sort().join(', ')} declare${tables.length === 1 ? 's' : ''} partitionBy and no partitions() job is registered: no partition is created ahead, so the first insert past the last migrated one fails, and retention never drops one`,
       fix: 'x verify --only manifest --json   # after exporting partitions() from @ultimat3/jobs in a module listed under jobs in apps/web/api/index.ts, and its .schedule under tasks',
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_PARTITIONS_UNMAINTAINED'),
       at: 'apps/web/api/index.ts',
     },
   ];

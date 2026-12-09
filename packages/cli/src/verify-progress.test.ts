@@ -253,6 +253,17 @@ test('the pointer on a red step runs where `x` is not on PATH, and only there', 
   expect(humanStepLine(red)).toBe('✗ boundaries 1.3s → x verify --only boundaries --json');
 });
 
+test('a framework gate points to the repository command even for test-file findings', async () => {
+  const red = { name: 'unit', ok: false, durationMs: 1, findings: [finding('a.test.ts')] };
+  const written: string[] = [];
+  await withVerifyProgress(
+    (line) => written.push(line),
+    async (hooks) => hooks.onStep(red),
+    { every: fakeEvery().every, render: 'human', repoGate: 'bun run verify' },
+  );
+  expect(written).toEqual(['✗ unit 0.0s → bun run verify --only unit --json']);
+});
+
 test('the memory plan prints before the first step and the peak after the last', async () => {
   const written: string[] = [];
   const { every } = fakeEvery();

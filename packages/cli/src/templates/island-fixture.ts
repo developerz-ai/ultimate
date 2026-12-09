@@ -56,10 +56,11 @@ function linkDependencies(root: string): void {
   }
   // Resolved, never spelled as a path: the installer's layout is its own business and a hardcoded
   // `node_modules/solid-js` is a fixture that breaks on a linker change rather than on a real one.
-  linkOnce(
-    dirname(Bun.resolveSync('solid-js/package.json', REPO_ROOT)),
-    join(root, 'node_modules', 'solid-js'),
-  );
+  for (const solid of ['solid-js', '@solidjs/web']) {
+    const target = join(root, 'node_modules', solid);
+    mkdirSync(dirname(target), { recursive: true });
+    linkOnce(dirname(Bun.resolveSync(`${solid}/package.json`, REPO_ROOT)), target);
+  }
 }
 
 /**

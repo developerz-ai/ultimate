@@ -3,7 +3,7 @@
 // released and its listeners, hotkey tables and live reads stay registered across navigations.
 // Pure over the `boundaries` step's one read; no type can carry it, an island is a specifier.
 
-import { ERROR_DOCS_URL, maskLiterals } from '@ultimat3/core';
+import { errorDocsUrl, maskLiterals } from '@ultimat3/core';
 import { ISLAND_EXTENSION } from '@ultimat3/render';
 import type { SourceFile } from './app-boundaries';
 import { commentSafe } from './comment-safe';
@@ -108,7 +108,7 @@ export function islandDisposerFindings(files: readonly SourceFile[]): readonly F
         code: 'X_ISLAND_DISPOSER_MISSING',
         cause: `${path}'s mount() ${why}, so the client router has nothing to call when it navigates away and the island's listeners, hotkeys and live reads stay registered`,
         fix: `x verify --only boundaries --json   # in ${commentSafe(path)}, end mount() with return mountOver(el, (root) => render(() => <Island {...props} />, root)) — Solid's disposer, which the router calls (mountOver from @ultimat3/render/client)`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_ISLAND_DISPOSER_MISSING'),
         at: path,
       },
     ];

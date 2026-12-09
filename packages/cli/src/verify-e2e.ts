@@ -10,7 +10,7 @@
 // why: Bun ships no synchronous existence check, and `isAppRoot` answers inside a sync predicate.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
-import { APP_CONFIG_FILE, ERROR_DOCS_URL } from '@ultimat3/core';
+import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
 import { CHROME_PATH_ENV, chromeCandidates, findChrome } from '@ultimat3/scraping/cdp';
 import { E2E_ROOT_ENV } from '@ultimat3/testing';
 import type { ExecResult } from './exec';
@@ -121,7 +121,7 @@ export const e2eBrowserMissingFinding = (env: Env, platform: string): Finding =>
   code: E2E_BROWSER_MISSING,
   cause: `${VERIFY_FLOOR_FILE} requires the e2e step and no Chrome or Chromium was found (searched ${browserSearched(env, platform).join(', ')}), so every browser-backed e2e test skipped`,
   fix: `${browserInstallCommand(platform)}   # or export ${CHROME_PATH_ENV}=<any Chrome, Chromium or Edge binary>; then x doctor --json names the browser it found`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(E2E_BROWSER_MISSING),
   at: VERIFY_FLOOR_FILE,
 });
 
@@ -148,7 +148,7 @@ export function deferredBrowserFinding(warnings: readonly string[]): Finding | u
     code: E2E_BROWSER_MISSING,
     cause: line.slice(head.length, at),
     fix: line.slice(at + FIX_SEPARATOR.length),
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl(E2E_BROWSER_MISSING),
     at: VERIFY_FLOOR_FILE,
   };
 }

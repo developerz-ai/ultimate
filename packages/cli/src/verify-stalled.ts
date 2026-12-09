@@ -2,7 +2,7 @@
 // location; only independently reported test failures get one, and a worker that crashed on its
 // own before the stop is not relabelled as the gate's.
 
-import { ERROR_DOCS_URL, renderFixShellArg } from '@ultimat3/core';
+import { errorDocsUrl, renderFixShellArg } from '@ultimat3/core';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import type { InFlightRun, StepExpiry, StepProgress } from './verify-deadline';
@@ -277,7 +277,7 @@ export const stepTimeoutFinding = (
       : stuck.length > 0
         ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`
         : `${rerun}   # reproduce it alone; ${longer}`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_VERIFY_STEP_TIMEOUT'),
     meta,
   };
 };
@@ -311,7 +311,7 @@ export function failedBeforeDeadline(
       first === undefined
         ? `${command} --only ${step} --json`
         : `${ROOTED.test(first) ? 'bun test ' : 'bun test ./'}${renderFixShellArg(first, '<the first failing file>')}   # the first failing file, alone; the whole step: ${command} --only ${step} --json`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_TEST_FAILED'),
     ...(first === undefined ? {} : { at: first }),
     meta: { step, count, failed: lines, files },
   };

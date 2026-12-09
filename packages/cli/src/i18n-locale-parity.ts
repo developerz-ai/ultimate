@@ -3,7 +3,7 @@
 // APP level (examples/dummy's catalog test asserts them over its en/es catalogs); this module is
 // the same rule as a finding, so a broken locale fails the gate instead of shipping.
 
-import { DEFAULT_LOCALE, ERROR_DOCS_URL } from '@ultimat3/core';
+import { DEFAULT_LOCALE, errorDocsUrl } from '@ultimat3/core';
 import type { Catalog, Locale } from '@ultimat3/i18n';
 import { isMiss, placeholdersOf } from '@ultimat3/i18n';
 import type { CatalogLayout } from './catalog-layout';
@@ -106,7 +106,7 @@ function keyFindings(
         referenceSlots.length === 0
           ? `x i18n check --json   # remove ${shownSlots(extra)} from "${key}" in ${path}`
           : `x i18n check --json   # use ${shownSlots(referenceSlots)} instead of ${shownSlots(extra)} in "${key}" in ${path}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_CATALOG_SLOT_MISMATCH'),
       at: path,
       meta: { locale, key },
     });
@@ -117,7 +117,7 @@ function keyFindings(
       code: 'X_CATALOG_SLOT_MISMATCH',
       cause: `${files.reference} defines "${key}" with ${shownSlots(missing)}, which ${path} does not — the value it carries never renders in ${locale}`,
       fix: `x i18n check --json   # add ${shownSlots(missing)} to "${key}" in ${path}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_CATALOG_SLOT_MISMATCH'),
       at: path,
       meta: { locale, key },
     });
@@ -132,7 +132,7 @@ function keyFindings(
       code: 'X_CATALOG_UNTRANSLATED',
       cause: `${path} defines "${key}" exactly as ${files.reference} does ("${shownValue(reference)}") — ${reference.length} characters, so ${locale} reads the reference's sentence instead of its own`,
       fix: `x i18n check --json   # translate "${key}" in ${path}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_CATALOG_UNTRANSLATED'),
       at: path,
       meta: { locale, key },
     });

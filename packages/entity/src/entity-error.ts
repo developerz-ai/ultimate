@@ -114,7 +114,7 @@ export const ENTITY_ERROR_TITLES: Readonly<Record<EntityErrorCode, string>> = {
   X_ENTITY_PAGE_TOO_LARGE: 'a page weighed more than the page byte bound before it was decoded',
   X_ENTITY_STALE: "the row's version moved since this write read it",
   X_ENTITY_VERSION_INVALID: 'a write or declaration breaks the declared version lock',
-  X_ENTITY_ALL_TRUNCATED: '.all() answered one page and dropped the cursor to the rest',
+  X_ENTITY_ALL_TRUNCATED: '.all() refused a multi-page result without an explicit limit',
   X_ENTITY_PREDICATE_NODE_INVALID:
     'a predicate tree (andWhereNode, a policy scope) no driver can answer',
   X_LOCK_HOLD_OUTSIDE_TX: 'a lock was held outside a transaction',
@@ -125,6 +125,7 @@ export const ENTITY_ERROR_TITLES: Readonly<Record<EntityErrorCode, string>> = {
 // package claiming one of these codes would silently win instead of throwing X_ERROR_CODE_DUPLICATE.
 registerErrorCodes(
   Object.fromEntries(Object.entries(ENTITY_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );
 
 /**
@@ -145,9 +146,7 @@ registerErrorRetry(ENTITY_ERROR_RETRY);
 
 /**
  * Base for every error this package throws. No `docs:` — `UltimateError` fills it from
- * `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `ERROR_DOCS_URL`: one page for every
- * code, never one per code, because `wiki/` is the framework's only public documentation surface
- * and a code lives there in a TABLE ROW, which has no anchor. The
+ * `describeErrorCode(code).docs`, which is `@ultimat3/core`'s `errorDocsUrl(code)`: one page per code, served by the docs site. The
  * `https://ultimate.dev/errors/<code>` links this class built until 9.x answered 404, host
  * included, on every refusal it has ever raised.
  */

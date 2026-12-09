@@ -195,13 +195,14 @@ export const syncAccounts = scrape({
     );
     return body.rows;
   },
-  // How the run ENDED, told once: the report with its usage, or the code it failed with.
+  // How the run ENDED, told at least once: the report's usage (a re-drive's may be absent), or the
+  // code it failed with.
   async onSettled(settled) {
     if (settled.input === undefined) return;
     const run = { runId: settled.runId, connectionId: settled.input.connectionId };
     await recordRun(
       settled.outcome === 'completed'
-        ? { ...run, outcome: settled.outcome, usage: settled.result.usage }
+        ? { ...run, outcome: settled.outcome, usage: settled.result?.usage }
         : { ...run, outcome: settled.outcome, code: settled.code, usage: settled.usage },
     );
   },
@@ -218,7 +219,7 @@ export const answer = (input: { runId: string; index: number; answer: string }) 
 | `remoteBrowser({ cdpUrl })` | a fixed URL, or a `CdpResolver`: called once per `open()` with `{ scrape, runId, egress, signal }`; `release()` runs once — in `close()` after the browser is quit, or at once when the attach fails. A `release()` that throws is logged `scrape.browser.release_failed` (`code`, `driver`, `origin` as scheme and host) through `SessionInit.logger`, which every driver now requires. A fixed URL handed a different exit is `X_SCRAPE_EGRESS_UNSUPPORTED` |
 | `concurrency` | the job's own field, passed through: a number, or `{ key, limit, whenBusy }` |
 | `auth.store` | `storageSessionStore(() => disk('sessions'), { prefix?, keySource? })` — a THUNK, read per call: a scrape is declared when its module loads and the app's disks exist after boot. Seals with core's `seal()`, purpose `SESSION_SEAL_PURPOSE`. Anything in the bucket that is not its own sealed record for that key is burned — except a record sealed under a key this process does not hold yet (`X_SEAL_KEY_UNKNOWN`, a rotation rolling out), which is skipped and kept for the pods that do; no master key is `X_SEAL_KEY_MISSING` before the browser opens. `artifacts.storage` is the same thunk |
-| `onSettled` | the job's own hook (`@ultimat3/jobs`), with what a scrape adds: `completed` hands over the `ScrapeReport`; `dead-lettered` / `dropped` / `refused` carry `code` and the last attempt's `usage` (`undefined` for `refused` — the body never ran). After the row is settled, under the job's tenant, **at most once** across a crash, and a hook that throws changes nothing |
+| `onSettled` | the job's own hook (`@ultimat3/jobs`), with what a scrape adds: `completed` hands over the `ScrapeReport`; `dead-lettered` / `dropped` / `refused` carry `code` and the last attempt's `usage` (`undefined` for `refused` — the body never ran). After the row is settled, under the job's tenant, **at least once** across a crash — a re-drive (`redriven: true`) hands a completion only the stored usage measurements or `undefined`, and any other ending `usage: undefined`: write it to be repeated — and a hook that throws changes nothing |
 | `run({ progress, finalAttempt })` | the job's own, passed through |
 | `prompt` | `eventPrompt({ timeout, pollMs?, bus?, keySource?, env? })` polls the event bus in process — never `step.waitForEvent`, which would close the browser. An in-memory bus (`stored: false`) is refused outside development and test (`X_DRIVER_UNAVAILABLE`): the answer comes from another process. Event `promptEventName(runId, index)`; answered by `answerPrompt({ runId, index, answer })`, sealed for that one name. Timeout is `X_SCRAPE_PROMPT_UNANSWERED` |
 | the bus | the **stored** one (`postgresEventBus`) wherever the worker and the answering process differ. Every `x` boot installs it |

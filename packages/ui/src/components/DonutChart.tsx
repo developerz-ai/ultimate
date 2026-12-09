@@ -3,7 +3,7 @@
 // data table. Each segment carries its series' marker shape and a gap from its neighbours, so
 // the ring reads in greyscale. SVG geometry from `donut-chart-view.ts`; text is HTML.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import type { ChartHit } from './ChartFrame';

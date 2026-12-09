@@ -4,6 +4,7 @@
 export const FLOOR_MESSAGES = {
   // One line per step that ran no check (`verify-skip-reason.ts`), under the step table.
   'cli.verify.skip.line': 'skipped: {step} — {reason}',
+  'cli.verify.zeroChecksFailed': 'failed: {step} — {reason}',
   'cli.verify.skip.noTypedFiles': 'no *.{type}.test.ts file in this tree',
   'cli.verify.skip.noEval': 'not an app root, and no *.eval.test.ts file',
   'cli.verify.skip.noApp': 'no {file} here, so there is no app to load',
@@ -13,9 +14,9 @@ export const FLOOR_MESSAGES = {
   'cli.verify.skip.nothing': 'the step found nothing to check here',
   // One line per step `localOnly` left out of a CI run (`verify-local-only.ts`): coverage it omits.
   'cli.verify.localOnly.line': 'left out in CI: {step} — {reason}',
-  // Without `strict`, a warning and never red: an existing app meets it on `main` (X_BREAKING_ON_MAIN).
+  // Under `"strict": false`, the written opt-out: a warning on every run, never red.
   'cli.verify.unwaived':
-    'not strict: {names} ran no check here — give each a suite, or a "skip" why in x.verify.json, then set "strict": true',
+    'not strict: {names} ran no check here — give each a suite, or a "skip" why in x.verify.json, then delete "strict": false',
   // A `skip` why over a step that ran: the reason is stale, and only a commit can drop it.
   'cli.verify.waiverStale': 'x.verify.json "skip" excuses {step}, which ran here — drop its entry',
 } as const;

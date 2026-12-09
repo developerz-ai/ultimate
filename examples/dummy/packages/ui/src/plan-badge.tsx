@@ -5,9 +5,9 @@
 
 import type { PlanCode } from '@postly/domain';
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import type { Money as MoneyValue } from '@ultimat3/money';
 import { Badge, Money, Stack, Text } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
 import styles from './plan-badge.module.scss';
 

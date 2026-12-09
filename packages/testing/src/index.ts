@@ -9,12 +9,6 @@
 // test has one import line, and so `expect` carries this package's matchers already installed.
 export { afterAll, afterEach, beforeAll, beforeEach, describe, expect } from 'bun:test';
 /**
- * @deprecated Import `paced` and `TEST_PACE_ENV` from `@ultimat3/core/test-pace`, their one home
- * since 31.54.0, where a test in any tier reads them. This second path goes when `next` merges
- * (`scripts/lib/next-breaks-list.ts`, `#1401`).
- */
-export { paced, TEST_PACE_ENV } from '@ultimat3/core/test-pace';
-/**
  * @deprecated Import `statementTables` from `@ultimat3/db`, its one home since #1473, where row
  * security's bare-statement reader uses it. This second path goes when `next` merges
  * (`scripts/lib/next-breaks-list.ts`, `#1473`).

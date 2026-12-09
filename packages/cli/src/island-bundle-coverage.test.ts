@@ -16,7 +16,7 @@ import { transformIslandTsx } from './solid-loader';
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'coverage'));
 const ISLAND = 'apps/web/app/badge.island.tsx';
 const SOURCE = [
-  "import { render } from 'solid-js/web';",
+  "import { render } from '@solidjs/web';",
   '',
   'function Badge(props: { n: number }) {',
   "  const label = 'n=' + String(props.n);",

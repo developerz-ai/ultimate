@@ -2,10 +2,10 @@
 // closed set on purpose: each maps a VALUE SHAPE to an `@ultimat3/ui` component, so a column says
 // what its value is and never how it is drawn. A seventh shape is a component the app passes.
 
+import type { JSX } from '@solidjs/web';
 import { safeUrl } from '@ultimat3/core';
 import { t } from '@ultimat3/i18n';
 import { Badge, Money, RelativeTime, TONES, type Tone } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { jsonText } from './json-text';
 import type { AdminRow } from './registry';
 import type { AdminComputedColumn, AdminRenderer } from './resource-list';

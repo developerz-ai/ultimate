@@ -2,10 +2,10 @@
 // to this row, the row's history, and the actions this actor may run on it — each a link or a
 // native form, so the screen ships no script. A detail page with no row is a state, not a card.
 
+import type { JSX } from '@solidjs/web';
 import { REDACTED } from '@ultimat3/core';
 import { t } from '@ultimat3/i18n';
 import { Button, Card, DataTable, ErrorState, Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { AdminActions, ConfirmationField, DELETE_OPERATION, OPERATION_FIELD } from './actions';
 import styles from './admin.module.scss';
 import type { AuditEntry, AuditFieldDiff } from './audit';

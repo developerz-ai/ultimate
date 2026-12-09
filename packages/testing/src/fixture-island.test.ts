@@ -1,6 +1,6 @@
-// The fixture's own contract, against modules written in the exact idiom `babel-preset-solid`
+// The fixture's own contract, against modules written in the exact idiom `@solidjs/babel-plugin`
 // emits — a `<template>` whose `innerHTML` is parsed, `importNode`, a `firstChild`/`nextSibling`
-// walk, a text node updated through `.data`, and a delegated `$$click`. No bundler and no Solid
+// walk, a text node updated through `.data`, and a delegated `_$$click`. No bundler and no Solid
 // runtime here on purpose: `@ultimat3/testing` cannot import `@ultimat3/cli` (both tier 5, and the
 // one declared edge runs the other way), and the whole-chain proof — real Babel, real Solid, a
 // real island — is `examples/dummy/apps/web/app/settings/settings.island.test.ts`.
@@ -39,6 +39,26 @@ describe(testName('unit', 'the island fixture mounts a compiled island'), () => 
     expect(mounted.text('[data-role="count"]')).toBe('count 1');
     expect(mounted.find('div')?.className).toBe('pos');
     expect(mounted.documentElement.dataset['clicked']).toBe('1');
+  });
+
+  test('fire drains explicit callbacks while native Promise reactions remain asynchronous', async () => {
+    using mounted = await mount(
+      `
+      export function mount(el) {
+        const button = document.createElement('button');
+        el.appendChild(button);
+        button._$$click = () => {
+          Promise.resolve().then(() => { button.textContent += 'promise'; });
+          queueMicrotask(() => { button.textContent += 'explicit'; });
+        };
+      }
+    `,
+      {},
+    );
+    expect(mounted.fire('button', 'click')).toBe(true);
+    expect(mounted.text('button')).toBe('explicit');
+    await Promise.resolve();
+    expect(mounted.text('button')).toBe('explicitpromise');
   });
 
   test('an island that renders once and never updates reads as exactly that', async () => {
@@ -270,6 +290,16 @@ describe(testName('unit', 'the island fixture refuses by name'), () => {
     );
 
     expect(thrown).toBe('X_TEST_ISLAND_NOT_BUILT');
+  });
+
+  test('an island missing from the shipped build is refused even when it can be mounted', async () => {
+    const build = async (_root: string, options?: { development?: boolean }) => ({
+      chunks: options?.development === true ? [{ file: FILE, code: LIVE_ISLAND }] : [],
+    });
+
+    expect(await mountIsland({ build, root: ROOT, file: FILE }).then(() => 'mounted', codeOf)).toBe(
+      'X_TEST_ISLAND_NOT_BUILT',
+    );
   });
 
   test('the cause names the islands that WERE built, because a wrong root looks identical', async () => {

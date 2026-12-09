@@ -2,7 +2,7 @@
 // costs no JS; the content is wired with `aria-describedby`, never `title`,
 // because `title` is unreachable by keyboard and untranslatable by the platform.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import styles from './Tooltip.module.scss';

@@ -2,7 +2,7 @@
 // a drop that REQUESTS a move through `onMove` — the caller's action decides. With scripting off
 // each row carries Move up and Move down as real form buttons posting to `action`.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { CanDrop, SortMove } from '../drag/sort-view';
 import { type SortFields, sortSurface } from './sort-surface';
 

@@ -2,7 +2,7 @@
 // scaffolds is `X_TYPESCRIPT_VERSION`, its fix the `bun add` that moves exactly that manifest.
 // The rule is `typescript-floor.ts`'s; this file reads the manifests and words the finding.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Finding } from './output';
 import type { TypescriptLag } from './typescript-floor';
 import { typescriptLags } from './typescript-floor';
@@ -27,5 +27,5 @@ export const typescriptFindings = (lags: readonly TypescriptLag[]): readonly Fin
     at: lag.file,
     cause: `${lag.file} declares ${lag.field}.typescript ${JSON.stringify(lag.from)}, below the ${lag.to} \`x new\` scaffolds; @ultimat3/* ships source and .d.ts checked by that compiler, so typecheck and build go red on framework files this app never wrote`,
     fix: lag.fix,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_TYPESCRIPT_VERSION'),
   }));

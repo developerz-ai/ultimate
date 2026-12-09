@@ -19,7 +19,10 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['2s43pcjqyhmfi', 'error'],
     ['n9w3ww2famyi', 'error'],
   ],
-  'effect-without-fallback': [['1klsn88horset', 'warning']],
+  'effect-without-fallback': [
+    ['1klsn88horset', 'warning'],
+    ['ocezqsau1c8c', 'error'],
+  ],
   'error-declared': [
     ['1rlzex7nalpiw', 'error'],
     ['2tfw2hq80msju', 'error'],
@@ -45,7 +48,10 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['2os1f5fb6aass', 'error'],
     ['31gjhz3nyf0gz', 'error'],
   ],
-  'motion-adapter': [['1xwu8j0vup1kd', 'warning']],
+  'motion-adapter': [
+    ['1xwu8j0vup1kd', 'warning'],
+    ['i5apliqd0r9g', 'error'],
+  ],
   'native-confirm': [
     ['1f7eh34hj085a', 'error'],
     ['2b134wpkoaqso', 'error'],
@@ -69,7 +75,10 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['21v2jbczhqz8k', 'error'],
     ['mazudnz7t6iy', 'error'],
   ],
-  'raw-frame-loop': [['k41idqxhbwp6', 'warning']],
+  'raw-frame-loop': [
+    ['242ihjirx3k16', 'error'],
+    ['k41idqxhbwp6', 'warning'],
+  ],
   'raw-interval': [
     ['1o6p0fmjhzdhw', 'error'],
     ['2xrqszz066coc', 'error'],
@@ -100,10 +109,12 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'repo-await-in-loop': [
     ['2453q2b7xpeu3', 'warning'],
+    ['2w1b04laqnsj0', 'warning'],
     ['3a3v6vvmbf8q2', 'warning'],
   ],
   'repo-raw-sql': [
     ['12qj02j416sib', 'error'],
+    ['25fi885xt37f8', 'error'],
     ['2kr7gbv7j2m0v', 'error'],
     ['2m5sh5923zcdx', 'error'],
     ['2od9gruczoiim', 'error'],
@@ -111,6 +122,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'repo-unbounded': [
     ['1p97kt8y158hu', 'error'],
+    ['2kg938fyzlmw6', 'error'],
     ['2yjuyaj4n8dqq', 'error'],
     ['3btoad27s4eai', 'warning'],
     ['ae4czielms3c', 'warning'],
@@ -194,7 +206,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'raw-shadow': ['3kg8ft6y3ia0y'],
   'raw-z-index': ['3fb40f6bwp8kq'],
   'repo-await-in-loop': ['2axgbb82wldt4'],
-  'repo-raw-sql': ['1wxenxatjt885', 'c5pfl8w3qj94', 'f19j7irkta44'],
+  'repo-raw-sql': ['1wxenxatjt885', 'c5pfl8w3qj94', 'f19j7irkta44', 'r5zdgp6klgst'],
   'repo-unbounded': ['98ncw525gpmo'],
   'runtime-pin': ['dy20fh65qziz'],
   'semantic-interactive': ['2uh0p6xoh996t', '393msxyy1bz36'],

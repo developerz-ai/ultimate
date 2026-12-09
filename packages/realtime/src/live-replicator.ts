@@ -45,12 +45,6 @@ export interface LiveReplicatorOptions {
     deliverChange(change: ChangeEvent): unknown;
     invalidate(entity?: string): unknown;
   };
-  /**
-   * @deprecated Ignored since the tenant-column security fix: a change's tenant is read off the
-   * column its entity declares (`$tenantColumn`), the one answer `entity(name, { tenant })` and
-   * `.tenant()` already give. Delete the option; it is removed in the next major.
-   */
-  readonly tenantColumn?: string;
   readonly onError?: (error: unknown) => void;
 }
 

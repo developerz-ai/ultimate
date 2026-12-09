@@ -10,7 +10,7 @@
 // why: Bun ships no path API; the fix names the import relative to the API index.
 import { dirname, join } from 'node:path';
 import { gatedToolNames } from '@ultimat3/action';
-import { ERROR_DOCS_URL, registeredServiceNames, singleLine } from '@ultimat3/core';
+import { errorDocsUrl, registeredServiceNames, singleLine } from '@ultimat3/core';
 import { entityNames } from '@ultimat3/entity';
 import { catalogDeclarationCount } from '@ultimat3/i18n';
 import { registeredBackfills, registeredJobs, registeredTasks } from '@ultimat3/jobs';
@@ -100,7 +100,7 @@ export function roleLoadFinding(missing: MissingRegistration): Finding {
     code: 'X_ROLE_LOAD_INCOMPLETE',
     cause: `${missing.kind} ${JSON.stringify(missing.name)} is registered by importing ${missing.module}, which reaches a component or a stylesheet and which ${API_INDEX} does not import — so a worker and a scheduler, which import no document, run without it`,
     fix: `import '${specifierFor(missing.module)}';   // in ${API_INDEX} — or move the ${missing.kind} out of ${missing.module} into a module that imports no .tsx and no stylesheet`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_ROLE_LOAD_INCOMPLETE'),
     at: missing.module,
   };
 }
@@ -151,7 +151,7 @@ export async function roleLoadFindings(root: string, runner: Runner): Promise<re
       code: 'X_ROLE_LOAD_INCOMPLETE',
       cause: `the worker's load of this app did not complete in a process of its own (exit ${String(result.code)}${said === '' ? '' : `: ${said}`}), so what a worker registers could not be compared with the whole app`,
       fix: `bun ${quoteArg(PROBE)} ${quoteArg(root)}`,
-      docs: ERROR_DOCS_URL,
+      docs: errorDocsUrl('X_ROLE_LOAD_INCOMPLETE'),
       at: API_INDEX,
     },
   ];

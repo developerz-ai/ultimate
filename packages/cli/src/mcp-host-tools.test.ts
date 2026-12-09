@@ -295,6 +295,19 @@ describe('verify.run is the gate, run through the injected runner', () => {
   // its own): a unit step with tests to run asks for a coverage floor this fixture does not state.
   beforeEach(async () => {
     await rm(join(ROOT, MANIFEST_FILENAME), { force: true });
+    // Strict is the default: each step this fixture has nothing for says why, so `manifest` stays
+    // the one red step.
+    const why = 'the fixture app ships none of it';
+    await Bun.write(
+      join(ROOT, 'x.verify.json'),
+      JSON.stringify({
+        skip: Object.fromEntries(
+          ['package-shape', 'contract', 'live', 'job', 'e2e', 'contract-diff', 'roadmap'].map(
+            (step) => [step, why],
+          ),
+        ),
+      }),
+    );
   });
 
   test('a failing step makes the whole answer an error, and carries its cause as detail', async () => {

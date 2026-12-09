@@ -2,7 +2,7 @@
 // keyboard hint is inline code, not a badge: the element carries the meaning, so it works with no
 // script and reads as a key to a screen reader.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Kbd.module.scss';
 

@@ -4,16 +4,10 @@
 
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { byTag, nodesOf } from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { Combobox } from './Combobox';
 import { type ComboboxOption, filterOptions } from './combobox-filter';
-
-type Solid = typeof import('solid-js');
-
-async function browserSolid(): Promise<Solid> {
-  const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
-}
 
 const CITIES = ['Berlin', 'Bern', 'Zürich', 'Basel'];
 
@@ -45,16 +39,7 @@ describe('Combobox under a real Solid runtime', () => {
     const pass = reads.hint;
     expect(matched.length).toBe(2);
 
-    const { createContext, useContext, createSignal, createMemo, createEffect, onCleanup } = solid;
-    setSolidRuntime({
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot: solid.createRoot,
-    });
+    setSolidRuntime(runtimeOf(solid));
     reads.hint = 0;
     let output: unknown;
     solid.createRoot((dispose) => {

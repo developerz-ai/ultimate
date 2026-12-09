@@ -4,7 +4,7 @@
 // come out exactly as it went in, or a code silently disappears from `x errors explain`.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import {
   isClientFault,
   isPolicyDenial,
@@ -137,7 +137,7 @@ describe('error code registry', () => {
     // surface and a code lives there in a TABLE ROW, which has no anchor — so there is one URL
     // for every code and this package restating it would be a second answer that can go stale.
     for (const code of REALTIME_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 
@@ -151,16 +151,15 @@ describe('error code registry', () => {
       new SubscriptionLimitError({ scope: 'socket', id: 's1', limit: 32 }),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
-      expect(error.docs).not.toContain('ultimate.dev');
+      expect(error.docs).toBe(errorDocsUrl(error.code));
+      expect(error.docs).not.toMatch(/ultimate\.dev(?![\w-])/);
     }
   });
 
   test('the wire error a client receives carries it as well', () => {
     // `toWireError` is what a browser sees; a dead link there is the one a user's console shows.
     const wire = toWireError(new LiveQueryUnknownError({ name: 'feedd' }));
-    expect(wire.docs).toBe(ERROR_DOCS_URL);
+    expect(wire.docs).toBe(errorDocsUrl(wire.code));
   });
 
   test('X_NOT_IMPLEMENTED is borrowed from core, read through the registry not through realtime', () => {

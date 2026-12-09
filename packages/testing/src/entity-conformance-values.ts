@@ -213,8 +213,8 @@ const moneyWrites: readonly EntityDriverCheck[] = [
     // An amount compared whole is refused, rows or none: no single column holds one.
     const amount = { minor: 100, currency: 'EUR' };
     expect(await outcome(() => db.priced.where({ price: amount }).all())).toEqual(REFUSED);
-    await db.priced.deleteWhere({ id: paid });
-    await db.priced.deleteWhere({ id: free });
+    await db.priced.where({ id: paid }).deleteAll();
+    await db.priced.where({ id: free }).deleteAll();
     expect(await outcome(() => db.priced.where({ price: amount }).all())).toEqual(REFUSED);
   }),
 ];
@@ -272,13 +272,13 @@ const valueRules: readonly EntityDriverCheck[] = [
     // by row stores the first before the second refuses — the half-written state this catches.
     await db.ranges.insert({ id: ID, low: 1, high: 20 });
     await db.ranges.insert({ id: idAt(2), low: 1, high: 5 });
-    expect(await outcome(() => db.ranges.updateWhere({ low: 1 }, { low: 9 }))).toEqual(REFUSED);
+    expect(await outcome(() => db.ranges.where({ low: 1 }).updateAll({ low: 9 }))).toEqual(REFUSED);
     expect((await db.ranges.orderBy('high').all()).map((row) => row.low)).toEqual([1, 1]);
   }),
   checkOver({ ranges }, 'a write that holds still lands', async (db) => {
     await db.ranges.insert({ id: ID, low: 1, high: 5 });
     await db.ranges.update(ID, { low: 4 });
-    expect(await db.ranges.updateWhere({ low: 4 }, { high: 9 })).toBe(1);
+    expect(await db.ranges.where({ low: 4 }).updateAll({ high: 9 })).toBe(1);
     expect(await db.ranges.where({ id: ID }).one()).toEqual({ id: ID, low: 4, high: 9 });
   }),
 ];

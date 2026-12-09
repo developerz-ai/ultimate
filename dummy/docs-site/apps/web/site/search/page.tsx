@@ -3,8 +3,8 @@
 // result list are server markup; every other page stays 0 KB.
 
 import { useT } from '@docs-site/i18n';
+import type { JSX } from '@solidjs/web';
 import { defineRoute, island } from '@ultimat3/render';
-import type { JSX } from 'solid-js';
 import { SEARCH_INDEX_PATH } from '../../shared/docs-links';
 import { DocsShell } from '../../shared/docs-shell';
 import styles from './page.module.scss';

@@ -93,4 +93,5 @@ export const AI_ERROR_TITLES: Readonly<Record<AiErrorCode, string>> = {
 // `X_FORBIDDEN` (policy's) and `X_CURRENCY_MISMATCH` (money's) are thrown here but never titled.
 registerErrorCodes(
   Object.fromEntries(Object.entries(AI_ERROR_TITLES).map(([code, title]) => [code, { title }])),
+  { owner: 'framework' },
 );

@@ -14,6 +14,8 @@
  * `WebSocket`, and none of the five states can be held still by clicking. The page passes none.
  */
 
+import type { JSX } from '@solidjs/web';
+import { render } from '@solidjs/web';
 import type { CatalogSubset } from '@ultimat3/i18n/subset';
 import { subsetTranslator } from '@ultimat3/i18n/subset';
 import { useQuery } from '@ultimat3/realtime';
@@ -28,7 +30,6 @@ import {
   setSolidRuntime,
   UiProvider,
 } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import {
   createContext,
   createEffect,
@@ -36,11 +37,13 @@ import {
   createRoot,
   createSignal,
   For,
+  getOwner,
   onCleanup,
+  runWithOwner,
   Show,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import { browserClient } from '../../shared/browser-client';
 import { CreatedFilter, type CreatedFilterProps } from './created-filter';
 import styles from './run-console.module.scss';
@@ -320,6 +323,9 @@ export function mount(el: HTMLElement, props: RunConsoleProps): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
+    untrack,
   });
   // Returned: the router calls it when it swaps this page out, so every effect this island
   // registered — a socket read, a page-wide hotkey — ends with the page that drew it.

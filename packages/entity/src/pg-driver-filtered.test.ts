@@ -207,16 +207,18 @@ describe('deleteWhere(), in both drivers', () => {
 
   test('delete(id) on a composite key now names a write, not a read', async () => {
     // The old message sent the reader to `findMany({ where })`, which cannot delete anything.
-    await expect(postgresRepo(likes).delete(POST_A)).rejects.toThrow(/deleteWhere/);
-    await expect(seeded().delete(POST_A)).rejects.toThrow(/deleteWhere/);
+    await expect(postgresRepo(likes).delete(POST_A)).rejects.toThrow(/\.deleteAll\(\)/);
+    await expect(seeded().delete(POST_A)).rejects.toThrow(/\.deleteAll\(\)/);
     expect(client.statements).toHaveLength(0);
   });
 
-  test('update(id, patch) on a composite key names updateWhere too', async () => {
+  test('update(id, patch) on a composite key names the chain update too', async () => {
     await expect(postgresRepo(likes).update(POST_A, { userId: USER_B })).rejects.toThrow(
-      /updateWhere/,
+      /\.updateAll\(patch\)/,
     );
-    await expect(seeded().update(POST_A, { userId: USER_B })).rejects.toThrow(/updateWhere/);
+    await expect(seeded().update(POST_A, { userId: USER_B })).rejects.toThrow(
+      /\.updateAll\(patch\)/,
+    );
     expect(client.statements).toHaveLength(0);
   });
 });
@@ -383,7 +385,7 @@ describe('updateWhere(), in both drivers', () => {
     await db.likes.insert(like(CONV_B, USER_A));
 
     const before = (await db.likes.all()).map((row) => row.updatedAt.getTime());
-    expect(await db.likes.updateWhere({ postId: CONV_A }, { createdAt: READ_AT })).toBe(1);
+    expect(await db.likes.where({ postId: CONV_A }).updateAll({ createdAt: READ_AT })).toBe(1);
 
     const after = await db.likes.all();
     const patched = after.find((row) => row.postId === CONV_A);
@@ -393,7 +395,7 @@ describe('updateWhere(), in both drivers', () => {
 
     // An empty patch is still `X_PATCH_EMPTY` through the table: `touch` must not launder "the
     // caller named no columns" into a write just because this entity declares `updatedAt`.
-    await expect(db.likes.updateWhere({ postId: CONV_A }, {})).rejects.toBeUltimateError(
+    await expect(db.likes.where({ postId: CONV_A }).updateAll({})).rejects.toBeUltimateError(
       'X_PATCH_EMPTY',
     );
   });

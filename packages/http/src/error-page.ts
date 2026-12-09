@@ -12,7 +12,7 @@ import { OVERLAY_STYLE } from './overlay-style';
 import { html } from './response';
 
 /**
- * Where "Built with Ultimate" goes. A literal and not a derivation off `ERROR_DOCS_URL`: the wiki
+ * Where "Built with Ultimate" goes. A literal and not a derivation off `errorDocsUrl`: the wiki
  * page it points at is a different destination that merely shares a prefix today. It is the one
  * outside link: this page reaches every app without a page of its own, so a vendor homepage here
  * was an advert on a stranger's site (removed in 30.0.0). A second surface that wants it is what

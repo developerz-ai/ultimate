@@ -3,6 +3,8 @@
 // `codemods/index.ts` with the same `since`), or the written reason no app needs one. One row per
 // template per release; a row at or below the last release tag is history and binds nothing.
 import { TEMPLATE_CODEMOD_ROWS_31_40 } from './template-codemods-rows-31.40';
+import { TEMPLATE_CODEMOD_ROWS_31_64 } from './template-codemods-rows-31.64';
+import { TEMPLATE_CODEMOD_ROWS_32 } from './template-codemods-rows-32';
 import { TEMPLATE_CODEMOD_HISTORY } from './template-codemods-rows-history';
 
 export type TemplateCodemodRow =
@@ -32,22 +34,8 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
-  ...[
-    'docker/helm/templates/alert-rules.yaml',
-    'packages/cli/src/templates/scaffold-helm-alerts.ts',
-    'packages/cli/src/templates/scaffold-helm-alert-rules.ts',
-    'packages/cli/src/templates/scaffold-helm-alert-deploy.ts',
-  ].map((template) => ({ template, since: '31.64.0', codemod: 'helm-alerts-descriptions' })),
-  {
-    template: 'package.json',
-    since: '31.64.0',
-    none: 'the root `solid-js` pin moves to 1.9.20, what x new writes; an existing app retains its installed versions, and its own dependency ranges are its to set, so x upgrade leaves it alone',
-  },
-  {
-    template: 'packages/cli/src/templates/scaffold-repo.ts',
-    since: '31.64.0',
-    none: 'x new now writes the solid-js 1.9.20 pin; an existing app keeps its own pins, so x upgrade leaves the app files alone',
-  },
+  ...TEMPLATE_CODEMOD_ROWS_31_64,
+  ...TEMPLATE_CODEMOD_ROWS_32,
   {
     template: 'biome.json',
     since: '31.57.0',
@@ -108,6 +96,13 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     template,
     since: '31.53.0',
     none: 'the five new guards run built in as warnings in an existing app; only x new writes their error rows into guards/shipped.json, because a stricter row written on upgrade would be a break on 31.x',
+  })),
+  // Major 32: the motion, effect and repo-unbounded guards gate in every app; `motion-guards-error`
+  // and `repo-unbounded-error` lift an app's warning rows and report-only vendored copies.
+  ...['guards/shipped.json', 'packages/cli/src/templates/scaffold-guards.ts'].map((template) => ({
+    template,
+    since: '32.0.0',
+    codemod: 'motion-guards-error',
   })),
   ...['x.verify.json', 'packages/cli/src/templates/scaffold-verify-floor.ts'].map((template) => ({
     template,

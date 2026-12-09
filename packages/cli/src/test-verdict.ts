@@ -2,7 +2,7 @@
 // per-file headers, and why a run in which every test skipped itself is not a pass. Split from
 // `test-shards.ts`, which spends the files; this file only reads what came back.
 
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { TEST_SERVICE_ENV, TEST_SERVICES_START } from '@ultimat3/testing';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
@@ -74,6 +74,6 @@ export function allSkippedFinding(input: {
         : // The reproduce line, whole: `--affected`, `--sample` and a passthrough decide the
           // selection, and a rebuilt `x test <type> --filter` reran a broader one.
           `${TEST_SERVICES_START} && x ${quoteArg(input.rerun)}   # this selection, now with the services`,
-    docs: ERROR_DOCS_URL,
+    docs: errorDocsUrl('X_TEST_FAILED'),
   };
 }

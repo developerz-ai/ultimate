@@ -29,7 +29,7 @@ test('a script that statically imports a .tsx evaluates under the preload', asyn
     // it against the tsconfig's jsxImportSource and the import fails before the script runs.
     writeFileSync(
       join(dir, 'tsconfig.json'),
-      JSON.stringify({ compilerOptions: { jsx: 'react-jsx', jsxImportSource: 'solid-js' } }),
+      JSON.stringify({ compilerOptions: { jsx: 'react-jsx', jsxImportSource: '@solidjs/web' } }),
     );
     writeFileSync(join(dir, 'view.tsx'), 'export const view = () => <p>ok</p>;\n');
     writeFileSync(

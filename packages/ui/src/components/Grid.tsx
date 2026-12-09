@@ -1,7 +1,7 @@
 // Grid layout primitive. The default is an intrinsic responsive grid
 // (`auto-fit` + `minmax`) so most layouts need no breakpoint at all.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Grid.module.scss';
 import type { SpaceStep } from './variants';

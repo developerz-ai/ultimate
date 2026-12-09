@@ -1,5 +1,5 @@
 // A run's zero-check steps, end to end: each is named with its reason in `--json` and the human
-// lines, a strict floor turns an unexcused one red, and a floor that is not strict warns instead.
+// lines, an unexcused one is red (strict is the default), and a floor that opts out warns instead.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive, and `rm` owns the throwaway root's lifetime.
@@ -62,7 +62,7 @@ const withFloor = async (
 };
 
 describe('strict: x verify names every step that ran no check', () => {
-  test('each zero-check step is "skipped: <reason>" in --json and in the human lines', async () => {
+  test('strict zero-check steps show their reason in JSON and a failed verdict in the terminal', async () => {
     await withFloor(undefined, async (root) => {
       const result = await runVerify(STEPS, { root, runner });
       const data = result.data as unknown as Data;
@@ -71,13 +71,32 @@ describe('strict: x verify names every step that ran no check', () => {
         live: msg('cli.verify.allSkipped', { skipped: 2 }),
       });
       expect(renderHuman(result)).toContain(
-        msg('cli.verify.skip.line', { step: 'e2e', reason: appliesReason('e2e') }),
+        msg('cli.verify.zeroChecksFailed', { step: 'e2e', reason: appliesReason('e2e') }),
       );
     });
   });
 
-  test('a floor that is not strict warns, naming the steps — and stays green', async () => {
-    await withFloor('{"steps":["lint"]}', async (root) => {
+  // 32.0.0: strict is the default. A floor that never wrote the key, and a repository with no
+  // floor at all, fail a step that ran no check unless `skip` carries its why.
+  test.each([
+    ['a floor silent on strict', '{"steps":["lint"]}'],
+    ['no floor at all', undefined],
+  ])('%s is strict: each unexcused zero-check step is red', async (_name, floor) => {
+    await withFloor(floor, async (root) => {
+      const result = await runVerify(STEPS, { root, runner });
+      expect(result.ok).toBe(false);
+      const data = result.data as unknown as Data;
+      expect(data.failed).toEqual(['e2e', 'live']);
+      expect(data.unwaived).toBeUndefined();
+      for (const name of ['e2e', 'live']) {
+        const step = result.steps?.find((one) => one.name === name);
+        expect(step?.findings.map((finding) => finding.code)).toEqual([STRICT_UNRUN_CODE]);
+      }
+    });
+  });
+
+  test('"strict": false is the written opt-out: it warns, naming the steps — and stays green', async () => {
+    await withFloor('{"steps":["lint"],"strict":false}', async (root) => {
       const result = await runVerify(STEPS, { root, runner });
       expect(result.ok).toBe(true);
       expect((result.data as unknown as Data).unwaived).toEqual(['e2e', 'live']);

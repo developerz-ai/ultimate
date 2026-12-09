@@ -8,7 +8,7 @@ import { shippedGuardReport } from './shipped-guard-fixture';
 const FILE = 'apps/web/app/feed/orb.island.tsx';
 
 describe('unit · shipped guard · effect-without-fallback', () => {
-  test('a raw canvas, WebGL context and navigator.gpu are X_EFFECT_WITHOUT_FALLBACK, report-only', async () => {
+  test('a raw canvas, WebGL context and navigator.gpu are X_EFFECT_WITHOUT_FALLBACK', async () => {
     const report = await shippedGuardReport('effect-without-fallback', {
       [FILE]: [
         'export const V = () => <canvas ref={r} />;',
@@ -17,13 +17,12 @@ describe('unit · shipped guard · effect-without-fallback', () => {
         '',
       ].join('\n'),
     });
-    expect(report.findings).toEqual([]);
-    expect(report.warnings.map((finding) => [finding.code, finding.at])).toEqual([
+    expect(report.findings.map((finding) => [finding.code, finding.at])).toEqual([
       ['X_EFFECT_WITHOUT_FALLBACK', `${FILE}:1`],
       ['X_EFFECT_WITHOUT_FALLBACK', `${FILE}:2`],
       ['X_EFFECT_WITHOUT_FALLBACK', `${FILE}:3`],
     ]);
-    expect(report.warnings[0]?.fix).toContain("EffectCanvas } from '@ultimat3/effects'");
+    expect(report.findings[0]?.fix).toContain("EffectCanvas } from '@ultimat3/effects'");
   });
 
   test('EffectCanvas, a 2d context, a comment, a .ts file are silent; a file named effect-canvas.tsx is not exempt', async () => {
@@ -32,17 +31,17 @@ describe('unit · shipped guard · effect-without-fallback', () => {
         "// <canvas />\nexport const V = () => <EffectCanvas draw={d} fallback={<img />} />;\nconst c = r.getContext('2d');\n",
       'apps/web/shared/gpu.ts': 'export const has = navigator.gpu;\n',
     });
-    expect([...report.findings, ...report.warnings]).toEqual([]);
+    expect(report.findings).toEqual([]);
     const named = await shippedGuardReport('effect-without-fallback', {
       'apps/web/shared/effect-canvas.tsx': 'export const C = () => <canvas />;\n',
     });
-    expect(named.warnings).toHaveLength(1);
+    expect(named.findings).toHaveLength(1);
   });
 
   test('a comment-like string hides nothing: the canvas after it is still refused', async () => {
     const report = await shippedGuardReport('effect-without-fallback', {
       [FILE]: "const u = '//cdn'; export const V = () => <canvas />;\n",
     });
-    expect(report.warnings).toHaveLength(1);
+    expect(report.findings).toHaveLength(1);
   });
 });

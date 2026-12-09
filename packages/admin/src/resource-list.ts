@@ -2,7 +2,7 @@
 // normalised once and validated where it is written, so a list screen, the search, the lookup and
 // the MCP tool all read the same three values and none of them re-reads the options.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { AdminActor } from './authz';
 import { AdminFieldUnsupportedError, AdminFilterInvalidError } from './errors';
 import { declaredFilters } from './list-filters';

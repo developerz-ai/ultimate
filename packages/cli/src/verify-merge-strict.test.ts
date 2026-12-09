@@ -64,8 +64,19 @@ describe('strict: x verify merge over shards that each ran nothing', () => {
     expect(unit?.skipped).toBeUndefined();
   });
 
-  test('not strict: green, every reason carried, the unexcused steps warned', () => {
-    const result = mergeParts(parts(), undefined, DECLARED);
+  // 32.0.0: no floor, or one silent on the key, is strict — the split step is red on the sum.
+  test.each([
+    ['no floor', undefined],
+    ['a floor silent on strict', '{"steps":["lint"],"skip":{"e2e":"JSON API only"}}'],
+  ])('%s is strict: the split step is red', (_name, text) => {
+    const result = mergeParts(parts(), text === undefined ? undefined : floorOf(text), DECLARED);
+    expect(result.ok).toBe(false);
+    const unit = result.steps?.find((step) => step.name === 'unit');
+    expect(unit?.findings.map((finding) => finding.code)).toEqual([STRICT_UNRUN_CODE]);
+  });
+
+  test('"strict": false: green, every reason carried, the unexcused steps warned', () => {
+    const result = mergeParts(parts(), floorOf('{"steps":["lint"],"strict":false}'), DECLARED);
     expect(result.ok).toBe(true);
     const data = result.data as unknown as Data;
     expect(data.skipReasons).toEqual({

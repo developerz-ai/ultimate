@@ -1,5 +1,5 @@
 // `x doctor`'s redundant-index listing: the covered implicit indexes still in the newest snapshot,
-// one line each and the `x db gen --drop-redundant` that drops them. A listing, never a finding.
+// one line each and the plain `x db gen` that drops them. A listing, never a finding.
 
 import { describe, expect, test } from 'bun:test';
 import type { SchemaDescription } from '@ultimat3/db';
@@ -60,7 +60,8 @@ describe('x doctor · redundant indexes', () => {
     const text = (shown.lines ?? []).join('\n');
     expect(text).toContain('links.links_tag_id_idx');
     expect(text).toContain('links_pkey');
-    expect(text).toContain('x db gen "drop redundant indexes" --drop-redundant');
+    expect(text).toContain('x db gen "drop redundant indexes"');
+    expect(text).not.toContain('--drop-redundant');
     expect(shown.data).toMatchObject({
       redundantIndexes: [{ table: 'links', name: 'links_tag_id_idx', coveredBy: 'links_pkey' }],
     });

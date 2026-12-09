@@ -3,7 +3,7 @@
 // page. These tests are what keeps that contract from rotting silently.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import { loadCatalog } from './catalog';
 import { catalogInvalid, I18N_ERROR_CODES, I18N_ERROR_TITLES } from './errors';
 
@@ -30,13 +30,10 @@ describe('registration', () => {
 });
 
 describe('docs', () => {
-  // Asserted against core's constant, never a literal: a hand-copied URL is exactly how the dead
-  // `https://ultimate.dev/errors/<code>` host survived every suite in the tree. There is ONE page
-  // and no per-code anchor, so the code must NOT appear in the link.
-  test('every code resolves to the one docs page core declares', () => {
+  // Core resolves the documentation URL for each code.
+  test('every code resolves to the URL core resolves', () => {
     for (const code of I18N_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
-      expect(describeErrorCode(code).docs).not.toContain(code);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

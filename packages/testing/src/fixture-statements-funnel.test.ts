@@ -188,6 +188,6 @@ describe('unit · the fix is the one the schema already declared', () => {
     );
     const error = verdictOf(statements);
 
-    expect(error?.fix).toContain("db.n1s_posts.andWhere('id', 'in', ids).all()");
+    expect(error?.fix).toContain("db.n1s_posts.andWhere('id', 'in', ids).inBatches(500)");
   });
 });

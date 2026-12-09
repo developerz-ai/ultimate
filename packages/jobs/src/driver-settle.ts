@@ -19,6 +19,11 @@ export interface SettleBy extends ClaimIdentity {
    * returns. A retry, a suspension or a shed owes nothing whatever this says.
    */
   readonly owesSettle?: boolean;
+  /**
+   * The job's explicit replay projection as JSON text, stored on a completed ack with the debt.
+   * When absent, the re-drive hands the hook `undefined`.
+   */
+  readonly settleResult?: string;
 }
 
 /** An ack is a settle by the claimer: every ack is a completed run and adds to the counters. */

@@ -5,11 +5,14 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   describeErrorCode,
-  ERROR_DOCS_URL,
   errorCodeSnapshot,
+  errorDocsUrl,
   hasErrorCode,
+  listErrorCodes,
+  registerErrorCodes,
   resetErrorCodes,
 } from './error-codes';
+import { UltimateError } from './errors';
 
 // The registry is process-global, every package fills it once at import time, and bun shares one
 // process across files — so the reset below would strip whatever ran before this file and leave
@@ -34,23 +37,50 @@ describe('the codes core owns', () => {
   });
 });
 
-describe('ERROR_DOCS_URL', () => {
-  // `https://ultimate.dev/errors/<code>` answered 404 on every error the framework has ever
-  // thrown, including the first line a new agent reads. `wiki/` is the only public documentation
-  // surface there is, and codes live in TABLE ROWS there — so there is no per-code anchor, and a
-  // per-code fragment would be a second dead declaration rather than a fix for the first.
-  test('is the wiki page, with no per-code fragment to be dead', () => {
-    expect(ERROR_DOCS_URL).toBe('https://github.com/developerz-ai/ultimate/wiki/Error-Codes');
-    expect(ERROR_DOCS_URL).not.toContain('ultimate.dev');
-    expect(ERROR_DOCS_URL).not.toContain('#');
-  });
-
-  test('every code core declares points at it, and none carries a dead host', () => {
+describe('where an error sends its reader', () => {
+  // `https://ultimate.dev/errors/<code>` answered 404 on every error 9.x threw, and the wiki page
+  // that replaced it had no per-code anchor. The docs site serves one page per code.
+  test('core built-in codes point at their own pages on the docs site', () => {
     resetErrorCodes();
     for (const code of ['X_ABORTED', 'X_CONFIG_INVALID', 'X_INTERNAL', 'X_TIMEOUT']) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(`https://ultimate.developerz.ai/errors/${code}/`);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
-    // A code nobody registered gets the humanised fallback, and its docs must not be dead either.
-    expect(describeErrorCode('X_NOBODY_REGISTERED_THIS').docs).toBe(ERROR_DOCS_URL);
+  });
+
+  // The docs site serves a page for a framework code and for nothing else: a link to an app's code
+  // would be a 404 printed under `docs:` as if the framework wrote the page.
+  test('a code nobody registered, or an app registered, has no docs line', () => {
+    expect(describeErrorCode('X_NOBODY_REGISTERED_THIS').docs).toBeUndefined();
+    registerErrorCodes({ X_APP_OWNED_CODE: { title: 'an app code' } });
+    expect(describeErrorCode('X_APP_OWNED_CODE').docs).toBeUndefined();
+    expect(
+      listErrorCodes().find((entry) => entry.code === 'X_APP_OWNED_CODE')?.docs,
+    ).toBeUndefined();
+    const error = new UltimateError({ code: 'X_APP_OWNED_CODE', cause: 'c', fix: 'f' });
+    expect(error.docs).toBeUndefined();
+    expect(error.toJSON()).not.toHaveProperty('docs');
+    expect(error.format({ docs: true }).split('\n')).toHaveLength(3);
+  });
+
+  test('a framework package’s registration is the one that links', () => {
+    registerErrorCodes(
+      { X_FRAMEWORK_OWNED_CODE: { title: 'a framework code' } },
+      { owner: 'framework' },
+    );
+    expect(describeErrorCode('X_FRAMEWORK_OWNED_CODE').docs).toBe(
+      'https://ultimate.developerz.ai/errors/X_FRAMEWORK_OWNED_CODE/',
+    );
+  });
+
+  test('a declaration that sets its own docs keeps it', () => {
+    registerErrorCodes({ X_OWN_DOCS_PIN: { title: 'own', docs: 'docs://recipes/x' } });
+    expect(describeErrorCode('X_OWN_DOCS_PIN').docs).toBe('docs://recipes/x');
+  });
+
+  test('an UltimateError follows: its docs line is its own code’s page', () => {
+    expect(new UltimateError({ code: 'X_INTERNAL', cause: 'c', fix: 'f' }).docs).toBe(
+      'https://ultimate.developerz.ai/errors/X_INTERNAL/',
+    );
   });
 });

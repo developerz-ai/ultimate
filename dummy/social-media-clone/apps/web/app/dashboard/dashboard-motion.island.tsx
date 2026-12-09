@@ -11,6 +11,7 @@
  * (`data-reveal`).
  */
 
+import { render } from '@solidjs/web';
 import { CountUp } from '@ultimat3/effects';
 import { mountOver } from '@ultimat3/render/client';
 import { setSolidRuntime, UiProvider } from '@ultimat3/ui';
@@ -21,10 +22,12 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
 import styles from './page.module.scss';
 
 export interface DashboardMotionProps {
@@ -64,6 +67,9 @@ export function mount(el: HTMLElement, props: DashboardMotionProps): () => void 
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
+    untrack,
   });
   const disposers: Array<() => void> = [];
   for (const [stat, value] of Object.entries(props.counts)) {

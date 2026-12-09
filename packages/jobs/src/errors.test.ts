@@ -2,7 +2,7 @@
 // standard URL — the same contract `x errors explain <CODE>` relies on for every package.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import { BackfillPendingError } from './backfill-errors';
 import {
   JOB_BORROWED_ERROR_CODES,
@@ -47,7 +47,7 @@ describe('job error titles', () => {
   test('every code documents at the standard docs URL', () => {
     // Core's constant, never a copy of the string: one URL for every code, declared once.
     for (const code of JOB_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 
@@ -63,9 +63,8 @@ describe('job error titles', () => {
       new BackfillPendingError({ backfill: 'backfillSlugs', environment: 'production' }),
     ];
     for (const error of errors) {
-      expect(error.docs).toBe(ERROR_DOCS_URL);
-      expect(error.docs).not.toContain(error.code);
-      expect(error.docs).not.toContain('ultimate.dev');
+      expect(error.docs).toBe(errorDocsUrl(error.code));
+      expect(error.docs).not.toMatch(/ultimate\.dev(?![\w-])/);
     }
   });
 });

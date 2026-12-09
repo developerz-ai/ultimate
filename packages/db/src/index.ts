@@ -113,9 +113,7 @@ export { generateMigration, slugify, snapshotOf } from './generate';
 export {
   recountBatchSql,
   recountDriftBatchSql,
-  recountDriftSql,
   recountLockSql,
-  recountSql,
   recountWindowSql,
 } from './generate-counter';
 export { ACTOR_SETTING, PURGE_SETTING, REQUEST_SETTING } from './generate-history';

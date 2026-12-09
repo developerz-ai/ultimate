@@ -2,7 +2,8 @@
  * The authed shell. Flushed in the first streaming chunk, so it must not await anything: the
  * actor and their org come from the request context the framework already resolved.
  *
- * It establishes the viewer (locale + zone) every page below reads, and nothing else.
+ * The viewer (locale + zone) is the request's, read by each page through `useViewer()`: no
+ * context provider, for the reason `<UiProvider>` is absent below.
  *
  * **No `<UiProvider>` here.** It threw `X_UI_RUNTIME_MISSING` on every render of this shell — a
  * Provider needs a reactive owner and a server render has none, so its values would have reached no
@@ -13,6 +14,7 @@
  */
 
 import { useT } from '@postly/i18n';
+import type { JSX } from '@solidjs/web';
 import { derivePath } from '@ultimat3/action';
 import { type IslandComponent, island } from '@ultimat3/render';
 import { BottomNav, Icon } from '@ultimat3/ui';
@@ -20,12 +22,8 @@ import { iconActivity } from '@ultimat3/ui/icons/activity';
 import { iconKanban } from '@ultimat3/ui/icons/kanban';
 import { iconNewspaper } from '@ultimat3/ui/icons/newspaper';
 import { iconSettings } from '@ultimat3/ui/icons/settings';
-import type { JSX } from 'solid-js';
 import type { Api } from '../api';
-import { useActor } from '../shared/actor';
-import { viewerOf } from '../shared/viewer';
 import styles from './layout.module.scss';
-import { ViewerProvider } from './viewer-context';
 
 /** `endSession` → `POST /api/sessions/end`, derived — `app/auth/actions/end-session.ts` sets the cookie. */
 const SIGN_OUT_ENDPOINT = derivePath('endSession' satisfies keyof Api['actions']).path;
@@ -55,64 +53,59 @@ export function Layout(props: {
   readonly here: string;
 }): JSX.Element {
   const t = useT();
-  const actor = useActor();
-  const viewer = () => viewerOf(actor.member);
-
   return (
-    <ViewerProvider value={viewer()}>
-      <div class={styles.shell}>
-        <header class={styles.bar}>
-          <a class={styles.brand} href="/feed">
-            {t('common.appName')}
-          </a>
+    <div class={styles.shell}>
+      <header class={styles.bar}>
+        <a class={styles.brand} href="/feed">
+          {t('common.appName')}
+        </a>
 
-          {/*
+        {/*
             No org switcher yet. `@postly/ui`'s `OrgSwitcher` posts a native form to a path nothing
             serves (`/_x/session/org`, until 2026-08). A session write IS an action's to make —
             `app/auth/actions/`' sign-out below sets its cookie on `ctx.headers` — so switching
             org is the same shape, one more action, when an org switcher earns its place.
           */}
-          <nav class={styles.nav} aria-label={t('app.nav.org')}>
-            <a href="/feed">{t('app.nav.feed')}</a>
-            <a href="/posts/board">{t('app.nav.board')}</a>
-            <a href="/runs">{t('app.nav.runs')}</a>
-            <a href="/settings">{t('app.nav.settings')}</a>
-          </nav>
+        <nav class={styles.nav} aria-label={t('app.nav.org')}>
+          <a href="/feed">{t('app.nav.feed')}</a>
+          <a href="/posts/board">{t('app.nav.board')}</a>
+          <a href="/runs">{t('app.nav.runs')}</a>
+          <a href="/settings">{t('app.nav.settings')}</a>
+        </nav>
 
-          {/* A native form: it works with scripting off, and the redirect is the full navigation
+        {/* A native form: it works with scripting off, and the redirect is the full navigation
               the page's realtime rescopes on. */}
-          <form method="post" action={SIGN_OUT_ENDPOINT} class={styles.signOut}>
-            <button type="submit">{t('common.signOut')}</button>
-          </form>
-        </header>
+        <form method="post" action={SIGN_OUT_ENDPOINT} class={styles.signOut}>
+          <button type="submit">{t('common.signOut')}</button>
+        </form>
+      </header>
 
-        <props.banner label={t('errors.updateAvailable')} action={t('errors.updateAction')} />
+      <props.banner label={t('errors.updateAvailable')} action={t('errors.updateAction')} />
 
-        <main class={styles.main}>{props.children}</main>
+      <main class={styles.main}>{props.children}</main>
 
-        {/* Below `md` only: the same four destinations in thumb reach, clear of the home
+      {/* Below `md` only: the same four destinations in thumb reach, clear of the home
             indicator. Links, no script; the header's nav stays for every other width. */}
-        <div class={styles.bottomNav}>
-          <BottomNav
-            label={t('app.nav.org')}
-            currentHref={props.here}
-            items={[
-              { label: t('app.nav.feed'), href: '/feed', icon: <Icon glyph={iconNewspaper} /> },
-              {
-                label: t('app.nav.board'),
-                href: '/posts/board',
-                icon: <Icon glyph={iconKanban} />,
-              },
-              { label: t('app.nav.runs'), href: '/runs', icon: <Icon glyph={iconActivity} /> },
-              {
-                label: t('app.nav.settings'),
-                href: '/settings',
-                icon: <Icon glyph={iconSettings} />,
-              },
-            ]}
-          />
-        </div>
+      <div class={styles.bottomNav}>
+        <BottomNav
+          label={t('app.nav.org')}
+          currentHref={props.here}
+          items={[
+            { label: t('app.nav.feed'), href: '/feed', icon: <Icon glyph={iconNewspaper} /> },
+            {
+              label: t('app.nav.board'),
+              href: '/posts/board',
+              icon: <Icon glyph={iconKanban} />,
+            },
+            { label: t('app.nav.runs'), href: '/runs', icon: <Icon glyph={iconActivity} /> },
+            {
+              label: t('app.nav.settings'),
+              href: '/settings',
+              icon: <Icon glyph={iconSettings} />,
+            },
+          ]}
+        />
       </div>
-    </ViewerProvider>
+    </div>
   );
 }

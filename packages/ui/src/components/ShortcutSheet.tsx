@@ -2,7 +2,7 @@
 // — itself a row of the same table, so the sheet lists exactly the bindings that work. Hidden with
 // scripting off (a shortcut needs a listener) and never offered where the primary pointer is a finger: a phone.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { hotkeyKeycaps } from '../hotkeys-view';
 import { UI_KEYS } from '../i18n-keys';

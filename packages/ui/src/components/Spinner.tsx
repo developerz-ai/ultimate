@@ -1,7 +1,7 @@
 // Indeterminate progress. `role="status"` plus a translated name, because a
 // spinner with no accessible name is silence to a screen reader.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

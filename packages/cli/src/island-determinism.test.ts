@@ -47,9 +47,8 @@ const ROUNDS = 40;
 
 const SOURCE = `
 import { installRealtime, useConnection, useQuery } from '@ultimat3/realtime';
-import { batch, createEffect, createMemo, createResource, createSignal, For, Match, on, Show, Switch, untrack } from 'solid-js';
-import { Dynamic, Portal, render } from 'solid-js/web';
-import { createStore, produce, reconcile } from 'solid-js/store';
+import { createEffect, createMemo, createSignal, createStore, flush, For, Loading, Match, reconcile, Show, Switch, untrack } from 'solid-js';
+import { dynamic, Portal, render } from '@solidjs/web';
 import styles from './panel.module.scss';
 
 export function mount(el: HTMLElement, props: { items?: string[] }): void {
@@ -57,23 +56,29 @@ export function mount(el: HTMLElement, props: { items?: string[] }): void {
   const [count, setCount] = createSignal(0);
   const [store, setStore] = createStore({ items: props.items ?? [] });
   const doubled = createMemo(() => count() * 2);
-  createEffect(on(count, () => { el.dataset['n'] = String(doubled()); }));
-  const [data] = createResource(async () => store.items.length);
+  createEffect(count, () => { el.dataset['n'] = String(doubled()); });
+  const data = createMemo(async () => store.items.length);
+  const Bold = dynamic(() => 'b');
   render(
     () => (
       <div class={styles['panel']}>
-        <Show when={data() !== undefined} fallback={<span>…</span>}>
-          <For each={store.items}>{(item) => <li>{item}</li>}</For>
-        </Show>
+        <Loading fallback={<span>…</span>}>
+          <Show when={data() !== undefined}>
+            <For each={store.items}>{(item) => <li>{item}</li>}</For>
+          </Show>
+        </Loading>
         <Switch>
-          <Match when={count() > 1}><Dynamic component="b">{doubled()}</Dynamic></Match>
+          <Match when={count() > 1}><Bold>{doubled()}</Bold></Match>
         </Switch>
         <Portal><i>{untrack(() => count())}</i></Portal>
       </div>
     ),
     el,
   );
-  batch(() => { setCount(1); setStore(produce((s) => { s.items = reconcile(s.items)(s.items); })); });
+  setCount(1);
+  setStore((s) => { s.items.push('more'); });
+  setStore(reconcile({ items: ['reconciled'] }));
+  flush();
 }
 `;
 

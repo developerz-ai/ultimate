@@ -27,6 +27,7 @@ import { codemod as docsTestServices } from './docs-test-services';
 import { codemod as docsVisualQuality } from './docs-visual-quality';
 import { codemod as docsWorkerCommands } from './docs-worker-commands';
 import { codemod as e2eSuiteFloor } from './e2e-suite-floor';
+import { codemod as filteredWriteChain } from './filtered-write-chain';
 import { codemod as formatEditedHook } from './format-edited-hook';
 import { codemod as helmAlertsDeploy } from './helm-alerts-deploy';
 import { codemod as helmAlertsDescriptions } from './helm-alerts-descriptions';
@@ -34,9 +35,16 @@ import { codemod as helmAlertsObjective } from './helm-alerts-objective';
 import { codemod as mergeDrivers } from './merge-drivers';
 import { codemod as metricsProbeHealthz } from './metrics-probe-healthz';
 import { codemod as migrateJobOrdered } from './migrate-job-ordered';
+import { codemod as motionGuardsError } from './motion-guards-error';
+import { codemod as repoUnboundedError } from './repo-unbounded-error';
 import { codemod as reproGitignore } from './repro-gitignore';
 import { codemod as runtimePin } from './runtime-pin';
 import { codemod as settingsKitAllow } from './settings-kit-allow';
+import { codemod as solid2Budgets } from './solid-2-budgets';
+import { codemod as solid2Imports } from './solid-2-imports';
+import { codemod as solid2OfflineE2e } from './solid-2-offline-e2e';
+import { codemod as solid2Pins } from './solid-2-pins';
+import { codemod as solid2RuntimeOwner } from './solid-2-runtime-owner';
 import { codemod as solidFloor } from './solid-floor';
 import { codemod as testPorts } from './test-ports';
 import { codemod as testServices } from './test-services';
@@ -89,4 +97,12 @@ export const CODEMODS: readonly Codemod[] = [
   settingsKitAllow,
   agentWorktreesGitignore,
   helmAlertsDescriptions,
+  filteredWriteChain,
+  motionGuardsError,
+  repoUnboundedError,
+  solid2Budgets,
+  solid2Imports,
+  solid2OfflineE2e,
+  solid2Pins,
+  solid2RuntimeOwner,
 ];

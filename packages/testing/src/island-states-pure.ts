@@ -73,6 +73,8 @@ export function browserSpecifier(specifier: string): boolean {
   return (
     specifier === 'solid-js' ||
     specifier.startsWith('solid-js/') ||
+    specifier === '@solidjs/web' ||
+    specifier.startsWith('@solidjs/web/') ||
     specifier.endsWith('.tsx') ||
     specifier.endsWith('.jsx')
   );
@@ -91,7 +93,7 @@ export function browserSpecifier(specifier: string): boolean {
  * `.json` is the one exemption, and it is the only one that can be safe: a JSON module has no
  * imports, so it is the single relative target whose graph needs no following.
  *
- * A BARE specifier other than `solid-js` is not followed either and is deliberately not refused —
+ * A BARE specifier other than Solid's (`solid-js`, `@solidjs/web`) is not followed either and is deliberately not refused —
  * a package list here would be the drift a list always is. `@ultimat3/ui` in a states file is
  * therefore an open hole, named in this package's CLAUDE.md rather than left silent.
  */

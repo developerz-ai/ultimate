@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Infer } from '@ultimat3/schema';
 import { parse, t } from '@ultimat3/schema';
 import type { Runner } from './exec';
@@ -55,7 +55,7 @@ export const factoryFinding = (finding: LintFinding): Finding => ({
     finding.trait === null
       ? `defaults: (n, ids) => ({ /* every column ${finding.factory}'s entity requires, valid */ })   // factory "${finding.factory}" in ${FACTORIES_FILE}`
       : `traits: { ${JSON.stringify(finding.trait)}: { /* only columns the entity declares, valid */ } }   // factory "${finding.factory}" in ${FACTORIES_FILE}`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl(CODE),
   at: FACTORIES_FILE,
 });
 

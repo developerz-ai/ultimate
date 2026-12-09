@@ -1,8 +1,8 @@
 // "3 minutes ago" with the absolute instant in both `datetime` and `title`, so
 // hovering (or reading the DOM) always recovers the exact time.
 
+import type { JSX } from '@solidjs/web';
 import type { TimeZone } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { useUi } from '../theme/context';
 import { type DateTimeFormatter, dateTimeView, type TimeInput } from './date-time-view';

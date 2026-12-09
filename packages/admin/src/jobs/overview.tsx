@@ -2,9 +2,9 @@
 // and per job name its volume, failure rate and mean duration. A plain read that re-reads itself
 // through its route's `meta.refresh` (`route-config.ts`): no socket, no script, zero JS kept.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { BarChart, Card, DataTable, Link, StatTile } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import type { AdminApp, AdminRoute } from '../admin';
 import styles from '../admin.module.scss';
 import { listHref } from '../list-request';

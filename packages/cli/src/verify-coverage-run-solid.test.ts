@@ -15,10 +15,14 @@ import { runCovered } from './verify-coverage-run';
 const ROOT = processRoot(join(import.meta.dir, '..', '.island-fixture', 'coverage-run'));
 const ISLAND = 'apps/web/app/badge.island.tsx';
 const SOURCE = [
-  "import { render } from 'solid-js/web';",
+  "import { render } from '@solidjs/web';",
   '',
   'function Badge(props: { n: number }) {',
   "  const label = 'n=' + String(props.n);",
+  // Solid 2's compiler appends the template's setup to the statement BEFORE the JSX, so that
+  // line's text moves in the build; this one takes it and keeps line 4 the component's own. A
+  // guard and not a declaration: Bun folds a declaration that only reads `label` into line 4.
+  "  if (label === '') return null;",
   '  return <b class="badge">{label}</b>;',
   '}',
   '',
@@ -60,10 +64,11 @@ describe('runCovered over a Solid island built by buildIslands', () => {
       expect(run.ok).toBe(true);
       const island = run.coverage[ISLAND];
       if (island === undefined) expect.unreachable('the mount credited nothing to the island');
-      // Line 4 is the component body, line 9 mount's: neither runs anywhere but the chunk. A line
-      // Babel rewrote (the JSX on 5 and 10) holds other text in the build and is credited nothing.
-      expect(island.hit).toEqual(expect.arrayContaining([4, 9]));
-      expect(island.hit).not.toContain(10);
+      // Line 4 is the component body, line 10 mount's: neither runs anywhere but the chunk. A line
+      // Babel rewrote (the setup on 5, the JSX on 11) holds other text in the build and is
+      // credited nothing.
+      expect(island.hit).toEqual(expect.arrayContaining([4, 10]));
+      expect(island.hit).not.toContain(11);
     } finally {
       await rm(ROOT, { recursive: true, force: true });
     }

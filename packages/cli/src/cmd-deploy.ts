@@ -4,7 +4,7 @@
 
 // why: Bun ships no path API; `join` builds the host-separator paths to the app's deploy files.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import { loadEnvSchema } from './app-env';
 import { requireAppRoot } from './app-root';
 import {
@@ -476,7 +476,7 @@ export const deployCommand: CliCommand = {
               code: 'X_DEPLOY_FAILED',
               cause: `role "${step.role}" step exited ${outcome.code}${output === '' ? '' : `: ${output}`}${cleanupNote(outcome)}`,
               fix: `${stepLine(plan.env, outcome.command)}   # run it directly to see the full output`,
-              docs: ERROR_DOCS_URL,
+              docs: errorDocsUrl('X_DEPLOY_FAILED'),
             },
           ],
           data: { ...planJson, ...rollout },

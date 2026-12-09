@@ -1,4 +1,4 @@
-// Pins the walker #1281's warning reads: which keys a value carries that its schema never declared,
+// Pins the walker #1281's refusal reads: which keys a value carries that its schema never declared,
 // and — for unions — which arm gets to say what is declared.
 
 import { describe, expect, test } from 'bun:test';
@@ -16,8 +16,8 @@ describe('unknownKeys', () => {
 
   test('a top-level key the object does not declare is named with the keys it does', () => {
     expect(unknownKeys(page.node, { limt: 1, offset: 5 })).toEqual([
-      { path: 'limt', key: 'limt', declared: ['limit', 'after'] },
-      { path: 'offset', key: 'offset', declared: ['limit', 'after'] },
+      { path: 'limt', key: 'limt', declared: ['limit', 'after'], present: [] },
+      { path: 'offset', key: 'offset', declared: ['limit', 'after'], present: [] },
     ]);
   });
 
@@ -31,8 +31,8 @@ describe('unknownKeys', () => {
       lines: [{ sku: 'a', qty: 1, qyt: 2 }],
     };
     expect(unknownKeys(schema.node, value)).toEqual([
-      { path: 'filter.stauts', key: 'stauts', declared: ['status'] },
-      { path: 'lines[0].qyt', key: 'qyt', declared: ['sku', 'qty'] },
+      { path: 'filter.stauts', key: 'stauts', declared: ['status'], present: ['status'] },
+      { path: 'lines[0].qyt', key: 'qyt', declared: ['sku', 'qty'], present: ['sku', 'qty'] },
     ]);
   });
 
@@ -56,7 +56,7 @@ describe('unknownKeys', () => {
     const schema = t.discriminatedUnion('kind', post, doc);
     // `title` is declared — by the sibling arm, which this value did not select.
     expect(unknownKeys(schema.node, { kind: 'post', slug: 'a', title: 'b' })).toEqual([
-      { path: 'title', key: 'title', declared: ['kind', 'slug'] },
+      { path: 'title', key: 'title', declared: ['kind', 'slug'], present: ['kind', 'slug'] },
     ]);
     expect(unknownKeys(schema.node, { kind: 'page', title: 'b' })).toEqual([]);
   });
@@ -65,7 +65,7 @@ describe('unknownKeys', () => {
     const schema = t.union(t.object({ a: t.string }), t.object({ b: t.string }));
     expect(unknownKeys(schema.node, { a: 'x', b: 'y' })).toEqual([]);
     expect(unknownKeys(schema.node, { a: 'x', c: 'z' })).toEqual([
-      { path: 'c', key: 'c', declared: ['a', 'b'] },
+      { path: 'c', key: 'c', declared: ['a', 'b'], present: ['a'] },
     ]);
   });
 
@@ -80,7 +80,7 @@ describe('unknownKeys', () => {
       t.object({ meta: t.object({ y: t.string }) }),
     );
     expect(unknownKeys(schema.node, { meta: { x: '1', y: '2', z: '3' } })).toEqual([
-      { path: 'meta.z', key: 'z', declared: ['x', 'y'] },
+      { path: 'meta.z', key: 'z', declared: ['x', 'y'], present: ['x', 'y'] },
     ]);
   });
 
@@ -104,5 +104,26 @@ describe('unknownKeys', () => {
     const value: Record<string, number> = {};
     for (let i = 0; i < MAX_ISSUES * 3; i += 1) value[`k${i}`] = i;
     expect(unknownKeys(page.node, value)).toHaveLength(MAX_ISSUES);
+  });
+
+  // The caller's room: a parse that already listed 99 issues leaves one, and the walk stops there
+  // rather than visit what no refusal could carry. Never past MAX_ISSUES, whatever it is asked.
+  test('a limit stops the walk early, and is itself held to MAX_ISSUES', () => {
+    const value: Record<string, number> = {};
+    for (let i = 0; i < MAX_ISSUES * 3; i += 1) value[`k${i}`] = i;
+    expect(unknownKeys(page.node, value, 2).map((found) => found.key)).toEqual(['k0', 'k1']);
+    expect(unknownKeys(page.node, value, 0)).toEqual([]);
+    expect(unknownKeys(page.node, value, MAX_ISSUES * 2)).toHaveLength(MAX_ISSUES);
+    const deep = { filter: Object.fromEntries(Object.entries(value).slice(0, 5)) };
+    const nested = t.object({ filter: t.object({ status: t.string }) });
+    expect(unknownKeys(nested.node, deep, 1).map((found) => found.path)).toEqual(['filter.k0']);
+  });
+
+  // A key one edit from a declared name that the object ALREADY carries is no typo to rename into
+  // it — `{ limit: 1, limt: 5 }` renamed would send `limit` twice. `present` lets the reader say so.
+  test('present: the declared keys the same object already carries', () => {
+    expect(unknownKeys(page.node, { limit: 1, limt: 5 })).toEqual([
+      { path: 'limt', key: 'limt', declared: ['limit', 'after'], present: ['limit'] },
+    ]);
   });
 });

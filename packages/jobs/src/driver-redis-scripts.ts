@@ -299,7 +299,8 @@ return out
 
 /**
  * `SQL_ACK`. `ARGV`: the fence's four, then now (`NOW_OF`), the done row's time to live (0: none),
- * `1` when the job declares `onSettled` — its debt, in `owed` by time (`driver-redis-settle.ts`).
+ * `1` when the job declares `onSettled` — its debt, in `owed` by time (`driver-redis-settle.ts`) —
+ * then the body's replay projection as JSON text (`''` for none), kept in `settleResult`.
  */
 export const REDIS_ACK = `
 ${NOW_OF}
@@ -309,6 +310,8 @@ local now = now_of(ARGV[5])
 redis.call('HSET', job, 'state', 'done', 'updatedAt', now)
 if ARGV[7] == '1' then redis.call('ZADD', P .. ':owed', now, id)
 else redis.call('ZREM', P .. ':owed', id) end
+if ARGV[7] == '1' and ARGV[8] ~= '' then redis.call('HSET', job, 'settleResult', ARGV[8])
+else redis.call('HDEL', job, 'settleResult') end
 redis.call('HDEL', P .. ':idem', held[5])
 ended(P, id, held[5], held[6], tonumber(ARGV[6]), nil, now)
 return 1
@@ -345,6 +348,7 @@ else
   redis.call('HDEL', P .. ':idem', held[5])
   ended(P, id, held[5], held[6], tonumber(ARGV[13]), set, now)
 end
+redis.call('HDEL', job, 'settleResult')
 if ARGV[12] == '1' and state ~= 'ready' and state ~= 'suspended' then
   redis.call('ZADD', P .. ':owed', now, id)
 else redis.call('ZREM', P .. ':owed', id) end

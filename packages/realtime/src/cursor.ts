@@ -86,12 +86,18 @@ export const defaultReconnectBudget: ReconnectBudget = {
   patchCost: 1,
 };
 
+/**
+ * Why a resume replayed or re-read. `signature-mismatch`: the cursor carries no sig the node minted
+ * for it — none, another's, or a forged one — so its ids are not rows this subscriber is known to
+ * hold, and it cold-starts (`CursorTrust`, `onCursorRefused`).
+ */
 export type ResumeReason =
   | 'in-window'
   | 'unknown-query'
   | 'out-of-window'
   | 'lag-exceeded'
-  | 'budget-exceeded';
+  | 'budget-exceeded'
+  | 'signature-mismatch';
 
 export interface ResumeDecision {
   readonly resnapshot: boolean;

@@ -8,6 +8,11 @@ import { dropLast, firstActive, pickValue, stepActive } from './searchable-selec
 
 export interface SearchableKeysState {
   view(): SearchableView;
+  /**
+   * The view a query WILL draw. A handler that just wrote the query reads this, never `view()`:
+   * Solid 2 lands a write at the next flush, so `view()` still answers the old query there.
+   */
+  viewAt(query: string | null): SearchableView;
   chosen(): readonly string[];
   multiple(): boolean;
   open(): boolean;
@@ -62,7 +67,7 @@ export function searchableKeys(state: SearchableKeysState): SearchableKeys {
       // Clearing the query redraws the list, so the old INDEX names another option: find the
       // picked one again by value, or the second Enter ticks a row the user never aimed at.
       state.setQuery(null);
-      const rows = state.view().rows;
+      const rows = state.viewAt(null).rows;
       const again = rows.findIndex((r) => r.option.value === row.option.value);
       state.setActive(again >= 0 ? again : firstActive(rows));
     } else close();
@@ -115,7 +120,7 @@ export function searchableKeys(state: SearchableKeysState): SearchableKeys {
     typed: (text) => {
       state.setQuery(text);
       state.setOpen(true);
-      state.setActive(firstActive(state.view().rows));
+      state.setActive(firstActive(state.viewAt(text).rows));
     },
     pickRow,
     toggle: () => (state.open() ? close() : openList()),

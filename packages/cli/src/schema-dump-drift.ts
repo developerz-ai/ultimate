@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
-import { ERROR_DOCS_URL } from '@ultimat3/core';
+import { errorDocsUrl } from '@ultimat3/core';
 import type { Migration } from '@ultimat3/db';
 import { ungeneratableStatements } from '@ultimat3/db';
 import type { SchemaDumpDifference, SchemaDumpFile } from '@ultimat3/db/schema-dump';
@@ -33,7 +33,6 @@ export type SchemaReplay = (migrations: readonly Migration[]) => Promise<Replaye
 
 const findingFor = (difference: SchemaDumpDifference): Finding => ({
   ...findingFrom(schemaDumpDrift(difference)),
-  docs: ERROR_DOCS_URL,
   at: `${SCHEMA_DUMP_DIR}/${difference.path}`,
 });
 
@@ -101,7 +100,7 @@ function dumpColumnFindings(
         code: 'X_DB_DRIFT',
         cause: `the dump holds a column no migration's snapshot records, in table "${table.name}": ${said}`,
         fix: `git checkout -- ${quoteArg(MIGRATIONS_DIR)} ${quoteArg(SCHEMA_DUMP_DIR)}   # an applied migration was edited: restore it. Meant it: declare the column on its entity, then x db gen "<change>"`,
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_DB_DRIFT'),
         at: `${SCHEMA_DUMP_DIR}/${path}`,
       },
     ];
@@ -179,7 +178,7 @@ const undeclaredIndex = (index: DumpedIndex): Finding => ({
   code: 'X_DB_INDEX_UNDECLARED',
   cause: `the schema dump holds index "${index.name}" on table "${index.table}", which neither the newest migration snapshot nor any entity declares: every write maintains an index nothing asked for`,
   fix: `DROP INDEX CONCURRENTLY IF EXISTS "${index.name}";   # a hand-written migration of its own under ${MIGRATIONS_DIR} with -- transaction: false. Meant to keep it: declare it in the "${index.table}" entity's indexes: [...], then x db gen "<change>"`,
-  docs: ERROR_DOCS_URL,
+  docs: errorDocsUrl('X_DB_INDEX_UNDECLARED'),
   at: `${SCHEMA_DUMP_DIR}/${index.path}`,
 });
 

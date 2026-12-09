@@ -76,7 +76,7 @@ shape it collapses is also covered in [Entities and migrations → Point lookups
 themselves](Entities-And-Migrations).
 
 The write side's fix is the equivalent bulk call: `db.<entity>.insertAll(rows)`,
-`db.<entity>.updateWhere(filter, patch)`, `db.<entity>.deleteWhere(filter)` — named directly in the
+`db.<entity>.where(filter).updateAll(patch)`, `db.<entity>.where(filter).deleteAll()` — named directly in the
 error's `fix:` line, keyed off which of the three the loop was.
 
 ## How a finding reaches you: four surfaces, one verdict

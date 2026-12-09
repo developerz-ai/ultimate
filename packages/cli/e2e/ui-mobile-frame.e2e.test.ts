@@ -27,10 +27,13 @@ const ISLAND = `import {
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 import { AppShell, BottomNav, Drawer, NavList, PullToRefresh, setSolidRuntime } from '@ultimat3/ui';
 
 const PLACES = [
@@ -40,7 +43,7 @@ const PLACES = [
 ];
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const [open, setOpen] = createSignal(false);
   const host = window as unknown as { __refreshes: number };
   host.__refreshes = 0;

@@ -8,9 +8,9 @@
 // schedule that sweep runs on is the jobs dashboard's tasks screen (`/admin/jobs/tasks`), which
 // every admin carries — it was drawn here too until the framework shipped one.
 
+import type { JSX } from '@solidjs/web';
 import type { AdminCustomPage, AdminPageProps } from '@ultimat3/admin';
 import { t } from '@ultimat3/i18n';
-import type { JSX } from 'solid-js';
 import styles from './ops.module.scss';
 import { uploadsFor } from './uploads';
 

@@ -1,5 +1,5 @@
 // The JSX transform every island chunk is built with: `.tsx` → Solid's COMPILED DOM output, run by
-// `babel-preset-solid` inside the island `Bun.build`'s own plugin. Solid's reactivity is a
+// `@solidjs/babel-plugin` inside the island `Bun.build`'s own plugin. Solid's reactivity is a
 // COMPILE-time contract, which is why no runtime factory can stand in for the compiler here.
 
 /// <reference path="../types/babel-modules.d.ts" />
@@ -10,13 +10,35 @@ import { contentHash } from '@ultimat3/render/server';
 import type { BunPlugin } from 'bun';
 import { IslandBuildFailedError } from './errors';
 
+/** The two packages whose code an island's bytes are: the compiler and the Babel that runs it. */
+const COMPILER_PACKAGES = ['@solidjs/babel-plugin', '@babel/core'] as const;
+let compilerIdentity: Promise<string> | undefined;
+
 /**
- * `generate: 'dom'` because an island runs in a browser and nowhere else; `hydratable: false`
+ * The compiler every island goes through, by name and INSTALLED version — read off the two
+ * manifests, which loads nothing of Babel. Part of the island cache key (`island-group-cache.ts`):
+ * the framework's version alone held across an in-repo compiler swap, and the cache served the old
+ * compiler's islands, every event handler dead, until it was deleted by hand.
+ */
+export function islandCompiler(): Promise<string> {
+  compilerIdentity ??= Promise.all(
+    COMPILER_PACKAGES.map(async (name) => {
+      const manifest = Bun.resolveSync(`${name}/package.json`, import.meta.dir);
+      const { version } = (await Bun.file(manifest).json()) as { readonly version?: unknown };
+      return `${name}@${String(version)}`;
+    }),
+  ).then((each) => each.join(' '));
+  return compilerIdentity;
+}
+
+/**
+ * Each is the plugin's own default, said here so a default that moves cannot silently change what
+ * every island compiles to. `generate: 'dom'` because an island runs in a browser and nowhere else; `hydratable: false`
  * because an island MOUNTS over server markup through its own `mount(el, props)` rather than
  * resuming a Solid hydration tree — there is no `renderToString` pass on the other side of it, so
  * hydration markers would be per-node bytes with no reader.
  */
-const PRESET_OPTIONS = { generate: 'dom', hydratable: false } as const;
+const SOLID_OPTIONS = { moduleName: '@solidjs/web', generate: 'dom', hydratable: false } as const;
 
 /**
  * The parser plugins, given DIRECTLY rather than through `@babel/plugin-syntax-typescript`. That
@@ -31,25 +53,25 @@ const PRESET_OPTIONS = { generate: 'dom', hydratable: false } as const;
 const PARSER_PLUGINS = ['typescript', 'jsx'] as const;
 
 /**
- * Babel and the Solid preset, loaded on the first island transform and never at import: ~330ms of
+ * Babel and the Solid plugin, loaded on the first island transform and never at import: ~330ms of
  * module evaluation, measured, paid by every process that imported the island bundler — `x dev`'s
  * whole module graph and the CLI registry before it went lazy — whether or not an island was built.
  */
 let loadedBabel:
   | Promise<{
       readonly transformAsync: typeof import('@babel/core').transformAsync;
-      /** Opaque, as `types/babel-modules.d.ts` declares it: handed to `presets:`, never called. */
-      readonly solidPreset: unknown;
+      /** Opaque, as `types/babel-modules.d.ts` declares it: handed to `plugins:`, never called. */
+      readonly solidPlugin: unknown;
     }>
   | undefined;
 
 const babel = () => {
-  loadedBabel ??= Promise.all([import('@babel/core'), import('babel-preset-solid')]).then(
-    // The preset is CommonJS: a dynamic import hands back its `module.exports` as `default`,
+  loadedBabel ??= Promise.all([import('@babel/core'), import('@solidjs/babel-plugin')]).then(
+    // The plugin is CommonJS: a dynamic import hands back its `module.exports` as `default`,
     // which the static default import it replaced was reading all along.
-    ([core, preset]) => ({
+    ([core, plugin]) => ({
       transformAsync: core.transformAsync,
-      solidPreset: Reflect.get(Object(preset), 'default') as unknown,
+      solidPlugin: Reflect.get(Object(plugin), 'default') as unknown,
     }),
   );
   return loadedBabel;
@@ -103,7 +125,7 @@ export async function transformIslandTsx(
   // `transformAsync` and never `transformFileAsync`: the latter is gated behind `@babel/core`'s
   // `browser` export condition and throws "Transforming files is not supported in browsers"
   // under `bun --conditions=browser`, which is the condition Solid work runs in.
-  const { transformAsync, solidPreset } = await babel();
+  const { transformAsync, solidPlugin } = await babel();
   const result = await transformAsync(source, {
     filename: path,
     // The app's own Babel config is not this transform's business, and an app that happens to
@@ -112,7 +134,7 @@ export async function transformIslandTsx(
     configFile: false,
     retainLines,
     parserOpts: { plugins: [...PARSER_PLUGINS] },
-    presets: [[solidPreset, PRESET_OPTIONS]],
+    plugins: [[solidPlugin, SOLID_OPTIONS]],
   });
   const code = result?.code;
   // A parse error is NOT caught here: Babel's own message already names the file, the line and the

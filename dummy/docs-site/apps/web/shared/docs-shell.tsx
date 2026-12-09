@@ -3,9 +3,9 @@
 // of script, and this file is on every one of them.
 
 import { useT } from '@docs-site/i18n';
+import type { JSX } from '@solidjs/web';
 import { frameworkVersion } from '@ultimat3/core';
 import { Link } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
 import { FOOTER_ANCHOR } from './docs-links';
 import styles from './docs-shell.module.scss';
 

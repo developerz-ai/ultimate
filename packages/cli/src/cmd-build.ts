@@ -6,7 +6,7 @@
 // path API, and `join`/`resolve` build the entry and `--out` paths.
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { ERROR_DOCS_URL, frameworkVersion, UltimateError, VERSION_DEFINE } from '@ultimat3/core';
+import { errorDocsUrl, frameworkVersion, UltimateError, VERSION_DEFINE } from '@ultimat3/core';
 import { requireAppRoot } from './app-root';
 import { BUILD_CAPTURE_ENV } from './build-capture-env';
 import { buildSpec } from './cmd-build-spec';
@@ -291,7 +291,7 @@ export function buildResult(input: {
                 : target === 'static'
                   ? 'x build --target static --json'
                   : 'x verify --json',
-            docs: ERROR_DOCS_URL,
+            docs: errorDocsUrl('X_BUILD_FAILED'),
           },
         ],
     data: {

@@ -28,6 +28,7 @@ export { describeValue, expected } from './describe-value';
 export { ULTIMATE_ERROR_BRAND } from './error-brand';
 export type { SchemaErrorCodeDeclaration } from './error-codes';
 export { SCHEMA_ERROR_CODES } from './error-codes';
+export { errorDocsUrl } from './error-docs';
 export type {
   SchemaErrorInit,
   SchemaErrorJSON,
@@ -102,7 +103,7 @@ export type { Infer } from './t';
 export { t } from './t';
 export { isIanaZoneName } from './time-zone-name';
 export type { UnknownKey } from './unknown-keys';
-export { unknownKeys } from './unknown-keys';
+export { inspectUnknownKeys, unknownKeys } from './unknown-keys';
 export type { NumberSchema, ObjectSchema, StringSchema, TNamespace } from './validators';
 export { literalSchema, objectSchema } from './validators';
 export type { WireJsonSchema } from './wire-schema';

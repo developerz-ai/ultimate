@@ -2,7 +2,7 @@
 // standard URL — the same contract `x errors explain <CODE>` relies on for every package.
 
 import { describe, expect, test } from 'bun:test';
-import { describeErrorCode, ERROR_DOCS_URL, hasErrorCode } from '@ultimat3/core';
+import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
 import {
   cronInvalid,
   cronNotDescribable,
@@ -30,7 +30,7 @@ describe('time error titles', () => {
 
   test('every code documents at the standard docs URL', () => {
     for (const code of TIME_ERROR_CODES) {
-      expect(describeErrorCode(code).docs).toBe(ERROR_DOCS_URL);
+      expect(describeErrorCode(code).docs).toBe(errorDocsUrl(code));
     }
   });
 });

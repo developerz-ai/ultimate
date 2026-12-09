@@ -2,7 +2,7 @@
 // change without a failing test saying so.
 //
 // Two are about the COMPOSITE primary key: writing one twice is one row, and removing one takes
-// `deleteWhere` because no single id can name it. The third is the page bound the screen depends on.
+// `.where(…).deleteAll()` because no single id can name it. The third is the page bound the screen depends on.
 
 import { expect, test } from 'bun:test';
 import { db } from '@social-media-clone/db';
@@ -29,7 +29,9 @@ test('a block can be lifted: the gap this test used to pin is closed', async () 
   await expect(db.blocks.delete(OLA)).rejects.toMatchObject({ code: 'X_INVARIANT_VIOLATED' });
 
   // An unbounded filter is refused too — an empty `where` on a write is not "touch nothing".
-  await expect(db.blocks.deleteWhere({})).rejects.toMatchObject({ code: 'X_WRITE_UNFILTERED' });
+  await expect(db.blocks.where({}).deleteAll()).rejects.toMatchObject({
+    code: 'X_WRITE_UNFILTERED',
+  });
 });
 
 test('peopleByIds answers for every id it was given, past the 100-row page', async () => {

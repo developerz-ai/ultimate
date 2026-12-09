@@ -1,10 +1,10 @@
 // `X_BOUNDARY_DEV_IMPORT`: what the boot scan imports reaches no development entry. A test helper
 // under `app/` is an app module, and one brought `@ultimat3/cli`'s barrel into every role, the gate
-// green. A WARNING on `main` (X_BREAKING_ON_MAIN); the refusal lands on `next`.
+// green. Red on the `boundaries` step since major 32.
 
 // why: Bun ships no path API; the marker of an app root is read at a joined path.
 import { join, resolve } from 'node:path';
-import { APP_CONFIG_FILE, ERROR_DOCS_URL } from '@ultimat3/core';
+import { APP_CONFIG_FILE, errorDocsUrl } from '@ultimat3/core';
 import { realPath } from './app-load-unresolved';
 import { devOnlyCut, devOnlyFix, isDevOnlySpecifier, scannedModules } from './dev-only-imports';
 import type { EvaluatedImport, WalkVerdict } from './evaluated-walk';
@@ -55,7 +55,7 @@ export async function devImportFindings(root: string): Promise<readonly Finding[
         code: 'X_BOUNDARY_DEV_IMPORT',
         cause: `the boot scan imports ${named(from)}${via}, and it imports "${specifier}", a development entry: an image that leaves the test packages out boots no role`,
         fix: devOnlyFix(at, cut, specifier),
-        docs: ERROR_DOCS_URL,
+        docs: errorDocsUrl('X_BOUNDARY_DEV_IMPORT'),
         at,
         meta: { specifier, chain },
       };
@@ -67,11 +67,4 @@ export async function devImportFindings(root: string): Promise<readonly Finding[
     }
   }
   return [...findings].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, one]) => one);
-}
-
-/** What the `boundaries` step carries on `main`: one line per finding, advice and never red. */
-export async function devImportWarnings(root: string): Promise<readonly string[]> {
-  return (await devImportFindings(root)).map(
-    (finding) => `${finding.code} ${finding.cause} — fix: ${finding.fix}`,
-  );
 }

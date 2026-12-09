@@ -1,4 +1,4 @@
-// `parseHtml` reads what `babel-preset-solid` emits: the `<!>` marker Solid walks past with
+// `parseHtml` reads what `@solidjs/babel-plugin` emits: the `<!>` marker Solid walks past with
 // `nextSibling`, and text and attributes carrying the five entities its escaper writes.
 
 import { describe, expect, test } from 'bun:test';
