@@ -11,9 +11,10 @@ import type { SolidRuntime } from './solid-adapter';
 let runtime: SolidRuntime | null = null;
 
 /**
- * Register once, in the app entry, before the first render. Hand it the seven named imports —
- * `{ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot }` — and not
- * `import * as solidRuntime`: the namespace registers too, and costs 14.8 kB of unshaken solid-js
+ * Register once, in the app entry, before the first render. Hand it the nine named imports —
+ * `{ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot,
+ * getOwner, runWithOwner }` — and not
+ * `import * as solidRuntime`: the namespace registers too, and costs 108.8 kB of unshaken solid-js
  * per island chunk (`solid-adapter.ts` has the measurement).
  */
 export function setSolidRuntime(next: SolidRuntime): void {

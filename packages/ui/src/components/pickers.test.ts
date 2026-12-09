@@ -14,7 +14,7 @@ import { TimeRangePicker } from './TimeRangePicker';
 
 const stops = (nodes: ReturnType<typeof renderNodes>): unknown[] =>
   byTag(nodes, 'button')
-    .filter((node) => node.props['data-date'] !== undefined && node.props['tabIndex'] === 0)
+    .filter((node) => node.props['data-date'] !== undefined && node.props['tabindex'] === 0)
     .map((node) => node.props['data-date']);
 
 describe('Calendar', () => {

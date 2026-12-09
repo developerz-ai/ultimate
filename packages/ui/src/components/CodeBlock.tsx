@@ -2,7 +2,7 @@
 // under `dir="rtl"`, and — with script — a wrap toggle and a copy button. The runs are text nodes,
 // so code can never become markup. Languages are passed in, never imported here (axiom 6).
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { findLanguage, highlight, type Language } from '../content/highlight';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -30,7 +30,12 @@ export function CodeBlock(props: CodeBlockProps): JSX.Element {
   const ui = useUi();
   const rt = solid();
   const [enhanced, setEnhanced] = rt.createSignal(false);
-  rt.createEffect(() => setEnhanced(true));
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(true);
+    },
+  );
   const [wrapped, setWrapped] = rt.createSignal(props.wrap === true);
   const tokens = rt.createMemo(() =>
     highlight(props.code, findLanguage(props.language, props.languages)),

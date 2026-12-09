@@ -3,10 +3,10 @@
 // from `@ultimat3/i18n`: `directionOf` is core's, because a value import of the i18n barrel is
 // the framework catalog in every island chunk with a provider (issue #490).
 
+import type { JSX } from '@solidjs/web';
 import { directionOf } from '@ultimat3/core';
 import type { Locale, Translator } from '@ultimat3/i18n';
 import type { TimeZone } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { providerNeedsRuntimeError } from '../errors';
 import type { Theme } from '../tokens/tokens';
 import {
@@ -52,15 +52,17 @@ export function UiProvider(props: UiProviderProps): JSX.Element {
     };
   });
 
-  rt.createEffect(() => {
-    if (typeof document === 'undefined') return;
-    const root = document.documentElement;
-    const next = value();
-    root.setAttribute('lang', next.locale);
-    root.setAttribute('dir', next.dir);
-    if (props.theme !== undefined) root.setAttribute('data-theme', next.theme);
-  });
+  rt.createEffect(
+    () => ({ next: value(), stampsTheme: props.theme !== undefined }),
+    ({ next, stampsTheme }) => {
+      if (typeof document === 'undefined') return;
+      const root = document.documentElement;
+      root.setAttribute('lang', next.locale);
+      root.setAttribute('dir', next.dir);
+      if (stampsTheme) root.setAttribute('data-theme', next.theme);
+    },
+  );
 
   const Ctx = uiContext();
-  return <Ctx.Provider value={value()}>{props.children}</Ctx.Provider>;
+  return <Ctx value={value()}>{props.children}</Ctx>;
 }

@@ -139,8 +139,10 @@ describe('DataTable selection: a row the reader may not act on', () => {
       });
       return done;
     });
+    solid.flush();
     expect(dropped).toEqual([]);
     setRefused(['r2']);
+    solid.flush();
     expect(dropped).toEqual([{ kind: 'keys', keys: ['r1'] }]);
     dispose();
     clearSolidRuntime();
@@ -149,8 +151,12 @@ describe('DataTable selection: a row the reader may not act on', () => {
   test('a mounted table whose predicate is replaced loses the box, with no onChange to prune it', async () => {
     const solid = await browserSolid();
     setSolidRuntime(runtimeOf(solid));
-    const [canSelect, setCanSelect] = solid.createSignal<(row: Row) => boolean>(() => true);
+    // Boxed: a Solid 2 signal never holds a function — it would read one as a compute or updater.
+    const [canSelect, setCanSelect] = solid.createSignal<{ readonly test: (row: Row) => boolean }>({
+      test: () => true,
+    });
     const row = ROWS[1] as Row;
+    let cell: () => RenderNode | null = () => null;
     const dispose = solid.createRoot((done) => {
       const controls = selectionControls<Row>(
         () => ({
@@ -158,22 +164,24 @@ describe('DataTable selection: a row the reader may not act on', () => {
           label: (item: Row): string => item.name,
           value: NO_SELECTION,
           get selectable() {
-            return canSelect();
+            return canSelect().test;
           },
         }),
         () => ROWS.map((item) => ({ key: item.id, item })),
         () => true,
       );
       // What the cell holds: a thunk, read again whenever its memo says the answer changed.
-      const cell = controls.box(() => row, row.id) as unknown as () => RenderNode | null;
-      expect(cell()?.props['value']).toBe('r2');
-      setCanSelect(() => (item: Row) => item.id !== 'r2');
-      // The old box would still post r2 in the form: it is gone, not merely unticked.
-      expect(cell()).toBeNull();
-      setCanSelect(() => () => true);
-      expect(cell()?.props['value']).toBe('r2');
+      cell = controls.box(() => row, row.id) as unknown as () => RenderNode | null;
       return done;
     });
+    expect(cell()?.props['value']).toBe('r2');
+    setCanSelect({ test: (item: Row) => item.id !== 'r2' });
+    solid.flush();
+    // The old box would still post r2 in the form: it is gone, not merely unticked.
+    expect(cell()).toBeNull();
+    setCanSelect({ test: () => true });
+    solid.flush();
+    expect(cell()?.props['value']).toBe('r2');
     dispose();
     clearSolidRuntime();
   });

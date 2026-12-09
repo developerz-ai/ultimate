@@ -1,8 +1,8 @@
 // Formats through @ultimat3/money using the locale and currency from context —
 // never a process-wide default, never a float, never a hardcoded symbol.
 
+import type { JSX } from '@solidjs/web';
 import type { FormatMoneyOptions, Money as MoneyValue } from '@ultimat3/money';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { useUi } from '../theme/context';
 import styles from './Money.module.scss';

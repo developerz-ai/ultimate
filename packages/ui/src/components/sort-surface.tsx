@@ -2,7 +2,7 @@
 // node), a handle button carrying the keyboard and pointer gesture, and — with scripting off — a
 // real form per row. One module, so the two components cannot drift on the gesture.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { announce } from '../a11y';
 import { cx } from '../cx';
 import { type SortController, type SortSpeech, sortController } from '../drag/sort-controller';
@@ -61,7 +61,12 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
   const rt = solid();
   const [enhanced, setEnhanced] = rt.createSignal(false);
   // Effects never run on the server, so the no-script form is what the document carries.
-  rt.createEffect(() => setEnhanced(true));
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(true);
+    },
+  );
   const labelOf = (id: string): string =>
     input.groups().find((group) => group.id === id)?.label ?? id;
   const controller: SortController<T> = sortController(rt, {
@@ -219,8 +224,7 @@ export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
   // removes a row it no longer lists with `node.remove()` — and when the destination list ran
   // first, that detached the card it had just received. One pass only ever moves a node. A server
   // render has no effects and writes the rows as children above.
-  rt.createEffect(() => {
-    const nodes = groupNodes();
+  rt.createEffect(groupNodes, (nodes) => {
     for (const [id, list] of geometry.lists()) placeRows(list, nodes.get(id) ?? []);
   });
 

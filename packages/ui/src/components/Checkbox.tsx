@@ -1,7 +1,7 @@
 // Native checkbox with a token-drawn indicator. The label element wraps the
 // input, so the whole row is a hit target without a manual `for`/`id` pairing.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './Checkbox.module.scss';

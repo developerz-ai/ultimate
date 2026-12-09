@@ -2,7 +2,7 @@
 // never resolves children: the wrapper is what animates, and what stays in the document while it
 // exits. The rule is `presence-view.ts`; this file is markup on ui's own Solid runtime.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { solid } from '../theme/solid-adapter';
 import type { DurationName, EasingName, SpringName } from '../tokens/tokens';
 import { animate, type MotionFrame, type MotionHandle } from './animate';
@@ -67,7 +67,12 @@ export function Presence<T>(props: PresenceProps<T>): JSX.Element {
   });
   setState(view.state());
 
-  rt.createEffect(() => view.set(props.when));
+  rt.createEffect(
+    () => props.when,
+    (when) => {
+      view.set(when);
+    },
+  );
   rt.onCleanup(() => view.dispose());
 
   // The enter starts HERE, on the wrapper just built — never from the effect that flipped `when`,

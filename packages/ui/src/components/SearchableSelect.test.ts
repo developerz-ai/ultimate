@@ -15,19 +15,13 @@ import {
   renderNodes,
   withAttr,
 } from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { FakeElement, installFakeDom, keydown } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { COMBOBOX_LIMIT } from './combobox-filter';
 import { SearchableSelect } from './SearchableSelect';
 import type { SearchableOption } from './searchable-select-view';
 import { checkOptions, searchableView } from './searchable-select-view';
-
-type Solid = typeof import('solid-js');
-
-async function browserSolid(): Promise<Solid> {
-  const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
-}
 
 const ZONES: readonly SearchableOption[] = [
   { value: 'Europe/Berlin', label: 'Berlin', group: 'Europe' },
@@ -86,25 +80,14 @@ describe('SearchableSelect under a real Solid runtime', () => {
   });
   afterEach(clearSolidRuntime);
 
+  /** An event, then the flush that lands its writes — a browser runs each event as its own task. */
+  const act = (...args: Parameters<typeof fire>): void => {
+    fire(...args);
+    solid.flush();
+  };
+
   const mount = (props: Record<string, unknown>, focusSelect = false) => {
-    const {
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    } = solid;
-    setSolidRuntime({
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    });
+    setSolidRuntime(runtimeOf(solid));
     const field = new FakeElement('input');
     const form = new FakeElement('form');
     const focused: string[] = [];
@@ -126,6 +109,8 @@ describe('SearchableSelect under a real Solid runtime', () => {
         // The ref the first render hands out is the select's — attached before the effect runs.
         attachRef(one(byTag(nodesOf(output), 'select'), '<select>'), selectElement);
       });
+      // Solid 2 runs the swap's effect at the flush after the build — with the page still there.
+      solid.flush();
     } finally {
       dom.restore();
     }
@@ -150,10 +135,10 @@ describe('SearchableSelect under a real Solid runtime', () => {
 
   test('typing a non-option then blurring posts the previous value, never the text', () => {
     const view = mount({ name: 'tz', options: ZONES, value: 'Europe/Berlin' });
-    fire(view.combobox(), 'onInput', { currentTarget: { value: 'Atlantis' } });
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'Atlantis' } });
     expect(view.combobox().props['value']).toBe('Atlantis');
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Berlin']]);
-    fire(view.combobox(), 'onBlur', {});
+    act(view.combobox(), 'onBlur', {});
     expect(view.combobox().props['value']).toBe('Berlin');
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Berlin']]);
     view.dispose();
@@ -162,14 +147,14 @@ describe('SearchableSelect under a real Solid runtime', () => {
   test('typing, arrows and Enter pick by value; the label shows, the value posts', () => {
     const changes: string[] = [];
     const view = mount({ name: 'tz', options: ZONES, onChange: (v: string) => changes.push(v) });
-    fire(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
     expect(view.combobox().props['aria-expanded']).toBe('true');
     const active = view.combobox().props['aria-activedescendant'];
     expect(
       one(withAttr(view.nodes(), 'id', String(active)), 'active row').props['data-value'],
     ).toBe('Europe/Zurich');
     const enter = keydown('Enter');
-    fire(view.combobox(), 'onKeyDown', enter);
+    act(view.combobox(), 'onKeyDown', enter);
     expect(enter.defaultPrevented).toBe(true);
     expect(changes).toEqual(['Europe/Zurich']);
     expect(view.combobox().props['value']).toBe('Zürich');
@@ -180,19 +165,19 @@ describe('SearchableSelect under a real Solid runtime', () => {
 
   test('Tab closes without picking; Backspace on an empty query drops the newest chip', () => {
     const view = mount({ name: 'tz', options: ZONES, multiple: true, value: ['Europe/Berlin'] });
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
-    fire(view.combobox(), 'onKeyDown', keydown('Tab'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('Tab'));
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Berlin']]);
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
-    fire(view.combobox(), 'onKeyDown', keydown('Enter'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('Enter'));
     expect(posted(view.nodes())).toEqual([
       ['tz', 'Europe/Berlin'],
       ['tz', 'Europe/Zurich'],
     ]);
-    fire(view.combobox(), 'onKeyDown', keydown('Escape'));
-    fire(view.combobox(), 'onKeyDown', keydown('Backspace'));
+    act(view.combobox(), 'onKeyDown', keydown('Escape'));
+    act(view.combobox(), 'onKeyDown', keydown('Backspace'));
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Berlin']]);
     view.dispose();
   });
@@ -200,10 +185,11 @@ describe('SearchableSelect under a real Solid runtime', () => {
   test('form.reset restores the value the control was rendered with', async () => {
     const view = mount({ name: 'tz', options: ZONES, value: 'Europe/Berlin' });
     await Promise.resolve();
-    fire(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
-    fire(view.combobox(), 'onKeyDown', keydown('Enter'));
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'york' } });
+    act(view.combobox(), 'onKeyDown', keydown('Enter'));
     expect(posted(view.nodes())).toEqual([['tz', 'America/New_York']]);
     view.form.dispatch('reset', {});
+    solid.flush();
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Berlin']]);
     view.dispose();
   });
@@ -212,10 +198,10 @@ describe('SearchableSelect under a real Solid runtime', () => {
     const view = mount({ name: 'tz', options: ZONES, required: true });
     await Promise.resolve();
     expect(view.validity.at(-1)).not.toBe('');
-    fire(view.combobox(), 'onInput', { currentTarget: { value: 'Atlantis' } });
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'Atlantis' } });
     expect(view.validity.at(-1)).not.toBe('');
-    fire(view.combobox(), 'onInput', { currentTarget: { value: 'ber' } });
-    fire(view.combobox(), 'onKeyDown', keydown('Enter'));
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'ber' } });
+    act(view.combobox(), 'onKeyDown', keydown('Enter'));
     expect(view.validity.at(-1)).toBe('');
     view.dispose();
   });
@@ -228,7 +214,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
     const listbox = (): RenderNode => one(withAttr(view.nodes(), 'role', 'listbox'), 'listbox');
     // Closed it is `hidden`, out of the tree: nothing to name, and no id is minted for it.
     expect(listbox().props['aria-labelledby']).toBeUndefined();
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
     const ids = String(listbox().props['aria-labelledby']).split(' ');
     expect(ids[0]).toBe('tz-label');
     expect(ids[1]).toBe(label.getAttribute('id') ?? expect.unreachable('the bare label got no id'));
@@ -239,7 +225,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
     const view = mount({ name: 'tz', options: ZONES, 'aria-label': 'Time zone' });
     const label = new FakeElement('label');
     Object.assign(view.field, { labels: [label] });
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
     const listbox = one(withAttr(view.nodes(), 'role', 'listbox'), 'listbox');
     expect(listbox.props['aria-label']).toBe('Time zone');
     expect(listbox.props['aria-labelledby']).toBeUndefined();
@@ -250,7 +236,7 @@ describe('SearchableSelect under a real Solid runtime', () => {
   test('an option is named by its label alone; its description describes it', () => {
     const options = [{ value: 'utc', label: 'UTC', description: 'Coordinated Universal Time' }];
     const view = mount({ name: 'tz', options, 'aria-label': 'Zone' });
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
     const option = one(withAttr(view.nodes(), 'role', 'option'), 'option');
     const label = one(withAttr(view.nodes(), 'id', String(option.props['aria-labelledby'])), 'l');
     const description = one(
@@ -287,14 +273,14 @@ describe('SearchableSelect under a real Solid runtime', () => {
 
     const view = mount({ name: 'tz', options });
     reads.group = 0;
-    fire(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
     // The re-render reads the view for the rows, the status text and its class; the keys read it
     // for the active row. Unmemoised, each of those was its own O(n) pass.
     view.nodes();
     expect(reads.group).toBe(pass);
 
     reads.group = 0;
-    fire(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
+    act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));
     view.nodes();
     expect(reads.group).toBe(0);
     view.dispose();

@@ -17,10 +17,10 @@ import {
   withAttr,
 } from '@ultimat3/core/render-nodes';
 import { FRAMEWORK_CATALOG } from '@ultimat3/i18n';
+import { manualRuntime } from '../browser-fake-fixture';
 import { FakeElement } from '../fake-dom-fixture';
 import { UI_KEYS } from '../i18n-keys';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import type { SolidContext } from '../theme/solid-adapter';
 import { Alert } from './Alert';
 import { AppShell } from './AppShell';
 import { Field } from './Field';
@@ -43,32 +43,9 @@ const uiString = (key: string): string => FRAMEWORK_CATALOG[key] ?? `no catalog 
  * behaves the way Solid does in the one way the component depends on: effects run after the tree.
  */
 function formRuntime(): { flush(): void; restore(): void } {
-  const effects: (() => void)[] = [];
-  setSolidRuntime({
-    createContext: <T>(defaultValue: T): SolidContext<T> => ({
-      id: Symbol('test.context'),
-      defaultValue,
-      Provider: (props: { children?: unknown }) => props.children as never,
-    }),
-    useContext: <T>(context: SolidContext<T>): T => context.defaultValue,
-    createSignal: <T>(value: T) => {
-      let current = value;
-      const set = (next: T): void => {
-        current = next;
-      };
-      return [(): T => current, set] as [() => T, (next: T) => void];
-    },
-    createMemo: <T>(fn: () => T) => fn,
-    createEffect: (fn: () => void): void => void effects.push(fn),
-    onCleanup: (): void => undefined,
-    createRoot: <T>(fn: (dispose: () => void) => T): T => fn(() => {}),
-  });
-  return {
-    flush: () => {
-      for (const effect of effects) effect();
-    },
-    restore: clearSolidRuntime,
-  };
+  const fake = manualRuntime();
+  setSolidRuntime(fake.runtime);
+  return { flush: fake.flush, restore: clearSolidRuntime };
 }
 
 describe('the page chrome', () => {

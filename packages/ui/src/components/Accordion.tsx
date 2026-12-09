@@ -2,7 +2,7 @@
 // `aria-expanded` are the browser's, so the component works with JavaScript disabled and
 // there is no open-state to hydrate. `exclusive` is the native `name` group, not a listener.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { iconChevronDown } from '../icons/glyphs/chevron-down';

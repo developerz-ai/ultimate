@@ -2,7 +2,7 @@
 // button naming what it removes. Split from `SearchableSelect.tsx` by the 200-line target; it owns
 // no state — every removal is the parent's `onRemove`, so a chip and the posted inputs agree.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import styles from './SearchableSelect.module.scss';

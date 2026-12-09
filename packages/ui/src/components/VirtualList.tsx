@@ -2,8 +2,8 @@
 // below by what is not drawn. Server-rendered, and with scripting off, every row renders — the
 // document carries the whole list. The arithmetic is `virtual-list-view.ts`; this file is wiring.
 
+import type { JSX } from '@solidjs/web';
 import { finiteCount, finiteOption } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { invalidValueError } from '../errors';
 import { UI_KEYS } from '../i18n-keys';
@@ -172,46 +172,50 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
     setBehind(props.follow === true && !atEnd);
   };
 
-  rt.createEffect(() => {
-    if (box === undefined) return;
-    const target = box;
-    observer = createVirtualListObserver(target, (sizes) => {
-      let changed = false;
-      for (const [key, size] of sizes.rows) {
-        if (heights.get(key) !== size) {
-          heights.set(key, size);
-          changed = true;
+  rt.createEffect(
+    () => undefined,
+    () => {
+      if (box === undefined) return;
+      const target = box;
+      observer = createVirtualListObserver(target, (sizes) => {
+        let changed = false;
+        for (const [key, size] of sizes.rows) {
+          if (heights.get(key) !== size) {
+            heights.set(key, size);
+            changed = true;
+          }
         }
-      }
-      if (sizes.viewport !== undefined) setViewport(sizes.viewport);
-      if (changed) setMeasured(measured() + 1);
-    });
-    for (const element of mounted) observer?.observe(element);
-    setViewport(target.clientHeight);
-    rt.onCleanup(() => observer?.disconnect());
-  });
+        if (sizes.viewport !== undefined) setViewport(sizes.viewport);
+        if (changed) setMeasured(measured() + 1);
+      });
+      for (const element of mounted) observer?.observe(element);
+      setViewport(target.clientHeight);
+      return () => observer?.disconnect();
+    },
+  );
 
   // After every layout change AND every move of the drawn range: follow the end if the reader is
   // there, otherwise put the row they were reading back where it was. The range moves on its own
   // (the box measured, a scroll settled), and each move swaps drawn rows for estimated padding:
   // rows measured 31 px against a 48 px estimate left a follower 52 px short, which the hysteresis
   // then read as scrolled away. The platform's `overflow-anchor` is off; this is the one rule.
-  rt.createEffect(() => {
-    const { keys, offsets } = layout();
-    range();
-    if (box === undefined) return;
-    if (props.follow === true && atEnd) {
-      box.scrollTop = box.scrollHeight;
-    } else if (anchor !== undefined) {
-      const drawn = domRowOffset(box, mounted, anchor.key);
-      const delta =
-        drawn === undefined
-          ? targetTop(keys, offsets, box.clientHeight) - box.scrollTop
-          : anchorCorrection(anchor, drawn);
-      if (Math.abs(delta) >= 1) box.scrollTop += delta;
-    }
-    settle();
-  });
+  rt.createEffect(
+    () => ({ drawn: layout(), range: range(), follow: props.follow === true }),
+    ({ drawn: { keys, offsets }, follow }) => {
+      if (box === undefined) return;
+      if (follow && atEnd) {
+        box.scrollTop = box.scrollHeight;
+      } else if (anchor !== undefined) {
+        const drawn = domRowOffset(box, mounted, anchor.key);
+        const delta =
+          drawn === undefined
+            ? targetTop(keys, offsets, box.clientHeight) - box.scrollTop
+            : anchorCorrection(anchor, drawn);
+        if (Math.abs(delta) >= 1) box.scrollTop += delta;
+      }
+      settle();
+    },
+  );
 
   const toEnd = (): void => {
     box?.scrollTo({ top: box.scrollHeight, behavior: scrollBehavior() });

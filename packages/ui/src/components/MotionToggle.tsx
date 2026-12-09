@@ -2,7 +2,7 @@
 // CSS through `html[data-motion="paused"]` (`_motion.scss`), scripts through `motionAllowed()`.
 // The choice is remembered; its label names what a press will do.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { browserMotionHost, setMotionPaused, storedMotionPaused } from '../motion/motion-gate';
@@ -20,14 +20,17 @@ export function MotionToggle(props: MotionToggleProps): JSX.Element {
   // Moving until the effect reads the page: the server cannot know a stored choice.
   const [paused, setPaused] = rt.createSignal(false);
 
-  rt.createEffect(() => {
-    const host = browserMotionHost();
-    if (host === null) return;
-    if (storedMotionPaused() && !host.paused()) setMotionPaused(true);
-    setPaused(host.paused());
-    // A second toggle on the page, or a script, stays in step with this one.
-    rt.onCleanup(host.watch(() => setPaused(host.paused())));
-  });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      const host = browserMotionHost();
+      if (host === null) return;
+      if (storedMotionPaused() && !host.paused()) setMotionPaused(true);
+      setPaused(host.paused());
+      // A second toggle on the page, or a script, stays in step with this one.
+      return host.watch(() => setPaused(host.paused()));
+    },
+  );
 
   return (
     <button

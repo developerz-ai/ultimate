@@ -2,7 +2,7 @@
 // `<details>` whose `<summary>` opens it, a leaf is a link — no script at all. Select mode is the
 // APG tree item, which only an island drives; its state arrives as accessors from `Tree`.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
@@ -79,6 +79,7 @@ export function TreeSelectNode(props: TreeSelectNodeProps): JSX.Element {
   const branch = (): boolean => props.state(id)?.branch === true;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the tree's one keydown handler sits on `Tree`'s root
+    // biome-ignore lint/a11y/useFocusableInteractive: it IS focusable — `tabindex` below, the roving stop; Biome reads only React's `tabIndex`, which Solid 2 refuses
     <li
       class={styles['item']}
       role="treeitem"
@@ -92,7 +93,7 @@ export function TreeSelectNode(props: TreeSelectNodeProps): JSX.Element {
       aria-selected={ariaBool(props.selected === id)}
       aria-disabled={props.node.disabled === true ? 'true' : undefined}
       aria-busy={ariaBool(props.isLoading(id) ? true : undefined)}
-      tabIndex={props.isStop(id) ? 0 : -1}
+      tabindex={props.isStop(id) ? 0 : -1}
       onClick={(event: MouseEvent) => {
         // The click lands on the innermost item only: a parent hearing its child's click would
         // toggle itself shut under the reader's pointer.

@@ -3,7 +3,7 @@
 // 1-2-5 value axis, HTML axis labels (text inside a viewBox scales to a speck on a phone), a
 // legend, and a hidden data table. Every series has its own dash and marker, never colour alone.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

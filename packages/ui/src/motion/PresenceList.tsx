@@ -2,7 +2,7 @@
 // leaves the document only after. Each item owns its wrapper element and its own root; the rule
 // is `presence-list-view.ts`, this file is markup on ui's own Solid runtime.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { type Accessor, solid } from '../theme/solid-adapter';
 import type { DurationName, EasingName, SpringName } from '../tokens/tokens';
 import { animate, type MotionFrame } from './animate';
@@ -57,7 +57,12 @@ export function PresenceList<T>(props: PresenceListProps<T>): JSX.Element {
     { appear: props.appear },
   );
   rows.update(props.each);
-  rt.createEffect(() => rows.update(props.each));
+  rt.createEffect(
+    () => props.each,
+    (each) => {
+      rows.update(each);
+    },
+  );
   rt.onCleanup(() => rows.dispose());
 
   return (

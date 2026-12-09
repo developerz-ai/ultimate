@@ -1,7 +1,7 @@
 // A rule. Always an explicit `role="separator"` with an orientation; pass `label`
 // to render a captioned separator, which is what a settings group actually needs.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Divider.module.scss';
 

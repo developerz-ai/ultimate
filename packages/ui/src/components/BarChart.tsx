@@ -3,7 +3,7 @@
 // a drawn zero line, a gap is no bar. No charting library: `<rect>` bars cost nothing to hydrate,
 // so the server-rendered shell IS the chart. It stands in a `ChartFrame`: legend, hidden table.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

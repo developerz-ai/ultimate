@@ -2,7 +2,7 @@
 // step it, Home and End go to the bounds, a pointer drags it, Esc mid-drag restores. Below `md` the
 // panes stack and the separator is gone: no gesture on a phone. Storage is the caller's.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { bindPointerDrag } from '../drag/pointer-drag';
 import { UI_KEYS } from '../i18n-keys';

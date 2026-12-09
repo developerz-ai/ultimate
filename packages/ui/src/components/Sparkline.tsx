@@ -3,7 +3,7 @@
 // in a chart library as the cautionary example, and this file IS that sparkline written the way
 // the docs say to. Signed through zero; the path and the area come from `sparkline-view.ts`.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Sparkline.module.scss';
 import {

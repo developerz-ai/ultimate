@@ -228,6 +228,9 @@ describe('Tabs as links, under a real Solid runtime', () => {
       expect(all.props['aria-current']).toBe('page');
       expect(mine.props['aria-current']).toBeUndefined();
     });
+    // Solid 2 runs effects at the flush after the tree is built, never inside the build.
+    expect(scrolled).toEqual([]);
+    solid.flush();
     expect(scrolled).toEqual([{ block: 'nearest', inline: 'nearest' }]);
     dispose();
   });

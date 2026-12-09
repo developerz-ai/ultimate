@@ -1,7 +1,7 @@
 // The "nothing here yet" surface. Title and description arrive as already
 // translated strings; the action slot takes a Button so there is one CTA shape.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

@@ -122,7 +122,7 @@ decided — `<AsyncRegion>` renders it, `<DataTable>` calls it, and an app's own
 
 ```tsx
 import { AsyncRegion, asyncStateOf, EmptyState } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 declare const posts: { loading: boolean; error: unknown; latest: readonly string[] | undefined };
 declare const t: (key: string) => string;
@@ -308,7 +308,7 @@ import {
   Section,
   Toolbar,
 } from '@ultimat3/ui';
-import { type JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 interface Order { readonly id: string }
 declare const nav: JSX.Element;
@@ -643,7 +643,7 @@ so the list is right on the first paint and after a form round-trip, not only on
 
 ```tsx
 import { Link, listUrl, Pagination } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 
 interface PostsFooterProps {
   /** The page's own URL: the route hands it to `Page`. */
@@ -766,7 +766,7 @@ to render on the server.**
 | | Server render | Client render |
 |---|---|---|
 | The renderer | `@ultimat3/render`'s inert JSX factory — a component is a plain function, called once | Solid, with a reactive graph |
-| The runtime | `INERT_SOLID_RUNTIME`, handed out automatically: signals hold, memos recompute on read, effects never run | the real one, registered once: `setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot })`, seven named imports from `'solid-js'` — never `import * as`, which keeps every export of solid-js in the chunk (14.8 kB minified, measured) |
+| The runtime | `INERT_SOLID_RUNTIME`, handed out automatically: signals hold, memos recompute on read, effects never run | the real one, registered once: `setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner })`, nine named imports from `'solid-js'` — never `import * as`, which keeps every export of solid-js in the chunk (108.8 kB minified, measured on Solid 2.0.5) |
 | Where `useUi()` reads | the request — `currentLocale()`, `currentTimeZone()`, `useI18n()` | `<UiProvider>`, through Solid's context |
 | `<UiProvider>` | **throws** `X_UI_RUNTIME_MISSING` | the one injection point |
 
@@ -803,17 +803,19 @@ import '../../shared/global'; // `shared/global.scss` is the app's one `@use '@u
 // A client entry — an island's `mount()`, or a hydrated app shell. In this order, once.
 import { catalogTranslator } from '@ultimat3/i18n';
 import { setSolidRuntime, UiProvider } from '@ultimat3/ui';
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import {
   createContext,
   createEffect,
   createMemo,
   createRoot,
   createSignal,
+  getOwner,
   onCleanup,
+  runWithOwner,
   useContext,
 } from 'solid-js';
-import { render } from 'solid-js/web';
+import { render } from '@solidjs/web';
 
 interface Props {
   readonly locale: string;
@@ -829,8 +831,9 @@ export function mount(el: HTMLElement, props: Props): () => void {
   // NOT `await import('solid-js')`: the chunk already carries Solid statically, so the await buys
   // no bytes and makes `mount` async — and the hydration runtime calls it synchronously.
   // NOT `import * as solidRuntime` either: a namespace handed to a function cannot be shaken, and
-  // it costs 14.8 kB of solid-js per island chunk that nothing calls. The seven picks are the
-  // whole contract; `createRoot` is what lets `DataTable` keep a row across a live update.
+  // it costs 108.8 kB of solid-js per island chunk that nothing calls. The nine picks are the
+  // whole contract; `createRoot` under `getOwner`/`runWithOwner` is what lets `DataTable` keep a
+  // row across a live update.
   setSolidRuntime({
     createContext,
     useContext,
@@ -839,6 +842,8 @@ export function mount(el: HTMLElement, props: Props): () => void {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   });
   el.textContent = ''; // Solid's `render` APPENDS; the server's shell would stay above this one.
   // Returned: the router disposes the island with it on navigation (X_ISLAND_DISPOSER_MISSING).

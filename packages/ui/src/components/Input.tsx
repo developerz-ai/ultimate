@@ -1,7 +1,7 @@
 // Single-line text control. No `type="number"` convenience wrapper: numeric
 // input uses `inputmode` + a text type so locale decimal separators survive.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './Input.module.scss';

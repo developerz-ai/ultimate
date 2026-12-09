@@ -6,15 +6,9 @@
 
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { attachRef, byTag, nodesOf, one } from '@ultimat3/core/render-nodes';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { Presence } from './Presence';
-
-type Solid = typeof import('solid-js');
-
-async function browserSolid(): Promise<Solid> {
-  const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
-}
 
 interface Played {
   readonly node: number;
@@ -47,28 +41,11 @@ describe('<Presence> under a real Solid runtime', () => {
   afterEach(clearSolidRuntime);
 
   test('each open animates the wrapper just built, never before it exists, never an old one', async () => {
-    const {
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    } = solid;
-    setSolidRuntime({
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    });
+    setSolidRuntime(runtimeOf(solid));
     const played: Played[] = [];
     let dispose = (): void => {};
-    const [when, setWhen] = createSignal(false);
-    const out = createRoot((done) => {
+    const [when, setWhen] = solid.createSignal(false);
+    const out = solid.createRoot((done) => {
       dispose = done;
       return Presence({
         get when() {
@@ -78,15 +55,21 @@ describe('<Presence> under a real Solid runtime', () => {
       });
     });
     const wrapper = () => one(byTag(nodesOf(out), 'div'), 'the Presence wrapper');
+    /** A write, then the flush Solid 2 lands it and runs the effect on. */
+    const show = (next: boolean): void => {
+      setWhen(next);
+      solid.flush();
+    };
+    solid.flush();
     try {
-      setWhen(true);
+      show(true);
       expect(played).toEqual([]); // the effect ran; no wrapper yet, so nothing may play
       attachRef(wrapper(), element(1, played));
       expect(played.map((p) => [p.node, p.fill])).toEqual([[1, 'backwards']]);
       played[0]?.finish();
       await settle();
 
-      setWhen(false);
+      show(false);
       expect(played.map((p) => [p.node, p.fill])).toEqual([
         [1, 'backwards'],
         [1, 'both'],
@@ -95,7 +78,7 @@ describe('<Presence> under a real Solid runtime', () => {
       await settle();
       expect(byTag(nodesOf(out), 'div')).toEqual([]);
 
-      setWhen(true);
+      show(true);
       expect(played.length).toBe(2); // the detached wrapper 1 is never animated again
       attachRef(wrapper(), element(2, played));
       expect(played.map((p) => p.node)).toEqual([1, 1, 2]);

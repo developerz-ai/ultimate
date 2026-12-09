@@ -104,8 +104,8 @@ describe('Tree select mode, wired', () => {
     const t = mount();
     t.key('docs', 'ArrowDown');
     expect(t.items.get('blog')?.focusCount).toBe(1);
-    expect(t.attr('blog', 'tabIndex')).toBe(0);
-    expect(t.attr('docs', 'tabIndex')).toBe(-1);
+    expect(t.attr('blog', 'tabindex')).toBe(0);
+    expect(t.attr('docs', 'tabindex')).toBe(-1);
     const right = t.key('docs', 'ArrowRight');
     expect(right.prevented).toBe(true);
     expect(t.attr('docs', 'aria-expanded')).toBe('true');
@@ -119,7 +119,7 @@ describe('Tree select mode, wired', () => {
     t.key('docs', 'b');
     expect(t.items.get('blog')?.focusCount).toBe(1);
     t.key('docs', 'z');
-    expect(t.attr('blog', 'tabIndex')).toBe(0);
+    expect(t.attr('blog', 'tabindex')).toBe(0);
   });
 
   test('a key on something that is not a tree item, or one no move answers, is left alone', () => {
@@ -129,7 +129,7 @@ describe('Tree select mode, wired', () => {
     fire(tree, 'onKeyDown', stray);
     const up = t.key('docs', 'ArrowUp');
     expect(up.prevented).toBe(false);
-    expect(t.attr('docs', 'tabIndex')).toBe(0);
+    expect(t.attr('docs', 'tabindex')).toBe(0);
   });
 
   test('a click activates the item clicked and stops there; a disabled item ignores it', () => {

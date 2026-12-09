@@ -2,6 +2,7 @@
 // code, cause, fix. Identical text in the CLI, the overlay, and `--json` is the
 // whole point of the error contract — this component must not paraphrase.
 
+import type { JSX } from '@solidjs/web';
 import {
   describeErrorCode,
   isUltimateError,
@@ -9,7 +10,6 @@ import {
   renderFixShellArg,
   stringField,
 } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

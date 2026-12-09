@@ -1,11 +1,11 @@
 // Locale picker. Option labels come from `Intl.DisplayNames` in each locale's own
 // language (endonyms), so the list needs no translation catalog of its own.
 
+import type { JSX } from '@solidjs/web';
 // Core's, never the i18n barrel's: that barrel installs the framework catalog at import, and this
 // component ships in browser chunks (issue #490). `localizePath` is what i18n's `localizedPath` is.
 import { localizePath } from '@ultimat3/core';
 import type { Locale } from '@ultimat3/i18n';
-import type { JSX } from 'solid-js';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';

@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
 import { byTag, nodesOf, one, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
 import { FRAMEWORK_CATALOG } from '@ultimat3/i18n';
+import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { UI_KEYS } from '../i18n-keys';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { BarChart } from './BarChart';
@@ -178,37 +179,17 @@ describe('Gauge and Meter', () => {
   });
 });
 
-type Solid = typeof import('solid-js');
-
 describe('keyed hits under a real Solid runtime', () => {
   let solid: Solid;
   beforeAll(async () => {
-    const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-    solid = (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
+    solid = await browserSolid();
   });
   afterEach(clearSolidRuntime);
 
   const hit = (id: string, x: string): ChartHit => ({ id, x, y: '50%', label: id, edge: 'middle' });
 
   test('a tick that shifts the window keeps every surviving point’s node', () => {
-    const {
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    } = solid;
-    setSolidRuntime({
-      createContext,
-      useContext,
-      createSignal,
-      createMemo,
-      createEffect,
-      onCleanup,
-      createRoot,
-    });
+    setSolidRuntime(runtimeOf(solid));
     const [hits, setHits] = solid.createSignal<readonly ChartHit[]>([
       hit('0:10:00', '0%'),
       hit('0:10:01', '50%'),
@@ -226,6 +207,7 @@ describe('keyed hits under a real Solid runtime', () => {
     const nodes = () => withAttr(nodesOf(output), 'role', 'img');
     const focused = nodes()[1];
     setHits([hit('0:10:01', '0%'), hit('0:10:02', '50%'), hit('0:10:03', '100%')]);
+    solid.flush();
     // The node the reader was on is the SAME node, now at the window's start — focus stays.
     expect(nodes()[0]).toBe(focused);
     expect(nodes().map((node) => node.props['data-hit'])).toEqual([

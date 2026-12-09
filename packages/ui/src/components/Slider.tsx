@@ -2,7 +2,7 @@
 // The platform owns the thumb, the keyboard and the touch; the paint is tokens (`accent-color`).
 // No thumb script — a kit without one sends an agent to a div. Rules: `slider-view.ts`.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { solid } from '../theme/solid-adapter';

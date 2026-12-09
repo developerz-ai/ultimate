@@ -2,7 +2,7 @@
 // promotes it to `role="img"` with a name. Paint is `currentColor` and the box is one
 // `em`, so an icon takes the tone and the type step of whatever it sits inside.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Icon.module.scss';
 import type { IconElement, IconGlyph } from './icon-glyph';

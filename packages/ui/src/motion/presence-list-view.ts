@@ -3,14 +3,17 @@
 // place while it exits and disposed only after; a key back mid-exit reverses from where it is.
 
 import { invalidValueError } from '../errors';
-import type { Accessor, Setter } from '../theme/solid-adapter';
+import type { Accessor, Setter, SignalValue, SolidRuntime } from '../theme/solid-adapter';
 import type { MotionHandle } from './animate';
 
-/** The slice of Solid the rule needs; `createRoot` gives each row an owner of its own. */
-export interface PresenceRowsRuntime {
-  createSignal<T>(value: T): [Accessor<T>, Setter<T>];
-  createRoot<T>(fn: (dispose: () => void) => T): T;
-}
+/**
+ * The slice of Solid the rule needs; `createRoot` gives each row an owner of its own, made under
+ * the owner `presenceRows` was called in, so an effect re-running `update` never disposes a row.
+ */
+export type PresenceRowsRuntime = Pick<
+  SolidRuntime,
+  'createSignal' | 'createRoot' | 'getOwner' | 'runWithOwner'
+>;
 
 interface Row<Item, Node> {
   item: Item;
@@ -64,6 +67,7 @@ export function presenceRows<Item, Node>(
   let order: string[] = [];
   let first = true;
   let disposed = false;
+  const owner = runtime.getOwner();
 
   const draw = (): void => render(order.map((key) => (rows.get(key) as Row<Item, Node>).node));
   const start = (row: Row<Item, Node>, kind: 'enter' | 'exit', key: string): void => {
@@ -86,27 +90,33 @@ export function presenceRows<Item, Node>(
     });
   };
   const create = (item: Item, key: string): Row<Item, Node> =>
-    runtime.createRoot((dispose) => {
-      const [current, set] = runtime.createSignal(item);
-      const row = {
-        item,
-        set,
-        dispose,
-        el: undefined,
-        leaving: false,
-        run: null,
-        kind: 'enter',
-      } as Omit<Row<Item, Node>, 'node'> & { node?: Node };
-      try {
-        row.node = build(current, key, (el) => {
-          row.el = el;
+    runtime.runWithOwner(owner, () =>
+      runtime.createRoot((dispose) => {
+        // An item is data, never a function: Solid 2 would read a function as a compute or updater.
+        // `ownedWrite`: `update` sets it from the effect that hands the list over.
+        const [current, set] = runtime.createSignal<Item>(item as SignalValue<Item>, {
+          ownedWrite: true,
         });
-      } catch (error) {
-        dispose();
-        throw error;
-      }
-      return row as Row<Item, Node>;
-    });
+        const row = {
+          item,
+          set,
+          dispose,
+          el: undefined,
+          leaving: false,
+          run: null,
+          kind: 'enter',
+        } as Omit<Row<Item, Node>, 'node'> & { node?: Node };
+        try {
+          row.node = build(current, key, (el) => {
+            row.el = el;
+          });
+        } catch (error) {
+          dispose();
+          throw error;
+        }
+        return row as Row<Item, Node>;
+      }),
+    );
 
   return {
     update(items) {
@@ -128,7 +138,7 @@ export function presenceRows<Item, Node>(
         }
         if (kept.item !== item) {
           kept.item = item;
-          kept.set(item);
+          kept.set(item as SignalValue<Item>);
         }
         if (kept.leaving) {
           kept.leaving = false;

@@ -3,7 +3,7 @@
 // Link mode (`hrefFor`, no `onChange`) is a `<nav>` of links with `aria-current`, never
 // `role="tab"`: ARIA tabs promise panels on this page, and a link tab's panel is the next page.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool, rovingTabindex, useId } from '../a11y';
 import { cx } from '../cx';
 import { invalidValueError } from '../errors';
@@ -68,11 +68,14 @@ function LinkTabs(props: TabsLinkProps): JSX.Element {
   const rt = solid();
   let current: HTMLAnchorElement | undefined;
   // A strip wider than a phone scrolls in its own box; the current tab is brought into it.
-  rt.createEffect(() => {
-    if (current !== undefined && typeof current.scrollIntoView === 'function') {
-      current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
-  });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      if (current !== undefined && typeof current.scrollIntoView === 'function') {
+        current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    },
+  );
   const href = (id: string): string | undefined => {
     const value: unknown = props.hrefFor(id);
     if (typeof value !== 'string') throw invalidValueError('Tabs hrefFor', value, 'a string URL');

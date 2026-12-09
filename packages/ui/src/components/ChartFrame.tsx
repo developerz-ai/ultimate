@@ -3,7 +3,7 @@
 // visually-hidden `<table>` of the same numbers — what a screen reader and a reader who cannot
 // tell the colours apart get instead of the picture. Server-rendered HTML: no island, no JS.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import type { Accessor } from '../theme/solid-adapter';
 import { solid } from '../theme/solid-adapter';

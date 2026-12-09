@@ -2,8 +2,8 @@
 // every day is a link (`hrefFor`), in select mode an APG grid with one tab stop. Inline on a
 // booking page, and what `DatePicker`/`DateRangePicker` open. Rules: `calendar-view.ts`.
 
+import type { JSX } from '@solidjs/web';
 import { addPlainMonths, now, type PlainDate, plainDateIn } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -131,7 +131,7 @@ export function Calendar(props: CalendarProps): JSX.Element {
           class={styles['day']}
           data-date={day.date}
           aria-label={dayLabel(day.date, ui.locale)}
-          tabIndex={stop() === day.date ? 0 : -1}
+          tabindex={stop() === day.date ? 0 : -1}
           disabled={day.disabled}
           onClick={() => {
             setFocused(day.date);

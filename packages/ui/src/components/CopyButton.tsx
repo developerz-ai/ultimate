@@ -3,7 +3,7 @@
 // additive client behaviour, so with scripting off the button is there and does nothing, which
 // is what a clipboard needs a script for anyway.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { announce } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

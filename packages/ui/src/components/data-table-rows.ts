@@ -4,18 +4,18 @@
 
 import { renderCauseValue } from '@ultimat3/core';
 import { UI_ERROR_CODES, UiError } from '../errors';
-import type { Accessor, Setter } from '../theme/solid-adapter';
+import type { Accessor, Setter, SignalValue, SolidRuntime } from '../theme/solid-adapter';
 
 /**
- * The slice of Solid the rule needs. `createRoot` is the load-bearing one: a row built inside the
- * body's computation is OWNED by it, and Solid disposes what a computation owns each time it
- * re-runs — so a kept node would keep its markup and lose every binding inside it on the next tick.
+ * The slice of Solid the rule needs. `createRoot` under the BODY's owner is the load-bearing pair:
+ * a row built inside the body's computation is owned by it, and Solid disposes what a computation
+ * owns each time it re-runs — so a kept node would keep its markup and lose every binding inside
+ * it on the next tick. Solid 2 links even a root to the owner it is made in, hence `runWithOwner`.
  */
-export interface KeyedRowsRuntime {
-  createSignal<T>(value: T): [Accessor<T>, Setter<T>];
-  createRoot<T>(fn: (dispose: () => void) => T): T;
-  onCleanup(fn: () => void): void;
-}
+export type KeyedRowsRuntime = Pick<
+  SolidRuntime,
+  'createSignal' | 'createRoot' | 'onCleanup' | 'getOwner' | 'runWithOwner'
+>;
 
 interface Cell<Row, Node> {
   /** The object last seen under this key, held plainly: comparing it must not subscribe the body. */
@@ -46,6 +46,7 @@ export function keyedRows<Row, Node>(
   build: (row: Accessor<Row>, key: string) => Node,
 ): (rows: readonly Row[]) => Node[] {
   const cells = new Map<string, Cell<Row, Node>>();
+  const owner = runtime.getOwner();
   runtime.onCleanup(() => {
     for (const cell of cells.values()) cell.dispose();
     cells.clear();
@@ -56,20 +57,26 @@ export function keyedRows<Row, Node>(
     if (kept !== undefined) {
       if (kept.row !== row) {
         kept.row = row;
-        kept.set(row);
+        kept.set(row as SignalValue<Row>);
       }
       return kept;
     }
-    const made = runtime.createRoot((dispose) => {
-      const [current, set] = runtime.createSignal(row);
-      try {
-        return { row, set, node: build(current, key), dispose };
-      } catch (error) {
-        // Never cached, so never disposed by a later run: what the build made so far goes now.
-        dispose();
-        throw error;
-      }
-    });
+    const made = runtime.runWithOwner(owner, () =>
+      runtime.createRoot((dispose) => {
+        // A row is data, never a function: Solid 2 would read a function as a compute or
+        // updater. `ownedWrite`: the map that sets it runs inside the body's computation.
+        const [current, set] = runtime.createSignal<Row>(row as SignalValue<Row>, {
+          ownedWrite: true,
+        });
+        try {
+          return { row, set, node: build(current, key), dispose };
+        } catch (error) {
+          // Never cached, so never disposed by a later run: what the build made so far goes now.
+          dispose();
+          throw error;
+        }
+      }),
+    );
     cells.set(key, made);
     return made;
   };

@@ -2,7 +2,7 @@
 // the next page is one navigation away with scripting off. With script, a sentinel below the
 // list asks for that page before the reader reaches it, and the link's click is intercepted.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -40,30 +40,38 @@ export function InfiniteScroll(props: InfiniteScrollProps): JSX.Element {
   // Built once per mount; the observer reports into it and so does the `loading` edge below.
   const trigger = createLoadMoreTrigger(() => props.onLoadMore?.());
 
-  rt.createEffect(() => {
-    const onLoadMore = props.onLoadMore;
-    if (onLoadMore === undefined || sentinel === undefined) return;
-    // No observer means no enhancement — the link below is already the working control.
-    if (!props.hasMore || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        trigger.seen(
-          entries.some((entry) => entry.isIntersecting),
-          props.loading === true,
-        );
-      },
-      { rootMargin: props.rootMargin ?? ROOT_MARGIN },
-    );
-    observer.observe(sentinel);
-    rt.onCleanup(() => observer.disconnect());
-  });
+  rt.createEffect(
+    () => ({
+      wired: props.onLoadMore !== undefined,
+      hasMore: props.hasMore,
+      rootMargin: props.rootMargin ?? ROOT_MARGIN,
+    }),
+    ({ wired, hasMore, rootMargin }) => {
+      if (!wired || sentinel === undefined) return;
+      // No observer means no enhancement — the link below is already the working control.
+      if (!hasMore || typeof IntersectionObserver === 'undefined') return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          trigger.seen(
+            entries.some((entry) => entry.isIntersecting),
+            props.loading === true,
+          );
+        },
+        { rootMargin },
+      );
+      observer.observe(sentinel);
+      return () => observer.disconnect();
+    },
+  );
 
   // A page that loaded without pushing the sentinel out of view gets no new intersection report,
   // so the loading edge re-asks — the list stalled here with its runway still showing.
-  rt.createEffect(() => {
-    const loading = props.loading === true;
-    if (props.hasMore) trigger.settled(loading);
-  });
+  rt.createEffect(
+    () => ({ loading: props.loading === true, hasMore: props.hasMore }),
+    ({ loading, hasMore }) => {
+      if (hasMore) trigger.settled(loading);
+    },
+  );
 
   const onClick = (event: MouseEvent): void => {
     if (props.onLoadMore === undefined) return;

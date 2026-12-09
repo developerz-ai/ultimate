@@ -23,7 +23,7 @@ const NODES: readonly TreeNode[] = [
 ];
 
 const tabStops = (nodes: ReturnType<typeof renderNodes>): unknown[] =>
-  withAttr(nodes, 'role', 'treeitem').map((node) => node.props['tabIndex']);
+  withAttr(nodes, 'role', 'treeitem').map((node) => node.props['tabindex']);
 
 describe('Tree', () => {
   test('select mode is one tab stop, on the selected node, with its ancestors open', () => {

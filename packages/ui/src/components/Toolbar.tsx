@@ -6,7 +6,7 @@
 // `tabindex`, and a search field at the inline start keeps its own arrow keys, so making the strip
 // a single stop would strand every control past it.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { focusableWithin, rovingTabindex } from '../a11y';
 import { cx } from '../cx';
 import { useUi } from '../theme/context';

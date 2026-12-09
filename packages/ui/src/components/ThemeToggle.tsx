@@ -2,7 +2,7 @@
 // clears the stored choice so the OS takes over again. All strings come from the
 // catalog, and the DOM work happens in theme.ts, never here.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
@@ -54,12 +54,14 @@ export function ThemeToggle(props: ThemeToggleProps): JSX.Element {
     setResolved(resolveTheme(current));
   };
 
-  rt.createEffect(() => {
-    if (props.env === undefined && typeof window === 'undefined') return;
-    sync();
-    const stop = watchOsTheme(env());
-    rt.onCleanup(stop);
-  });
+  rt.createEffect(
+    () => props.env,
+    (given) => {
+      if (given === undefined && typeof window === 'undefined') return;
+      sync();
+      return watchOsTheme(env());
+    },
+  );
 
   const apply = (next: ThemeChoice): void => {
     if (next === 'system') clearTheme(env());

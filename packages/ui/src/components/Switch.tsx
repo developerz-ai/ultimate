@@ -5,7 +5,7 @@
 // and an attribute mirroring it never updates on the no-JS path, where ARIA would then outrank the
 // truth and announce the switch stuck in whichever position it was rendered in.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Switch.module.scss';
 

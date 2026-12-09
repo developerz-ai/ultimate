@@ -4,8 +4,9 @@
 // pass on behaviour this file made up.
 
 import { assert } from '@ultimat3/core';
+import type { EffectFunction } from 'solid-js';
 import { INERT_SOLID_RUNTIME } from './theme/inert-runtime';
-import type { SolidRuntime } from './theme/solid-adapter';
+import type { SignalValue, SolidRuntime } from './theme/solid-adapter';
 
 /** Install `globals` on `globalThis`; the answer restores each name to what it was, or deletes it. */
 export function installGlobals(globals: Readonly<Record<string, unknown>>): () => void {
@@ -68,9 +69,10 @@ export function fakeFrames(): FakeFrames {
 }
 
 /**
- * The server's runtime with its two DOM-only verbs switched on: effects run once, at once, and
- * cleanups are collected for `unmount`. Signals and memos are the inert ones — a test reading a
- * getter after a write sees the write, which is all a single pass needs.
+ * The server's runtime with its two DOM-only verbs switched on: an effect's compute and apply run
+ * once, at once, and cleanups — `onCleanup`'s and the one an apply returns — are collected for
+ * `unmount`. Signals and memos are the inert ones — a test reading a getter after a write sees the
+ * write, which is all a single pass needs.
  */
 export function syncRuntime(): {
   readonly runtime: SolidRuntime;
@@ -85,8 +87,8 @@ export function syncRuntime(): {
   const signals: (() => unknown)[] = [];
   const runtime: SolidRuntime = {
     ...INERT_SOLID_RUNTIME,
-    createSignal: <T>(value: T) => {
-      const pair = INERT_SOLID_RUNTIME.createSignal(value);
+    createSignal: <T>(value: SignalValue<T>) => {
+      const pair = INERT_SOLID_RUNTIME.createSignal<T>(value);
       signals.push(pair[0]);
       return pair;
     },
@@ -94,7 +96,10 @@ export function syncRuntime(): {
       memos.push(fn);
       return fn;
     },
-    createEffect: (fn: () => void): void => fn(),
+    createEffect: <T>(compute: () => T, apply: EffectFunction<T, T>) => {
+      const cleanup = apply(compute());
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    },
     onCleanup: (fn: () => void): void => {
       cleanups.push(fn);
     },
@@ -109,6 +114,48 @@ export function syncRuntime(): {
   };
 }
 
+/**
+ * A runtime whose effects wait for the test, the way Solid's run after the tree is built:
+ * `flush()` runs every effect's compute and apply — again on every call, so an effect caught
+ * doing its work twice fails — and first calls the cleanup that effect's previous apply returned,
+ * as Solid does before a re-run. `cleanup()` is an unmount: every live cleanup, `onCleanup`'s too.
+ */
+export function manualRuntime(): {
+  readonly runtime: SolidRuntime;
+  readonly flush: () => void;
+  readonly cleanup: () => void;
+} {
+  const effects: (() => void)[] = [];
+  const cleanups: (() => void)[] = [];
+  const runtime: SolidRuntime = {
+    ...INERT_SOLID_RUNTIME,
+    createEffect: <T>(compute: () => T, apply: EffectFunction<T, T>) => {
+      let previous: (() => void) | undefined;
+      effects.push(() => {
+        previous?.();
+        const next = apply(compute());
+        previous = typeof next === 'function' ? next : undefined;
+      });
+      cleanups.push(() => {
+        previous?.();
+        previous = undefined;
+      });
+    },
+    onCleanup: (fn: () => void): void => {
+      cleanups.push(fn);
+    },
+  };
+  return {
+    runtime,
+    flush: () => {
+      for (const effect of effects) effect();
+    },
+    cleanup: () => {
+      for (const fn of cleanups.splice(0)) fn();
+    },
+  };
+}
+
 export type Solid = typeof import('solid-js');
 
 /** Solid's BROWSER build — the one an island runs — never the server build `bun` resolves. */
@@ -117,7 +164,7 @@ export async function browserSolid(): Promise<Solid> {
   return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
 }
 
-/** The seven functions the adapter takes, picked off a real Solid. */
+/** The nine functions the adapter takes, picked off a real Solid. */
 export function runtimeOf(solid: Solid): SolidRuntime {
   const {
     createContext,
@@ -127,6 +174,8 @@ export function runtimeOf(solid: Solid): SolidRuntime {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   } = solid;
   return {
     createContext,
@@ -136,5 +185,7 @@ export function runtimeOf(solid: Solid): SolidRuntime {
     createEffect,
     onCleanup,
     createRoot,
+    getOwner,
+    runWithOwner,
   };
 }

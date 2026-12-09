@@ -2,8 +2,8 @@
 // works with scripting off and on a phone. A fine pointer with a script also gets one calendar:
 // the first pick sets the start, the second completes the range. Rules: `date-range-view.ts`.
 
+import type { JSX } from '@solidjs/web';
 import type { PlainDate } from '@ultimat3/time';
-import type { JSX } from 'solid-js';
 import { ariaBool, useId } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';
@@ -57,9 +57,12 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
   let fromInput: HTMLInputElement | undefined;
   let toInput: HTMLInputElement | undefined;
 
-  rt.createEffect(() => {
-    setEnhanced(enhancesWithCalendar(typeof matchMedia === 'function' ? matchMedia : undefined));
-  });
+  rt.createEffect(
+    () => undefined,
+    () => {
+      setEnhanced(enhancesWithCalendar(typeof matchMedia === 'function' ? matchMedia : undefined));
+    },
+  );
 
   const commit = (next: DateRange): void => {
     setRange(next);

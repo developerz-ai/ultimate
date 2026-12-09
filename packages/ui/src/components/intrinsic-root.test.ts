@@ -14,8 +14,12 @@ const BINDING = /\b(?:const|let|var)\s+([A-Z]\w*)\s*(?::[^=;]+)?=\s*([^;]+)/g;
 /** `let Name;` / `let Name: T;` — declared now, assigned a value later. */
 const DECLARED = /\b(?:let|var)\s+([A-Z]\w*)\s*(?::[^=;]+)?;/g;
 
-/** A right-hand side that IS a component: an arrow or a function expression. */
-const FUNCTION_RHS = /^(?:async\s+)?(?:function\b|(?:\([^)]*\)|\w+)\s*(?::[^=]*)?=>)/;
+/**
+ * A right-hand side that IS a component: an arrow, a function expression, or a context — Solid 2's
+ * context is its own provider component (`<Ctx value={…}>`).
+ */
+const FUNCTION_RHS =
+  /^(?:async\s+)?(?:function\b|(?:\([^)]*\)|\w+)\s*(?::[^=]*)?=>|(?:\w+\.)?(?:uiContext|createContext)\()/;
 
 /**
  * The `{…}` binding patterns: on the left of a declaration's `=`, or a function's or an arrow's
@@ -78,7 +82,8 @@ describe('no ui component renders a runtime-chosen tag', () => {
     expect(runtimeTags('const Heading = headingTag(2);\n<Heading id={i} />')).toEqual(['Heading']);
     expect(runtimeTags("const T = l === undefined ? 'span' : h(l);\n<T>x</T>")).toEqual(['T']);
     expect(runtimeTags('const Row = (props: P) => <tr />;\n<Row />')).toEqual([]);
-    expect(runtimeTags('const Ctx = uiContext();\n<Ctx.Provider value={v} />')).toEqual([]);
+    expect(runtimeTags('const Ctx = uiContext();\n<Ctx value={v} />')).toEqual([]);
+    expect(runtimeTags('const Ctx = rt.createContext(1);\n<Ctx value={v} />')).toEqual([]);
     expect(runtimeTags("const Tag = props.as ?? 'div';\nswitch (Tag) {}")).toEqual([]);
     expect(runtimeTags('// never `const Tag = props.as; <Tag>`\nswitch (props.as) {}')).toEqual([]);
   });

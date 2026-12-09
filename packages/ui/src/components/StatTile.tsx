@@ -6,7 +6,7 @@
 // Intrinsic tags only: a runtime-chosen root (`const Tag = props.as ?? 'div'`) is called as a
 // component by the island build, so a linked tile is a second literal `<a>`, never a variable tag.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { Skeleton } from './Skeleton';
 import { Sparkline } from './Sparkline';

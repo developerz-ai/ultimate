@@ -3,7 +3,7 @@
 // build's Solid transform, which calls it and throws (#488, `intrinsic-root.test.ts`). PageHeader,
 // Section and Accordion all render through this, so the switch exists once.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { HeadingTag } from './heading-level';
 
 export interface HeadingNodeAttrs {

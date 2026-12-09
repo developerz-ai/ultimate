@@ -8,8 +8,8 @@
 // `ErrorState` (code, cause, fix: the developer's report) unless `failed` hands it to the app's own
 // screen for the person in front of it, who should never read a shell command.
 
+import type { JSX } from '@solidjs/web';
 import { type AsyncState, finiteCount } from '@ultimat3/core';
-import type { JSX } from 'solid-js';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './AsyncRegion.module.scss';

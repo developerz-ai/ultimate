@@ -1,7 +1,7 @@
 // Surface container. Elevation is a token rung, and because the shadow tokens
 // are themed the same `elevation` reads correctly on light and dark.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Card.module.scss';
 import type { SpaceStep } from './variants';

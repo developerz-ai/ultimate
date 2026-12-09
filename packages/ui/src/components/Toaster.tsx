@@ -6,7 +6,7 @@
 // dwell has not started. A "+3 more" badge would be a message about messages, in a corner the
 // reader is already being asked to look away to.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { Politeness } from '../a11y';
 import { solid } from '../theme/solid-adapter';
 import { type ToastItem, visibleToasts } from '../toast/toast-state';

@@ -1,7 +1,7 @@
 // Centred measure with a gutter. `margin-inline: auto` and `min()` mean one
 // declaration covers every viewport and both writing directions.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Container.module.scss';
 import type { SpaceStep } from './variants';

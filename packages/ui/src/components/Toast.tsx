@@ -5,7 +5,7 @@
 // announced by most screen readers, which is why `aria-live` sits on the persistent <ol> here and
 // NOT on the <li> each Toast renders.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { Politeness } from '../a11y';
 import { cx } from '../cx';
 import { UI_KEYS } from '../i18n-keys';

@@ -1,7 +1,7 @@
 // A button whose only content is an icon, so `label` is mandatory: it becomes
 // the accessible name and the tooltip. There is no unlabelled icon button.
 
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import styles from './IconButton.module.scss';
