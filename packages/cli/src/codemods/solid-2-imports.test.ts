@@ -1,0 +1,57 @@
+// The solid-2-imports codemod over an app's own sources: `solid-js/web` and the `JSX` type move to
+// `@solidjs/web`, every other byte stays, and a `type JSX` inside a value import is reported.
+
+import { describe, expect, test } from 'bun:test';
+import { memoryCodemodApp } from './codemod';
+import { codemod } from './solid-2-imports';
+
+describe('codemod · solid-2-imports', () => {
+  test('is a codemod the engine can order', () => {
+    expect(codemod.id).toBe('solid-2-imports');
+    expect(codemod.since).toBe('32.0.0');
+  });
+
+  test('moves solid-js/web and the JSX type, and leaves the values on solid-js', async () => {
+    const app = memoryCodemodApp({
+      'apps/web/site/counter.island.tsx': [
+        "import type { JSX } from 'solid-js';",
+        "import { createSignal } from 'solid-js';",
+        "import { render } from 'solid-js/web';",
+        'const lazy = () => import("solid-js/web");',
+        '',
+      ].join('\n'),
+      'packages/ui/src/card.tsx': "import type { Component, JSX } from 'solid-js';\n",
+      'apps/web/app/plain.ts': "export const unrelated = 'solid-js/web';\n",
+    });
+    const result = await codemod.run(app);
+    expect(result).toEqual({
+      changed: ['apps/web/site/counter.island.tsx', 'packages/ui/src/card.tsx'],
+      skipped: [],
+    });
+    expect(app.files['apps/web/site/counter.island.tsx']).toBe(
+      [
+        "import type { JSX } from '@solidjs/web';",
+        "import { createSignal } from 'solid-js';",
+        "import { render } from '@solidjs/web';",
+        'const lazy = () => import("@solidjs/web");',
+        '',
+      ].join('\n'),
+    );
+    expect(app.files['packages/ui/src/card.tsx']).toBe(
+      "import type { Component } from 'solid-js';\nimport type { JSX } from '@solidjs/web';\n",
+    );
+    // A string that only spells the path is no import.
+    expect(app.files['apps/web/app/plain.ts']).toBe("export const unrelated = 'solid-js/web';\n");
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('a type JSX beside values is reported, not split', async () => {
+    const before = "import { For, type JSX } from 'solid-js';\n";
+    const app = memoryCodemodApp({ 'apps/web/app/list.tsx': before });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped.map((skip) => skip.path)).toEqual(['apps/web/app/list.tsx']);
+    expect(result.skipped[0]?.reason).toContain('@solidjs/web');
+    expect(app.files['apps/web/app/list.tsx']).toBe(before);
+  });
+});
