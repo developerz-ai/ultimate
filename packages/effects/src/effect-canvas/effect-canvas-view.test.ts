@@ -10,6 +10,21 @@ describe('unit · EffectCanvas view', () => {
     expect(spec.draw2d).toBe(draw);
   });
 
+  test('the shader is built from the live colours and loaded with its mount', async () => {
+    const program = { fragment: 'void main() {}' } as never;
+    let read: readonly unknown[] = [];
+    const spec = effectCanvasSpec({
+      shader: (colours) => {
+        read = colours();
+        return Promise.resolve(program);
+      },
+    });
+    const loaded = await spec.shader?.(() => [[1, 2, 3]]);
+    expect(read).toEqual([[1, 2, 3]]);
+    expect(loaded?.program).toBe(program);
+    expect(typeof loaded?.mount).toBe('function');
+  });
+
   test('server tier is static: the fallback is the frame', () => {
     expect(EFFECT_CANVAS_BACKEND).toBe('static');
   });

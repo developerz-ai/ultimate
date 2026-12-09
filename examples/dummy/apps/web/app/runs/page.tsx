@@ -247,7 +247,11 @@ export const config = defineRoute({
   // measured: 286,489 B (2026-12-08; x build --target static; was 255,721) — why: Solid 2
   // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +30,768 B here. A
   // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 250kb → 280kb.
-  budget: { js: '280kb' },
+  // measured: 286,895 B (2026-12-09; x build --target static; was 286,489) — why: +406 B, ui's
+  // `ownedRef` (a ref's teardown owned by the body: Solid 2's development build refuses
+  // `onCleanup` in a ref) in the split pane and the tables, and `listenOutsidePress`, the popover
+  // ignoring the press that opened it. Raised 280kb → 281kb.
+  budget: { js: '281kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await memberQueries.runConnections({ orgId: useActor().orgId }),

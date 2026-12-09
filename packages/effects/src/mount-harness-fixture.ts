@@ -47,23 +47,33 @@ function fakeElement(tag: string, webgl2: boolean): Record<string, unknown> {
   });
 }
 
+/** Reports each target on observe: on screen, 400x300. `report` replays it, on or off screen. */
 class FakeObserver {
+  readonly targets = new Set<unknown>();
   constructor(private readonly callback: (entries: unknown[], observer: unknown) => void) {}
   observe(target: unknown): void {
+    this.targets.add(target);
+    this.report(target, true);
+  }
+  report(target: unknown, inside: boolean): void {
     this.callback(
       [
         {
           target,
-          isIntersecting: true,
-          intersectionRatio: 1,
+          isIntersecting: inside,
+          intersectionRatio: inside ? 1 : 0,
           contentRect: { width: 400, height: 300 },
         },
       ],
       this,
     );
   }
-  unobserve(): void {}
-  disconnect(): void {}
+  unobserve(target: unknown): void {
+    this.targets.delete(target);
+  }
+  disconnect(): void {
+    this.targets.clear();
+  }
 }
 
 /** The DOM globals a mount reaches. `frame()` runs every queued animation frame once. */
@@ -72,6 +82,10 @@ export interface FakePage {
   readonly frame: () => number;
   /** Hides or shows the tab, firing `visibilitychange`. */
   readonly setHidden: (hidden: boolean) => void;
+  /** Scrolls every observed element off or back on screen, through each IntersectionObserver. */
+  readonly setOnScreen: (inside: boolean) => void;
+  /** Turns the OS reduced-motion preference on or off, firing the query's `change`. */
+  readonly setReducedMotion: (reduced: boolean) => void;
   readonly restore: () => void;
 }
 
@@ -95,6 +109,9 @@ export function installFakePage(): FakePage {
   let clock = 0;
   const html = fakeElement('html', false);
   const documentListeners = new Map<string, Set<Listener>>();
+  const intersections = new Set<FakeObserver>();
+  const mediaListeners = new Set<Listener>();
+  let reduced = false;
   const fakeDocument: Record<string, unknown> = {
     documentElement: html,
     hidden: false,
@@ -113,12 +130,17 @@ export function installFakePage(): FakePage {
     },
     cancelAnimationFrame: (id: number) => queue.delete(id),
     ResizeObserver: FakeObserver,
-    IntersectionObserver: FakeObserver,
+    IntersectionObserver: class extends FakeObserver {
+      override observe(target: unknown): void {
+        intersections.add(this);
+        super.observe(target);
+      }
+    },
     MutationObserver: FakeObserver,
-    matchMedia: () => ({
-      matches: false,
-      addEventListener: () => {},
-      removeEventListener: () => {},
+    matchMedia: (query: string) => ({
+      matches: reduced && query.includes('reduce'),
+      addEventListener: (_type: string, fn: Listener) => mediaListeners.add(fn),
+      removeEventListener: (_type: string, fn: Listener) => mediaListeners.delete(fn),
     }),
     getComputedStyle: () => ({ getPropertyValue: () => '120 80 200' }),
   });
@@ -134,6 +156,15 @@ export function installFakePage(): FakePage {
       fakeDocument['hidden'] = hidden;
       fakeDocument['visibilityState'] = hidden ? 'hidden' : 'visible';
       for (const fn of documentListeners.get('visibilitychange') ?? []) fn({});
+    },
+    setOnScreen: (inside) => {
+      for (const observer of intersections) {
+        for (const target of observer.targets) observer.report(target, inside);
+      }
+    },
+    setReducedMotion: (next) => {
+      reduced = next;
+      for (const fn of mediaListeners) fn({});
     },
     restore: () => {
       for (const [name, value] of saved) {
