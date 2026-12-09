@@ -127,7 +127,7 @@ describe('unit · the chart alert rules read declared series', () => {
 
 interface RenderedRule {
   readonly alert: string;
-  readonly for?: string;
+  readonly for?: string | undefined;
   readonly labels?: Record<string, string>;
   readonly annotations?: Record<string, string>;
 }
@@ -136,14 +136,14 @@ interface RenderedRule {
 function ruleFindings(rules: readonly RenderedRule[]): string[] {
   return rules.flatMap((rule) => {
     const found: string[] = [];
-    if (!['warning', 'critical'].includes(rule.labels?.severity ?? '')) found.push('severity');
-    if ((rule.annotations?.summary ?? '').trim() === '') found.push('summary');
+    if (!['warning', 'critical'].includes(rule.labels?.['severity'] ?? '')) found.push('severity');
+    if ((rule.annotations?.['summary'] ?? '').trim() === '') found.push('summary');
     // The description is the instruction: what is wrong, then the first check an operator runs.
-    if (!/First check/.test(rule.annotations?.description ?? '')) found.push('description');
+    if (!/First check/.test(rule.annotations?.['description'] ?? '')) found.push('description');
     // A rule with no positive `for` fires on the first evaluation: only a documented, deliberate
     // one (an `immediate` annotation stating why) may. None of the shipped rules is one.
     const waits = /^[1-9]\d*[smh]$/.test(rule.for ?? '');
-    if (!waits && (rule.annotations?.immediate ?? '').trim() === '') found.push('for');
+    if (!waits && (rule.annotations?.['immediate'] ?? '').trim() === '') found.push('for');
     return found.map((what) => `${rule.alert}: ${what}`);
   });
 }
