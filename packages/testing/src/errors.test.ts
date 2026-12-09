@@ -176,6 +176,21 @@ describe(testName('unit', 'X_TEST_ISLAND_NO_MOUNT keeps chunk metadata outside t
     expect(error.fix).toContain('x g island <name> --at apps/web/site');
   });
 
+  // Alert #176: export names come from `Object.keys` on an imported chunk. A name shaped like code
+  // stays data in the cause, and never reaches the JS/JSX in the paste.
+  test('an injection-shaped export name cannot alter the literal mount example', () => {
+    const hostile = 'X${process.exit(1)};</script><img src=x onerror=alert(1)>';
+    const safe = islandMountMissing('apps/web/site/counter.island.tsx', ['Counter']);
+    const error = islandMountMissing('apps/web/site/counter.island.tsx', [hostile, 'Counter']);
+
+    expect(error.fix).toBe(safe.fix);
+    expect(error.fix).not.toContain('process.exit');
+    expect(error.fix).not.toContain('</script>');
+    expect(error.fix).not.toContain('<img');
+    expect(error.cause).toContain(JSON.stringify(hostile));
+    expect(error.cause).toContain('suggested component: "Counter"');
+  });
+
   test('a chunk exporting nothing at all names the generator, not a phantom component', () => {
     const error = islandMountMissing('apps/web/site/counter.island.tsx', []);
 
