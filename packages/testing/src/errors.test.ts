@@ -141,36 +141,29 @@ describe(testName('unit', 'the three matcher/eval failures name the call to edit
   });
 });
 
-/**
- * The one fix in this file that has to be pasted into a file the framework did not write, so it is
- * the one where an invented identifier costs the reader a compile error rather than a keystroke.
- * `Props`, `Island` and `render` were all three, and the error already knows the answer to two of
- * them: the exports the chunk DOES have are in its own cause.
- */
-describe(testName('unit', 'X_TEST_ISLAND_NO_MOUNT pastes names that resolve'), () => {
-  test('the component in the paste is an export the chunk really has', () => {
+describe(testName('unit', 'X_TEST_ISLAND_NO_MOUNT keeps chunk metadata outside the code'), () => {
+  test('names the export and file in the cause and offers a literal mount example', () => {
     const error = islandMountMissing('apps/web/site/counter.island.tsx', ['Counter', 'PROPS']);
 
-    expect(error.fix).toContain('<Counter {...props} />');
-    expect(error.fix).toContain('Parameters<typeof Counter>[0]');
-    // The import too: `render` is not a global, and a paste that assumes one is a second error.
+    expect(error.cause).toContain('suggested component: "Counter"');
+    expect(error.cause).toContain('"apps/web/site/counter.island.tsx"');
     expect(error.fix).toContain("import { render } from '@solidjs/web';");
-    // The mount every generator writes: `island-mount-clears` refuses a bare clear.
     expect(error.fix).toContain("import { mountOver } from '@ultimat3/render/client';");
+    expect(error.fix).toContain('Parameters<typeof IslandComponent>[0]');
     expect(error.fix).toContain(
-      'return mountOver(el, (root) => render(() => <Counter {...props} />, root));',
+      'return mountOver(el, (root) => render(() => <IslandComponent {...props} />, root));',
     );
-    expect(error.fix).not.toContain("el.textContent = ''");
-    expect(error.fix).toContain('"apps/web/site/counter.island.tsx"');
-    // The three names nothing in the reader's file declares.
-    expect(error.fix).not.toContain('<Island');
-    expect(error.fix).not.toContain(': Props');
+    expect(error.fix).not.toContain('Counter');
+    expect(error.fix).not.toContain('counter.island.tsx');
   });
 
-  test('a lowercase-only export is still preferred over an invented name', () => {
-    const error = islandMountMissing('apps/web/site/counter.island.tsx', ['counter']);
+  test('keeps the same example for a lowercase export and a path with a newline', () => {
+    const usual = islandMountMissing('apps/web/site/counter.island.tsx', ['Counter']);
+    const alternate = islandMountMissing('apps/web/site/counter\n.island.tsx', ['counter']);
 
-    expect(error.fix).toContain('<counter {...props} />');
+    expect(alternate.cause).toContain('suggested component: "counter"');
+    expect(alternate.cause).toContain('counter\\n.island.tsx');
+    expect(alternate.fix).toBe(usual.fix);
   });
 
   test('an export that is not an identifier is never pasted into JSX', () => {

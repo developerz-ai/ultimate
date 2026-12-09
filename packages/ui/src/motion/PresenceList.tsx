@@ -29,7 +29,10 @@ export interface PresenceListProps<T> {
 
 export function PresenceList<T>(props: PresenceListProps<T>): JSX.Element {
   const rt = solid();
-  const [nodes, setNodes] = rt.createSignal<JSX.Element[]>([]);
+  // Seed the first render before creating the signal. Solid 2 refuses a setter
+  // called in the component body, even when the first list is empty.
+  let initialNodes: JSX.Element[] = [];
+  let setNodes: ((next: JSX.Element[]) => void) | undefined;
   const item = (content: JSX.Element, ref: (el: HTMLElement) => void): JSX.Element =>
     props.as === 'div' ? (
       <div ref={ref} class={props.itemClass}>
@@ -53,17 +56,23 @@ export function PresenceList<T>(props: PresenceListProps<T>): JSX.Element {
         fill: kind === 'exit' ? 'both' : 'backwards',
       });
     },
-    (drawn) => setNodes([...drawn]),
-    { appear: props.appear },
+    (drawn) => {
+      const next = [...drawn];
+      if (setNodes === undefined) initialNodes = next;
+      else setNodes(next);
+    },
+    { appear: rt.untrack(() => props.appear) },
   );
-  rows.update(props.each);
+  rt.onCleanup(() => rows.dispose());
+  rt.untrack(() => rows.update(props.each));
+  const [nodes, writeNodes] = rt.createSignal(initialNodes);
+  setNodes = writeNodes;
   rt.createEffect(
     () => props.each,
     (each) => {
       rows.update(each);
     },
   );
-  rt.onCleanup(() => rows.dispose());
 
   return (
     <>
