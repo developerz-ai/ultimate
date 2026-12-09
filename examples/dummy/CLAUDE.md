@@ -134,11 +134,10 @@ plus `backfills/<name>.ts` for a one-pass table sweep.
 - `idempotencyKey` on every job is required by the type. Keys derive from `input` only. A
   `backfill()` supplies its own — the sweep's `name` — so one live pass runs per name, forced or
   not, and a second kick is the same pass rather than a second writer on one table.
-- A backfill's `handle` is **at least once**: it runs before its checkpoint lands, so an attempt
-  cancelled between the two replays that page whole. Write through `upsertAll` with `onMatch: 'nothing'`, an `updateAll` whose predicate stops
-  matching after the first write, or a statement whose second run changes nothing — never `count + 1`. What a step persists is a
-  **cursor**, never the page. `app/posts/backfills/post-excerpts.ts` is the worked example, and its
-  `.job.test.ts` asserts the projection twice through equals once through.
+- Backfill `handle` runs **at least once**: a restart before checkpointing replays the page.
+  Use `upsertAll` with `onMatch: 'nothing'`, an `updateAll` whose predicate stops matching, or a
+  write that does nothing on replay. Persist the cursor. `app/posts/backfills/post-excerpts.ts`
+  and its job test show that replaying a page produces the same result.
 - Two policy authoring forms, and the choice is who reads the denial. `can(permission, predicate)`
   where only an agent does — the reason is `x actions show`. `definePolicy(permission, { deny,
   check })` where a person does: `deny` is a message KEY, so the refusal goes through `t()` like

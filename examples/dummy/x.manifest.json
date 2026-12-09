@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "27115da1515ef320",
+  "buildId": "082e78dda1226d18",
   "app": {
     "name": "@postly/root",
     "version": "0.0.1"
@@ -539,7 +539,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "155.5kb"
+        "js": "156kb"
       }
     },
     {
@@ -600,7 +600,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "139kb"
+        "js": "140kb"
       }
     }
   ],
