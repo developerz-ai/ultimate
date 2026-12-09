@@ -57,7 +57,7 @@ It sat on `packages/render/src/index.ts` until 9.0.0, which is what the `.` / `.
 
 ## Why a runtime transform instead of `tsconfig`
 
-`tsconfig.json` sets `jsx: "preserve"` with `jsxImportSource: "@solidjs/web"`, and Bun's own compile of that is wrong on every Bun. Through 1.4.2 Bun read `preserve` as "no automatic runtime" and fell back to the **classic** `React.createElement` factory, ignoring `jsxImportSource` — so every `.tsx` in the repo compiled to a reference to a global `React` that does not exist, and any component call threw `ReferenceError`. That was invisible because nothing ever called one. From 1.4.3 Bun honours `jsxImportSource` and imports `jsxDEV` (`jsx` in production) from `solid-js/jsx-dev-runtime`, which solid-js maps to a module exporting no such name: a link-time `SyntaxError` in every graph that merely imports a component (issue #883, measured on 1.3.14 and 1.4.3). Solid ships no runtime factory because its JSX is a compile-time contract.
+`tsconfig.json` sets `jsx: "preserve"` with `jsxImportSource: "@solidjs/web"`, and Bun's own compile of that is wrong on every Bun. Through 1.4.2 Bun read `preserve` as "no automatic runtime" and fell back to the **classic** `React.createElement` factory, ignoring `jsxImportSource` — so every `.tsx` in the repo compiled to a reference to a global `React` that does not exist, and any component call threw `ReferenceError`. That was invisible because nothing ever called one. From 1.4.3 Bun honours `jsxImportSource` and imports `jsxDEV` (`jsx` in production) from the configured JSX import source. With the former `solid-js` source, `solid-js/jsx-dev-runtime` did not export that factory, causing a link-time `SyntaxError` in every graph that merely imports a component (issue #883, measured on 1.3.14 and 1.4.3). Solid ships no runtime factory because its JSX is a compile-time contract.
 
 So every graph that loads a `.tsx` installs a transform, and there are exactly three: the runtime loader (`installRenderLoader`, which both test preloads install before the first file), `serverTsxBuildPlugin` for a `Bun.build` of server code (the compiled `x`, module-graph measurements), and the island build's `solidJsxPlugin` for a browser graph.
 
@@ -72,7 +72,7 @@ Both halves of the config stay as they are, and each now means one thing:
 
 - **No page bundle; islands only.** A page module is never bundled for the browser — the server
   renders it through the inert `h` above. What the browser gets is one `Bun.build` entry point per
-  `*.island.tsx` (`packages/cli/src/island-bundle.ts`), minified, Solid-compiled by
+  `*.island.tsx` (`packages/cli/src/island-bundle.ts`), minified for production, Solid-compiled by
   `@solidjs/babel-plugin` inside that build's plugin (`packages/cli/src/solid-loader.ts`), named by a
   hash of its final bytes (`As of 2026-11`, #1075: a source hash kept one URL for two byte strings
   when the minifier renamed a shared chunk's exports). `As of 2026-10`, this replaced the 2026-08 statement that `Bun.build`

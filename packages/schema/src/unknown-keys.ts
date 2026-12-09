@@ -134,3 +134,17 @@ export function unknownKeys(
   walk([node], value, [], found, bound);
   return found;
 }
+
+/** Keep at most the requested issue budget and look one key farther to report an omitted suffix. */
+export function inspectUnknownKeys(
+  node: SchemaNode,
+  value: unknown,
+  limit: number = MAX_ISSUES,
+): { readonly keys: readonly UnknownKey[]; readonly truncated: boolean } {
+  const found: UnknownKey[] = [];
+  const bound = Math.min(limit, MAX_ISSUES);
+  if (!(bound >= 0)) return { keys: found, truncated: false };
+  walk([node], value, [], found, bound + 1);
+  const truncated = found.length > bound;
+  return { keys: truncated ? found.slice(0, bound) : found, truncated };
+}

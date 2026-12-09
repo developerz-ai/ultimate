@@ -4,7 +4,7 @@ name: compat
 # (`.bun-version`), one Postgres (the test services' image) and one Solid (the root
 # `package.json`); this runs the gate's own `unit` and `live` steps — the same `scripts/verify.ts
 # --only <step> --shard i/n` a `ci.yml` part runs — in one CELL per runtime it does not:
-# Bun latest and canary, Postgres 16, 17 and 18, Solid's newest 1.x (`scripts/compat.ts`).
+# Bun latest and canary, Postgres 16, 17 and 18, Solid's newest 2.x (`scripts/compat.ts`).
 #
 # Each red cell files or updates ONE `compat` issue, found again by its title, and a cell's own
 # green run closes it (`scripts/compat-file.ts`, the ledger `flake-hunt.yml` files through). The
@@ -101,7 +101,7 @@ jobs:
       # The Solid cell moves the lock itself, after this (`compat.ts prepare`).
       - run: bun install --frozen-lockfile
       # A Postgres cell writes the compose override that retags the three Postgres services; the
-      # Solid cell pins the newest 1.x by `overrides` and installs it. A Bun cell prepares nothing.
+      # Solid cell pins the newest 2.x by `overrides` and installs it. A Bun cell prepares nothing.
       - name: prepare the cell
         env:
           CELL: ${{ matrix.cell.id }}

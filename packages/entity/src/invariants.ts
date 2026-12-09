@@ -126,8 +126,8 @@ export const returnedBound = (entityName: string, matched: number): void => {
   if (matched <= MAX_ASSERTED_ROWS) return;
   throw new EntityError({
     code: 'X_INVARIANT_VIOLATED',
-    cause: `${entityName}.${CALL}() matches ${matched} rows and answers every one it writes — past ${MAX_ASSERTED_ROWS} that is the whole table in memory. Read the same filter with .where(filter).inBatches(1000) and write each page, or use .where(filter).updateAll(patch), which answers a count and has no bound`,
-    fix: `${describeCommand(entityName)}   # then sweep the filter with inBatches(), or count it with .where(filter).updateAll(patch)`,
+    cause: `${entityName}.${CALL}() matches ${matched} rows and answers every one it writes — past ${MAX_ASSERTED_ROWS} that is the whole table in memory. Read the same filter with .where(filter).inBatches(1000) and write each page, or use .where(filter).updateAll(patch) if a count is enough and the patch does not require a JavaScript invariant check`,
+    fix: `${describeCommand(entityName)}   # then sweep the filter with inBatches(); for a patch with no JavaScript invariant checks, .where(filter).updateAll(patch) returns a count`,
   });
 };
 

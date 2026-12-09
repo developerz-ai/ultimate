@@ -107,10 +107,7 @@ describe('unit · X_MAIL_SEND_FAILED is classified, not merely described', () =>
 });
 
 /**
- * `MailError` passes no `docs:`, so the link is whatever the registry resolved: one page for every
- * code, declared once in `@ultimat3/core`. Pinned against the constant and never a literal — a
- * hand-copied URL is how the dead `https://ultimate.dev/errors/<code>` host survived every suite in
- * the tree, with the code interpolated into a fragment no page has ever had an anchor for.
+ * Mail errors can use the code's documentation URL from core's resolver.
  *
  * The INSTANCE is asserted first, and that ordering is the finding. `jobs` and `realtime` both had
  * `describeErrorCode(code).docs === errorDocsUrl` and both were green for as long as their
@@ -118,7 +115,7 @@ describe('unit · X_MAIL_SEND_FAILED is classified, not merely described', () =>
  * see what a constructor puts on an instance.
  */
 describe('unit · where a mail error sends its reader', () => {
-  test('a CONSTRUCTED error carries the one page, never a per-code URL', () => {
+  test('a CONSTRUCTED error carries the URL core resolves for its code', () => {
     const errors = [localeMissing('welcome'), sendFailed(failure())];
     for (const error of errors) {
       expect(error.docs).toBe(errorDocsUrl(error.code));

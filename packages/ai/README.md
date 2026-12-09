@@ -864,8 +864,8 @@ agent runs a second time from the top** — as does every page a `backfill()` re
 `handle` is at-least-once by construction.
 
 So every write a run makes has to be idempotent — the wrapping action's, and any tool's: an
-`upsertAll`, an `updateAll`, a statement whose second run changes nothing. Otherwise a replayed
-attempt issues a second refund. And a write the run needs belongs in the wrapping action, bound to
+`upsertAll` with `onMatch: 'nothing'` for inserts, an `updateAll` whose predicate stops matching, or any statement whose second run changes nothing. Otherwise a
+replayed attempt issues a second refund. And a write the run needs belongs in the wrapping action, bound to
 its input, rather than in a tool: idempotent is not the same as aimed where you meant.
 
 An action declaring `idempotent: true` offers the model the same optional `idempotencyKey`

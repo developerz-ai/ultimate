@@ -423,7 +423,7 @@ transaction open the bust runs when the handler returns, as it always did.
 **An undeclared input key is refused** (#1281, 32.0.0). A key the input schema does not declare is
 `X_INPUT_INVALID` on every surface — HTTP, MCP, `.job()`, a direct call — one issue per key,
 addressed by its path (`filter.stauts`) and naming the nearest declared key (`did you mean
-"status"?`). The published `additionalProperties: false` is what the parse does. A `t.record`,
+"status"?`). Unknown-key checks on a plain union consider the declared keys of all arms together. A discriminated union checks the arm selected by its tag. A `t.record`,
 `t.json()` or `t.money` member stays open; a schema the active provider cannot describe is judged
 by its own parse alone.
 

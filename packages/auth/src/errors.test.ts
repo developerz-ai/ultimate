@@ -65,12 +65,9 @@ describe('authForbidden', () => {
   });
 });
 
-// `AuthError` passes no `docs:`, so the link is whatever the registry resolved: one page for every
-// code, declared once in `@ultimat3/core`. Pinned against the constant and never a literal — a
-// hand-copied URL is how the dead `https://ultimate.dev/errors/<code>` host survived every suite in
-// the tree, with the code interpolated into a fragment no page has ever had an anchor for.
+// Error instances use the code's documentation URL from core's resolver.
 describe('docs', () => {
-  test('a constructed auth error points at the one page, never a per-code URL', () => {
+  test('a constructed auth error points at the URL core resolves for its code', () => {
     for (const error of [
       authUnauthenticated('POST /api/posts'),
       authForbidden('deletePost', 'no grant'),

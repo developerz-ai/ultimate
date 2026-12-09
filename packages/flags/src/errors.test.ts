@@ -44,8 +44,7 @@ describe('unit · @ultimat3/flags errors', () => {
       expect(error).toBeUltimateError(error.code);
       expect(error.cause).toContain('search.rerank');
       expect(error.fix.length).toBeGreaterThan(0);
-      // Core's constant, never a literal: there is ONE docs page and no per-code anchor, and a
-      // hand-copied URL is how the dead `ultimate.dev` host survived every suite in the tree.
+      // Use the framework resolver for each code.
       expect(error.docs).toBe(errorDocsUrl(error.code));
       expect(error.meta?.['key']).toBe('search.rerank');
     }

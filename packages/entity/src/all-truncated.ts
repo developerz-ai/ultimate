@@ -46,6 +46,6 @@ export function assertTruncatedAll(
   throw new EntityError({
     code: 'X_ENTITY_ALL_TRUNCATED',
     cause: `${entity}.….all()${where} matched more than its first ${DEFAULT_PAGE_SIZE} rows and the chain names no .limit(n), so it would answer one page and drop the rest — write .inBatches(1000) there to visit every row, one page per statement, or .limit(${DEFAULT_PAGE_SIZE}) to state that one page is meant`,
-    fix: 'x verify --only boundaries --json   # the repo-unbounded guard lists every bare .all() in a repo file',
+    fix: 'x verify --only boundaries --json   # fix this call with .inBatches(1000) or .limit(50), then use the guard to locate other unexempted calls',
   });
 }

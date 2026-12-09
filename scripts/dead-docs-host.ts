@@ -44,13 +44,11 @@ const EXPLAIN = 'bun run scripts/dead-docs-host.ts --explain --json lists every 
  */
 export const HOST = ['ultimate', 'dev'].join('.');
 
-/**
- * The dot is ESCAPED, and that is the whole reason this is a built pattern rather than a
- * `.includes`: an unescaped `.` matches `ultimate-dev-signing-secret`, a fixture value in this
- * tree, and a rule whose first finding is a false one is a rule nobody runs twice. The lookahead
- * is for the same reason: `ultimate.developerz.ai`, the docs site, begins with the dead host.
- */
-export const DEAD_HOST = new RegExp(`${HOST.replace('.', '\\.')}(?![\\w-])`, 'g');
+// Match the authority, so a longer hostname or a reference in another URL's path stays allowed.
+export const DEAD_HOST = new RegExp(
+  `https?://(?:[^\\s/?#<>"']*@)?${HOST.replace('.', '\\.')}\\.?(?![\\w.@-])`,
+  'gi',
+);
 
 /** What replaces it, so the `fix:` names a symbol that exists rather than a URL to paste. */
 export const REPLACEMENT = 'errorDocsUrl';
@@ -86,7 +84,7 @@ export function scanDeadHostDoc(path: string, text: string): readonly DeadHostSi
     const code = yaml ? line.replace(/(^|\s)#.*$/, '') : line;
     const linked = yaml
       ? DEAD_HOST.test(code)
-      : new RegExp(`(?:\\]\\(|<)https?://${DEAD_HOST.source}`).test(code);
+      : new RegExp(`(?:\\]\\(|<)${DEAD_HOST.source}`, 'i').test(code);
     DEAD_HOST.lastIndex = 0;
     if (linked) out.push({ path, line: index + 1 });
   });
@@ -146,7 +144,7 @@ const docFinding = (gap: DeadHostGap): Finding => ({
 const codeFinding = (gap: DeadHostGap): Finding => ({
   code: 'X_DEAD_DOCS_HOST',
   cause: `${gap.pkg} builds ${String(gap.found)} URL(s) on ${HOST} and is pinned at ${String(gap.pinned)} — ${siteList(gap, at, EXPLAIN)} — and that host answers HTTP 404 on every path, so the link an operator is handed at the moment of a failure goes nowhere`,
-  fix: `bun run scripts/dead-docs-host.ts --explain --json   # lists every site: delete the docs: line at ${siteTarget(gap, at)} — UltimateError resolves the registered descriptor, whose default is the code's page, ${REPLACEMENT}(code) from @ultimat3/core; ${NOT_AN_ERROR}`,
+  fix: `bun run scripts/dead-docs-host.ts --explain --json   # lists every site: at ${siteTarget(gap, at)}, remove an obsolete UltimateError docs: override to use its registered descriptor, or replace a standalone error URL with ${REPLACEMENT}(code) from @ultimat3/core; ${NOT_AN_ERROR}`,
   at: at(leadSite(gap)),
 });
 

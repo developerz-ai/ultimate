@@ -116,6 +116,18 @@ describe('what the rule stays silent about', () => {
    * `packages/core/src/error-codes.ts:26` and `packages/ai/src/errors.ts:71` set that precedent.
    * A comment cannot answer 404.
    */
+  test('a host containing the retired hostname is allowed', () => {
+    for (const host of [
+      'notultimate.dev',
+      'ultimate.dev.example',
+      'sub.ultimate.dev',
+      'other.test/ultimate.dev',
+    ]) {
+      expect(lines(`const d = 'https://${host}/errors/X_A';`)).toEqual([]);
+      expect(scanDeadHostDoc('guide.md', `[docs](https://${host}/errors/X_A)`)).toEqual([]);
+    }
+  });
+
   test('a comment naming the host as the thing that went is not a link', () => {
     expect(
       lines('// The `https://ultimate.dev/errors/<code>` links this file built answered 404'),

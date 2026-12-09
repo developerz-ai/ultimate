@@ -40,7 +40,7 @@ describe('the codes core owns', () => {
 describe('where an error sends its reader', () => {
   // `https://ultimate.dev/errors/<code>` answered 404 on every error 9.x threw, and the wiki page
   // that replaced it had no per-code anchor. The docs site serves one page per code.
-  test('every code, registered or not, points at its own page on the docs site', () => {
+  test('core built-in codes point at their own pages on the docs site', () => {
     resetErrorCodes();
     for (const code of ['X_ABORTED', 'X_CONFIG_INVALID', 'X_INTERNAL', 'X_TIMEOUT']) {
       expect(describeErrorCode(code).docs).toBe(`https://ultimate.developerz.ai/errors/${code}/`);

@@ -976,7 +976,8 @@ const posts = entity('posts', {
 });
 const likes = entity('likes', {
   tenant: 'orgId',
-  columns: { id: uuid().primaryKey(), orgId: uuid(), postId: uuid(), userId: uuid() },
+  columns: { orgId: uuid(), postId: uuid(), userId: uuid() },
+  primaryKey: ['postId', 'userId'],
 });
 const participants = entity('participants', {
   columns: {

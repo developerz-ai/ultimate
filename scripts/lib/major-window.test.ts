@@ -52,10 +52,13 @@ describe('unit · major-window · the 90-day rule', () => {
       majorWindowFindings({ version: '32.0.0', changelog: shipped, today: '2026-12-09' }),
     ).toEqual([]);
     expect(
-      majorWindowFindings({ version: '33.0.0', changelog: shipped, today: '2026-12-10' }).map(
+      majorWindowFindings({ version: '33.0.0', changelog: shipped, today: '2027-03-08' }).map(
         (one) => one.code,
       ),
     ).toEqual(['X_RELEASE_MAJOR_WINDOW']);
+    expect(
+      majorWindowFindings({ version: '33.0.0', changelog: shipped, today: '2027-03-09' }),
+    ).toEqual([]);
   });
 
   test('a valid advisory id lets a major through inside the window', () => {

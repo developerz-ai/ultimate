@@ -128,6 +128,23 @@ describe('a new code, registered and documented in one edit', () => {
   });
 });
 
+test('a flat registry may pass owner options after its literal', () => {
+  const source = [
+    'registerErrorCodes({',
+    "  X_EXAMPLE_OLD: { title: 'old' },",
+    "}, { owner: 'framework' });",
+  ].join('\n');
+  const edited = registerIn(source, 'packages/example/src/errors.ts', {
+    code: 'X_EXAMPLE_NEW',
+    pkg: 'example',
+    title: 'new title',
+    cause: 'new cause',
+    fix: 'x example --json',
+  });
+  expect(edited).toContain("  X_EXAMPLE_NEW: { title: 'new title' },\n}, { owner: 'framework' });");
+  expect(transpiles(edited)).toBe(true);
+});
+
 describe('a registry kept as frozen declarations, not titles', () => {
   // `@ultimat3/schema` is tier 0 and cannot call `registerErrorCodes()`, so its codes are DATA core
   // reads: `Object.freeze({ X_A: { title } })` in `error-codes.ts`. The planner refused that shape,

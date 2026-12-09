@@ -303,7 +303,7 @@ environment (`packages/query/src/live-collation.ts`).
 | Fix | Cost |
 |---|---|
 | append `.collate('C')` to the `text()` column's existing declaration — `name: text({ max: 40 })` becomes `name: text({ max: 40 }).collate('C')`, its bound and modifiers kept — then `x db gen "<table> name collate C"` | an in-place `alter column … collate "C"`; every read of that column orders by code point, not only the live one ([Code-point collation](Entities-And-Migrations#code-point-collation)) |
-| order the live read by a key the entity already declares that both readers order alike — a timestamp, a number, a uuid, or a `collate('C')` text: `.orderBy('postedAt')`. The refusal names the best one the entity has, or, when it has none, says to declare one (`createdAt: timestamp().defaultNow()`) | none; the text column can still be filtered on. The only fix for `enumerated()`, `url()`, `tz()`, `locale()`: they have no `.collate()` |
+| order the live read by a key the entity already declares that both readers order alike — a timestamp, a number, a uuid, or a `collate('C')` text: `.orderBy('postedAt')`. The refusal names the best one the entity has, or, when it has none, says to declare one (`createdAt: timestamp().defaultNow()`) | none when reusing a declared key. A new key on a stored entity needs a migration. The text column can still be filtered on. The only fix for `enumerated()`, `url()`, `tz()`, `locale()`: they have no `.collate()` |
 
 Not warned: a relation no entity declares (it has no kinds), and a text primary key reached only as
 the automatic `id` tiebreak.

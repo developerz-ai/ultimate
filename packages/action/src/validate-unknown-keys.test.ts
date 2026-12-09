@@ -228,3 +228,21 @@ describe('an action input carrying an undeclared key', () => {
     expect(unknownKeyRefusal(foreign, { anything: 1 }).issues).toEqual([]);
   });
 });
+
+test('an exactly full issue list is complete', () => {
+  const raw = Object.fromEntries(
+    Array.from({ length: MAX_ISSUES }, (_, index) => [`k${index}`, 1]),
+  );
+  const refusal = unknownKeyRefusal(t.object({ limit: t.number.optional() }), raw);
+  expect(refusal.issues).toHaveLength(MAX_ISSUES);
+  expect(refusal.truncated).toBe(false);
+});
+
+test('a clipped object path cannot produce a rename target', () => {
+  const parent = 'p'.repeat(128);
+  const schema = t.object({ [parent]: t.object({ limit: t.number.optional() }) });
+  const refusal = unknownKeyRefusal(schema, { [parent]: { limt: 1 } });
+  expect(refusal.issues[0]?.path).toBe(`${parent}…`);
+  expect(refusal.issues[0]?.message).not.toContain('did you mean');
+  expect(refusal.rename).toBeUndefined();
+});

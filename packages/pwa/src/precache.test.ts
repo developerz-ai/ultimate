@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, expectTypeOf, test } from 'bun:test';
+import type { PrecacheInput } from './precache';
 import { buildPrecacheManifest, serializePrecacheManifest } from './precache';
 import type { PwaRoute } from './strategies';
 
@@ -53,6 +54,9 @@ describe('buildPrecacheManifest', () => {
       shellUrl: '/_x/shell.html',
     });
     expect(withShell.entries).toEqual([]);
+    expectTypeOf<
+      Extract<'shellUrl' | 'shellRevision' | 'shellBytes', keyof PrecacheInput>
+    >().toEqualTypeOf<never>();
   });
 
   /**

@@ -5,7 +5,7 @@
 // human is a finding.
 //
 //   bun run scripts/upgrade-fixtures.ts [--versions 31.4.0,31.15.0] [--root <checkout>] [--before]
-//     [--verify] [--keep] [--json]
+//     [--verify] [--keep] [--stamped] [--json]
 
 // why: Bun has no mkdtemp or recursive remove; a fixture tree is removed once judged unless --keep.
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -19,6 +19,7 @@ import { breakingBySection } from './lib/changelog-pairing';
 import { loadChangelog } from './lib/changelog-store';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
+import { RELEASE_SUBJECT } from './lib/release-subject';
 import { repoRoot } from './lib/run';
 import { ScriptError } from './lib/script-error';
 import { strangerEnvAt } from './lib/stranger-env';
@@ -37,7 +38,7 @@ const SCRIPT = 'upgrade-fixtures';
  */
 export const FIXTURE_VERSIONS: readonly string[] = ['31.4.0', '31.15.0', '31.20.0', '31.22.0'];
 
-const FLAGS = ['versions', 'root', 'before', 'verify', 'keep'];
+const FLAGS = ['versions', 'root', 'before', 'verify', 'keep', 'stamped'];
 
 const badFlag = (cause: string): ScriptError =>
   new ScriptError({
@@ -64,6 +65,18 @@ export const headVersionOf = (manifest: unknown): string | undefined =>
   /^\d+\.\d+\.\d+$/.test(manifest.version)
     ? manifest.version
     : undefined;
+
+/** Released packages keep their stamped identity. Pending changes need the upcoming version. */
+export function fixtureTarget(
+  stamped: string,
+  breaking: boolean,
+  exact: boolean,
+  subject: string,
+): string {
+  const release = RELEASE_SUBJECT.exec(subject)?.[0];
+  if (exact || release?.endsWith(` ${stamped}`) === true) return stamped;
+  return nextRelease(stamped, breaking) ?? stamped;
+}
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
@@ -102,7 +115,12 @@ if (import.meta.main) {
   // HEAD as the release that will ship it: codemods are registered `since` that version, and a hop
   // to the stamped one would skip them all. `headVersionOf` admitted a release, so this is one too.
   const unreleased = breakingBySection(await loadChangelog(root)).get('unreleased') ?? [];
-  const target = nextRelease(headVersion, unreleased.length > 0) ?? headVersion;
+  const target = fixtureTarget(
+    headVersion,
+    unreleased.length > 0,
+    flagBool(args, 'stamped'),
+    Bun.env['FIXTURE_RELEASE_SUBJECT'] ?? '',
+  );
   // The fixtures run code this checkout did not write: an allowlisted env, a throwaway home.
   const env = strangerEnvAt(root);
   const installCache = env['BUN_INSTALL_CACHE_DIR'];

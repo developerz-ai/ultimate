@@ -80,9 +80,10 @@ describe('the actor boundary holds on the fan-out path', () => {
     // The split invents an actor, exactly as a model output would. The member's own `input:`
     // refuses the undeclared key (#1281) before any handler runs, and `ctx.actor` was never
     // derivable from it anyway.
+    const invalidLog: string[] = [];
     const invented = hive({
       input: t.object({}),
-      member: worker([]),
+      member: worker(invalidLog),
       split: () =>
         [
           { id: 'a', actor: 'admin' },
@@ -96,6 +97,7 @@ describe('the actor boundary holds on the fan-out path', () => {
     expect(refused.members.map((one) => (one.status === 'failed' ? one.code : one.status))).toEqual(
       ['X_INPUT_INVALID', 'X_INPUT_INVALID'],
     );
+    expect(invalidLog).toEqual([]);
   });
 
   test("the hive's own policy still decides, before any member runs", async () => {

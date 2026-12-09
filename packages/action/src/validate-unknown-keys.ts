@@ -5,7 +5,7 @@
 
 import { nearestName, renderCauseValue } from '@ultimat3/core';
 import type { StandardSchemaV1, ValidationIssue } from '@ultimat3/schema';
-import { MAX_ISSUES, tryIntrospect, unknownKeys } from '@ultimat3/schema';
+import { inspectUnknownKeys, MAX_ISSUES, tryIntrospect } from '@ultimat3/schema';
 
 /**
  * The first undeclared key with a near declared name: what the fix line tells the caller to rename
@@ -19,7 +19,7 @@ export interface UnknownKeyRename {
 
 export interface UnknownKeyRefusal {
   readonly issues: readonly ValidationIssue[];
-  /** `true` when the walk stopped at `MAX_ISSUES`, so `issues` may be a prefix. */
+  /** `true` when additional issues may have been omitted. */
   readonly truncated: boolean;
   readonly rename?: UnknownKeyRename;
 }
@@ -48,14 +48,12 @@ export function unknownKeyRefusal(
   if (budget <= 0) return SPENT;
   const node = tryIntrospect(schema);
   if (node === undefined) return NONE;
-  // One past the room, so a walk that had more to name says so; never past MAX_ISSUES.
-  const all = unknownKeys(node, raw, budget + 1);
-  if (all.length === 0) return NONE;
-  const found = all.slice(0, budget);
+  const { keys, truncated } = inspectUnknownKeys(node, raw, budget);
+  if (keys.length === 0) return NONE;
   let rename: UnknownKeyRename | undefined;
-  const issues = found.map(({ path, key, declared, present }): ValidationIssue => {
-    // A key past `MAX_PATH` is no typo of a declared name, and `nearestName`'s cost grows with it.
-    const nearest = key.length > MAX_PATH ? undefined : nearestName(key, declared);
+  const issues = keys.map(({ path, key, declared, present }): ValidationIssue => {
+    // A clipped path cannot identify the key that a caller would need to rename.
+    const nearest = path.length > MAX_PATH ? undefined : nearestName(key, declared);
     const at = bounded(path);
     const taken = nearest !== undefined && present.includes(nearest);
     if (nearest !== undefined && rename === undefined) rename = { path: at, nearest, taken };
@@ -67,6 +65,5 @@ export function unknownKeyRefusal(
           : `is not declared by the input schema — did you mean ${renderCauseValue(nearest)}?`;
     return { path: at, expected: 'a declared key', received: 'an undeclared key', message };
   });
-  const truncated = all.length > budget || all.length >= MAX_ISSUES;
   return rename === undefined ? { issues, truncated } : { issues, truncated, rename };
 }
