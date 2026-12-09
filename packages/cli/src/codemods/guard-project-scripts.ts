@@ -39,18 +39,35 @@ export async function guardScripts(app: CodemodApp): Promise<ScriptScan> {
   return { scripts, unreadable };
 }
 
-const TSC_CALL = /(?:^|[;&|\s])(?:[^\s;&|]*\/)?tsc(?=\s)([^;&|\r\n]*)/g;
-const PROJECT_FLAG =
-  /(?:^|\s)(?:-p|--project|-b|--build)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g;
-const CONFIG_ARGUMENT = /(?:"([^"]+\.jsonc?)"|'([^']+\.jsonc?)'|([^\s"';&|]+\.jsonc?))(?=\s|$)/g;
+// Keep quoted words together and treat unquoted shell operators as command boundaries.
+const SHELL_TOKEN = /(?:\\.|"[^"]*"|'[^']*'|[^\s;&|()"'\\])+|[;&|()\r\n]+/g;
+const OPERATORS = /^[;&|()\r\n]+$/;
+const unquote = (token: string): string => token.replace(/^(['"])([\s\S]*)\1$/, '$2');
+
+function shellCommands(command: string): readonly (readonly string[])[] {
+  const commands: string[][] = [[]];
+  for (const [token] of command.matchAll(SHELL_TOKEN)) {
+    if (OPERATORS.test(token)) commands.push([]);
+    else commands.at(-1)?.push(unquote(token));
+  }
+  return commands;
+}
+
+const PROJECT_FLAGS = new Set(['-p', '--project', '-b', '--build']);
 
 export function projectsIn(command: string): readonly string[] {
   const projects = new Set<string>();
-  for (const call of command.matchAll(TSC_CALL)) {
-    for (const pattern of [PROJECT_FLAG, CONFIG_ARGUMENT]) {
-      for (const match of (call[1] ?? '').matchAll(pattern)) {
-        const file = match[1] ?? match[2] ?? match[3];
-        if (file !== undefined && !file.startsWith('-')) projects.add(file);
+  for (const words of shellCommands(command)) {
+    const compiler = words.findIndex((word) => /(?:^|\/)tsc$/.test(word));
+    if (compiler === -1) continue;
+    for (let index = compiler + 1; index < words.length; index++) {
+      const word = words[index] ?? '';
+      const [flag, inline] = word.split('=', 2);
+      if (flag !== undefined && PROJECT_FLAGS.has(flag)) {
+        const path = inline === undefined ? words[index + 1] : unquote(inline);
+        if (path !== undefined && !path.startsWith('-')) projects.add(path);
+      } else if (!word.startsWith('-') && /\.jsonc?$/.test(word)) {
+        projects.add(word);
       }
     }
   }
@@ -64,16 +81,26 @@ export const changesDirectory = (command: string): boolean =>
 function selectsGuard(command: string, name: string): boolean {
   if (command.includes(name)) return true;
   const candidates = [`${name}.ts`, `${name}.tsx`, `${name}.test.ts`, `${name}.test.tsx`];
-  return command.split(/\s+/).some((word) => {
-    const token = word.replace(/^["']+|["');]+$/g, '');
-    if (/(?:^|\/)guards\/?$/.test(token)) return true;
-    if (!/[*?[]/.test(token)) return false;
-    const leaf = token.split('/').at(-1) ?? '';
-    try {
-      return candidates.some((candidate) => new Bun.Glob(leaf).match(candidate));
-    } catch {
-      return true;
-    }
+  return shellCommands(command).some((words) => {
+    const bun = words.findIndex((word) => /(?:^|\/)bun$/.test(word));
+    const test = bun === -1 ? -1 : words.indexOf('test', bun + 1);
+    return words.some((token, index) => {
+      if (/(?:^|\/)guards\/?$/.test(token)) return true;
+      if (!/[*?[]/.test(token)) {
+        return (
+          test !== -1 &&
+          index > test &&
+          !token.startsWith('-') &&
+          candidates.some((candidate) => `guards/${candidate}`.includes(token))
+        );
+      }
+      const leaf = token.split('/').at(-1) ?? '';
+      try {
+        return candidates.some((candidate) => new Bun.Glob(leaf).match(candidate));
+      } catch {
+        return true;
+      }
+    });
   });
 }
 

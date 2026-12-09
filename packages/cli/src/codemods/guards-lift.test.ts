@@ -74,7 +74,9 @@ describe('unit · liftToError', () => {
       'scripts/check.ts': "import '@motion';",
     },
     {
-      'packages/ui/package.json': '{"scripts":{"typecheck":"tsc -p config/build.json"}}',
+      'packages/ui/package.json': JSON.stringify({
+        scripts: { typecheck: '"tsc" -p config/build.json' },
+      }),
       'packages/ui/config/build.json':
         '{"compilerOptions":{"paths":{"@motion":["../../../guards/raw-frame-loop.ts"]}}}',
       'packages/ui/src/check.ts': "import '@motion';",
@@ -113,21 +115,23 @@ describe('unit · liftToError', () => {
     },
   );
 
-  test.each(['./guards/raw-frame-loop.test.ts', './guards/raw-*.test.ts'])(
-    'a package script targeting %s keeps the guard pair',
-    async (selection) => {
-      const files = {
-        [SHIPPED_GUARD_CONFIG]: '{}',
-        [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
-        'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
-        'package.json': JSON.stringify({ scripts: { motion: `bun test ${selection}` } }),
-      };
-      const app = memoryCodemodApp({ ...files });
-      const result = await lift(app);
-      expect(app.files).toEqual(files);
-      expect(result.skipped[0]?.reason).toContain('package.json scripts.motion');
-    },
-  );
+  test.each([
+    './guards/raw-frame-loop.test.ts',
+    './guards/raw-*.test.ts',
+    './guards/raw-*.test.ts&&echo ok',
+    'raw-frame',
+  ])('a package script targeting %s keeps the guard pair', async (selection) => {
+    const files = {
+      [SHIPPED_GUARD_CONFIG]: '{}',
+      [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
+      'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+      'package.json': JSON.stringify({ scripts: { motion: `bun test ${selection}` } }),
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await lift(app);
+    expect(app.files).toEqual(files);
+    expect(result.skipped[0]?.reason).toContain('package.json scripts.motion');
+  });
 
   test('a compiler project under a changed script directory is kept for verification', async () => {
     const files = {
