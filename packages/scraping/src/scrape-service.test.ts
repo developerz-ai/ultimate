@@ -138,7 +138,7 @@ describe('a run’s ending reaches the app', () => {
     if (settled.redriven) return expect.unreachable('expected the live telling');
     expect(settled.result.rows).toEqual([{ id: 'acct-1' }]);
     expect(settled.result.usage).toMatchObject({ navigations: 1, promptsAnswered: 0 });
-    expect(handle.settleReplay?.(settled.result)).toEqual({ usage: settled.result.usage });
+    expect<unknown>(handle.settleReplay?.(settled.result)).toEqual({ usage: settled.result.usage });
     expect(settled.input).toEqual({ connectionId: 'conn-1', orgId: ORG });
     // The job's own `progress`, passed through to the scrape body.
     expect((await queue.introspect?.job(id))?.progress).toMatchObject({
