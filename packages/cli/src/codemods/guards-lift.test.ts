@@ -68,6 +68,12 @@ describe('unit · liftToError', () => {
       'packages/ui/src/check.ts': "import '@motion';",
     },
     {
+      'tsconfig.json': '{"extends":"./config/aliases.jsonc"}',
+      'config/aliases.jsonc':
+        '{ // public path aliases\n "compilerOptions":{"baseUrl":"..","paths":{"@motion":["guards/raw-frame-loop.ts"]}}}',
+      'scripts/check.ts': "import '@motion';",
+    },
+    {
       'package.json': '{"imports":{"#motion":"./guards/raw-frame-loop.ts"}}',
       'scripts/check.ts': "import '#motion';",
     },
@@ -91,6 +97,22 @@ describe('unit · liftToError', () => {
       expect(result.skipped).toHaveLength(1);
     },
   );
+
+  test('an unreadable extended config keeps the shipped guard and explains the uncertainty', async () => {
+    const files = {
+      [SHIPPED_GUARD_CONFIG]: '{}',
+      [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
+      'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+      'tsconfig.json': '{"extends":"./config/aliases.jsonc"}',
+      'scripts/check.ts': "import '@motion';",
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await lift(app);
+    expect(app.files).toEqual(files);
+    expect(result.skipped[0]?.reason).toContain(
+      'alias settings could not be resolved for tsconfig.json',
+    );
+  });
 
   test('a legacy app retains the guard until built-ins can gate', async () => {
     const before = shippedGuardSource('raw-frame-loop') ?? '';

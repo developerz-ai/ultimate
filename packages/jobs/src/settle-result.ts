@@ -7,6 +7,11 @@ import type { JobReplayProjection } from './job-types';
 
 const replayValue = jsonSchema();
 
+function parseStored(schema: StandardSchemaV1, stored: string): JsonValue {
+  const input = parse(replayValue, JSON.parse(stored) as unknown);
+  return parse(replayValue, parse(schema, input));
+}
+
 /**
  * The text an ack stores after applying the job's projection. A failed projection or validation
  * leaves the debt owed without replay data. Diagnostic text never comes from the result.
@@ -19,9 +24,9 @@ export function encodeSettleResult(
   try {
     const projected = replay.project(result);
     if (projected === undefined) return undefined;
-    const input = parse(replayValue, projected);
-    parse(replayValue, parse(replay.schema, input));
-    return JSON.stringify(input);
+    const stored = JSON.stringify(parse(replayValue, projected));
+    parseStored(replay.schema, stored);
+    return stored;
   } catch {
     // A projection can fail or expose a caller-supplied exception. Report the fixed reason below.
   }
@@ -39,8 +44,7 @@ export function decodeSettleResult(
 ): JsonValue | undefined {
   if (stored === undefined) return undefined;
   try {
-    const input = parse(replayValue, JSON.parse(stored) as unknown);
-    return parse(replayValue, parse(schema, input));
+    return parseStored(schema, stored);
   } catch {
     logger.error('jobs.on-settled.result-unreadable', {
       job,

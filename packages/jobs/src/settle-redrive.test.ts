@@ -11,6 +11,7 @@ import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import { job, resetJobs } from './job';
 import { redriveLostSettles, SETTLE_GRACE_FACTOR } from './settle-redrive';
+import { decodeSettleResult, encodeSettleResult } from './settle-result';
 import type { JobSettled } from './settled';
 import { ON_SETTLED_TIMEOUT_MS } from './settled';
 
@@ -228,6 +229,28 @@ describe('redriveLostSettles', () => {
     clock.advance(GRACE_MS);
     expect(await redriveLostSettles({ driver, context })).toBe(1);
     expect(replayed).toEqual(['queued']);
+  });
+
+  test('a schema that normalizes its input cannot rewrite the stored bytes', () => {
+    const schema: StandardSchemaV1 = {
+      '~standard': {
+        version: 1,
+        vendor: 'ultimate-test',
+        validate: (input) => {
+          const row = input as { state?: string };
+          if (row.state !== 'draft') return { issues: [{ message: 'expected draft' }] };
+          row.state = 'queued';
+          return { value: row };
+        },
+      },
+    };
+    const stored = encodeSettleResult(
+      'notifyOrg',
+      { schema, project: () => ({ state: 'draft' }) },
+      null,
+    );
+    expect(stored).toBe('{"state":"draft"}');
+    expect(decodeSettleResult('notifyOrg', schema, stored)).toEqual({ state: 'queued' });
   });
 
   test('a returned null survives the re-drive as null, not as undefined', async () => {

@@ -50,7 +50,7 @@ function shippedTest(name: string, test: string): boolean {
 async function importersOf(
   app: CodemodApp,
   name: string,
-  aliases: Awaited<ReturnType<typeof guardAliases>>,
+  aliases: Awaited<ReturnType<typeof guardAliases>>['aliases'],
 ): Promise<readonly string[]> {
   const target = `guards/${name}`;
   const own = new Set([`${target}.ts`, `${target}.tsx`, `${target}.test.ts`, `${target}.test.tsx`]);
@@ -97,10 +97,17 @@ export const liftToError =
       let importers: readonly string[] = [];
       if (shipped) {
         aliases ??= await guardAliases(app);
-        importers = await importersOf(app, name, aliases);
+        importers = await importersOf(app, name, aliases.aliases);
       }
       // A shipped rule nothing else needs goes with its shipped tests; anything else keeps them all.
-      if (shipped && builtInsGate && edited.length === 0 && importers.length === 0) {
+      const uncertain = aliases?.uncertain ?? [];
+      if (
+        shipped &&
+        builtInsGate &&
+        edited.length === 0 &&
+        importers.length === 0 &&
+        uncertain.length === 0
+      ) {
         for (const doomed of [path, ...tests.map(([testPath]) => testPath)]) {
           await app.remove(doomed);
           changed.push(doomed);
@@ -135,6 +142,10 @@ export const liftToError =
       if (importers.length > 0) {
         why.push(`${importers.join(', ')} import it`);
         steps.push('repoint each importer off it');
+      }
+      if (uncertain.length > 0) {
+        why.push(`alias settings could not be resolved for ${uncertain.join(', ')}`);
+        steps.push('resolve the TypeScript aliases and verify the copy has no importers');
       }
       if (why.length === 0) continue;
       skipped.push({

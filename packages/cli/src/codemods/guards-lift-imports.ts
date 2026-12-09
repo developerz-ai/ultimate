@@ -11,9 +11,9 @@ const modulePath = (path: string): string =>
   posix.normalize(path).replace(/\.(?:[cm]?[jt]sx?)$/, '');
 
 async function readConfig(app: CodemodApp, path: string) {
-  const source = await app.read(path);
-  if (source === undefined) return undefined;
   try {
+    const source = await app.read(path);
+    if (source === undefined) return undefined;
     const config: unknown = Bun.JSONC.parse(source);
     return isJsonObject(config) ? config : undefined;
   } catch {
@@ -23,49 +23,82 @@ async function readConfig(app: CodemodApp, path: string) {
 
 type Config = NonNullable<Awaited<ReturnType<typeof readConfig>>>;
 
-function localBases(path: string, config: Config): readonly string[] {
-  const value = config['extends'];
-  const bases: unknown[] = Array.isArray(value) ? value : [value];
-  return bases.flatMap((base) => {
-    if (typeof base !== 'string' || !base.startsWith('.')) return [];
-    const resolved = posix.join(posix.dirname(path), base);
-    if (resolved.startsWith('../') || resolved.split('/').includes('node_modules')) return [];
-    return [resolved.endsWith('.json') ? resolved : `${resolved}.json`];
-  });
+interface ConfigEntry {
+  readonly config: Config;
+  readonly bases: readonly string[];
+}
+
+async function resolveBase(app: CodemodApp, path: string, base: unknown) {
+  if (typeof base !== 'string' || !base.startsWith('.')) return undefined;
+  const exact = posix.join(posix.dirname(path), base);
+  if (exact === '..' || exact.startsWith('../') || exact.split('/').includes('node_modules')) {
+    return undefined;
+  }
+  for (const candidate of [exact, `${exact}.json`, posix.join(exact, 'tsconfig.json')]) {
+    const config = await readConfig(app, candidate);
+    if (config !== undefined) return { path: candidate, config };
+  }
+  return undefined;
 }
 
 function compilerOption(
   path: string,
-  configs: ReadonlyMap<string, Config>,
+  configs: ReadonlyMap<string, ConfigEntry>,
   key: 'baseUrl' | 'paths',
   visited = new Set<string>(),
 ): { readonly path: string; readonly value: unknown } | undefined {
-  const config = configs.get(path);
-  if (config === undefined || visited.has(path)) return undefined;
-  const options = config['compilerOptions'];
+  const entry = configs.get(path);
+  if (entry === undefined || visited.has(path)) return undefined;
+  const options = entry.config['compilerOptions'];
   const own = isJsonObject(options) ? options[key] : undefined;
   if (own !== undefined) return { path, value: own };
   visited.add(path);
-  for (const base of [...localBases(path, config)].reverse()) {
+  for (const base of [...entry.bases].reverse()) {
     const inherited = compilerOption(base, configs, key, visited);
     if (inherited !== undefined) return inherited;
   }
   return undefined;
 }
 
+interface GuardAliases {
+  readonly aliases: readonly Alias[];
+  readonly uncertain: readonly string[];
+}
+
 /** Check the union of local aliases, including their effective bases, before a deletion. */
-export async function guardAliases(app: CodemodApp): Promise<readonly Alias[]> {
+export async function guardAliases(app: CodemodApp): Promise<GuardAliases> {
   const paths = new Set(
-    (await app.glob('**/tsconfig*.json')).filter(
+    (await app.glob('**/tsconfig*.{json,jsonc}')).filter(
       (path) => !path.split('/').includes('node_modules'),
     ),
   );
-  const configs = new Map<string, Config>();
+  const configs = new Map<string, ConfigEntry>();
+  const inherited = new Map<string, Config>();
+  const uncertain = new Set<string>();
   for (const path of paths) {
-    const config = await readConfig(app, path);
-    if (config === undefined) continue;
-    configs.set(path, config);
-    for (const base of localBases(path, config)) paths.add(base);
+    const config = inherited.get(path) ?? (await readConfig(app, path));
+    if (config === undefined) {
+      uncertain.add(path);
+      continue;
+    }
+    const value = config['extends'];
+    const extendsList: readonly unknown[] = Array.isArray(value)
+      ? value
+      : value === undefined
+        ? []
+        : [value];
+    const bases: string[] = [];
+    for (const base of extendsList) {
+      const match = await resolveBase(app, path, base);
+      if (match === undefined) {
+        uncertain.add(path);
+        continue;
+      }
+      bases.push(match.path);
+      inherited.set(match.path, match.config);
+      paths.add(match.path);
+    }
+    configs.set(path, { config, bases });
   }
   const aliases: Alias[] = [];
   for (const path of configs.keys()) {
@@ -85,7 +118,7 @@ export async function guardAliases(app: CodemodApp): Promise<readonly Alias[]> {
       }
     }
   }
-  return aliases;
+  return { aliases, uncertain: [...uncertain].sort() };
 }
 
 function applyAlias(alias: Alias, specifier: string): string | undefined {
