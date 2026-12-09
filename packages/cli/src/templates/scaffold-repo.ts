@@ -46,11 +46,11 @@ export const TYPESCRIPT_VERSION = '^7.0.2';
 /**
  * The Solid runtime every island and `@ultimat3/ui` component renders with — `solid-js` and its DOM
  * renderer `@solidjs/web`, released in lockstep and pinned to one version — exact for the reason
- * `BIOME_VERSION` is: the CLI compiles islands with the `babel-preset-solid` its manifest names, and a scaffold
- * that installed an older runtime than the compiler targets drifted as a buried literal (1.9.14
- * beside the repository's 1.9.15). `scaffold-repo.test.ts` holds it equal to the root manifest's.
+ * `BIOME_VERSION` is: the CLI compiles islands with the `@solidjs/babel-plugin` its manifest
+ * names, and a scaffold that installed an older runtime than the compiler targets drifted as a
+ * buried literal (1.9.14 beside the repository's 1.9.15). `scaffold-repo.test.ts` holds it equal to the root manifest's.
  */
-const SOLID_VERSION = '2.0.5';
+export const SOLID_VERSION = '2.0.5';
 
 // `engines.bun` is `REQUIRED_BUN`, the floor the SHIPPED `x` enforces
 // (`packages/cli/src/app-root.ts`), and not a second literal. It was one: `>=1.3.0`, a whole minor

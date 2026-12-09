@@ -401,7 +401,7 @@ const TOKEN =
   /<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=/>]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<!(?:--[\s\S]*?--|[^>]*)>)/g;
 const ATTRIBUTE = /([^\s=/>]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
-/** Only what `babel-preset-solid` emits into a template: tags, static attributes and text. */
+/** Only what `@solidjs/babel-plugin` emits into a template: tags, static attributes and text. */
 export function parseHtml(html: string): FakeNode {
   const root = new FakeNode();
   const open: FakeNode[] = [root];
@@ -479,13 +479,19 @@ export function createIslandDocument(): IslandDocument {
   };
 }
 
-/** The delegated handler Solid parks on the node as `$$click`, or EVERY listener attached with
- *  `addEventListener` — a compiled island uses one or the other and a driver must accept both. */
+/** The delegated handler Solid 2 parks on the node as `_$$click` — the slot `@solidjs/web`'s own
+ *  listener reads, with `onClick={[fn, datum]}`'s datum beside it in `_$$clickData` — or EVERY
+ *  listener attached with `addEventListener`: a compiled island uses one or the other and a driver
+ *  must accept both. Solid 1's `$$click` is NOT read: no Solid 2 runtime calls it, so a driver that
+ *  did would pass a handler no browser ever runs. */
 export function handlerFor(
   element: FakeElement,
   type: string,
 ): ((event: unknown) => void) | undefined {
-  const delegated = (element as unknown as Record<string, unknown>)[`$$${type}`];
-  if (typeof delegated === 'function') return delegated as (event: unknown) => void;
-  return element.listenerFor(type);
+  const slots = element as unknown as Record<string, unknown>;
+  const delegated = slots[`_$$${type}`];
+  if (typeof delegated !== 'function') return element.listenerFor(type);
+  const data = slots[`_$$${type}Data`];
+  if (data === undefined) return delegated as (event: unknown) => void;
+  return (event) => (delegated as (datum: unknown, event: unknown) => void)(data, event);
 }

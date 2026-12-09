@@ -199,6 +199,23 @@ describe('an island that renders JSX', () => {
     // And the same source is answered from the cache rather than recompiled.
     expect(await transformIslandTsx('export const a = <b>two</b>;\n', path)).toBe(second);
   });
+
+  test('an inline delegated handler lands in the slot the runtime reads', async () => {
+    const out = await transformIslandTsx(
+      'export const a = (f: () => void) => <button onClick={[f, 1]} onInput={() => f()} />;\n',
+      '/app/slots.island.tsx',
+    );
+    // `@solidjs/web`'s delegated listener reads `node[EVENT_KEY + type]`. The key is read off the
+    // runtime itself, so a compiler and a runtime that drift apart fail here, not on every click
+    // in a browser — which is what `babel-preset-solid` 2.0.0-rc.2's `$$click` did.
+    const web = Bun.resolveSync('@solidjs/web/package.json', import.meta.dir);
+    const runtime = await Bun.file(join(dirname(web), 'dist/web.js')).text();
+    expect(runtime).toContain('const EVENT_KEY = "_$$";');
+    expect(out).toMatch(/_el\$\d*\._\$\$input = /);
+    expect(out).toMatch(/_el\$\d*\._\$\$click = /);
+    expect(out).toMatch(/_el\$\d*\._\$\$clickData = /);
+    expect(out).not.toMatch(/_el\$\d*\.\$\$/);
+  });
 });
 
 /**

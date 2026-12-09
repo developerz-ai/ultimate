@@ -226,7 +226,7 @@ describe(testName('unit', 'attaching a node MOVES it, as the DOM does'), () => {
 });
 
 describe(testName('unit', 'a fragment template: importNode over the content node itself'), () => {
-  // `babel-preset-solid` emits `_tmpl$ = t.content.firstChild` for a single-root template and
+  // `@solidjs/babel-plugin` emits `_tmpl$ = t.content.firstChild` for a single-root template and
   // clones the CONTENT node for a fragment — two roots, no wrapper. That second shape reaches
   // `FakeNode.cloneNode` rather than `FakeElement`'s override, and nothing else in this suite does.
   const FRAGMENT_ISLAND = `const _tmpl$ = (() => {
@@ -362,5 +362,38 @@ describe(testName('unit', 'a document listener an island installs, and takes bac
     // panel would still close, so a leaking component would read as a clean one.
     expect(island.fire(island.documentElement, 'keydown')).toBe(false);
     expect(openState(island)).toBe('true');
+  });
+});
+
+describe(testName('unit', "a delegated handler, in the slot Solid 2's runtime reads"), () => {
+  // `@solidjs/babel-plugin` writes `_el$._$$click = …` (and `_$$clickData` for `[fn, datum]`), the
+  // key `@solidjs/web`'s delegated listener reads. Solid 1's `$$click` is set here too, and must be
+  // ignored: a driver that ran it would pass a click no Solid 2 page ever delivers.
+  const SLOTS_ISLAND = `export function mount(el, props) {
+  el.textContent = '';
+  const out = document.createElement('p');
+  const bound = document.createElement('button');
+  bound.setAttribute('data-role', 'bound');
+  bound._$$clickData = 'datum';
+  bound._$$click = (data, event) => { out.textContent = data + ':' + (event.currentTarget === bound); };
+  const legacy = document.createElement('button');
+  legacy.setAttribute('data-role', 'legacy');
+  legacy.$$click = () => { out.textContent = 'legacy'; };
+  el.appendChild(out);
+  el.appendChild(bound);
+  el.appendChild(legacy);
+}
+`;
+
+  test('`_$$click` runs with its datum first, as the runtime calls it', async () => {
+    using island = await mount(SLOTS_ISLAND, {});
+    expect(island.fire('[data-role="bound"]', 'click')).toBe(true);
+    expect(island.text('p')).toBe('datum:true');
+  });
+
+  test("Solid 1's `$$click` is no handler", async () => {
+    using island = await mount(SLOTS_ISLAND, {});
+    expect(island.fire('[data-role="legacy"]', 'click')).toBe(false);
+    expect(island.text('p')).toBe('');
   });
 });

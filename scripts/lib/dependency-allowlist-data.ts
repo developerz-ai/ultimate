@@ -90,7 +90,7 @@ export const DEPENDENCY_ALLOWLIST: Readonly<Record<string, { readonly reason: st
   'packages/cli/package.json#dependencies#@babel/core': {
     reason: 'Babel transforms JSX for the CLI island compiler.',
   },
-  'packages/cli/package.json#dependencies#babel-preset-solid': {
+  'packages/cli/package.json#dependencies#@solidjs/babel-plugin': {
     reason: 'The CLI island compiler compiles Solid JSX.',
   },
   'packages/realtime/package.json#dependencies#nats': {

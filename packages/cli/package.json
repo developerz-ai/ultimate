@@ -53,6 +53,7 @@
   },
   "dependencies": {
     "@babel/core": "^8.1.3",
+    "@solidjs/babel-plugin": "2.0.4",
     "@ultimat3/action": "31.63.2",
     "@ultimat3/admin": "31.63.2",
     "@ultimat3/ai": "31.63.2",
@@ -80,7 +81,6 @@
     "@ultimat3/seo": "31.63.2",
     "@ultimat3/storage": "31.63.2",
     "@ultimat3/testing": "31.63.2",
-    "@ultimat3/time": "31.63.2",
-    "babel-preset-solid": "2.0.0-rc.2"
+    "@ultimat3/time": "31.63.2"
   }
 }

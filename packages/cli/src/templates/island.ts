@@ -76,9 +76,9 @@ export interface ${Name}Props {
 }
 
 /**
- * Solid, and not hand-written DOM: reactivity is a COMPILE-time contract that \`babel-preset-solid\`
- * fulfils inside the island build, which is what makes \`count()\` read below update that one text
- * node and nothing around it. A component written against an eager JSX factory reads every signal
+ * Solid, and not hand-written DOM: reactivity is a COMPILE-time contract that
+ * \`@solidjs/babel-plugin\` fulfils inside the island build, which is what makes \`count()\` read
+ * below update that one text node and nothing around it. A component written against an eager JSX factory reads every signal
  * once and never again — it renders, and then it is a photograph.
  */
 function ${Name}(props: ${Name}Props): JSX.Element {

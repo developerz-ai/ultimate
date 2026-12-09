@@ -6,9 +6,11 @@ and the scaffold pins the exact version this repository runs, so an app meets th
 it installs the release.
 
 **Adopted once:** Solid 2 on `next`, `As of 2026-12-08`: `solid-js` and `@solidjs/web` 2.0.5
-(`latest`), compiled by `babel-preset-solid` 2.0.0-rc.2 — that package publishes no 2.x `latest`,
-and the island compiler's output was checked against `@solidjs/web` 2.0.5's exports instead
-(CHANGELOG `[Unreleased]` entry 27). A Solid major from 2 on has two runtime packages: every row
+(`latest`), compiled by `@solidjs/babel-plugin` 2.0.4 (`latest`), Solid 2's own Babel compiler
+(CHANGELOG `[Unreleased]` entry 27). `babel-preset-solid` stops at a 2.0.0-rc prerelease whose
+inline handlers wrote Solid 1's `$$click` slot, which `@solidjs/web` 2 never reads: every inline
+`onClick` was dead in a browser while the fake DOM passed it. `island-bundle-jsx.test.ts` now holds
+the compiler's slot equal to the runtime's `EVENT_KEY`. A Solid major from 2 on has two runtime packages: every row
 below that names `solid-js` names `@solidjs/web` beside it.
 
 ## 0. Preconditions
@@ -17,7 +19,7 @@ below that names `solid-js` names `@solidjs/web` beside it.
 |---|---|---|
 | the lane exists | `git ls-remote origin next` | empty |
 | a stable major | `npm view solid-js dist-tags --json` | `latest` is still the old major |
-| the compiler matches | `npm view babel-preset-solid dist-tags --json` | no `latest` at the same major — every island is compiled by it |
+| the compiler matches | `npm view @solidjs/babel-plugin dist-tags --json` | no `latest` at the same major — every island is compiled by it |
 | the migration notes | Solid's release notes for the major, read whole | — |
 
 ## 1. Move every site (one PR, to `next`)
@@ -26,7 +28,7 @@ below that names `solid-js` names `@solidjs/web` beside it.
 |---|---|
 | root `package.json` `devDependencies.solid-js` | exact — what this repository builds and tests against |
 | `packages/ui/package.json`, `packages/admin/package.json`, `packages/testing/package.json` | `peerDependencies.solid-js` range: the public promise to apps |
-| `packages/cli/package.json` `dependencies.babel-preset-solid` | the island compiler (`packages/cli/src/solid-loader.ts`) |
+| `packages/cli/package.json` `dependencies.@solidjs/babel-plugin` | exact — the island compiler (`packages/cli/src/solid-loader.ts`) |
 | `packages/cli/src/templates/scaffold-repo.ts` `SOLID_VERSION` | what `x new` writes; `scaffold-repo.test.ts` holds it equal to the root pin |
 | `packages/cli/src/doctor-advisory-floors.ts` `solid-js` floor | `SOLID_FLOOR`, what the `solid-floor` codemod raises an app to |
 | `examples/dummy/package.json`, `examples/dummy/apps/web/package.json`, `examples/dummy/packages/ui/package.json`, `dummy/docs-site/package.json`, `dummy/social-media-clone/package.json` | exact pins in the tracked apps |

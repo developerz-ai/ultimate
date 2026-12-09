@@ -43,7 +43,7 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: '@solidjs/web'
         update-types: ['version-update:semver-major']
-      - dependency-name: babel-preset-solid
+      - dependency-name: '@solidjs/babel-plugin'
         update-types: ['version-update:semver-major']
 
   # `/` reaches `.github/workflows/` only; the composite in `.github/actions/setup/` pins actions by

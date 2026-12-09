@@ -107,7 +107,7 @@ export interface MountedIsland extends Disposable {
   /** `textContent` of the first match, `''` when there is none — an assertion reads a string. */
   text(selector: string): string;
   /**
-   * Drive a handler the compiled island attached, delegated (`$$change`) or not. Answers whether
+   * Drive a handler the compiled island attached, delegated (`_$$change`) or not. Answers whether
    * one RAN: a selector that matches nothing and an island that attached no handler are the same
    * silence otherwise, and the second is a bug while the first is a typo in the test.
    */

@@ -38,7 +38,7 @@ export function mount(el, props) {
     if (n === 0) delete document.documentElement.dataset.clicked;
     else document.documentElement.dataset.clicked = String(n);
   };
-  button.$$click = () => { n += 1; paint(); };
+  button._$$click = () => { n += 1; paint(); };
   paint();
   el.appendChild(root);
 }
@@ -57,7 +57,7 @@ export const POSTING_ISLAND = `export function mount(el, props) {
   p.setAttribute('data-role', 'status');
   p.textContent = 'idle';
   el.appendChild(p);
-  p.$$click = () => {
+  p._$$click = () => {
     fetch(props.endpoint, { method: 'POST', body: '{}' }).then((r) => {
       p.textContent = r.ok ? 'saved' : 'retry';
     });
@@ -67,7 +67,7 @@ export const POSTING_ISLAND = `export function mount(el, props) {
 
 /**
  * `@solidjs/web`'s own `setStyleProperty`, verbatim. It is what
- * `babel-preset-solid` emits for every DYNAMIC entry of a `style={{ … }}` prop — checked against
+ * `@solidjs/babel-plugin` emits for every DYNAMIC entry of a `style={{ … }}` prop — checked against
  * the real transform, which turns `<Form style={{ '--form-gap': … }}>` into exactly this call and
  * bakes a static entry into the template's `style` attribute instead.
  */
@@ -97,7 +97,7 @@ export function mount(el, props) {
     setStyleProperty(root, '--form-gap', step === null ? null : 'var(--space-' + step + ')');
     root.classList.toggle('tight', step === 2);
   };
-  button.$$click = () => { step = step === 5 ? 2 : null; paint(); };
+  button._$$click = () => { step = step === 5 ? 2 : null; paint(); };
   paint();
   el.appendChild(root);
 }
@@ -110,7 +110,7 @@ export const CSS_TEXT_ISLAND = `export function mount(el, props) {
   const box = document.createElement('div');
   box.setAttribute('data-role', 'box');
   box.style.cssText = props.css;
-  box.$$click = () => { box.removeAttribute('style'); };
+  box._$$click = () => { box.removeAttribute('style'); };
   el.appendChild(box);
 }
 `;
@@ -128,7 +128,7 @@ export const ASYNC_ISLAND = `export async function mount(el, props) {
   const p = document.createElement('p');
   p.setAttribute('data-role', 'state');
   p.textContent = queue.depth + ' ' + props.label;
-  p.$$click = () => { p.textContent = 'clicked'; };
+  p._$$click = () => { p.textContent = 'clicked'; };
   el.appendChild(p);
 }
 `;
