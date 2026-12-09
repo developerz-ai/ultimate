@@ -12,6 +12,16 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 Pending notes are the files in `.changes/`, one per change.
 
+> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).
+
+### Highlights
+
+- Solid 2 powers framework islands, generated apps, and the UI and admin packages.
+- `x upgrade` updates Solid dependencies, imports and runtime registration in existing apps.
+- `x verify` requires every step to run or have a documented reason to skip it.
+- Live cursors without a valid signature restart from a fresh snapshot.
+- Entity reads and writes use explicit pagination and filtered chains.
+
 ### Changed
 
 - **BREAKING â€” (#1) `@ultimat3/db`: `recountSql` and `recountDriftSql` are no longer exported.** `x db recount` and the counter migration use them inside the package.

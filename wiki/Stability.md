@@ -50,6 +50,9 @@ Never "stable forever": a covered surface can change, in a scheduled major, with
 
 Ruling 2026-11-09: the clock moved from v30 to v31. v30 shipped 2026-11-07 while only our own apps ran Ultimate in production, so the window protected no one yet; v31 carries the breaks of plan 101-final-hardening-before-v31, and the window protects adopters from there.
 
+Ruling 2026-12-08: the owner approved 32.0.0 for the Solid 2 migration before the scheduled
+window. The next 90-day window is counted from the 32.0.0 release date.
+
 ## Supported runtimes
 
 **A runtime is supported when something runs the gate on it.** The gate runs one Bun, one Postgres and one Solid — the pins below — on every push and pull request; `compat.yml` runs the gate's `unit` and `live` steps weekly on each other version listed (`gh workflow run compat.yml` runs it now). A red cell files or updates one `compat` issue, closed by that cell's next green run: `gh issue list --label compat --state open`. Generated from the workflow's matrix and the pins; a hand edit fails the gate's `unit` step.
@@ -94,7 +97,7 @@ A change with both kinds of edit splits into two pull requests: the non-breaking
 
 ## The security exception
 
-A security fix that cannot be made non-breaking may ship a major inside the window. It is the only exception — "critical bug" is not one, or it would be used every week.
+A security fix that cannot be made non-breaking may ship a major inside the window. The 32.0.0 owner ruling above was specific to the Solid 2 migration.
 
 ```sh
 bun run scripts/release.ts --bump major --security GHSA-xxxx-xxxx-xxxx --dry-run --json

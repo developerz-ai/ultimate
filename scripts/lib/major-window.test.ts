@@ -41,6 +41,23 @@ describe('unit · major-window · the 90-day rule', () => {
     expect(finding?.fix).toStartWith('bun run scripts/release.ts --bump major --security ');
   });
 
+  test('the owner ruling applies only to 32.0.0 before and after promotion', () => {
+    const ruling = '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).';
+    const pending = parseChangelog(text(V31).replace('Nothing yet.', ruling));
+    const shipped = changelog(`## 32.0.0 - 2026-12-09\n\n${ruling}`, V31);
+    expect(
+      majorWindowFindings({ version: '32.0.0', changelog: pending, today: '2026-12-09' }),
+    ).toEqual([]);
+    expect(
+      majorWindowFindings({ version: '32.0.0', changelog: shipped, today: '2026-12-09' }),
+    ).toEqual([]);
+    expect(
+      majorWindowFindings({ version: '33.0.0', changelog: shipped, today: '2026-12-10' }).map(
+        (one) => one.code,
+      ),
+    ).toEqual(['X_RELEASE_MAJOR_WINDOW']);
+  });
+
   test('a valid advisory id lets a major through inside the window', () => {
     expect(
       majorWindowFindings({

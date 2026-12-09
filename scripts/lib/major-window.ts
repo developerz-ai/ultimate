@@ -2,7 +2,7 @@
 // dated section headings of docs/changelog/. Pure — the changelog and today are the
 // caller's — so `release.ts --bump`, `release.ts --check` and the gate all ask one function.
 
-import { type Changelog, parseChangelog } from './changelog-sections';
+import { type Changelog, parseChangelog, UNRELEASED } from './changelog-sections';
 import type { Finding, ScriptResult } from './log';
 
 export const MAJOR_WINDOW_DAYS = 90;
@@ -81,6 +81,18 @@ export const recordedException = (changelog: Changelog, version: string): string
   return section === undefined ? undefined : RECORDED.exec(section.body)?.[1];
 };
 
+/** The owner's early release ruling covers the Solid 2 release alone. */
+const SOLID_2_RELEASE = '32.0.0';
+const SOLID_2_RELEASE_RULING =
+  '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).';
+
+const solid2ReleaseApproved = (changelog: Changelog): boolean => {
+  const section =
+    changelog.find((one) => one.version === SOLID_2_RELEASE) ??
+    changelog.find((one) => one.version === UNRELEASED);
+  return section?.body.split('\n').includes(SOLID_2_RELEASE_RULING) ?? false;
+};
+
 /** The newest major from the opener on, and the day the next one may ship. Undefined before it. */
 export function nextMajorWindow(
   changelog: Changelog,
@@ -117,6 +129,7 @@ export function majorWindowFindings(input: {
   const major = lineOf(input.version);
   if (major === undefined || major <= WINDOW_OPENS_AT_MAJOR) return [];
   if (!opensMajorLine(input.version, input.changelog)) return [];
+  if (input.version === SOLID_2_RELEASE && solid2ReleaseApproved(input.changelog)) return [];
   const all = majors(input.changelog);
   const own = all.find((one) => one.version === input.version);
   const date = own?.date ?? input.today;
