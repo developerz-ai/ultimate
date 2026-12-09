@@ -53,6 +53,45 @@ describe('unit · liftToError', () => {
     expect(result.skipped[0]?.reason).toContain('scripts/check-motion.ts');
   });
 
+  test.each([
+    {
+      'tsconfig.json': '{"compilerOptions":{"baseUrl":"."}}',
+      'packages/ui/tsconfig.json':
+        '{"extends":"../../tsconfig","compilerOptions":{"paths":{"@motion":["guards/raw-frame-loop.ts"]}}}',
+      'packages/ui/src/check.ts': "import '@motion';",
+    },
+    {
+      'tsconfig.json':
+        '{"compilerOptions":{"baseUrl":"./elsewhere","paths":{"@motion":["guards/raw-frame-loop.ts"]}}}',
+      'packages/ui/tsconfig.json':
+        '{"extends":"../../tsconfig","compilerOptions":{"baseUrl":"../.."}}',
+      'packages/ui/src/check.ts': "import '@motion';",
+    },
+    {
+      'package.json': '{"imports":{"#motion":"./guards/raw-frame-loop.ts"}}',
+      'scripts/check.ts': "import '#motion';",
+    },
+  ])(
+    'keeps the shipped pair when the alias is inherited or conditionally resolved',
+    async (alias) => {
+      const files = {
+        [SHIPPED_GUARD_CONFIG]: '{}',
+        [PATH]: shippedGuardSource('raw-frame-loop') ?? '',
+        'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
+        ...alias,
+      };
+      const present = Object.fromEntries(
+        Object.entries(files).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string',
+        ),
+      );
+      const app = memoryCodemodApp({ ...present });
+      const result = await lift(app);
+      expect(app.files).toEqual(present);
+      expect(result.skipped).toHaveLength(1);
+    },
+  );
+
   test('a legacy app retains the guard until built-ins can gate', async () => {
     const before = shippedGuardSource('raw-frame-loop') ?? '';
     const app = memoryCodemodApp({ [PATH]: before });

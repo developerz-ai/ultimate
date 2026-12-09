@@ -59,7 +59,7 @@ export interface JobRunArgs<I> {
 
 export interface JobReplayProjection<R, Replay> {
   readonly schema: StandardSchemaV1<unknown, Replay>;
-  project(result: R): Replay | undefined;
+  project(result: R): unknown;
 }
 
 export interface JobDefinition<I, R = unknown, Replay = never> {
@@ -155,8 +155,8 @@ export interface JobDefinition<I, R = unknown, Replay = never> {
   /**
    * Select the completion data safe to store for a replay. Omit to keep the result in memory
    * alone. Select only the replay's required data and exclude credentials and other private data.
-   * Project JSON data, converting dates to strings. The schema also checks data from older runs
-   * before the current hook receives it.
+   * Project only the JSON data safe to persist, converting dates to strings. The schema validates
+   * that input before storage and parses it again before the current hook receives its output.
    */
   readonly settleReplay?: JobReplayProjection<R, Replay>;
   /**

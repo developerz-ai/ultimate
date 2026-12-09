@@ -194,6 +194,42 @@ describe('redriveLostSettles', () => {
     expect(redriven).toEqual([{ at: at.toISOString() }]);
   });
 
+  test('stores the schema input and transforms it for the replay hook', async () => {
+    const clock = fakeClock();
+    const replayed: unknown[] = [];
+    const handle = job<OrgInput, string, 'queued'>({
+      name: 'notifyOrg',
+      tenant: 'none',
+      input: passthrough,
+      idempotencyKey: ({ orgId }) => `notify:${orgId}`,
+      retry: { attempts: 1 },
+      run: () => Promise.resolve('draft'),
+      settleReplay: {
+        schema: {
+          '~standard': {
+            version: 1,
+            vendor: 'ultimate-test',
+            validate: (value) =>
+              value === 'draft' ? { value: 'queued' } : { issues: [{ message: 'expected draft' }] },
+          },
+        },
+        project: (value) => value,
+      },
+      onSettled: async (settlement) => {
+        if (settlement.outcome === 'completed' && settlement.redriven) {
+          replayed.push(settlement.result);
+        }
+      },
+    });
+    const { driver } = unpaid(memoryJobDriver({ clock }));
+    const ack = spyOn(driver, 'ack');
+    await executeJob({ driver, claimed: await claimOne(driver), handle, ctx: context(), clock });
+    expect(ack.mock.calls[0]?.[1]?.settleResult).toBe(JSON.stringify('draft'));
+    clock.advance(GRACE_MS);
+    expect(await redriveLostSettles({ driver, context })).toBe(1);
+    expect(replayed).toEqual(['queued']);
+  });
+
   test('a returned null survives the re-drive as null, not as undefined', async () => {
     const clock = fakeClock();
     const told: JobSettled<OrgInput, unknown, JsonValue>[] = [];

@@ -21,32 +21,62 @@ async function readConfig(app: CodemodApp, path: string) {
   }
 }
 
-/** Check the union of local aliases, including relative bases, before allowing a deletion. */
+type Config = NonNullable<Awaited<ReturnType<typeof readConfig>>>;
+
+function localBases(path: string, config: Config): readonly string[] {
+  const value = config['extends'];
+  const bases: unknown[] = Array.isArray(value) ? value : [value];
+  return bases.flatMap((base) => {
+    if (typeof base !== 'string' || !base.startsWith('.')) return [];
+    const resolved = posix.join(posix.dirname(path), base);
+    if (resolved.startsWith('../') || resolved.split('/').includes('node_modules')) return [];
+    return [resolved.endsWith('.json') ? resolved : `${resolved}.json`];
+  });
+}
+
+function compilerOption(
+  path: string,
+  configs: ReadonlyMap<string, Config>,
+  key: 'baseUrl' | 'paths',
+  visited = new Set<string>(),
+): { readonly path: string; readonly value: unknown } | undefined {
+  const config = configs.get(path);
+  if (config === undefined || visited.has(path)) return undefined;
+  const options = config['compilerOptions'];
+  const own = isJsonObject(options) ? options[key] : undefined;
+  if (own !== undefined) return { path, value: own };
+  visited.add(path);
+  for (const base of [...localBases(path, config)].reverse()) {
+    const inherited = compilerOption(base, configs, key, visited);
+    if (inherited !== undefined) return inherited;
+  }
+  return undefined;
+}
+
+/** Check the union of local aliases, including their effective bases, before a deletion. */
 export async function guardAliases(app: CodemodApp): Promise<readonly Alias[]> {
-  const configs = new Set(
+  const paths = new Set(
     (await app.glob('**/tsconfig*.json')).filter(
       (path) => !path.split('/').includes('node_modules'),
     ),
   );
-  const aliases: Alias[] = [];
-  for (const path of configs) {
+  const configs = new Map<string, Config>();
+  for (const path of paths) {
     const config = await readConfig(app, path);
     if (config === undefined) continue;
-    const dir = posix.dirname(path);
-    const bases: unknown[] = Array.isArray(config['extends'])
-      ? config['extends']
-      : [config['extends']];
-    for (const base of bases) {
-      if (typeof base !== 'string' || !base.startsWith('.')) continue;
-      const resolved = posix.normalize(posix.join(dir, base));
-      if (resolved.startsWith('../') || resolved.split('/').includes('node_modules')) continue;
-      configs.add(resolved.endsWith('.json') ? resolved : `${resolved}.json`);
-    }
-    const options = config['compilerOptions'];
-    if (!isJsonObject(options) || !isJsonObject(options['paths'])) continue;
-    const baseUrl = options['baseUrl'];
-    const root = posix.resolve(app.root, dir, typeof baseUrl === 'string' ? baseUrl : '.');
-    for (const [key, targets] of Object.entries(options['paths'])) {
+    configs.set(path, config);
+    for (const base of localBases(path, config)) paths.add(base);
+  }
+  const aliases: Alias[] = [];
+  for (const path of configs.keys()) {
+    const mapping = compilerOption(path, configs, 'paths');
+    if (mapping === undefined || !isJsonObject(mapping.value)) continue;
+    const base = compilerOption(path, configs, 'baseUrl');
+    const root =
+      base === undefined || typeof base.value !== 'string'
+        ? posix.resolve(app.root, posix.dirname(mapping.path))
+        : posix.resolve(app.root, posix.dirname(base.path), base.value);
+    for (const [key, targets] of Object.entries(mapping.value)) {
       if (!Array.isArray(targets)) continue;
       for (const target of targets) {
         if (typeof target === 'string') {
@@ -84,6 +114,9 @@ export function referencesGuard(
   try {
     return scanAllImports({ path, source }, maskLiterals(source)).some((specifier) => {
       if (specifier.startsWith('.')) return namesGuard(posix.join(posix.dirname(path), specifier));
+      // Package imports can select paths by runtime condition in any enclosing package scope.
+      // Keep the copy when that indirection prevents proving that it is unused.
+      if (specifier.startsWith('#')) return true;
       const leaf = posix.basename(modulePath(specifier));
       if (leaf === guard || leaf === `${guard}.test`) return true;
       return aliases.some((alias) => {
