@@ -141,6 +141,44 @@ describe('codemod · solid-2-runtime-owner', () => {
     expect(app.files['apps/web/site/c.island.tsx']).toBe(unimported);
   });
 
+  test('upgrades every statement including semicolon-free registrations and imports', async () => {
+    const path = 'apps/web/site/multiple.island.tsx';
+    const app = memoryCodemodApp({
+      [path]: lines(
+        "import { createSignal, getOwner, runWithOwner } from 'solid-js'",
+        "import { untrack } from 'solid-js';",
+        'setSolidRuntime({ createSignal, getOwner, runWithOwner, untrack });',
+        'setSolidRuntime({ createSignal, getOwner, runWithOwner })',
+        'setSolidRuntime({ createSignal });',
+      ),
+    });
+    expect(await codemod.run(app)).toEqual({ changed: [path], skipped: [] });
+    expect(app.files[path]).toBe(
+      lines(
+        "import { createSignal, getOwner, runWithOwner } from 'solid-js'",
+        "import { untrack } from 'solid-js';",
+        'setSolidRuntime({ createSignal, getOwner, runWithOwner, untrack });',
+        'setSolidRuntime({ createSignal, getOwner, runWithOwner, untrack })',
+        'setSolidRuntime({ createSignal, getOwner, runWithOwner, untrack });',
+      ),
+    );
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('reports an unsupported second registration without editing the file', async () => {
+    const path = 'apps/web/site/multiple.island.tsx';
+    const source = lines(
+      "import { createSignal } from 'solid-js';",
+      'setSolidRuntime({ createSignal });',
+      'setSolidRuntime(runtime);',
+    );
+    const app = memoryCodemodApp({ [path]: source });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped.map((entry) => entry.path)).toEqual([path]);
+    expect(app.files[path]).toBe(source);
+  });
+
   test('a file with no registration, or one that has all ten, is untouched', async () => {
     const app = memoryCodemodApp({
       'apps/web/site/page.tsx': "import { For } from 'solid-js';\n",

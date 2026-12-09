@@ -86,6 +86,13 @@ const page = (url: string, css: string): string => `<!doctype html><html lang="e
 <style>${css}
 .capped { max-block-size: 300px; }</style><script>
 window.__errors = [];
+const warn = console.warn.bind(console);
+console.warn = (...args) => {
+  if (args.some((arg) => String(arg).includes('STRICT_READ_UNTRACKED'))) {
+    window.__errors.push(args.map(String).join(' '));
+  }
+  warn(...args);
+};
 addEventListener('error', (event) => window.__errors.push(String(event.message)));
 addEventListener('unhandledrejection', (event) => window.__errors.push(String(event.reason)));
 </script></head><body><div id="root"></div><script type="module">
@@ -161,7 +168,7 @@ describe.skipIf(chrome === undefined && !required)('VirtualList in a real island
 
   beforeAll(async () => {
     app = await fixtureAppRoot('ui-virtual-list', [{ path: FILE, contents: ISLAND }]);
-    const bundle = await buildIslands(app.path, { only: FILE });
+    const bundle = await buildIslands(app.path, { only: FILE, development: true });
     const chunk = bundle.chunks[0] ?? expect.unreachable(`no chunk was built for ${FILE}`);
     const theme = sass.compileString(await Bun.file(THEME).text(), {
       url: Bun.pathToFileURL(THEME),

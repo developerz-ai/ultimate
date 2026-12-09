@@ -8,9 +8,10 @@ import { mergeResults } from './engine-edits';
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 const ADDED = ['getOwner', 'runWithOwner', 'untrack'] as const;
 const WIDTH = 100;
-/** `setSolidRuntime({ … })` — shorthand names only, which is how `x new` and the docs write it. */
-const CALL = /^([ \t]*)setSolidRuntime\(\{([^{}]*)\}\);/m;
-const SOLID = /^import \{([^}]*)\} from (['"])solid-js\2;/m;
+/** An island registration as a statement, with or without a trailing semicolon. */
+const START = /^[ \t]*setSolidRuntime\s*\(/gm;
+const CALL = /^([ \t]*)setSolidRuntime\s*\(\s*\{([^{}]*)\}\s*\)([ \t]*;)?/gm;
+const SOLID = /^import\s*\{([^}]*)\}\s*from\s*(['"])solid-js\2([ \t]*;)?/gm;
 const NAME = /^[A-Za-z_$][\w$]*$/;
 
 const namesOf = (list: string): string[] =>
@@ -38,43 +39,55 @@ function braces(
 async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   const source = await app.read(path);
   if (source === undefined) return NOTHING;
-  const call = CALL.exec(source);
-  if (call === null) return NOTHING;
-  const [whole, indent = '', list = ''] = call;
-  const names = namesOf(list);
-  if (ADDED.every((name) => names.includes(name))) return NOTHING;
+  const calls = [...source.matchAll(CALL)];
+  const starts = [...source.matchAll(START)];
+  if (starts.length === 0) return NOTHING;
   const skip = (reason: string): CodemodResult => ({ changed: [], skipped: [{ path, reason }] });
-  const fix = `add getOwner, runWithOwner and untrack to the setSolidRuntime({ … }) call and to its solid-js import`;
-  if (!names.every((name) => NAME.test(name))) {
-    return skip(`setSolidRuntime is given renamed or computed functions; ${fix}`);
+  const fix =
+    'add getOwner, runWithOwner and untrack to each setSolidRuntime({ … }) call and its solid-js imports';
+  if (
+    starts.length !== calls.length ||
+    calls.some(([, , list = '']) => !namesOf(list).every((name) => NAME.test(name)))
+  ) {
+    return skip(`setSolidRuntime needs a shorthand object literal; ${fix}`);
   }
-  const imported = SOLID.exec(source);
-  if (imported === null)
+  if (calls.every(([, , list = '']) => ADDED.every((name) => namesOf(list).includes(name))))
+    return NOTHING;
+
+  const declarations = [...source.matchAll(SOLID)];
+  const imported = declarations[0];
+  if (imported === undefined)
     return skip(`no named solid-js import sits beside setSolidRuntime; ${fix}`);
-  const [importLine, importList = '', quote = "'"] = imported;
-  const importNames = namesOf(importList);
-  const missing = ADDED.filter((name) => !names.includes(name));
-  const call2 = braces(
-    [...names, ...missing],
-    indent,
-    'setSolidRuntime(',
-    ');',
-    list.includes('\n'),
-  );
-  // The import is kept sorted when it was sorted, as `x new` writes it; otherwise appended to.
-  const imports = [...importNames, ...ADDED.filter((name) => !importNames.includes(name))];
-  const sorted = importNames.every(
-    (name, at) => at === 0 || byName(importNames[at - 1] ?? '', name) <= 0,
-  );
-  if (sorted) imports.sort(byName);
-  const import2 = braces(
-    imports,
-    '',
-    'import ',
-    ` from ${quote}solid-js${quote};`,
-    importList.includes('\n'),
-  );
-  const next = source.replace(importLine, () => import2).replace(whole, () => call2);
+  const [importLine, importList = '', quote = "'", terminator = ''] = imported;
+  const inScope = declarations.flatMap(([, list = '']) => namesOf(list));
+  const missingImports = ADDED.filter((name) => !inScope.includes(name));
+  if (missingImports.some((name) => inScope.some((entry) => entry.split(/\s+/).at(-1) === name))) {
+    return skip(`a Solid 2 helper name is already bound by a type or alias; ${fix}`);
+  }
+
+  let next = source.replace(CALL, (whole: string, indent: string, list: string, end = '') => {
+    const names = namesOf(list);
+    const missing = ADDED.filter((name) => !names.includes(name));
+    return missing.length === 0
+      ? whole
+      : braces([...names, ...missing], indent, 'setSolidRuntime(', `)${end}`, list.includes('\n'));
+  });
+  if (missingImports.length > 0) {
+    const importNames = namesOf(importList);
+    // Preserve the import's order unless it was already sorted, as x new writes it.
+    const imports = [...importNames, ...missingImports];
+    if (importNames.every((name, at) => at === 0 || byName(importNames[at - 1] ?? '', name) <= 0)) {
+      imports.sort(byName);
+    }
+    const import2 = braces(
+      imports,
+      '',
+      'import ',
+      ` from ${quote}solid-js${quote}${terminator}`,
+      importList.includes('\n'),
+    );
+    next = next.replace(importLine, () => import2);
+  }
   await app.write(path, next);
   return { changed: [path], skipped: [] };
 }

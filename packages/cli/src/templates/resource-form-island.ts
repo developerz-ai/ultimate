@@ -152,7 +152,7 @@ function ${feature.pascal}FormBody(props: ${feature.pascal}FormProps): JSX.Eleme
  * registers. Delete the line and the first \`<UiProvider>\` render throws X_UI_RUNTIME_MISSING —
  * loud on purpose, because a DOM render that lost its runtime is a theme toggle that does nothing.
  *
- * Nine NAMED imports, never \`import * as solidRuntime\`: a namespace object handed to a function
+ * Use named imports, never \`import * as solidRuntime\`: a namespace object handed to a function
  * keeps every export of solid-js alive, and the bundler cannot shake what it cannot see unused —
  * measured at 108.8 kB minified per island chunk (39.6 kB gzipped) for the namespace form, Solid 2.0.5.
  *
