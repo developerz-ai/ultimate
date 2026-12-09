@@ -72,9 +72,10 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
   // the box until the box has been measured, so the first paint is a screenful, not the list.
   const [viewport, setViewport] = rt.createSignal<number | undefined>(
     typeof window === 'undefined' ? undefined : window.innerHeight,
+    { ownedWrite: true },
   );
-  const [scrollTop, setScrollTop] = rt.createSignal(0);
-  const [behind, setBehind] = rt.createSignal(false);
+  const [scrollTop, setScrollTop] = rt.createSignal(0, { ownedWrite: true });
+  const [behind, setBehind] = rt.createSignal(false, { ownedWrite: true });
   let box: HTMLDivElement | undefined;
   let observer: VirtualListObserver | undefined;
   const mounted = new Set<HTMLElement>();

@@ -52,7 +52,7 @@ const changeStarts = (pairs: readonly SidePair[], index: number): boolean =>
 export function DiffView(props: DiffViewProps): JSX.Element {
   const ui = useUi();
   const rt = solid();
-  const [enhanced, setEnhanced] = rt.createSignal(false);
+  const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
   rt.createEffect(
     () => undefined,
     () => {

@@ -45,7 +45,7 @@ export function Drawer(props: DrawerProps): JSX.Element {
   // over the backdrop fires `click` on the <dialog> itself, and closed the drawer mid-selection.
   let pressedBackdrop = false;
   const sheet = (): boolean => props.grabber === true && props.side === 'block-end';
-  const [snap, setSnap] = rt.createSignal<DrawerSnap>(props.snap ?? 'half');
+  const [snap, setSnap] = rt.createSignal<DrawerSnap>(props.snap ?? 'half', { ownedWrite: true });
   let drag: { readonly pointer: number; readonly y: number; readonly height: number } | undefined;
 
   const endDrag = (event: PointerEvent, release: boolean): void => {

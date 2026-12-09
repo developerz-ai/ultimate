@@ -3,7 +3,7 @@
 // its listener on `stop()`; and `useToasts` keeping its signal on the store until unmount.
 
 import { afterEach, describe, expect, jest, test } from 'bun:test';
-import { installGlobals, syncRuntime } from '../browser-fake-fixture';
+import { browserSolid, installGlobals, runtimeOf, syncRuntime } from '../browser-fake-fixture';
 import { FakeDocument } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { browserToastEnv, INERT_TOAST_ENV, toastStore } from './toast-store';
@@ -86,5 +86,33 @@ describe('useToasts', () => {
     rt.unmount();
     store.show({ message: 'third' });
     expect(queue().items).toHaveLength(2);
+  });
+
+  test('the development runtime catches up at mount and releases the store on disposal', async () => {
+    const solid = await browserSolid('development');
+    setSolidRuntime(runtimeOf(solid));
+    const store = toastStore(INERT_TOAST_ENV);
+    const { queue, owner, dispose } = solid.createRoot((dispose) => ({
+      queue: useToasts(store),
+      owner: solid.getOwner(),
+      dispose,
+    }));
+    const messages = () => queue().items.map((item) => item.message);
+
+    try {
+      store.show({ message: 'before the subscription' });
+      // Island bootstrap renders and flushes under its owner.
+      solid.runWithOwner(owner, solid.flush);
+      expect(messages()).toEqual(['before the subscription']);
+
+      store.show({ message: 'after the subscription' });
+      solid.flush();
+      expect(messages()).toEqual(['before the subscription', 'after the subscription']);
+    } finally {
+      dispose();
+    }
+    store.show({ message: 'after disposal' });
+    solid.flush();
+    expect(messages()).toEqual(['before the subscription', 'after the subscription']);
   });
 });

@@ -74,7 +74,7 @@ describe('SearchableSelect, server render', () => {
 describe('SearchableSelect under a real Solid runtime', () => {
   let solid: Solid;
   beforeAll(async () => {
-    solid = await browserSolid();
+    solid = await browserSolid('development');
   });
   afterEach(clearSolidRuntime);
 
@@ -99,24 +99,26 @@ describe('SearchableSelect under a real Solid runtime', () => {
     const dom = installFakeDom(new FakeElement('div'));
     if (focusSelect) dom.document.activeElement = selectElement;
     let output: unknown;
+    let owner: ReturnType<Solid['getOwner']> = null;
     let dispose = (): void => {};
     try {
       solid.createRoot((done) => {
         dispose = done;
+        owner = solid.getOwner();
         output = SearchableSelect(props as never);
         // The ref the first render hands out is the select's — attached before the effect runs.
         attachRef(one(byTag(nodesOf(output), 'select'), '<select>'), selectElement);
       });
-      // Solid 2 runs the swap's effect at the flush after the build — with the page still there.
-      solid.flush();
+      // Island bootstrap flushes under its render owner, with the page still there.
+      solid.runWithOwner(owner, solid.flush);
     } finally {
       dom.restore();
     }
-    const nodes = (): RenderNode[] => nodesOf(output);
+    const nodes = (): RenderNode[] => solid.runWithOwner(owner, () => nodesOf(output));
     const combobox = (): RenderNode =>
       one(withAttr(nodes(), 'role', 'combobox'), 'role="combobox"');
     // The field's ref, as Solid would hand it once the swap rendered it.
-    attachRef(one(withAttr(nodesOf(output), 'role', 'combobox'), 'role="combobox"'), field);
+    attachRef(combobox(), field);
     return { nodes, combobox, field, focused, form, validity, dispose: () => dispose() };
   };
 

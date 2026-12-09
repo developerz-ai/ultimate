@@ -55,7 +55,7 @@ export function DateRangePicker(props: DateRangePickerProps): JSX.Element {
       to: optionalDateProp('DateRangePicker to', props.to),
     });
   });
-  const [enhanced, setEnhanced] = rt.createSignal(false);
+  const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
   const [open, setOpen] = rt.createSignal(false);
   const [picked, setRange] = rt.createSignal<DateRange | undefined>(undefined);
   const range = (): DateRange => picked() ?? given();

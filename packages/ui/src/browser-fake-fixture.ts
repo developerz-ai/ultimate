@@ -159,9 +159,24 @@ export function manualRuntime(): {
 export type Solid = typeof import('solid-js');
 
 /** Solid's BROWSER build — the one an island runs — never the server build `bun` resolves. */
-export async function browserSolid(): Promise<Solid> {
+export async function browserSolid(
+  mode: 'development' | 'production' = 'production',
+): Promise<Solid> {
   const manifest = Bun.resolveSync('solid-js/package.json', import.meta.dir);
-  return (await import(new URL('dist/solid.js', Bun.pathToFileURL(manifest)).href)) as Solid;
+  const base = Bun.pathToFileURL(manifest);
+  if (mode === 'production') return (await import(new URL('dist/solid.js', base).href)) as Solid;
+
+  // Resolve Solid's signals dependency with the development condition as the island builder does.
+  const build = await Bun.build({
+    entrypoints: [new URL('dist/solid.dev.js', base).pathname],
+    target: 'browser',
+    format: 'esm',
+    conditions: ['development'],
+  });
+  const chunk = build.outputs[0];
+  assert(chunk !== undefined, 'the development runtime did not build', 'bun install');
+  const url = `data:text/javascript;base64,${new Uint8Array(await chunk.arrayBuffer()).toBase64()}`;
+  return (await import(url)) as Solid;
 }
 
 /** The ten functions the adapter takes, picked off a real Solid. */

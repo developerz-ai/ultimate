@@ -60,7 +60,7 @@ const field = (name: string | null | undefined, fallback: string): string | null
 export function sortSurface<T>(input: SortSurfaceInput<T>): JSX.Element {
   const ui = useUi();
   const rt = solid();
-  const [enhanced, setEnhanced] = rt.createSignal(false);
+  const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
   // Effects never run on the server, so the no-script form is what the document carries.
   rt.createEffect(
     () => undefined,

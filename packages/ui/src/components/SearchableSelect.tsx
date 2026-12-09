@@ -76,8 +76,8 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const statusId = `${base}-status`;
   // The seed, read once on purpose: the effect below follows `value` from here on.
   const initial = rt.untrack(() => valuesOf(props));
-  const [mounted, setMounted] = rt.createSignal(false);
-  const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial);
+  const [mounted, setMounted] = rt.createSignal(false, { ownedWrite: true });
+  const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial, { ownedWrite: true });
   // `null` is "not typing": the field shows the chosen label. Free text lives only here.
   const [query, setQuery] = rt.createSignal<string | null>(null);
   const [open, setOpen] = rt.createSignal(false);

@@ -29,7 +29,7 @@ export interface CodeBlockProps {
 export function CodeBlock(props: CodeBlockProps): JSX.Element {
   const ui = useUi();
   const rt = solid();
-  const [enhanced, setEnhanced] = rt.createSignal(false);
+  const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
   rt.createEffect(
     () => undefined,
     () => {

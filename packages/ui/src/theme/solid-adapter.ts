@@ -41,8 +41,8 @@ export interface SolidRuntime {
   useContext<T>(context: SolidContext<T>): T;
   /**
    * A signal never holds a function: Solid 2 reads one as a writable memo's compute. `ownedWrite`
-   * marks the one kind of signal a computation may write — a keyed row's, set by the map that
-   * keeps its node.
+   * admits writes from the owning computation for intentional synchronization, such as a keyed
+   * row update or a mount effect flushed under the island's owner.
    */
   createSignal<T>(
     value: SignalValue<T>,
