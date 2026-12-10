@@ -69,9 +69,11 @@ of that user — all of them when no session of theirs is passed, as in a reset.
 **What a sign-in owns ends with it**, `As of 2026-12`. A cookie sign-in's actor carries
 `sessionId` (auth sets it on no api key's, agent's or service's actor; a constructor keeps one a
 caller passes). `onSessionEvent(listener)` hears every session this package ends or re-ids, BEFORE
-the delete — a throw fails the revocation and leaves the session, so a retry ends both — and answers
-its release. A rotation announces after minting the new session and before deleting the old: a throw
-there deletes the new one and the old one stays. The set is process-wide. Events: `ended`
+the delete — a throw on an end event fails the revocation and leaves the session, so a retry ends
+both — and answers its release. A rotation announces after minting the new session and before
+deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
+without session ids or credentials, and the rotation still succeeds, returning the replacement and
+deleting the old id. Every listener still runs. The set is process-wide. Events: `ended`
 `{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
 `revokeUserSessions`, `disableUser`, a password change, a member removed; `null` keeps none),

@@ -5,13 +5,15 @@
 //
 // A listener runs BEFORE the delete it announces: when it throws, the session is still there and
 // the call that ended it fails, so retrying it ends both — never a session gone and a device left.
-// `rotateSession` announces after minting the replacement and before deleting the old id; a throw
-// there deletes the replacement instead, so the old session is what survives.
+// `rotated` is the exception: after minting the replacement, a listener that fails to move a
+// device cannot roll the mint back (the old id is claimed by the delete that follows), so the
+// rotation completes and the failure is reported. Every other kind stays fail-closed.
 //
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids
 // collide hears both, and its listeners must tell them apart themselves.
 
+import { logger, renderThrowable } from '@ultimat3/core';
 import type { SessionStore } from './adapter';
 
 /**
@@ -64,9 +66,32 @@ export function onSessionEvent(listener: SessionEventListener): () => void {
 /** Whether anyone listens — a caller that must read a row to announce it skips the read. */
 export const hasSessionListeners = (): boolean => listeners.size > 0;
 
-/** Every listener, in registration order, each awaited: a failure fails the revocation. */
+/**
+ * Every listener, in registration order, on a snapshot of the set: a listener that installs
+ * another one hears nothing from it this time. An `ended*` failure fails the revocation; a
+ * `rotated` failure is reported and absorbed so one stale push subscription cannot strand a
+ * session that has already been minted.
+ */
 export async function announceSessionEvent(event: SessionEvent): Promise<void> {
-  for (const listener of [...listeners]) await listener(event);
+  const snapshot = [...listeners];
+  if (event.kind === 'rotated') {
+    const settled = await Promise.allSettled(
+      snapshot.map(async (listener) => {
+        await listener(event);
+      }),
+    );
+    for (const outcome of settled) {
+      if (outcome.status === 'rejected') {
+        // The reason is rendered, never the event: ids and tokens are not log fields.
+        logger.warn('auth.session.listener_failed', {
+          event: event.kind,
+          detail: renderThrowable(outcome.reason),
+        });
+      }
+    }
+    return;
+  }
+  for (const listener of snapshot) await listener(event);
 }
 
 /** One session ended: announced, then deleted. Answers whether this call deleted it. */
