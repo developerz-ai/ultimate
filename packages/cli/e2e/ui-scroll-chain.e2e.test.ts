@@ -211,6 +211,7 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
         await visit('');
         expect(await read('scrollY')).toBe(0);
         await wheelOver('nav[popover]');
+        await until('scrollY > 0', 'the page to scroll');
         expect(Number(await read('scrollY'))).toBeGreaterThan(0);
       },
       STEP_MS * 2,
@@ -222,6 +223,7 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
         await visit('');
         expect(await read('scrollY')).toBe(0);
         await wheelOver('section[aria-label="Runs"]');
+        await until('scrollY > 0', 'the page to scroll');
         expect(Number(await read('scrollY'))).toBeGreaterThan(0);
       },
       STEP_MS * 2,
