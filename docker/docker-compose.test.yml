@@ -22,7 +22,9 @@
 #     docker/docker-compose.test.yml up postgres`.
 #
 # Every published port binds loopback (127.0.0.1; `postgres-tls` adds 127.0.0.2) — the credentials
-# are in this file.
+# are in this file. The host ports are deliberately off the defaults (15xxx/16xxx/19xxx): a fresh
+# checkout must bring this stack up beside an active run that already holds 5432, 6379, 9000 and
+# the other defaults. Container-side ports stay at their defaults; only the host side moves.
 
 name: ultimate-test
 
@@ -94,7 +96,7 @@ services:
         > /docker-entrypoint-initdb.d/replication.sh && exec docker-entrypoint.sh "$$@"
       - postgres
     command: ['postgres']
-    ports: ['127.0.0.1:5432:5432']
+    ports: ['127.0.0.1:15432:5432']
 
   # A PHYSICAL standby of `postgres`, streaming, for the suites that pause its replay
   # (`pg_wal_replay_pause()`) and read behind the primary: `replica-position.live.test.ts`, the
@@ -119,7 +121,7 @@ services:
         pg_basebackup -h postgres -U ultimate -D "$$PGDATA" -X stream -R --no-sync
         exec postgres -D "$$PGDATA"
     tmpfs: [/var/lib/postgresql/data]
-    ports: ['127.0.0.1:5434:5432']
+    ports: ['127.0.0.1:15434:5432']
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U ultimate -h 127.0.0.1 -p 5432']
       interval: 1s
@@ -166,7 +168,7 @@ services:
       - ssl_key_file=/tmp/server.key
     # 127.0.0.2 as well, still loopback: the suite's verify-full case dials a host the certificate
     # does not name, and on Linux every 127/8 address is this machine — but only a bound one answers.
-    ports: ['127.0.0.1:5440:5432', '127.0.0.2:5440:5432']
+    ports: ['127.0.0.1:15440:5432', '127.0.0.2:15440:5432']
 
   # One shot, then exits 0 — `postgres-tls` starts only after it has. A CA and a server certificate
   # for `localhost` and 127.0.0.1, the recipe in pg-tls.live.test.ts's header: two RSA keys, about
@@ -233,7 +235,7 @@ services:
       LOG_POOLER_ERRORS: 0
       LOG_STATS: 0
     tmpfs: ['/etc/pgbouncer:uid=70,gid=70']
-    ports: ['127.0.0.1:6432:5432']
+    ports: ['127.0.0.1:16432:5432']
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U ultimate -h 127.0.0.1 -p 5432']
       interval: 1s
@@ -247,7 +249,7 @@ services:
     image: redis:8-alpine@sha256:3811787313eba226a2ef38658c6ccb91cd5e110edc89c37767de373120a0e5a0
     command: ['redis-server', '--save', '', '--appendonly', 'no', '--loglevel', 'nothing']
     tmpfs: [/data]
-    ports: ['127.0.0.1:6379:6379']
+    ports: ['127.0.0.1:16379:6379']
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 1s
@@ -262,7 +264,7 @@ services:
     image: nats:2.15-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     command: ['-js', '-sd', '/data', '-m', '8222', '-l', '/dev/null']
     tmpfs: [/data]
-    ports: ['127.0.0.1:4222:4222']
+    ports: ['127.0.0.1:14222:4222']
     healthcheck:
       test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:8222/healthz']
       interval: 1s
@@ -287,7 +289,7 @@ services:
       ROOT_ACCESS_KEY: ultimate
       ROOT_SECRET_KEY: ultimate-test
     tmpfs: [/data/ultimate-test]
-    ports: ['127.0.0.1:9000:9000']
+    ports: ['127.0.0.1:19000:9000']
     healthcheck:
       test: ['CMD', 'nc', '-z', '127.0.0.1', '9000']
       interval: 1s

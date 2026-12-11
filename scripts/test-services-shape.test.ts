@@ -140,6 +140,26 @@ describe('unit · test services · in RAM, without durability, silent', () => {
     }
   });
 
+  // A fresh checkout must bring this stack up while another run holds the default ports. The
+  // runner reads these declarations before setup runs, so a default host port here is a setup that
+  // cannot start anywhere the defaults are taken. The ceiling is remote-verify.ts's port offset:
+  // DEFAULT_PORT_OFFSET (20000) added to any published port must stay below 65535.
+  test('published host ports avoid the defaults and leave room for the remote port offset', () => {
+    const DEFAULT_PORTS = new Set(['5432', '5434', '5440', '6432', '6379', '4222', '9000']);
+    const HOST_PORT_CEILING = 45535;
+    const published = services.flatMap(([name, spec]) =>
+      (spec.ports ?? []).map((port) => ({ name, host: hostPort(port) })),
+    );
+    expect(published.length).toBeGreaterThan(0);
+    for (const { name, host } of published) {
+      expect(DEFAULT_PORTS.has(host), `${name} publishes default host port ${host}`).toBe(false);
+      expect(
+        Number(host),
+        `${name} publishes ${host} above the remote offset ceiling`,
+      ).toBeLessThanOrEqual(HOST_PORT_CEILING);
+    }
+  });
+
   test('both Postgres servers run without fsync, plan without JIT and log nothing below FATAL', () => {
     for (const name of ['postgres', 'postgres-tls']) {
       const initdb = service(name).environment?.['POSTGRES_INITDB_ARGS'] ?? '';

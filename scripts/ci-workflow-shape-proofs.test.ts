@@ -143,7 +143,7 @@ describe('unit · ci.yml · the TLS replication suite runs in CI', () => {
     }
   });
 
-  test('the suite dials 5440, the port compose publishes, and trusts the CA compose writes', async () => {
+  test('the suite dials 15440, the port compose publishes, and trusts the CA compose writes', async () => {
     const root = repoRoot();
     const env = new Map(
       (await Bun.file(`${root}/docker/test-services.env`).text())
@@ -156,8 +156,8 @@ describe('unit · ci.yml · the TLS replication suite runs in CI', () => {
     ) as { readonly services?: Readonly<Record<string, Readonly<Record<string, unknown>>>> };
     const tls = compose.services?.['postgres-tls'] ?? {};
 
-    expect(new URL(env.get('TEST_TLS_REPLICATION_URL') ?? 'x:').port).toBe('5440');
-    expect(listOf(tls['ports'])).toEqual(['127.0.0.1:5440:5432', '127.0.0.2:5440:5432']);
+    expect(new URL(env.get('TEST_TLS_REPLICATION_URL') ?? 'x:').port).toBe('15440');
+    expect(listOf(tls['ports'])).toEqual(['127.0.0.1:15440:5432', '127.0.0.2:15440:5432']);
     expect(listOf(tls['command']).join(' ')).toContain('wal_level=logical');
     expect(listOf(tls['command']).join(' ')).toContain('ssl=on');
     // Repo-relative, as every suite runs from the root; the directory is the one compose mounts.
