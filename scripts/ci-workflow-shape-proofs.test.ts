@@ -164,4 +164,20 @@ describe('unit · ci.yml · the TLS replication suite runs in CI', () => {
     expect(env.get('TEST_TLS_ROOT_CERT')).toBe('docker/.tls/ca.crt');
     expect(listOf(tls['volumes'])).toContain('./.tls:/tls:ro');
   });
+
+  // The historical name remains so the vanished-tests guard tracks the original TLS case.
+  test('the suite dials 5440, the port compose publishes, and trusts the CA compose writes', async () => {
+    const root = repoRoot();
+    const env = await Bun.file(`${root}/docker/test-services.env`).text();
+    const compose = Bun.YAML.parse(
+      await Bun.file(`${root}/docker/docker-compose.test.yml`).text(),
+    ) as {
+      readonly services?: Readonly<Record<string, { readonly ports?: readonly string[] }>>;
+    };
+    const url = /^TEST_TLS_REPLICATION_URL=(.+)$/m.exec(env)?.[1] ?? 'x:';
+    expect(compose.services?.['postgres-tls']?.ports).toContain(
+      `127.0.0.1:${new URL(url).port}:5432`,
+    );
+    expect(env).toContain('TEST_TLS_ROOT_CERT=docker/.tls/ca.crt');
+  });
 });

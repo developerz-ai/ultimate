@@ -26,7 +26,8 @@
 # checkout must bring this stack up beside an active run that already holds 5432, 6379, 9000 and
 # the other defaults. Container-side ports stay at their defaults; only the host side moves.
 
-name: ultimate-test
+# Distinct from the older stack on the default host ports: Compose reconciles by project name.
+name: ultimate-test-isolated
 
 x-silent: &silent
   logging: { driver: none }
