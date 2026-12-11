@@ -1,9 +1,10 @@
 // Every function that ends or re-ids a session announces it on `onSessionEvent`, so a higher tier
-// (a push device in `@ultimat3/pwa`) can end what the sign-in owned. The failure case first: a
-// listener that throws fails the revocation and leaves the session alive, so a retry ends both.
+// (a push device in `@ultimat3/pwa`) can end what the sign-in owned. An end-event listener that
+// throws fails the call and leaves the session; a `rotated` listener that throws only reports,
+// because a cleanup failure must never undo a privilege change.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { type FrozenClock, frozenClock } from '@ultimat3/core';
+import { type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
 import { type Auth, authenticate, defineAuth, logout } from './auth';
 import { AuthError, authWriteFailed } from './errors';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
@@ -15,7 +16,13 @@ import {
   revokeSessionsCreatedBefore,
   revokeUserSessions,
 } from './revocation';
-import { createSession, revokeOtherSessions, revokeSession, rotateSession } from './session';
+import {
+  createSession,
+  revokeOtherSessions,
+  revokeSession,
+  rotateSession,
+  verifySession,
+} from './session';
 import { onSessionEvent, type SessionEvent } from './session-events';
 
 const START = 1_700_000_000_000;
@@ -148,42 +155,113 @@ describe('session events', () => {
     expect(event.before).not.toBe(before);
   });
 
-  test('a rotation a later listener refuses moves back what an earlier one moved, and keeps the old session', async () => {
-    const { auth, adapter } = await setup();
+  // A cleanup listener is not the rotation. A push store going down must not turn a privilege
+  // change back into a downgrade: the replacement stays live, the old id is gone, and the failure
+  // is an operator-visible line, not a rejected updatePrivileges. Both throw shapes are covered:
+  // the dispatcher awaits a listener's promise, so a rejected one must take the same path.
+  for (const [label, failure] of [
+    [
+      'a sync throw',
+      (reason: string) => {
+        throw authWriteFailed('moveSession', reason);
+      },
+    ],
+    [
+      'an async rejection',
+      async (reason: string) => {
+        await Promise.reject(authWriteFailed('moveSession', reason));
+      },
+    ],
+  ] as const) {
+    test(`a rotated listener with ${label} reports it without undoing the rotation`, async () => {
+      const { auth, adapter } = await setup();
+      const own = await createSession(auth.sessions, { userId: 'alice' });
+      const oldId = own.session.id;
+      const lines: string[] = [];
+      const releaseLogSink = installLogSink((line) => lines.push(line));
+      releases.push(
+        onSessionEvent((event) => {
+          if (event.kind === 'rotated') {
+            return failure(`push store unavailable: ${event.from} ${event.to} ${own.token}`);
+          }
+          return undefined;
+        }),
+      );
+      try {
+        const rotated = await rotateSession(auth.sessions, own.session);
+
+        // The new id is a working session; the old id is gone.
+        expect(rotated.session.id).not.toBe(oldId);
+        expect(await auth.adapter.getSession(rotated.session.id)).not.toBeNull();
+        expect(await verifySession(auth.sessions, rotated.token)).not.toBeNull();
+        expect((await authenticate(auth, rotated.token)).sessionId).toBe(rotated.session.id);
+        await expect(authenticate(auth, own.token)).rejects.toBeInstanceOf(AuthError);
+        expect(await auth.adapter.getSession(oldId)).toBeNull();
+        expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([
+          rotated.session.id,
+        ]);
+
+        // One useful diagnostic, not the listener's text with both ids and the old cookie.
+        const rotatedLines = lines.filter((line) => line.includes('auth.session.listener_failed'));
+        expect(rotatedLines).toHaveLength(1);
+        const line = rotatedLines[0];
+        if (line === undefined) return expect.unreachable('expected one logged listener failure');
+        expect(line).toContain('rotated');
+        expect(line).not.toContain(oldId);
+        expect(line).not.toContain(rotated.session.id);
+        expect(line).not.toContain(rotated.token);
+        expect(line).not.toContain(own.token);
+        expect(line).not.toContain('push store unavailable');
+        expect(line).toContain('Rotation cleanup listener failed');
+      } finally {
+        releaseLogSink();
+      }
+    });
+  }
+
+  test('a failed rotated listener does not stop the other rotated listeners', async () => {
+    const { auth } = await setup();
     const own = await createSession(auth.sessions, { userId: 'alice' });
-    // A device's owner, moved as pwa's listener moves it — registered before the one that throws.
-    let owner = own.session.id;
+    const heard: string[] = [];
     releases.push(
       onSessionEvent((event) => {
-        if (event.kind === 'rotated' && event.from === owner) owner = event.to;
+        if (event.kind === 'rotated')
+          throw authWriteFailed('moveSession', 'push store unavailable');
       }),
-    );
-    let refused = false;
-    releases.push(
       onSessionEvent((event) => {
-        if (event.kind !== 'rotated' || refused) return;
-        refused = true;
-        throw authWriteFailed('moveSession', 'a listener');
+        if (event.kind === 'rotated') heard.push(event.to);
+      }),
+      onSessionEvent((event) => {
+        if (event.kind === 'rotated')
+          throw authWriteFailed('moveSession', 'another listener also failed');
       }),
     );
-    await expect(rotateSession(auth.sessions, own.session)).rejects.toBeInstanceOf(AuthError);
-    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([own.session.id]);
-    expect(owner).toBe(own.session.id);
+    const lines: string[] = [];
+    const releaseLogSink = installLogSink((line) => lines.push(line));
+    try {
+      const rotated = await rotateSession(auth.sessions, own.session);
+      expect(heard).toEqual([rotated.session.id]);
+      const warnings = lines.filter((line) => line.includes('auth.session.listener_failed'));
+      expect(warnings).toHaveLength(2);
+      expect(warnings.map((line) => JSON.parse(line))).toMatchObject([
+        { level: 'warn', event: 'rotated', listenerIndex: 0 },
+        { level: 'warn', event: 'rotated', listenerIndex: 2 },
+      ]);
+    } finally {
+      releaseLogSink();
+    }
   });
 
-  test('a rotation whose undo fails too still deletes the replacement and reports the first failure', async () => {
-    const { auth, adapter } = await setup();
+  test('a failed listener on an end event still fails that event closed', async () => {
+    const { auth } = await setup();
     const own = await createSession(auth.sessions, { userId: 'alice' });
-    const first = authWriteFailed('moveSession', 'the first call');
-    let calls = 0;
     releases.push(
       onSessionEvent(() => {
-        calls += 1;
-        throw calls === 1 ? first : authWriteFailed('moveSession', 'the undo');
+        throw authWriteFailed('deleteSession', 'push store unavailable');
       }),
     );
-    await expect(rotateSession(auth.sessions, own.session)).rejects.toBe(first);
-    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([own.session.id]);
+    await expect(revokeSession(auth.sessions, own.session.id)).rejects.toBeInstanceOf(AuthError);
+    expect(await auth.adapter.getSession(own.session.id)).not.toBeNull();
   });
 
   test('of two rotations of one session, the loser ends its replacement and announces it', async () => {
