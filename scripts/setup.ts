@@ -6,6 +6,13 @@
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { flagBool, parseScriptArgs } from './lib/args';
+import {
+  GATE_SERVICES_ENV,
+  GATE_SERVICES_OVERRIDE,
+  gateServicesCommands,
+  loopbackListeners,
+  prepareGateServices,
+} from './lib/gate-services-env';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { copyMcpConfig, MCP_CONFIG, MCP_EXAMPLE } from './lib/mcp-config';
@@ -46,6 +53,9 @@ const args = parseScriptArgs(Bun.argv.slice(2));
 const root = repoRoot();
 const findings: Finding[] = [];
 const lines: string[] = [];
+
+// The two per-box files setup writes, exposed for checks that read this script as source.
+export const sharedContext = [GATE_SERVICES_ENV, GATE_SERVICES_OVERRIDE] as const;
 
 if (bunTooOld(Bun.version)) {
   findings.push({
@@ -94,9 +104,20 @@ if (findings.length === 0) {
   lines.push(hooks.ok ? '  git hooks installed' : '  git hooks skipped (lefthook not available)');
 }
 
-// Not started here: nothing in the default run needs a server, and a setup that boots five
-// containers is one nobody re-runs after a pull. Named, so the live suites are one paste away
-// instead of a skip nobody notices.
+// Services are not started here: nothing in the default run needs them, and a setup that boots five
+// containers is one nobody re-runs after a pull. A busy box gets a shifted pair and its own compose project: never up the fixed ports, which
+// belong to the other run. An idle box writes nothing and keeps the shipped hint byte-for-byte.
+if (findings.length === 0) {
+  const prepared = await prepareGateServices(root, await loopbackListeners());
+  if (prepared.wrote && prepared.files !== undefined) {
+    lines.push(
+      '',
+      `  Busy box: fixed test-service ports are held; wrote ${GATE_SERVICES_ENV} and ${GATE_SERVICES_OVERRIDE} (offset ${String(prepared.files.offset)}).`,
+      ...gateServicesCommands(root.split('/').filter(Boolean).at(-1) ?? 'ultimate'),
+    );
+  }
+}
+
 if (findings.length === 0) lines.push(...liveSuiteLines(process.platform));
 
 report(

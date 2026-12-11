@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "8bc957086cb9b145313fe0bf63f160e460ac47639012d11758987767c8490281",
+  "buildId": "b7cb3d621823a157910c8dc1843aa41599cacbc429c788a4334251a5a18b2dac",
   "tiers": {
     "0": [
       "core",
@@ -2745,6 +2745,11 @@
       "code": "X_GATE_CODE_UNDOCUMENTED",
       "owner": "scripts",
       "at": "scripts/gate-codes.ts"
+    },
+    {
+      "code": "X_GATE_SERVICES_UNAVAILABLE",
+      "owner": "scripts",
+      "at": "scripts/verify.ts"
     },
     {
       "code": "X_GENERATE_CONFLICT",

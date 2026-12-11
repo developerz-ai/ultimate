@@ -18,6 +18,8 @@
 // and on a shared machine that width was measured to take the whole gate down (OOM-killed twice
 // on 2026-09-07 beside two other suites). It narrows the WIDTH of the run, never the gate.
 
+// why: host-separator paths for the setup-generated gate-service files; Bun ships no path joiner.
+import { join } from 'node:path';
 import { exec, exitCodeFor, render, runVerify, VERIFY_STEPS } from '@ultimat3/cli';
 import { isUltimateError } from '@ultimat3/core';
 import { requireBunVersion } from '../packages/cli/src/app-root';
@@ -31,6 +33,7 @@ import { readTimings } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { writeErrorLine } from '../packages/cli/src/write-line';
 import { flagBool, parseScriptArgs } from './lib/args';
+import type { Finding } from './lib/log';
 import { report, writeOut } from './lib/log';
 import { repoRoot } from './lib/run';
 import { REPO_GATE, readVerifyArgs, VERIFY_SUBCOMMANDS } from './lib/verify-args';
@@ -50,6 +53,100 @@ export {
   manifestFailureCause,
   tierBoundaries,
 } from './verify-host-checks';
+
+// Names `bun run setup` writes when the fixed test-service ports are held by another run. Kept here
+// (not in a shared module) so this check stays self-contained: it needs only the two file names.
+const GATE_SERVICES_ENV = 'docker/gate-services.env';
+const GATE_SERVICES_OVERRIDE = 'docker/.local-gate.override.yml';
+const GATE_SERVICES_CODE = 'X_GATE_SERVICES_UNAVAILABLE';
+const GATE_SERVICES_FIX =
+  'bun run setup, then run the docker compose -p <project> up -d --wait and bun run verify commands it prints';
+
+/**
+ * Validate a busy-box setup's generated port override before the gate uses it. On an idle box no
+ * env file exists and this is a strict no-op: the gate, the runner's collision protection and the
+ * live-suite hint all behave exactly as before. When setup did generate the pair, refuse a missing
+ * override or a shifted host port that another process now holds. This READS nothing but the two
+ * generated files and the local bind table: it never starts, stops or recreates a compose project,
+ * so the other run's containers, ports and data are left alone.
+ */
+export function gateServicesFindings(
+  env: string,
+  overrideSource: string,
+  occupiedPorts: ReadonlySet<number>,
+): readonly Finding[] {
+  if (env === '') return [];
+  if (overrideSource === '') {
+    return [
+      {
+        code: GATE_SERVICES_CODE,
+        cause: `${GATE_SERVICES_ENV} exists but ${GATE_SERVICES_OVERRIDE} is missing; the shifted service URLs would point at the other run's ports`,
+        fix: GATE_SERVICES_FIX,
+      },
+    ];
+  }
+  // An override is a compose override only if it actually replaces the published port bindings.
+  if (!overrideSource.includes('!override') || !/\bports\s*:/.test(overrideSource)) {
+    return [
+      {
+        code: GATE_SERVICES_CODE,
+        cause: `${GATE_SERVICES_OVERRIDE} does not carry !override port replacements, so compose would keep the fixed host ports`,
+        fix: GATE_SERVICES_FIX,
+      },
+    ];
+  }
+  const clashes = [...overrideSource.matchAll(/:\s*(\d{4,5}):\d{2,5}\b/g)]
+    .map((match) => Number.parseInt(match[1] ?? '', 10))
+    .filter(
+      (port) => Number.isInteger(port) && port > 0 && port <= 65535 && occupiedPorts.has(port),
+    );
+  if (clashes.length > 0) {
+    return [
+      {
+        code: GATE_SERVICES_CODE,
+        cause: `shifted port(s) ${[...new Set(clashes)].join(', ')} in ${GATE_SERVICES_OVERRIDE} are held by another project; a second up would recreate its containers or fail on its ports`,
+        fix: GATE_SERVICES_FIX,
+      },
+    ];
+  }
+  return [];
+}
+
+/** TCP listeners on loopback, read from /proc/net/tcp rather than by binding a port. */
+async function loopbackListeners(): Promise<ReadonlySet<number>> {
+  const ports = new Set<number>();
+  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    const handle = Bun.file(file);
+    if (!(await handle.exists())) continue;
+    for (const line of (await handle.text()).split('\n').slice(1)) {
+      // state 0A is LISTEN; the local address's port is the hex field after the colon.
+      if (!/^\s*\d+:\s*[0-9A-F]{8}:([0-9A-F]{4})\s+[0-9A-F]{8}:[0-9A-F]{4}\s+0A\b/.test(line)) {
+        continue;
+      }
+      const hex = /^\s*\d+:\s*[0-9A-F]{8}:([0-9A-F]{4})\s/.exec(line)?.[1];
+      if (hex !== undefined) ports.add(Number.parseInt(hex, 16));
+    }
+  }
+  return ports;
+}
+
+/**
+ * The host-side half of the gate-services contract. An idle box has neither file and this returns
+ * no findings. A busy box that ran setup has both; a busy box that skipped it is refused with a
+ * coded, actionable fix instead of silently handing the gate another run's URLs.
+ */
+async function gateServicesCheck(root: string): Promise<readonly Finding[]> {
+  const envFile = Bun.file(join(root, GATE_SERVICES_ENV));
+  const overrideFile = Bun.file(join(root, GATE_SERVICES_OVERRIDE));
+  const hasEnv = await envFile.exists();
+  const hasOverride = await overrideFile.exists();
+  if (!hasEnv && !hasOverride) return [];
+  return gateServicesFindings(
+    hasEnv ? await envFile.text() : '',
+    hasOverride ? await overrideFile.text() : '',
+    await loopbackListeners(),
+  );
+}
 
 /**
  * `merge <part.json…>`: the parts CI ran on separate runners, folded by the CLI's own `mergeParts`
@@ -101,6 +198,21 @@ if (import.meta.main) {
       });
     }
     const gate = readVerifyArgs(args);
+    // A busy-box setup writes an override and shifted env; judge them before any step runs, so a
+    // stale pair is a coded refusal and not a gate that silently targets the other run's services.
+    const gateServices = await gateServicesCheck(root);
+    if (gateServices.length > 0) {
+      report(
+        {
+          ok: false,
+          script: 'verify',
+          summary: 'gate services cannot be started safely on this box',
+          findings: gateServices,
+        },
+        args.json,
+      );
+      process.exit(1);
+    }
     const result =
       word === 'merge'
         ? await mergeGateParts(root, rest)
