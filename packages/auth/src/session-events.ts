@@ -5,13 +5,15 @@
 //
 // A listener runs BEFORE the delete it announces: when it throws, the session is still there and
 // the call that ended it fails, so retrying it ends both — never a session gone and a device left.
-// `rotateSession` announces after minting the replacement and before deleting the old id; a throw
-// there deletes the replacement instead, so the old session is what survives.
+// `rotated` is the exception: after minting the replacement, a listener that fails to move a
+// device cannot roll the mint back (the old id is claimed by the delete that follows), so the
+// rotation completes and the failure is reported. Every other kind stays fail-closed.
 //
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids
 // collide hears both, and its listeners must tell them apart themselves.
 
+import { logger } from '@ultimat3/core';
 import type { SessionStore } from './adapter';
 
 /**
@@ -49,7 +51,11 @@ export type SessionEvent =
     }
   | { readonly kind: 'ended-before'; readonly before: Date };
 
-export type SessionEventListener = (event: SessionEvent) => void | Promise<void>;
+/** `endSession` supplies a lazy lookup of the affected user's stored session ids before deletion. */
+export type SessionEventListener = (
+  event: SessionEvent,
+  listSessionIds?: () => Promise<readonly string[]>,
+) => void | Promise<void>;
 
 const listeners = new Set<SessionEventListener>();
 
@@ -64,17 +70,51 @@ export function onSessionEvent(listener: SessionEventListener): () => void {
 /** Whether anyone listens — a caller that must read a row to announce it skips the read. */
 export const hasSessionListeners = (): boolean => listeners.size > 0;
 
-/** Every listener, in registration order, each awaited: a failure fails the revocation. */
-export async function announceSessionEvent(event: SessionEvent): Promise<void> {
-  for (const listener of [...listeners]) await listener(event);
+/**
+ * Every listener, in registration order, on a snapshot of the set: a listener that installs
+ * another one hears nothing from it this time. An `ended*` failure fails the revocation; a
+ * `rotated` failure is reported and absorbed so one stale push subscription cannot strand a
+ * session that has already been minted.
+ */
+export async function announceSessionEvent(
+  event: SessionEvent,
+  listSessionIds?: () => Promise<readonly string[]>,
+): Promise<void> {
+  const snapshot = [...listeners];
+  if (event.kind === 'rotated') {
+    const settled = await Promise.allSettled(
+      snapshot.map(async (listener) => {
+        await listener(event);
+      }),
+    );
+    for (const [listenerIndex, outcome] of settled.entries()) {
+      if (outcome.status === 'rejected') {
+        // Omit the entire rejection. Even an error's message or metadata can carry credentials.
+        logger.warn('auth.session.listener_failed', {
+          event: event.kind,
+          listenerIndex,
+          detail: 'Rotation cleanup listener failed',
+        });
+      }
+    }
+    return;
+  }
+  for (const listener of snapshot) {
+    if (listSessionIds === undefined) await listener(event);
+    else await listener(event, listSessionIds);
+  }
 }
 
 /** One session ended: announced, then deleted. Answers whether this call deleted it. */
 export async function endSession(
-  store: Pick<SessionStore, 'deleteSession'>,
+  store: Pick<SessionStore, 'deleteSession' | 'listSessions'>,
   session: { readonly id: string; readonly userId: string },
 ): Promise<boolean> {
-  await announceSessionEvent({ kind: 'ended', userId: session.userId, sessionId: session.id });
+  // Give cleanup a lazy, user-scoped lookup, not session rows with token hashes.
+  await announceSessionEvent(
+    { kind: 'ended', userId: session.userId, sessionId: session.id },
+    async () => (await store.listSessions(session.userId)).map(({ id }) => id),
+  );
   return await store.deleteSession(session.id);
 }
 

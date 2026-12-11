@@ -33,6 +33,7 @@ const ENV_FILE = 'docker/test-services.env';
 
 const root = repoRoot();
 const compose = Bun.YAML.parse(await Bun.file(`${root}/${COMPOSE}`).text()) as {
+  readonly name?: string;
   readonly services?: Readonly<Record<string, Service>>;
 };
 const services = Object.entries(compose.services ?? {});
@@ -108,6 +109,10 @@ const serviceAt = (url: URL): string | undefined =>
   services.find(([, spec]) => (spec.ports ?? []).some((port) => hostPort(port) === url.port))?.[0];
 
 describe('unit · test services · in RAM, without durability, silent', () => {
+  test('the test stack does not reconcile the older default-port project', () => {
+    expect(compose.name).toBe('ultimate-test-isolated');
+  });
+
   test('every service keeps its data on a tmpfs and mounts no volume but the TLS material', async () => {
     expect(services.length).toBeGreaterThan(0);
     for (const [name, spec] of services) {
@@ -137,6 +142,26 @@ describe('unit · test services · in RAM, without durability, silent', () => {
           /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}:/,
         );
       }
+    }
+  });
+
+  // A fresh checkout must bring this stack up while another run holds the default ports. The
+  // runner reads these declarations before setup runs, so a default host port here is a setup that
+  // cannot start anywhere the defaults are taken. The ceiling is remote-verify.ts's port offset:
+  // DEFAULT_PORT_OFFSET (20000) added to any published port must not exceed 65535.
+  test('published host ports avoid the defaults and leave room for the remote port offset', () => {
+    const DEFAULT_PORTS = new Set([5432, 5434, 5440, 6432, 6379, 4222, 9000]);
+    const HOST_PORT_CEILING = 45535;
+    const published = services.flatMap(([name, spec]) =>
+      (spec.ports ?? []).map((port) => ({ name, host: hostPort(port) })),
+    );
+    expect(published.length).toBeGreaterThan(0);
+    for (const { name, host } of published) {
+      const port = Number(host);
+      expect(DEFAULT_PORTS.has(port), `${name} publishes default host port ${host}`).toBe(false);
+      expect(port, `${name} publishes ${host} above the remote offset ceiling`).toBeLessThanOrEqual(
+        HOST_PORT_CEILING,
+      );
     }
   });
 
