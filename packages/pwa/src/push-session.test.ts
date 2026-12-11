@@ -14,13 +14,14 @@ import {
   disableUser,
   logout,
   memoryAuthAdapter,
+  onSessionEvent,
   revokeOrgSessions,
   revokeOtherSessions,
   revokeSession,
   revokeSessionsCreatedBefore,
   rotateSession,
 } from '@ultimat3/auth';
-import type { Actor } from '@ultimat3/core';
+import { type Actor, installLogSink } from '@ultimat3/core';
 import {
   definePermissions,
   knownPermissions,
@@ -218,6 +219,49 @@ describe.each(STORES)('unit · a push device and its sign-in, over %s', (_, make
 
     expect(await logout(w.auth, rotated.token)).toBe(true);
     expect(await w.devices()).toEqual([]);
+  });
+
+  test('signing out after a failed move removes the orphan without touching another live session', async () => {
+    const inner = makeStore();
+    let failWrite = false;
+    const store: PushSubscriptionStore = {
+      ...inner,
+      save: (row) => (failWrite ? Promise.reject('push store unavailable') : inner.save(row)),
+      ...(inner.moveSession === undefined
+        ? {}
+        : { moveSession: () => Promise.reject('push store unavailable') }),
+    };
+    const w = await world(store);
+    const laptop = await w.signIn();
+    const phone = await w.signIn();
+    await w.subscribe(laptop.actor, 'laptop');
+    await w.subscribe(phone.actor, 'phone');
+    const session = await w.auth.adapter.getSession(laptop.id);
+    if (session === null) return expect.unreachable('the session was not stored');
+
+    const releaseLogSink = installLogSink(() => undefined);
+    failWrite = true;
+    try {
+      const rotated = await rotateSession(w.auth.sessions, session);
+      expect((await authenticate(w.auth, rotated.token)).sessionId).toBe(rotated.session.id);
+      expect(await w.auth.adapter.getSession(laptop.id)).toBeNull();
+      expect(await store.listFor('ana')).toMatchObject([
+        { endpoint: `${HOST}/laptop`, sessionId: laptop.id },
+        { endpoint: `${HOST}/phone`, sessionId: phone.id },
+      ]);
+
+      // A listener that did not see the rotation still reconciles from the stores on sign-out.
+      w.release();
+      const releaseListener = onSessionEvent(pushSessionListener(store));
+      try {
+        expect(await logout(w.auth, rotated.token)).toBe(true);
+        expect(await w.devices()).toEqual([`${HOST}/phone`]);
+      } finally {
+        releaseListener();
+      }
+    } finally {
+      releaseLogSink();
+    }
   });
 
   test('signing out everywhere else keeps the current device only', async () => {

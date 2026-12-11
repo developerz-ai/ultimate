@@ -73,7 +73,8 @@ the delete — a throw on an end event fails the revocation and leaves the sessi
 both — and answers its release. A rotation announces after minting the new session and before
 deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
 without session ids or credentials, and the rotation still succeeds, returning the replacement and
-deleting the old id. Every listener still runs. The set is process-wide. Events: `ended`
+deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
+subscriptions on sign-out using the user's remaining session ids. The set is process-wide. Events: `ended`
 `{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
 `revokeUserSessions`, `disableUser`, a password change, a member removed; `null` keeps none),

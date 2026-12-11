@@ -31,6 +31,30 @@ async function removeFor(store: PushSubscriptionStore, end: PushSessionEnd): Pro
   else await removeEach(store, end);
 }
 
+async function removeOrphans(
+  store: PushSubscriptionStore,
+  actorId: string,
+  listSessionIds: () => Promise<readonly string[]>,
+): Promise<void> {
+  const rows = await store.listFor(actorId);
+  if (!rows.some((row) => row.sessionId !== undefined)) return;
+
+  // Read auth after the device rows so a newly issued session is not mistaken for an orphan.
+  const live = new Set(await listSessionIds());
+  const orphaned = rows.filter(({ sessionId }) => sessionId !== undefined && !live.has(sessionId));
+  const removeForSession = store.removeForSession?.bind(store);
+  if (removeForSession === undefined) {
+    await mapBounded(orphaned, ({ endpoint }) => store.remove(endpoint, actorId), { width: 4 });
+  } else {
+    const ids = new Set(
+      orphaned.flatMap(({ sessionId }) => (sessionId === undefined ? [] : [sessionId])),
+    );
+    await mapBounded([...ids], (sessionId) => removeForSession({ actorId, sessionId }), {
+      width: 4,
+    });
+  }
+}
+
 async function move(
   store: PushSubscriptionStore,
   event: Extract<SessionEvent, { kind: 'rotated' }>,
@@ -96,12 +120,15 @@ async function settle(actorIds: readonly string[]): Promise<void> {
 
 /** The listener over one store. An auth user's id is the actor id `pushSubscribe` stored. */
 export function pushSessionListener(store: PushSubscriptionStore): SessionEventListener {
-  return async (event) => {
+  return async (event, listSessionIds) => {
     switch (event.kind) {
       case 'ended':
         await settle([event.userId]);
         noteEnded(event.sessionId);
-        return await removeFor(store, { actorId: event.userId, sessionId: event.sessionId });
+        await removeFor(store, { actorId: event.userId, sessionId: event.sessionId });
+        // A failed rotation can leave a device on the deleted id, even across worker restarts.
+        if (listSessionIds !== undefined) await removeOrphans(store, event.userId, listSessionIds);
+        return;
       case 'ended-for-user':
         await settle([event.userId]);
         return await removeFor(store, {

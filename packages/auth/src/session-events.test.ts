@@ -4,7 +4,7 @@
 // because a cleanup failure must never undo a privilege change.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { type FrozenClock, frozenClock, installLogSink, renderThrowable } from '@ultimat3/core';
+import { type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
 import { type Auth, authenticate, defineAuth, logout } from './auth';
 import { AuthError, authWriteFailed } from './errors';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
@@ -162,14 +162,14 @@ describe('session events', () => {
   for (const [label, failure] of [
     [
       'a sync throw',
-      () => {
-        throw authWriteFailed('moveSession', 'push store unavailable');
+      (reason: string) => {
+        throw authWriteFailed('moveSession', reason);
       },
     ],
     [
       'an async rejection',
-      async () => {
-        await Promise.reject(authWriteFailed('moveSession', 'push store unavailable'));
+      async (reason: string) => {
+        await Promise.reject(authWriteFailed('moveSession', reason));
       },
     ],
   ] as const) {
@@ -181,7 +181,9 @@ describe('session events', () => {
       const releaseLogSink = installLogSink((line) => lines.push(line));
       releases.push(
         onSessionEvent((event) => {
-          if (event.kind === 'rotated') return failure();
+          if (event.kind === 'rotated') {
+            return failure(`push store unavailable: ${event.from} ${event.to} ${own.token}`);
+          }
           return undefined;
         }),
       );
@@ -192,25 +194,25 @@ describe('session events', () => {
         expect(rotated.session.id).not.toBe(oldId);
         expect(await auth.adapter.getSession(rotated.session.id)).not.toBeNull();
         expect(await verifySession(auth.sessions, rotated.token)).not.toBeNull();
+        expect((await authenticate(auth, rotated.token)).sessionId).toBe(rotated.session.id);
         await expect(authenticate(auth, own.token)).rejects.toBeInstanceOf(AuthError);
         expect(await auth.adapter.getSession(oldId)).toBeNull();
         expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([
           rotated.session.id,
         ]);
 
-        // One record, not console noise: the kind and the reason, no id or token to echo back.
+        // One useful diagnostic, not the listener's text with both ids and the old cookie.
         const rotatedLines = lines.filter((line) => line.includes('auth.session.listener_failed'));
         expect(rotatedLines).toHaveLength(1);
         const line = rotatedLines[0];
         if (line === undefined) return expect.unreachable('expected one logged listener failure');
         expect(line).toContain('rotated');
-        expect(line).toContain(
-          renderThrowable(authWriteFailed('moveSession', 'push store unavailable')),
-        );
         expect(line).not.toContain(oldId);
         expect(line).not.toContain(rotated.session.id);
         expect(line).not.toContain(rotated.token);
         expect(line).not.toContain(own.token);
+        expect(line).not.toContain('push store unavailable');
+        expect(line).toContain('Rotation cleanup listener failed');
       } finally {
         releaseLogSink();
       }
@@ -234,10 +236,17 @@ describe('session events', () => {
           throw authWriteFailed('moveSession', 'another listener also failed');
       }),
     );
-    const releaseLogSink = installLogSink(() => undefined);
+    const lines: string[] = [];
+    const releaseLogSink = installLogSink((line) => lines.push(line));
     try {
       const rotated = await rotateSession(auth.sessions, own.session);
       expect(heard).toEqual([rotated.session.id]);
+      const warnings = lines.filter((line) => line.includes('auth.session.listener_failed'));
+      expect(warnings).toHaveLength(2);
+      expect(warnings.map((line) => JSON.parse(line))).toMatchObject([
+        { level: 'warn', event: 'rotated', listenerIndex: 0 },
+        { level: 'warn', event: 'rotated', listenerIndex: 2 },
+      ]);
     } finally {
       releaseLogSink();
     }
