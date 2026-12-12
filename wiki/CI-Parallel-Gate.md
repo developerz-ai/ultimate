@@ -285,9 +285,9 @@ step 1 (`verify-memory.ts:99`), and samples whole-tree RSS (`process-tree.ts:159
 | Reading | Value | Conditions |
 |---|---|---|
 | Fleet maximum | 17,057 MiB | Max over 34 manual-mode runs of the deployed gate; no worker attribution, not a local baseline |
-| Local before sample | 7775.17578125 MiB at `2026-12-03T23:44:02.582Z` | 4 CPUs; `e2e` and `live` active; workers 6889.09375 MiB, parent 886.08203125 MiB, unclassified 0 MiB; revision, services and cache state not recorded |
-| Before run outcome | exit 1, seven steps skipped | lint red; not a gate verdict, so its peak is diagnostic only |
-| Before peak minus 10,240 MiB target | -2464.82421875 MiB | Signed difference; the target is met by this single sample, which is not a matched gate run |
+| Unmatched local diagnostic sample | 7775.17578125 MiB at `2026-12-03T23:44:02.582Z` | 4 CPUs; `e2e` and `live` active; workers 6889.09375 MiB, parent 886.08203125 MiB, unclassified 0 MiB; revision, cgroup cap, services and cache state not recorded |
+| Diagnostic run outcome | exit 1, seven steps skipped | lint red; not a gate verdict, so its peak is diagnostic only |
+| Diagnostic peak minus 10,240 MiB target | -2464.82421875 MiB | Signed difference only; this unmatched sample does not establish that the target was met |
 | After matched gate run | not established | No green, matched pair exists; see below |
 
 A matched pair needs the complete gate on both revisions with identical setup: a cold `.x` cache,
@@ -301,16 +301,17 @@ unbuilt workspace `.d.ts` files and cross-linked package types produced thousand
 both sides failed typecheck before the remaining steps. Those peaks (about 5.6 GB before and
 2.5 GB after, one step each) are not comparable and are not evidence of the gate's peak.
 
-The code-side bounds are pinned by CLI tests: `memoryLimit()` reads the effective cgroup cap,
-`shareBytes()` caps shared runs at 10 GiB and capped runs at 16 GiB, and the startup lines report
+The sizing limits are pinned by CLI tests: `memoryLimit()` reads the effective cgroup cap,
+`shareBytes()` caps non-CI sizing at 10 GiB without an effective cgroup cap and 16 GiB with one;
+CI uses the whole memory limit. The startup lines report
 the memory source, usable budget and each suite's planned width before work starts. To close the
 measurement, run `bun run setup` on each revision in turn on the same box, then the complete gate
 (no `--only`, no `--workers` override) with the same CPU allowance and cgroup cap. Record each
 stderr tail: the timestamped `peak memory … MiB` line, its simultaneous phases and pools, exit
 status and skip count. Publish the pair only when the candidate exits 0 with no skips, then report
 both peaks, confirm the after peak is below 16,384 MiB, and give after peak minus 10,240 MiB with
-its sign. Until then the 16 GiB ceiling and the 10.24 GiB target are code-side bounds, not a
-measured gate result.
+its sign. The 16 GiB ceiling and 10 GiB target are profiling thresholds for whole-tree RSS, not
+enforced RSS bounds. The sizing limits do not establish a measured gate result.
 
 ## Skipping the build's duplicate preflight
 
