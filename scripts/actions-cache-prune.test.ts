@@ -2,6 +2,8 @@
 // blobs it reclaims when the cache is over budget, and which live entries it never touches.
 
 import { describe, expect, test } from 'bun:test';
+import { join } from 'node:path'; // why: Bun ships no path API.
+import { tempTree } from '@ultimat3/testing';
 import type { BlobCacheEntry, CacheEntry } from './actions-cache-prune';
 import {
   alreadyGone,
@@ -13,7 +15,6 @@ import {
   entryOf,
   familyOf,
   pruneDecision,
-  RECLAIM_CAP,
   STALE_BLOB_AGE_MS,
   staleBlobEntries,
   supersededEntries,
@@ -257,18 +258,18 @@ describe('unit · stale buildkit blobs are reclaimed only when the cache is over
     expect(staleBlobEntries([stale, fresh], Date.parse(NOW))).toEqual([stale]);
   });
 
-  test('reclaim is bounded by a quarter of the residue bytes', () => {
+  test('reclaim selects the oldest blobs until the overage is covered', () => {
     const oldFirst = blob('3'.repeat(64), ago(100), 6);
     const mid = blob('4'.repeat(64), ago(50), 6);
     const newest = blob('5'.repeat(64), ago(8), 6);
-    expect(RECLAIM_CAP).toBe(0.25);
     expect(staleBlobEntries([newest, mid, oldFirst], Date.parse(NOW)).length).toBe(3);
     const over = [newest, mid, oldFirst];
-    const bounded = staleBlobEntries(over, Date.parse(NOW), BUDGET_BYTES + 599 * 6);
-    expect(bounded.length).toBeGreaterThan(0);
-    expect(bounded.reduce((n, e) => n + e.sizeInBytes, 0)).toBeLessThanOrEqual(
-      599 * 6 * RECLAIM_CAP,
-    );
+    const bounded = staleBlobEntries(over, Date.parse(NOW), BUDGET_BYTES + 1);
+    expect(bounded).toEqual([oldFirst]);
+    const forty = blob('9'.repeat(64), ago(100), 40);
+    expect(staleBlobEntries([newest, mid, forty], Date.parse(NOW), BUDGET_BYTES + 40)).toEqual([
+      forty,
+    ]);
   });
 
   test('a just-over-budget residue of stale blobs is reclaimed and goes green', () => {
@@ -279,11 +280,11 @@ describe('unit · stale buildkit blobs are reclaimed only when the cache is over
       id: 1000,
       ref: 'refs/heads/main',
       key: 'v0-1-a',
-      sizeInBytes: BUDGET_BYTES - 599 * 3_423_124 + 1,
+      sizeInBytes: BUDGET_BYTES - 599 * 3_423_124 + 40_000_000,
       createdAt: ago(30),
     };
     const over = [fixed, ...stale];
-    expect(over.reduce((n, e) => n + e.sizeInBytes, 0)).toBe(BUDGET_BYTES + 1);
+    expect(over.reduce((n, e) => n + e.sizeInBytes, 0)).toBe(BUDGET_BYTES + 40_000_000);
     expect(supersededEntries(over)).toEqual([]);
     expect(staleBlobEntries(over, Date.parse(NOW)).length).toBe(599);
 
@@ -291,9 +292,7 @@ describe('unit · stale buildkit blobs are reclaimed only when the cache is over
     const reclaim = staleBlobEntries(over, Date.parse(NOW), total);
     expect(reclaim.length).toBeGreaterThan(0);
     expect(reclaim.every((b) => (b.lastAccessedAt ?? '') < ago(7))).toBe(true);
-    expect(reclaim.reduce((n, e) => n + e.sizeInBytes, 0)).toBeLessThanOrEqual(
-      599 * 3_423_124 * RECLAIM_CAP,
-    );
+    expect(reclaim.reduce((n, e) => n + e.sizeInBytes, 0)).toBeGreaterThanOrEqual(40_000_000);
     const decision = pruneDecision(over, Date.parse(NOW));
     expect(decision.dead).toEqual([]);
     expect(decision.blobDead.length).toBeGreaterThan(0);
@@ -306,6 +305,65 @@ describe('unit · stale buildkit blobs are reclaimed only when the cache is over
         [],
       ),
     ).toHaveLength(1);
+  });
+
+  test('apply deletes selected stale blobs and reports success', async () => {
+    await using tree = tempTree('cache-prune-');
+    const bin = join(tree.path, 'bin');
+    const log = join(tree.path, 'deletes');
+    const entries = [
+      {
+        id: 1,
+        ref: 'refs/heads/main',
+        key: 'fixed',
+        size_in_bytes: BUDGET_BYTES,
+        created_at: '2020-01-01',
+      },
+      {
+        id: 2,
+        ref: 'refs/heads/main',
+        key: 'buildkit-blob-1-sha256:old',
+        size_in_bytes: 100,
+        created_at: '2020-01-01',
+        last_accessed_at: '2020-01-01',
+      },
+      {
+        id: 3,
+        ref: 'refs/heads/main',
+        key: 'buildkit-blob-1-sha256:new',
+        size_in_bytes: 40,
+        created_at: '2021-01-01',
+        last_accessed_at: '2021-01-01',
+      },
+    ];
+    await Bun.write(join(tree.path, 'entries'), entries.map((e) => JSON.stringify(e)).join('\n'));
+    await Bun.write(
+      join(bin, 'gh'),
+      '#!/bin/sh\nif [ "$2" = "-X" ]; then echo "$4" >> "$GH_LOG"; else /bin/cat "$GH_ENTRIES"; fi\n',
+    );
+    await tree.spawn(['chmod', '+x', join(bin, 'gh')]).exited;
+    const child = tree.spawn(
+      [process.execPath, join(import.meta.dir, 'actions-cache-prune.ts'), '--apply', '--json'],
+      {
+        env: {
+          ...Bun.env,
+          PATH: `${bin}:${Bun.env['PATH'] ?? ''}`,
+          GH_LOG: log,
+          GH_ENTRIES: join(tree.path, 'entries'),
+        },
+      },
+    );
+    const [code, output, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect([code, stderr]).toEqual([0, '']);
+    expect(JSON.parse(output).ok).toBe(true);
+    expect((await Bun.file(log).text()).trim().split('\n')).toEqual([
+      'repos/{owner}/{repo}/actions/caches/2',
+      'repos/{owner}/{repo}/actions/caches/3',
+    ]);
   });
 
   test('a just-under-budget cache keeps even its stale blobs', () => {

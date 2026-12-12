@@ -54,9 +54,6 @@ const BLOB_PREFIX = 'buildkit-blob-1-sha256:';
 // Seven days untouched: a quiet branch rebuild fetches layers from the registry instead.
 export const STALE_BLOB_AGE_MS = 7 * 86_400_000;
 
-// One pass frees at most a quarter of the residue, so no sweep drops the live set.
-export const RECLAIM_CAP = 0.25;
-
 /**
  * The part of a key that entries superseding each other share. Each family's trailing identity
  * has a different shape, so match explicitly instead of trusting one generic trailing-hex rule:
@@ -158,16 +155,13 @@ export const staleBlobEntries = (
   if (keptBytes !== undefined && keptBytes <= BUDGET_BYTES) return [];
   const stale = blobEntries(entries)
     .filter((entry) => blobAgeMs(entry, now) >= STALE_BLOB_AGE_MS)
-    .sort((a, b) => blobAgeMs(a, now) - blobAgeMs(b, now));
+    .sort((a, b) => blobAgeMs(b, now) - blobAgeMs(a, now));
   if (keptBytes === undefined) return stale;
-  const cap = Math.max(
-    (keptBytes - BUDGET_BYTES) * RECLAIM_CAP,
-    stale[0]?.sizeInBytes ?? Number.POSITIVE_INFINITY,
-  );
+  const target = keptBytes - BUDGET_BYTES;
   const out: BlobCacheEntry[] = [];
   let freed = 0;
   for (const entry of stale) {
-    if (freed + entry.sizeInBytes > cap) break;
+    if (freed >= target) break;
     out.push(entry);
     freed += entry.sizeInBytes;
   }
