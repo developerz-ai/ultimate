@@ -3,6 +3,7 @@
 // one project and the second `up` took over the first (#1722). Inserted above `services:`; a file
 // that already names one is left alone, and one this cannot read is reported with the line to add.
 
+import { isJsonObject } from '@ultimat3/core';
 import { YAML } from 'bun';
 import { names } from '../templates/naming';
 import { devProjectBlock } from '../templates/scaffold-docs';
@@ -12,15 +13,12 @@ export const DEV_COMPOSE_PATH = 'docker/docker-compose.dev.yml';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /** The app's kebab name, as the scaffold's dev stack spells it: the `db` service's database. */
 const appName = (document: Readonly<Record<string, unknown>>): string | undefined => {
   const services = document['services'];
-  const db = isRecord(services) ? services['db'] : undefined;
-  const environment = isRecord(db) ? db['environment'] : undefined;
-  const database = isRecord(environment) ? environment['POSTGRES_DB'] : undefined;
+  const db = isJsonObject(services) ? services['db'] : undefined;
+  const environment = isJsonObject(db) ? db['environment'] : undefined;
+  const database = isJsonObject(environment) ? environment['POSTGRES_DB'] : undefined;
   return typeof database === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(database)
     ? database
     : undefined;
@@ -29,7 +27,7 @@ const appName = (document: Readonly<Record<string, unknown>>): string | undefine
 const parse = (source: string): Readonly<Record<string, unknown>> | undefined => {
   try {
     const document: unknown = YAML.parse(source);
-    return isRecord(document) ? document : undefined;
+    return isJsonObject(document) ? document : undefined;
   } catch {
     // A file Compose cannot read either: reported below, never rewritten.
     return undefined;
