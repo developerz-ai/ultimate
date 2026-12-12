@@ -3,7 +3,7 @@
 // breaker once, and hand back a 2xx. Three adopters built this client and agreed on every property;
 // the parts were in core already, unassembled. Server-only: `@ultimat3/core/outbound`, never the barrel.
 
-import type { Schema } from '@ultimat3/schema';
+import type { Schema, StandardIssue, StandardPathSegment } from '@ultimat3/schema';
 import type { Breaker } from './breaker';
 import { settleWith } from './breaker';
 import { retryBudgetOf } from './breaker-retry-budget';
@@ -142,9 +142,11 @@ function bytesAnswer(site: OutboundSite, answer: AttemptAnswer & { bytes: Uint8A
       const result = schema.safeParse(value);
       if ('value' in result && result.issues === undefined) return result.value;
       const issues = (result.issues ?? []).map(
-        (issue) =>
+        (issue: StandardIssue) =>
           (issue.path ?? [])
-            .map((part) => String(typeof part === 'object' ? part.key : part))
+            .map((part: PropertyKey | StandardPathSegment) =>
+              String(typeof part === 'object' ? part.key : part),
+            )
             .join('.') || '(root)',
       );
       throw outboundBodyInvalid(site, issues);
