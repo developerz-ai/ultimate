@@ -75,7 +75,7 @@ export interface ServiceWorkerWait {
  */
 export async function waitForServiceWorker(wait: ServiceWorkerWait): Promise<void> {
   const { page, timeoutMs } = wait;
-  // `performance.now` is frozen by the harness; budgets need the real monotonic clock.
+  // Tests can pin `performance.now` locally; budgets still need the real monotonic clock.
   const began = realPerformanceNow();
   const first = stateOf(await page.evaluate(serviceWorkerExpression(timeoutMs)));
   if (first === 'controlled') return;

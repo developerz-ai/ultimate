@@ -111,8 +111,8 @@ const FrozenDate = new Proxy(FrozenClassDate, {
 
 /**
  * The unfreezable monotonic clock, in milliseconds. Use it for elapsed-time budgets that must keep
- * working while `performance.now` is frozen by the harness. Bun.nanoseconds is unaffected by the
- * frozen clock; dividing by 1e6 gives the same milliseconds `performance.now` would have.
+ * working when a test pins `performance.now` locally. The harness leaves that clock live;
+ * Bun.nanoseconds is unaffected by the pin, and dividing by 1e6 gives milliseconds.
  */
 export { realPerformanceNow };
 

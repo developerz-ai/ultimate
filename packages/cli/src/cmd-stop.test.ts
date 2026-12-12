@@ -125,6 +125,7 @@ describe('unit · x stop ends the x dev this checkout lock names', () => {
       performance.now = previousNow;
     }
     const elapsed = realNow() - began;
+    expect(elapsed).toBeGreaterThanOrEqual(299);
     expect(elapsed).toBeLessThan(5_000);
     // Deterministic timestamps stayed fixed across the wait: freezing them did not leak into, or
     // get unfrozen by, the deadline measurement.
