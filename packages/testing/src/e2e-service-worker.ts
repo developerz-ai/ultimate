@@ -4,6 +4,7 @@
 // resolves, no `controllerchange` ever fires, and waiting longer waits for nothing (#678).
 
 import { finiteCount } from '@ultimat3/core';
+import { realPerformanceNow } from './determinism';
 import { E2eServiceWorkerAbsentError } from './e2e-errors';
 import type { E2eBrowserPage } from './e2e-page';
 
@@ -74,12 +75,13 @@ export interface ServiceWorkerWait {
  */
 export async function waitForServiceWorker(wait: ServiceWorkerWait): Promise<void> {
   const { page, timeoutMs } = wait;
-  const began = performance.now();
+  // `performance.now` is frozen by the harness; budgets need the real monotonic clock.
+  const began = realPerformanceNow();
   const first = stateOf(await page.evaluate(serviceWorkerExpression(timeoutMs)));
   if (first === 'controlled') return;
   if (first === 'unclaimed') {
     await page.goto(withoutFragment(page.url()), { timeout: wait.navigationTimeoutMs });
-    const left = Math.max(CLAIM_GRACE_MS, Math.round(timeoutMs - (performance.now() - began)));
+    const left = Math.max(CLAIM_GRACE_MS, Math.round(timeoutMs - (realPerformanceNow() - began)));
     const second = stateOf(await page.evaluate(serviceWorkerExpression(left)));
     if (second === 'controlled') return;
     throw new E2eServiceWorkerAbsentError({ url: page.url(), timeoutMs, reloaded: true });

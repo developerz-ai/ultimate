@@ -4,6 +4,7 @@
 // `controllerchange` ever fires, and the whole budget went to waiting for nothing.
 
 import { describe, expect, test } from 'bun:test';
+import { realPerformanceNow, setFrozenClock } from './determinism';
 import { runInFakePage } from './e2e-dom-fixture';
 import type { E2eBrowserPage } from './e2e-page';
 import { e2ePage } from './e2e-page';
@@ -135,10 +136,25 @@ describe('unit · the in-page half', () => {
     });
   });
 
+  // The frozen harness clock must not turn a real-time grace into an instantaneous assertion.
   test('an active worker that never claims the page answers unclaimed, after the grace', async () => {
-    const began = performance.now();
-    expect(await run(container({ controller: false }))).toEqual({ state: 'unclaimed' });
-    expect(performance.now() - began).toBeGreaterThanOrEqual(CLAIM_GRACE_MS - 50);
+    setFrozenClock('2026-01-01T00:00:00.000Z');
+    const frozen = Date.now();
+    // Pin this clock locally: the harness leaves performance.now live for the many elapsed-time
+    // readers that need it, so this test freezes it for its own body and puts it back in finally.
+    const originalPerformanceNow = performance.now;
+    const frozenPerformanceNow = 1234.5;
+    performance.now = () => frozenPerformanceNow;
+    try {
+      const began = realPerformanceNow();
+      expect(await run(container({ controller: false }))).toEqual({ state: 'unclaimed' });
+      expect(realPerformanceNow() - began).toBeGreaterThanOrEqual(CLAIM_GRACE_MS - 50);
+      // The wait advances real time without moving either of the deterministic clocks.
+      expect(performance.now()).toBe(frozenPerformanceNow);
+      expect(Date.now()).toBe(frozen);
+    } finally {
+      performance.now = originalPerformanceNow;
+    }
   });
 
   test('no registration ever ready answers absent at the deadline', async () => {
