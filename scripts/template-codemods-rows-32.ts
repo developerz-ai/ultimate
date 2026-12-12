@@ -49,4 +49,8 @@ export const TEMPLATE_CODEMOD_ROWS_32: readonly TemplateCodemodRow[] = [
     'apps/web/app/posts/offline-write.e2e.test.ts',
     'packages/cli/src/templates/shapes/offline-e2e.ts',
   ].map((template) => ({ template, since: '32.0.0', codemod: 'solid-2-offline-e2e' })),
+  // #1722: the dev stack names its Compose project; unnamed, every app's was `docker`.
+  ...['docker/docker-compose.dev.yml', 'packages/cli/src/templates/scaffold-docs.ts'].map(
+    (template) => ({ template, since: '32.0.1', codemod: 'compose-dev-name' }),
+  ),
 ];
