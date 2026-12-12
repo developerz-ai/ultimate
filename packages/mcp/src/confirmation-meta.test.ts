@@ -229,7 +229,8 @@ describe('retry_with is the complete original call', () => {
       tenant: {
         arg: 'project',
         resolve: ({ value }) =>
-          value === 'acme' ? agentActor({ id: 'a1', orgId: 'acme', permissions: [] }) : null,
+          // An org id that is NOT the selector: the echo must say what the caller sent.
+          value === 'acme' ? agentActor({ id: 'a1', orgId: 'org_7f3', permissions: [] }) : null,
         list: () => [{ value: 'acme' }],
       },
     });
