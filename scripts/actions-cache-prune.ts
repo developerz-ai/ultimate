@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Keep this repository's Actions cache under GitHub's 10 GB cap: delete each entry a newer one on
-// the same ref and key family supersedes, where only the newest is ever restored. A dry run unless
-// `--apply`; red when what stays is still over budget, so the scheduled run is itself the alarm.
+// the same ref and key family supersedes, where only the newest is ever restored, plus stale
+// content-addressed buildkit blobs when the cache is over budget. A dry run unless `--apply`; red
+// when what stays is still over budget, so the scheduled run is itself the alarm.
 //
 //   bun run scripts/actions-cache-prune.ts [--apply] [--json]
 
@@ -18,7 +19,12 @@ export interface CacheEntry {
   readonly key: string;
   readonly sizeInBytes: number;
   readonly createdAt: string;
+  /** Present on buildkit layers; older GHES responses omit it, and those are never reclaimed. */
+  readonly lastAccessedAt?: string;
 }
+
+/** A buildkit layer carries its own access time; deletion is by age, never by key supersession. */
+export type BlobCacheEntry = CacheEntry;
 
 /**
  * The key prefixes whose newest entry per ref is the only one ever restored. CodeQL's default setup
@@ -41,6 +47,15 @@ export const SUPERSEDED_PREFIXES = [
 
 /** Under GitHub's 10 GB cap with room for one more CodeQL base before eviction starts. */
 export const BUDGET_BYTES = 8_000_000_000;
+
+// Only buildkit's mode=max layers are reclaimed; other content-addressed keys stay.
+const BLOB_PREFIX = 'buildkit-blob-1-sha256:';
+
+// Seven days untouched: a quiet branch rebuild fetches layers from the registry instead.
+export const STALE_BLOB_AGE_MS = 7 * 86_400_000;
+
+// One pass frees at most a quarter of the residue, so no sweep drops the live set.
+export const RECLAIM_CAP = 0.25;
 
 /**
  * The part of a key that entries superseding each other share. Each family's trailing identity
@@ -100,14 +115,63 @@ export const supersededEntries = (entries: readonly CacheEntry[]): CacheEntry[] 
   return dead;
 };
 
-/** One `gh api` cache object, or undefined for anything that is not one. */
+/**
+ * One `gh api` cache object, or undefined for anything that is not one. `last_accessed_at` is
+ * optional because older GHES responses omit it: an entry without one is never reclaimed.
+ */
 export const entryOf = (value: unknown): CacheEntry | undefined => {
   if (!isJsonObject(value)) return undefined;
   const { id, ref, key, size_in_bytes: size, created_at: createdAt } = value;
   if (typeof id !== 'number' || typeof ref !== 'string' || typeof key !== 'string')
     return undefined;
   if (typeof size !== 'number' || typeof createdAt !== 'string') return undefined;
-  return { id, ref, key, sizeInBytes: size, createdAt };
+  const { last_accessed_at: accessedAt } = value;
+  return {
+    id,
+    ref,
+    key,
+    sizeInBytes: size,
+    createdAt,
+    ...(typeof accessedAt === 'string' ? { lastAccessedAt: accessedAt } : {}),
+  };
+};
+
+export const blobEntries = (entries: readonly CacheEntry[]): BlobCacheEntry[] =>
+  entries.filter((entry): entry is BlobCacheEntry => entry.key.startsWith(BLOB_PREFIX));
+
+export const blobAgeMs = (entry: BlobCacheEntry, now: number): number =>
+  entry.lastAccessedAt === undefined
+    ? Number.NEGATIVE_INFINITY
+    : now - Date.parse(entry.lastAccessedAt);
+
+/**
+ * Reclaim the oldest untouched blobs, and only while the cache is over budget. A content-addressed
+ * blob is one member of a live set, so age is the only safe basis: never `familyOf`, never a count.
+ * Access times before the first buildkit cache writes are dates too, so a missing or malformed one
+ * is never guessed at and never deleted.
+ */
+export const staleBlobEntries = (
+  entries: readonly CacheEntry[],
+  now: number,
+  keptBytes?: number,
+): BlobCacheEntry[] => {
+  if (keptBytes !== undefined && keptBytes <= BUDGET_BYTES) return [];
+  const stale = blobEntries(entries)
+    .filter((entry) => blobAgeMs(entry, now) >= STALE_BLOB_AGE_MS)
+    .sort((a, b) => blobAgeMs(a, now) - blobAgeMs(b, now));
+  if (keptBytes === undefined) return stale;
+  const cap = Math.max(
+    (keptBytes - BUDGET_BYTES) * RECLAIM_CAP,
+    stale[0]?.sizeInBytes ?? Number.POSITIVE_INFINITY,
+  );
+  const out: BlobCacheEntry[] = [];
+  let freed = 0;
+  for (const entry of stale) {
+    if (freed + entry.sizeInBytes > cap) break;
+    out.push(entry);
+    freed += entry.sizeInBytes;
+  }
+  return out;
 };
 
 const apiFailed = (what: string, output: string): ScriptError =>
@@ -210,14 +274,34 @@ export const unclassifiedFamilies = (entries: readonly CacheEntry[]): string[] =
 export const classifiedFamilies = (entries: readonly CacheEntry[]): string[] =>
   rankedFamilies(entries, (entry) => familyOf(entry.key)?.split('\u0000')[1]);
 
-const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
-  const entries = await listEntries(root);
+/** The full delete decision, pure so a test can pin the whole prune without `gh` or a clock. */
+export const pruneDecision = (
+  entries: readonly CacheEntry[],
+  now: number,
+): {
+  readonly dead: CacheEntry[];
+  readonly blobDead: BlobCacheEntry[];
+  readonly retained: CacheEntry[];
+} => {
   const dead = supersededEntries(entries);
   const deadIds = new Set(dead.map((entry) => entry.id));
-  const retained = entries.filter((entry) => !deadIds.has(entry.id));
+  const afterSuperseded = entries.filter((entry) => !deadIds.has(entry.id));
+  const beforeBlobs = afterSuperseded.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
+  const blobDead = staleBlobEntries(afterSuperseded, now, beforeBlobs);
+  const blobIds = new Set(blobDead.map((entry) => entry.id));
+  return {
+    dead,
+    blobDead,
+    retained: afterSuperseded.filter((entry) => !blobIds.has(entry.id)),
+  };
+};
+
+const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
+  const entries = await listEntries(root);
+  const { dead, blobDead, retained } = pruneDecision(entries, Date.now());
   const unclassified = unclassifiedFamilies(retained);
   const classified = classifiedFamilies(retained);
-  for (const entry of apply ? dead : []) {
+  for (const entry of apply ? [...dead, ...blobDead] : []) {
     const deleted = await run(
       ['gh', 'api', '-X', 'DELETE', `repos/{owner}/{repo}/actions/caches/${entry.id}`],
       { cwd: root },
@@ -227,13 +311,13 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
     }
   }
   const total = entries.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
-  const freed = dead.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
+  const freed = total - retained.reduce((sum, entry) => sum + entry.sizeInBytes, 0);
   const kept = total - freed;
   const findings = budgetFindings(kept, unclassified, classified);
   return {
     ok: findings.length === 0,
     script: 'actions-cache-prune',
-    summary: `${apply ? 'deleted' : 'would delete'} ${dead.length} superseded of ${entries.length} cache entries (${gb(freed)}); ${gb(kept)} stays; unclassified: ${unclassified.length === 0 ? 'none' : unclassified.join(', ')}`,
+    summary: `${apply ? 'deleted' : 'would delete'} ${dead.length} superseded and ${blobDead.length} stale buildkit blobs of ${entries.length} cache entries (${gb(freed)}); ${gb(kept)} stays; unclassified: ${unclassified.length === 0 ? 'none' : unclassified.join(', ')}`,
     findings,
     data: {
       apply,
@@ -241,6 +325,7 @@ const prune = async (root: string, apply: boolean): Promise<ScriptResult> => {
       freed,
       kept,
       superseded: dead.map((entry) => entry.key),
+      reclaimedBlobs: blobDead.map((entry) => entry.key),
       unclassified,
     },
   };
