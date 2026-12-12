@@ -1,6 +1,8 @@
 # The image pins a scaffolded app's compose files read (pinned-images.ts). YAML because Dependabot
 # rewrites only compose files and Dockerfiles: a pin held in a template string is one it never sees.
 # It is grouped in .github/dependabot.yml with docker/, so one PR moves every copy together.
+# Nothing starts it; it is named like every compose file here (scripts/compose-project-name.test.ts).
+name: ultimate-image-pins
 services:
   s3:
     image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5

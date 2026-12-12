@@ -16,6 +16,7 @@ import { codemod as ciPinnedActions } from './ci-pinned-actions';
 import { codemod as ciServicesEnv } from './ci-services-env';
 import { codemod as ciWeeklySchedule } from './ci-weekly-schedule';
 import type { Codemod } from './codemod';
+import { codemod as composeDevName } from './compose-dev-name';
 import { codemod as defineErrorLeaf } from './define-error-leaf';
 import { codemod as docsCiParts } from './docs-ci-parts';
 import { codemod as docsEnvGuard } from './docs-env-guard';
@@ -105,4 +106,5 @@ export const CODEMODS: readonly Codemod[] = [
   solid2OfflineE2e,
   solid2Pins,
   solid2RuntimeOwner,
+  composeDevName,
 ];

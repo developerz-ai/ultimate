@@ -296,6 +296,11 @@ export class ToolRegistry {
     this.#tenantArg = tenantArg;
   }
 
+  /** The reserved tenant argument's NAME, for an answer that hands a call back whole. */
+  get tenantArg(): string | undefined {
+    return this.#tenantArg;
+  }
+
   register(tool: AnyMcpTool): this {
     if (this.#tools.has(tool.name)) {
       // The SAME code the resource twin throws. One package cannot answer "this name is taken"

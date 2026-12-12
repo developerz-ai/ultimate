@@ -220,6 +220,35 @@ describe('retry_with is the complete original call', () => {
       confirmed_by_user: true,
     });
   });
+
+  test('on a tenant-scoped server it names the tenant the call acted in, and replays (#1727)', async () => {
+    const mcp = mcpServer({
+      surface: 'meta-split',
+      groups: { crm: { description: 'The CRM', tools: ['update'] } },
+      tools: [update],
+      tenant: {
+        arg: 'project',
+        resolve: ({ value }) =>
+          value === 'acme' ? agentActor({ id: 'a1', orgId: 'acme', permissions: [] }) : null,
+        list: () => [{ value: 'acme' }],
+      },
+    });
+    const refused = await via(mcp, { project: 'acme', params: { id: 'c1' }, live: true });
+    const retry = (structured(refused)?.meta['retry_with'] ?? {}) as Record<string, unknown>;
+    expect(retry).toEqual({
+      project: 'acme',
+      resource: 'crm',
+      action: 'update',
+      params: { id: 'c1' },
+      live: true,
+      confirmed_by_user: true,
+    });
+    const answer = await runWithContext(ctxOf({}), () =>
+      mcp.handle(call('delete_resource', retry), agent),
+    );
+    expect(((answer?.result ?? {}) as { isError?: boolean }).isError).not.toBe(true);
+    expect(ran).toEqual([{ id: 'c1' }]);
+  });
 });
 
 describe('retry_with can never carry a secret', () => {
