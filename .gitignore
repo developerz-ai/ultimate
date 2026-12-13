@@ -116,3 +116,7 @@ docker/.tls/
 docker/.remote-gate.override.yml
 docker/.remote-gate.env
 docker/.remote-gate.list
+
+# scripts/setup.ts writes these per box: shifted ports when fixed test-service ports are occupied.
+docker/gate-services.env
+docker/.local-gate.override.yml

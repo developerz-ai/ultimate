@@ -12,6 +12,7 @@ import {
   errorCodeDocs,
   errorContract,
   frameworkFiles,
+  gateServicesFindings,
   HOST_CHECKS,
   manifestFailureCause,
   mergeGateParts,
@@ -59,6 +60,57 @@ describe('unit · a generation failure is described, never re-thrown', () => {
 
   test('an ordinary Error still contributes its message', () => {
     expect(manifestFailureCause(new Error('spawn failed'))).toContain('spawn failed');
+  });
+});
+
+describe('unit · the repo gate refuses a busy-box setup it cannot use safely', () => {
+  // The generated pair is gitignored and per box: the check reads only those two files and the
+  // local bind table. Each case below removes one guard, so each failure below is the only thing
+  // standing between a gate and another run's containers.
+  const ENV = 'TEST_DATABASE_URL=postgres://u:p@127.0.0.1:15432/postgres\n';
+  const OVERRIDE = [
+    'services:',
+    '  postgres:',
+    '    ports: !override',
+    "      - '127.0.0.1:15432:5432'",
+    '',
+  ].join('\n');
+
+  test('an idle box is untouched: no env file means no findings', () => {
+    expect(gateServicesFindings('', OVERRIDE, new Set([5432]))).toEqual([]);
+    expect(gateServicesFindings('', '', new Set([5432]))).toEqual([]);
+  });
+
+  test('an env file without its override is refused', () => {
+    const findings = gateServicesFindings(ENV, '', new Set());
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.code).toBe('X_GATE_SERVICES_UNAVAILABLE');
+    expect(findings[0]?.cause).toContain('.local-gate.override.yml');
+    expect(findings[0]?.fix).toContain('bun run setup');
+  });
+
+  test('an override without !override port replacements is refused', () => {
+    for (const bad of [
+      OVERRIDE.replace('ports: !override', 'ports:'),
+      OVERRIDE.replace('ports: !override', 'environment: !override'),
+    ]) {
+      const findings = gateServicesFindings(ENV, bad, new Set());
+      expect(findings).toHaveLength(1);
+      expect(findings[0]?.code).toBe('X_GATE_SERVICES_UNAVAILABLE');
+      expect(findings[0]?.cause).toContain('!override');
+    }
+  });
+
+  test('a shifted port held by another project is refused', () => {
+    const findings = gateServicesFindings(ENV, OVERRIDE, new Set([15432, 16433]));
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.code).toBe('X_GATE_SERVICES_UNAVAILABLE');
+    expect(findings[0]?.cause).toContain('15432');
+    expect(findings[0]?.cause).not.toContain('16433');
+  });
+
+  test('a valid pair with all-free shifted ports is accepted', () => {
+    expect(gateServicesFindings(ENV, OVERRIDE, new Set([5432, 16433]))).toEqual([]);
   });
 });
 
