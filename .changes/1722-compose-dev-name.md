@@ -4,7 +4,7 @@
 - After that upgrade, a dev stack already running is still the project `docker`, holding 5432, 4222 and 9000, and the named project starts on fresh storage: Postgres keeps its data in an anonymous volume the new containers do not attach, and `docker_s3bucket` is not `<app>-dev_s3bucket`. To keep that data, **stop the app and every other database writer before taking the dump and keep them stopped until the restore succeeds**:
   1. **Stop the app and all database writers** before taking the dump. Ensure no other process is writing to the database; keep them stopped through the dump and restore.
   2. **Dump the database using the running container's `POSTGRES_DB`**, which can differ from `<app>`. Move any existing `dev.dump` aside first. Dump to a temp file and rename it only after success:
-     `docker compose -p docker -f docker/docker-compose.dev.yml exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_dump -U postgres -Fc "$POSTGRES_DB"' > dev.dump.tmp && mv dev.dump.tmp dev.dump`;
+     `docker compose -p docker -f docker/docker-compose.dev.yml exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_dump -U postgres -Fc --dbname="$POSTGRES_DB"' > dev.dump.tmp && mv dev.dump.tmp dev.dump`;
      If the command fails, discard `dev.dump.tmp` and stop. Do **not** proceed to `down` without a successful dump.
   3. **Bring the old stack down** only after a successful dump. Since writers are already stopped, `down` runs safely with no writes occurring between the dump and teardown:
      `docker compose -p docker -f docker/docker-compose.dev.yml down` (never `-v`).
