@@ -179,7 +179,7 @@ services:
   # `rm -rf docker/.tls` starts over. Owned by whoever owns docker/, so a laptop can delete them.
   postgres-tls-certs:
     <<: *silent
-    image: alpine/openssl:3.5.9@sha256:59c5cb51e536d40587667229468b007a2a6cae1705397e59e5f7774c08b74029
+    image: alpine/openssl:3.5.9@sha256:b5d60ce9b9a318fa4efda9b0cd2111fa1e536342072885e8e2ce37c40f653ed9
     volumes: ['.:/docker:ro', './.tls:/docker/.tls']
     tmpfs: [/work]
     working_dir: /work
