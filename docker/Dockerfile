@@ -130,7 +130,7 @@ RUN bun run scripts/compile-x.ts --outfile /out/app \
 # confirmed with `ldd`. The build was green, because the ONE thing that would have caught it ran on
 # the wrong image: `/out/app --version` proved the binary runs on the BUILD stage, and the build
 # stage is not what ships.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea AS runtime
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
 COPY --from=build /out/app /app/x
 # `ROLE=web` was here, under "ROLE is the only knob", and nothing in this image has ever read it:
 # `roleFromEnv` is reached only through `serveApp`/`runRole`, which no `x` subcommand calls. An
