@@ -11,17 +11,20 @@ import { scheduledRow } from './health-scheduled';
 import type { Finding } from './log';
 
 /** The one issue the workflow files and keeps, found by its exact title (`next-sync.yml`). */
+const TITLE = 'next-sync: main is not merged into next';
 const ISSUE_ARGS = [
   'issue',
   'list',
   '--state',
   'open',
+  '--author',
+  'app/github-actions',
   '--search',
-  'next-sync: main is not merged into next in:title',
+  `${TITLE} in:title`,
   '--json',
   'number,title',
 ] as const;
-const ISSUE = `gh ${ISSUE_ARGS.join(' ')}`;
+const ISSUE = `gh ${ISSUE_ARGS.map((arg) => (arg.includes(' ') ? `'${arg}'` : arg)).join(' ')}`;
 
 const NEXT_SYNC = scheduledRow({
   row: 'next-sync',
@@ -44,14 +47,15 @@ export type NextSyncRead = ScheduledRead & { readonly issue?: unknown };
 /** Both queries, in the order the reader spawns them; the refusal quotes exactly this. */
 export const NEXT_SYNC_COMMAND = `${NEXT_SYNC.command}; ${ISSUE}`;
 
-/** An issue list is an array of records with numbers; anything else is unreadable, not a green. */
-const isIssueList = (value: unknown): value is readonly unknown[] =>
+/** Malformed search results cannot establish whether the exact tracking issue exists. */
+const isIssueList = (value: unknown): value is readonly { number: number; title: string }[] =>
   Array.isArray(value) &&
   value.every(
     (one) =>
       typeof one === 'object' &&
       one !== null &&
-      typeof (one as { number?: unknown }).number === 'number',
+      typeof (one as { number?: unknown }).number === 'number' &&
+      typeof (one as { title?: unknown }).title === 'string',
   );
 
 /** Read the scheduled run and the open tracking issue with the same gh seam. */
@@ -83,11 +87,11 @@ export const judgeNextSync = (read: NextSyncRead, nowMs: number): RowVerdict | F
       `the newest next-sync run is green but the open tracking issue list could not be read (${ISSUE}); re-run before calling this week clean`,
     );
   }
-  if (read.issue.length > 0) {
+  if (read.issue.some((issue) => issue.title === TITLE)) {
     return {
       row: 'next-sync',
       verdict: 'unhealthy',
-      reason: `main merged into next this week, but the blocked-week issue is still open: ${ISSUE} names it; close it after resolving the merge`,
+      reason: `the next-sync report succeeded, but the merge is still blocked: ${ISSUE} names the open tracking issue; close it after resolving the merge`,
       fix: ISSUE,
     };
   }

@@ -249,6 +249,27 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(out.output).toContain('failure: gh is down');
   });
 
+  test('a failing issue creation fails the report', async () => {
+    const dir = await scratch();
+    const bin = await ghStub(dir);
+    await Bun.write(
+      join(bin, 'gh'),
+      '#!/usr/bin/env bash\nif [ "$1 $2" = "issue list" ]; then echo "[]"; else echo "creation failed" >&2; exit 1; fi\n',
+    );
+    await chmod(join(bin, 'gh'), 0o755);
+    await Bun.write(join(dir, 'work', '.keep'), '');
+    const out = await bash(script('report'), join(dir, 'work'), {
+      PATH: `${bin}:${Bun.env['PATH'] ?? ''}`,
+      BLOCKED: 'conflict',
+      MERGE_RESULT: 'success',
+      FILES: 'a.txt',
+      RUN_URL: 'https://example.test/run/1',
+      RUNNER_TEMP: dir,
+    });
+    expect(out.ok).toBe(false);
+    expect(out.output).toContain('creation failed');
+  });
+
   test('a clean week with nothing open does nothing', async () => {
     const got = await report('', []);
     expect(got).toMatchObject({ ok: true, calls: [] });

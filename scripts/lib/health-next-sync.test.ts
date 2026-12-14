@@ -45,7 +45,7 @@ describe('row next-sync · next still holds everything main has', () => {
     };
     const blocked = judgeNextSync(read, NOW);
     expect('verdict' in blocked && blocked.verdict).toBe('unhealthy');
-    expect('reason' in blocked && blocked.reason).toContain('still open');
+    expect('reason' in blocked && blocked.reason).toContain('merge is still blocked');
     expect('fix' in blocked && blocked.fix).toContain('gh issue list');
     expect(verdict({ ...read, issue: [] })).toBe('healthy');
   });
@@ -54,6 +54,16 @@ describe('row next-sync · next still holds everything main has', () => {
     expect(verdict({ ...clean(), issue: undefined })).toBe('unverdicted');
     expect(verdict({ ...clean(), issue: { message: 'HTTP 502' } })).toBe('unverdicted');
     expect(verdict({ ...clean(), issue: [{ title: 'no number' }] })).toBe('unverdicted');
+  });
+
+  test('fuzzy issue titles do not block a clean week', () => {
+    expect(
+      verdict({
+        ...clean(),
+        issue: [{ number: 9, title: 'next-sync: main is not merged into next (old)' }],
+      }),
+    ).toBe('healthy');
+    expect(verdict({ ...clean(), issue: [{ number: 9 }] })).toBe('unverdicted');
   });
 
   test('a run still going, or cancelled, is no verdict yet', () => {
@@ -81,15 +91,21 @@ describe('row next-sync · next still holds everything main has', () => {
   });
 
   test('the reader asks gh exactly what the row command says, run then issue', async () => {
-    const asked: string[] = [];
+    const asked: string[][] = [];
     const gh = async (args: readonly string[]): Promise<RunResult> => {
-      asked.push(['gh', ...args].join(' '));
+      asked.push([...args]);
       return { command: args, code: 0, ok: true, output: '[]', durationMs: 1, timedOut: false };
     };
     expect(await nextSyncReader('.', gh)).toEqual({ runs: [], issue: [] });
-    expect(asked.join('; ')).toBe(NEXT_SYNC_COMMAND);
-    expect(asked[0]).toContain('--workflow next-sync.yml');
-    expect(asked[1]).toContain('--search next-sync: main is not merged into next in:title');
+    const replay = Bun.spawnSync(
+      ['bash', '-c', `function gh { printf '%s\\0' "$@"; }; ${NEXT_SYNC_COMMAND}`],
+      { timeout: 60_000 },
+    );
+    expect(replay.exitCode).toBe(0);
+    expect(replay.stdout.toString().split('\0').filter(Boolean)).toEqual(asked.flat());
+    expect(asked[1]).toContain('--author');
+    expect(asked[1]).toContain('app/github-actions');
+    expect(asked[1]).toContain('next-sync: main is not merged into next in:title');
   });
 
   test('a refused issue query is no verdict, not a green week', async () => {
