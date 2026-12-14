@@ -60,6 +60,55 @@ describe('raceDeadline', () => {
     // an unhandled one fails this test here — no clock needed.
     await new Promise<void>((resolve) => setImmediate(resolve));
   });
+
+  test('a frozen performance.now cannot hold the verdict past the deadline', async () => {
+    const previousNow = performance.now;
+    const frozenAt = previousNow();
+    performance.now = () => frozenAt;
+    try {
+      expect(performance.now()).toBe(frozenAt);
+      // real-clock: the timer and the unfreezable clock still move; only the timestamp clock is
+      // pinned. A verdict that used performance.now to measure elapsed time would never come.
+      expect(await raceDeadline(new Promise(() => undefined), 10)).toEqual({ timedOut: true });
+    } finally {
+      performance.now = previousNow;
+    }
+  });
+
+  test('an oversized wait credit is clamped to a finite timer, never an instant-fire spin', async () => {
+    // A wait credit past setTimeout's 2^31-1 ceiling used to arm a timer that fired at once and
+    // re-armed with the same oversized delay forever, with no verdict. Fire the first arm quickly,
+    // then spy on the re-arm: its delay must be clamped to the ceiling, however large the credit.
+    const realSetTimeout = globalThis.setTimeout;
+    const delays: number[] = [];
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: () => void,
+      delay?: number,
+    ) => {
+      delays.push(delay ?? 0);
+      // Only the first arm runs for real; the re-arm is held so the assertion sees its delay.
+      return realSetTimeout(fn, delays.length === 1 ? 5 : 1_000);
+    }) as typeof setTimeout);
+    try {
+      let waited = 0;
+      const verdict = raceDeadline(new Promise(() => undefined), 500, () => waited);
+      // The credit jumps only on the first re-arm, so `left` becomes past the setTimeout ceiling.
+      waited = 2 ** 33;
+      // Wait for the first arm to fire and the re-arm to be scheduled.
+      await Bun.sleep(50);
+      expect(delays.length).toBeGreaterThan(1);
+      expect(delays[0]).toBe(500);
+      expect(delays.every((d) => d <= 2 ** 31 - 1)).toBe(true);
+      expect(delays.slice(1)).toContain(2 ** 31 - 1);
+      const raced = await Promise.race([
+        verdict,
+        Bun.sleep(1_000).then(() => ({ timedOut: false as const, value: 'spin' })),
+      ]);
+      expect(raced).toEqual({ timedOut: false, value: 'spin' });
+    } finally {
+      timer.mockRestore();
+    }
+  });
 });
 
 describe('which processes carry a tag', () => {

@@ -2,6 +2,7 @@
 // leaves none of them behind. A hung step used to eat the whole CI job timeout and report nothing
 // (#589); now it fails by name. The number itself is `verify-step-deadline.ts`'s.
 
+import { realPerformanceNow } from '@ultimat3/testing';
 import type { ExecResult, OutputStream, Runner } from './exec';
 import { execOutput } from './exec';
 import { heavyWaitClock } from './heavy';
@@ -409,9 +410,17 @@ export async function killTagged(
 }
 
 /**
+ * The longest delay one `setTimeout` may hold. A `setTimeout` past this fires at once; re-arming
+ * with the same oversized delay would spin with no verdict (`MAX_DEADLINE_MS` in step-deadline.ts).
+ */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
  * `work`, or `{ timedOut: true }` once `ms` of its own time passes. Time queued for the machine
  * (`waited`, a monotonic clock) is not the step's: a gate behind another gate is not a hung one. The
- * abandoned promise is never unhandled.
+ * abandoned promise is never unhandled. Elapsed time is measured on the unfreezable clock: pinning
+ * `performance.now()` must not hold a verdict past the deadline. Re-arm delays are clamped so a
+ * large wait credit cannot turn the timer into an instant-fire spin.
  */
 export async function raceDeadline<T>(
   work: Promise<T>,
@@ -419,16 +428,21 @@ export async function raceDeadline<T>(
   waited: () => number = heavyWaitClock,
 ): Promise<{ readonly timedOut: false; readonly value: T } | { readonly timedOut: true }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const started = performance.now();
+  // real-clock: the deadline must elapse even when a test pins performance.now.
+  const started = realPerformanceNow();
   const waitedAtStart = waited();
   const expired = new Promise<{ readonly timedOut: true }>((resolve) => {
     const arm = (delay: number): void => {
-      timer = setTimeout(() => {
-        const due = started + ms + (waited() - waitedAtStart);
-        const left = due - performance.now();
-        if (left > 0) arm(left);
-        else resolve({ timedOut: true });
-      }, delay);
+      timer = setTimeout(
+        () => {
+          const due = started + ms + (waited() - waitedAtStart);
+          // real-clock: same clock as `started`; a pinned performance.now would never advance here.
+          const left = due - realPerformanceNow();
+          if (left > 0) arm(Math.min(left, MAX_TIMER_MS));
+          else resolve({ timedOut: true });
+        },
+        Math.min(Math.max(delay, 0), MAX_TIMER_MS),
+      );
     };
     arm(ms);
   });

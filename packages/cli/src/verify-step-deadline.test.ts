@@ -6,6 +6,7 @@ import { VERIFY_STEP_NAMES } from './verify-step';
 import {
   CHECK_STEP_TIMEOUT_MS,
   MAX_DEADLINE_MS,
+  MAX_PACE_FACTOR,
   readStepTimeouts,
   SUITE_STEP_TIMEOUT_MS,
   stepDeadline,
@@ -58,16 +59,17 @@ describe('the deadline a step runs under', () => {
   test('whatever the pace, the deadline stays a finite timer that can fire', () => {
     // Capped, the number written is still carried: the finding never divides the cap back by the
     // pace into a declared number nobody wrote.
-    expect(stepDeadline('unit', [{ unit: 1_500_000 }], 1e9)).toEqual({
-      ms: MAX_DEADLINE_MS,
-      declaredMs: 1_500_000,
-      pace: 1e9,
-      capped: true,
-    });
     expect(stepDeadline('unit', [{ unit: 2 ** 40 }], 1)).toEqual({
       ms: MAX_DEADLINE_MS,
       declaredMs: 2 ** 40,
       capped: true,
+    });
+    // A cold probe can measure a factor past the ceiling; that is a measurement artifact, not a
+    // machine that needs days. The deadline stays bounded and the number written is still carried.
+    expect(stepDeadline('unit', [{ unit: 1_500_000 }], 1e9)).toEqual({
+      ms: 1_500_000 * MAX_PACE_FACTOR,
+      declaredMs: 1_500_000,
+      pace: MAX_PACE_FACTOR,
     });
     // A pace that is not a number stretches nothing: the deadline is the one written.
     for (const pace of [Number.NaN, Number.POSITIVE_INFINITY, 0.5]) {
