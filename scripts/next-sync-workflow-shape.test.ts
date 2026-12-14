@@ -74,6 +74,8 @@ describe('unit · next-sync.yml merges main into next and gates the result', () 
 describe('unit · next-sync.yml files one issue per blocked week, closed by its own clean run', () => {
   // It ran on `success` only, so a red merge job (no `next`, a refused push, a merge that failed
   // with no conflict) filed nothing: `next` fell behind with only a red run nobody reads to say so.
+  // Filing is now the report, not the exit code: `report` is a required check on main, and a
+  // blocked week must not hold every PR whose green CI predates it.
   test('the report runs after the merge, on its failure too, and is told which', () => {
     expect(report?.needs).toBe('merge');
     expect(report?.if).toBe(expr('!cancelled()'));
@@ -91,8 +93,8 @@ describe('unit · next-sync.yml files one issue per blocked week, closed by its 
     expect(script).toContain('gh issue close "$open"');
   });
 
-  test('a blocked week stays red', () => {
-    expect(runOf(report)).toMatch(/gh issue create[^\n]*\n[\s\S]*exit 1/);
+  test('a blocked week files the issue and ends green', () => {
+    expect(runOf(report)).toMatch(/gh issue create[^\n]*\n[\s\S]*exit 0\s*$/);
   });
 });
 

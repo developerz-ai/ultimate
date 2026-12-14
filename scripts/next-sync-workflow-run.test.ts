@@ -2,8 +2,8 @@
 // bash against a throwaway origin and a `gh` stub on PATH. A clean merge reaches `next` and
 // dispatches ci.yml; a conflict pushes nothing and names its files; a merge the job token may not push
 // (it touches `.github/workflows/`) pushes nothing unless `NEXT_SYNC_TOKEN` is set; the report files
-// one issue, comments on its twin, and closes it on a clean week. The shape test holds the text; this,
-// the act.
+// one issue, comments on its twin, closes it on a clean week, and still ends green so the required
+// `report` check never holds a PR with older green CI. The shape test holds the text; this, the act.
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { chmod } from 'node:fs/promises'; // why: Bun has no chmod.
@@ -190,9 +190,9 @@ describe('unit · next-sync.yml · the report step, run', () => {
     return { ok: out.ok, calls, body: (await bodyFile.exists()) ? await bodyFile.text() : '' };
   };
 
-  test('a conflict with no twin open files one issue, and the run is red', async () => {
+  test('a conflict with no twin open files one issue, and the run is green', async () => {
     const got = await report('conflict', [{ number: 9, title: `${TITLE} (old)` }]);
-    expect(got.ok).toBe(false);
+    expect(got.ok).toBe(true);
     expect(got.calls).toHaveLength(1);
     expect(got.calls[0]).toStartWith(`issue create --title ${TITLE} --body-file `);
     expect(got.body).toContain('a.txt');
@@ -200,7 +200,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
 
   test('a conflict with its twin open comments on it', async () => {
     const got = await report('conflict', [{ number: 7, title: TITLE }]);
-    expect(got.ok).toBe(false);
+    expect(got.ok).toBe(true);
     expect(got.calls[0]).toStartWith('issue comment 7 --body-file ');
     expect(got.calls).toHaveLength(1);
   });
@@ -213,17 +213,40 @@ describe('unit · next-sync.yml · the report step, run', () => {
     ]);
   });
 
-  test('a merge job that failed files the issue with the run, never closes it, and is red', async () => {
+  test('a merge job that failed files the issue with the run, never closes it, and is green', async () => {
     const opened = await report('', [], 'failure');
-    expect(opened.ok).toBe(false);
+    expect(opened.ok).toBe(true);
     expect(opened.calls).toHaveLength(1);
     expect(opened.calls[0]).toStartWith(`issue create --title ${TITLE} --body-file `);
     expect(opened.body).toContain('https://example.test/run/1');
     expect(opened.body).toContain('gh workflow run next-sync.yml');
     const twin = await report('', [{ number: 7, title: TITLE }], 'failure');
-    expect(twin.ok).toBe(false);
+    expect(twin.ok).toBe(true);
     expect(twin.calls).toHaveLength(1);
     expect(twin.calls[0]).toStartWith('issue comment 7 --body-file ');
+  });
+
+  test('a failing gh lookup still fails the step: the green exit is only for valid filing', async () => {
+    const dir = await scratch();
+    const bin = await ghStub(dir);
+    await Bun.write(
+      join(bin, 'gh'),
+      '#!/usr/bin/env bash\necho "failure: gh is down" >&2\nexit 1\n',
+    );
+    await chmod(join(bin, 'gh'), 0o755);
+    await Bun.write(join(dir, 'work', '.keep'), '');
+    const out = await bash(script('report'), join(dir, 'work'), {
+      PATH: `${bin}:${Bun.env['PATH'] ?? ''}`,
+      GH_CALLS: join(dir, 'calls'),
+      GH_ISSUES: '[]',
+      BLOCKED: 'conflict',
+      MERGE_RESULT: 'success',
+      FILES: 'a.txt',
+      RUN_URL: 'https://example.test/run/1',
+      RUNNER_TEMP: dir,
+    });
+    expect({ ok: out.ok, output: out.output }).toMatchObject({ ok: false });
+    expect(out.output).toContain('failure: gh is down');
   });
 
   test('a clean week with nothing open does nothing', async () => {
@@ -231,9 +254,9 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got).toMatchObject({ ok: true, calls: [] });
   });
 
-  test('a workflow-touching merge files the same issue with the command to push it, and is red', async () => {
+  test('a workflow-touching merge files the same issue with the command to push it, and is green', async () => {
     const got = await report('workflows', []);
-    expect(got.ok).toBe(false);
+    expect(got.ok).toBe(true);
     expect(got.calls).toHaveLength(1);
     expect(got.calls[0]).toStartWith(`issue create --title ${TITLE} --body-file `);
     expect(got.body).toContain('a.txt');

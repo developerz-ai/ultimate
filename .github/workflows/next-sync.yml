@@ -6,11 +6,12 @@ name: next-sync
 # ci.yml there — a push made with the job token starts no workflow, a dispatch is GitHub's exception
 # — so `scripts/release-due.ts`'s next lane (Mondays) reads a gated tip. A merge that conflicts is
 # never pushed: it opens ONE issue, found again by its exact title so a blocked week that lasts
-# collects comments, and the next clean run closes it.
+# collects comments, and the next clean run closes it. Reporting a blocked week is not itself a
+# failure: the issue carries the signal, so `report` can stay green and merge queues keep moving.
 #
 # GitHub refuses a job-token push that creates, updates or deletes a file under `.github/workflows/`
 # (the token has no `workflows` permission). A merge that brings such a change is therefore never
-# pushed with it: it files the same issue with the command a maintainer runs, and the run is red. The
+# pushed with it: it files the same issue with the command a maintainer runs. The
 # optional repository secret `NEXT_SYNC_TOKEN` (a fine-grained token with `contents: write` and
 # `workflows: write` on this repository) lifts that: set, every push carries it, and such a push
 # starts ci.yml on `next` by itself, so no dispatch follows it.
@@ -193,5 +194,7 @@ jobs:
           else
             gh issue create --title "$TITLE" --body-file "$body"
           fi
-          # A blocked week stays red, so the run's conclusion says what the issue says.
-          exit 1
+          # A blocked week is reported by the issue, not by a red run: `report` is a required
+          # check on main, so a failure here would hold every PR with older green CI. With
+          # set -euo pipefail, a genuine gh/jq failure still fails the step.
+          exit 0
