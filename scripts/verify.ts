@@ -31,10 +31,68 @@ import { readTimings } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { writeErrorLine } from '../packages/cli/src/write-line';
 import { flagBool, parseScriptArgs } from './lib/args';
+// why: one-line import so guards-doc attributes the rule's code to this guard (single-source rule).
+import { loopbackListeners, readGateServices } from './lib/gate-services-env';
+import type { Finding } from './lib/log';
 import { report, writeOut } from './lib/log';
 import { repoRoot } from './lib/run';
 import { REPO_GATE, readVerifyArgs, VERIFY_SUBCOMMANDS } from './lib/verify-args';
 import { HOST_CHECKS } from './verify-host-checks';
+
+// why: the names and fix this guard reports; the rules are the host-side gate-services contract.
+const GATE_SERVICES_ENV = 'docker/gate-services.env';
+const GATE_SERVICES_OVERRIDE = 'docker/.local-gate.override.yml';
+const GATE_SERVICES_CODE = 'X_GATE_SERVICES_UNAVAILABLE';
+const GATE_SERVICES_FIX =
+  'bun run setup, then run the docker compose -p <project> up -d --wait and bun run verify commands it prints';
+
+/**
+ * Validate a busy-box setup's generated port override before the gate uses it. On an idle box no
+ * env file exists and this is a strict no-op. When setup did generate the pair, refuse a missing
+ * override or a shifted host port that another process now holds. This READS nothing but the two
+ * generated files and the local bind table: it never starts, stops or recreates a compose project,
+ * so the other run's containers, ports and data are left alone.
+ */
+export function gateServicesFindings(
+  env: string,
+  overrideSource: string,
+  occupiedPorts: ReadonlySet<number>,
+): readonly Finding[] {
+  if (env === '') return [];
+  if (overrideSource === '') {
+    return [
+      {
+        code: GATE_SERVICES_CODE,
+        cause: `${GATE_SERVICES_ENV} exists but ${GATE_SERVICES_OVERRIDE} is missing; the shifted service URLs would point at the other run's ports`,
+        fix: GATE_SERVICES_FIX,
+      },
+    ];
+  }
+  if (!overrideSource.includes('!override') || !/\bports\s*:/.test(overrideSource)) {
+    return [
+      {
+        code: GATE_SERVICES_CODE,
+        cause: `${GATE_SERVICES_OVERRIDE} does not carry !override port replacements, so compose would keep the fixed host ports`,
+        fix: GATE_SERVICES_FIX,
+      },
+    ];
+  }
+  const clashes = [...overrideSource.matchAll(/:\s*(\d{4,5}):\d{2,5}\b/g)]
+    .map((match) => Number.parseInt(match[1] ?? '', 10))
+    .filter(
+      (port) => Number.isInteger(port) && port > 0 && port <= 65535 && occupiedPorts.has(port),
+    );
+  if (clashes.length > 0) {
+    return [
+      {
+        code: GATE_SERVICES_CODE,
+        cause: `shifted port(s) ${[...new Set(clashes)].join(', ')} in ${GATE_SERVICES_OVERRIDE} are held by another project; a second up would recreate its containers or fail on its ports`,
+        fix: GATE_SERVICES_FIX,
+      },
+    ];
+  }
+  return [];
+}
 
 // The host checks live in `verify-host-checks.ts`; every name this file exported still resolves here.
 export {
@@ -50,6 +108,12 @@ export {
   manifestFailureCause,
   tierBoundaries,
 } from './verify-host-checks';
+
+async function gateServicesCheck(root: string): Promise<readonly Finding[]> {
+  const pair = await readGateServices(root);
+  if (pair.env === '' && pair.override === '') return [];
+  return gateServicesFindings(pair.env, pair.override, await loopbackListeners());
+}
 
 /**
  * `merge <part.json…>`: the parts CI ran on separate runners, folded by the CLI's own `mergeParts`
@@ -101,6 +165,21 @@ if (import.meta.main) {
       });
     }
     const gate = readVerifyArgs(args);
+    // A busy-box setup writes an override and shifted env; judge them before any step runs, so a
+    // stale pair is a coded refusal and not a gate that silently targets the other run's services.
+    const gateServices = await gateServicesCheck(root);
+    if (gateServices.length > 0) {
+      report(
+        {
+          ok: false,
+          script: 'verify',
+          summary: 'gate services cannot be started safely on this box',
+          findings: gateServices,
+        },
+        args.json,
+      );
+      process.exit(1);
+    }
     const result =
       word === 'merge'
         ? await mergeGateParts(root, rest)
