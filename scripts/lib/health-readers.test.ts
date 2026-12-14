@@ -3,6 +3,7 @@
 // ended badly is judged over what the reader actually read.
 
 import { describe, expect, test } from 'bun:test';
+import { quoteArg } from '../../packages/cli/src/shell-quote';
 import { ROW_COMMANDS } from '../health';
 import { narrowRuns } from './health-narrow';
 import type { GhRunner } from './health-readers';
@@ -12,6 +13,14 @@ import type { RunResult } from './run';
 
 const SHA = 'a'.repeat(40);
 const URL = 'https://github.com/ultimate/ultimate/actions/runs/4242';
+
+/** A `gh` placeholder like `repos/{owner}/{repo}/pages` is a literal in the row, not a shell word. */
+const unquotePlaceholder = (word: string): string =>
+  word.startsWith("'repos/{owner}/{repo}/") && word.endsWith("'") ? word.slice(1, -1) : word;
+
+/** The inferred command line, quoted word by word: a space-bearing arg stays one shell word. */
+const commandLine = (argv: readonly string[]) =>
+  `gh ${argv.map((word) => unquotePlaceholder(quoteArg(word))).join(' ')}`;
 
 /** A runner that records the argv it was asked for and answers one document. */
 const stubRunner = (document: string) => {
@@ -97,7 +106,17 @@ describe('unit · health-readers · every gh row spawns the command its refusal 
   test.each(ghOnly)('%s', async (row) => {
     const stub = stubRunner('[]');
     await defaultReaders('.', stub.runner)[row]();
-    expect(stub.asked.map((argv) => `gh ${argv.join(' ')}`).join('; ')).toBe(ROW_COMMANDS[row]);
+    expect(stub.asked.map(commandLine).join('; ')).toBe(ROW_COMMANDS[row]);
+  });
+
+  test('argv boundaries survive: a spaced --search is quoted, and a different split differs', () => {
+    const query = 'next-sync: main is not merged into next in:title';
+    const oneArg = commandLine(['issue', 'list', '--search', query]);
+    const split = commandLine(['issue', 'list', '--search', 'next-sync:', 'main', 'is', 'not']);
+    expect(oneArg).toBe(`gh issue list --search '${query}'`);
+    expect(oneArg).not.toBe(split);
+    // A flat join loses the boundary and would render both as the same ambiguous line.
+    expect(`gh ${['issue', 'list', '--search', query].join(' ')}`).not.toBe(oneArg);
   });
 });
 

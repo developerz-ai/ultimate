@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no tmpdir().
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../packages/testing/src/temp-tree';
 import { run } from './lib/run';
-import { renamedTitles, vanishedGaps, vanishedTests } from './vanished-tests';
+import { coveredWorkflows, renamedTitles, vanishedGaps, vanishedTests } from './vanished-tests';
 
 describe('vanishedGaps', () => {
   test('a title gone from a directory whose source did not change is an error', () => {
@@ -32,6 +32,28 @@ describe('vanishedGaps', () => {
       new Set(),
     );
     expect(gaps).toEqual([]);
+  });
+});
+
+describe('coveredWorkflows', () => {
+  test('a test reading a workflow names it, through either reference form', () => {
+    const source = [
+      "const workflow = await readWorkflow('next-sync.yml');",
+      `const raw = await Bun.file("\${repoRoot()}/.github/workflows/next-sync.yml").text();`,
+    ].join('\n');
+    expect(coveredWorkflows(source)).toEqual(['next-sync.yml']);
+  });
+
+  test('a test with no workflow reference explains none', () => {
+    expect(coveredWorkflows("test('sends', () => {});\n")).toEqual([]);
+  });
+
+  test('a name that merely ends in .yml or a doubled path is not a workflow reference', () => {
+    const source = [
+      'const config = "not-a-workflow.yml";',
+      'const path = "configs/next-sync.yml";',
+    ].join('\n');
+    expect(coveredWorkflows(source)).toEqual([]);
   });
 });
 
@@ -98,6 +120,67 @@ describe('vanishedTests, over a real repository', () => {
     const result = await vanishedTests(dir);
     expect(result.ok).toBe(false);
     expect(result.findings[0]?.code).toBe('X_PREFLIGHT_BASE_MISSING');
+  });
+});
+
+/** The red-exit titles PR #1747 renamed without a `// was:` marker. */
+const RED_TITLES = [
+  'a merge touching .github/workflows/ is never pushed with the job token, and is handed on',
+  'a conflict with no twin open files one issue, and the run is red',
+  'a blocked week goes red, files an issue and leaves the twin open',
+  'a red merge job still reports, and leaves a clean week green',
+];
+const GREEN_TITLES = [
+  'a merge touching .github/workflows/ is never pushed with the job token, and is green',
+  'a conflict with no twin open files one issue, and the run is green',
+  'a blocked week goes green, files an issue and leaves the twin open',
+  'a failed-but-not-cancelled merge still reports, and leaves a clean week green',
+];
+
+async function nextSyncRepo(): Promise<string> {
+  const dir = await repo();
+  await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: next sync\n');
+  await Bun.write(
+    `${dir}/scripts/next-sync-workflow-run.test.ts`,
+    [
+      "import { readWorkflow } from './lib/ci-workflow-read';",
+      "const workflow = await readWorkflow('next-sync.yml');",
+      ...RED_TITLES.map((title) => `test(${JSON.stringify(title)}, () => {});`),
+    ].join('\n'),
+  );
+  await git(dir, 'add', '.');
+  await git(dir, 'commit', '-q', '-m', 'next sync tests');
+  await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return dir;
+}
+
+/** The renamed file's HEAD text: every title new, no `// was:` marker. */
+const renamedNextSyncText = [
+  "import { readWorkflow } from './lib/ci-workflow-read';",
+  "const workflow = await readWorkflow('next-sync.yml');",
+  ...GREEN_TITLES.map((title) => `test(${JSON.stringify(title)}, () => {});`),
+].join('\n');
+
+describe('a test renamed with a changed workflow', () => {
+  test('a changed covered workflow explains every renamed title as a warning', async () => {
+    const dir = await nextSyncRepo();
+    await Bun.write(`${dir}/scripts/next-sync-workflow-run.test.ts`, renamedNextSyncText);
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: next sync v2\n');
+    const result = await vanishedTests(dir);
+    expect(result.ok).toBe(true);
+    expect(result.findings).toEqual([]);
+    expect(result.warnings).toHaveLength(RED_TITLES.length);
+  });
+
+  test('the same rename without a workflow change still reports X_TEST_VANISHED', async () => {
+    const dir = await nextSyncRepo();
+    await Bun.write(`${dir}/scripts/next-sync-workflow-run.test.ts`, renamedNextSyncText);
+    const result = await vanishedTests(dir);
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((finding) => finding.code)).toEqual(
+      Array(RED_TITLES.length).fill('X_TEST_VANISHED'),
+    );
+    expect(result.warnings).toEqual([]);
   });
 });
 
