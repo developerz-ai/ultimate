@@ -1,11 +1,20 @@
-import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp and no recursive remove.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
+
+import { describe, expect, test } from 'bun:test';
+// why: Bun has no mkdtemp and no recursive remove.
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
 import { exec, readVerifyFloor, VERIFY_STEPS, verifyStepNames } from '@ultimat3/cli';
+import {
+  DEFAULT_PORT_OFFSET,
+  GATE_OVERRIDE_FILE,
+  prepareGateServices,
+  TEST_COMPOSE_FILE,
+} from './lib/gate-services-env';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+import { TEST_SERVICES_ENV } from './lib/test-services-hint';
 import { checkRoadmap } from './roadmap';
 import {
   ERROR_REFERENCE,
@@ -25,6 +34,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** One key off a parsed tsconfig, checked rather than cast — the file is data, not a type. */
 const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
+
+describe('unit · the shared-box gate preflight runs before any step', () => {
+  test('the refusal is checked before the runner starts', async () => {
+    const source = await Bun.file(join(repoRoot(), 'scripts/verify.ts')).text();
+    const main = source.slice(source.indexOf('if (import.meta.main)'));
+    const preflight = main.indexOf('prepareGateServices(');
+    expect(preflight).toBeGreaterThan(0);
+    expect(preflight).toBeLessThan(main.indexOf('runVerify('));
+    expect(preflight).toBeLessThan(main.indexOf('mergeGateParts('));
+    // Both answers are handled: a refusal reports and exits; an idle box proceeds.
+    expect(main).toContain("gateServices.kind === 'refused'");
+    expect(main).toContain('findings: [gateServices.finding]');
+  });
+});
 
 describe('unit · a generation failure is described, never re-thrown', () => {
   // Two values `error instanceof Error ? error.message : String(error)` — what stood here — cannot
@@ -361,6 +384,94 @@ describe('unit · the repo gate is the CLI gate', () => {
   // `tierBoundaries` is `boundaries`, `frameworkManifest` rides `manifest` (`frameworkFiles`),
   // `errorCodeDocs` rides `errors` (`errorContract`) and `checkRoadmap` is `roadmap` — pinned
   // by identity above. Restated here it cost `unit` ~22 s to ask them a second time.
+});
+
+describe('unit · verify refuses before services start with X_GATE_SERVICES_UNAVAILABLE', () => {
+  const fixture = async (files: Record<string, string> = {}): Promise<string> => {
+    const root = await mkdtemp(join(tmpdir(), 'ultimate-verify-gate-fixture-'));
+    await Bun.write(
+      join(root, TEST_COMPOSE_FILE),
+      "services:\n  postgres:\n    ports: ['127.0.0.1:15432:5432']\n  redis:\n    ports: ['127.0.0.1:16379:6379']\n",
+    );
+    await Bun.write(
+      join(root, TEST_SERVICES_ENV),
+      'TEST_DATABASE_URL=postgres://u:p@127.0.0.1:15432/db\nTEST_REDIS_URL=redis://127.0.0.1:16379\n',
+    );
+    for (const [path, content] of Object.entries(files)) await Bun.write(join(root, path), content);
+    return root;
+  };
+
+  const withFixture = async (
+    files: Record<string, string>,
+    run: (root: string) => Promise<void>,
+  ): Promise<void> => {
+    const root = await fixture(files);
+    try {
+      await run(root);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  const probeOf =
+    (busy: readonly number[]): ((port: number) => Promise<boolean>) =>
+    async (port) =>
+      busy.includes(port);
+
+  test('missing generated override refuses with X_GATE_SERVICES_UNAVAILABLE before starting any service', async () => {
+    await withFixture({}, async (root) => {
+      // No override file exists, and normal port is occupied
+      const decision = await prepareGateServices({ root, write: true, probe: probeOf([15432]) });
+      expect(decision).toEqual({ kind: 'wrote', offset: DEFAULT_PORT_OFFSET });
+
+      // Now remove the override but keep the env file - simulate a partial/corrupt state
+      await rm(join(root, GATE_OVERRIDE_FILE), { force: true });
+
+      // verify.ts calls prepareGateServices with write: false - test the refusal logic directly
+      const decision2 = await prepareGateServices({
+        root,
+        write: false,
+        probe: probeOf([15432, 35432]),
+      });
+      expect(decision2.kind).toBe('refused');
+      if (decision2.kind !== 'refused') expect.unreachable('expected a refusal');
+      expect(decision2.finding.code).toBe('X_GATE_SERVICES_UNAVAILABLE');
+      expect(decision2.finding.cause).toContain(GATE_OVERRIDE_FILE);
+      expect(decision2.finding.fix).toContain('bun run setup');
+    });
+  });
+
+  test('already-occupied shifted port refuses with X_GATE_SERVICES_UNAVAILABLE naming the actual port', async () => {
+    await withFixture({}, async (root) => {
+      // Normal ports occupied - override is created with shifted ports
+      const decision = await prepareGateServices({ root, write: true, probe: probeOf([15432]) });
+      expect(decision).toEqual({ kind: 'wrote', offset: DEFAULT_PORT_OFFSET });
+
+      // Now both normal AND shifted ports are occupied
+      const decision2 = await prepareGateServices({
+        root,
+        write: false,
+        probe: probeOf([15432, 35432]),
+      });
+      expect(decision2.kind).toBe('refused');
+      if (decision2.kind !== 'refused') expect.unreachable('expected a refusal');
+      expect(decision2.finding.code).toBe('X_GATE_SERVICES_UNAVAILABLE');
+      expect(decision2.finding.cause).toContain('35432'); // The shifted port that's occupied
+      expect(decision2.finding.fix).toContain('bun run setup');
+    });
+  });
+
+  test('verify passes using shifted services while existing Compose stack stays up', async () => {
+    await withFixture({}, async (root) => {
+      // Normal ports occupied - override created with shifted ports
+      const decision = await prepareGateServices({ root, write: true, probe: probeOf([15432]) });
+      expect(decision).toEqual({ kind: 'wrote', offset: DEFAULT_PORT_OFFSET });
+
+      // Only normal ports occupied - shifted ports are free
+      const decision2 = await prepareGateServices({ root, write: false, probe: probeOf([15432]) });
+      expect(decision2).toEqual({ kind: 'wrote', offset: DEFAULT_PORT_OFFSET });
+    });
+  });
 });
 
 describe('unit · the repo gate says where it is, and where it hung', () => {

@@ -105,6 +105,8 @@ The compose project is the `name:` in `docker/docker-compose.test.yml`. An app `
 
 `x clean --services` stops this checkout's stack, keeps one another living checkout started, and lists every other test stack on the machine with its stop command, marking those whose checkout is gone. It stops nothing else.
 
+When another Compose run holds this checkout's committed test ports, `bun run setup` writes two per-box files, `docker/gate-services.env` (the shifted URLs) and `docker/.local-gate.override.yml` (a `!override` of every published port). Both are gitignored. `bun run verify` requires them and checks every shifted port before it starts a service; a missing file or a port someone else took since setup stops the gate with `X_GATE_SERVICES_UNAVAILABLE` and its fix. Neither command stops, recreates or deletes the other stack. On an idle box neither file is written, setup prints no extra line, and the committed `docker/test-services.env` ports are used (`As of 2026-12`). The same `DEFAULT_PORT_OFFSET` and shift helpers serve remote verification, so local and remote shifted endpoints agree.
+
 ## Switches
 
 | Variable | Effect |

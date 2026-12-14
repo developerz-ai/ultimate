@@ -116,3 +116,8 @@ docker/.tls/
 docker/.remote-gate.override.yml
 docker/.remote-gate.env
 docker/.remote-gate.list
+
+# scripts/setup.ts writes these only on a shared box, from the committed docker/test-services.env.
+# Per-box shifted ports; never commit them or the gate starts services on another run's ports.
+docker/gate-services.env
+docker/.local-gate.override.yml

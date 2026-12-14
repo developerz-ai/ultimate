@@ -31,6 +31,7 @@ import { readTimings } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { writeErrorLine } from '../packages/cli/src/write-line';
 import { flagBool, parseScriptArgs } from './lib/args';
+import { prepareGateServices } from './lib/gate-services-env';
 import { report, writeOut } from './lib/log';
 import { repoRoot } from './lib/run';
 import { REPO_GATE, readVerifyArgs, VERIFY_SUBCOMMANDS } from './lib/verify-args';
@@ -91,6 +92,22 @@ if (import.meta.main) {
     // the whole gate has run. One coded line, before any step, names the cause instead.
     requireBunVersion(Bun.version);
     const [word, ...rest] = args.positionals;
+    // Before any step (and before any service is started): on a shared box the generated override
+    // must exist and its shifted ports must still be free. The idle path probes the same ports and
+    // takes the identical route as before; `merge` reads files and needs no services.
+    if (word !== 'merge') {
+      const gateServices = await prepareGateServices({ root, write: false });
+      if (gateServices.kind === 'refused')
+        report(
+          {
+            ok: false,
+            script: 'verify',
+            summary: 'gate services are unavailable on this box',
+            findings: [gateServices.finding],
+          },
+          args.json,
+        );
+    }
     if (word !== undefined && !(VERIFY_SUBCOMMANDS as readonly string[]).includes(word)) {
       // A stray word used to be dropped and the whole gate ran: `verify lint` is not `--only lint`.
       throw new BadFlagError({

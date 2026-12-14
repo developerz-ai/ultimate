@@ -6,11 +6,12 @@
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
 import { flagBool, parseScriptArgs } from './lib/args';
+import { GATE_ENV_FILE, GATE_OVERRIDE_FILE, prepareGateServices } from './lib/gate-services-env';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { copyMcpConfig, MCP_CONFIG, MCP_EXAMPLE } from './lib/mcp-config';
 import { LONG_RUN_TIMEOUT_MS, repoRoot, run } from './lib/run';
-import { liveSuiteLines } from './lib/test-services-hint';
+import { liveSuiteLines, TEST_SERVICES_ENV } from './lib/test-services-hint';
 
 // A floor on CONTRIBUTORS to this repo. It is the exact patch CI runs
 // (`.github/actions/setup/action.yml`), because that is the only thing this check can usefully
@@ -98,6 +99,17 @@ if (findings.length === 0) {
 // containers is one nobody re-runs after a pull. Named, so the live suites are one paste away
 // instead of a skip nobody notices.
 if (findings.length === 0) lines.push(...liveSuiteLines(process.platform));
+
+// A shared box gets its own gitignored env and compose override. An idle box writes nothing,
+// prints no line, and keeps the default ports: setup's output is byte-identical there.
+if (findings.length === 0) {
+  const gate = await prepareGateServices({ root, write: true });
+  if (gate.kind === 'refused') findings.push(gate.finding);
+  if (gate.kind === 'wrote')
+    lines.push(
+      `  wrote ${GATE_ENV_FILE} and ${GATE_OVERRIDE_FILE} from ${TEST_SERVICES_ENV} (offset +${gate.offset})`,
+    );
+}
 
 report(
   {

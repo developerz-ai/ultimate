@@ -9,6 +9,12 @@
 //   ULTIMATE_REMOTE_HOST=<ssh-alias> bun run gate:remote -- --only unit
 
 import { renderFixShellArg } from '@ultimat3/core';
+import {
+  DEFAULT_PORT_OFFSET,
+  highestPublishedPort,
+  shiftedEnv,
+  shiftedPortsOverride,
+} from './lib/gate-services-env';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot, run } from './lib/run';
@@ -18,7 +24,15 @@ const SCRIPT = 'remote-verify';
 const REMOTE_DIR = '.cache/ultimate-remote';
 /** The compose project the gate's services run under there, apart from any other stack. */
 export const REMOTE_PROJECT = 'ultimate-remote-gate';
-export const DEFAULT_PORT_OFFSET = 20_000;
+// The port-shift helpers now live in `lib/gate-services-env.ts`, shared with local setup and
+// verify; the names stay exported here because the remote tests and gate import them from here.
+export {
+  DEFAULT_PORT_OFFSET,
+  highestPublishedPort,
+  shiftedEnv,
+  shiftedPortsOverride,
+} from './lib/gate-services-env';
+
 /** The whole gate, measured at 23 min on a loaded 8-core laptop: the remote run's ceiling. */
 const REMOTE_GATE_TIMEOUT_MS = 3_600_000;
 const COMPOSE_FILE = 'docker/docker-compose.test.yml';
@@ -26,41 +40,6 @@ const ENV_FILE = 'docker/test-services.env';
 const OVERRIDE_FILE = 'docker/.remote-gate.override.yml';
 /** The mirror's own file list, shipped so the host can drop what this tree no longer has. */
 const LIST_FILE = 'docker/.remote-gate.list';
-
-/** `127.0.0.1:5432:5432` → `127.0.0.1:15432:5432`: only the host side moves. */
-const shiftBinding = (binding: string, offset: number): string =>
-  binding.replace(
-    /^((?:\d{1,3}\.){3}\d{1,3}:)?(\d+)(:\d+)$/,
-    (_all, ip: string | undefined, host: string, rest: string) =>
-      `${ip ?? ''}${String(Number(host) + offset)}${rest}`,
-  );
-
-/**
- * A compose override that REPLACES (`!override`, compose ≥ 2.24) each service's published ports with
- * the shifted ones. Read line by line: the test compose file writes every `ports:` as one flow list.
- */
-export function shiftedPortsOverride(compose: string, offset: number): string {
-  const out: string[] = ['services:'];
-  let service: string | undefined;
-  for (const line of compose.split('\n')) {
-    const named = /^ {2}([a-z0-9-]+):\s*$/.exec(line);
-    if (named !== null) service = named[1];
-    const ports = /^ {4}ports:\s*\[(.*)\]\s*$/.exec(line);
-    if (ports === null || service === undefined) continue;
-    const bindings = [...(ports[1] ?? '').matchAll(/'([^']+)'/g)].map(
-      (m) => `'${shiftBinding(m[1] ?? '', offset)}'`,
-    );
-    out.push(`  ${service}:`, `    ports: !override [${bindings.join(', ')}]`);
-  }
-  return `${out.join('\n')}\n`;
-}
-
-/** The services' URLs with each `127.0.0.1:<port>` / `127.0.0.2:<port>` moved by the same offset. */
-export const shiftedEnv = (env: string, offset: number): string =>
-  env.replace(
-    /(127\.0\.0\.[12]):(\d+)/g,
-    (_all, ip: string, port: string) => `${ip}:${String(Number(port) + offset)}`,
-  );
 
 /** One shell word, single-quoted: what reaches the host's shell is data, never syntax. */
 export const shellQuote = (word: string): string => `'${word.replaceAll("'", "'\\''")}'`;
@@ -131,13 +110,6 @@ export function mirrorList(input: {
     LIST_FILE,
   ];
 }
-
-/** The highest host port the compose file publishes: an offset may not push it past 65535. */
-export const highestPublishedPort = (compose: string): number =>
-  Math.max(
-    0,
-    ...[...compose.matchAll(/'(?:(?:\d{1,3}\.){3}\d{1,3}:)?(\d+):\d+'/g)].map((m) => Number(m[1])),
-  );
 
 async function syncList(root: string): Promise<readonly string[] | undefined> {
   const listed = await run(['git', 'ls-files', '-co', '--exclude-standard'], { cwd: root });
