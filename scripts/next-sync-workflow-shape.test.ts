@@ -93,6 +93,7 @@ describe('unit · next-sync.yml files one issue per blocked week, closed by its 
     expect(script).toContain('gh issue close "$open"');
   });
 
+  // was: "a blocked week stays red"
   test('a blocked week files the issue and ends green', () => {
     expect(runOf(report)).toMatch(/gh issue create[^\n]*\n[\s\S]*exit 0\s*$/);
   });

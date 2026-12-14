@@ -190,6 +190,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
     return { ok: out.ok, calls, body: (await bodyFile.exists()) ? await bodyFile.text() : '' };
   };
 
+  // was: "a conflict with no twin open files one issue, and the run is red"
   test('a conflict with no twin open files one issue, and the run is green', async () => {
     const got = await report('conflict', [{ number: 9, title: `${TITLE} (old)` }]);
     expect(got.ok).toBe(true);
@@ -213,6 +214,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
     ]);
   });
 
+  // was: "a merge job that failed files the issue with the run, never closes it, and is red"
   test('a merge job that failed files the issue with the run, never closes it, and is green', async () => {
     const opened = await report('', [], 'failure');
     expect(opened.ok).toBe(true);
@@ -275,6 +277,7 @@ describe('unit · next-sync.yml · the report step, run', () => {
     expect(got).toMatchObject({ ok: true, calls: [] });
   });
 
+  // was: "a workflow-touching merge files the same issue with the command to push it, and is red"
   test('a workflow-touching merge files the same issue with the command to push it, and is green', async () => {
     const got = await report('workflows', []);
     expect(got.ok).toBe(true);

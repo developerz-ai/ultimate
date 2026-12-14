@@ -12,6 +12,8 @@ import type { Finding } from './log';
 
 /** The one issue the workflow files and keeps, found by its exact title (`next-sync.yml`). */
 const TITLE = 'next-sync: main is not merged into next';
+const ISSUE_LIMIT = 100;
+// Search for candidates with one shell word; only the exact title below decides the verdict.
 const ISSUE_ARGS = [
   'issue',
   'list',
@@ -20,11 +22,13 @@ const ISSUE_ARGS = [
   '--author',
   'app/github-actions',
   '--search',
-  `${TITLE} in:title`,
+  'next-sync',
+  '--limit',
+  String(ISSUE_LIMIT),
   '--json',
   'number,title',
 ] as const;
-const ISSUE = `gh ${ISSUE_ARGS.map((arg) => (arg.includes(' ') ? `'${arg}'` : arg)).join(' ')}`;
+const ISSUE = `gh ${ISSUE_ARGS.join(' ')}`;
 
 const NEXT_SYNC = scheduledRow({
   row: 'next-sync',
@@ -94,6 +98,11 @@ export const judgeNextSync = (read: NextSyncRead, nowMs: number): RowVerdict | F
       reason: `the next-sync report succeeded, but the merge is still blocked: ${ISSUE} names the open tracking issue; close it after resolving the merge`,
       fix: ISSUE,
     };
+  }
+  if (read.issue.length >= ISSUE_LIMIT) {
+    return unread(
+      `the next-sync issue search reached its limit of ${ISSUE_LIMIT} without an exact match; more results may hold the tracking issue`,
+    );
   }
   return verdict;
 };

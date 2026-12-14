@@ -29,11 +29,12 @@ const verdict = (read: NextSyncRead) => {
 };
 
 describe('row next-sync · next still holds everything main has', () => {
+  // was: "a green week is healthy; a red one is unhealthy and names the open issue"
   test('a green week with no open issue is healthy; a red run is unhealthy and names the issue', () => {
     expect(verdict(clean())).toBe('healthy');
     const red = judgeNextSync({ ...run({ conclusion: 'failure', url: 'u' }), issue: [] }, NOW);
     expect('verdict' in red && red.verdict).toBe('unhealthy');
-    expect('fix' in red && red.fix).toContain('next-sync: main is not merged into next');
+    expect('fix' in red && red.fix).toContain('--search next-sync');
     expect('url' in red && red.url).toBe('u');
     expect('row' in red && red.row).toBe('next-sync');
   });
@@ -66,6 +67,24 @@ describe('row next-sync · next still holds everything main has', () => {
     expect(verdict({ ...clean(), issue: [{ number: 9 }] })).toBe('unverdicted');
   });
 
+  test('a full search page cannot rule out a tracking issue on a later page', () => {
+    const issue = Array.from({ length: 100 }, (_, i) => ({
+      number: i + 1,
+      title: `next-sync follow-up ${i + 1}`,
+    }));
+    expect(verdict({ ...clean(), issue: issue.slice(1) })).toBe('healthy');
+    expect(verdict({ ...clean(), issue })).toBe('unverdicted');
+    expect(
+      verdict({
+        ...clean(),
+        issue: [
+          { number: 101, title: 'next-sync: main is not merged into next' },
+          ...issue.slice(1),
+        ],
+      }),
+    ).toBe('unhealthy');
+  });
+
   test('a run still going, or cancelled, is no verdict yet', () => {
     expect(verdict({ ...run({ conclusion: null, status: 'in_progress' }), issue: [] })).toBe(
       'unverdicted',
@@ -85,12 +104,12 @@ describe('row next-sync · next still holds everything main has', () => {
     expect(verdict(clean({ createdAt: '2026-11-15T12:00:01Z' }))).toBe('healthy');
   });
 
-  test('no run yet is no verdict, and an unreadable run answer is never a silent healthy', () => {
+  test('no run yet is no verdict, and an unreadable answer is never a silent healthy', () => {
     expect(verdict({ runs: [], issue: [] })).toBe('unverdicted');
     expect(verdict({ runs: { message: 'HTTP 502' }, issue: [] })).toBe('X_HEALTH_ROW_UNREADABLE');
   });
 
-  test('the reader asks gh exactly what the row command says, run then issue', async () => {
+  test('the reader asks gh exactly what the row command says', async () => {
     const asked: string[][] = [];
     const gh = async (args: readonly string[]): Promise<RunResult> => {
       asked.push([...args]);
@@ -103,9 +122,20 @@ describe('row next-sync · next still holds everything main has', () => {
     );
     expect(replay.exitCode).toBe(0);
     expect(replay.stdout.toString().split('\0').filter(Boolean)).toEqual(asked.flat());
-    expect(asked[1]).toContain('--author');
-    expect(asked[1]).toContain('app/github-actions');
-    expect(asked[1]).toContain('next-sync: main is not merged into next in:title');
+    expect(asked[1]).toEqual([
+      'issue',
+      'list',
+      '--state',
+      'open',
+      '--author',
+      'app/github-actions',
+      '--search',
+      'next-sync',
+      '--limit',
+      '100',
+      '--json',
+      'number,title',
+    ]);
   });
 
   test('a refused issue query is no verdict, not a green week', async () => {
