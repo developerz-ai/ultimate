@@ -2,13 +2,23 @@
 // never by binding them, and the generated pair keeps the same offsets in URLs and compose bindings.
 
 import { describe, expect, test } from 'bun:test';
+// why: temporary fixtures isolate generated files from the checkout.
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+// why: the operating system supplies a temporary root.
+import { tmpdir } from 'node:os';
+// why: fixture paths are platform-dependent.
+import { join } from 'node:path';
 import { gateServicesFindings } from '../verify';
 import {
   freePortOffset,
   GATE_SERVICES_ENV,
   GATE_SERVICES_OVERRIDE,
+  gateServicesCommands,
   gateServicesFiles,
+  loopbackListeners,
+  prepareGateServices,
   publishedPorts,
+  readGateServices,
 } from './gate-services-env';
 
 // A small compose fixture with two held ports. Both are published, so a zero offset fails and a
@@ -32,6 +42,55 @@ const ENV = [
 ].join('\n');
 
 describe('unit · gate-services-env', () => {
+  test('reads IPv4 and IPv6 listeners and ignores established connections', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'gate-listeners-'));
+    try {
+      const file = join(root, 'tcp');
+      await Bun.write(
+        file,
+        [
+          'header',
+          '  0: 0100007F:1538 00000000:0000 0A 00000000:00000000',
+          '  1: 00000000000000000000000001000000:5F90 00000000000000000000000000000000:0000 0A 00000000:00000000',
+          '  2: 00000000000000000000000001000000:5F91 00000000000000000000000000000000:0000 01 00000000:00000000',
+        ].join('\n'),
+      );
+      expect(await loopbackListeners([file])).toEqual(new Set([5432, 24464]));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('idle setup removes the previously generated pair', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'gate-cleanup-'));
+    try {
+      await mkdir(join(root, 'docker'));
+      await Bun.write(join(root, 'docker/docker-compose.test.yml'), COMPOSE);
+      await Bun.write(join(root, 'docker/test-services.env'), ENV);
+      await prepareGateServices(root, new Set());
+      expect(await Bun.file(join(root, GATE_SERVICES_ENV)).exists()).toBe(false);
+      expect(await Bun.file(join(root, GATE_SERVICES_OVERRIDE)).exists()).toBe(false);
+      const prepared = await prepareGateServices(root, new Set([5432]));
+      if (prepared.files === undefined) expect.unreachable('busy setup must generate files');
+      expect(await readGateServices(root)).toEqual({
+        env: prepared.files.env,
+        override: prepared.files.override,
+      });
+      expect(await Bun.file(join(root, GATE_SERVICES_ENV)).exists()).toBe(true);
+      await prepareGateServices(root, new Set());
+      expect(await Bun.file(join(root, GATE_SERVICES_ENV)).exists()).toBe(false);
+      expect(await Bun.file(join(root, GATE_SERVICES_OVERRIDE)).exists()).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('project names distinguish paths with the same basename and cannot inject shell syntax', () => {
+    const first = gateServicesCommands('/one/unsafe; touch /tmp/pwn')[0];
+    const second = gateServicesCommands('/two/unsafe; touch /tmp/pwn')[0];
+    expect(first).not.toBe(second);
+    expect(first).not.toContain('; touch');
+  });
   test('published host ports come from the flow-style bindings, de-duplicated', () => {
     expect(
       publishedPorts(

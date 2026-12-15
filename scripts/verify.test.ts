@@ -93,6 +93,8 @@ describe('unit · the repo gate refuses a busy-box setup it cannot use safely', 
     for (const bad of [
       OVERRIDE.replace('ports: !override', 'ports:'),
       OVERRIDE.replace('ports: !override', 'environment: !override'),
+      OVERRIDE.replace('ports: !override', 'environment: !override {}\n    ports:'),
+      `${OVERRIDE}  nats:\n    ports: ['127.0.0.1:24222:4222']\n`,
     ]) {
       const findings = gateServicesFindings(ENV, bad, new Set());
       expect(findings).toHaveLength(1);

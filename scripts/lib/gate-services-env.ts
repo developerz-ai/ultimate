@@ -2,9 +2,18 @@
 // files the gate validates. Fixture inputs are read from strings so port choice and URL rewriting are
 // testable without docker, a compose project, or a socket.
 
+// why: Bun.file streams procfs as an empty file because procfs reports a zero size.
+import { createReadStream } from 'node:fs';
+// why: stale generated files must be removed when the fixed ports become free.
+import { rm } from 'node:fs/promises';
 // why: Bun ships no path joiner; these paths reach Bun.file and the shell as one already-joined word.
 import { join } from 'node:path';
-import { DEFAULT_PORT_OFFSET, shiftedEnv, shiftedPortsOverride } from '../remote-verify';
+import {
+  DEFAULT_PORT_OFFSET,
+  shellQuote,
+  shiftedEnv,
+  shiftedPortsOverride,
+} from '../remote-verify';
 
 export const GATE_SERVICES_ENV = 'docker/gate-services.env';
 export const GATE_SERVICES_OVERRIDE = 'docker/.local-gate.override.yml';
@@ -28,19 +37,28 @@ export function publishedPorts(compose: string): readonly number[] {
 }
 
 /** TCP listeners on loopback, read from /proc/net/tcp rather than by binding a port. */
-export async function loopbackListeners(): Promise<ReadonlySet<number>> {
+export async function loopbackListeners(
+  files: readonly string[] = ['/proc/net/tcp', '/proc/net/tcp6'],
+): Promise<ReadonlySet<number>> {
   const ports = new Set<number>();
-  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+  const collect = (line: string): void => {
+    const hex =
+      /^\s*\d+:\s*(?:[0-9A-F]{8}|[0-9A-F]{32}):([0-9A-F]{4})\s+[0-9A-F]+:[0-9A-F]{4}\s+0A\b/i.exec(
+        line,
+      )?.[1];
+    if (hex !== undefined) ports.add(Number.parseInt(hex, 16));
+  };
+  for (const file of files) {
     const handle = Bun.file(file);
     if (!(await handle.exists())) continue;
-    for (const line of (await handle.text()).split('\n').slice(1)) {
-      // State 0A is LISTEN; the local address's port is the hex field after the colon.
-      if (!/^\s*\d+:\s*[0-9A-F]{8}:([0-9A-F]{4})\s+[0-9A-F]{8}:[0-9A-F]{4}\s+0A\b/.test(line)) {
-        continue;
-      }
-      const hex = /^\s*\d+:\s*[0-9A-F]{8}:([0-9A-F]{4})\s/.exec(line)?.[1];
-      if (hex !== undefined) ports.add(Number.parseInt(hex, 16));
+    let pending = '';
+    for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+      pending += chunk;
+      const lines = pending.split('\n');
+      pending = lines.pop() ?? '';
+      for (const line of lines) collect(line);
     }
+    collect(pending);
   }
   return ports;
 }
@@ -86,7 +104,13 @@ export async function prepareGateServices(
   const ports = publishedPorts(compose);
   const offset = freePortOffset(ports, occupied);
   if (offset === undefined) return { files: undefined, wrote: false };
-  if (offset === 0) return { files: undefined, wrote: false };
+  if (offset === 0) {
+    await Promise.all([
+      rm(join(root, GATE_SERVICES_ENV), { force: true }),
+      rm(join(root, GATE_SERVICES_OVERRIDE), { force: true }),
+    ]);
+    return { files: undefined, wrote: false };
+  }
   const files = gateServicesFiles(
     compose,
     await Bun.file(join(root, TEST_SERVICES_ENV)).text(),
@@ -100,8 +124,11 @@ export async function prepareGateServices(
 }
 
 /** The two commands printed after a busy-box setup, with this checkout's own compose project name. */
-export const gateServicesCommands = (project: string): readonly string[] => [
-  `  docker compose -p ${project} -f ${COMPOSE_FILE} -f ${GATE_SERVICES_OVERRIDE} up -d --wait`,
+export const gateServicesProject = (root: string): string =>
+  `ultimate-gate-${new Bun.CryptoHasher('sha256').update(root).digest('hex').slice(0, 16)}`;
+
+export const gateServicesCommands = (root: string): readonly string[] => [
+  `  docker compose -p ${shellQuote(gateServicesProject(root))} -f ${COMPOSE_FILE} -f ${GATE_SERVICES_OVERRIDE} up -d --wait`,
   '  bun run verify',
 ];
 

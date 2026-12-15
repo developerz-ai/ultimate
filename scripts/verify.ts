@@ -27,12 +27,21 @@ import { gateMemoryPlan, watchGatePeak } from '../packages/cli/src/verify-memory
 import { mergeParts, parsePart, VerifyMergeInputError } from '../packages/cli/src/verify-merge';
 import { measurePace } from '../packages/cli/src/verify-pace';
 import { withVerifyProgress } from '../packages/cli/src/verify-progress';
+import { jsonRows } from '../packages/cli/src/verify-services-stack';
 import { readTimings } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
 import { writeErrorLine } from '../packages/cli/src/write-line';
 import { flagBool, parseScriptArgs } from './lib/args';
 // why: one-line import so guards-doc attributes the rule's code to this guard (single-source rule).
-import { loopbackListeners, readGateServices } from './lib/gate-services-env';
+import {
+  COMPOSE_FILE,
+  GATE_SERVICES_ENV,
+  GATE_SERVICES_OVERRIDE,
+  gateServicesProject,
+  loopbackListeners,
+  publishedPorts,
+  readGateServices,
+} from './lib/gate-services-env';
 import type { Finding } from './lib/log';
 import { report, writeOut } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -40,11 +49,8 @@ import { REPO_GATE, readVerifyArgs, VERIFY_SUBCOMMANDS } from './lib/verify-args
 import { HOST_CHECKS } from './verify-host-checks';
 
 // why: the names and fix this guard reports; the rules are the host-side gate-services contract.
-const GATE_SERVICES_ENV = 'docker/gate-services.env';
-const GATE_SERVICES_OVERRIDE = 'docker/.local-gate.override.yml';
 const GATE_SERVICES_CODE = 'X_GATE_SERVICES_UNAVAILABLE';
-const GATE_SERVICES_FIX =
-  'bun run setup, then run the docker compose -p <project> up -d --wait and bun run verify commands it prints';
+const GATE_SERVICES_FIX = 'bun run setup';
 
 /**
  * Validate a busy-box setup's generated port override before the gate uses it. On an idle box no
@@ -63,12 +69,16 @@ export function gateServicesFindings(
     return [
       {
         code: GATE_SERVICES_CODE,
-        cause: `${GATE_SERVICES_ENV} exists but ${GATE_SERVICES_OVERRIDE} is missing; the shifted service URLs would point at the other run's ports`,
+        cause: `${GATE_SERVICES_ENV} exists but ${GATE_SERVICES_OVERRIDE} is missing; compose publishes fixed ports instead of the shifted URLs. Run the compose command printed by setup.`,
         fix: GATE_SERVICES_FIX,
       },
     ];
   }
-  if (!overrideSource.includes('!override') || !/\bports\s*:/.test(overrideSource)) {
+  const portLists = [...overrideSource.matchAll(/^[ \t]+ports[ \t]*:[ \t]*([^\n]*)/gm)];
+  if (
+    portLists.length === 0 ||
+    portLists.some((match) => !/^!override(?:\s|$)/.test(match[1] ?? ''))
+  ) {
     return [
       {
         code: GATE_SERVICES_CODE,
@@ -111,8 +121,64 @@ export {
 
 async function gateServicesCheck(root: string): Promise<readonly Finding[]> {
   const pair = await readGateServices(root);
-  if (pair.env === '' && pair.override === '') return [];
-  return gateServicesFindings(pair.env, pair.override, await loopbackListeners());
+  const defaults = pair.env === '' && pair.override === '';
+  const occupied = new Set(await loopbackListeners());
+  try {
+    const project = defaults ? undefined : gateServicesProject(root);
+    const result = await exec(
+      [
+        'docker',
+        'compose',
+        ...(project === undefined ? [] : ['-p', project]),
+        '-f',
+        COMPOSE_FILE,
+        ...(defaults ? [] : ['-f', GATE_SERVICES_OVERRIDE]),
+        'ps',
+        '--format',
+        'json',
+      ],
+      { cwd: root },
+    );
+    if (result.ok) {
+      for (const row of jsonRows(result.stdout)) {
+        const labels = typeof row['Labels'] === 'string' ? row['Labels'].split(',') : [];
+        if (
+          (project !== undefined && row['Project'] !== project) ||
+          !labels.includes(`com.docker.compose.project.working_dir=${root}/docker`) ||
+          row['State'] !== 'running' ||
+          row['Health'] !== 'healthy'
+        )
+          continue;
+        const publishers = row['Publishers'];
+        if (!Array.isArray(publishers)) continue;
+        for (const publisher of publishers) {
+          if (
+            typeof publisher === 'object' &&
+            publisher !== null &&
+            'PublishedPort' in publisher &&
+            typeof publisher.PublishedPort === 'number'
+          )
+            occupied.delete(publisher.PublishedPort);
+        }
+      }
+    }
+  } catch {
+    // Cannot establish ownership, so occupied ports remain conflicts.
+  }
+  if (defaults) {
+    const ports = publishedPorts(await Bun.file(`${root}/${COMPOSE_FILE}`).text());
+    const clashes = ports.filter((port) => occupied.has(port));
+    return clashes.length === 0
+      ? []
+      : [
+          {
+            code: GATE_SERVICES_CODE,
+            cause: `Fixed test service ports ${clashes.join(', ')} are occupied. Run setup and the compose command it prints.`,
+            fix: GATE_SERVICES_FIX,
+          },
+        ];
+  }
+  return gateServicesFindings(pair.env, pair.override, occupied);
 }
 
 /**
@@ -167,7 +233,13 @@ if (import.meta.main) {
     const gate = readVerifyArgs(args);
     // A busy-box setup writes an override and shifted env; judge them before any step runs, so a
     // stale pair is a coded refusal and not a gate that silently targets the other run's services.
-    const gateServices = await gateServicesCheck(root);
+    const needsServices =
+      word !== 'merge' &&
+      (gate.only === undefined ||
+        gate.only.some((step) =>
+          ['unit', 'contract', 'live', 'job', 'exercise', 'e2e'].includes(step),
+        ));
+    const gateServices = needsServices ? await gateServicesCheck(root) : [];
     if (gateServices.length > 0) {
       report(
         {
@@ -180,6 +252,10 @@ if (import.meta.main) {
       );
       process.exit(1);
     }
+    const pair = needsServices ? await readGateServices(root) : { env: '', override: '' };
+    const serviceEnv = Object.fromEntries(
+      [...pair.env.matchAll(/^(TEST_[A-Z0-9_]+)=(.*)$/gm)].map((match) => [match[1], match[2]]),
+    );
     const result =
       word === 'merge'
         ? await mergeGateParts(root, rest)
@@ -192,6 +268,7 @@ if (import.meta.main) {
               runVerify(VERIFY_STEPS, {
                 root,
                 runner: exec,
+                env: { ...Bun.env, ...serviceEnv },
                 hostChecks: HOST_CHECKS,
                 command: REPO_GATE,
                 // The deadlines at this machine's pace: a 2-core fleet box is not a 4-core CI runner.

@@ -110,7 +110,7 @@ if (findings.length === 0) {
     lines.push(
       '',
       `  Busy box: fixed test-service ports are held; wrote ${GATE_SERVICES_ENV} and ${GATE_SERVICES_OVERRIDE} (offset ${String(prepared.files.offset)}).`,
-      ...gateServicesCommands(root.split('/').filter(Boolean).at(-1) ?? 'ultimate'),
+      ...gateServicesCommands(root),
     );
   }
 }
