@@ -7,6 +7,7 @@
 //
 //   bun test packages/cli/e2e/client-navigation-input.e2e.test.ts
 import { describe, expect, test } from 'bun:test';
+import { NAVIGATION_PREFETCH_DELAY_MS } from '../../render/src/navigation-rules';
 import { tabPortOf } from '../../testing/src/cdp-ports';
 import {
   currentTab,
@@ -28,16 +29,6 @@ import {
  * press is real browser input, not a synthetic `PointerEvent`, so the router's own `pointerdown`
  * handler still cancels any armed timer normally.
  */
-// A negative claim has no request to wait for. Ordered CDP round trips give Chrome main-loop turns
-// to fire a late hover-intent prefetch before the count, mirroring `untilRecorded` in
-// `cdp-shot.e2e.test.ts`. Each turn is bounded by the process, not by a fixed wall-clock sleep.
-const drainIntentWindow = async (): Promise<void> => {
-  const { connection, sessionId } = tabPortOf(currentTab(), 'fast-click quiet window');
-  for (let left = 12; left > 0; left -= 1) {
-    await connection.send('Runtime.evaluate', { expression: '0' }, sessionId);
-  }
-};
-
 const fastClick = async (selector: string): Promise<void> => {
   const tab = currentTab();
   const at = (await read(
@@ -94,13 +85,26 @@ describe.skipIf(noBrowser)('client navigation · real input', () => {
     async (_name, link, path, title) => {
       await start('/a');
       await read(MARK);
+      // Track fetch settlement as well as the timer: a dispatched request is not yet recorded by
+      // the server, and CDP round trips alone need not last through the hover-intent deadline.
+      await read(`(() => {
+        const fetch = window.fetch;
+        window.__inputFetches = [];
+        window.fetch = (...args) => {
+          const pending = fetch(...args);
+          window.__inputFetches.push(pending);
+          return pending;
+        };
+      })()`);
       requests.length = 0;
       await fastClick(link);
       await currentTab().waitFor(`document.title === ${JSON.stringify(title)}`, title);
-      // The soft GET is the event that proves the click was counted. A late hover prefetch would
-      // reach the same log, so drain Chrome's task queue on ordered CDP turns before the count.
+      // The timer is armed after the input, so its deadline follows the 65 ms intent deadline.
+      // Await every fetch started by then before inspecting the server's request log.
       await recorded(`GET ${path} soft`);
-      await drainIntentWindow();
+      await read(
+        `new Promise((resolve) => setTimeout(resolve, ${NAVIGATION_PREFETCH_DELAY_MS})).then(() => Promise.all(window.__inputFetches))`,
+      );
       expect(requests.filter((line) => line.startsWith(`GET ${path} `))).toEqual([
         `GET ${path} soft`,
       ]);

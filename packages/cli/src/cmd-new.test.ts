@@ -163,25 +163,29 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
   });
 
   test('a path of many separators splits in linear time', () => {
-    // Count `slice` calls, never wall time: a loaded runner made the old 50 ms bound flake at
-    // 145 ms although the walk is O(n). The linear reverse walk makes one slice per call site;
-    // the old quadratic `/[\\/]+$/` trim re-slices the whole path once per retry, so the count
-    // grows with the number of trailing separators. Counting calls is load-independent.
+    // Count slices and reject the legacy regex separately: the regex engine's internal retries
+    // do not call JavaScript's slice, even when a reverse walk follows the regex.
     const nativeSlice = String.prototype.slice;
+    const nativeReplace = String.prototype.replace;
     let slices = 0;
+    const replacements: string[] = [];
     String.prototype.slice = function (this: string, ...args: Parameters<string['slice']>) {
       slices += 1;
       return nativeSlice.apply(this, args);
     };
+    String.prototype.replace = function (this: string, search, replacement) {
+      if (search instanceof RegExp) replacements.push(search.source);
+      return Reflect.apply(nativeReplace, this, [search, replacement]);
+    };
     try {
       expect(appNamePath(`${'/'.repeat(50_000)}a`)).toEqual({ parent: '/', base: 'a' });
-      expect(appNamePath(`a${'/\\'.repeat(25_000)}b`)).toEqual({ parent: 'a', base: 'b' });
-      // A constant number of slices per call (trailing trim, parent, parent trim): six total,
-      // independent of the separator-run length. The quadratic trim adds one slice per retry
-      // position (tens of thousands here) and blows through this bound.
+      expect(appNamePath(`a${'/\\'.repeat(25_000)}b//`)).toEqual({ parent: 'a', base: 'b' });
+      // A constant number of slices per call, independent of the separator-run length.
       expect(slices).toBe(6);
+      expect(replacements).not.toContain(/[\\/]+$/.source);
     } finally {
       String.prototype.slice = nativeSlice;
+      String.prototype.replace = nativeReplace;
     }
   }, 30_000);
 

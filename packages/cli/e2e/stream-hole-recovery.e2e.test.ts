@@ -142,19 +142,59 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
       const { tab } = run();
       holdHole();
       await freshBefore(run());
+      // Observe the router's own fill rejection handler returning, not merely the failed read.
+      // The held request is still pending when that handler chooses whether to defer recovery.
+      await tab.evaluate(`(() => {
+        const catchPromise = Promise.prototype.catch;
+        Promise.prototype.catch = function (handler) {
+          if (typeof handler !== 'function' || !handler.toString().includes('the answer could not be shown')) {
+            return catchPromise.call(this, handler);
+          }
+          return catchPromise.call(this, (error) => {
+            const result = handler(error);
+            window.__streamHandled = true;
+            return result;
+          });
+        };
+      })()`);
       wire.breakNext = true;
       const broken = armBreak();
       await tab.pointerClick('#go-broken-plain');
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
-      await tab.pointerClick('#held');
-      (await broken)();
-      // A load NOT started has no event to await: give Chrome bounded turns to start one. Each
-      // round trip is ordered after the break and before the marker read, so a late full load
-      // cannot slip between the failure and the claim the way it could past a fixed sleep.
-      await quiet(tab, async () => {
-        expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      let release = wire.release;
+      let markHeld = (): void => undefined;
+      const heldRequested = new Promise<void>((resolve) => {
+        markHeld = resolve;
       });
-      wire.release();
+      Object.defineProperty(wire, 'release', {
+        configurable: true,
+        get: () => release,
+        set: (value: () => void) => {
+          release = value;
+          markHeld();
+        },
+      });
+      try {
+        await tab.pointerClick('#held');
+        // The server installs this lever only once it has received the held request.
+        await heldRequested;
+        (await broken)();
+        await tab.waitFor(
+          'window.__streamHandled === true',
+          'the router to handle the broken stream',
+          WAIT_MS,
+        );
+        await quiet(tab, async () => {
+          expect(await tab.evaluate('window.__kept')).toBe('same-document');
+        });
+      } finally {
+        Object.defineProperty(wire, 'release', {
+          configurable: true,
+          writable: true,
+          value: release,
+        });
+        release();
+      }
       await tab.waitFor('document.title === "before"', 'the next page', WAIT_MS);
       // The recovery is a timer the router sets on the OLD document: it must not survive the
       // new one. The same ordered turns let it fire if it did, before pathname is claimed.
