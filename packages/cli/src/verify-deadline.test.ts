@@ -60,6 +60,78 @@ describe('raceDeadline', () => {
     // an unhandled one fails this test here — no clock needed.
     await new Promise<void>((resolve) => setImmediate(resolve));
   });
+
+  test('a frozen performance.now cannot hold the verdict past the deadline', async () => {
+    const previousNow = performance.now;
+    const frozenAt = previousNow();
+    performance.now = () => frozenAt;
+    try {
+      expect(performance.now()).toBe(frozenAt);
+      // real-clock: the timer and the unfreezable clock still move; only the timestamp clock is
+      // pinned. A verdict that used performance.now to measure elapsed time would never come.
+      expect(await raceDeadline(new Promise(() => undefined), 10)).toEqual({ timedOut: true });
+    } finally {
+      performance.now = previousNow;
+    }
+  });
+
+  test('an oversized initial deadline is clamped before arming the timer', async () => {
+    const timer = spyOn(globalThis, 'setTimeout');
+    try {
+      expect(await raceDeadline(Promise.resolve('finished'), 2 ** 33)).toEqual({
+        timedOut: false,
+        value: 'finished',
+      });
+      expect(timer).toHaveBeenCalledTimes(1);
+      expect(timer.mock.calls[0]?.[1]).toBe(2 ** 31 - 1);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
+  test('an oversized wait credit is clamped to a finite timer, never an instant-fire spin', async () => {
+    // A wait credit past setTimeout's 2^31-1 ceiling used to arm a timer that fired at once and
+    // re-armed with the same oversized delay forever, with no verdict. Drive the first arm by hand,
+    // then inspect the re-arm without depending on the scheduler or leaving a timer behind.
+    const realSetTimeout = globalThis.setTimeout;
+    const delays: number[] = [];
+    const handles: ReturnType<typeof setTimeout>[] = [];
+    let fireFirst = () => {};
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: () => void,
+      delay?: number,
+    ) => {
+      delays.push(delay ?? 0);
+      const handle = realSetTimeout(fn, 2 ** 31 - 1);
+      handles.push(handle);
+      if (delays.length === 1)
+        fireFirst = () => {
+          clearTimeout(handle);
+          fn();
+        };
+      return handle;
+    }) as typeof setTimeout);
+    try {
+      let waited = 0;
+      let finish = () => {};
+      const work = new Promise<string>((resolve) => {
+        finish = () => resolve('finished');
+      });
+      const verdict = raceDeadline(work, 500, () => waited);
+      // The credit jumps only on the first re-arm, so `left` becomes past the setTimeout ceiling.
+      waited = 2 ** 33;
+      fireFirst();
+      expect(delays).toHaveLength(2);
+      expect(delays[0]).toBe(500);
+      expect(delays.every((d) => d <= 2 ** 31 - 1)).toBe(true);
+      expect(delays.slice(1)).toContain(2 ** 31 - 1);
+      finish();
+      expect(await verdict).toEqual({ timedOut: false, value: 'finished' });
+    } finally {
+      for (const handle of handles) clearTimeout(handle);
+      timer.mockRestore();
+    }
+  });
 });
 
 describe('which processes carry a tag', () => {

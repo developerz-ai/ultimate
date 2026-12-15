@@ -164,6 +164,38 @@ describe('a step past its deadline', () => {
     expect(finding?.fix).toStartWith('x verify --only filesize --json');
   });
 
+  test('a hung unit step still yields an actionable verdict when performance.now is frozen', async () => {
+    const never: VerifyStep = {
+      name: 'unit',
+      summary: 'never settles',
+      run: () => new Promise(() => undefined),
+    };
+    const previousNow = performance.now;
+    const frozenAt = previousNow();
+    performance.now = () => frozenAt;
+    let result: Awaited<ReturnType<typeof runVerify>>;
+    let nowAtReturn: number;
+    try {
+      result = await runVerify([never], {
+        root: '/nowhere',
+        runner: exec,
+        stepTimeoutMs: { unit: 25 },
+      });
+      nowAtReturn = performance.now();
+    } finally {
+      performance.now = previousNow;
+    }
+    // The pinned clock stayed pinned, yet the verdict still came: a deadline measured with
+    // performance.now would never have fired and this test would hang to the runner's timeout.
+    expect(nowAtReturn).toBe(frozenAt);
+    expect(result.steps?.[0]?.ok).toBe(false);
+    const [finding] = result.steps?.[0]?.findings ?? [];
+    expect(finding?.code).toBe('X_VERIFY_STEP_TIMEOUT');
+    expect(finding?.meta?.['step']).toBe('unit');
+    // The failing suite is named and the narrowest rerun is pasted into the fix.
+    expect(finding?.fix).toStartWith('x verify --only unit --json');
+  });
+
   // A fake runner starts no worker, so the gate stops none: the SIGKILL line it prints is a crash
   // of the run's own (an OOM kill) and stays one. The gate's own stop, told apart from such a crash
   // in one batch, is `verify-stalled-worker.test.ts`'s, against a real `bun test --parallel`.
