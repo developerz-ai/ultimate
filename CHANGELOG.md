@@ -16,7 +16,7 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
-| [32.0.1](docs/changelog/32.0.1.md) | 2026-12-14 | `x new` and `x upgrade` give each development Docker Compose stack its own `<app>-dev` project, so starting a second app no longer takes over the first app's containers. |
+| [32.0.1](docs/changelog/32.0.1.md) | 2026-12-14 | `x new` and `x upgrade` name development Docker Compose projects `<app>-dev`, so apps with distinct Compose project names do not take over each other's containers. |
 | [32.0.0](docs/changelog/32.0.0.md) | 2026-12-09 | Solid 2 powers framework islands, generated apps, and the UI and admin packages. |
 | [31.63.2](docs/changelog/31.63.2.md) | 2026-12-03 | A native MCP client that registers `http://localhost/callback` signs in on whatever port it binds: the authorization server matches an `http://localhost` `redirect_uri` on any port, as it does for `127.0.0.1` and `[::1]`. |
 | [31.63.1](docs/changelog/31.63.1.md) | 2026-12-03 | A native client that binds an ephemeral port signs in: the authorization server matches an `http://127.0.0.1` or `http://[::1]` `redirect_uri` on any port (RFC 8252 §7.3). |

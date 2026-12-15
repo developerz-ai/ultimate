@@ -48,7 +48,7 @@ export interface LeaseInput {
   readonly available?: () => number;
 }
 
-/** Up to `want` workers for one batch, re-planned against live memory, sampled while they run. */
+/** Up to `want` workers for one batch; only non-exact, ledger-backed leases narrow against live memory. */
 export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | undefined =>
   env[SLOTS_ENV] === '0'
     ? undefined
