@@ -54,7 +54,9 @@ export function vanishedGaps(
     for (const title of base) {
       const held = left.get(title) ?? 0;
       if (held > 0) left.set(title, held - 1);
-      else gaps.push({ dir, title, blocking: !sourceTouched.has(dir) });
+      else {
+        gaps.push({ dir, title, blocking: !sourceTouched.has(dir) });
+      }
     }
   }
   return gaps;
@@ -94,14 +96,16 @@ export async function vanishedTests(root: string, base?: string): Promise<Vanish
       if (SOURCE_FILE.test(path)) sourceTouched.add(dirOf(path));
       continue;
     }
-    const entry = titles.get(dirOf(path)) ?? { base: [], head: [] };
-    titles.set(dirOf(path), entry);
-    entry.base.push(...testTitles((await textAt(root, diff.base, path)) ?? ''));
+    const dir = dirOf(path);
+    const entry = titles.get(dir) ?? { base: [], head: [] };
+    titles.set(dir, entry);
+    const before = (await textAt(root, diff.base, path)) ?? '';
+    const baseTitles = testTitles(before);
+    entry.base.push(...baseTitles);
     const now = Bun.file(`${root}/${path}`);
-    if (await now.exists()) {
-      const text = await now.text();
-      entry.head.push(...testTitles(text), ...renamedTitles(text));
-    }
+    if (!(await now.exists())) continue;
+    const text = await now.text();
+    entry.head.push(...testTitles(text), ...renamedTitles(text));
   }
   const gaps = vanishedGaps(titles, sourceTouched);
   const findings = gaps.filter((gap) => gap.blocking).map(findingFor);

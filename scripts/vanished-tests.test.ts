@@ -101,6 +101,133 @@ describe('vanishedTests, over a real repository', () => {
   });
 });
 
+/** The red-exit titles PR #1747 renamed without a `// was:` marker. */
+const RED_TITLES = [
+  'a merge touching .github/workflows/ is never pushed with the job token, and is handed on',
+  'a conflict with no twin open files one issue, and the run is red',
+  'a blocked week goes red, files an issue and leaves the twin open',
+  'a red merge job still reports, and leaves a clean week green',
+];
+const GREEN_TITLES = [
+  'a merge touching .github/workflows/ is never pushed with the job token, and is green',
+  'a conflict with no twin open files one issue, and the run is green',
+  'a blocked week goes green, files an issue and leaves the twin open',
+  'a failed-but-not-cancelled merge still reports, and leaves a clean week green',
+];
+
+async function nextSyncRepo(): Promise<string> {
+  const dir = await repo();
+  await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: next sync\n');
+  await Bun.write(
+    `${dir}/scripts/next-sync-workflow-run.test.ts`,
+    [
+      "import { readWorkflow } from './lib/ci-workflow-read';",
+      "const workflow = await readWorkflow('next-sync.yml');",
+      ...RED_TITLES.map((title) => `test(${JSON.stringify(title)}, () => {});`),
+    ].join('\n'),
+  );
+  await git(dir, 'add', '.');
+  await git(dir, 'commit', '-q', '-m', 'next sync tests');
+  await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return dir;
+}
+
+/** The renamed file's HEAD text: every title new, no `// was:` marker. */
+const renamedNextSyncText = [
+  "import { readWorkflow } from './lib/ci-workflow-read';",
+  "const workflow = await readWorkflow('next-sync.yml');",
+  ...GREEN_TITLES.map((title) => `test(${JSON.stringify(title)}, () => {});`),
+].join('\n');
+
+describe('a test renamed with a changed workflow', () => {
+  test('a changed workflow cannot explain a lost test of another workflow in the same file', async () => {
+    const dir = await nextSyncRepo();
+    const path = `${dir}/scripts/next-sync-workflow-run.test.ts`;
+    await Bun.write(
+      path,
+      "readWorkflow('next-sync.yml');\nreadWorkflow('release-tag.yml');\ntest('release case', () => {});\n",
+    );
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'mixed coverage');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(path, "readWorkflow('next-sync.yml');\nreadWorkflow('release-tag.yml');\n");
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.findings).toHaveLength(1);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  test('a moved duplicate cannot explain an unrelated deleted duplicate', async () => {
+    const dir = await nextSyncRepo();
+    const path = `${dir}/scripts/next-sync-workflow-run.test.ts`;
+    await Bun.write(path, "readWorkflow('next-sync.yml');\ntest('x', () => {});\n");
+    await Bun.write(`${dir}/scripts/other.test.ts`, "test('x', () => {});\n");
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'duplicate coverage');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(path, "readWorkflow('next-sync.yml');\n");
+    await Bun.write(`${dir}/scripts/other.test.ts`, '');
+    await Bun.write(`${dir}/scripts/moved.test.ts`, "test('x', () => {});\n");
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.findings).toHaveLength(1);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  test('explicit rename markers account for each renamed title', async () => {
+    const dir = await nextSyncRepo();
+    await Bun.write(
+      `${dir}/scripts/next-sync-workflow-run.test.ts`,
+      `${renamedNextSyncText}\n${RED_TITLES.map((title) => `// was: "${title}"`).join('\n')}\n`,
+    );
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: next sync v2\n');
+    const result = await vanishedTests(dir);
+    expect(result.ok).toBe(true);
+    expect(result.findings).toEqual([]);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  test('the same rename without a workflow change still reports X_TEST_VANISHED', async () => {
+    const dir = await nextSyncRepo();
+    await Bun.write(`${dir}/scripts/next-sync-workflow-run.test.ts`, renamedNextSyncText);
+    await Bun.write(`${dir}/.github/workflows/unrelated.yml`, 'name: unrelated\n');
+    const result = await vanishedTests(dir);
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((finding) => finding.code)).toEqual(
+      Array(RED_TITLES.length).fill('X_TEST_VANISHED'),
+    );
+    expect(result.warnings).toEqual([]);
+  });
+
+  test('a newly added workflow reference cannot explain old coverage', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/mail/src/send.test.ts`, "readWorkflow('next-sync.yml');\n");
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.findings).toHaveLength(3);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  test('duplicate losses remain blocking when a workflow changes', async () => {
+    const dir = await nextSyncRepo();
+    const path = `${dir}/scripts/next-sync-workflow-run.test.ts`;
+    await Bun.write(
+      path,
+      "readWorkflow('next-sync.yml');\ntest('x', () => {});\ntest('x', () => {});\n",
+    );
+    await Bun.write(`${dir}/scripts/other.test.ts`, "test('x', () => {});\n");
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'duplicate titles');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(path, "readWorkflow('next-sync.yml');\ntest('x', () => {});\n");
+    await Bun.write(`${dir}/scripts/other.test.ts`, '');
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.warnings).toHaveLength(0);
+    expect(result.findings).toHaveLength(2);
+  });
+});
+
 describe('a test renamed on purpose says what it was called', () => {
   test('a // was: line names the old title, and only that line counts', () => {
     const source = [
