@@ -16,7 +16,7 @@ $ARGUMENTS
 1. **Resolve the path.** `date +%Y`, `date +%m`, `date +%d` → `docs/plans/<YYYY>/<MM>/<DD>/`. Glob
    for `1*`; the next number is the highest existing `1NN-*` + 1, else `101`. Slug is kebab-case,
    ≤5 words.
-2. **Explore read-only, in parallel.** Ask CodeGraph for structure, not grep. Find the existing
+2. **Explore read-only, in parallel.** Ask the `ulsp` MCP for structure, not grep. Find the existing
    pattern to follow and cite it as `file:line`. **Distrust the paperwork** — check any existing
    plan, spec or doc against the code and `git log` before planning off it, and say plainly which
    claims you falsified.

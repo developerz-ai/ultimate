@@ -36,8 +36,8 @@ packages/cli/wiki/
 # Task-master local state
 .*-task-master/
 
-# CodeGraph index
-.codegraph/
+# ulsp index marker (the index itself lives in the user cache)
+.ulsp/
 
 # Tests / coverage
 coverage/

@@ -80,7 +80,7 @@ if the verb is missing, add `scripts/<resource>/<verb>.ts` rather than improvisi
 
 | Need | Use |
 |---|---|
-| structure — who calls what | CodeGraph MCP. Not grep. Grep is for literal text |
+| structure — who calls what | the `ulsp` MCP: `explore` first, then `relations` or `impact`. Not grep. Grep is for literal text |
 | production data | the `db-gateway` MCP — read-only, audited. **Never** a hand-written `DATABASE_URL` |
 | what is broken in prod | the `error-monitor` MCP. Errors are a work queue, not a dashboard |
 | drive this app | the `app` MCP — same policy objects as HTTP, so it cannot reach a second authz path |
