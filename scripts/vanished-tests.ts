@@ -30,34 +30,6 @@ const WAS = /^[ \t]*\/\/ was: "(.+)"[ \t]*$/gm;
 export const renamedTitles = (source: string): readonly string[] =>
   [...source.matchAll(WAS)].map((match) => match[1] as string);
 
-/**
- * Workflows a test file reads: the basename of `readWorkflow('x.yml')` and of a literal
- * `.github/workflows/x.yml` path. A workflow change is a reason its coverage titles moved.
- */
-const READ_WORKFLOW = /\breadWorkflow\(\s*['"]([^'"]+\.ya?ml)['"]\s*\)/g;
-const WORKFLOW_PATH = /\.github\/workflows\/([^'"`\s]+\.ya?ml)(?=['"`])/g;
-const STRING_OR_COMMENT =
-  /(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g;
-
-export function coveredWorkflows(source: string): readonly string[] {
-  const tokens = [...source.matchAll(STRING_OR_COMMENT)];
-  const covered = new Set<string>();
-  for (const match of source.matchAll(READ_WORKFLOW)) {
-    if (
-      !tokens.some(
-        (token) => token.index <= match.index && match.index < token.index + token[0].length,
-      )
-    ) {
-      covered.add(match[1] as string);
-    }
-  }
-  for (const token of tokens) {
-    if (token[0].startsWith('//') || token[0].startsWith('/*')) continue;
-    for (const match of token[0].matchAll(WORKFLOW_PATH)) covered.add(match[1] as string);
-  }
-  return [...covered].sort();
-}
-
 const dirOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/'))) || '.';
 
 export interface VanishedGap {
@@ -74,10 +46,8 @@ export function vanishedGaps(
     { readonly base: readonly string[]; readonly head: readonly string[] }
   >,
   sourceTouched: ReadonlySet<string>,
-  explained: ReadonlyMap<string, number> = new Map(),
 ): readonly VanishedGap[] {
   const gaps: VanishedGap[] = [];
-  const allowances = new Map(explained);
   for (const [dir, { base, head }] of [...titles].sort(([a], [b]) => a.localeCompare(b))) {
     const left = new Map<string, number>();
     for (const title of head) left.set(title, (left.get(title) ?? 0) + 1);
@@ -85,10 +55,7 @@ export function vanishedGaps(
       const held = left.get(title) ?? 0;
       if (held > 0) left.set(title, held - 1);
       else {
-        const key = `${dir}\u0000${title}`;
-        const allowance = allowances.get(key) ?? 0;
-        if (allowance > 0) allowances.set(key, allowance - 1);
-        gaps.push({ dir, title, blocking: !sourceTouched.has(dir) && allowance === 0 });
+        gaps.push({ dir, title, blocking: !sourceTouched.has(dir) });
       }
     }
   }
@@ -124,13 +91,6 @@ export async function vanishedTests(root: string, base?: string): Promise<Vanish
   }
   const titles = new Map<string, { base: string[]; head: string[] }>();
   const sourceTouched = new Set<string>();
-  const explained = new Map<string, number>();
-  const changedWorkflows = new Set(
-    diff.changed
-      .filter((path) => path.startsWith('.github/workflows/'))
-      .map((path) => path.slice('.github/workflows/'.length))
-      .filter((name) => /\.ya?ml$/.test(name)),
-  );
   for (const path of diff.changed) {
     if (!TEST_FILE.test(path)) {
       if (SOURCE_FILE.test(path)) sourceTouched.add(dirOf(path));
@@ -146,22 +106,8 @@ export async function vanishedTests(root: string, base?: string): Promise<Vanish
     if (!(await now.exists())) continue;
     const text = await now.text();
     entry.head.push(...testTitles(text), ...renamedTitles(text));
-    // A workflow the file reads and the diff changed explains the titles that left with it.
-    if (!coveredWorkflows(before).some((workflow) => changedWorkflows.has(workflow))) continue;
-    const headTitles = new Map<string, number>();
-    for (const title of [...testTitles(text), ...renamedTitles(text)]) {
-      headTitles.set(title, (headTitles.get(title) ?? 0) + 1);
-    }
-    for (const title of baseTitles) {
-      const held = headTitles.get(title) ?? 0;
-      if (held > 0) headTitles.set(title, held - 1);
-      else {
-        const key = `${dir}\u0000${title}`;
-        explained.set(key, (explained.get(key) ?? 0) + 1);
-      }
-    }
   }
-  const gaps = vanishedGaps(titles, sourceTouched, explained);
+  const gaps = vanishedGaps(titles, sourceTouched);
   const findings = gaps.filter((gap) => gap.blocking).map(findingFor);
   const warnings = gaps.filter((gap) => !gap.blocking).map(findingFor);
   return { ok: findings.length === 0, findings, warnings, base: diff.base };

@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no tmpdir().
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../packages/testing/src/temp-tree';
 import { run } from './lib/run';
-import { coveredWorkflows, renamedTitles, vanishedGaps, vanishedTests } from './vanished-tests';
+import { renamedTitles, vanishedGaps, vanishedTests } from './vanished-tests';
 
 describe('vanishedGaps', () => {
   test('a title gone from a directory whose source did not change is an error', () => {
@@ -32,41 +32,6 @@ describe('vanishedGaps', () => {
       new Set(),
     );
     expect(gaps).toEqual([]);
-  });
-});
-
-describe('coveredWorkflows', () => {
-  test('a test reading a workflow names it, through either reference form', () => {
-    const source = [
-      "const workflow = await readWorkflow('next-sync.yml');",
-      `const raw = await Bun.file("\${repoRoot()}/.github/workflows/next-sync.yml").text();`,
-    ].join('\n');
-    expect(coveredWorkflows(source)).toEqual(['next-sync.yml']);
-    expect(coveredWorkflows(source.split('\n')[1] ?? '')).toEqual(['next-sync.yml']);
-  });
-
-  test('comments and incomplete path references do not count', () => {
-    expect(
-      coveredWorkflows(
-        [
-          "// readWorkflow('next-sync.yml')",
-          "/* readWorkflow('other.yml') */",
-          'const path = ".github/workflows/next-sync.yml.bak";',
-        ].join('\n'),
-      ),
-    ).toEqual([]);
-  });
-
-  test('a test with no workflow reference explains none', () => {
-    expect(coveredWorkflows("test('sends', () => {});\n")).toEqual([]);
-  });
-
-  test('a name that merely ends in .yml or a doubled path is not a workflow reference', () => {
-    const source = [
-      'const config = "not-a-workflow.yml";',
-      'const path = "configs/next-sync.yml";',
-    ].join('\n');
-    expect(coveredWorkflows(source)).toEqual([]);
   });
 });
 
@@ -175,14 +140,51 @@ const renamedNextSyncText = [
 ].join('\n');
 
 describe('a test renamed with a changed workflow', () => {
-  test('a changed covered workflow explains every renamed title as a warning', async () => {
+  test('a changed workflow cannot explain a lost test of another workflow in the same file', async () => {
     const dir = await nextSyncRepo();
-    await Bun.write(`${dir}/scripts/next-sync-workflow-run.test.ts`, renamedNextSyncText);
+    const path = `${dir}/scripts/next-sync-workflow-run.test.ts`;
+    await Bun.write(
+      path,
+      "readWorkflow('next-sync.yml');\nreadWorkflow('release-tag.yml');\ntest('release case', () => {});\n",
+    );
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'mixed coverage');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(path, "readWorkflow('next-sync.yml');\nreadWorkflow('release-tag.yml');\n");
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.findings).toHaveLength(1);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  test('a moved duplicate cannot explain an unrelated deleted duplicate', async () => {
+    const dir = await nextSyncRepo();
+    const path = `${dir}/scripts/next-sync-workflow-run.test.ts`;
+    await Bun.write(path, "readWorkflow('next-sync.yml');\ntest('x', () => {});\n");
+    await Bun.write(`${dir}/scripts/other.test.ts`, "test('x', () => {});\n");
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'duplicate coverage');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(path, "readWorkflow('next-sync.yml');\n");
+    await Bun.write(`${dir}/scripts/other.test.ts`, '');
+    await Bun.write(`${dir}/scripts/moved.test.ts`, "test('x', () => {});\n");
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.findings).toHaveLength(1);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  test('explicit rename markers account for each renamed title', async () => {
+    const dir = await nextSyncRepo();
+    await Bun.write(
+      `${dir}/scripts/next-sync-workflow-run.test.ts`,
+      `${renamedNextSyncText}\n${RED_TITLES.map((title) => `// was: "${title}"`).join('\n')}\n`,
+    );
     await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: next sync v2\n');
     const result = await vanishedTests(dir);
     expect(result.ok).toBe(true);
     expect(result.findings).toEqual([]);
-    expect(result.warnings).toHaveLength(RED_TITLES.length);
+    expect(result.warnings).toHaveLength(0);
   });
 
   test('the same rename without a workflow change still reports X_TEST_VANISHED', async () => {
@@ -206,7 +208,7 @@ describe('a test renamed with a changed workflow', () => {
     expect(result.warnings).toHaveLength(0);
   });
 
-  test('duplicate losses consume only their own workflow allowances', async () => {
+  test('duplicate losses remain blocking when a workflow changes', async () => {
     const dir = await nextSyncRepo();
     const path = `${dir}/scripts/next-sync-workflow-run.test.ts`;
     await Bun.write(
@@ -221,8 +223,8 @@ describe('a test renamed with a changed workflow', () => {
     await Bun.write(`${dir}/scripts/other.test.ts`, '');
     await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
     const result = await vanishedTests(dir);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.findings).toHaveLength(1);
+    expect(result.warnings).toHaveLength(0);
+    expect(result.findings).toHaveLength(2);
   });
 });
 
