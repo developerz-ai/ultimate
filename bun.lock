@@ -6,7 +6,7 @@
       "name": "@ultimat3/root",
       "devDependencies": {
         "@biomejs/biome": "2.6.10",
-        "@electric-sql/pglite": "0.6.0",
+        "@electric-sql/pglite": "0.6.1",
         "@solidjs/web": "2.0.5",
         "@types/bun": "1.4.4",
         "lefthook": "2.3.2",
@@ -44,7 +44,7 @@
       },
       "devDependencies": {
         "@biomejs/biome": "2.6.10",
-        "@electric-sql/pglite": "^0.6.0",
+        "@electric-sql/pglite": "^0.6.1",
         "@types/bun": "^1.4.0",
         "@ultimat3/scraping": "32.0.0",
         "@ultimat3/testing": "32.0.0",
@@ -127,7 +127,7 @@
       },
       "devDependencies": {
         "@biomejs/biome": "2.6.10",
-        "@electric-sql/pglite": "^0.6.0",
+        "@electric-sql/pglite": "^0.6.1",
         "@types/bun": "1.4.4",
         "@ultimat3/scraping": "32.0.0",
         "@ultimat3/testing": "32.0.0",
@@ -789,7 +789,7 @@
 
     "@docs-site/web": ["@docs-site/web@workspace:dummy/docs-site/apps/web"],
 
-    "@electric-sql/pglite": ["@electric-sql/pglite@0.6.0", "", {}, "sha512-g3tAPFjRLEdN1g5FvawTl4ETo9LtmVwBRUJYnH6Erl6mhlKFRGB2mYhPABffIuXMYxki64mX0Al8U4UFUhuYDQ=="],
+    "@electric-sql/pglite": ["@electric-sql/pglite@0.6.1", "", {}, "sha512-vdKk6mgzw8uqouCyPa20eNhPafF1OI5LXTvdWBj2plJhDHT2j5ohDdVdZUClJrWwU5MZZB018z68qZec/JmjRw=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.4.0-beta.0", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0-beta.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-JdGNkbE4GlNPYQhM0L95fBQr7ctLZJ276QXQLTad4t1oSdnnCI3fDq9DW3BqYAWv8Wc3+HS+4Gsii1oPMCfz1w=="],
 
