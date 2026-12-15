@@ -16,7 +16,7 @@ const URL = 'https://github.com/ultimate/ultimate/actions/runs/4242';
 
 /** A `gh` placeholder like `repos/{owner}/{repo}/pages` is a literal in the row, not a shell word. */
 const unquotePlaceholder = (word: string): string =>
-  word.startsWith("'repos/{owner}/{repo}/") && word.endsWith("'") ? word.slice(1, -1) : word;
+  word === "'repos/{owner}/{repo}/pages'" ? word.slice(1, -1) : word;
 
 /** The inferred command line, quoted word by word: a space-bearing arg stays one shell word. */
 const commandLine = (argv: readonly string[]) =>
@@ -111,12 +111,18 @@ describe('unit · health-readers · every gh row spawns the command its refusal 
 
   test('argv boundaries survive: a spaced --search is quoted, and a different split differs', () => {
     const query = 'next-sync: main is not merged into next in:title';
-    const oneArg = commandLine(['issue', 'list', '--search', query]);
-    const split = commandLine(['issue', 'list', '--search', 'next-sync:', 'main', 'is', 'not']);
+    const oneArgv = ['issue', 'list', '--search', query];
+    const splitArgv = ['issue', 'list', '--search', ...query.split(' ')];
+    const oneArg = commandLine(oneArgv);
+    const split = commandLine(splitArgv);
     expect(oneArg).toBe(`gh issue list --search '${query}'`);
+    expect(oneArgv.join(' ')).toBe(splitArgv.join(' '));
     expect(oneArg).not.toBe(split);
     // A flat join loses the boundary and would render both as the same ambiguous line.
     expect(`gh ${['issue', 'list', '--search', query].join(' ')}`).not.toBe(oneArg);
+    expect(commandLine(['api', 'repos/{owner}/{repo}/pages extra'])).not.toBe(
+      commandLine(['api', 'repos/{owner}/{repo}/pages', 'extra']),
+    );
   });
 });
 

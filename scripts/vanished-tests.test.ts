@@ -42,6 +42,19 @@ describe('coveredWorkflows', () => {
       `const raw = await Bun.file("\${repoRoot()}/.github/workflows/next-sync.yml").text();`,
     ].join('\n');
     expect(coveredWorkflows(source)).toEqual(['next-sync.yml']);
+    expect(coveredWorkflows(source.split('\n')[1] ?? '')).toEqual(['next-sync.yml']);
+  });
+
+  test('comments and incomplete path references do not count', () => {
+    expect(
+      coveredWorkflows(
+        [
+          "// readWorkflow('next-sync.yml')",
+          "/* readWorkflow('other.yml') */",
+          'const path = ".github/workflows/next-sync.yml.bak";',
+        ].join('\n'),
+      ),
+    ).toEqual([]);
   });
 
   test('a test with no workflow reference explains none', () => {
@@ -175,12 +188,41 @@ describe('a test renamed with a changed workflow', () => {
   test('the same rename without a workflow change still reports X_TEST_VANISHED', async () => {
     const dir = await nextSyncRepo();
     await Bun.write(`${dir}/scripts/next-sync-workflow-run.test.ts`, renamedNextSyncText);
+    await Bun.write(`${dir}/.github/workflows/unrelated.yml`, 'name: unrelated\n');
     const result = await vanishedTests(dir);
     expect(result.ok).toBe(false);
     expect(result.findings.map((finding) => finding.code)).toEqual(
       Array(RED_TITLES.length).fill('X_TEST_VANISHED'),
     );
     expect(result.warnings).toEqual([]);
+  });
+
+  test('a newly added workflow reference cannot explain old coverage', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/mail/src/send.test.ts`, "readWorkflow('next-sync.yml');\n");
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.findings).toHaveLength(3);
+    expect(result.warnings).toHaveLength(0);
+  });
+
+  test('duplicate losses consume only their own workflow allowances', async () => {
+    const dir = await nextSyncRepo();
+    const path = `${dir}/scripts/next-sync-workflow-run.test.ts`;
+    await Bun.write(
+      path,
+      "readWorkflow('next-sync.yml');\ntest('x', () => {});\ntest('x', () => {});\n",
+    );
+    await Bun.write(`${dir}/scripts/other.test.ts`, "test('x', () => {});\n");
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'duplicate titles');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(path, "readWorkflow('next-sync.yml');\ntest('x', () => {});\n");
+    await Bun.write(`${dir}/scripts/other.test.ts`, '');
+    await Bun.write(`${dir}/.github/workflows/next-sync.yml`, 'name: changed\n');
+    const result = await vanishedTests(dir);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.findings).toHaveLength(1);
   });
 });
 
