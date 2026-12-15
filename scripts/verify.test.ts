@@ -76,8 +76,10 @@ describe('unit · the repo gate refuses a busy-box setup it cannot use safely', 
     '',
   ].join('\n');
 
-  test('an idle box is untouched: no env file means no findings', () => {
-    expect(gateServicesFindings('', OVERRIDE, new Set([5432]))).toEqual([]);
+  test('an idle box is untouched only when both files are absent', () => {
+    expect(gateServicesFindings('', OVERRIDE, new Set([5432]))[0]?.code).toBe(
+      'X_GATE_SERVICES_UNAVAILABLE',
+    );
     expect(gateServicesFindings('', '', new Set([5432]))).toEqual([]);
   });
 
@@ -113,6 +115,14 @@ describe('unit · the repo gate refuses a busy-box setup it cannot use safely', 
 
   test('a valid pair with all-free shifted ports is accepted', () => {
     expect(gateServicesFindings(ENV, OVERRIDE, new Set([5432, 16433]))).toEqual([]);
+  });
+
+  test('the worker environment uses the same pair read before preflight', async () => {
+    const source = await Bun.file(join(repoRoot(), 'scripts/verify.ts')).text();
+    const main = source.slice(source.indexOf('if (import.meta.main)'));
+    expect(main.match(/readGateServices\(root\)/g)).toHaveLength(1);
+    expect(main).toContain('gateServicesCheck(root, pair, remote)');
+    expect(main).toContain('...pair.env.matchAll(');
   });
 });
 

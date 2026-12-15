@@ -46,6 +46,7 @@ import type { Finding } from './lib/log';
 import { report, writeOut } from './lib/log';
 import { repoRoot } from './lib/run';
 import { REPO_GATE, readVerifyArgs, VERIFY_SUBCOMMANDS } from './lib/verify-args';
+import { REMOTE_PROJECT } from './remote-verify';
 import { HOST_CHECKS } from './verify-host-checks';
 
 // why: the names and fix this guard reports; the rules are the host-side gate-services contract.
@@ -64,7 +65,16 @@ export function gateServicesFindings(
   overrideSource: string,
   occupiedPorts: ReadonlySet<number>,
 ): readonly Finding[] {
-  if (env === '') return [];
+  if (env === '' && overrideSource === '') return [];
+  if (env === '') {
+    return [
+      {
+        code: GATE_SERVICES_CODE,
+        cause: `${GATE_SERVICES_OVERRIDE} exists but ${GATE_SERVICES_ENV} is missing`,
+        fix: GATE_SERVICES_FIX,
+      },
+    ];
+  }
   if (overrideSource === '') {
     return [
       {
@@ -119,12 +129,15 @@ export {
   tierBoundaries,
 } from './verify-host-checks';
 
-async function gateServicesCheck(root: string): Promise<readonly Finding[]> {
-  const pair = await readGateServices(root);
+async function gateServicesCheck(
+  root: string,
+  pair: { readonly env: string; readonly override: string },
+  remote: boolean,
+): Promise<readonly Finding[]> {
   const defaults = pair.env === '' && pair.override === '';
   const occupied = new Set(await loopbackListeners());
   try {
-    const project = defaults ? undefined : gateServicesProject(root);
+    const project = defaults ? undefined : remote ? REMOTE_PROJECT : gateServicesProject(root);
     const result = await exec(
       [
         'docker',
@@ -132,7 +145,9 @@ async function gateServicesCheck(root: string): Promise<readonly Finding[]> {
         ...(project === undefined ? [] : ['-p', project]),
         '-f',
         COMPOSE_FILE,
-        ...(defaults ? [] : ['-f', GATE_SERVICES_OVERRIDE]),
+        ...(defaults
+          ? []
+          : ['-f', remote ? 'docker/.remote-gate.override.yml' : GATE_SERVICES_OVERRIDE]),
         'ps',
         '--format',
         'json',
@@ -141,10 +156,24 @@ async function gateServicesCheck(root: string): Promise<readonly Finding[]> {
     );
     if (result.ok) {
       for (const row of jsonRows(result.stdout)) {
-        const labels = typeof row['Labels'] === 'string' ? row['Labels'].split(',') : [];
+        const id = row['ID'];
+        if (typeof id !== 'string' || id === '') continue;
+        const inspection = await exec(['docker', 'inspect', id], { cwd: root });
+        const container = inspection.ok ? jsonRows(inspection.stdout)[0] : undefined;
+        const config = container?.['Config'];
+        const labels =
+          typeof config === 'object' && config !== null && 'Labels' in config
+            ? config.Labels
+            : undefined;
+        const workingDir =
+          typeof labels === 'object' &&
+          labels !== null &&
+          'com.docker.compose.project.working_dir' in labels
+            ? labels['com.docker.compose.project.working_dir']
+            : undefined;
         if (
           (project !== undefined && row['Project'] !== project) ||
-          !labels.includes(`com.docker.compose.project.working_dir=${root}/docker`) ||
+          workingDir !== `${root}/docker` ||
           row['State'] !== 'running' ||
           row['Health'] !== 'healthy'
         )
@@ -239,7 +268,24 @@ if (import.meta.main) {
         gate.only.some((step) =>
           ['unit', 'contract', 'live', 'job', 'exercise', 'e2e'].includes(step),
         ));
-    const gateServices = needsServices ? await gateServicesCheck(root) : [];
+    let pair = needsServices ? await readGateServices(root) : { env: '', override: '' };
+    let remote = false;
+    if (needsServices && pair.env === '' && pair.override === '') {
+      const remoteEnv = Bun.file(`${root}/docker/.remote-gate.env`);
+      const remoteOverride = Bun.file(`${root}/docker/.remote-gate.override.yml`);
+      if (await remoteEnv.exists()) {
+        const env = await remoteEnv.text();
+        const entries = [...env.matchAll(/^(TEST_[A-Z0-9_]+)=(.*)$/gm)];
+        if (entries.length > 0 && entries.every((entry) => Bun.env[entry[1] ?? ''] === entry[2])) {
+          pair = {
+            env,
+            override: (await remoteOverride.exists()) ? await remoteOverride.text() : '',
+          };
+          remote = true;
+        }
+      }
+    }
+    const gateServices = needsServices ? await gateServicesCheck(root, pair, remote) : [];
     if (gateServices.length > 0) {
       report(
         {
@@ -252,7 +298,6 @@ if (import.meta.main) {
       );
       process.exit(1);
     }
-    const pair = needsServices ? await readGateServices(root) : { env: '', override: '' };
     const serviceEnv = Object.fromEntries(
       [...pair.env.matchAll(/^(TEST_[A-Z0-9_]+)=(.*)$/gm)].map((match) => [match[1], match[2]]),
     );

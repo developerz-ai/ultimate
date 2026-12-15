@@ -7,10 +7,14 @@ import { gateServicesProject } from './lib/gate-services-env';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 describe('CLI · shifted gate service ownership', () => {
-  test.each([true, false])(
-    'a listener owned by this checkout: %s',
-    async (owned) => {
-      const dir = await mkdtemp(join(tmpdir(), 'ultimate-verify-owner-'));
+  test.each([
+    [true, false],
+    [false, false],
+    [true, true],
+  ])(
+    'a listener owned by this checkout: %s, remote: %s',
+    async (owned, remote) => {
+      const dir = await mkdtemp(join(tmpdir(), 'ultimate,verify-owner-'));
       const listener = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
       try {
         await cp(join(repoRoot(), 'scripts'), join(dir, 'scripts'), { recursive: true });
@@ -19,22 +23,38 @@ describe('CLI · shifted gate service ownership', () => {
         await symlink(join(repoRoot(), 'node_modules'), join(dir, 'node_modules'), 'dir');
         const port = listener.port;
         await Bun.write(
-          join(dir, 'docker/gate-services.env'),
+          join(dir, remote ? 'docker/.remote-gate.env' : 'docker/gate-services.env'),
           `TEST_DATABASE_URL=postgres://u:p@127.0.0.1:${port}/db\n`,
         );
         await Bun.write(
-          join(dir, 'docker/.local-gate.override.yml'),
+          join(
+            dir,
+            remote ? 'docker/.remote-gate.override.yml' : 'docker/.local-gate.override.yml',
+          ),
           `services:\n  postgres:\n    ports: !override\n      - '127.0.0.1:${port}:5432'\n`,
         );
         const row = {
-          Project: gateServicesProject(dir),
+          ID: 'container-id',
+          Project: remote ? 'ultimate-remote-gate' : gateServicesProject(dir),
           Labels: `com.docker.compose.project.working_dir=${owned ? dir : `${dir}-foreign`}/docker`,
           State: 'running',
           Health: 'healthy',
           Publishers: [{ PublishedPort: port }],
         };
         const docker = join(dir, 'bin/docker');
-        await Bun.write(docker, `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(row)}'\n`);
+        const inspection = [
+          {
+            Config: {
+              Labels: {
+                'com.docker.compose.project.working_dir': `${owned ? dir : `${dir}-foreign`}/docker`,
+              },
+            },
+          },
+        ];
+        await Bun.write(
+          docker,
+          `#!/bin/sh\nif [ "$1" = inspect ]; then\n  printf '%s\\n' '${JSON.stringify(inspection)}'\nelse\n  printf '%s\\n' '${JSON.stringify(row)}'\nfi\n`,
+        );
         await chmod(docker, 0o755);
         const bun = join(dir, 'bin/bun');
         await Bun.write(bun, '#!/bin/sh\nexit 0\n');
@@ -43,7 +63,11 @@ describe('CLI · shifted gate service ownership', () => {
           [process.execPath, 'run', join(dir, 'scripts/verify.ts'), '--only', 'live', '--json'],
           {
             cwd: dir,
-            env: { ...Bun.env, PATH: `${join(dir, 'bin')}:${Bun.env['PATH'] ?? ''}` },
+            env: {
+              ...Bun.env,
+              ...(remote ? { TEST_DATABASE_URL: `postgres://u:p@127.0.0.1:${port}/db` } : {}),
+              PATH: `${join(dir, 'bin')}:${Bun.env['PATH'] ?? ''}`,
+            },
             stdout: 'pipe',
             stderr: 'pipe',
           },
