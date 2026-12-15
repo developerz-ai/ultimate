@@ -66,6 +66,7 @@ describe('the deadline a step runs under', () => {
     });
     // A cold probe can measure a factor past the ceiling; that is a measurement artifact, not a
     // machine that needs days. The deadline stays bounded and the number written is still carried.
+    expect(MAX_PACE_FACTOR).toBe(10);
     expect(stepDeadline('unit', [{ unit: 1_500_000 }], 1e9)).toEqual({
       ms: 1_500_000 * MAX_PACE_FACTOR,
       declaredMs: 1_500_000,

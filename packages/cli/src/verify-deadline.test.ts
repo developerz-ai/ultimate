@@ -75,6 +75,20 @@ describe('raceDeadline', () => {
     }
   });
 
+  test('an oversized initial deadline is clamped before arming the timer', async () => {
+    const timer = spyOn(globalThis, 'setTimeout');
+    try {
+      expect(await raceDeadline(Promise.resolve('finished'), 2 ** 33)).toEqual({
+        timedOut: false,
+        value: 'finished',
+      });
+      expect(timer).toHaveBeenCalledTimes(1);
+      expect(timer.mock.calls[0]?.[1]).toBe(2 ** 31 - 1);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
   test('an oversized wait credit is clamped to a finite timer, never an instant-fire spin', async () => {
     // A wait credit past setTimeout's 2^31-1 ceiling used to arm a timer that fired at once and
     // re-armed with the same oversized delay forever, with no verdict. Drive the first arm by hand,

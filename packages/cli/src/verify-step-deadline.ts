@@ -48,11 +48,11 @@ export const MAX_DEADLINE_MS = 2 ** 31 - 1;
 
 /**
  * The most a measured pace may stretch a step. A cold probe right after `tsc -b --clean` can read
- * tens of times a warmed one; at that factor a 25-minute unit deadline stretches past
- * `MAX_DEADLINE_MS` and the gate heartbeats for days with no verdict. Real CI runners are only a
- * handful of times slower than the reference (`verify-pace.ts`); anything past this is a measurement
- * artifact, not a machine that needs 24 days, so it is clamped here. The declared number is still
- * carried in the finding.
+ * tens of times a warmed one; at that factor a 25-minute unit deadline stretches to hours. A factor
+ * above roughly 1,432 would push it past `MAX_DEADLINE_MS`, leaving a verdict days away. Real CI
+ * runners are only a handful of times slower than the reference (`verify-pace.ts`); anything past
+ * this is a measurement artifact, so it is clamped here. The declared number is still carried in
+ * the finding.
  */
 export const MAX_PACE_FACTOR = 10;
 
