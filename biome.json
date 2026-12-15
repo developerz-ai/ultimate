@@ -12,6 +12,7 @@
       "!**/node_modules",
       "!**/dist",
       "!**/.ulsp",
+      "!**/.codegraph",
       "!**/build",
       "!**/out",
       "!**/coverage",
