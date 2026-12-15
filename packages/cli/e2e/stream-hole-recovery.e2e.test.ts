@@ -6,7 +6,7 @@
 //   bun test packages/cli/e2e/stream-hole-recovery.e2e.test.ts
 
 import { describe, expect, test } from 'bun:test';
-import { paced } from '@ultimat3/core/test-pace';
+import { tabPortOf } from '../../testing/src/cdp-ports';
 import {
   armBreak,
   cancelOf,
@@ -20,8 +20,22 @@ import {
   wire,
 } from './stream-hole-fixture';
 
-/** How long a negative claim watches Chrome for the load it says never comes. */
-const QUIET_MS = paced(300);
+/**
+ * A negative claim can have no event to await: count CDP round trips instead of sleeping. Every
+ * trip is one Chrome main-loop turn, so a load that a fixed sleep could miss gets a bounded number
+ * of ordered chances to land before the claim. Mirrors `untilRecorded` in `cdp-shot.e2e.test.ts`.
+ */
+const QUIET_ROUND_TRIPS = 12;
+const quiet = async (
+  tab: Parameters<typeof tabPortOf>[0],
+  observed: () => Promise<unknown>,
+): Promise<void> => {
+  const { connection, sessionId } = tabPortOf(tab, 'quiet window');
+  for (let left = QUIET_ROUND_TRIPS; left > 0; left -= 1) {
+    await connection.send('Runtime.evaluate', { expression: '0' }, sessionId);
+  }
+  await observed();
+};
 
 describe.skipIf(noBrowser)('stream · a soft visit when the page or the line moves on', () => {
   const run = useStreamHole();
@@ -134,16 +148,20 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
       await tab.pointerClick('#held');
       (await broken)();
-      // A load NOT started has no event to await: the claim is watched for a bounded window.
-      // real-clock: only Chrome, another process, could start that load.
-      await Bun.sleep(QUIET_MS);
-      expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      // A load NOT started has no event to await: give Chrome bounded turns to start one. Each
+      // round trip is ordered after the break and before the marker read, so a late full load
+      // cannot slip between the failure and the claim the way it could past a fixed sleep.
+      await quiet(tab, async () => {
+        expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      });
       wire.release();
       await tab.waitFor('document.title === "before"', 'the next page', WAIT_MS);
-      // real-clock: as above — the recovery that must not run once the next page took the tab.
-      await Bun.sleep(QUIET_MS);
-      expect(await tab.evaluate('location.pathname')).toBe('/before');
-      expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      // The recovery is a timer the router sets on the OLD document: it must not survive the
+      // new one. The same ordered turns let it fire if it did, before pathname is claimed.
+      await quiet(tab, async () => {
+        expect(await tab.evaluate('location.pathname')).toBe('/before');
+        expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      });
       closeHole();
     },
     TIMEOUT_MS,

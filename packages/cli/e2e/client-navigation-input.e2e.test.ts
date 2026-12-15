@@ -13,6 +13,7 @@ import {
   MARK,
   noBrowser,
   read,
+  recorded,
   requests,
   sameDocument,
   start,
@@ -27,6 +28,16 @@ import {
  * press is real browser input, not a synthetic `PointerEvent`, so the router's own `pointerdown`
  * handler still cancels any armed timer normally.
  */
+// A negative claim has no request to wait for. Ordered CDP round trips give Chrome main-loop turns
+// to fire a late hover-intent prefetch before the count, mirroring `untilRecorded` in
+// `cdp-shot.e2e.test.ts`. Each turn is bounded by the process, not by a fixed wall-clock sleep.
+const drainIntentWindow = async (): Promise<void> => {
+  const { connection, sessionId } = tabPortOf(currentTab(), 'fast-click quiet window');
+  for (let left = 12; left > 0; left -= 1) {
+    await connection.send('Runtime.evaluate', { expression: '0' }, sessionId);
+  }
+};
+
 const fastClick = async (selector: string): Promise<void> => {
   const tab = currentTab();
   const at = (await read(
@@ -86,10 +97,13 @@ describe.skipIf(noBrowser)('client navigation · real input', () => {
       requests.length = 0;
       await fastClick(link);
       await currentTab().waitFor(`document.title === ${JSON.stringify(title)}`, title);
-      // Past the 65 ms rest a hover would have needed, and the focus the press gave the link.
-      // real-clock: a request NOT sent has no event; only Chrome's intent timer could send one
-      await Bun.sleep(500);
-      expect(requests.filter((line) => line.startsWith(`GET ${path} `))).toHaveLength(1);
+      // The soft GET is the event that proves the click was counted. A late hover prefetch would
+      // reach the same log, so drain Chrome's task queue on ordered CDP turns before the count.
+      await recorded(`GET ${path} soft`);
+      await drainIntentWindow();
+      expect(requests.filter((line) => line.startsWith(`GET ${path} `))).toEqual([
+        `GET ${path} soft`,
+      ]);
       expect(await sameDocument()).toBe(true);
     },
     TIMEOUT_MS,
