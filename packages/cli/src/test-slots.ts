@@ -48,7 +48,7 @@ export interface LeaseInput {
   readonly available?: () => number;
 }
 
-/** Up to `want` workers for one batch, re-planned against live memory, sampled while they run. */
+/** Up to `want` workers for one batch; only non-exact, ledger-backed leases narrow against live memory. */
 export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | undefined =>
   env[SLOTS_ENV] === '0'
     ? undefined
@@ -64,7 +64,7 @@ export const machineLease = (env: HeavyEnv, input: LeaseInput): MachineLease | u
         // Live memory is read once admission is GRANTED, not before the queue: a batch narrowed
         // by a holder that has since exited would otherwise run narrow on a machine now free.
         const count =
-          input.exact === true
+          input.exact === true || lease.dir === undefined
             ? lease.count
             : liveWidth(lease.count, (input.available ?? liveAvailableBytes)(), perWorker);
         // Narrowed by live memory: shrink the reservation to the width it got, so a batch queued

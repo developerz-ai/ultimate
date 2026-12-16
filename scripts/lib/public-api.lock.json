@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "32.0.0",
+  "version": "32.0.1",
   "entries": {
     "@ultimat3/action": {
       "ACTION_ANSWER_COOKIE": {"hash":"0e5d26d4d453af41","shape":{"kind":"declaration","keyword":"const","head":"0e5d26d4"}},
@@ -1122,7 +1122,7 @@
       "ServiceIdentity": {"hash":"b5778ec9f2f376cf","shape":{"kind":"members","head":"127026fe","members":{"id":"1fb0a448","orgId":"?979e9397","scopes":"f8639a23"}}},
       "SessionCookieOptions": {"hash":"17dad1badc781f0e","shape":{"kind":"members","head":"c20a7f1c","members":{"maxAgeSeconds":"?5d7469a7","name":"?6c665e22"}}},
       "SessionEvent": {"hash":"38579524d6f6efd5","shape":{"kind":"declaration","keyword":"type","head":"38579524"}},
-      "SessionEventListener": {"hash":"729fc3868f05f8ed","shape":{"kind":"function","head":"0a8f5ee1","params":["cd108bde"],"returns":"54e48ac8"}},
+      "SessionEventListener": {"hash":"00969a6ad2be28ff","shape":{"kind":"function","head":"0a8f5ee1","params":["cd108bde","?f7879eea"],"returns":"54e48ac8"}},
       "SessionExpiry": {"hash":"a322ba11a7ef69e7","shape":{"kind":"members","head":"893783cf","members":{"absoluteExpired":"a001763a","idleExpired":"a001763a"}}},
       "SessionPatch": {"hash":"647efc3f99022230","shape":{"kind":"members","head":"1054ba51","members":{"ip":"?979e9397","lastSeenAt":"?601f9f24","mfaSatisfied":"?f4af6dab","userAgent":"?979e9397"}}},
       "SessionPolicy": {"hash":"cff2e08889d4b442","shape":{"kind":"members","head":"725c52f1","members":{"absoluteTtlMs":"4e57c805","cookieName":"1fb0a448","idleSlideMs":"?5d7469a7","idleTtlMs":"4e57c805","rotateOnPrivilegeChange":"a001763a"}}},
@@ -5225,7 +5225,7 @@
       "TestRun": {"hash":"4f422a23897203b1","shape":{"kind":"members","head":"e5139a10","members":{"durationMs":"4e57c805","failed":"4e57c805","failures":"cd15d1ec","passed":"4e57c805","skipped":"4e57c805"}}},
       "ToolArgs": {"hash":"49637a2adffa7650","shape":{"kind":"declaration","keyword":"type","head":"49637a2a"}},
       "ToolListEntry": {"hash":"b846800fd841cd07","shape":{"kind":"members","head":"465b8f58","members":{"annotations":"?ba1a108e","description":"1fb0a448","inputSchema":"cc0cb307","name":"1fb0a448","outputSchema":"?cc0cb307","title":"?1fb0a448"}}},
-      "ToolRegistry": {"hash":"80ff378243e7fe4c","shape":{"kind":"class","head":"6fdab960","members":{"get":"e46c1529","list":"8eac729a","names":"83699235","register":"521a1c99","registerAll":"c33da7f4","resolve":"5088ead8","verbClass":"25882679"},"ctor":["?473287f8"]}},
+      "ToolRegistry": {"hash":"81cdb9ef57543b4b","shape":{"kind":"class","head":"6fdab960","members":{"get":"e46c1529","list":"8eac729a","names":"83699235","register":"521a1c99","registerAll":"c33da7f4","resolve":"5088ead8","tenantArg":"428cd4e2","verbClass":"25882679"},"ctor":["?473287f8"]}},
       "ToolResolution": {"hash":"7166d1e964295d29","shape":{"kind":"declaration","keyword":"type","head":"7166d1e9"}},
       "UI_INSPECT_LIMITS": {"hash":"10680552f7c294a1","shape":{"kind":"value","head":"030611fa","members":{"attrs":"b4962452","bytes":"4e57c805","matches":"b0c78a98","selectors":"b4962452","styles":"743257ee","textChars":"165743ad"}}},
       "UI_INTERACT_LIMITS": {"hash":"24e56bf08059b0aa","shape":{"kind":"value","head":"a10e5f40","members":{"steps":"f529c785","textChars":"bab9ef6b","waitMs":"80604ea3"}}},
@@ -8075,6 +8075,7 @@
       "pressKey": {"hash":"155901445b6cea7b","shape":{"kind":"function","head":"ec1c2423","params":["9d229134","473287f8"],"returns":"3671a0c1"}},
       "property": {"hash":"2db8b501faa8e2ac","shape":{"kind":"function","head":"96306c02","params":["ce848d47","a73231a9","?df15903a"],"returns":"445be54d"}},
       "raceActions": {"hash":"316ccf6ce27a1c17","shape":{"kind":"function","head":"bcf42e53","params":["311c9580","3ce8800a"],"returns":"a039dc2a"}},
+      "realPerformanceNow": {"hash":"34b95d589392123d","shape":{"kind":"function","head":"1893952c","params":[],"returns":"12886f9d"}},
       "recordSteps": {"hash":"b75490c203595591","shape":{"kind":"function","head":"bec9bcb5","params":["b23a6a84","?b23a6a84"],"returns":"5e8f3402"}},
       "registerFrameworkFixtures": {"hash":"faa88a6c3fffa1f9","shape":{"kind":"function","head":"6855c110","params":[],"returns":"445be54d"}},
       "releasePluginsAfterIsolatedFile": {"hash":"36f134acf5d4b20b","shape":{"kind":"function","head":"bf0011db","params":["?e4c11486","?cd5b3c63","?{clearAll=1563397b}"],"returns":"bf84d3d6"}},
