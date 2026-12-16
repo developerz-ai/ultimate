@@ -163,10 +163,30 @@ describe('unit · x new · x db gen is the only writer of packages/db/migrations
   });
 
   test('a path of many separators splits in linear time', () => {
-    const started = performance.now();
-    expect(appNamePath(`${'/'.repeat(50_000)}a`)).toEqual({ parent: '/', base: 'a' });
-    expect(appNamePath(`a${'/\\'.repeat(25_000)}b//`)).toEqual({ parent: 'a', base: 'b' });
-    expect(performance.now() - started).toBeLessThan(50);
+    // Count slices and reject the legacy regex separately: the regex engine's internal retries
+    // do not call JavaScript's slice, even when a reverse walk follows the regex.
+    const nativeSlice = String.prototype.slice;
+    const nativeReplace = String.prototype.replace;
+    let slices = 0;
+    const replacements: string[] = [];
+    String.prototype.slice = function (this: string, ...args: Parameters<string['slice']>) {
+      slices += 1;
+      return nativeSlice.apply(this, args);
+    };
+    String.prototype.replace = function (this: string, search, replacement) {
+      if (search instanceof RegExp) replacements.push(search.source);
+      return Reflect.apply(nativeReplace, this, [search, replacement]);
+    };
+    try {
+      expect(appNamePath(`${'/'.repeat(50_000)}a`)).toEqual({ parent: '/', base: 'a' });
+      expect(appNamePath(`a${'/\\'.repeat(25_000)}b//`)).toEqual({ parent: 'a', base: 'b' });
+      // A constant number of slices per call, independent of the separator-run length.
+      expect(slices).toBe(6);
+      expect(replacements).not.toContain(/[\\/]+$/.source);
+    } finally {
+      String.prototype.slice = nativeSlice;
+      String.prototype.replace = nativeReplace;
+    }
   }, 30_000);
 
   test('its next-steps summary is the ONE first run the scaffold documents', async () => {

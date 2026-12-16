@@ -7,12 +7,14 @@
 //
 //   bun test packages/cli/e2e/client-navigation-input.e2e.test.ts
 import { describe, expect, test } from 'bun:test';
+import { NAVIGATION_PREFETCH_DELAY_MS } from '../../render/src/navigation-rules';
 import { tabPortOf } from '../../testing/src/cdp-ports';
 import {
   currentTab,
   MARK,
   noBrowser,
   read,
+  recorded,
   requests,
   sameDocument,
   start,
@@ -83,13 +85,29 @@ describe.skipIf(noBrowser)('client navigation · real input', () => {
     async (_name, link, path, title) => {
       await start('/a');
       await read(MARK);
+      // Track fetch settlement as well as the timer: a dispatched request is not yet recorded by
+      // the server, and CDP round trips alone need not last through the hover-intent deadline.
+      await read(`(() => {
+        const fetch = window.fetch;
+        window.__inputFetches = [];
+        window.fetch = (...args) => {
+          const pending = fetch(...args);
+          window.__inputFetches.push(pending);
+          return pending;
+        };
+      })()`);
       requests.length = 0;
       await fastClick(link);
       await currentTab().waitFor(`document.title === ${JSON.stringify(title)}`, title);
-      // Past the 65 ms rest a hover would have needed, and the focus the press gave the link.
-      // real-clock: a request NOT sent has no event; only Chrome's intent timer could send one
-      await Bun.sleep(500);
-      expect(requests.filter((line) => line.startsWith(`GET ${path} `))).toHaveLength(1);
+      // The timer is armed after the input, so its deadline follows the 65 ms intent deadline.
+      // Await every fetch started by then before inspecting the server's request log.
+      await recorded(`GET ${path} soft`);
+      await read(
+        `new Promise((resolve) => setTimeout(resolve, ${NAVIGATION_PREFETCH_DELAY_MS})).then(() => Promise.all(window.__inputFetches))`,
+      );
+      expect(requests.filter((line) => line.startsWith(`GET ${path} `))).toEqual([
+        `GET ${path} soft`,
+      ]);
       expect(await sameDocument()).toBe(true);
     },
     TIMEOUT_MS,
