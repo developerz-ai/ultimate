@@ -143,7 +143,7 @@ Every scaffolded app therefore ships, on day one:
 
 | Need | How it is met | Why not the obvious alternative |
 |---|---|---|
-| Read the codebase structurally | CodeGraph index + its MCP server | grep answers text questions, not "who calls this" |
+| Read the codebase structurally | the `ulsp` MCP server (it indexes on first use) | grep answers text questions, not "who calls this" |
 | Query production data | the DB MCP gateway — read-only by default, SSO identity, synchronous audit, row caps | a `DATABASE_URL` on a laptop; or a framework `console` command, which would be a second unaudited door |
 | See what is actually broken in prod | the error monitor's MCP — errors are a **work queue**, not a dashboard | reading logs by hand |
 | Drive its own app | the app's own MCP server, already scaffolded (`ai.mcp.expose`), with **the same policy objects** as HTTP | a second authz path |

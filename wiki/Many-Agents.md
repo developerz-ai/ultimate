@@ -105,6 +105,8 @@ The compose project is the `name:` in `docker/docker-compose.test.yml`. An app `
 
 `x clean --services` stops this checkout's stack, keeps one another living checkout started, and lists every other test stack on the machine with its stop command, marking those whose checkout is gone. It stops nothing else.
 
+On a shared box where another run already owns the fixed ports, `bun run setup` writes a unique-project compose override (`docker/.local-gate.override.yml`) and shifted `TEST_*` values (`docker/gate-services.env`), then prints the compose `up -d --wait` command for that unique project with the override, and the unchanged `bun run verify` command, to run in sequence. Both files are per-box and gitignored. Setup never starts, stops, recreates or reconfigures another project's containers, and never uses its data. `bun run verify` keeps its unchanged command: it reads the generated env and refuses a missing override or a port another project now holds. An idle box gets no generated files, no extra commands, and the same live hint and dependency list as before (`As of 2026-12`).
+
 ## Switches
 
 | Variable | Effect |
