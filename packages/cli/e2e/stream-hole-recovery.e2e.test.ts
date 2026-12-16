@@ -20,23 +20,6 @@ import {
   wire,
 } from './stream-hole-fixture';
 
-/**
- * A negative claim can have no event to await: count CDP round trips instead of sleeping. Every
- * trip is one Chrome main-loop turn, so a load that a fixed sleep could miss gets a bounded number
- * of ordered chances to land before the claim. Mirrors `untilRecorded` in `cdp-shot.e2e.test.ts`.
- */
-const QUIET_ROUND_TRIPS = 12;
-const quiet = async (
-  tab: Parameters<typeof tabPortOf>[0],
-  observed: () => Promise<unknown>,
-): Promise<void> => {
-  const { connection, sessionId } = tabPortOf(tab, 'quiet window');
-  for (let left = QUIET_ROUND_TRIPS; left > 0; left -= 1) {
-    await connection.send('Runtime.evaluate', { expression: '0' }, sessionId);
-  }
-  await observed();
-};
-
 describe.skipIf(noBrowser)('stream · a soft visit when the page or the line moves on', () => {
   const run = useStreamHole();
 
@@ -156,12 +139,25 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
             return result;
           });
         };
+        const removeAttribute = Element.prototype.removeAttribute;
+        Element.prototype.removeAttribute = function (name) {
+          const result = removeAttribute.call(this, name);
+          if (this === document.documentElement && name === 'data-x-navigating' && document.title === 'before') {
+            window.__nextSettled = true;
+          }
+          return result;
+        };
       })()`);
       wire.breakNext = true;
       const broken = armBreak();
       await tab.pointerClick('#go-broken-plain');
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
       let release = wire.release;
+      const { connection, sessionId } = tabPortOf(tab, 'stream recovery');
+      const requested: string[] = [];
+      const unlisten = connection.on('Page.frameRequestedNavigation', (event, session) => {
+        if (session === sessionId && typeof event['url'] === 'string') requested.push(event['url']);
+      });
       let markHeld = (): void => undefined;
       const heldRequested = new Promise<void>((resolve) => {
         markHeld = resolve;
@@ -184,9 +180,7 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
           'the router to handle the broken stream',
           WAIT_MS,
         );
-        await quiet(tab, async () => {
-          expect(await tab.evaluate('window.__kept')).toBe('same-document');
-        });
+        expect(await tab.evaluate('window.__kept')).toBe('same-document');
       } finally {
         Object.defineProperty(wire, 'release', {
           configurable: true,
@@ -195,13 +189,13 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
         });
         release();
       }
-      await tab.waitFor('document.title === "before"', 'the next page', WAIT_MS);
-      // The recovery is a timer the router sets on the OLD document: it must not survive the
-      // new one. The same ordered turns let it fire if it did, before pathname is claimed.
-      await quiet(tab, async () => {
-        expect(await tab.evaluate('location.pathname')).toBe('/before');
-        expect(await tab.evaluate('window.__kept')).toBe('same-document');
-      });
+      // The router removes this attribute immediately before invoking deferred recovery, in the
+      // same task. A later evaluation therefore observes the recovery decision, not just the swap.
+      await tab.waitFor('window.__nextSettled === true', 'the next visit to settle', WAIT_MS);
+      expect(await tab.evaluate('location.pathname')).toBe('/before');
+      expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      expect(requested).toEqual([]);
+      unlisten();
       closeHole();
     },
     TIMEOUT_MS,
