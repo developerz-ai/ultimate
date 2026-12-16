@@ -81,7 +81,7 @@ function unavailable(tool: string, servers: ReadonlySet<string>): string | undef
 describe('every tool the harness names exists', () => {
   test('the check refuses an unwired MCP server and an invented tool', () => {
     const servers = new Set(['ultimate-dev']);
-    expect(unavailable('mcp__codegraph__codegraph_explore', servers)).toContain('codegraph');
+    expect(unavailable('mcp__ulsp__explore', servers)).toContain('ulsp');
     expect(unavailable('Teleport', servers)).toContain('no Claude Code tool');
     expect(unavailable('mcp__ultimate-dev__*', servers)).toBeUndefined();
   });

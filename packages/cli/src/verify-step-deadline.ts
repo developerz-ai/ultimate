@@ -47,6 +47,16 @@ export type StepDeadline = {
 export const MAX_DEADLINE_MS = 2 ** 31 - 1;
 
 /**
+ * The most a measured pace may stretch a step. A cold probe right after `tsc -b --clean` can read
+ * tens of times a warmed one; at that factor a 25-minute unit deadline stretches to hours. A factor
+ * above roughly 1,432 would push it past `MAX_DEADLINE_MS`, leaving a verdict days away. Real CI
+ * runners are only a handful of times slower than the reference (`verify-pace.ts`); anything past
+ * this is a measurement artifact, so it is clamped here. The declared number is still carried in
+ * the finding.
+ */
+export const MAX_PACE_FACTOR = 10;
+
+/**
  * The caller's override, then the floor file's, then the step class's declared number — whichever
  * answers, at this machine's pace `factor`. A repo's number is measured where its gate runs at pace
  * 1, as the declared ones are: on a box twice as slow, taken as written, the same honest unit run
@@ -59,7 +69,8 @@ export const stepDeadline = (
 ): StepDeadline => {
   const named = overrides.find((table) => table !== undefined && Object.hasOwn(table, step));
   const declaredMs = named?.[step] ?? defaultStepTimeoutMs(step);
-  const pace = Number.isFinite(factor) && factor > 1 ? factor : 1;
+  const measured = Number.isFinite(factor) && factor > 1 ? factor : 1;
+  const pace = Math.min(measured, MAX_PACE_FACTOR);
   const paced = pace === 1 ? declaredMs : Math.round(declaredMs * pace);
   return {
     ms: Math.min(paced, MAX_DEADLINE_MS),
