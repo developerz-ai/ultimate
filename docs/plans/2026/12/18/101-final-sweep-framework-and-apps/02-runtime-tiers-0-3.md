@@ -37,6 +37,6 @@
 - `bun test ./packages/jobs/src/limiter-gate.test.ts`, `webhook-schemes.test.ts` (vectors from the standard-webhooks spec), `webhook-ledger.live.test.ts`.
 
 ## Done when
-- A worker on defaults with concurrency 8 opens ≤ 11 connections and never logs `X_DB_POOL_EXHAUSTED` under `bun test ./packages/jobs/src/worker-pool.live.test.ts` (new: 8 jobs each holding a connection until released, while announce, heartbeat and outbox claim are forced to run concurrently through a barrier — all three must get a connection).
+- A worker on defaults with concurrency 8 opens ≤ 11 connections and never logs `X_DB_POOL_EXHAUSTED` under `bun test ./packages/jobs/src/worker-pool.live.test.ts` (new: 8 jobs each holding a connection until released, while announce, heartbeat and outbox claim are forced to run concurrently through a barrier — each of the three holds its checkout until all three have acquired one, and all three acquire within 2 s while the 8 job connections are held).
 - `ui`/`i18n` importable in a browser-only bundle with no shim.
 - `bun run verify` green.

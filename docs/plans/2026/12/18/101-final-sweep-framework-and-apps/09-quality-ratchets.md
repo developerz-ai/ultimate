@@ -17,7 +17,7 @@
 4. Scripts coverage: move each script's `import.meta.main` body into a tested `run(argv)`.
 
 ## Tests
-- `bun run filesize`, `bun run coverage`, per completed attempt, `gh api repos/{owner}/{repo}/actions/runs/<id>/attempts/<n>` → `run_started_at` to the latest job's `completed_at` (never `createdAt`→`updatedAt`: a re-run an hour later inflates it).
+- `bun run filesize`, `bun run coverage`, per completed attempt, `run_started_at` from `gh api repos/{owner}/{repo}/actions/runs/<id>/attempts/<n>` to the latest `completed_at` in `gh api repos/{owner}/{repo}/actions/runs/<id>/attempts/<n>/jobs --jq '[.jobs[].completed_at]|max'` (never `createdAt`→`updatedAt`: a re-run an hour later inflates it).
 
 ## Done when
 - `bun run scripts/finished.ts --check` row `tests-deterministic` green.
