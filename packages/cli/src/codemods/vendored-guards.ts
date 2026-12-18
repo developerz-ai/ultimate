@@ -11,6 +11,7 @@ import {
   type ShippedSeverity,
   vendoredPath,
 } from '../guards-built-in';
+import { SHIPPED_ALLOW_FIELD } from '../guards-built-in-allow';
 import { guardFormHash, sameText, shippedFormSeverity } from '../guards-vendored';
 import { RELEASED_GUARD_TEST_FORMS } from '../templates/guard-released-forms';
 import {
@@ -165,7 +166,17 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
     const severity = Object.fromEntries(sorted);
     await app.write(
       SHIPPED_GUARD_CONFIG,
-      `${JSON.stringify({ [SHIPPED_SEVERITY_FIELD]: severity }, null, 2)}\n`,
+      // The rows this run owns are the severities; an `allow` the app wrote rides through whole.
+      `${JSON.stringify(
+        {
+          [SHIPPED_SEVERITY_FIELD]: severity,
+          ...(Object.keys(parsed?.allow ?? {}).length === 0
+            ? {}
+            : { [SHIPPED_ALLOW_FIELD]: parsed?.allow }),
+        },
+        null,
+        2,
+      )}\n`,
     );
     changed.push(SHIPPED_GUARD_CONFIG);
   }

@@ -21,12 +21,10 @@ import {
   BUILD_STATS_FILE,
   BUILD_STATS_RULES,
   checkBudgets,
-  FRAMEWORK_INLINE_SCRIPTS,
-  FRAMEWORK_SCRIPTS,
-  measureDocumentJs,
   readBuildStats,
   writeBuildStats,
 } from './budgets';
+import { FRAMEWORK_INLINE_SCRIPTS, FRAMEWORK_SCRIPTS, measureDocumentJs } from './budgets-measure';
 import { processRoot } from './process-root-fixture';
 import type { StaticReport } from './static-report';
 import { staticReportData } from './static-report';
@@ -334,6 +332,20 @@ describe('unit · writeBuildStats is what makes X_BUDGET_UNMEASURED reachable', 
       routes: [{ path: '/', jsBytes: 42 }],
       measuredBy: BUILD_STATS_RULES,
     });
+  });
+
+  // Stamped by the one writer, so `prerender.ts` and any other caller record the framework the
+  // build measured: without it an upgrade alone never reads as `framework-changed`.
+  test('records the installed @ultimat3 packages the build ran on', async () => {
+    const root = processRoot(
+      join(tmpdir(), `x-budget-framework-${Bun.hash(`${import.meta.path}fw`).toString(16)}`),
+    );
+    await Bun.write(
+      join(root, 'node_modules', '@ultimat3', 'core', 'package.json'),
+      JSON.stringify({ name: '@ultimat3/core', version: '32.0.1' }),
+    );
+    await writeBuildStats(root, { routes: [] });
+    expect((await readBuildStats(root))?.frameworkVersions).toBe('@ultimat3/core@32.0.1');
   });
 
   // `examples/dummy` charged `/` 250 B for `/x-sw-register.js` — a script `FRAMEWORK_SCRIPTS`

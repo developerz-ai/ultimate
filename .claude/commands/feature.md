@@ -27,7 +27,7 @@ Never two PRs open, never a stack, never waves piling up uncommitted. **Tier ord
 
 **Splitting.** (1) By package, when each half builds alone: gate the first commit alone, merge, cherry-pick the second onto the new `main`, gate again; a shared file splits by hunk. (2) By slice: brief an oversized slice as two PRs. (3) **Never split a package whose halves depend on each other both ways** — one PR, say why, and replace the review CodeRabbit refuses above 150 files: `bug-hunter` (two passes by area), `concurrency-auditor`, `security-auditor`, every confirmed finding fixed and listed in the body.
 
-**Reviews.** Wait for each review bot, bounded ~15 min past CI green; fix or answer every finding, resolve its thread. One that never posts (`developerz.ai review`) is named in the body. CodeRabbit on a non-`main` base: comment `@coderabbitai review`. A change to `http`, `auth`, `jobs`, `realtime`, `action`, core's client path or the release workflow gets `security-auditor` + `concurrency-auditor` before opening.
+**Reviews.** Wait for each review bot, bounded ~15 min past CI green; fix or answer every finding, resolve its thread. One that never posts is named in the body, then `pr-ready.ts <n> --without-review`. CodeRabbit on a non-`main` base: comment `@coderabbitai review`. A change to `http`, `auth`, `jobs`, `realtime`, `action`, core's client path or the release workflow gets `security-auditor` + `concurrency-auditor` before opening.
 
 ## Work as a hive mind, in one checkout
 
@@ -46,7 +46,7 @@ Hive for **search** (a broad sweep wanting conclusions) or **scale** (path-separ
 |---|---|---|
 | lint | `bunx @biomejs/biome check <its files>` | `bun run lint` |
 | tests | `bun test ./packages/<pkg>/src/<file>.test.ts`, `-t '<name>'` only with a path — always the `./` | part of `verify` |
-| typecheck | once when done: `bun run typecheck` | part of `verify` |
+| typecheck, preflight | once when done: `bun run typecheck`, `bun run preflight <its paths>` | part of `verify` |
 | boundaries | only if it added a cross-package import: `bun run boundaries` | part of `verify` |
 | manifest | never | `bun run manifest`, once, after every agent is done |
 | the gate | never | `bun run verify`, in the background |
@@ -75,7 +75,7 @@ Hive for **search** (a broad sweep wanting conclusions) or **scale** (path-separ
 6. **Track in GitHub issues.** `gh issue list --search "<area>" --state all` before creating one; wire each PR with `Fixes #NNN`.
 7. **Build.** Branch while the tree is clean: `git fetch origin && git status --short`, then `git checkout -b <feat|fix|refactor|docs|test>/<slug>`. Fix slice boundaries before launching anyone; two agents that must edit one file are one slice. A cross-package change lands **lowest tier first**, with its first real caller. Small feature → one agent.
 8. **Verify.** `bun run verify`, once, in the background. Never narrow it, disable a rule or loosen a flag to pass. A public export moves its `README.md` + package `CLAUDE.md`; a code lands in `wiki/Error-Codes.md` (`bun run new-error-code`); a flag in `wiki/CLI-Reference.md`; a primitive usage in `examples/dummy/`. Touching client-reachable code, a budget or a tracked app: `bun run scripts/reference-app-gate.ts` and each touched app's `bun run x -- manifest --cwd <app>`.
-9. **Commit & merge.** After every agent finishes. Sweep leftovers first: probes at the root, debug logging, stray `dist/`/`.tsbuildinfo`. `git add <this slice's paths>` (never `-A`), read `git status --short`, commit, push. **Main moves under you**: `git fetch`, intersect main's changed files with yours, three-way merge a real overlap (`git merge-file -p ours base theirs`) — never take one side wholesale. Merge with `gh pr merge --squash` once CI is green on the **head commit** and every review is addressed. `claudetm merge-pr <pr>` is an optional internal tool; one PR in flight. **0 registered checks reads as "pass"** — wait for a plausible count with nothing pending.
+9. **Commit & merge.** After every agent finishes. Sweep leftovers first: probes at the root, debug logging, stray `dist/`/`.tsbuildinfo`. `git add <this slice's paths>` (never `-A`), read `git status --short`, commit, push. **Main moves under you**: `git fetch`, intersect main's changed files with yours, three-way merge a real overlap (`git merge-file -p ours base theirs`) — never take one side wholesale. **Merge only on a green `bun run scripts/pr-ready.ts <n>`** — every PR, docs and plans included; then `gh pr merge --squash`. It reads the head commit's every check (none yet is not a pass), each review bot's latest verdict on that commit and every unresolved inline thread. `gh pr checks --required` is not the verdict: it lists the 2 branch-protection checks (#1765 merged over 18 findings).
 10. **Release + close.** Only when asked or for a confirmed security advisory; else `bun run scripts/release-due.ts --json` decides weekly. [`PUBLISHING.md`](../../PUBLISHING.md): `bun run scripts/release.ts --bump <major|minor|patch>` on a branch; the `chore: release X.Y.Z` PR merged on green CI **is** the release (`release-tag.yml` tags, dispatches `release.yml`; never tag by hand); wait for `gh run list --workflow release.yml --limit 1`; `bun run scripts/registry-audit.ts --json` must answer *N/N publishable packages on npm at X.Y.Z, every one attested* — quote it. Confirm each `Fixes #NNN` closed.
 
 ## Reach: credentials are reach, the ask is the authorisation
@@ -107,7 +107,7 @@ Never `npm publish` from a laptop: provenance comes only from `release.yml`.
 - **Commands that never prompt**: absolute paths, `git -C <repo>`, `bun run x -- <cmd> --cwd <app>`; a `cd` in a compound command can prompt and stall an unattended run.
 - **Where run files go — the one rule.** Anything that must survive the run (worker rules, briefs, a pinned Bun, logs, PR bodies, probes): `node_modules/.cache/<run>/` — inside the checkout, git-ignored, never cleaned. Anything that must not see this repository's config (a scaffolded app, a `git archive` export): the session scratchpad, treated as disposable. Never a tracked path, never the repo root.
 - **Toolchain parity**: a sweep that moves the Bun pin runs every gate on that release (checked against `SHASUMS256.txt`, on `PATH`).
-- **Background jobs**: run the gate itself with `run_in_background`; `pkill -f <pattern>` kills its own shell. A PR waiter waits for the head commit's run before counting checks.
+- **Background jobs**: run the gate itself with `run_in_background`; `pkill -f <pattern>` kills its own shell.
 - **Which command gates what**: the root is `bun run verify [--only <steps>]`; one app is `bun run x -- verify --cwd <app>` — the app-shaped steps the root skips run there.
 - **A budget overrun is attributed before it is raised**: compare whole-chunk bytes (`.x/build-stats.json`) against a `git archive origin/main` build; raise by the measured number (`bun run budget-raises`).
 - **A live red is checked against the ports first**: a foreign service on a test port silently breaks the compose bind — `docker port <container>`.
@@ -115,7 +115,7 @@ Never `npm publish` from a laptop: provenance comes only from `release.yml`.
 - **Other repos are not this one**: there, work in a git worktree, never on the owner's checkout.
 - **The hooks** (`.claude/hooks/`, wired locally): `guard-destructive-git.sh` refuses discarding uncommitted work in a checkout of this repository; `guard-test-path.ts` refuses a `bun test` path without its leading `./`; `guard-unbounded-wait.ts` refuses a `while`/`until … sleep` loop with no `timeout`, clock or counter; `after-edit.ts` formats the edited file (+ `boundaries` for a package file); `stop-drift.ts` blocks one stop over a stale manifest or schema dump; `snapshot-tree.sh` commits the tree to `refs/snapshots/<epoch>` every 5 min when tracked files changed (never for a read-only agent). Restore: `git show --stat <ref>`, `git checkout <ref> -- <path>`; prune after merge: `.claude/hooks/snapshot-tree.sh --prune`. After any audit, re-check `git status` against the roster.
 - **Fix, never pin, what a tightened guard surfaces**; a pin is for a site that cannot change, with its reason. **A flake is proved**: re-run alone 3×, said in the PR body.
-- **CodeRabbit's stale verdict**: with CI green on the head commit and zero unresolved threads, dismiss that one stale `CHANGES_REQUESTED` with its reason (`gh api -X PUT repos/{owner}/{repo}/pulls/<n>/reviews/<id>/dismissals -f message='…' -f event=DISMISS`), then `gh pr merge --squash`. Never `--admin` without the user's words.
+- **CodeRabbit's stale verdict**: when `pr-ready` names only that `CHANGES_REQUESTED`, dismiss it with its reason (`gh api -X PUT repos/{owner}/{repo}/pulls/<n>/reviews/<id>/dismissals -f message='…' -f event=DISMISS`) and re-run it. Never `--admin` without the user's words.
 
 ## Output
 

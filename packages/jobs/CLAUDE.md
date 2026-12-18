@@ -11,7 +11,7 @@ any rule with no `†` and no other named long form is at [`docs/history/jobs.md
   (`execute.ts`), `currentTx` (`events-pg.ts`), `refuseAbandoned` (`outbox.ts`) and
   `withTransaction` (`consumer-loop.ts`: a batch and its cursor commit together) — a client is
   taken from it in ONE place, the ambient `db()`. Never `render`, `ui`. `http` only from
-  `webhook-receiver*.ts` (`Route`/`Bucket`, `DEFAULT_WEBHOOK_BODY_LIMIT`, `HttpError`,
+  `webhook-receiver*.ts`/`-scheme*.ts` (`Route`/`Bucket`, `DEFAULT_WEBHOOK_BODY_LIMIT`, `HttpError`,
   `jsonResponse`).
 - Consumers: `action` (`<job>.enqueue`, via the ambient jobs facade), `cli`, `mcp`, `admin`.
 - **Installers are on `@ultimat3/jobs/adapter`, never the `.` barrel** (`adapter.test.ts`):
@@ -181,7 +181,8 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 - **`cronJob()`**: `job()` + `task()` from one declaration, `.schedule` named `<name>.schedule`;
   `name` required (the scheduler keys the task by it), `input` only with `payload`.
 - **`webhook()`**: ONE event to ONE endpoint; core's wire format; tenant from the input, else
-  terminal `X_JOB_TENANT_MISMATCH`. †
+  terminal `X_JOB_TENANT_MISMATCH`. † Ledger key, conditional disable, nested `withLimiter`:
+  [`jobs-webhooks-limiter.md`](../../docs/history/jobs-webhooks-limiter.md).
 
 ## Files
 
@@ -216,7 +217,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `driver-pg.ts` | default driver, and `postgresLeader` |
 | `driver-pg-ddl.ts` | `SQL_JOBS_TABLE` (the ONE install), `JOBS_TABLE_STORAGE` (fillfactor 80), the hot tables' autovacuum as `tableStorage()` in `JOBS_STORAGE` |
 | `driver-pg-rows.ts` | a Postgres row → a wire record: `JobRow`/`StepRow`/`BackfillRow` and their mappings |
-| `driver-memory.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled`, told beside the claim pass (`burialTeller`) and started only inside its debt's grace |
+| `driver-memory.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled` (`burialTeller`) |
 | `retry.ts` / `retry-default.ts` | the dead-letter decision over core's `backoffDelay`; the app's default (`jobs.maxAttempts`/`backoff`), resolved when `handle.retry` is READ |
 | `retry-classification.ts` | the other half: what the thrown error says, and the stop reason |
 | `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` (a v30 boolean names its mapping) |
@@ -242,7 +243,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `scheduler-known.ts` / `scheduler-dispatch.ts` | what the leader remembers of each watermark (an idle round reads nothing, a cold one ONE `watermarks` read); one occurrence fired |
 | `limits.ts` / `limiter*.ts` | per-process caps; `limiter()`: a named fleet budget |
 | `events.ts` / `-cursor.ts` | memory bus; the wait cursor, both buses |
-| `inspect.ts` | `--json` introspection; `operatorInput`: `[redacted]` whole with no handle, else `redactInput(maskSensitive(…))` |
+| `inspect.ts` | `--json` introspection; `operatorInput`'s redaction |
 | `inspect-operator.ts` | the verbs `x jobs` binds: remove, promote, pause, resume, resolve-step |
 | `inspect-unsupported.ts` | `requireIntrospection`: every verb's guard, `X_JOB_INTROSPECTION_UNSUPPORTED` (redis ships no `introspect`) |
 | `job-status*.ts` | `jobStatusFor`/`cancelJobFor`; `JobDriver.tenantJobs`, tenant-fenced, per driver |
@@ -278,6 +279,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `reindex.ts` | `reindex()`: a `backfill()` into the `searchIndex` port via `searchDocumentOf` |
 | `partitions.ts` | `partitions()` + `.schedule`: db's `partitionMaintenance` per partitioned entity, job clock; `isPartitionsJob` (by identity — a `cronJob()` has the same shape) |
 | `webhook-receiver.ts` / `-route.ts` / `-types.ts` / `-errors.ts` | `webhookReceiver()` and `webhookReceiverRoutes`; the route; `ReceivedEvent`, `WebhookInbound`; its three refusals |
+| `webhook-scheme*.ts` | the `verify` helpers |
 
 Commands: `bun test ./packages/jobs/` · `bun run --filter @ultimat3/jobs typecheck`. Test harnesses:
 history, "Moved 2026-10-01 — test harnesses".

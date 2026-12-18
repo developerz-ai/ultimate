@@ -2,7 +2,8 @@
 // declaration had one — cannot be classified. Re-baseline it from the release tags: emit each tag's
 // surface, newest first from the lock's own version, and adopt a tag's shape for every symbol whose
 // hash it reproduces. One no tag reproduces stays bare — any change to it a break — and `--write`
-// marks it `unrecorded`, so the tags are read once.
+// marks it `unrecorded`, so the tags are read once. A changed entry the lock judged by its text
+// that this tree's reader now shapes (`staleDeclarations`) is re-read the same way, from the tag.
 
 // why: Bun has no recursive mkdir/remove or symlink of its own; node:fs/promises is the only way.
 import { mkdir, rm, symlink, unlink } from 'node:fs/promises';
@@ -85,20 +86,52 @@ async function tagSurface(
   }
 }
 
-/** The format-1 lock's entries with every shape the release tags can supply. */
+/** Each `<specifier>\u0000<name>` re-baselined from the tags. */
+export type LockKey = string;
+
+const keyOf = (specifier: string, name: string): LockKey => `${specifier}\u0000${name}`;
+
+/**
+ * Entries the lock recorded as a `declaration` — judged by their text, or by locals it may hold as
+ * bare hashes — that CHANGED, and that this tree's reader now shapes as something else: a reader
+ * improved since the lock was written. The tag that wrote the lock, re-read with today's shapes,
+ * says what the entry was; one unchanged, or still a declaration, is left alone, so no release tag
+ * is emitted for it.
+ */
+export function staleDeclarations(lock: ApiSnapshot, tree: ApiSnapshot): ReadonlySet<LockKey> {
+  const stale = new Set<LockKey>();
+  for (const [specifier, names] of Object.entries(lock)) {
+    for (const [name, recorded] of Object.entries(names)) {
+      if (recorded.shape?.kind !== 'declaration') continue;
+      const now = Object.hasOwn(tree, specifier) ? tree[specifier]?.[name] : undefined;
+      if (now === undefined || timingSafeEqual(now.hash, recorded.hash)) continue;
+      if (now.shape === undefined || now.shape.kind === 'declaration') continue;
+      stale.add(keyOf(specifier, name));
+    }
+  }
+  return stale;
+}
+
+/**
+ * The lock's entries with every shape the release tags can supply: for each shapeless entry, and
+ * for each `stale` one (`staleDeclarations`).
+ */
 export async function migrateLock(
   root: string,
   lock: ApiLock,
   packages: readonly ApiPackage[],
   tags?: readonly string[],
   tsc: string = localBin(root, 'tsc'),
+  stale: ReadonlySet<LockKey> = new Set(),
 ): Promise<Migrated> {
   const entries = new Map<string, Record<string, ApiSymbol>>();
   const pending = new Set<string>();
   for (const [specifier, names] of Object.entries(lock.entries)) {
     entries.set(specifier, { ...names });
     for (const [name, one] of Object.entries(names)) {
-      if (one.shape === undefined) pending.add(`${specifier}\u0000${name}`);
+      if (one.shape === undefined || stale.has(keyOf(specifier, name))) {
+        pending.add(keyOf(specifier, name));
+      }
     }
   }
   const read: string[] = [];

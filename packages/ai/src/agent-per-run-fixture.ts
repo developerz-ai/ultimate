@@ -81,6 +81,7 @@ export type Picks = Partial<
   Pick<
     AgentDef<In, Out, Vars>,
     | 'model'
+    | 'models'
     | 'offerTools'
     | 'limits'
     | 'budget'

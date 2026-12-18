@@ -68,7 +68,7 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `agent-guards.ts` / `agent-errors.ts` | the repeated-turn detector and the run deadline; their two classes |
 | `prompt-cache.ts` / `-rows.ts` | PROVIDER prompt caching, `PROMPT_CACHE_RULES` (sources in its header); the provider-rows screen |
 | `prompt-cache-blocks.ts` | the Anthropic wire's marks (chat-completions': `openai-messages.ts`) |
-| `agent-per-run.ts` / `agent-run-limits.ts` | one run's `offerTools()`/`model()`/`limits()`, narrow only; `costPerRun` |
+| `agent-{per-run,run-limits,models}.ts` | one run's `offerTools()`/`model()`/`limits()`, narrow only; `costPerRun`; `models` |
 | `agent-compact{,-def,-measure,-request,-text}.ts` | trigger, cut; option, event; head; ratio; summary request, text if long |
 | `agent-send.ts` / `context-overflow.ts` / `agent-checkpoint.ts` | a turn sent, an overflow compacted once; `X_AI_CONTEXT_OVERFLOW`'s phrases; `onCheckpoint` |
 | `agent-continue.ts` / `agent-session.ts` / `agent-turn.ts` | the transcript handle and its screen; `.run()` / `.continue()` and their session; one turn's report and refusals |
@@ -239,8 +239,8 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
     `CODE: HIDDEN_TOOL_CAUSE` plus a branded `callerFix` (`failure-disclosure.ts`, never a second
     copy). Full rule: `docs/history/ai.md`.
 - **A run only NARROWS its declaration**: `offerTools()` ⊆ declared names (`X_AGENT_TOOL_UNDECLARED`),
-  `model()` via `modelSpec`, `limits()` screened and ≤ declared (`X_AI_REQUEST_INVALID`); all
-  before `vars()`. The handle binds the run's model and OFFERED subset; `costPerRun` is checked per turn.
+  `model()` via `modelSpec`, in `models`, `limits()` ≤ declared (`X_AI_REQUEST_INVALID`);
+  all before `vars()`. The handle binds the run's model and OFFERED subset; `costPerRun` is checked per turn.
 - **`.run()`/`.continue()` are the SAME action**, marked by an ambient session only the declaring
   agent may claim, once (a nested agent starts fresh). The handle is SIGNED (`sealTranscript`)
   and bound to agent, model, tool names and `orgId`. Full rule: `docs/history/ai.md`.

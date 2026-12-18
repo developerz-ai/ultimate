@@ -2,7 +2,8 @@
 // two failure modes out: a half-set pair reading as "no CDN" (an environment that ships believing
 // it purges), and two credentials resolving to a winner (one edge left serving a stale page).
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { logger } from '@ultimat3/core';
 import { isNoopPurgeDriver } from './cdn';
 import { CDN_PURGE_ENV_KEYS, selectPurgeDriver } from './purge-env';
 
@@ -14,6 +15,25 @@ interface Refusal {
   readonly cause?: string;
   readonly meta?: Record<string, unknown>;
 }
+
+interface Warning {
+  readonly message: string;
+  readonly meta: Record<string, unknown> | undefined;
+}
+
+/** Every `warn` the logger saw while `run` ran — the module's one side effect. */
+const captureWarnings = (run: () => unknown): Warning[] => {
+  const seen: Warning[] = [];
+  const warn = spyOn(logger, 'warn').mockImplementation((message, meta) => {
+    seen.push({ message, meta });
+  });
+  try {
+    run();
+  } finally {
+    warn.mockRestore();
+  }
+  return seen;
+};
 
 const refusal = (env: Record<string, string | undefined>): Refusal => {
   try {
@@ -62,12 +82,42 @@ describe('selectPurgeDriver', () => {
     expect(isNoopPurgeDriver(selectPurgeDriver({ CLOUDFLARE_ZONE_ID: '' }).driver)).toBe(true);
   });
 
-  // A token with no service id is a half-finished deploy. Treating it as "no CDN" is how an
-  // environment ships believing it purges — so either key selects, and the other is required.
-  test('a token without its id refuses, naming the missing key', () => {
-    const failure = refusal({ FASTLY_API_TOKEN: 'fastly-token' });
-    expect(failure.code).toBe('X_CONFIG_INVALID');
-    expect(failure.cause).toContain('FASTLY_SERVICE_ID');
+  // A token alone is not a CDN claim: `CLOUDFLARE_API_TOKEN` is read by wrangler, terraform and
+  // DNS tooling too, and refusing boot over it made one app rename a variable it never meant for us.
+  // The id is what selects; a lone token purges nothing and says so once, as X_CACHE_PURGE_PARTIAL.
+  test('a token without its id purges nothing and warns X_CACHE_PURGE_PARTIAL once', () => {
+    const warnings = captureWarnings(() => {
+      expect(
+        isNoopPurgeDriver(selectPurgeDriver({ CLOUDFLARE_API_TOKEN: 'cf-token' }).driver),
+      ).toBe(true);
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toBe('X_CACHE_PURGE_PARTIAL');
+    expect(warnings[0]?.meta?.['code']).toBe('X_CACHE_PURGE_PARTIAL');
+    expect(String(warnings[0]?.meta?.['cause'])).toContain('CLOUDFLARE_ZONE_ID');
+    expect(String(warnings[0]?.meta?.['fix'])).toContain('CLOUDFLARE_ZONE_ID');
+    expect(JSON.stringify(warnings[0]?.meta)).not.toContain('cf-token');
+  });
+
+  test('a lone Fastly token is not a claim either', () => {
+    const warnings = captureWarnings(() => {
+      expect(isNoopPurgeDriver(selectPurgeDriver({ FASTLY_API_TOKEN: 'f' }).driver)).toBe(true);
+    });
+    expect(warnings.map((w) => w.message)).toEqual(['X_CACHE_PURGE_PARTIAL']);
+    expect(String(warnings[0]?.meta?.['cause'])).toContain('FASTLY_SERVICE_ID');
+  });
+
+  test("another tool's token beside a complete pair keeps the pair, and warns", () => {
+    const warnings = captureWarnings(() => {
+      const selection = selectPurgeDriver({ ...FASTLY, CLOUDFLARE_API_TOKEN: 'cf-token' });
+      expect(selection.driver.name).toBe('fastly');
+    });
+    expect(warnings.map((w) => w.message)).toEqual(['X_CACHE_PURGE_PARTIAL']);
+  });
+
+  test('a complete pair, or nothing at all, warns nothing', () => {
+    expect(captureWarnings(() => selectPurgeDriver(CLOUDFLARE))).toEqual([]);
+    expect(captureWarnings(() => selectPurgeDriver({}))).toEqual([]);
   });
 
   test('an id without its token refuses, naming the missing key', () => {
@@ -80,6 +130,12 @@ describe('selectPurgeDriver', () => {
     const failure = refusal({ ...FASTLY, ...CLOUDFLARE });
     expect(failure.code).toBe('X_CONFIG_INVALID');
     expect(failure.cause).toContain('two CDNs');
+  });
+
+  test('two ids with no token at all are still two claims', () => {
+    expect(refusal({ FASTLY_SERVICE_ID: 'svc_1', CLOUDFLARE_ZONE_ID: 'zone_1' }).cause).toContain(
+      'two CDNs',
+    );
   });
 
   test('a stray key from the other provider still refuses', () => {

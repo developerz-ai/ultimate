@@ -131,6 +131,11 @@ export { postgresJobDriver, postgresLeader } from './driver-pg';
 // proofs are `driver-pg-array.live.test.ts` (25.0.0).
 export { JOBS_STORAGE, JOBS_TABLE_STORAGE } from './driver-pg-ddl';
 export { SQL_JOBS_TABLE } from './driver-pg-sql';
+export type {
+  PostgresWebhookLedger,
+  PostgresWebhookLedgerOptions,
+} from './driver-pg-webhook-ledger';
+export { postgresWebhookLedger, WEBHOOK_PRUNE_BATCH } from './driver-pg-webhook-ledger';
 export { JobBacklogFullError } from './enqueue-backlog';
 export { signalEnqueued, signalStaged } from './enqueue-signal';
 export type { JobErrorCode } from './error-codes';
@@ -252,6 +257,8 @@ export type { EntityLedgerBookOptions, LedgerBook, LedgerLine } from './ledger-b
 export { entityLedgerBook } from './ledger-book';
 export type { JobLimiter, LimiterOptions } from './limiter';
 export { limiter, MAX_LIMITER_CONCURRENCY, MAX_LIMITER_RATE } from './limiter';
+export type { WithLimiterOptions } from './limiter-spend';
+export { withLimiter } from './limiter-spend';
 export type { Lease, LimitConfig, Limiter, LimitSnapshot, RateLimit } from './limits';
 export { concurrencyLimiter, NO_TENANT } from './limits';
 export type { HeldLock, WithLockOptions } from './lock';
@@ -424,7 +431,13 @@ export type {
 } from './webhook';
 export { DEFAULT_WEBHOOK_DISABLE_AFTER, webhook } from './webhook';
 export type { WebhookFetch } from './webhook-attempt';
-export type { MemoryWebhookLedger, WebhookAttempt, WebhookLedger } from './webhook-ledger';
+export type {
+  MemoryWebhookLedger,
+  WebhookAttempt,
+  WebhookDisableOptions,
+  WebhookLedger,
+  WebhookTenantScope,
+} from './webhook-ledger';
 export { memoryWebhookLedger } from './webhook-ledger';
 export { webhookReceiver, webhookReceiverRoutes } from './webhook-receiver';
 export { WEBHOOK_EVENT_ID_PATTERN } from './webhook-receiver-errors';
@@ -438,6 +451,12 @@ export type {
   WebhookReceiverInput,
   WebhookReceiverTenant,
 } from './webhook-receiver-types';
+export type { HmacSignatureOptions } from './webhook-scheme-hmac';
+export { hmacSignature } from './webhook-scheme-hmac';
+export type { StandardWebhookHeaders, StandardWebhooksOptions } from './webhook-scheme-standard';
+export { standardWebhooks } from './webhook-scheme-standard';
+export type { DeliveryEvent, SchemeVerify, SignedDelivery } from './webhook-schemes';
+export { DEFAULT_WEBHOOK_TOLERANCE_SECONDS } from './webhook-schemes';
 export type { Worker, WorkerOptions, WorkerStats } from './worker';
 export { jobWorker } from './worker';
 export type { CutoffTimes } from './worker-drain-cutoff';

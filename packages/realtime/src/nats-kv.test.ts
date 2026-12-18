@@ -3,7 +3,8 @@
 // broker and the set share — the same clock the real server would be keeping on its own.
 
 import { describe, expect, test } from 'bun:test';
-import { frozenClock, isUltimateError } from '@ultimat3/core';
+import { frozenClock, isUltimateError, serviceResource } from '@ultimat3/core';
+import { busNamespace } from './bus-subject';
 import { topic } from './channel';
 import { InProcessTransport } from './fanout';
 import type { NatsClient } from './nats-client';
@@ -51,7 +52,12 @@ async function harness(options: { version?: string } = {}): Promise<Harness> {
   const broker = new FakeNatsBroker({ clock, ...options });
   const client = broker.client();
   await ensureKvBucket(client, BUCKET, 30_000);
-  const set = new NatsKvSet({ client: async () => client, bucket: BUCKET, clock });
+  const set = new NatsKvSet({
+    client: async () => client,
+    bucket: BUCKET,
+    clock,
+    namespace: () => 'app',
+  });
   return { set, broker, client, tick: (ms) => clock.advance(ms) };
 }
 
@@ -225,7 +231,7 @@ describe('NatsKvSet', () => {
     await kvWrite(
       client,
       BUCKET,
-      `${encodeToken('presence.room')}.not-a-token!`,
+      `app.${encodeToken('presence.room')}.not-a-token!`,
       JSON.stringify({ v: 'b', t: 30_000 }),
       new Map(),
     );
@@ -255,6 +261,24 @@ describe('NatsKvSet', () => {
   });
 });
 
+// `namespace` arrived after 32.0.1 shipped `NatsKvSet`: a set built by hand without it scopes its
+// keys by the service's own namespace, the one the transport derives, never by none.
+describe('NatsKvSet without a namespace', () => {
+  test("keys land under the service's bus namespace, the transport's default", async () => {
+    const clock = frozenClock(1_700_000_000_000);
+    const broker = new FakeNatsBroker({ clock });
+    const client = broker.client();
+    await ensureKvBucket(client, BUCKET, 30_000);
+    const set = new NatsKvSet({ client: async () => client, bucket: BUCKET, clock });
+    await set.put('room', 'ada', 'here', 30_000);
+    const own = busNamespace(serviceResource().serviceName);
+    expect((await kvLast(client, BUCKET, `${own}.*.*`)).map((record) => record.key)).toEqual([
+      `${own}.${encodeToken('room')}.${encodeToken('ada')}`,
+    ]);
+    expect((await set.entries('room')).map((entry) => entry.member)).toEqual(['ada']);
+  });
+});
+
 describe('presence over the bus', () => {
   test('a member joined on one node is listed on another, and expires without a sweeper', async () => {
     const clock = frozenClock(1_700_000_000_000);
@@ -274,7 +298,12 @@ describe('presence over the bus', () => {
             subscribe: async () => ({ subject: '', unsubscribe: () => undefined }),
             close: async () => undefined,
             onReconnect: () => () => undefined,
-            shared: new NatsKvSet({ client: async () => client, bucket: BUCKET, clock }),
+            shared: new NatsKvSet({
+              client: async () => client,
+              bucket: BUCKET,
+              clock,
+              namespace: () => 'app',
+            }),
           },
           clock,
           ttlMs: 30_000,

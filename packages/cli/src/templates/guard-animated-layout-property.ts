@@ -163,7 +163,7 @@ export function animatedLayoutProperties(files: readonly StyleFile[]): readonly 
             code: CODE,
             cause: \`\${at} transitions every property of this element — \${animated === undefined ? \`\\\`\${property}: \${value}\\\` names none, and an omitted property is \\\`all\\\`\` : 'written out as \`all\`'} — so it animates properties nobody chose, the ones that cost a layout pass included, and no part of it can be composited\`,
             fix: \`name the properties in \${at} — \\\`transition: transform tokens.duration('fast') tokens.easing('out')\\\` — then: x verify --only boundaries\`,
-            at: file.path,
+            at,
           });
           continue;
         }

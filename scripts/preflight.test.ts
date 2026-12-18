@@ -13,6 +13,7 @@ import {
   PREFLIGHT_RATCHETS,
   preflightSteps,
   SERVE_GRAPH_TEST,
+  TOOLCHAIN_BINS,
   touchedUnits,
 } from './preflight-plan';
 
@@ -127,9 +128,12 @@ async function repo(): Promise<string> {
   await git(dir, 'init', '-q', '-b', 'work');
   for (const pkg of ['cli', 'core']) await Bun.write(`${dir}/packages/${pkg}/src/a.ts`, '1;\n');
   await Bun.write(`${dir}/CHANGELOG.md`, '# Changelog\n\n## [Unreleased]\n\nNothing yet.\n');
+  await Bun.write(`${dir}/.gitignore`, 'node_modules/\n');
   await git(dir, 'add', '.');
   await git(dir, 'commit', '-q', '-m', 'base');
   await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  // The toolchain an installed checkout has; untracked, as `node_modules` is.
+  for (const bin of TOOLCHAIN_BINS) await Bun.write(`${dir}/${bin}`, '');
   return dir;
 }
 
@@ -180,6 +184,21 @@ describe('preflight, over a real diff', () => {
     );
     expect(scoped.touched).toEqual(['cli']);
     expect(ran.some((command) => command.includes('--package core'))).toBe(false);
+  });
+
+  test('a missing toolchain is refused with the install fix before any step runs', async () => {
+    // Without `bun install`, test-typecheck-gate's X_TEST_TYPECHECK_UNSCANNED pointed at a file
+    // this diff never touched, so it landed under "elsewhere, not counted" and preflight was green.
+    const dir = await repo();
+    await Bun.write(`${dir}/packages/cli/src/a.ts`, '2;\n');
+    await Bun.file(`${dir}/node_modules/.bin/tsc`).delete();
+    const refused = await preflight(dir, async () => expect.unreachable('a step ran'));
+    expect(refused.ok).toBe(false);
+    expect(refused.steps).toEqual([]);
+    expect(refused.ours.map((finding) => finding.code)).toEqual(['X_PREFLIGHT_TOOLCHAIN_MISSING']);
+    expect(refused.ours[0]?.cause).toContain('node_modules/.bin/tsc');
+    expect(refused.ours[0]?.cause).not.toContain('biome');
+    expect(refused.ours[0]?.fix).toContain('bun install');
   });
 
   test('no origin/main is refused, never read as nothing changed', async () => {

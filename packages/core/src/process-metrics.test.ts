@@ -7,6 +7,8 @@ import { rm } from 'node:fs/promises';
 // why: Bun ships no path API; the browser entry is written inside the package to resolve it.
 import { join } from 'node:path';
 import { frozenClock } from './clock';
+import { subscribe } from './instrument';
+import type { ProcessEventLoopLagEvent } from './instrument-events';
 import { collectMetrics, resetMetrics } from './metrics';
 import type { HistogramPoint } from './metrics-types';
 import type { ProcessReading } from './process-metrics';
@@ -121,6 +123,77 @@ describe('unit · process metrics', () => {
     expect(lag.value).toBeCloseTo(0.3, 6);
     expect([lag.min, lag.max]).toEqual([0, 0.3]);
     expect(lag.bounds).toEqual(EVENT_LOOP_LAG_BOUNDS);
+  });
+
+  // The fact a caller holds before blaming the network: a NATS drop under a stalled loop is the
+  // app's own stall (`@ultimat3/realtime` keeps the window). Same sampler as the histogram.
+  test('every sample is a process.event_loop_lag event: its lateness and when the next is due', () => {
+    const clock = frozenClock(new Date('2026-10-01T12:00:00Z'));
+    const timer = manualTimer();
+    const heard: ProcessEventLoopLagEvent[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => heard.push(event.payload));
+    try {
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      expect(heard).toEqual([]);
+      clock.advance(EVENT_LOOP_SAMPLE_MS);
+      timer.fire();
+      clock.advance(EVENT_LOOP_SAMPLE_MS + 300);
+      timer.fire();
+      clock.advance(EVENT_LOOP_SAMPLE_MS - 200);
+      timer.fire();
+      expect(heard).toEqual([
+        { lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS },
+        { lagMs: 300, nextInMs: EVENT_LOOP_SAMPLE_MS },
+        { lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS },
+      ]);
+    } finally {
+      release();
+    }
+  });
+
+  // A subscriber computes a stall in progress from `nextInMs` past its last reading: a stopped
+  // sampler that said nothing would read, forever after, as a loop that never ran again.
+  test('a stop is a last reading with no next one: its lateness, and nextInMs null', () => {
+    const clock = frozenClock(new Date('2026-10-01T12:00:00Z'));
+    const timer = manualTimer();
+    const heard: ProcessEventLoopLagEvent[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => heard.push(event.payload));
+    try {
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      clock.advance(EVENT_LOOP_SAMPLE_MS + 2_500);
+      stop();
+      stop = undefined;
+      // A start that replaces a live one ends the old sampler the same way.
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      expect(heard).toEqual([
+        { lagMs: 2_500, nextInMs: null },
+        { lagMs: 0, nextInMs: null },
+      ]);
+      stop();
+      stop = undefined;
+      // A stop already stopped says nothing more.
+      expect(heard).toHaveLength(3);
+    } finally {
+      release();
+    }
+  });
+
+  test('a busy loop that blocks the real timer reads as lag', async () => {
+    const heard: number[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => heard.push(event.payload.lagMs));
+    try {
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), sampleMs: 20 });
+      const until = performance.now() + 200;
+      while (performance.now() < until) {
+        // Spin: the sampler's timer cannot fire until this turn returns.
+      }
+      // One turn: the sampler's interval, overdue since the spin, fires before a 0 ms timer armed now.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(Math.max(0, ...heard)).toBeGreaterThan(100);
+    } finally {
+      release();
+    }
   });
 
   test('CPU is a counter: the boot is counted at start, a delta per sample, nothing twice', () => {

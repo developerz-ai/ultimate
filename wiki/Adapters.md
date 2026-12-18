@@ -272,7 +272,7 @@ export const runtime = {
 | Part | Value |
 |---|---|
 | Interface | `PurgeDriver` from `@ultimat3/cache/adapter` |
-| Default | CLOUDFLARE_API_TOKEN + CLOUDFLARE_ZONE_ID: cloudflare; FASTLY_API_TOKEN + FASTLY_SERVICE_ID: fastly; neither: none |
+| Default | CLOUDFLARE_ZONE_ID (+ token): cloudflare; FASTLY_SERVICE_ID (+ token): fastly; a token alone: none + X_CACHE_PURGE_PARTIAL; neither: none |
 | Copy | [`noopPurgeDriver`](https://github.com/developerz-ai/ultimate/blob/main/packages/cache/src/cdn.ts) in `packages/cache/src/cdn.ts` |
 | Prove | `behavesLike(purgeDriverConformance, () => ({ driver, refused }))` |
 | Wire | `purge: …` in `apps/web/runtime.ts`, typed `PurgeDriver` |

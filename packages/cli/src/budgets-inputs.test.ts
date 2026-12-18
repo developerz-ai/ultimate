@@ -1,0 +1,65 @@
+// The framework a static build ran on, as one comparable string: every `@ultimat3/*` package the
+// app resolves, by name and installed version, found where Bun's resolution finds it.
+
+import { afterEach, describe, expect, test } from 'bun:test';
+// why: Bun has no mkdtemp, recursive remove, mkdir or symlink.
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os'; // why: Bun exposes no tmpdir().
+import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
+import { frameworkVersions } from './budgets-inputs';
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+const pkg = (root: string, name: string, version: string) =>
+  Bun.write(join(root, 'node_modules', name, 'package.json'), JSON.stringify({ name, version }));
+
+describe('unit · frameworkVersions', () => {
+  test('every @ultimat3 package, sorted, name@version; nothing else counts', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-'));
+    roots.push(root);
+    await pkg(root, '@ultimat3/ui', '32.0.1');
+    await pkg(root, '@ultimat3/core', '32.0.1');
+    await pkg(root, 'solid-js', '1.9.0');
+    expect(await frameworkVersions(root)).toBe('@ultimat3/core@32.0.1,@ultimat3/ui@32.0.1');
+    await pkg(root, '@ultimat3/ui', '32.1.0');
+    expect(await frameworkVersions(root)).toBe('@ultimat3/core@32.0.1,@ultimat3/ui@32.1.0');
+  });
+
+  test('a workspace app resolves the hoisted copy above it', async () => {
+    const top = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-top-'));
+    roots.push(top);
+    await pkg(top, '@ultimat3/core', '32.0.1');
+    const app = join(top, 'examples', 'app');
+    await Bun.write(join(app, 'package.json'), '{}');
+    expect(await frameworkVersions(app)).toBe('@ultimat3/core@32.0.1');
+  });
+
+  test('a workspace-linked install counts: every package dir is a symlink to its source', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-linked-'));
+    roots.push(root);
+    const source = join(root, 'packages', 'core');
+    await Bun.write(join(source, 'package.json'), JSON.stringify({ version: '32.0.1' }));
+    await mkdir(join(root, 'app', 'node_modules', '@ultimat3'), { recursive: true });
+    await symlink(source, join(root, 'app', 'node_modules', '@ultimat3', 'core'), 'dir');
+    expect(await frameworkVersions(join(root, 'app'))).toBe('@ultimat3/core@32.0.1');
+  });
+
+  test('a symlinked scope dir counts too (isolated linker)', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-scope-'));
+    roots.push(root);
+    await pkg(join(root, 'store'), '@ultimat3/ui', '32.0.1');
+    await mkdir(join(root, 'app', 'node_modules'), { recursive: true });
+    const scope = join(root, 'store', 'node_modules', '@ultimat3');
+    await symlink(scope, join(root, 'app', 'node_modules', '@ultimat3'), 'dir');
+    expect(await frameworkVersions(join(root, 'app'))).toBe('@ultimat3/ui@32.0.1');
+  });
+
+  test('none installed is undefined: no version to compare, so the mtime verdict stands', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-none-'));
+    roots.push(root);
+    expect(await frameworkVersions(root)).toBeUndefined();
+  });
+});

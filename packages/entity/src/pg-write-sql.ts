@@ -11,6 +11,7 @@
 import { identifier, join, raw, type SqlFragment, sql } from '@ultimat3/db';
 import { columnName } from './column';
 import type { EntityCore } from './entity';
+import { isIncrement } from './patch-increment';
 import { conditions, type ReadShape } from './pg-sql';
 import { valuesList } from './pg-values-list';
 import { advancingVersionColumn } from './search-index-version';
@@ -140,11 +141,15 @@ export const updateStatement = <Row>(
   const lock = lockOf(entity, plan, values);
   const set = [...values]
     .filter(([column]) => column !== lock?.column)
-    .map(([column, value]) =>
-      column === version
-        ? advanced(column, cell(json, column, value), identifier(column))
-        : sql`${identifier(column)} = ${cell(json, column, value)}`,
-    );
+    .map(([column, value]) => {
+      if (column === version)
+        return advanced(column, cell(json, column, value), identifier(column));
+      // `increment(n)` (`patch-increment.ts`): read and written by the row lock this statement
+      // already takes, so concurrent increments serialise on the row and none is lost.
+      if (isIncrement(value))
+        return sql`${identifier(column)} = ${identifier(column)} + ${value.by}`;
+      return sql`${identifier(column)} = ${cell(json, column, value)}`;
+    });
   if (lock !== undefined) set.push(lock.increment);
   return sql`update ${identifier(entity.$table)} set ${join(set)} where ${conditions(
     entity,

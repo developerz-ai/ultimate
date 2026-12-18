@@ -3,7 +3,13 @@
 // is red (`/auth/oauth/<id>` after the routes moved to `/auth/sso/<id>`, breaking change #52).
 
 import { describe, expect, test } from 'bun:test';
-import { OAUTH_BASE_PATH, OAUTH_CALLBACK_ROUTE_PATH, oauthStartPath } from '@ultimat3/auth';
+// why: Bun ships no temp-directory primitive and no recursive delete.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
+import { OAUTH_BASE_PATH, oauthStartPath } from '@ultimat3/auth';
+import { exec } from '../exec';
+import { workspaceRoot } from '../scaffold-typecheck-fixture';
 import { oidcSignInFiles } from './sign-in-oidc';
 
 const files = new Map(
@@ -33,33 +39,97 @@ describe('unit · x g sign-in --oidc spells the start leg as @ultimat3/auth does
   });
 });
 
-describe('unit · x g sign-in --oidc mounts the callback oauthLogin serves', () => {
-  test('one value: handed to oauthLogin as callbackPath, mounted by the routes', () => {
+describe('unit · x g sign-in --oidc is wiring over oidcLogin', () => {
+  test('oidc.ts hands oidcLogin the provider, the issuer and the app`s toActor', () => {
     const oidc = ofName('/oidc.ts');
-    expect(oidc).toContain('export const OIDC_CALLBACK_PATH: string = OAUTH_CALLBACK_ROUTE_PATH;');
-    expect(oidc).toContain('callbackPath: OIDC_CALLBACK_PATH,');
+    expect(oidc).toContain("import { type OAuthGrants, oidcLogin } from '@ultimat3/auth';");
+    expect(oidc).toContain('export const oidc = oidcLogin(appAuth, {');
+    expect(oidc).toContain('  id: OIDC_PROVIDER,\n');
+    expect(oidc).toContain("const issuer = (process.env[OIDC_ISSUER_ENV] ?? '').trim();");
+    expect(oidc).toContain('  issuer,\n');
+    expect(oidc).toContain('  toActor,\n');
+    expect(oidc).toContain('export const toActor = (');
+  });
+
+  test('the mechanism is no longer copied: neither wiring file discovers, registers or memoises', () => {
+    const copied = [
+      'discoverOAuthProvider',
+      'registerOAuthProvider',
+      'oauthLogin(',
+      'OAUTH_CALLBACK_ROUTE_PATH',
+      'legs ??=',
+    ];
+    // The app's one `Auth` is `auth.ts`'s: oidc.ts no longer builds a second to name its provider.
+    expect(ofName('/oidc.ts')).not.toContain('defineAuth');
+    for (const path of ['/oidc.ts', '/sign-in-routes.ts']) {
+      const contents = ofName(path);
+      expect(contents).not.toBe('');
+      for (const name of copied) {
+        expect(`${path}: ${name} ${contents.includes(name)}`).toBe(`${path}: ${name} false`);
+      }
+    }
+  });
+
+  test('one value: the routes mount the legs oidcLogin returned, path and meta included', () => {
+    const oidc = ofName('/oidc.ts');
+    expect(oidc).toContain('export const OIDC_START_PATH = oidc.start.path;');
+    expect(oidc).toContain('export const OIDC_CALLBACK_PATH = oidc.callback.path;');
     const routes = ofName('/sign-in-routes.ts');
-    expect(routes).toContain("leg('callback', OIDC_CALLBACK_PATH),");
-    expect(routes).toContain("import { OIDC_CALLBACK_PATH, oidcLegs } from './oidc';");
+    expect(routes).toContain("import { devIdp, oidc } from './oidc';");
+    expect(routes).toContain('  mount(oidc.start),\n  mount(oidc.callback),\n');
+    expect(routes).toContain('path: leg.path,');
+    expect(routes).toContain('meta: leg.meta,');
     expect(ofName('/sign-in-routes.test.ts')).toContain("['GET', OIDC_CALLBACK_PATH, 'public'],");
   });
 
-  test('by default the generated app mounts exactly the framework`s callback path', () => {
-    // The constant the default names is auth's, so the default mount is unchanged.
-    expect(OAUTH_CALLBACK_ROUTE_PATH).toBe(`${OAUTH_BASE_PATH}/:provider/callback`);
-    expect(ofName('/oidc.ts')).toContain('OAUTH_CALLBACK_ROUTE_PATH,\n');
+  test('the wiring is under 60 generated lines, oidc.ts and its routes together', () => {
+    const lines = `${ofName('/oidc.ts')}${ofName('/sign-in-routes.ts')}`.trimEnd().split('\n');
+    expect(lines.length).toBeLessThan(60);
+    expect(lines.length).toBeGreaterThan(20);
+  });
+});
+
+describe('unit · x g sign-in --oidc signs in on a fresh clone, and guards a deploy', () => {
+  test('with no issuer set, development and test get the in-process issuer — nowhere else', () => {
+    const oidc = ofName('/oidc.ts');
+    expect(oidc).toContain("issuer === '' && isLocal({ fallback: 'production' })");
+    // Off its own subpath: the barrel every production role imports carries no dev issuer.
+    expect(oidc).toContain("import { oidcDevIdp } from '@ultimat3/auth/oidc-dev';");
+    expect(oidc).toContain('oidcDevIdp({ origin: ');
+    // Spread last-but-one: the dev issuer's own client, transport, origin and handshake secret.
+    expect(oidc).toContain('  ...devIdp?.loginOptions,\n');
+    expect(ofName('/sign-in-routes.ts')).toContain(
+      '...(devIdp === undefined ? [] : [mount(devIdp.authorize)])',
+    );
   });
 
-  test('no generated file but oidc.ts names the callback constant: a second mount cannot drift', () => {
-    const naming = [...files.entries()]
-      .filter(([, contents]) => contents.includes('OAUTH_CALLBACK_ROUTE_PATH'))
-      .map(([path]) => path.split('/').at(-1));
-    expect(naming).toEqual(['oidc.ts']);
+  test('the boot guard judges the env it is handed, never the one oidc.ts read at import', async () => {
+    const guard = ofName('/sign-in-guard.ts');
+    // The issuer is one of the keys, so the handed env already answers for it.
+    expect(guard).toContain("'CORP_SSO_ISSUER'");
+    expect(guard).not.toContain('./oidc');
+    // The generated test itself, in a process that names a deploy and sets no issuer: a guard that
+    // asked `oidc.assertConfigured()` refused its own "all keys set" case there.
+    const root = await mkdtemp(
+      join(workspaceRoot(), 'packages/cli/node_modules/.x-sign-in-guard-'),
+    );
+    try {
+      await Bun.write(join(root, 'sign-in-guard.ts'), guard);
+      await Bun.write(join(root, 'sign-in-guard.test.ts'), ofName('/sign-in-guard.test.ts'));
+      const run = await exec([process.execPath, 'test', './sign-in-guard.test.ts'], {
+        cwd: root,
+        env: { ULTIMATE_ENV: 'production', CORP_SSO_ISSUER: '' },
+      });
+      expect(`${run.stdout}\n${run.stderr}`).toMatch(/\b2 pass\b/);
+      expect(run.code).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 
 describe('unit · x g sign-in --oidc carries an MFA-enrolled user through', () => {
-  test('oauthLogin is handed the mfaPath, and the page it names is generated', () => {
+  test('oidcLogin is handed the mfaPath, and the page it names is generated', () => {
     const oidc = ofName('/oidc.ts');
     expect(oidc).toContain('mfaPath: SECOND_FACTOR_PATH,');
     expect(oidc).toContain("import { SECOND_FACTOR_PATH } from './sign-in-challenge';");

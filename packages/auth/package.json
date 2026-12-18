@@ -30,6 +30,7 @@
     ".": "./src/index.ts",
     "./adapter": "./src/adapter-subpath.ts",
     "./client": "./src/client.ts",
+    "./oidc-dev": "./src/oidc-dev-idp.ts",
     "./saml-test-idp": "./src/saml-test-idp.ts",
     "./schema": "./src/tables.ts",
     "./soft-authenticator": "./src/soft-authenticator.ts"

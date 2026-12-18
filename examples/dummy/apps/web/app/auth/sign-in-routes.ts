@@ -1,12 +1,15 @@
 /**
  * Every sign-in leg `apps/web/runtime.ts` mounts: "log in with GitHub" (`./login.ts`'s `start` and
- * `callback`) always, and the SAML directory (`./sso-routes.ts`) when the deploy configured one.
+ * `callback`) always, the SAML directory (`./sso-routes.ts`) when the deploy configured one, and in
+ * development and test `/auth/sso/dev` — OIDC against the in-process issuer (`./dev-sign-in.ts`).
  * Both front doors share `/auth/sso/:provider`, so its ONE GET mount answers by segment — `corp` is
  * the SAML start, anything else the OAuth start, which 404s a provider Postly never enabled.
  */
 
-import type { Auth } from '@ultimat3/auth';
+import { type Auth, oauthProviderUnknown } from '@ultimat3/auth';
+import { OIDC_DEV_IDP_PATH } from '@ultimat3/auth/oidc-dev';
 import type { RequestContext, Route, UltimateRequest } from '@ultimat3/http';
+import { DEV_OIDC_PROVIDER, type DevSignInSeams, devSignIn } from './dev-sign-in';
 import type { PostlyLoginOptions } from './login';
 import { SSO_PROVIDER } from './sign-in-paths';
 import { ssoRoutes } from './sso-routes';
@@ -20,11 +23,19 @@ export const SIGN_IN_CALLBACK_PATH = '/auth/sso/:provider/callback';
 /** Each GET leg's `meta`, read when the router mounts — before the legs are built. */
 export const SIGN_IN_START_META = { name: 'auth.sign-in.start', auth: 'public' } as const;
 export const OAUTH_CALLBACK_META = { name: 'auth.oauth.callback', auth: 'public' } as const;
+/** `oidcDevIdp().authorize`'s own path and meta, restated so the mount builds no issuer. */
+export const DEV_IDP_AUTHORIZE_PATH = `${OIDC_DEV_IDP_PATH}/authorize`;
+export const DEV_IDP_AUTHORIZE_META = {
+  name: 'auth.oidc.dev-idp.authorize',
+  auth: 'public',
+} as const;
 
 /** What a test drives instead of Postly's own `auth` and the provider's real token endpoint. */
 export interface SignInSeams {
   readonly auth?: () => Promise<Auth>;
   readonly login?: PostlyLoginOptions;
+  /** The development issuer's origin (`./dev-sign-in.ts`); `APP_URL` by default. */
+  readonly devOrigin?: DevSignInSeams['origin'];
 }
 
 /**
@@ -49,19 +60,49 @@ export function signInRoutes(env: Env, seams: SignInSeams = {}): readonly Route[
   const login = lazyLogin(env, seams);
   const sso = ssoRoutes(env);
   const samlStart = sso.find((route) => route.method === 'GET');
-  const start = async (request: UltimateRequest, ctx: RequestContext): Promise<Response> =>
-    samlStart !== undefined && request.param('provider') === SSO_PROVIDER
-      ? await samlStart.handler(request, ctx)
-      : await (await login()).start.handle(request.raw);
+  // Development and test only. Everywhere else `dev` is a provider Postly never enabled: 404
+  // `X_OAUTH_PROVIDER_UNKNOWN`, no redirect anywhere.
+  const dev = devSignIn(env, {
+    ...(seams.auth === undefined ? {} : { auth: seams.auth }),
+    ...(seams.devOrigin === undefined ? {} : { origin: seams.devOrigin }),
+  });
+  const devLegs = (request: UltimateRequest) => {
+    if (request.param('provider') !== DEV_OIDC_PROVIDER) return undefined;
+    // Answered HERE, never handed to the GitHub leg: whatever that deploy configured, `dev` is not
+    // a provider of it, and the refusal must not depend on GitHub's credentials being set.
+    if (dev === undefined) throw oauthProviderUnknown(DEV_OIDC_PROVIDER, ['github', SSO_PROVIDER]);
+    return dev.login();
+  };
+  const start = async (request: UltimateRequest, ctx: RequestContext): Promise<Response> => {
+    if (samlStart !== undefined && request.param('provider') === SSO_PROVIDER) {
+      return await samlStart.handler(request, ctx);
+    }
+    const legs = devLegs(request);
+    return legs === undefined
+      ? await (await login()).start.handle(request.raw)
+      : await (await legs).start.handle(request.raw);
+  };
+  const callback = async (request: UltimateRequest): Promise<Response> => {
+    const legs = devLegs(request);
+    return legs === undefined
+      ? await (await login()).callback.handle(request.raw)
+      : await (await legs).callback.handle(request.raw);
+  };
   return [
     { method: 'GET', path: SIGN_IN_START_PATH, handler: start, meta: SIGN_IN_START_META },
-    {
-      method: 'GET',
-      path: SIGN_IN_CALLBACK_PATH,
-      handler: async (request) => await (await login()).callback.handle(request.raw),
-      meta: OAUTH_CALLBACK_META,
-    },
+    { method: 'GET', path: SIGN_IN_CALLBACK_PATH, handler: callback, meta: OAUTH_CALLBACK_META },
     // SAML answers with a cross-site POST to the same callback path: its own method, its own meta.
     ...sso.filter((route) => route.method !== 'GET'),
+    // The development issuer's one browser leg, on this origin.
+    ...(dev === undefined
+      ? []
+      : [
+          {
+            method: 'GET' as const,
+            path: DEV_IDP_AUTHORIZE_PATH,
+            handler: (request: UltimateRequest) => dev.idp().authorize.handle(request.raw),
+            meta: DEV_IDP_AUTHORIZE_META,
+          },
+        ]),
   ];
 }

@@ -62,4 +62,24 @@ describe('unit · shipped guard · native-confirm', () => {
       'apps/web/app/i.ts:1',
     ]);
   });
+
+  test('a method DEFINED as confirm is not a call; a call in a ternary still is', async () => {
+    const findings = await shippedGuardFindings('native-confirm', {
+      'apps/web/app/posts/api.ts': [
+        'export const api = {',
+        '  confirm(input: string) {',
+        '    return input;',
+        '  },',
+        '};',
+        'export class Flow {',
+        '  confirm(step: number): Promise<number> {',
+        '    return Promise.resolve(step);',
+        '  }',
+        '}',
+        "export const ask = (ok: boolean) => (ok ? confirm('Delete?') : false);",
+        '',
+      ].join('\n'),
+    });
+    expect(findings.map((finding) => finding.at)).toEqual(['apps/web/app/posts/api.ts:11']);
+  });
 });

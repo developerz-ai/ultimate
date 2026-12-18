@@ -18,6 +18,7 @@ import {
   skippedSuiteFinding,
   vanishedSuiteFinding,
 } from './verify-floor';
+import { notApplicableHere, notApplicableWarnings } from './verify-framework-only';
 import { leftOutLines, leftOutOfCi, leftOutSteps } from './verify-local-only';
 import { overlapAllocations } from './verify-memory';
 import { inCi, judgeSkips } from './verify-skip-ceiling';
@@ -34,6 +35,7 @@ import { GATE_COMMAND } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { stepDeadline } from './verify-step-deadline';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
+import { suiteStepDeadline } from './verify-suite-deadline';
 import { resetTestDiscovery } from './verify-tests';
 
 /**
@@ -319,6 +321,13 @@ async function runStep(
     // the summary, `data.failed`, and the reference-app gate's own red list.
     const required = floorRequires(floor, step.name);
     const reason = appliesReason(step.name);
+    // A framework-only step in an app does not apply at all: no why owed, none to keep, no `unrun`
+    // (so `"strict": false` lists it nowhere) — a why the app still carries only warns.
+    if (!required && (await notApplicableHere(ctx.root, step.name))) {
+      const warnings = notApplicableWarnings(floor, step.name);
+      const skip = { name: step.name, ok: true, durationMs: 0, skipped: true, findings: [] };
+      return { result: warnings.length === 0 ? skip : { ...skip, warnings } };
+    }
     // Strict: a step no floor line requires and no `skip` why excuses is red the same way.
     const strict = judgeUnrun(floor, step.name, reason, required, command);
     const red = required || strict.length > 0;
@@ -337,10 +346,15 @@ async function runStep(
   // The deadline: a step that hangs fails BY NAME and its processes are killed, instead of eating
   // the CI job's whole timeout and leaving a log that says nothing (#589). The step runs on a
   // guarded runner, so everything it starts carries its tag — that is what the kill finds.
+  // A suite's own number grows with its files (`verify-suite-deadline.ts`), never past 45 min;
+  // sized only when no written number would replace it anyway.
+  const written = [ctx.stepTimeoutMs, floor?.stepTimeoutMs];
+  const named = written.some((table) => table !== undefined && Object.hasOwn(table, step.name));
   const deadline = stepDeadline(
     step.name,
-    [ctx.stepTimeoutMs, floor?.stepTimeoutMs],
+    written,
     ctx.pace?.factor ?? 1,
+    named ? undefined : await suiteStepDeadline(ctx.root, step.name),
   );
   const guard = guardStep(ctx.runner, `${step.name}@${runId}`);
   const raced = await raceDeadline(
@@ -413,6 +427,7 @@ async function runStep(
       ...(outcome.shard === undefined ? {} : { shard: outcome.shard }),
       ...(tests === undefined ? {} : { tests }),
       ...(outcome.services === undefined ? {} : { services: outcome.services }),
+      ...(outcome.allowed === undefined ? {} : { allowed: outcome.allowed }),
     },
     ...(outcome.coverage === undefined ? {} : { coverage: outcome.coverage }),
     ...(outcome.measured === undefined ? {} : { measured: outcome.measured }),

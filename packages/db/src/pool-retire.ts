@@ -20,3 +20,23 @@ export function closeRetiredPool(pool: Pick<BunSqlDriver, 'close'>): void {
     report(error);
   }
 }
+
+/**
+ * A pool replaced by a larger one (`grow`), not a dead one: its in-flight work finishes within the
+ * role's `drainTimeoutMs` (the driver's `{ timeout }`, in SECONDS), never `closeRetiredPool`'s cut.
+ * `0` (`migrate`, `replicator`) is the 1 s cut: a bare `close()` waits on a pin for ever (#394).
+ */
+export function drainRetiredPool(pool: Pick<BunSqlDriver, 'close'>, drainTimeoutMs: number): void {
+  if (drainTimeoutMs === 0) {
+    closeRetiredPool(pool);
+    return;
+  }
+  const report = (error: unknown): void => {
+    logger.warn('db.pool.retire_failed', { error: renderThrowable(error) });
+  };
+  try {
+    void pool.close({ timeout: drainTimeoutMs / 1000 }).then(undefined, report);
+  } catch (error) {
+    report(error);
+  }
+}

@@ -24,12 +24,14 @@ import { codemod as docsGateProse } from './docs-gate-prose';
 import { codemod as docsIslandRows } from './docs-island-rows';
 import { codemod as docsManyAgents } from './docs-many-agents';
 import { codemod as docsShippedGuards } from './docs-shipped-guards';
+import { codemod as docsShippedGuardsPromoted } from './docs-shipped-guards-promoted';
 import { codemod as docsTestServices } from './docs-test-services';
 import { codemod as docsVisualQuality } from './docs-visual-quality';
 import { codemod as docsWorkerCommands } from './docs-worker-commands';
 import { codemod as e2eSuiteFloor } from './e2e-suite-floor';
 import { codemod as filteredWriteChain } from './filtered-write-chain';
 import { codemod as formatEditedHook } from './format-edited-hook';
+import { codemod as guardForkConverge } from './guard-fork-converge';
 import { codemod as helmAlertsDeploy } from './helm-alerts-deploy';
 import { codemod as helmAlertsDescriptions } from './helm-alerts-descriptions';
 import { codemod as helmAlertsObjective } from './helm-alerts-objective';
@@ -107,4 +109,6 @@ export const CODEMODS: readonly Codemod[] = [
   solid2Pins,
   solid2RuntimeOwner,
   composeDevName,
+  docsShippedGuardsPromoted,
+  guardForkConverge,
 ];

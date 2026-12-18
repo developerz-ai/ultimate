@@ -5,7 +5,13 @@
 
 import { tokenize } from './public-api-dts';
 import type { ApiShape, LocalShape } from './public-api-shape-kinds';
-import { classOf, constObjectOf, literalsOf } from './public-api-shape-kinds';
+import {
+  classOf,
+  constObjectOf,
+  literalsOf,
+  narrowedOf,
+  shorterOf,
+} from './public-api-shape-kinds';
 import {
   closing,
   membersOf,
@@ -14,6 +20,7 @@ import {
   splitAt,
   topLevel,
 } from './public-api-shape-words';
+import { narrowedParams } from './public-api-supertypes';
 
 export type { ApiShape, LocalShape } from './public-api-shape-kinds';
 export type { MemberCode, ParamCode } from './public-api-shape-words';
@@ -28,11 +35,21 @@ function functionOf(
 ): ApiShape | undefined {
   const close = closing(words, open);
   if (close === -1 || words[close + 1] !== arrow || close + 2 >= words.length) return undefined;
+  const params = splitAt(words.slice(open + 1, close), ',');
+  const narrowed = narrowedParams(params);
   return {
     kind: 'function',
     head: shortDigest([words.slice(0, open).join(' '), locals].join('\n')),
-    params: splitAt(words.slice(open + 1, close), ',').map(paramOf),
+    params: params.map(paramOf),
     returns: shortDigest(words.slice(close + 2).join(' ')),
+    ...(narrowed === undefined
+      ? {}
+      : {
+          narrowed: narrowed.params.map((param, at) => {
+            const of = narrowed.of[at];
+            return of === undefined ? undefined : { code: paramOf(param), of: [of] };
+          }),
+        }),
   };
 }
 
@@ -66,10 +83,15 @@ function structural(words: readonly string[], localLines: readonly string[]): Ap
     const open = keyword === 'type' ? trailingObject(words, from) : topLevel(words, '{', 2);
     if (from === 0 || open === -1 || words[open] !== '{') return undefined;
     if (closing(words, open) !== words.length - 1) return undefined;
+    const body = words.slice(open + 1, -1);
+    const shorter = shorterOf(body);
+    const narrowed = narrowedOf(body);
     return {
       kind: 'members',
       head: shortDigest([words.slice(0, open).join(' '), locals].join('\n')),
-      members: membersOf(words.slice(open + 1, -1)),
+      members: membersOf(body),
+      ...(shorter === undefined ? {} : { shorter }),
+      ...(narrowed === undefined ? {} : { narrowed }),
     };
   }
   if (keyword === 'function') return functionOf(words, topLevel(words, '(', 2), ':', locals);

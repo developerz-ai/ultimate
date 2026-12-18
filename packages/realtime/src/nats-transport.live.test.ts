@@ -18,6 +18,8 @@ import { NatsTransport } from './nats-transport';
 
 const url = Bun.env['TEST_NATS_URL'];
 const BUCKET = 'xlive';
+/** Every presence key starts with the app's namespace (`nats-kv.ts`). */
+const APP = 'live';
 
 /** The preload freezes the clock, so waiting is counted in polls rather than in elapsed time. */
 const waitFor = async (done: () => boolean, polls = 200): Promise<void> => {
@@ -27,7 +29,7 @@ const waitFor = async (done: () => boolean, polls = 200): Promise<void> => {
 
 const started: NatsTransport[] = [];
 const transport = (): NatsTransport => {
-  const created = new NatsTransport({ url: url ?? '', bucket: BUCKET });
+  const created = new NatsTransport({ url: url ?? '', bucket: BUCKET, app: APP });
   started.push(created);
   return created;
 };
@@ -107,7 +109,7 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
     // Read straight off the bucket rather than through `shared`: the claim is that the *server*
     // expired the member, which a client-side filter over a live entry would answer identically.
     const client = await openNatsClient({ url: url ?? '' });
-    const kvKey = `${encodeToken(key)}.${encodeToken('brief')}`;
+    const kvKey = `${APP}.${encodeToken(key)}.${encodeToken('brief')}`;
 
     expect(await kvGet(client, BUCKET, kvKey)).toBeDefined();
     // Polled on the server's own fact, the key gone from the bucket, never a fixed wait: the
@@ -131,6 +133,7 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
     const bus = new NatsTransport({
       url: throughRelay(url ?? '', relay.port),
       bucket: BUCKET,
+      app: APP,
       // Zero, and it has to be: the library redials a server once `lastConnect + wait <= Date.now()`,
       // and the test preload freezes `Date.now()` — any positive wait is never reached.
       backoff: { base: 0, max: 0, factor: 1, jitter: 'none' },
@@ -180,6 +183,7 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
     const bus = new NatsTransport({
       url: throughRelay(url ?? '', relay.port),
       bucket: BUCKET,
+      app: APP,
       // One attempt, so the budget is spent in milliseconds; zero wait for the frozen `Date.now()`.
       maxReconnectAttempts: 1,
       backoff: { base: 0, max: 0, factor: 1, jitter: 'none' },

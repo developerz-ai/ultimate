@@ -11,6 +11,7 @@ import { EntityError, patchEmpty } from './errors';
 import { assertedRowsTooMany, hasJsOnlyInvariant, MAX_ASSERTED_ROWS } from './invariants';
 import { uniqueIndex, uniqueViolation } from './memory-unique';
 import { mergedRow } from './memory-update';
+import { assertNoIncrement } from './patch-increment';
 import { readPlan, singleKeyOf } from './plan';
 import type { RepoOptions, UpdateManyRow } from './repo';
 import { assertRowTenant, type QueryPlan } from './tenancy';
@@ -107,6 +108,8 @@ export const updateManyPlan = <Row>(
     assertRowTenant(entity.$name, entity.$tenantColumn, OP, patch);
     // A declared lock: every row names the version it was read at, as `update(id, patch)` does.
     assertVersionedUpdate(entity, patch, OP);
+    // One VALUES list of plain values: an increment has no cell to ride in.
+    assertNoIncrement(entity.$name, OP, patch);
   }
   const properties = sharedProperties(
     entity,

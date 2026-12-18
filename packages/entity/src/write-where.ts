@@ -5,6 +5,7 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
+import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
 import { isGroup, orMembers } from './predicate-node';
 import type { FilteredWriteOptions } from './repo';
@@ -132,7 +133,7 @@ export const writeWherePlan = <Row>(
 export const updateWherePlan = <Row>(
   entity: EntityCore<Row>,
   filter: RowPatch<Row>,
-  patch: RowPatch<Row>,
+  patch: RowUpdate<Row>,
   options: FilteredWriteOptions | undefined,
   op: string,
 ): QueryPlan => {

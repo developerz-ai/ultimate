@@ -83,6 +83,21 @@ describe('NatsTransport', () => {
     await transport.close();
   });
 
+  // `??` passes NaN through to the bucket's age limit: refused where the default is taken, at boot.
+  test('a presence TTL that is not a number is refused at construction, before any dial', () => {
+    const harness = bus();
+    const refused = (() => {
+      try {
+        harness.transport({ presenceTtlMs: Number.NaN });
+        return 'constructed';
+      } catch (error: unknown) {
+        return codeOf(error);
+      }
+    })();
+    expect(refused).toBe('X_INVARIANT');
+    expect(harness.dials()).toBe(0);
+  });
+
   test('callers that race the first dial share it rather than opening one connection each', async () => {
     const harness = bus();
     const transport = harness.transport();

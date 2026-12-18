@@ -149,7 +149,7 @@ export function smtpStreamOver(runtime: BunConnect, target: SmtpTarget): Promise
           stage: 'data',
           detail,
           retryable: true,
-          fix: `read the SMTP server log on ${target.host} — the job will retry automatically`,
+          fix: `x jobs list --json   # the job retries by itself; if it keeps failing, read the SMTP server log on ${target.host}`,
         })
       : handshakeFailure(handshake, detail);
 

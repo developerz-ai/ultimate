@@ -3,7 +3,7 @@
 // nats-transport-background.test.ts, which keeps connectInBackground and the dial loop.
 
 import { describe, expect, test } from 'bun:test';
-import { frozenClock, isUltimateError } from '@ultimat3/core';
+import { frozenClock, installLogSink, isUltimateError } from '@ultimat3/core';
 import { ManualScheduler } from './client-harness-fixture';
 import type { NatsClient, NatsConnect } from './nats-client';
 import { FakeNatsBroker, fakeNatsConnect } from './nats-fake';
@@ -203,5 +203,64 @@ describe('NatsTransport.publish while the client is reconnecting', () => {
     await transport.publish('x.channel.feed', 'after');
     expect(seen).toEqual(['after']);
     await transport.close();
+  });
+});
+
+// The server names a connection by what the client sent: one constant `ultimate` made every
+// connection of every app on one server the same line in its "Slow Consumer" log.
+describe('the connection name', () => {
+  const named = async (overrides: Partial<NatsTransportOptions>): Promise<string | undefined> => {
+    let name: string | undefined;
+    const open = fakeNatsConnect(new FakeNatsBroker());
+    const transport = new NatsTransport({
+      url: 'nats://bus.test:4222',
+      bucket: 'x-test',
+      connect: (options) => {
+        name = options.name;
+        return open(options);
+      },
+      ...overrides,
+    });
+    await transport.connect();
+    await transport.close();
+    return name;
+  };
+
+  test('defaults to ultimate/<app>/<role>/<host>', async () => {
+    expect(await named({})).toMatch(/^ultimate\/[^/]+\/[^/]+\/[^/]+$/);
+  });
+
+  test('an explicit name wins', async () => {
+    expect(await named({ name: 'billing-sync' })).toBe('billing-sync');
+  });
+});
+
+// A connection that flaps inside the library's budget is degraded, not down: one line at warn and a
+// summary, never a line at error per drop (5,000 in 48 h from one app, each `failures: 1`).
+describe('a flapping connection', () => {
+  test('ten drops are one warn line, even for a role whose outage level is error', async () => {
+    const levels: string[] = [];
+    const release = installLogSink((line, level) => {
+      if ((JSON.parse(line) as { msg: string }).msg === 'nats transport error') levels.push(level);
+    });
+    const broker = new FakeNatsBroker();
+    const transport = new NatsTransport({
+      url: 'nats://bus.test:4222',
+      bucket: 'x-test',
+      connect: fakeNatsConnect(broker),
+      outageLevel: 'error',
+    });
+    try {
+      await transport.connect();
+      for (let i = 0; i < 10; i += 1) {
+        broker.drop();
+        broker.restore();
+      }
+      await untilTurn(() => transport.connected, 'the last restore');
+      expect(levels).toEqual(['warn']);
+    } finally {
+      release();
+      await transport.close();
+    }
   });
 });

@@ -1,14 +1,15 @@
 /**
  * Postly's `WebhookLedger` — the delivery mechanism's record, over the app's own
- * `webhook_deliveries` table. The framework ships the seam and never the table (retention is the
- * app's), and `memoryWebhookLedger()` is a heap ring that forgets on restart, so a production app
- * writes this file once. Every method runs inside the delivery's run, under the endpoint's org.
+ * `webhook_deliveries` table. `postgresWebhookLedger()` is the framework's durable one, keyed by
+ * endpoint alone; Postly's rows are its tenants' — org-scoped, read under the run's org and deleted
+ * with their endpoint — so it implements the seam over its own entity instead. Every method runs
+ * inside the delivery's run, under the endpoint's org.
  */
 
 import { WEBHOOK_ERROR_MAX } from '@postly/db';
 import { isUltimateError } from '@ultimat3/core';
-import type { WebhookAttempt, WebhookLedger } from '@ultimat3/jobs';
-import { disableEndpoint, endpointById, insertDelivery, lastDelivery } from './repo';
+import type { WebhookAttempt, WebhookDisableOptions, WebhookLedger } from '@ultimat3/jobs';
+import { countAttempt, disableEndpoint, endpointById, insertDelivery, lastDelivery } from './repo';
 
 /**
  * How many times one attempt re-reads after losing `(endpointId, seq)` to a concurrent one. Each
@@ -20,10 +21,6 @@ const SEQ_TRIES = 8;
 /** The number this attempt picked was taken: `webhook_delivery_seq_unique`, the database's 23505. */
 const seqTaken = (error: unknown): boolean =>
   isUltimateError(error) && error.code === 'X_DB_UNIQUE_VIOLATION';
-
-/** The org a delivery row belongs to: the endpoint's own, read under the run's tenant. */
-const ownerOf = async (endpointId: string): Promise<string | null> =>
-  (await endpointById(endpointId))?.orgId ?? null;
 
 /** One attempt as a row, numbered `seq` and carrying the count it leaves the endpoint at. */
 const rowOf = (
@@ -50,23 +47,22 @@ const rowOf = (
 
 export const postlyWebhookLedger: WebhookLedger = {
   /**
-   * Append the attempt and answer the endpoint's consecutive failures: the last row's count plus
-   * one, or 0 on a success. Stored ON the row, so the next attempt reads one row rather than
-   * counting back through history.
+   * Count the attempt on the endpoint, append it as a row, and answer the endpoint's consecutive
+   * failures. The count is the endpoint's own column, moved in the write (`increment(1)`, or `0` on
+   * a success), so two deliveries finishing together both count and the disable below reads the
+   * same row it writes. The delivery row records the count this attempt left.
    *
-   * NOT one attempt at a time: every event is its own delivery job, so two deliveries to one
-   * endpoint can finish together and both read row N. `(endpointId, seq)` is unique, so the
-   * database takes exactly one N+1 and the other re-reads — every count continues from the row
-   * immediately before it, and no failure is lost to a stale read.
+   * Rows are numbered per endpoint: `(endpointId, seq)` is unique, so of two attempts reading row N
+   * the database takes exactly one N+1 and the other re-reads.
    */
   async record(attempt: WebhookAttempt): Promise<number> {
-    const orgId = await ownerOf(attempt.endpointId);
+    const endpoint = await countAttempt(attempt.endpointId, attempt.ok);
     // The mechanism read this endpoint a moment ago; gone now means deleted mid-attempt, and its
     // rows cascade with it — there is nothing left to count toward.
-    if (orgId === null) return 0;
+    if (endpoint === null) return 0;
+    const { orgId, consecutiveFailures } = endpoint;
     for (let tries = 1; ; tries += 1) {
       const previous = await lastDelivery(attempt.endpointId);
-      const consecutiveFailures = attempt.ok ? 0 : (previous?.consecutiveFailures ?? 0) + 1;
       try {
         await insertDelivery(rowOf(attempt, orgId, (previous?.seq ?? 0) + 1, consecutiveFailures));
         return consecutiveFailures;
@@ -76,8 +72,17 @@ export const postlyWebhookLedger: WebhookLedger = {
     }
   },
 
-  async disable(endpointId: string, reason: string): Promise<void> {
-    await disableEndpoint(endpointId, reason);
+  /**
+   * Only while the endpoint's count still meets `atLeast`: a delivery that succeeded since the
+   * failing attempt read its count reset it, and the endpoint stays on. One statement — the count
+   * is a filter on the row the disable writes — so no success can land between a read and it.
+   */
+  async disable(
+    endpointId: string,
+    reason: string,
+    options?: WebhookDisableOptions,
+  ): Promise<void> {
+    await disableEndpoint(endpointId, reason, options?.atLeast);
   },
 
   /** Answered from the column `disable` sets — the one place the verdict lives. */

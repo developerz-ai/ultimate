@@ -1219,6 +1219,78 @@ both callback routes are GET. An app that needs it registers its own with `regis
   `loginFailed()` the taken-address case answers. Minting one is a pre-hijack: the owner's
   `register()` then collides and their verified login is refused, with the attacker still linked.
 
+## OIDC sign-in as wiring — `oidcLogin`
+
+`oidcLogin(auth, { issuer, … })` is `oauthLogin` over ONE OpenID Connect issuer, with what every
+app wrote around it built in. Not a second path: the legs, PKCE, the sealed handshake, the id-token
+checks and the session are `oauthLogin`'s. `As of 2026-12`
+
+| It owns (mechanism) | The app owns (convention) |
+|---|---|
+| discovery on the FIRST request, single-flight, forgotten on failure — nothing is fetched at import | `toActor(claims, context)`: who this person is here (`{ roles, orgId, scopes, externalId }`), or a thrown coded error to refuse them |
+| the provider's registration, and enabling it (no `defineAuth({ providers })` entry needed) | the issuer and client values, and where they come from |
+| the key set: cached per TTL, refreshed ONCE on an unknown `kid`, then the token is refused | the landing page (`successPath`), the second-factor page (`mfaPath`) |
+| descriptors mountable before any of it ran: `start.path` = `/auth/sso/<id>`, `callback.path` = `redirectPath` with the id filled in | listing `<ID>_ISSUER` in its boot guard's keys (`assertConfigured()` remains for a hand-written guard) |
+
+```ts
+// apps/web/app/auth/oidc.ts
+import { type Auth, type OAuthGrants, oidcLogin } from '@ultimat3/auth';
+
+// The app's one Auth; a thunk — sync or async — is asked on the first request.
+declare const appAuth: () => Auth;
+
+export const oidc = oidcLogin(appAuth, {
+  id: 'corp-sso',
+  issuer: process.env['CORP_SSO_ISSUER'] ?? '',
+  // Omit both: CORP_SSO_CLIENT_ID / CORP_SSO_CLIENT_SECRET are read per request.
+  // `clientId` with no `clientSecret` is a PUBLIC client: no secret is sent, PKCE is its proof.
+  toActor: (claims): OAuthGrants => ({
+    roles: Array.isArray(claims['groups']) && claims['groups'].includes('eng') ? ['member'] : [],
+  }),
+  successPath: '/dashboard',
+});
+// Mount oidc.start and oidc.callback on runtime.routes, exactly as oauthLogin's legs above.
+```
+
+| Refusal | Code | Status |
+|---|---|---|
+| `state` is not this browser's, a callback URL used twice, the id token's `nonce` is another handshake's | `X_OAUTH_STATE_INVALID` | 400 |
+| id token expired, forged, or signed by a `kid` the refreshed key set does not hold | `X_OAUTH_TOKEN_INVALID` | 400 |
+| the issuer did not answer discovery (the next request asks again) | `X_OAUTH_EXCHANGE_FAILED` | 502 |
+| `issuer` is empty — at `assertConfigured()` and on each leg, never at import | `X_CONFIG_INVALID` | 500 |
+| the id is registered for another issuer | `X_OAUTH_PROVIDER_DUPLICATE` | 502 |
+
+`redirectPath` is `oauthLogin`'s `callbackPath` (one whole `:provider` segment). `toActor`'s second
+argument is `resolveGrants`' context plus the proven `profile`, so a grant kept on `/userinfo` is
+`await context.userinfo()`. `oidcDiscovery(options)` is the discovery half alone (`ready()`,
+`assertConfigured()`), for a flow that is not `oidcLogin`.
+
+### The development issuer — `oidcDevIdp`
+
+An OIDC issuer in this process: discovery, key set, token and userinfo behind `fetch`, and the
+authorize leg as a route on the app's own origin (`/_dev/idp/authorize`). The id token is really
+ES256-signed and the code PKCE-bound, so a fresh clone and a test sign in through the real flow
+with no network. **Development and test only**: anywhere else — an unnamed environment included —
+`oidcDevIdp()` throws `X_CONFIG_INVALID`, because it signs in whoever asks. It is imported from
+`@ultimat3/auth/oidc-dev`, never the barrel: the barrel is in every production role's module graph.
+
+```ts
+import { type Auth, oidcLogin } from '@ultimat3/auth';
+import { oidcDevIdp } from '@ultimat3/auth/oidc-dev';
+
+declare const appAuth: () => Auth;
+
+const idp = oidcDevIdp({
+  origin: 'http://localhost:3000',
+  user: { sub: 'dev-1', email: 'dev@example.test', claims: { groups: ['eng'] } },
+});
+// loginOptions: this issuer, its client and transport, the origin and a per-process handshake
+// secret — development needs no APP_URL, no SESSION_SECRET and no client registered anywhere.
+export const oidc = oidcLogin(appAuth, { id: 'corp-sso', ...idp.loginOptions });
+// Mount idp.authorize beside the two legs (`x g sign-in --oidc` does, when no issuer is set). In a test: idp.rotateKey({ publish: false }) signs with
+// a key the set does not hold; `user` may be a function of the authorize request (a persona).
+```
+
 ## SSO: one IdentityProvider port, OIDC and SAML
 
 Every federated sign-in is an `IdentityProvider`: `begin` sends the browser out, `complete` takes

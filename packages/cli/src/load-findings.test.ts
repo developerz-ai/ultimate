@@ -74,3 +74,32 @@ describe('unit · a load failure is reported once', () => {
     expect(await withLoadFindings('/app', [], failing)).toEqual([broken]);
   });
 });
+
+// Every stylesheet that loads a barrel forwarding a clashing member fails on it: dozens of findings
+// for one edit. The load's findings carry the clash ONCE, as `X_SASS_MEMBER_CLASH`, in both halves.
+describe('unit · a Sass member clash is one finding', () => {
+  const sheetFailed = (sheet: string): Finding => ({
+    code: 'X_PRERENDER_FAILED',
+    cause: `/app/apps/web/site/${sheet}/page.module.scss did not compile: Error: Two forwarded modules both define a mixin named shimmer.`,
+    fix: 'space(4)',
+    at: `apps/web/site/${sheet}/page.tsx`,
+  });
+  const clashing = async () => ({
+    findings: [sheetFailed('a'), sheetFailed('b'), sheetFailed('c'), broken],
+  });
+
+  test('the owner reports the clash once, beside the load findings that are not one', async () => {
+    const found = await withLoadFindings('/app', [], clashing);
+    expect(found.map((finding) => finding.code).sort()).toEqual([
+      'X_APP_MODULE_FAILED',
+      'X_SASS_MEMBER_CLASH',
+    ]);
+  });
+
+  test('a narrowed run without the owner carries the same one finding', async () => {
+    const { step } = symptomatic();
+    const result = await blockedByLoad(step, clashing).run(ctx('budgets'));
+    expect(result.findings.filter((f) => f.code === 'X_SASS_MEMBER_CLASH')).toHaveLength(1);
+    expect(result.findings.filter((f) => f.code === 'X_PRERENDER_FAILED')).toEqual([]);
+  });
+});

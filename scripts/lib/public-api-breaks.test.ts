@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { parseChangelog } from './changelog-sections';
-import { declaredBreak, diffApi, nextLock } from './public-api-breaks';
+import { declaredBreak, diffApi, nextLock, releasedView } from './public-api-breaks';
 import type { ApiSymbol } from './public-api-compat';
 import { symbolsOf } from './public-api-surface';
 
@@ -99,6 +99,49 @@ describe('public-api-breaks · the diff', () => {
       hash: w.before.hash,
       shape: { kind: 'unrecorded' },
     });
+  });
+});
+
+// The lock is judged as the release shipped it, never as the last `--write` left it: a symbol added
+// and removed again before any release (`recentEventLoopLagMs`, sweep 101) broke nothing anyone
+// compiled against, and neither does a compatible change that is reverted before it ships.
+describe('public-api-breaks · between releases', () => {
+  const one = (text: string): ApiSymbol =>
+    symbolsOf({ x: text })['x'] ?? expect.unreachable('symbolsOf keeps every name');
+  const shipped = one('interface X { a : 1 ; }');
+  const grown = one('interface X { a : 1 ; b ? : 2 ; }');
+  const lag = one('function lag ( ) : number');
+  const released = { '@a/b': { x: shipped } };
+
+  test('--write between releases records what each changed symbol was when it shipped', () => {
+    const tree = { '@a/b': { x: grown, lag } };
+    const next = nextLock(released, tree, '1.0.0', diffApi(released, tree).breaks, '1.0.0');
+    expect(next.entries['@a/b']).toEqual({
+      x: { ...grown, released: shipped },
+      lag: { ...lag, released: null },
+    });
+  });
+
+  test('an addition removed and a compatible change reverted before the release break nothing', () => {
+    const written = nextLock(released, { '@a/b': { x: grown, lag } }, '1.0.0', [], '1.0.0');
+    const view = releasedView(written.entries);
+    expect(view).toEqual(released);
+    const reverted = { '@a/b': { x: shipped } };
+    expect(diffApi(view, reverted)).toEqual({ breaks: [], compatible: [], added: [] });
+    const rewritten = nextLock(view, reverted, '1.0.0', [], '1.0.0');
+    expect(rewritten.entries).toEqual(released);
+  });
+
+  test('a release bump records the tree as it ships, with no release field left in it', () => {
+    const written = nextLock(released, { '@a/b': { x: grown, lag } }, '1.0.0', [], '1.0.0');
+    const bumped = nextLock(
+      releasedView(written.entries),
+      { '@a/b': { x: grown } },
+      '1.1.0',
+      [],
+      '1.0.0',
+    );
+    expect(bumped.entries).toEqual({ '@a/b': { x: grown } });
   });
 });
 

@@ -11,7 +11,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import { pgliteDataDir } from '@ultimat3/db';
-import { embeddedLocation, eventsBinding, reportedUrls, resolveServices } from './runtime-bindings';
+import {
+  embeddedLocation,
+  eventsBinding,
+  reportedUrls,
+  resolveServices,
+  TEST_STORAGE_ROOT_ENV,
+} from './runtime-bindings';
 import { safeUrlLabel } from './safe-url-label';
 
 const withRoot = <T>(body: (root: string) => T): T => {
@@ -102,6 +108,31 @@ test('ULTIMATE_STATE_DIR moves the embedded database, the disk and the lock toge
     rmSync(root, { recursive: true, force: true });
     rmSync(state, { recursive: true, force: true });
   }
+});
+
+// A test process's uploads leave with its run: the preload publishes `ULTIMATE_TEST_STORAGE_ROOT`
+// (`@ultimat3/testing`'s `storage-test-root.ts`) and removes it after the last file, so the built-in
+// disk writes there under test — never into `.x/storage`, where one adopter held 14 GB of test bytes.
+describe('the built-in disk in a test process', () => {
+  const runRoot = '/tmp/x-test-storage/run-7';
+  // Read off the source: the claim is off the testing barrel on purpose (`exported from nowhere`).
+  test('reads the variable the testing preload publishes', async () => {
+    const claim = join(import.meta.dir, '..', '..', 'testing', 'src', 'storage-test-root.ts');
+    expect(await Bun.file(claim).text()).toContain(
+      `export const TEST_STORAGE_ROOT_ENV = '${TEST_STORAGE_ROOT_ENV}';`,
+    );
+  });
+  test.each([
+    ['NODE_ENV=test', { NODE_ENV: 'test', ULTIMATE_TEST_STORAGE_ROOT: runRoot }, runRoot],
+    ['ULTIMATE_ENV=test', { ULTIMATE_ENV: 'test', ULTIMATE_TEST_STORAGE_ROOT: runRoot }, runRoot],
+    ['development', { NODE_ENV: 'development', ULTIMATE_TEST_STORAGE_ROOT: runRoot }, undefined],
+    ['test with no run root', { NODE_ENV: 'test' }, undefined],
+  ])('%s', (_name, env, expected) => {
+    withRoot((root) => {
+      const services = resolveServices(root, env);
+      expect(services.storage.url).toBe(`file://${expected ?? join(root, '.x', 'storage')}`);
+    });
+  });
 });
 
 // A container with an external database and object store and no NATS runs non-root over a

@@ -29,7 +29,7 @@ import {
   registerRoute,
   routeEntries,
 } from '@ultimat3/render';
-import { measureDocumentJs } from './budgets';
+import { measureDocumentJs } from './budgets-measure';
 import type { NavigationDocumentHead } from './page-navigation';
 import {
   assertRouteNavigation,

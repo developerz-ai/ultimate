@@ -98,6 +98,12 @@ export interface SelectBusInput {
   readonly select?: SelectTransportOptions | undefined;
   /** The boot is `x dev`: every role in one process, on the developer's machine. */
   readonly dev?: boolean | undefined;
+  /**
+   * The app's `name` from `app.config.ts`: the namespace of every subject and presence key on a
+   * shared bus (`@ultimat3/realtime`'s `bus-subject.ts`). Never the service name — a deploy may set
+   * `OTEL_SERVICE_NAME` per role, and two names would split one app's own bus.
+   */
+  readonly app?: string | undefined;
 }
 
 /**
@@ -130,6 +136,7 @@ export function selectBus(input: SelectBusInput): SelectedBus {
   const tolerant = input.dev === true && use !== 'publish';
   const selection = selectTransport(input.env, {
     ...(tolerant ? { connectWithinMs: DEV_BUS_WAIT_MS } : {}),
+    ...(input.app === undefined ? {} : { app: input.app }),
     ...input.select,
     use,
   });

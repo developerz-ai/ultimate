@@ -134,6 +134,20 @@ pick and loud `⟦key⟧` miss as the server's. Both are on `@ultimat3/i18n/subs
 installs no framework catalog (the barrel does), so an island chunk can import it.
 `@ultimat3/ui`'s `uiCatalog(t)` is the design system's own slice.
 
+## In a browser-only app (Vite, Tauri)
+
+No server, no request context, no `node:` shim. Both entries evaluate in a browser bundle with
+every `node:` builtin emptied, and translate over a catalog the app already holds
+(`browser-safe.test.ts`):
+
+| The app holds | Write |
+|---|---|
+| its nested catalog JSON | `catalogTranslator(loadCatalog(en), 'en')` from `@ultimat3/i18n` |
+| a flat `{ locale, catalog }` slice | `subsetTranslator(subset)` from `@ultimat3/i18n/subset` — no framework catalog installed |
+
+Same lookup, interpolation, CLDR plural pick and loud `⟦key⟧` miss as the server's `t()`. There is
+no third entry: these are the one translator, `catalogTranslator`, reached two ways for two shapes.
+
 ## Reading an app's declared locales (tooling)
 
 `@ultimat3/i18n/app-catalogs` — server-only, its own entry so no island bundle carries it:

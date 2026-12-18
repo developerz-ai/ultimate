@@ -15,7 +15,7 @@ import {
   readPackageVersion,
   resolveVersion,
   VERSION_DEFINE,
-  VERSION_MANIFEST,
+  versionManifest,
 } from './version';
 
 const SEMVER = /^\d+\.\d+\.\d+(?:[-+][\w.-]+(?:\+[\w.-]+)*)?$/;
@@ -29,7 +29,7 @@ describe('frameworkVersion', () => {
   });
 
   test('equals the version in this package’s own package.json', async () => {
-    const manifest = (await Bun.file(VERSION_MANIFEST).json()) as { version: string };
+    const manifest = (await Bun.file(versionManifest()).json()) as { version: string };
     expect(frameworkVersion()).toBe(manifest.version);
   });
 
@@ -47,15 +47,15 @@ describe('frameworkVersion', () => {
   });
 
   test('resolves the package manifest, never the workspace root', async () => {
-    expect(VERSION_MANIFEST.endsWith(join('core', 'package.json'))).toBe(true);
-    const manifest = (await Bun.file(VERSION_MANIFEST).json()) as { name: string };
+    expect(versionManifest().endsWith(join('core', 'package.json'))).toBe(true);
+    const manifest = (await Bun.file(versionManifest()).json()) as { name: string };
     expect(manifest.name).toBe('@ultimat3/core');
   });
 });
 
 describe('resolveVersion', () => {
   test('the manifest wins whenever there is one', () => {
-    expect(resolveVersion(VERSION_MANIFEST, '9.9.9')).not.toBe('9.9.9');
+    expect(resolveVersion(versionManifest(), '9.9.9')).not.toBe('9.9.9');
   });
 
   test('a missing manifest falls through to the build define — the compiled-binary case', () => {

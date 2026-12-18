@@ -9,6 +9,7 @@ import { CLI_ERROR_CODES } from './error-codes';
 import { codeFixes, codeFixScan } from './error-fixes';
 import { AGENTS_FIXES } from './mcp-errors-agents';
 import { DOCTOR_FIXES } from './mcp-errors-doctor';
+import { GUARDS_FIXES } from './mcp-errors-guards';
 import { PROCESSES_FIXES } from './mcp-errors-processes';
 import { SHOT_FIXES } from './mcp-errors-shot';
 import { VERIFY_FIXES } from './mcp-errors-verify';
@@ -191,13 +192,8 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
     'x verify --json   # then: x fix boundary <the file the finding names> --json',
   X_BOUNDARY_SURFACE_IMPORT:
     'x verify --only boundaries --json   # then move the imported code into shared/',
-  // The app's own guards. All three are reported by the gate and by nothing else, so the runnable
-  // half is the gate — the narrowing behind the `#` is the edit, because only the finding knows
-  // which file in `guards/` is the one to open.
-  X_GUARD_INVALID: 'x verify --json   # then export a `guard` from the file the finding names',
-  X_GUARD_FAILED: 'x verify --json   # the cause carries the throw the guard raised, verbatim',
-  X_GUARD_FINDING_INVALID:
-    'x verify --json   # then give the finding an X_ code, a cause and a fix naming a command',
+  // An app's guards and guards/shipped.json: their own family, in `mcp-errors-guards.ts`.
+  ...GUARDS_FIXES,
   // The finding's own `fix:` is this command plus the edit — the line, and what replaces the call.
   X_BROWSER_TRANSPORT_BYPASS:
     'x verify --only boundaries --json   # each finding names the line and the transport to use instead',
@@ -353,7 +349,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_BOUNDARY_ADAPTER_IMPORT:
     'export const runtime = { jobs: yourDriver } satisfies RuntimeOverrides;   # in apps/web/runtime.ts — name the port your import installed',
   X_PREBUILT_REGISTRY_STALE:
-    'edit docker/Dockerfile: move RUN bun node_modules/@ultimat3/cli/src/bin.ts build --target prebuilt after the last COPY in the runtime stage, then rebuild the image',
+    "grep -n 'build --target prebuilt' docker/Dockerfile   # move that RUN bun node_modules/@ultimat3/cli/src/bin.ts build --target prebuilt after the last COPY in the runtime stage, then rebuild the image",
   X_APP_ROOT_NESTED:
     'x verify --only drift --json   # after deleting the nested app.config.ts and moving what it configured into the root app.config.ts',
   X_WORKSPACE_NAME_TAKEN: 'x g app admin-app --dry-run --json',
@@ -381,8 +377,6 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_PROFILE_ROUTE_FAILED: 'x routes --json',
   X_ROWS_SLICE_ENTITY:
     'x help g --json   # then generate a job with the name and feature the finding names, and declare exportRows/importRows in it over the table that entity.ts declares',
-  X_GUARD_BUILT_IN:
-    'x verify --only boundaries --json   # set its severity in guards/shipped.json, or generate an app guard under another name',
   X_REPRO_BUNDLE_INVALID:
     'x repro --json   # lists the failing jobs and error groups; then run it again with one id and --bundle, and attach the file it writes',
   X_APP_MIGRATIONS_UNAPPLIED: 'x db migrate --json',
@@ -401,6 +395,10 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_KIT_DRIFT: 'bunx x kit',
   X_KIT_SHADOWED: 'bunx x kit',
   X_TYPECHECK_REFERENCE_INCOMPLETE: 'x verify --only typecheck --json',
+  X_OPENAPI_METHOD_CLASH:
+    "query({ http: { path: '/orders/:id/summary' } })   # pin the read off the path the cause names, or give the action another method: action({ http: { path, method: 'PUT' } })",
+  X_SASS_MEMBER_CLASH:
+    'x build --target static --json   # after adding hide <member> to the app @forward of @ultimat3/ui/tokens the cause names, or renaming the app member; `@use` takes no hide',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>

@@ -8,6 +8,7 @@ import {
   MAX_DEADLINE_MS,
   MAX_PACE_FACTOR,
   readStepTimeouts,
+  SUITE_DEADLINE_CEILING_MS,
   SUITE_STEP_TIMEOUT_MS,
   stepDeadline,
 } from './verify-step-deadline';
@@ -92,5 +93,37 @@ describe('the deadline a step runs under', () => {
     expect(bad.problems).toHaveLength(4);
     expect(bad.problems.join('\n')).toContain('names units, which x verify does not run');
     expect(readStepTimeouts({ stepTimeoutMs: 5 }, VERIFY_STEP_NAMES).problems).toHaveLength(1);
+  });
+});
+
+describe('a suite step sized by its suite', () => {
+  test('a 2,000-file first run runs past the fixed 480 s, stretched to this machine', () => {
+    const suite = { ms: SUITE_STEP_TIMEOUT_MS * 5, measured: false };
+    expect(stepDeadline('unit', [], 1, suite).ms).toBe(2_400_000);
+    expect(stepDeadline('unit', [], 2, suite)).toEqual({
+      ms: SUITE_DEADLINE_CEILING_MS,
+      declaredMs: 2_400_000,
+      pace: 2,
+      capped: true,
+    });
+  });
+
+  test('a measured number is this machine already, so the pace does not stretch it again', () => {
+    expect(stepDeadline('unit', [], 3, { ms: 900_000, measured: true })).toEqual({
+      ms: 900_000,
+      declaredMs: 900_000,
+    });
+  });
+
+  test('a number the repo or the caller wrote still beats the measured one', () => {
+    const suite = { ms: 900_000, measured: true };
+    expect(stepDeadline('unit', [{ unit: 60_000 }], 1, suite).ms).toBe(60_000);
+    expect(stepDeadline('unit', [undefined, { unit: 70_000 }], 1, suite).ms).toBe(70_000);
+  });
+
+  test('a check step ignores a suite number', () => {
+    expect(stepDeadline('lint', [], 1, { ms: 900_000, measured: true }).ms).toBe(
+      CHECK_STEP_TIMEOUT_MS,
+    );
   });
 });

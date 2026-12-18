@@ -1,7 +1,7 @@
 // 31.27.0: a scaffold's x.verify.json names every gate step — required in `steps`, or excused in
 // `skip` with its why — and sets `strict`. An older app gains the `skip` rows that hold for it
-// (roadmap; job with no job suite; e2e with no suite to run). `strict` is 31.28.0's
-// (`verify-floor-steps`).
+// (job with no job suite; e2e with no suite to run). `strict` is 31.28.0's
+// (`verify-floor-steps`). No `roadmap` row: it never applies to an app (`verify-framework-only.ts`).
 
 import { isJsonObject } from '@ultimat3/core';
 import { floorSteps } from '../templates/scaffold-verify-floor';
@@ -41,9 +41,6 @@ async function excused(app: CodemodApp): Promise<Readonly<Record<string, string>
   const out: Record<string, string> = {};
   if (!jobs && why.job !== undefined) out['job'] = why.job;
   if (!pages) out['e2e'] = e2eExcuse(await e2eSuitePlan(app));
-  if (!(await app.exists('docs/idea/14-roadmap.md')) && why.roadmap !== undefined) {
-    out['roadmap'] = why.roadmap;
-  }
   return out;
 }
 
@@ -65,7 +62,7 @@ export const renderFloor = (floor: Floor): string => `${JSON.stringify(floor, nu
 export const codemod: Codemod = {
   id: 'verify-floor-skips',
   since: '31.27.0',
-  summary: `${VERIFY_FLOOR_FILE} excuses the gate steps this app cannot run (roadmap; job, e2e where it has none), each with its why`,
+  summary: `${VERIFY_FLOOR_FILE} excuses the gate steps this app cannot run (job, e2e where it has none), each with its why`,
   async run(app) {
     const source = await app.read(VERIFY_FLOOR_FILE);
     if (source === undefined) return { changed: [], skipped: [] };

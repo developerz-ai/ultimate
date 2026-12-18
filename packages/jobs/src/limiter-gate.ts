@@ -11,9 +11,10 @@ import { nowMs } from './clock';
 import { DEFAULT_VISIBILITY_TIMEOUT_MS, jobDriver } from './driver';
 import type { HeldLease, LeaseStore } from './leases';
 import type { JobLimiter } from './limiter';
-import type { LimiterRefusal } from './limiter-errors';
+import type { LimiterRefusal, LimiterSpender } from './limiter-errors';
 import { LimiterRefusedError, LimiterUnenforceableError } from './limiter-errors';
 import { didWork, limiterFrame } from './limiter-frame';
+import { onHeldAdmission, whileHolding } from './limiter-held';
 import type { Limiter } from './limits';
 import { concurrencyLimiter } from './limits';
 import { type IntervalScheduler, type RenewalTimer, startRenewalTimer } from './renewal-timer';
@@ -39,6 +40,13 @@ export interface LimiterGateOptions {
 export interface LimiterGate {
   /** `body` under the limiter, or `LimiterRefusedError` before it starts. */
   run<T>(job: string, runId: string, body: () => Promise<T>): Promise<T>;
+  /**
+   * `body` as one CALL (`withLimiter`): always a start, so it always spends the rate — a worker
+   * frame's re-entry belongs to the job run, never to a call inside it. Same admission as `run`,
+   * except inside code that already holds this limiter: that admission is reused, nothing spent —
+   * by one nested call at a time; a parallel sibling is admitted as its own call.
+   */
+  spend<T>(caller: string, body: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -161,88 +169,102 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
   const rateSpacing = (): number =>
     limiter.rate === undefined ? 0 : limiter.rate.windowMs / limiter.rate.limit / 1_000;
 
-  const refused = (job: string, refusal: LimiterRefusal, seconds: number): LimiterRefusedError =>
-    new LimiterRefusedError({
-      limiter: limiter.name,
-      job,
-      refusal,
-      retryAfterSeconds: Math.max(0, seconds),
-    });
+  /**
+   * The ONE admission, for a job run and a call alike: `start` says whether this entry is a start
+   * — asked of the run for a job (`reentered`), always for a call.
+   */
+  const admit = async <T>(
+    spender: LimiterSpender,
+    job: string,
+    runId: string,
+    start: () => Promise<boolean>,
+    body: () => Promise<T>,
+  ): Promise<T> => {
+    const refused = (refusal: LimiterRefusal, seconds: number): LimiterRefusedError =>
+      new LimiterRefusedError({
+        limiter: limiter.name,
+        job,
+        refusal,
+        retryAfterSeconds: Math.max(0, seconds),
+        spender,
+      });
+    const { store, driver } = options.leases();
+    if (store === undefined) {
+      throw new LimiterUnenforceableError({ limiter: limiter.name, job, driver, spender });
+    }
+    const fast = local.tryAcquire(key);
+    if (fast === undefined) {
+      throw refused('concurrency', LIMITER_CONCURRENCY_RETRY_SECONDS);
+    }
+
+    const { ttlMs, renewIntervalMs, schedule } = timings();
+    let slot: HeldLease | undefined;
+    try {
+      if (limiter.concurrency !== undefined) {
+        const taken = await grant(
+          store,
+          limiterLeaseKey(limiter.name, 'concurrency'),
+          limiter.concurrency,
+          ttlMs,
+          `${runId}|${crypto.randomUUID()}`,
+        );
+        if (taken.lease === undefined) {
+          throw refused('concurrency', LIMITER_CONCURRENCY_RETRY_SECONDS);
+        }
+        slot = taken.lease;
+      }
+      if (limiter.rate !== undefined && (await start())) {
+        const at = nowMs(clock);
+        // Never released: a start stays counted for its whole window, and the TTL is the window.
+        const taken = await grant(
+          store,
+          limiterLeaseKey(limiter.name, 'rate'),
+          limiter.rate.limit,
+          limiter.rate.windowMs,
+          stampHolder(at + limiter.rate.windowMs, runId),
+        );
+        if (taken.lease === undefined) {
+          const opens = Math.min(...taken.holders.map(expiryOf).filter(Number.isFinite));
+          throw refused('rate', Number.isFinite(opens) ? (opens - at) / 1_000 : rateSpacing());
+        }
+      }
+    } catch (error) {
+      // Never started: this process's count and the fleet slot go back.
+      fast.abandon();
+      if (slot !== undefined) await releaseSlot(store, slot, limiter.name, job);
+      throw error;
+    }
+
+    const renewal =
+      slot === undefined
+        ? undefined
+        : renewSlot(store, slot, {
+            ttlMs,
+            renewIntervalMs,
+            schedule,
+            runId,
+            job,
+            limiter: limiter.name,
+          });
+    try {
+      return await whileHolding(limiter, body);
+    } finally {
+      fast.release();
+      if (slot !== undefined) {
+        renewal?.stop();
+        await releaseSlot(store, slot, limiter.name, job);
+      }
+    }
+  };
 
   return {
-    async run(job, runId, body) {
-      const { store, driver } = options.leases();
-      if (store === undefined) {
-        throw new LimiterUnenforceableError({ limiter: limiter.name, job, driver });
-      }
-      const fast = local.tryAcquire(key);
-      if (fast === undefined) {
-        throw refused(job, 'concurrency', LIMITER_CONCURRENCY_RETRY_SECONDS);
-      }
-
-      const { ttlMs, renewIntervalMs, schedule } = timings();
-      let slot: HeldLease | undefined;
-      try {
-        if (limiter.concurrency !== undefined) {
-          const taken = await grant(
-            store,
-            limiterLeaseKey(limiter.name, 'concurrency'),
-            limiter.concurrency,
-            ttlMs,
-            `${runId}|${crypto.randomUUID()}`,
-          );
-          if (taken.lease === undefined) {
-            throw refused(job, 'concurrency', LIMITER_CONCURRENCY_RETRY_SECONDS);
-          }
-          slot = taken.lease;
-        }
-        if (limiter.rate !== undefined && !(await reentered(runId))) {
-          const at = nowMs(clock);
-          // Never released: a start stays counted for its whole window, and the TTL is the window.
-          const taken = await grant(
-            store,
-            limiterLeaseKey(limiter.name, 'rate'),
-            limiter.rate.limit,
-            limiter.rate.windowMs,
-            stampHolder(at + limiter.rate.windowMs, runId),
-          );
-          if (taken.lease === undefined) {
-            const opens = Math.min(...taken.holders.map(expiryOf).filter(Number.isFinite));
-            throw refused(
-              job,
-              'rate',
-              Number.isFinite(opens) ? (opens - at) / 1_000 : rateSpacing(),
-            );
-          }
-        }
-      } catch (error) {
-        // Never started: this process's count and the fleet slot go back.
-        fast.abandon();
-        if (slot !== undefined) await releaseSlot(store, slot, limiter.name, job);
-        throw error;
-      }
-
-      const renewal =
-        slot === undefined
-          ? undefined
-          : renewSlot(store, slot, {
-              ttlMs,
-              renewIntervalMs,
-              schedule,
-              runId,
-              job,
-              limiter: limiter.name,
-            });
-      try {
-        return await body();
-      } finally {
-        fast.release();
-        if (slot !== undefined) {
-          renewal?.stop();
-          await releaseSlot(store, slot, limiter.name, job);
-        }
-      }
-    },
+    run: (job, runId, body) =>
+      admit('job', job, runId, async () => !(await reentered(runId)), body),
+    // Inside an admission of this limiter not lent to a sibling: its slot and its start ARE this
+    // call's. A parallel sibling is admitted as its own call.
+    spend: (caller, body) =>
+      onHeldAdmission(limiter, body) ??
+      admit('call', caller, crypto.randomUUID(), () => Promise.resolve(true), body),
   };
 }
 

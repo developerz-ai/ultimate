@@ -39,7 +39,7 @@ export const PACKAGE_FILES = ['README.md', 'CLAUDE.md', 'tsconfig.json', 'src/in
 export const tooLongFinding = (path: string, lines: number): Finding => ({
   code: 'X_FILE_TOO_LONG',
   cause: `${path} is ${lines} lines, over the ${LINE_CEILING} line ceiling`,
-  fix: `split ${path}: one file, one responsibility`,
+  fix: `wc -l ${path}   # split it below ${LINE_CEILING} lines: one file, one responsibility`,
   docs: errorDocsUrl('X_FILE_TOO_LONG'),
   at: path,
 });

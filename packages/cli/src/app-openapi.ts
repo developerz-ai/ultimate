@@ -17,7 +17,7 @@ import {
   mountOpenApi,
   serializeOpenApi,
 } from '@ultimat3/action';
-import { errorDocsUrl } from '@ultimat3/core';
+import { errorDocsUrl, renderCauseValue, UltimateError } from '@ultimat3/core';
 import { bearerMount } from '@ultimat3/http';
 import type { Manifest } from '@ultimat3/manifest';
 import { queryOpenApiPaths } from '@ultimat3/query';
@@ -35,10 +35,61 @@ export interface OpenApiArtifact {
 /** Both registries in one document — the shape every app had before it declared `openapi`. */
 function mergedDocument(manifest: Manifest): OpenApiDocument {
   const document = buildOpenApi({ title: manifest.app.name, version: manifest.app.version });
-  // Action paths are `/api/...`, query paths `/_x/query/...`: disjoint by prefix, so the spread
-  // can never shadow one with the other. `serializeOpenApi` sorts the merged keys.
-  return { ...document, paths: { ...document.paths, ...queryOpenApiPaths() } };
+  // Disjoint by prefix (`/api/...`, `/_x/query/...`) until a pin puts both on one URL, so the
+  // merge is per method. `serializeOpenApi` sorts the merged keys.
+  return { ...document, paths: mergeOpenApiPaths(document.paths, queryOpenApiPaths()) };
 }
+
+/** The operation keys of a path item: anything else (`parameters`, `summary`) is shared. */
+const METHODS: ReadonlySet<string> = new Set([
+  'get',
+  'put',
+  'post',
+  'delete',
+  'patch',
+  'options',
+  'head',
+  'trace',
+]);
+
+/** One method declared by both an action and a query on one OpenAPI path. */
+export class OpenApiMethodClashError extends UltimateError {
+  constructor(input: { readonly path: string; readonly method: string }) {
+    super({
+      code: 'X_OPENAPI_METHOD_CLASH',
+      cause: `an action and a query both declare ${input.method.toUpperCase()} ${renderCauseValue(input.path)}, so openapi.json could describe only one of them`,
+      fix: `query({ http: { path: '/orders/:id/summary' } })   # pin the read off ${input.path}, or give the action another method: action({ http: { path, method: 'PUT' } })`,
+      meta: { path: input.path, method: input.method },
+    });
+  }
+}
+
+/**
+ * The two `paths` maps merged PER METHOD. A pinned read (`query({ http: { path: '/orders/:id' } })`)
+ * and pinned actions (`PUT`/`DELETE` on the same template) share one path item; a spread per path
+ * key kept the query's item whole and dropped the actions' operations from the spec and the typed
+ * client. A method both claim is refused (`X_OPENAPI_METHOD_CLASH`), never silently replaced.
+ */
+export function mergeOpenApiPaths(
+  actions: Readonly<Record<string, unknown>>,
+  queries: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...actions };
+  for (const [path, item] of Object.entries(queries)) {
+    const held = Object.hasOwn(merged, path) ? merged[path] : undefined;
+    if (!isItem(held) || !isItem(item)) {
+      merged[path] = item;
+      continue;
+    }
+    const method = Object.keys(item).find((key) => METHODS.has(key) && Object.hasOwn(held, key));
+    if (method !== undefined) throw new OpenApiMethodClashError({ path, method });
+    merged[path] = { ...held, ...item };
+  }
+  return merged;
+}
+
+const isItem = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * The exact bytes on disk — deterministic, so `x verify` can compare them literally. An app that

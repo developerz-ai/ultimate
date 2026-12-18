@@ -20,8 +20,12 @@ import { UltimateError } from './errors';
  */
 const SEMVER = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)*$/;
 
-/** `@ultimat3/core`'s own manifest — the only file that can answer what version shipped. */
-export const VERSION_MANIFEST = resolve(import.meta.dir, '..', 'package.json');
+/**
+ * `@ultimat3/core`'s own manifest — the only file that can answer what version shipped. A function,
+ * never a module-scope constant: a browser bundle swaps `node:path` for an empty module, so a
+ * `resolve()` at evaluation threw before a Vite or Tauri app's first line (`browser-safe.test.ts`).
+ */
+export const versionManifest = (): string => resolve(import.meta.dir, '..', 'package.json');
 
 /**
  * The bundler define that carries the version into a build with no manifest to read.
@@ -85,7 +89,7 @@ let resolved: string | undefined;
 export function frameworkVersion(): string {
   if (resolved === undefined) {
     resolved = resolveVersion(
-      VERSION_MANIFEST,
+      versionManifest(),
       typeof ULTIMATE_FRAMEWORK_VERSION === 'string' ? ULTIMATE_FRAMEWORK_VERSION : undefined,
     );
   }

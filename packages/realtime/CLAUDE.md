@@ -18,10 +18,10 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `reactivity`, `record-*`, `client*`, `browser-socket`, `live-rows`, `apply-patches`,
   `offline-queue`, `sync-protocol`, `json`, `cursor`, `errors`, the client half of
   `thundering-herd`). `./server` (`server.ts`) is everything touching `nats`, Postgres, the sync node,
-  the hub, the registry or the fanout (`nats` requires `stream/web`, which a browser build cannot
-  link). `packages/cli/src/realtime-browser-barrel.test.ts` bundles a `useLive`-only entry;
-  `barrel-split.test.ts` refuses a name exported from both. `./boot` and `./sync-worker` are the page
-  boot and the SharedWorker entry; `./adapter` the bus driver's port plus the boot's installer.
+  the hub, the registry or the fanout (`nats` needs `stream/web`, no browser build links it).
+  `packages/cli/src/realtime-browser-barrel.test.ts` bundles a `useLive`-only entry;
+  `barrel-split.test.ts` refuses a name exported from both. `./boot`, `./sync-worker`: page
+  boot and SharedWorker entry; `./adapter` the bus driver's port plus the boot's installer.
 - **`error-titles.ts` holds the PAGE codes and titles** (every code a browser raises or receives on
   the wire), **`error-titles-server.ts` the server-only ones** (replication, topology, producer
   conflict — never on the wire); `errors.ts` composes `REALTIME_OWNED_ERROR_CODES` /
@@ -138,6 +138,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **Nothing leaves `NatsTransport` uncoded** — `#translating` wraps `publish`/`subscribe` refusals
   as `X_TRANSPORT_UNAVAILABLE`. `#ensure` reuses a mid-reconnect client on purpose;
   `Transport.onReconnect(listener)` (required) announces each recovery.
+- **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects (README).
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
 - **A socket closed during its presence write takes the write back** (`joinPresence`, asked after the
@@ -305,10 +306,8 @@ side: `client*.ts`, `socket-*.ts`, `sync-worker.ts`, `record-*.ts`, `page-*.ts`,
 bun test ./packages/realtime/ # REPO ROOT; ./ keeps examples/dummy out
 ```
 
-Changing a frame shape means a fixture in `sync-protocol.test.ts` (the round trip fails
-without one) and bumping `PROTOCOL_VERSION` **when an old frame becomes unreadable in either
-direction**. `decode` is a whitelist: an additive optional field, or removing a field read through
-`list()`, is free; removing a field read through `str()`/`num()` (which throw) is a bump.
+Changing a frame shape means a fixture in `sync-protocol.test.ts` and bumping `PROTOCOL_VERSION`
+**when an old frame becomes unreadable in either direction**. `decode` is a whitelist: an
+additive optional field, or removing a field read through `list()`, is free; removing a field read through `str()`/`num()` (which throw) is a bump.
 
-Why, and bytes per hook (re-measure):
-[`docs/history/realtime.md`](../../docs/history/realtime.md).
+Why, bytes per hook: [`docs/history/realtime.md`](../../docs/history/realtime.md).

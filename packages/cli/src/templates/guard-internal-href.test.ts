@@ -1,0 +1,51 @@
+// The `internal-href` guard as `x new` emits it, run through the gate's own seam: a literal link no
+// route in `x.manifest.json` answers is reported at its line, REPORT ONLY; a registered route, a
+// locale-prefixed one, an API mount and an app with no manifest are not.
+
+import { describe, expect, test } from 'bun:test';
+import { shippedGuardReport } from './shipped-guard-fixture';
+
+const MANIFEST = JSON.stringify({
+  routes: [{ url: '/' }, { url: '/posts/:id' }],
+  locales: ['en', 'es'],
+  mounts: [{ prefix: '/v1' }],
+});
+const PAGE = 'apps/web/site/home/page.tsx';
+
+describe('unit · shipped guard · internal-href', () => {
+  test('a link no route answers is X_INTERNAL_HREF at its line, a warning', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': MANIFEST,
+      [PAGE]: 'export const Page = () => (\n  <a href="/postz/1">x</a>\n);\n',
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.warnings.map((finding) => [finding.code, finding.at])).toEqual([
+      ['X_INTERNAL_HREF', `${PAGE}:2`],
+    ]);
+  });
+
+  test('a registered route, a locale prefix, a mount, a file and a framework path are silent', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': MANIFEST,
+      [PAGE]: [
+        'export const Page = () => (',
+        '  <nav>',
+        '    <a href="/">x</a>',
+        '    <a href="/es/posts/7?tab=a">x</a>',
+        '    <a href="/v1/posts">x</a>',
+        '    <a href="/robots.txt">x</a>',
+        '    <a href="/_x/routes">x</a>',
+        '    <a href="/api/health">x</a>',
+        '  </nav>',
+        ');',
+        '',
+      ].join('\n'),
+    });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+
+  test('an app with no x.manifest.json has nothing to judge against', async () => {
+    const report = await shippedGuardReport('internal-href', { [PAGE]: '<a href="/gone">x</a>\n' });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+});

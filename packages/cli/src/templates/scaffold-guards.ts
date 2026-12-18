@@ -38,13 +38,18 @@ import { SHIPPED_GUARD_NAMES as NAMES, type ShippedGuardName } from '../guards-s
 import { animatedLayoutPropertyGuardFiles } from './guard-animated-layout-property';
 import { animatedLayoutScriptGuardFiles } from './guard-animated-layout-script';
 import { bareErrorGuardFiles } from './guard-bare-error';
+import { dialogLightDismissGuardFiles } from './guard-dialog-light-dismiss';
 import { effectWithoutFallbackGuardFiles } from './guard-effect-without-fallback';
 import { errorDeclaredGuardFiles } from './guard-error-declared';
+import { fixtureInImageGuardFiles } from './guard-fixture-in-image';
 import { focusVisibleGuardFiles } from './guard-focus-visible';
 import { imageDimensionsGuardFiles } from './guard-image-dimensions';
+import { imageExcludedImportGuardFiles } from './guard-image-excluded-import';
+import { internalHrefGuardFiles } from './guard-internal-href';
 import { islandMountClearsGuardFiles } from './guard-island-mount-clears';
 import { islandWithoutStatesGuardFiles } from './guard-island-without-states';
 import { motionAdapterGuardFiles } from './guard-motion-adapter';
+import { motionReducedGuardFiles } from './guard-motion-reduced';
 import { nativeConfirmGuardFiles } from './guard-native-confirm';
 import { rawBreakpointGuardFiles } from './guard-raw-breakpoint';
 import { rawColourGuardFiles } from './guard-raw-colour';
@@ -61,6 +66,7 @@ import { repoRawSqlGuardFiles } from './guard-repo-raw-sql';
 import { repoUnboundedGuardFiles } from './guard-repo-unbounded';
 import { runtimePinGuardFiles } from './guard-runtime-pin';
 import { semanticInteractiveGuardFiles } from './guard-semantic-interactive';
+import { stateColourGuardFiles } from './guard-state-colour';
 import { unboundedFanoutGuardFiles } from './guard-unbounded-fanout';
 import { undeclaredCustomPropertyGuardFiles } from './guard-undeclared-custom-property';
 import { undeclaredEnvGuardFiles } from './guard-undeclared-env';
@@ -79,13 +85,18 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'animated-layout-property': animatedLayoutPropertyGuardFiles,
   'animated-layout-script': animatedLayoutScriptGuardFiles,
   'bare-error': bareErrorGuardFiles,
+  'dialog-light-dismiss': dialogLightDismissGuardFiles,
   'effect-without-fallback': effectWithoutFallbackGuardFiles,
   'error-declared': errorDeclaredGuardFiles,
+  'fixture-in-image': fixtureInImageGuardFiles,
   'focus-visible': focusVisibleGuardFiles,
   'image-dimensions': imageDimensionsGuardFiles,
+  'image-excluded-import': imageExcludedImportGuardFiles,
+  'internal-href': internalHrefGuardFiles,
   'island-mount-clears': islandMountClearsGuardFiles,
   'island-without-states': islandWithoutStatesGuardFiles,
   'motion-adapter': motionAdapterGuardFiles,
+  'motion-reduced': motionReducedGuardFiles,
   'native-confirm': nativeConfirmGuardFiles,
   'raw-breakpoint': rawBreakpointGuardFiles,
   'raw-colour': rawColourGuardFiles,
@@ -102,6 +113,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'repo-unbounded': () => repoUnboundedGuardFiles(),
   'runtime-pin': runtimePinGuardFiles,
   'semantic-interactive': semanticInteractiveGuardFiles,
+  'state-colour': stateColourGuardFiles,
   'unbounded-fanout': unboundedFanoutGuardFiles,
   'undeclared-custom-property': undeclaredCustomPropertyGuardFiles,
   'undeclared-env': undeclaredEnvGuardFiles,

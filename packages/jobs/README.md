@@ -1021,7 +1021,7 @@ export const deliver = webhook({
   // output is written to `x_job_steps`.
   endpoint: ({ endpointId }) => db.endpoints.byId(endpointId),
   event: ({ eventId }) => db.events.byId(eventId),
-  ledger: memoryWebhookLedger(), // dev only — a bounded ring in one heap
+  ledger: memoryWebhookLedger(), // dev only — a bounded ring in one heap; a fleet: postgresWebhookLedger({ executor })
   disableAfter: 10,
 });
 
@@ -1088,8 +1088,9 @@ only when its lease lapses, as a COUNTED attempt the receiver may already have p
 feeds it. The route reads the exact bytes under `maxBytes`, asks your `verify`, enqueues the
 payload it answered with `outbox: false`, and only then answers `200 { ok: true, eventId,
 deduped }`. `handle` is the job's body and receives that payload, already verified. **No vendor
-verifier ships**: `verify` is a plain function, `verifyBodyHmac` from `@ultimat3/http` the one
-helper. **Declaring it is its registration**: list it in `defineApi({ jobs })`, and both boots mount
+verifier ships**: `verify` is a plain function. Two SCHEMES ship as helpers returning one —
+`standardWebhooks()` and `hmacSignature()`, below — and `verifyBodyHmac` from `@ultimat3/http`
+stays the building block for anything else. **Declaring it is its registration**: list it in `defineApi({ jobs })`, and both boots mount
 its routes (`webhookReceiverRoutes()`), with no `runtime.ts` line.
 
 ```ts
@@ -1126,6 +1127,74 @@ export const vendorEvents = webhookReceiver({
 | `verify` may answer `{ answer: Response }`, and `handshake` mounts `GET` | a subscription confirm or a challenge is the vendor's protocol; nothing queues |
 | `.routes()` is set on the job handle in place, never on a copy | `isJobHandle` proves the object `job()` built, so `defineApi({ jobs })` registers it like any job |
 | the path is absolute and outside `/api` and `/_x` | `X_WEBHOOK_RECEIVER_INVALID` at declaration, beside a missing `verify`/`handle` or a bad `maxBytes` |
+
+### Signature schemes: `standardWebhooks()`, `hmacSignature()`
+
+Each returns a `verify` (`SchemeVerify`): the mac checked in constant time under every secret of a
+rotation list, then the window (so `X_WEBHOOK_SIGNATURE_STALE` always means authentic and old),
+then YOUR `event` mapping of the `SignedDelivery` (`bytes`, strict-UTF-8 `text`, `json`,
+`timestampSeconds`, `id`) to `{ eventId, orgId?, topic?, payload }`. A bad signature is
+`X_WEBHOOK_SIGNATURE_INVALID` (401); a secret that cannot key a mac is `X_CONFIG_INVALID` where the
+helper is CALLED — so build it per delivery, inside `verify`: one at module scope throws at import
+when the secret is unset, and that kills the boot scan, `x build` and every role that lacks it.
+
+```ts
+import type { WebhookInbound } from '@ultimat3/jobs';
+import { hmacSignature, standardWebhooks, webhookReceiver } from '@ultimat3/jobs';
+
+declare function orgOf(json: unknown): string;
+declare function deliveryIdOf(json: unknown): string;
+
+// Standard Webhooks (Svix senders): webhook-id / webhook-timestamp / webhook-signature `v1,<b64>`.
+// Default event: eventId = the SIGNED webhook-id, payload = the JSON body, topic = its `type`.
+export const billingEvents = webhookReceiver({
+  name: 'billing.events',
+  path: '/hooks/billing',
+  tenant: ({ orgId }) => orgId,
+  // Per delivery: an unset secret refuses THIS route's requests, never the import.
+  verify: (inbound) =>
+    standardWebhooks({
+      secret: [Bun.env['BILLING_WEBHOOK_SECRET'] ?? ''], // whsec_…; list the old one while rotating
+      event: ({ id, json }) => ({ eventId: id ?? '', orgId: orgOf(json), payload: json ?? null }),
+    })(inbound),
+  handle: async ({ payload }) => payload,
+});
+
+// GitHub: X-Hub-Signature-256 = sha256=<hex HMAC-SHA256(body)>; the id from the signed body.
+export const githubVerify = (inbound: WebhookInbound) =>
+  hmacSignature({
+    header: 'x-hub-signature-256',
+    secret: Bun.env['GITHUB_WEBHOOK_SECRET'] ?? '',
+    algorithm: 'sha256',
+    encoding: 'hex',
+    prefix: 'sha256=',
+    event: ({ json, text }) => ({ eventId: deliveryIdOf(json), payload: text }),
+  })(inbound);
+```
+
+| Option (`hmacSignature`) | Meaning |
+|---|---|
+| `header`, `algorithm` (`sha1`/`sha256`), `encoding` (`hex`/`base64`), `prefix?` | where the mac is and how it is written; the prefix is compared, never stripped |
+| `timestampHeader?`, `toleranceSeconds?` (300) | a signed unix-seconds timestamp and its window, both directions; a tolerance with no timestamp header is `X_CONFIG_INVALID` |
+| `signedContent?({ timestamp, bytes })` | what the mac covers when a timestamp is signed — default `<timestamp>.<body>`; Slack is `` [`v0:${timestamp}:`, bytes] ``. It must contain the timestamp (probed when the helper is called): one left out is `X_CONFIG_INVALID`, since an unsigned timestamp lets a captured delivery replay under any fresh one |
+
+Only the symmetric `v1` of Standard Webhooks is read; asymmetric `v2a` is not shipped. A Svix sender
+writes `svix-*` headers: `standardWebhooks({ secret, headerNames: { id: 'svix-id', timestamp:
+'svix-timestamp', signature: 'svix-signature' } })` (`@ultimat3/mail`'s Resend receivers do). The
+window is held to the millisecond; `toleranceSeconds` may be fractional.
+
+### A durable delivery ledger: `postgresWebhookLedger()`
+
+`webhook({ ledger })` takes `memoryWebhookLedger()` in dev and `postgresWebhookLedger({ executor })`
+for a fleet: `x_webhook_attempts` (one row per attempt) and `x_webhook_endpoints` (the consecutive
+failure count, in one upsert with the attempt row, and the disable verdict, first reason kept).
+The mechanism's disable is conditional on the count (`disable(id, reason, { atLeast })`): an
+`enable(id)` landing while a failing attempt was in flight is never undone, and that attempt is a
+retried failure rather than `X_WEBHOOK_ENDPOINT_DISABLED`. An app ledger honours `atLeast` the same
+way, in the same write as its verdict.
+Retention is yours: call `ledger.prune(olderThanMs)` from a `task()` at your window — the count lives
+on the endpoint row, so pruning never lowers it. `ledger.enable(endpointId)` re-enables a repaired
+endpoint.
 
 A factory built over it names its shapes from here, never re-derived: `WebhookInbound` (what
 `verify` is handed), `ReceivedEvent` / `ReceivedEventFacts` (the recorded event), and
@@ -1780,6 +1849,27 @@ A start is an entry before any step completed or suspended: a resume after
 list says so; outside a worker the step store is read). A retry whose steps only `failed` (or a
 `once` step only `started`) has done no work, and spends again. A slot lost mid-run (its renewal
 answered "not yours") is logged `jobs.limiter.slot-lost`, not cancelled.
+
+### Spending a limiter outside a job: `withLimiter()`
+
+```ts
+import { limiter, withLimiter } from '@ultimat3/jobs';
+
+declare const vendor: { quote(input: { readonly sku: string }): Promise<number> };
+declare const input: { readonly sku: string };
+const vendorApi = limiter('vendor-api', { rate: { limit: 10, windowMs: 1_000 }, concurrency: 4 });
+
+// An action, a route, a step of a job that declares no limiter — the same budget the jobs spend.
+const quote = await withLimiter(vendorApi, () => vendor.quote(input), { caller: 'checkout.quote' });
+```
+
+| Rule | Why |
+|---|---|
+| the same gate `job({ limiter })` runs its body in (`limiterGateFor`), over the installed driver's `LeaseStore` | one implementation, one budget: a call and a job count against the same rows |
+| every call is a START: it spends the rate, inside a resumed job run too | re-entry belongs to a job run; a call inside one is a fresh vendor call |
+| inside code already holding the SAME limiter — its `job({ limiter })` body, an outer `withLimiter` — the held admission is reused: no second slot, no second rate stamp — by ONE nested call at a time; a parallel sibling (`Promise.all`) is admitted as its own call, its own slot and stamp, or refused | a second slot would refuse its own holder at `concurrency: 1`, and `X_RATE_LIMITED` defers uncounted: the run would never run nor dead-letter. Lent to one at a time, a fan-out cannot run N vendor calls under one slot |
+| over budget: `X_RATE_LIMITED`, `meta.retryAfterSeconds`, `fn` never ran — no wait | the caller decides what "later" means; a job that should wait is a `job({ limiter })` |
+| no lease store (or no driver): `X_JOB_CONCURRENCY_UNENFORCEABLE` | a per-process budget is spent once per replica |
 
 ### The process cap: `maxInFlight`
 

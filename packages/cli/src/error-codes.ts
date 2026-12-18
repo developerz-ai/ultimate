@@ -9,6 +9,8 @@ import type { CliBoundaryErrorCode } from './error-codes-boundary';
 import { CLI_BOUNDARY_ERROR_CODES, CLI_BOUNDARY_ERROR_TITLES } from './error-codes-boundary';
 import type { CliDoctorErrorCode } from './error-codes-doctor';
 import { CLI_DOCTOR_ERROR_CODES, CLI_DOCTOR_ERROR_TITLES } from './error-codes-doctor';
+import type { CliGuardsErrorCode } from './error-codes-guards';
+import { CLI_GUARDS_ERROR_CODES, CLI_GUARDS_ERROR_TITLES } from './error-codes-guards';
 import type { CliKitErrorCode } from './error-codes-kit';
 import { CLI_KIT_ERROR_CODES, CLI_KIT_ERROR_TITLES } from './error-codes-kit';
 import type { CliPackageErrorCode } from './error-codes-package';
@@ -128,12 +130,6 @@ export const CLI_OWNED_ERROR_CODES = [
   // `x errors explain` hand back the one remedy — name the tier — instead of the flag code's
   // "unknown flag, missing value, or a value the command refuses", which covers a dozen causes.
   'X_SEED_ENVIRONMENT',
-  // The three ways an app's own guard can fail to be one. A guard is the app's convention made
-  // into a build error, so a guard the gate cannot trust has to be a finding rather than a skip:
-  // an app that believes its rule is enforced and is not is worse off than one with no rule.
-  'X_GUARD_INVALID',
-  'X_GUARD_FAILED',
-  'X_GUARD_FINDING_INVALID',
   // The browser-transport rule, on `boundaries` in every app (`app-transport.ts`). Both codes
   // shipped as this repository's own script findings; the rule moved into the gate, so the CLI
   // emits them and therefore owns them — the code strings and their meaning are unchanged.
@@ -237,9 +233,10 @@ export const CLI_OWNED_ERROR_CODES = [
   'X_DEV_PEER_REFUSED',
   'X_PROFILE_ROUTE_FAILED',
   'X_ROWS_SLICE_ENTITY',
-  'X_GUARD_BUILT_IN',
   'X_APP_MIGRATIONS_UNAPPLIED',
   'X_TASK_RUN_PRODUCTION',
+  'X_OPENAPI_METHOD_CLASH',
+  'X_SASS_MEMBER_CLASH',
 ] as const;
 
 /**
@@ -277,6 +274,7 @@ export const CLI_ERROR_CODES = [
   ...CLI_AGENTS_ERROR_CODES,
   ...CLI_BOUNDARY_ERROR_CODES,
   ...CLI_DOCTOR_ERROR_CODES,
+  ...CLI_GUARDS_ERROR_CODES,
   ...CLI_KIT_ERROR_CODES,
   ...CLI_PACKAGE_ERROR_CODES,
   ...CLI_PROCESSES_ERROR_CODES,
@@ -293,6 +291,7 @@ export type CliOwnedErrorCode =
   | CliAgentsErrorCode
   | CliBoundaryErrorCode
   | CliDoctorErrorCode
+  | CliGuardsErrorCode
   | CliKitErrorCode
   | CliPackageErrorCode
   | CliProcessesErrorCode
@@ -355,9 +354,6 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_DB_BRANCH_FAILED: 'an x db branch step failed',
   X_DB_STUDIO_FAILED: 'x db studio failed',
   X_SEED_ENVIRONMENT: 'the seed tier is not one this environment runs',
-  X_GUARD_INVALID: 'a file in guards/ exports no usable guard',
-  X_GUARD_FAILED: 'an app guard threw instead of returning findings',
-  X_GUARD_FINDING_INVALID: "an app guard's finding breaks the error contract",
   X_BROWSER_TRANSPORT_BYPASS:
     'browser-reachable code opens its own connection instead of using the one seam',
   X_BROWSER_SERVER_BARREL:
@@ -467,10 +463,11 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_DEV_PEER_REFUSED: 'a /_x request came from a non-loopback peer',
   X_PROFILE_ROUTE_FAILED: 'the profiled route answered an error',
   X_ROWS_SLICE_ENTITY: "the slice's entity is not the scaffolded table",
-  X_GUARD_BUILT_IN: 'x g guard named a shipped guard',
   X_APP_MIGRATIONS_UNAPPLIED:
     'a serving role booted over a database missing migrations this build ships',
   X_TASK_RUN_PRODUCTION: 'x tasks run refused to fire a task in production unasked',
+  X_OPENAPI_METHOD_CLASH: 'an action and a query claim the same method on one path',
+  X_SASS_MEMBER_CLASH: 'two Sass members share one name',
 };
 
 // One unconditional call, so a second package claiming one of the CLI's codes throws
@@ -482,6 +479,7 @@ registerErrorCodes(
       ...CLI_AGENTS_ERROR_TITLES,
       ...CLI_BOUNDARY_ERROR_TITLES,
       ...CLI_DOCTOR_ERROR_TITLES,
+      ...CLI_GUARDS_ERROR_TITLES,
       ...CLI_PACKAGE_ERROR_TITLES,
       ...CLI_PROCESSES_ERROR_TITLES,
       ...CLI_SHOT_ERROR_TITLES,

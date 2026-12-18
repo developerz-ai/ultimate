@@ -138,13 +138,18 @@ its tag-revalidated ISR pages stale — so expect one cold in-process cache per 
 restart, and the database reads that refill it. Do not add NATS to a `web` pod's
 `initContainers` or `dependsOn`: that rebuilds the dependency this removes.
 
-**The log lines of one outage** (`As of 2026-10`). Each is written on its 1st, 2nd, 4th,
-8th, … failure and once when it ends — alert on the first, never on the rate:
+**The log lines of one outage** (`As of 2026-12`). A condition that keeps failing is written on
+its 1st, 2nd, 4th, 8th, … failure and once when it ends; a NATS drop the library is still
+reconnecting from is written once at `warn` and its repeats folded into one summary a minute.
+`error` means the bus is gone past the reconnect budget (or a `sync` node cannot serve) — alert on
+that, never on the rate:
 
 | Line | Level | Role | Means |
 |---|---|---|---|
 | `sync.bus_unavailable` (`operation`, `failures`) | `error` | `sync` | the node cannot serve presence or deliver: page beats and presence sweeps are being refused. `sync.bus_unavailable recovered` (`after`) at `info` ends it |
-| `nats transport error` (`failures`, `code`) | `error` on `sync` and the replicator, **`warn`** on `web`, `worker`, `scheduler` | all | the connection dropped, or a dial was refused. `nats transport recovered` (`after`) at `info` ends it |
+| `nats transport error` (`failures`, `code`) | **`warn`** for a drop the library is still reconnecting from, every role; `error` on `sync` and the replicator (`warn` on `web`, `worker`, `scheduler`) once the reconnect budget is spent and the transport re-dials | all | a drop is said once per quiet spell; a refused re-dial on 1, 2, 4, 8, … `nats transport recovered` (`after`) at `info` ends it `As of 2026-12` |
+| `nats transport outages` (`outages`, `windowMs`, `longestMs`, `eventLoopLagMs`) | `warn` | all | a window's drops (`outages` counts the one already said), written only when it held more than that one, at most once a minute while they keep coming: one flapping connection is one line a minute, never one per drop |
+| `nats transport dropped under event-loop lag` (`eventLoopLagMs`, `thresholdMs`) | `warn` | all | a drop while the loop's p99 lag was over 1 s: the process stopped reading its socket and the server dropped it as a slow consumer — profile the app, not NATS. The server names the connection `ultimate/<app>/<role>/<host>` |
 | `cache.invalidate.partial` (`failures`, `errors`) | `warn` | publishers | a bust cleared this replica and could not reach the others. `cache.invalidate.partial recovered` (`tier`, `after`) ends it |
 | `live.bus_reconnected` (`desynced`, `channelGaps`) | `warn` | `sync` | the bus is back: that many windows and topics were told to re-read |
 | `ultimate bus` (`bus: nats(up)`) | `info` | all | the connection landed |

@@ -15,6 +15,7 @@ import { searchUndeclared } from './feature-errors';
 import { returningUnsupported } from './invariants';
 import { latestByRows, type ReadLatest } from './latest-by';
 import { checkedPredicate, type Operator } from './operator';
+import type { RowUpdate } from './patch-increment';
 import { assertFinitePageSize, DEFAULT_PAGE_SIZE } from './plan';
 import { nodePredicate, type PredicateNode, type ScopedNode } from './predicate-node';
 import { preloaded, type RelatedTables } from './preload';
@@ -192,7 +193,7 @@ export interface Table<Row, C extends ColumnMap = ColumnMap>
   ): Promise<Row>;
   insert(values: Insertable<C>, options?: RepoOptions): Promise<Row>;
   /** `IdOf<Row>`: an entity that declared `uuid<PostId>()` is addressed by a `PostId` only. */
-  update(id: IdOf<Row>, patch: RowPatch<Row>, options?: RepoOptions): Promise<Row>;
+  update(id: IdOf<Row>, patch: RowUpdate<Row>, options?: RepoOptions): Promise<Row>;
   delete(id: IdOf<Row>, options?: RepoOptions): Promise<void>;
   /**
    * An equality-filtered update that resolves with the rows it wrote, as stored (`.where(filter)
@@ -211,7 +212,7 @@ export interface Table<Row, C extends ColumnMap = ColumnMap>
    */
   updateWhereReturning(
     filter: RowPatch<Row>,
-    patch: RowPatch<Row>,
+    patch: RowUpdate<Row>,
     options?: RepoOptions,
   ): Promise<readonly Row[]>;
 }

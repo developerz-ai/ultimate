@@ -39,6 +39,10 @@ const CODE = '${CODE}';
 const ELEMENT = /<([A-Za-z][\\w.:-]*)(?:\\s[^<>]*)?>([^<>]*?)<\\/\\1>/g;
 /** Two word characters in a row. One is \`&\`, \`×\`, an initial — never a sentence. */
 const PROSE = /[\\p{L}\\p{N}]{2,}/u;
+/** Elements whose text is a sample of code or input, which no locale translates. */
+const CODE_ELEMENT = /^(?:code|pre|kbd|samp)$/;
+/** \`&nbsp;\`, \`&#8212;\`, \`&#x2014;\`: a character reference, never a typed word. */
+const ENTITY = /&(?:#\\d+|#x[\\da-f]+|[a-z]\\w*);/gi;
 /**
  * An attribute a user reads or hears, holding a typed string: \`aria-label="…"\`, \`{'…'}\`. Biome
  * writes JSX attributes with no space around \`=\`, so \`const title = '…'\` is never one, and the
@@ -108,13 +112,15 @@ export function untranslatedStrings(
   for (const file of files) {
     const text = blank(file.source);
     for (const match of text.matchAll(ELEMENT)) {
-      const typed = withoutExpressions(match[2] ?? '').trim();
+      // A code sample is input, never prose a locale restates; an entity is punctuation.
+      if (CODE_ELEMENT.test(match[1] ?? '')) continue;
+      const typed = withoutExpressions(match[2] ?? '').replaceAll(ENTITY, ' ').trim();
       if (!PROSE.test(typed)) continue;
       findings.push({
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, match.index)} renders the typed string "\${typed}" inside <\${match[1] ?? 'element'}> — it is in no catalog, so every locale but the one it was typed in reads it verbatim\`,
         fix: \`add a key for "\${typed}" to \${catalog}, render it as {t('…')} in \${file.path}, then: x verify --only boundaries\`,
-        at: file.path,
+        at: \`\${file.path}:\${lineOf(text, match.index)}\`,
       });
     }
     for (const match of text.matchAll(ATTRIBUTE)) {
@@ -125,7 +131,7 @@ export function untranslatedStrings(
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, match.index)} renders the typed string "\${typed}" as its \${name} — it is in no catalog, so every locale but the one it was typed in reads it verbatim\`,
         fix: \`add a key for "\${typed}" to \${catalog}, write it as \${name}={t('…')} in \${file.path}, then: x verify --only boundaries\`,
-        at: file.path,
+        at: \`\${file.path}:\${lineOf(text, match.index)}\`,
       });
     }
   }

@@ -12,7 +12,7 @@ import { can, clearPermissions } from '@ultimat3/policy';
 import { from, query, resetQueries } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
 import { t } from '@ultimat3/schema';
-import { openApiArtifacts, openApiJson, openApiStaleness } from './app-openapi';
+import { mergeOpenApiPaths, openApiArtifacts, openApiJson, openApiStaleness } from './app-openapi';
 
 const manifest = {
   app: { name: 'fixture', version: '1.2.3' },
@@ -135,5 +135,74 @@ describe('the complete document and a mount document', () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('an action and a query on one path', () => {
+  beforeEach(() => {
+    resetQueries();
+    resetActions();
+  });
+  afterEach(() => {
+    resetQueries();
+    resetActions();
+  });
+
+  test('PUT and DELETE actions beside a pinned GET read keep every method', () => {
+    const id = t.object({ id: t.string });
+    defineApi({
+      actions: {
+        updateOrder: action({
+          input: t.object({ id: t.string, title: t.string }),
+          output: t.object({ ok: t.boolean }),
+          policy: can('order:update'),
+          http: { path: '/orders/:id', method: 'PUT' },
+          handle: () => ({ ok: true }),
+        }),
+        deleteOrder: action({
+          input: id,
+          output: t.object({ ok: t.boolean }),
+          policy: can('order:delete'),
+          http: { path: '/orders/:id', method: 'DELETE' },
+          handle: () => ({ ok: true }),
+        }),
+      },
+    });
+    registerQuery(
+      'orderById',
+      query({
+        input: id,
+        policy: can('order:read'),
+        single: true,
+        http: { path: '/orders/:id' },
+        sql: ({ id: one }) => from<{ id: string }>('orders', []).where({ id: one }).orderBy('id'),
+      }),
+    );
+    const document = JSON.parse(openApiJson(manifest)) as { paths: Record<string, object> };
+    expect(Object.keys(document.paths['/orders/{id}'] ?? {}).sort()).toEqual([
+      'delete',
+      'get',
+      'put',
+    ]);
+  });
+});
+
+describe('mergeOpenApiPaths', () => {
+  test('disjoint methods on one path are both kept, and other paths pass through', () => {
+    const merged = mergeOpenApiPaths(
+      { '/x/{id}': { put: { operationId: 'a' } }, '/api/b': { post: {} } },
+      { '/x/{id}': { get: { operationId: 'q' } }, '/_x/query/c': { get: {} } },
+    );
+    expect(merged['/x/{id}']).toEqual({ put: { operationId: 'a' }, get: { operationId: 'q' } });
+    expect(Object.keys(merged).sort()).toEqual(['/_x/query/c', '/api/b', '/x/{id}']);
+  });
+
+  test('one method claimed by both is X_OPENAPI_METHOD_CLASH, never a silent replace', () => {
+    expect(() =>
+      mergeOpenApiPaths(
+        { '/x/{id}': { get: { operationId: 'action' } } },
+        { '/x/{id}': { get: { operationId: 'query' } } },
+      ),
+    ).toThrow(expect.objectContaining({ code: 'X_OPENAPI_METHOD_CLASH' }));
   });
 });

@@ -23,7 +23,14 @@ import { DEFAULT_RUN_TIMEOUT_MS, LONG_RUN_TIMEOUT_MS, repoRoot, run } from './li
 import { ScriptError } from './lib/script-error';
 import { stopTreeOnSignal } from './lib/stop-tree';
 import type { PreflightStep } from './preflight-plan';
-import { isOurs, movedSource, preflightSteps, touchedUnits } from './preflight-plan';
+import {
+  isOurs,
+  movedSource,
+  preflightSteps,
+  TOOLCHAIN_BINS,
+  toolchainFinding,
+  touchedUnits,
+} from './preflight-plan';
 
 const SCRIPT = 'preflight';
 /** Cheap steps at once: each is one whole-tree scan, and more than this only queues on the cores. */
@@ -131,11 +138,29 @@ export interface Preflight {
   readonly notices: readonly Finding[];
 }
 
+/** A verdict reached before any step ran: one finding, counted. */
+const refused = (base: string | undefined, finding: Finding): Preflight => ({
+  ok: false,
+  base,
+  touched: [],
+  steps: [],
+  ours: [finding],
+  elsewhere: [],
+  notices: [],
+});
+
 export async function preflight(
   root: string,
   runner: StepRunner = run,
   scope: readonly string[] = [],
 ): Promise<Preflight> {
+  // Before anything runs: without the toolchain, the step that notices points at a file no diff
+  // touched, so its finding is counted as a teammate's and the verdict reads green.
+  const missing: string[] = [];
+  for (const bin of TOOLCHAIN_BINS)
+    if (!(await Bun.file(`${root}/${bin}`).exists())) missing.push(bin);
+  const uninstalled = toolchainFinding(missing);
+  if (uninstalled !== undefined) return refused(undefined, uninstalled);
   const whole = await changedSinceBase(root);
   const inScope = (path: string): boolean =>
     scope.length === 0 ||
@@ -146,20 +171,11 @@ export async function preflight(
     added: whole.added.filter(inScope),
   };
   if (diff.base === undefined) {
-    const missing: Finding = {
+    return refused(undefined, {
       code: 'X_PREFLIGHT_BASE_MISSING',
       cause: 'this checkout has no origin/main, so preflight cannot tell which units it changed',
       fix: 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then: bun run preflight',
-    };
-    return {
-      ok: false,
-      base: undefined,
-      touched: [],
-      steps: [],
-      ours: [missing],
-      elsewhere: [],
-      notices: [],
-    };
+    });
   }
   const touched = touchedUnits(diff.changed, unitsToGate(root));
   const present = new Set<string>();

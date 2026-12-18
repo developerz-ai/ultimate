@@ -10,6 +10,7 @@ import { t } from '@ultimat3/schema';
 import { BUILD_STATS_FILE, readBuildStats } from './budgets';
 import type { BudgetsFreshness } from './budgets-freshness';
 import { budgetsFreshness } from './budgets-freshness';
+import { frameworkVersions } from './budgets-inputs';
 import type { Runner } from './exec';
 import { execOutput } from './exec';
 import { msg } from './messages';
@@ -50,6 +51,7 @@ export async function statsFreshness(root: string): Promise<BudgetsFreshness> {
     stats,
     statsMtimeMs: stats === undefined ? undefined : await statsMtime(path),
     newestSourceMtimeMs: await newestSourceMtime(root),
+    frameworkVersions: await frameworkVersions(root),
   });
 }
 

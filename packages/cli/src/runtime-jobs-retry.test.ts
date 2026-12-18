@@ -13,7 +13,8 @@ import { job, purge, resetJobs, t } from '@ultimat3/jobs';
 import { resetDefaultRetry } from '@ultimat3/jobs/adapter';
 import { loadAppConfig } from './app-config-load';
 import { resolveServices } from './runtime-bindings';
-import { installJobsRetry, workerConfigOf } from './runtime-jobs';
+import { workerConfigOf } from './runtime-jobs';
+import { installJobsRetry } from './runtime-jobs-retry';
 import { startQueue } from './runtime-queue';
 import { startServices } from './runtime-services';
 

@@ -228,7 +228,16 @@ export {
   POOL_PROFILES,
   poolMaxFromEnv,
   poolProfileFor,
+  WORKER_POOL_RESERVE,
 } from './pool-profile';
+export type { PoolShortfall, WorkerPoolOptions } from './pool-worker';
+export {
+  notePoolShortfall,
+  POOL_BELOW_CONCURRENCY,
+  poolBelowConcurrency,
+  workerPoolFor,
+  workerPoolMax,
+} from './pool-worker';
 export type { PoolerMode, StatementBound } from './pooler';
 export {
   lostStatementBound,

@@ -67,11 +67,12 @@ Run lint and tests **narrowed to your own files** — `bun test ./<path>` (the `
 wrong config), `bunx @biomejs/biome check <paths>`. `bun run typecheck` **once, when otherwise done**: it
 queues in the machine ledger and takes this checkout's one-compiler lock, because `tsc -b` writes
 `.tsbuildinfo` and `dist/` for every workspace and two unserialised runs produce errors that belong
-to neither.
+to neither. Then `bun run preflight <your paths>` once: the cheap ratchets and coverage for the units you
+touched, one verdict (a checkout never installed is `X_PREFLIGHT_TOOLCHAIN_MISSING` — `bun install`).
 
 **Do not run `bun run verify`, `bun run manifest` or `bun run new-error-code`** unless the brief
 hands it to you: the gate is the coordinator's, `manifest` rewrites a generated file, and
-`new-error-code` edits shared files (`wiki/Error-Codes.md`, the error map). Whole-repo green is never
+`new-error-code` edits shared files (`wiki/Error-Codes*.md`, the error map). Whole-repo green is never
 your job; `bun run x -- verify` at the root answers `X_NOT_IN_APP` anyway.
 
 ## Finishing

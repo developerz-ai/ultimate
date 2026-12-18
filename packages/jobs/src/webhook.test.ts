@@ -281,11 +281,13 @@ describe('an endpoint that keeps failing stops taking deliveries', () => {
     const one = harness({ disableAfter: 2 });
     one.answer = () => Promise.resolve(new Response('boom', { status: 500 }));
     let disables = 0;
+    let given: unknown;
     const disable = one.ledger.disable.bind(one.ledger);
     Object.assign(one.ledger, {
-      disable: (endpointId: string, reason: string) => {
+      disable: (endpointId: string, reason: string, options?: { readonly atLeast: number }) => {
         disables += 1;
-        return disable(endpointId, reason);
+        given = options;
+        return disable(endpointId, reason, options);
       },
     });
 
@@ -296,8 +298,19 @@ describe('an endpoint that keeps failing stops taking deliveries', () => {
     }
 
     expect(disables).toBe(1);
+    // Conditional on the count it decided from: an operator's re-enable in between is not undone.
+    expect(given).toEqual({ atLeast: 2 });
     expect(one.sent).toHaveLength(2);
     expect(one.ledger.attempts()).toHaveLength(2);
+  });
+
+  test('a disable the ledger declined (re-enabled since) is a retryable failure, not a terminal one', async () => {
+    const one = harness({ disableAfter: 2 });
+    one.answer = () => Promise.resolve(new Response('boom', { status: 500 }));
+    // The operator's enable landed between this attempt's record and its disable.
+    Object.assign(one.ledger, { disable: () => Promise.resolve() });
+    await codeOf(() => one.run(1));
+    expect(await codeOf(() => one.run(2))).toBe('X_WEBHOOK_DELIVERY_FAILED');
   });
 
   test('a disabled endpoint is never fetched at all', async () => {

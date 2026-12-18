@@ -102,6 +102,11 @@ export interface StepResult {
    * part so `x verify merge` judges a skip as the run that made it saw its database.
    */
   readonly services?: TestServicesState;
+  /**
+   * `boundaries` only: the guard findings `guards/shipped.json`'s allow rows excused, 0 included —
+   * an exception is a decision, and a count that moves is how a reviewer sees it moved.
+   */
+  readonly allowed?: number;
 }
 
 // `@ultimat3/schema`'s one declaration, re-exported for this package's callers — never restated.
@@ -375,6 +380,7 @@ export function renderJson(
     ...(step.tests === undefined ? {} : { tests: step.tests }),
     // What a `live` step's database was: `x verify merge` reads it from the part to judge skips.
     ...(step.services === undefined ? {} : { services: step.services }),
+    ...(step.allowed === undefined ? {} : { allowed: step.allowed }),
     // A FAILED step carries its captured stdout, exactly as the human renderer prints it. CI runs
     // `--json`, and without this the log said only "one or more unit tests failed" with a generic
     // fix line — the failing test's name and its assertion diff existed and were thrown away, so

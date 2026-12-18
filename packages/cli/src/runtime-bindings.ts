@@ -6,7 +6,7 @@
 // exist as a directory before a driver opens it. Bun ships no path API either.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderThrowable } from '@ultimat3/core';
+import { renderThrowable, tryResolveEnvironment } from '@ultimat3/core';
 import { StorageUnwritableError } from './errors';
 import { safeUrlLabel } from './safe-url-label';
 
@@ -60,6 +60,24 @@ const s3EndpointOf = (env: Env): string | undefined => nonEmpty(env['S3_ENDPOINT
 export const storageIsExternal = (env: Env): boolean => s3EndpointOf(env) !== undefined;
 
 /**
+ * The run folder `@ultimat3/testing`'s preload claims and removes after the run's last file
+ * (`storage-test-root.ts`). Spelled here, not imported: this module boots every production role,
+ * which must never load the test package. `runtime-bindings.test.ts` holds the two spellings equal.
+ */
+export const TEST_STORAGE_ROOT_ENV = 'ULTIMATE_TEST_STORAGE_ROOT';
+
+/**
+ * The built-in disk's directory: the test run's own folder in a test process that has one, so its
+ * uploads leave with the run — one adopter's `.x`-style shared disk held 14 GB of test bytes.
+ */
+const embeddedStorageDir = (env: Env, stateDir: string): string => {
+  const runRoot = nonEmpty(env[TEST_STORAGE_ROOT_ENV]);
+  return runRoot !== undefined && tryResolveEnvironment({ env }) === 'test'
+    ? runRoot
+    : join(stateDir, 'storage');
+};
+
+/**
  * `.x/`, coded. A read-only root filesystem (the chart's `readOnlyRootFilesystem: true`) with
  * `DATABASE_URL` set and no `S3_ENDPOINT` threw a bare `EROFS`/`EACCES` here — every role,
  * `ROLE=migrate` included — before `startStorage`'s own coded refusal of the same disk could run.
@@ -109,7 +127,7 @@ export function resolveServices(root: string, env: Env): DevServices {
         ? {
             name: 'storage',
             mode: 'embedded',
-            url: embeddedLocation('file', join(stateDir, 'storage')),
+            url: embeddedLocation('file', embeddedStorageDir(env, stateDir)),
             detail: 'local directory — set S3_ENDPOINT to use S3',
           }
         : { name: 'storage', mode: 'external', url: s3Endpoint, detail: 'S3_ENDPOINT' },

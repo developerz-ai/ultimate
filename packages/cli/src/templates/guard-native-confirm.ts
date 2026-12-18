@@ -48,6 +48,23 @@ const blank = (text: string): string =>
       match.replaceAll(/[^\\n]/g, ' '),
     );
 
+/**
+ * Whether the \`(\` at \`open\` begins a method DEFINITION's parameters: its \`)\` is followed by a body
+ * \`{\`, or by a return type that reaches one before the statement ends. A call is followed by
+ * anything else — \`ok ? confirm(x) : no;\` has a \`:\` and no body.
+ */
+function definesMethod(text: string, open: number): boolean {
+  let depth = 0;
+  let close = open;
+  for (; close < text.length; close += 1) {
+    if (text[close] === '(') depth += 1;
+    else if (text[close] === ')' && --depth === 0) break;
+  }
+  const after = text.slice(close + 1, close + 200).trimStart();
+  if (after.startsWith('{')) return true;
+  return after.startsWith(':') && (/^[^;,\\n]*/.exec(after)?.[0] ?? '').includes('{');
+}
+
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
 export function nativeConfirms(files: readonly SourceFile[]): readonly Finding[] {
   const findings: Finding[] = [];
@@ -58,6 +75,10 @@ export function nativeConfirms(files: readonly SourceFile[]): readonly Finding[]
     for (const match of text.matchAll(CALL)) {
       // A bare call to the file's own \`confirm\` is not the dialog; \`window.confirm(\` always is.
       if (local && match[0].startsWith('confirm')) continue;
+      // \`confirm(input) {\` and \`confirm(x): T {\` DEFINE a method of that name; neither asks.
+      if (match[0].startsWith('confirm') && definesMethod(text, match.index + match[0].length - 1)) {
+        continue;
+      }
       const line = text.slice(0, match.index).split('\\n').length;
       if (WHY.test(lines[line - 1] ?? '') || WHY.test(lines[line - 2] ?? '')) continue;
       const at = \`\${file.path}:\${line}\`;

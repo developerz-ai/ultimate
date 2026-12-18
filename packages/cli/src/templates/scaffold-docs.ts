@@ -22,9 +22,11 @@ import { testServicesFiles } from './scaffold-test-services';
  * plus 1,120 B, measured — the motion-adapter, frame-loop and effects rows, the TS-scan guards on
  * the timing and motion rows, the Visual quality section and the kit line (plan 101, slice 09) took
  * the default scaffold from 11,723 B to 12,843 B and the largest shape (`saas`) from 11,998 B to
- * 13,118 B. A raise, not a cut: each added row names a guard or a check the gate runs.
+ * 13,118 B. A raise, not a cut: each added row names a guard or a check the gate runs. Then
+ * +620 B (plan 101 sweep 1, slice 05): the five rows naming the six promoted guards (612 B) took the
+ * default to 13,455 B and `saas` to 13,730 B.
  */
-export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 13_120;
+export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 13_740;
 
 /**
  * The one convention file, under two names: `CLAUDE.md` holds it and `AGENTS.md` is a relative
@@ -82,6 +84,11 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Motion | animate \`transform\` and \`opacity\` — never a layout property, never \`transition: all\`; reorder with \`layout()\` from \`@ultimat3/ui/motion\` | \`animated-layout-property\`, \`animated-layout-script\` |
 | Islands | every \`*.island.tsx\` has a sibling \`*.island.states.ts\`, so \`bunx x shot --island\` can photograph its failures | \`island-without-states\` |
 | Island mounts | a \`mount\` replaces its server markup through \`mountOver\`, so a render that throws shows the server's HTML, not a blank box | \`island-mount-clears\` |
+| Image | a file the image ships imports no devDependency, test or dockerignored path; reported | \`fixture-in-image\`, \`image-excluded-import\` |
+| Links | a literal internal link names a route in \`x.manifest.json\`; reported | \`internal-href\` |
+| Dialogs | a raw \`<dialog>\` takes \`closedby="any"\` (or is \`<Dialog>\`), its box unpadded; reported | \`dialog-light-dismiss\` |
+| Reduced motion | a moved box, scroll timeline or \`@view-transition\` sits in \`prefers-reduced-motion: no-preference\`; reported | \`motion-reduced\` |
+| States | a state that repaints the background restates \`color\`; reported | \`state-colour\` |
 | Size | one file, one job — ${LINE_CEILING} lines of reviewable logic, and split past it | \`X_FILE_TOO_LONG\` |
 
 Each lowercase name is a guard the framework ships, run on \`bunx x verify\`'s \`boundaries\` step

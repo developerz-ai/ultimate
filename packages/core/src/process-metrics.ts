@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { type Clock, systemClock } from './clock';
 import { finiteCount } from './finite-option';
+import { instrument } from './instrument';
 import type { Counter, Gauge, Histogram } from './metrics';
 import { counter, gauge, histogram } from './metrics';
 
@@ -219,13 +220,26 @@ export function startProcessMetrics(options: ProcessMetricsOptions): () => void 
   };
   countCpu();
   let due = clock.monotonic() + sampleMs;
-  const stopTimer = (options.every ?? unrefInterval)(() => {
-    const now = clock.monotonic();
-    // Late by this much; a timer that fires early reports no lag rather than a negative one.
-    declared.lag.record(Math.max(0, now - due) / 1000);
-    due = now + sampleMs;
+  // Late by this much; a timer that fires early reports no lag rather than a negative one.
+  const lateMs = (): number => Math.max(0, clock.monotonic() - due);
+  const stopSampling = (options.every ?? unrefInterval)(() => {
+    const lagMs = lateMs();
+    declared.lag.record(lagMs / 1000);
+    due = clock.monotonic() + sampleMs;
+    // On the bus as well as the histogram: the histogram is a scrape's, the event is what a caller
+    // in this process holds — a NATS drop under a stalled loop is the app's stall, not the bus's.
+    instrument('process.event_loop_lag', { lagMs, nextInMs: sampleMs });
     countCpu();
   }, sampleMs);
+  let stopped = false;
+  // Said once, however this sampler ends: its last reading names no next one, so a subscriber
+  // counting a stall from the silence after a reading never reads a stopped sampler as a stall.
+  const stopTimer = (): void => {
+    if (stopped) return;
+    stopped = true;
+    stopSampling();
+    instrument('process.event_loop_lag', { lagMs: lateMs(), nextInMs: null });
+  };
 
   const owner = { stopTimer };
   active = owner;

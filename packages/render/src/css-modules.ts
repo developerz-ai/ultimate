@@ -12,7 +12,7 @@ import { basename, dirname, resolve } from 'node:path';
 // name, so `bun build --target=browser` cannot link this file: `scripts/browser-barrel.test.ts`
 // relies on that to prove the client barrel never reaches the build-time half.
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { renderThrowable } from '@ultimat3/core';
+import { renderThrowable, stringField } from '@ultimat3/core';
 import type * as Sass from 'sass';
 import { type AssetPath, asset } from './asset';
 import { AssetMissingError, PrerenderFailedError } from './errors';
@@ -362,6 +362,32 @@ const assetsCurrent = (assets: readonly (readonly [string, string])[]): boolean 
   }
 };
 
+const GLOBAL_CLASH = /^This (mixin|function|variable) is available from multiple global modules\.$/;
+
+/** The member a use site names: `@include shimmer(1)`, `tone(red)`, `$gap`. */
+const USED_MEMBER = /^(?:@include\s+)?\$?([\w-]+)/;
+
+/**
+ * Sass's "This mixin is available from multiple global modules." names no member on its first line
+ * — the name is only in the span below it, and the first line is all a finding keeps. Rewritten as
+ * "This mixin named shimmer is …", so every sheet that met one clash reads as that one clash
+ * (`@ultimat3/cli`'s `prerender-sass-clash.ts`). Undefined for any other failure.
+ */
+function namedGlobalClash(error: unknown): string | undefined {
+  const kind = GLOBAL_CLASH.exec(stringField(error, 'sassMessage') ?? '')?.[1];
+  if (kind === undefined) return undefined;
+  let span: unknown;
+  try {
+    span = typeof error === 'object' && error !== null ? Reflect.get(error, 'span') : undefined;
+  } catch {
+    return undefined;
+  }
+  const name = USED_MEMBER.exec(stringField(span, 'text') ?? '')?.[1];
+  return name === undefined
+    ? undefined
+    : `This ${kind} named ${name} is available from multiple global modules.`;
+}
+
 export function compileStylesheet(file: string, source: string): CompiledStylesheet {
   let css: string;
   let dependencies: readonly string[];
@@ -406,7 +432,7 @@ export function compileStylesheet(file: string, source: string): CompiledStylesh
     // `renderThrowable`, never `.message`/`String()`: an importer, a plugin or a future Sass
     // release can throw a value whose own read raises, and this frame is what turns a failed
     // compile into `X_PRERENDER_FAILED` naming the file — a laundered read leaves it a bare one.
-    const first = renderThrowable(error).split('\n')[0];
+    const first = namedGlobalClash(error) ?? renderThrowable(error).split('\n')[0];
     throw new PrerenderFailedError(
       `${file} did not compile: ${first}`,
       `space(4)   // in ${file}: ${TOKEN_FIX}`,

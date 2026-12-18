@@ -113,6 +113,8 @@ export interface CacheTiersOptions {
    * is the in-process bus (`selectCacheBus`). Default `@ultimat3/cache`'s `redisPubSubAt`.
    */
   readonly redisPubSub?: ((url: string) => InvalidationBus) | undefined;
+  /** `config.name`: the Redis invalidation channel's namespace (`selectCacheBus`). */
+  readonly app?: string | undefined;
 }
 
 /**
@@ -287,6 +289,7 @@ export function startCacheTiers(options: CacheTiersOptions): () => Promise<void>
     env: options.env,
     transport: options.transport,
     redisPubSub: options.redisPubSub,
+    app: options.app,
   });
   logCacheBus(selected);
   const bus = selected.bus;

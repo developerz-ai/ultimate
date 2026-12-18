@@ -46,8 +46,13 @@ export const FIX_SHELL_ARG_PINS: Readonly<Record<string, FixShellArgPin>> = {
   // why: 24 → 27 (31.28.0) — the upgrade-fixtures harness: a cache dir under this checkout, a
   // mkdtemp dir this run made, and FIXTURE_VERSIONS, a module constant of release numbers.
   scripts: {
-    count: 3,
+    count: 7,
     reason:
-      "why: `lib/release-preflight.ts:40,53` splice `rerun`, a whole command `releaseInvocation` builds whose one free value, `--version`, has already passed `readReleaseVersion`'s semver check — no one-argument screen carries a command of several words; `roadmap.ts:170` joins literal paths from `REQUIRED_ARTIFACTS` in the same file. Every other scripts site was screened in plan 101b sweep 8b.",
+      "why: `lib/release-preflight.ts:40,53` splice `rerun`, a whole command `releaseInvocation` builds whose one free value, `--version`, has already passed `readReleaseVersion`'s semver check — no one-argument screen carries a command of several words; `roadmap.ts:170` joins literal paths from `REQUIRED_ARTIFACTS` in the same file; `pr-ready-verdict.ts`' four splice `n`, `String(pr.number)` of a pull request number `readSnapshot` refuses unless it is a JSON number — digits only, never shell syntax. Every other scripts site was screened in plan 101b sweep 8b.",
+  },
+  db: {
+    count: 5,
+    reason:
+      'why: `pool-worker.ts:66,85` splice `POOL_MAX_ENV`, the module constant `DATABASE_POOL_MAX`, and `needed`, `container.max` and `lower`, integers the process computed from its own job slots (`lower` holds one integer and literal text) — no value reaches them from input, so none can carry shell syntax.',
   },
 };

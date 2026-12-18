@@ -1,10 +1,10 @@
 // The delivery ledger: what every outbound attempt is recorded in, and the one fact the mechanism
 // reads back out of it — how many times in a row this endpoint has failed.
 //
-// A SEAM and not a table, exactly like `PurgeTarget`: an app already has a place for this and the
-// retention on it is seven years for one business and thirty days for the next, so shipping a
-// schema would be shipping one of those answers (axiom 8). What the framework owns is that every
-// attempt IS recorded and that the count is what disables an endpoint.
+// A SEAM, exactly like `PurgeTarget`: an app with its own table implements it. The retention is
+// seven years for one business and thirty days for the next, so no implementation here answers it
+// (axiom 8) — `postgresWebhookLedger()` keeps every row until the app's own `prune(olderThanMs)`.
+// What the framework owns is that every attempt IS recorded and the count disables an endpoint.
 
 import { assert } from '@ultimat3/core';
 
@@ -12,6 +12,12 @@ import { assert } from '@ultimat3/core';
 export interface WebhookAttempt {
   /** The `webhook()` declaration's name — the durable queue key deliveries are routed under. */
   readonly webhook: string;
+  /**
+   * The tenant the delivery ran under — the same one the job queue scopes its row by — absent for
+   * `tenant: 'none'`. The mechanism always sets it. An endpoint is `(tenant, endpointId)`: two
+   * orgs may number their endpoints alike, and one org's dead receiver must never disable another's.
+   */
+  readonly tenant?: string | undefined;
   readonly endpointId: string;
   readonly eventId: string;
   readonly topic: string;
@@ -31,6 +37,16 @@ export interface WebhookAttempt {
   readonly error?: string;
 }
 
+/** Which tenant's endpoint a read or a verdict is about. `undefined`: `tenant: 'none'`. */
+export interface WebhookTenantScope {
+  readonly tenant?: string | undefined;
+}
+
+export interface WebhookDisableOptions extends WebhookTenantScope {
+  /** Disable only while the endpoint's consecutive failure count is at least this. */
+  readonly atLeast: number;
+}
+
 export interface WebhookLedger {
   /**
    * Append this attempt and answer how many CONSECUTIVE failures the endpoint now has — 0 when
@@ -43,16 +59,25 @@ export interface WebhookLedger {
    * and, rarely, by a second attempt that was already in flight when the first one crossed it, so
    * an implementation is IDEMPOTENT: disabling a disabled endpoint changes nothing. Re-enabling is
    * the app's — a dead endpoint that heals itself is a retry loop with no end.
+   *
+   * The mechanism passes `atLeast` (its `disableAfter`): disable only while the endpoint's
+   * consecutive count still meets it, decided in the same write. An app that re-enabled the
+   * endpoint between that attempt's `record` and this call reset the count, and a stale verdict
+   * must not undo the repair. A ledger that ignores it keeps that race.
    */
-  disable(endpointId: string, reason: string): Promise<void>;
+  disable(endpointId: string, reason: string, options?: WebhookDisableOptions): Promise<void>;
   /**
    * Whether `disable` has switched this endpoint off. Asked before every attempt opens a socket,
    * because `disable` is the only thing the mechanism writes: a ledger that recorded the verdict
    * and was never asked for it again is an endpoint that keeps receiving POSTs. An app whose
    * `disable` sets its endpoint row's `disabled` column answers from that same column.
    */
-  isDisabled(endpointId: string): Promise<boolean>;
+  isDisabled(endpointId: string, scope?: WebhookTenantScope): Promise<boolean>;
 }
+
+/** The one key an endpoint has in a ledger: its tenant (`''` for none, as the queue's) and id. */
+export const webhookEndpointKey = (tenant: string | undefined, endpointId: string): string =>
+  JSON.stringify([tenant ?? '', endpointId]);
 
 /** Attempts one process keeps before the oldest go. A dev ledger that grows forever is a leak. */
 export const DEFAULT_MAX_WEBHOOK_ATTEMPTS = 1_000;
@@ -60,8 +85,8 @@ export const DEFAULT_MAX_WEBHOOK_ATTEMPTS = 1_000;
 export interface MemoryWebhookLedger extends WebhookLedger {
   /** Newest last, bounded by `maxAttempts`. */
   attempts(): readonly WebhookAttempt[];
-  /** Endpoint id -> the reason it was disabled. */
-  disabled(): ReadonlyMap<string, string>;
+  /** Endpoint id -> the reason it was disabled, within one tenant (default: none). */
+  disabled(tenant?: string): ReadonlyMap<string, string>;
   reset(): void;
 }
 
@@ -82,28 +107,42 @@ export function memoryWebhookLedger(
   );
   const attempts: WebhookAttempt[] = [];
   const consecutive = new Map<string, number>();
-  const off = new Map<string, string>();
+  /** Tenant (`''` for none) -> endpoint id -> reason. */
+  const off = new Map<string, Map<string, string>>();
+  const offIn = (tenant: string | undefined): Map<string, string> => {
+    let one = off.get(tenant ?? '');
+    if (one === undefined) {
+      one = new Map();
+      off.set(tenant ?? '', one);
+    }
+    return one;
+  };
 
   return {
     record(attempt: WebhookAttempt): Promise<number> {
       attempts.push(attempt);
       if (attempts.length > maxAttempts) attempts.splice(0, attempts.length - maxAttempts);
-      const failures = attempt.ok ? 0 : (consecutive.get(attempt.endpointId) ?? 0) + 1;
+      const key = webhookEndpointKey(attempt.tenant, attempt.endpointId);
+      const failures = attempt.ok ? 0 : (consecutive.get(key) ?? 0) + 1;
       // Deleted at zero rather than written as one, the bound `limits.ts` keeps for the same
       // reason: a healthy endpoint must not cost a permanent map entry per org that creates one.
-      if (failures === 0) consecutive.delete(attempt.endpointId);
-      else consecutive.set(attempt.endpointId, failures);
+      if (failures === 0) consecutive.delete(key);
+      else consecutive.set(key, failures);
       return Promise.resolve(failures);
     },
-    disable(endpointId: string, reason: string): Promise<void> {
+    disable(endpointId: string, reason: string, options?: WebhookDisableOptions): Promise<void> {
+      const count = consecutive.get(webhookEndpointKey(options?.tenant, endpointId)) ?? 0;
+      if (options !== undefined && count < options.atLeast) return Promise.resolve();
       // The FIRST reason stays: it names the run that switched the endpoint off, and a late
       // in-flight attempt repeating the verdict must not overwrite it.
-      if (!off.has(endpointId)) off.set(endpointId, reason);
+      const verdicts = offIn(options?.tenant);
+      if (!verdicts.has(endpointId)) verdicts.set(endpointId, reason);
       return Promise.resolve();
     },
-    isDisabled: (endpointId: string): Promise<boolean> => Promise.resolve(off.has(endpointId)),
+    isDisabled: (endpointId: string, scope?: WebhookTenantScope): Promise<boolean> =>
+      Promise.resolve(off.get(scope?.tenant ?? '')?.has(endpointId) === true),
     attempts: (): readonly WebhookAttempt[] => [...attempts],
-    disabled: (): ReadonlyMap<string, string> => new Map(off),
+    disabled: (tenant?: string): ReadonlyMap<string, string> => new Map(off.get(tenant ?? '')),
     reset(): void {
       attempts.length = 0;
       consecutive.clear();

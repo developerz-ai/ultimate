@@ -9,10 +9,13 @@ Add error code `$2` to `@ultimat3/$1`. One command writes every shared file, tog
 bun run new-error-code $2 --package $1 --title '…' --cause '…' --fix '…' (--status <n> | --off-socket) --dry-run
 ```
 
-Read the dry run, then drop `--dry-run`. It writes the registration in `packages/$1/src/errors.ts`,
-the `wiki/Error-Codes.md` row, and the HTTP decision: `--status <n>` → a row in
+Read the dry run, then drop `--dry-run`. It writes the registration (the package's
+`error-codes.ts`, else `errors.ts` — the script picks), the row on `wiki/Error-Codes-$1.md` with the
+index regenerated, and the HTTP decision: `--status <n>` → a row in
 `packages/http/src/error-map.ts`, `--off-socket` → a pin in `scripts/error-map-backlog.ts`. Tier ≤ 4
-takes exactly one of the two; tier 5 neither.
+takes exactly one of the two; tier 5 neither. `@ultimat3/realtime` also takes exactly one of
+`--browser` / `--server-only`. A code a repo script owns: `--script scripts/<file>.ts` instead of
+`--package` (never-ships list + `wiki/Error-Codes-scripts.md` row). `-h` prints the full usage.
 
 Still yours:
 

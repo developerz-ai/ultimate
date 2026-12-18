@@ -101,10 +101,15 @@ const filesFor = async (root: string, type: TestType): Promise<readonly TestFile
   const key = `${root}\u0000${type}`;
   const cached = discovered.get(key);
   if (cached !== undefined) return cached;
+  // `discoverTests` already leaves out what git ignores (`verify-git-ignored.ts`).
   const files = await discoverTests(root, undefined, type);
   discovered.set(key, files);
   return files;
 };
+
+/** One suite's files as this run discovered them: what its deadline is sized by. */
+export const suiteFiles = (root: string, type: TestType): Promise<readonly TestFile[]> =>
+  filesFor(root, type);
 
 /** `runVerify` starts every run here; a test that calls a step outside `runVerify` does too. */
 export const resetTestDiscovery = (): void => discovered.clear();

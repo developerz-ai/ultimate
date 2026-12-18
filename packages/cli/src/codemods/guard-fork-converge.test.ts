@@ -1,0 +1,219 @@
+// The guard-fork-converge codemod: a fork of a shipped guard that only excludes paths or one
+// import specifier (frozen, never re-rendered) becomes allow rows and the shipped guard runs again;
+// a fork that changes the rule is reported and kept, byte for byte.
+
+import { describe, expect, test } from 'bun:test';
+import { parseShippedConfig, SHIPPED_GUARD_CONFIG } from '../guards-built-in';
+import { shippedGuardSource } from '../templates/scaffold-guards';
+import { memoryCodemodApp } from './codemod';
+import { carriedWhy, codemod, convergeForks } from './guard-fork-converge';
+import { classifyFork } from './guard-fork-converge-exclusions';
+import {
+  FROZEN_FORK_MOTION_ADAPTER,
+  FROZEN_SHIPPED_MOTION_ADAPTER,
+} from './guard-fork-converge-frozen-fixture';
+
+const FORK = 'guards/app-motion-adapter.ts';
+const frozen = () => [{ source: FROZEN_SHIPPED_MOTION_ADAPTER }];
+const config = (severity: Record<string, string>, allow?: unknown): string =>
+  `${JSON.stringify(allow === undefined ? { severity } : { severity, allow }, null, 2)}\n`;
+
+const castle = (fork = FROZEN_FORK_MOTION_ADAPTER, extra: Record<string, string> = {}) =>
+  memoryCodemodApp({
+    [SHIPPED_GUARD_CONFIG]: config({ 'runtime-pin': 'warning', 'motion-adapter': 'off' }),
+    [FORK]: fork,
+    'guards/app-motion-adapter.test.ts': "import { motionAdapter } from './app-motion-adapter';\n",
+    'packages/renderer/src/scene.ts': "const THREE = await import('three/webgpu');\n",
+    'packages/renderer/src/generated/nodes.ts': "import 'three';\n",
+    ...extra,
+  });
+
+describe('unit · codemod guard-fork-converge', () => {
+  test('an exclusion-only fork becomes allow rows, the shipped guard runs again, and it stays', async () => {
+    const app = castle();
+    expect(await convergeForks(app, frozen)).toEqual({
+      changed: [FORK, 'guards/app-motion-adapter.test.ts', SHIPPED_GUARD_CONFIG],
+      skipped: [],
+    });
+    expect(app.files[FORK]).toBeUndefined();
+    const written = app.files[SHIPPED_GUARD_CONFIG] ?? '';
+    expect(JSON.parse(written)).toEqual({
+      // "off" existed for the fork's sake: gone, so the guard reports as it ships.
+      severity: { 'runtime-pin': 'warning' },
+      allow: {
+        'motion-adapter': [
+          // No comment above the exclusion itself, and a file that is gone gets no row.
+          { glob: 'packages/renderer/src/generated/nodes.ts', why: carriedWhy('motion-adapter') },
+          {
+            glob: 'packages/renderer/src/scene.ts',
+            why: 'The WebGPU game renderer is the one place three is the product, not decoration.',
+            match: 'three/webgpu',
+          },
+        ],
+      },
+    });
+    const parsed = parseShippedConfig(written);
+    expect([parsed.problems, parsed.allowProblems]).toEqual([[], []]);
+    expect(await convergeForks(app, frozen)).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('a fork that changes the rule is reported and kept', async () => {
+    const edited = FROZEN_FORK_MOTION_ADAPTER.replace('three: GPU_FIX,\n', '');
+    expect(edited).not.toBe(FROZEN_FORK_MOTION_ADAPTER);
+    const app = castle(edited);
+    const before = { ...app.files };
+    const result = await convergeForks(app, frozen);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped).toEqual([
+      {
+        path: FORK,
+        reason:
+          "kept as this app's own guard: it changes or removes a line of the shipped rule (`three: GPU_FIX,`), which no allow row can restate",
+      },
+    ]);
+    expect(app.files).toEqual(before);
+  });
+
+  test('added logic that is not an exclusion keeps the fork, each for its own reason', () => {
+    const cases: readonly [string, string, RegExp][] = [
+      [
+        'a new rule',
+        "      if (engine === 'three' && file.source.length > 9) continue;\n",
+        /not a path or specifier test \(`file\.source\.length > 9`\)/,
+      ],
+      ['no path', "      if (match[2] === 'three/webgpu') continue;\n", /other than a path/],
+      ['a statement', '      findings.length = 0;\n', /adds logic that is not .* exclusion/],
+      [
+        'a regex',
+        '      if (/renderer/.test(file.path)) continue;\n',
+        /not a path or specifier test/,
+      ],
+    ];
+    for (const [label, line, reason] of cases) {
+      const fork = FROZEN_SHIPPED_MOTION_ADAPTER.replace(
+        '      const at = `',
+        `${line}      const at = \``,
+      );
+      expect(fork, label).not.toBe(FROZEN_SHIPPED_MOTION_ADAPTER);
+      const verdict = classifyFork(FROZEN_SHIPPED_MOTION_ADAPTER, fork);
+      expect(verdict.kind, label).toBe('keep');
+      expect(verdict.kind === 'keep' ? verdict.reason : '', label).toMatch(reason);
+    }
+  });
+
+  test('a directory prefix becomes a ** glob; comments and the summary are not the rule', () => {
+    const fork = FROZEN_SHIPPED_MOTION_ADAPTER.replace(
+      '    const text = blankScript(file.source);\n',
+      "    // vendored\n    if (file.path.startsWith('packages/vendor/')) continue;\n    const text = blankScript(file.source);\n",
+    );
+    expect(classifyFork(FROZEN_SHIPPED_MOTION_ADAPTER, fork)).toEqual({
+      kind: 'exclusions',
+      rows: [{ glob: 'packages/vendor/**', why: 'vendored' }],
+    });
+    expect(classifyFork(FROZEN_SHIPPED_MOTION_ADAPTER, FROZEN_SHIPPED_MOTION_ADAPTER)).toEqual({
+      kind: 'exclusions',
+      rows: [],
+    });
+  });
+
+  test('a fork another guard imports is kept, and says who', async () => {
+    const app = castle(FROZEN_FORK_MOTION_ADAPTER, {
+      'guards/engine-list.ts': "import { blankScript } from './app-motion-adapter';\n",
+    });
+    const result = await convergeForks(app, frozen);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain('guards/engine-list.ts imports it');
+    expect(app.files[FORK]).toBe(FROZEN_FORK_MOTION_ADAPTER);
+  });
+
+  test('existing allow rows stay, a guardBaseline follows the rule home, a non-"off" row stays', async () => {
+    const app = castle(FROZEN_FORK_MOTION_ADAPTER, {
+      [SHIPPED_GUARD_CONFIG]: config(
+        { 'motion-adapter': 'warning' },
+        { 'raw-fetch': [{ glob: 'packages/renderer/src/scene.ts', why: 'held' }] },
+      ),
+      'x.verify.json': JSON.stringify({ guardBaseline: { 'app-motion-adapter': 2, other: 1 } }),
+    });
+    const result = await convergeForks(app, frozen);
+    expect(result.changed).toContain('x.verify.json');
+    const written = JSON.parse(app.files[SHIPPED_GUARD_CONFIG] ?? '') as {
+      severity: unknown;
+      allow: Record<string, unknown[]>;
+    };
+    expect(written.severity).toEqual({ 'motion-adapter': 'warning' });
+    expect(written.allow['raw-fetch']).toEqual([
+      { glob: 'packages/renderer/src/scene.ts', why: 'held' },
+    ]);
+    expect(written.allow['motion-adapter']).toHaveLength(2);
+    expect(JSON.parse(app.files['x.verify.json'] ?? '')).toEqual({
+      guardBaseline: { 'motion-adapter': 2, other: 1 },
+    });
+  });
+
+  test("today's shipped guard: an exclusion written into it converges through the codemod itself", async () => {
+    const shipped = shippedGuardSource('raw-fetch') ?? '';
+    const at = shipped.indexOf("const CODE = 'X_RAW_FETCH';");
+    expect(at).toBeGreaterThan(0);
+    const fork = `${shipped.slice(0, at)}const VENDOR = 'apps/web/api/vendor.ts';\n${shipped.slice(at)}`;
+    expect(classifyFork(shipped, fork)).toEqual({ kind: 'exclusions', rows: [] });
+    const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: config({ 'raw-fetch': 'off' }),
+      'guards/app-raw-fetch.ts': fork,
+    });
+    expect(await codemod.run(app)).toEqual({
+      changed: ['guards/app-raw-fetch.ts', SHIPPED_GUARD_CONFIG],
+      skipped: [],
+    });
+    expect(JSON.parse(app.files[SHIPPED_GUARD_CONFIG] ?? '')).toEqual({ severity: {} });
+  });
+
+  test('no config, no fork, an unreadable config: nothing is touched', async () => {
+    expect(await codemod.run(memoryCodemodApp({ [FORK]: 'x' }))).toEqual({
+      changed: [],
+      skipped: [],
+    });
+    const own = memoryCodemodApp({ [SHIPPED_GUARD_CONFIG]: '{', 'guards/app-rule.ts': 'x' });
+    expect(await codemod.run(own)).toEqual({ changed: [], skipped: [] });
+    const broken = memoryCodemodApp({ [SHIPPED_GUARD_CONFIG]: '{', [FORK]: 'x' });
+    const result = await codemod.run(broken);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain('does not parse');
+    expect(broken.files[FORK]).toBe('x');
+  });
+
+  test('a route directory in an exclusion is escaped, so the row still covers posts/[id]/', async () => {
+    const fork = FROZEN_SHIPPED_MOTION_ADAPTER.replace(
+      '    const text = blankScript(file.source);\n',
+      "    // the editor is a canvas\n    if (file.path.startsWith('apps/web/app/posts/[id]/')) continue;\n    if (file.path === 'apps/web/app/tags/[slug]/page.tsx') continue;\n    const text = blankScript(file.source);\n",
+    );
+    const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: config({ 'motion-adapter': 'off' }),
+      [FORK]: fork,
+      'apps/web/app/posts/[id]/page.tsx': "import 'three';\n",
+      'apps/web/app/tags/[slug]/page.tsx': "import 'three';\n",
+    });
+    expect((await convergeForks(app, frozen)).changed).toContain(FORK);
+    const written = parseShippedConfig(app.files[SHIPPED_GUARD_CONFIG] ?? '');
+    expect(written.allowProblems).toEqual([]);
+    const globs = (written.allow['motion-adapter'] ?? []).map((row) => row.glob);
+    expect(globs).toEqual([
+      String.raw`apps/web/app/posts/\[id\]/**`,
+      String.raw`apps/web/app/tags/\[slug\]/page.tsx`,
+    ]);
+    expect(new Bun.Glob(globs[0] ?? '').match('apps/web/app/posts/[id]/page.tsx')).toBe(true);
+    expect(new Bun.Glob(globs[0] ?? '').match('apps/web/app/posts/i/page.tsx')).toBe(false);
+    expect(new Bun.Glob(globs[1] ?? '').match('apps/web/app/tags/[slug]/page.tsx')).toBe(true);
+  });
+
+  test('a guardBaseline held under both names is summed, never one count dropped', async () => {
+    const app = castle(FROZEN_FORK_MOTION_ADAPTER, {
+      'x.verify.json': JSON.stringify({
+        guardBaseline: { 'motion-adapter': 3, 'app-motion-adapter': 2, other: 1 },
+      }),
+    });
+    await convergeForks(app, frozen);
+    expect(JSON.parse(app.files['x.verify.json'] ?? '')).toEqual({
+      guardBaseline: { 'motion-adapter': 5, other: 1 },
+    });
+  });
+});

@@ -4,10 +4,37 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InvalidationBus } from '@ultimat3/cache';
+import { isolateTiers, noopPurgeDriver } from '@ultimat3/cache';
 import { logger } from '@ultimat3/core';
 import type { Transport } from '@ultimat3/realtime/server';
 import { InProcessTransport } from '@ultimat3/realtime/server';
+import { startCacheTiers } from './runtime-cache';
 import { logCacheBus, selectCacheBus } from './runtime-cache-bus';
+
+/** One Redis server's pub/sub: exact channel names, as `SUBSCRIBE` (not `PSUBSCRIBE`) matches. */
+function sharedRedis() {
+  const channels = new Map<string, Set<(payload: string) => void>>();
+  const published: string[] = [];
+  const bus = (): InvalidationBus => ({
+    name: 'redis',
+    publish: async (channel, payload) => {
+      published.push(channel);
+      for (const handler of channels.get(channel) ?? []) handler(payload);
+    },
+    subscribe: async (channel, handler) => {
+      const held = channels.get(channel) ?? new Set();
+      held.add(handler);
+      channels.set(channel, held);
+      return { unsubscribe: () => held.delete(handler) };
+    },
+    onReconnect: () => () => undefined,
+    close: async () => undefined,
+  });
+  return { bus, published };
+}
+
+const SUBJECT = 'x.cache.invalidate';
+const REDIS = { REDIS_URL: 'redis://shared.internal:6379' };
 
 const dialled: string[] = [];
 let closed = 0;
@@ -105,4 +132,106 @@ describe('selectCacheBus', () => {
       { line: 'cache.broadcast', meta: { bus: 'redis', source: 'REDIS_URL' } },
     ]);
   });
+});
+
+describe('two apps on one Redis', () => {
+  const app = (
+    redis: ReturnType<typeof sharedRedis>,
+    name: string,
+    env: Record<string, string> = {},
+  ) =>
+    selectCacheBus({
+      env: { ...REDIS, ...env },
+      transport: new InProcessTransport(),
+      redisPubSub: redis.bus,
+      app: name,
+    }).bus;
+
+  test("neither busts the other's cache: the channel names the app", async () => {
+    const redis = sharedRedis();
+    const heardByShop: string[] = [];
+    const heardByBlog: string[] = [];
+    await app(redis, 'shop').subscribe(SUBJECT, (payload) => heardByShop.push(payload));
+    await app(redis, 'blog').subscribe(SUBJECT, (payload) => heardByBlog.push(payload));
+
+    await app(redis, 'shop').publish(SUBJECT, '["post:1"]');
+
+    expect(heardByShop).toEqual(['["post:1"]']);
+    expect(heardByBlog).toEqual([]);
+    expect(redis.published).toEqual(['x.app.shop.x.cache.invalidate', SUBJECT]);
+  });
+
+  test('an old replica of the same app hears the bare copy, and reads its tags as before', async () => {
+    const redis = sharedRedis();
+    const old: string[] = [];
+    await redis.bus().subscribe(SUBJECT, (payload) => old.push(payload));
+
+    await app(redis, 'shop').publish(SUBJECT, '["post:1",{"scopes":{"redis":"org-1"}}]');
+    await app(redis, 'shop').publish(SUBJECT, '{"flush":"all"}');
+
+    // The app marker is one more element an old receiver skips: it keeps the strings and the
+    // `scopes` object, and a flush-all is still `flush: "all"`.
+    expect(old.map((payload) => JSON.parse(payload))).toEqual([
+      ['post:1', { scopes: { redis: 'org-1' } }, { app: 'shop' }],
+      { flush: 'all', app: 'shop' },
+    ]);
+  });
+
+  test("a new replica hears an old one's bare bust, once — and never another new app's", async () => {
+    const redis = sharedRedis();
+    const heard: string[] = [];
+    await app(redis, 'shop').subscribe(SUBJECT, (payload) => heard.push(payload));
+
+    await redis.bus().publish(SUBJECT, '["from-old"]');
+    await app(redis, 'shop').publish(SUBJECT, '["from-new"]');
+    await app(redis, 'blog').publish(SUBJECT, '["from-blog"]');
+
+    expect(heard).toEqual(['["from-old"]', '["from-new"]']);
+  });
+
+  test('NATS_LEGACY_SUBJECTS=0: no bare copy, no bare subscription', async () => {
+    const redis = sharedRedis();
+    const heard: string[] = [];
+    const strict = app(redis, 'shop', { NATS_LEGACY_SUBJECTS: '0' });
+    await strict.subscribe(SUBJECT, (payload) => heard.push(payload));
+
+    await redis.bus().publish(SUBJECT, '["from-another-old-app"]');
+    await strict.publish(SUBJECT, '["mine"]');
+
+    expect(heard).toEqual(['["mine"]']);
+    expect(redis.published).toEqual([SUBJECT, 'x.app.shop.x.cache.invalidate']);
+  });
+
+  test('a NATS transport is handed over as it is: it scopes its own subjects', () => {
+    const transport = crossProcess();
+    expect(
+      selectCacheBus({ env: REDIS, transport, redisPubSub: fakeRedisBus, app: 'shop' }).bus,
+    ).toBe(transport);
+  });
+});
+
+test("startCacheTiers subscribes on the app's channel: the boot's `app` reaches the bus", async () => {
+  const restore = isolateTiers();
+  const subscribed: string[] = [];
+  const release = startCacheTiers({
+    env: REDIS,
+    purge: noopPurgeDriver(),
+    transport: new InProcessTransport(),
+    tiers: ['lru'],
+    app: 'shop',
+    redisPubSub: () => ({
+      ...fakeRedisBus('redis://shared.internal:6379'),
+      subscribe: async (channel) => {
+        subscribed.push(channel);
+        return { unsubscribe: () => undefined };
+      },
+    }),
+  });
+  try {
+    for (let turn = 0; turn < 10 && subscribed.length < 2; turn += 1) await Promise.resolve();
+    expect(subscribed).toEqual(['x.app.shop.x.cache.invalidate', SUBJECT]);
+  } finally {
+    await release();
+    restore();
+  }
 });

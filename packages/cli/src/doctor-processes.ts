@@ -13,7 +13,7 @@ import type { ProcessCount } from './supervise-count';
 export interface RoleProcesses {
   readonly role: Role;
   readonly resolved: ProcessCount | { readonly refused: Finding };
-  /** The container's pool: `DATABASE_POOL_MAX`, else the role's profile. */
+  /** The container's pool: `DATABASE_POOL_MAX`, else the role's profile (worker: slots + reserve). */
   readonly pool: number;
   /** LISTEN sessions per process: the worker's queue wake holds one outside the pool. */
   readonly listen: 0 | 1;

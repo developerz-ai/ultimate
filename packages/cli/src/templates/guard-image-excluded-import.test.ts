@@ -1,0 +1,51 @@
+// The `image-excluded-import` guard as `x new` emits it, run through the gate's own seam: a shipped
+// file importing a path the dockerignore drops — relatively, through a workspace export or a
+// tsconfig path — is reported at its line, REPORT ONLY; a shipped path and a test are not.
+
+import { describe, expect, test } from 'bun:test';
+import { shippedGuardReport } from './shipped-guard-fixture';
+
+const IMAGE = {
+  'docker/Dockerfile.dockerignore': '**/*.test.ts\ndocs\nscripts\npackages/db/src/testing.ts\n',
+  'package.json': JSON.stringify({ name: 'app', private: true }),
+  'packages/db/package.json': JSON.stringify({
+    name: '@app/db',
+    exports: { '.': './src/index.ts', './testing': './src/testing.ts' },
+  }),
+  'tsconfig.json': JSON.stringify({
+    compilerOptions: { paths: { '@app/tools/*': ['./scripts/*'] } },
+  }),
+  'packages/db/src/index.ts': 'export const db = 1;\n',
+  'packages/db/src/testing.ts': 'export const fake = 1;\n',
+  'scripts/seed.ts': 'export const seed = 1;\n',
+};
+
+describe('unit · shipped guard · image-excluded-import', () => {
+  test('an import the image drops is X_IMAGE_EXCLUDED_IMPORT at its line, a warning', async () => {
+    const report = await shippedGuardReport('image-excluded-import', {
+      ...IMAGE,
+      'apps/web/app/a.ts': "import { x } from './x';\nimport { fake } from '@app/db/testing';\n",
+      'apps/web/app/b.ts': "import { seed } from '@app/tools/seed';\n",
+      'apps/web/app/c.ts': "import { seed } from '../../../scripts/seed';\n",
+      'apps/web/app/x.ts': 'export const x = 1;\n',
+      'packages/db/src/seed.ts': "import { fake } from './testing';\n",
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.warnings.map((finding) => [finding.code, finding.at])).toEqual([
+      ['X_IMAGE_EXCLUDED_IMPORT', 'apps/web/app/a.ts:2'],
+      ['X_IMAGE_EXCLUDED_IMPORT', 'apps/web/app/b.ts:1'],
+      ['X_IMAGE_EXCLUDED_IMPORT', 'apps/web/app/c.ts:1'],
+      ['X_IMAGE_EXCLUDED_IMPORT', 'packages/db/src/seed.ts:1'],
+    ]);
+  });
+
+  test('a shipped path, a test file and a type import are silent', async () => {
+    const report = await shippedGuardReport('image-excluded-import', {
+      ...IMAGE,
+      'apps/web/app/a.ts': "import { db } from '@app/db';\n",
+      'apps/web/app/b.test.ts': "import { fake } from '@app/db/testing';\n",
+      'apps/web/app/c.ts': "import type { Seed } from '../../../scripts/seed';\n",
+    });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+});

@@ -23,6 +23,22 @@ export const PREFLIGHT_RATCHETS = [
   'vanished-tests',
 ] as const;
 
+/**
+ * The binaries every step reaches through `node_modules`: a checkout without them is a checkout
+ * nobody ran `bun install` in, and the step that notices points at a file the diff never touched.
+ */
+export const TOOLCHAIN_BINS = ['node_modules/.bin/tsc', 'node_modules/.bin/biome'] as const;
+
+/** The refusal for the binaries `exists` could not find, or none when the toolchain is whole. */
+export function toolchainFinding(missing: readonly string[]): Finding | undefined {
+  if (missing.length === 0) return undefined;
+  return {
+    code: 'X_PREFLIGHT_TOOLCHAIN_MISSING',
+    cause: `${missing.join(', ')} not found: this checkout was never installed, so every step would read a missing compiler as a teammate's red and preflight would answer green over nothing`,
+    fix: 'bun install   # then: bun run preflight',
+  };
+}
+
 export const SERVE_GRAPH_TEST = './packages/cli/src/serve-graph.test.ts';
 
 export interface PreflightStep {

@@ -19,7 +19,7 @@ Every load-bearing claim gets checked against the code, not against another doc:
 - a documented CLI command or flag → resolve it against the real command registry; run it
 - a documented API → find its export in `src/index.ts`, not just its declaration
 - a documented error code → confirm it is registered, has a runnable `fix:`, and has a
-  `wiki/Error-Codes.md` row
+  row on its `wiki/Error-Codes-<pkg>.md` page
 - a fenced code example → make it typecheck. An example that does not compile is worse than no
   example; readers paste it
 - a count, a version, a benchmark number, a "17 steps" → re-derive it

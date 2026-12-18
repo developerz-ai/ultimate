@@ -3,8 +3,8 @@
 // already holds stops the run before a file lands (s1-t5 #7, s1-t5 low).
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-// why: Bun has no mkdtemp, mkdir or recursive remove — a throwaway app root is node:fs's.
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+// why: Bun has no mkdtemp, mkdir, symlink or recursive remove — a throwaway app root is node:fs's.
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path API — nothing native joins a path.
@@ -16,6 +16,9 @@ import { writeNewApp } from './cmd-new';
 import type { CommandContext } from './command';
 import { exec } from './exec';
 import type { CommandResult } from './output';
+
+/** This package's own workspace links: `x g job` loads `app.config.ts`, which imports `@ultimat3/core`. */
+const FRAMEWORK = join(import.meta.dir, '..', 'node_modules', '@ultimat3');
 
 let root = '';
 
@@ -48,6 +51,9 @@ const exists = (path: string): Promise<boolean> => Bun.file(join(root, path)).ex
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'x-generate-plan-'));
   await writeNewApp(root, { name: 'plan', example: false });
+  // What `bun install` would have linked: a job's queue is read from the app's own config.
+  await mkdir(join(root, 'node_modules'), { recursive: true });
+  await symlink(FRAMEWORK, join(root, 'node_modules', '@ultimat3'));
   for (const slice of ['post', 'comment']) await mkdir(join(root, 'apps/web/app', slice));
   // `post`'s job, listed the way a real `x g job reindex-post --feature post` lists it.
   const index = join(root, API_INDEX);

@@ -34,9 +34,12 @@ const HEX = /#[0-9a-fA-F]{3,8}\\b/;
  * \`color-mix(\` is not one of these: \`color\` is followed by \`-\`, never \`(\`.
  */
 const CHANNEL_FUNCTION = /\\b(rgba?|hsla?|lab|lch|oklab|oklch|color)\\(/gi;
-/** The named colours a human actually types. The full CSS list would report \`.item\` selectors. */
+/**
+ * The named colours a human actually types. The full CSS list would report \`.item\` selectors.
+ * A word followed by \`(\` is a function, never a colour: CSS's \`tan(30deg)\` is trigonometry.
+ */
 const NAMED =
-  /\\b(?:white|black|red|green|blue|yellow|orange|purple|pink|brown|gray|grey|silver|navy|teal|olive|lime|aqua|maroon|fuchsia|gold|beige|coral|crimson|indigo|violet|khaki|salmon|tan|turquoise|wheat)\\b/i;
+  /\\b(?:white|black|red|green|blue|yellow|orange|purple|pink|brown|gray|grey|silver|navy|teal|olive|lime|aqua|maroon|fuchsia|gold|beige|coral|crimson|indigo|violet|khaki|salmon|tan|turquoise|wheat)\\b(?!\\s*\\()/i;
 
 /**
  * A DECLARATION, never a whole line: a selector carries no colon, so \`#hero { … }\` is not a value
@@ -62,8 +65,12 @@ const blankComments = (scss: string): string =>
     .replaceAll(/\\/\\*[\\s\\S]*?\\*\\//g, (match) => match.replaceAll(/[^\\n]/g, ' '))
     .replaceAll(/(?<![:\\w])\\/\\/[^\\n]*/g, (match) => ' '.repeat(match.length));
 
-/** Quoted text is a filename or a token name, never a colour: \`url('red.png')\`, \`role('bg')\`. */
-const unquote = (value: string): string => value.replaceAll(/'[^']*'|"[^"]*"/g, ' ');
+/**
+ * Quoted text is a filename or a token name, never a colour: \`url('red.png')\`, \`role('bg')\`.
+ * Nor is a \`url(…)\` payload: \`fill: url(#bead)\` names a gradient by an id that spells a hex.
+ */
+const unquote = (value: string): string =>
+  value.replaceAll(/'[^']*'|"[^"]*"/g, ' ').replaceAll(/\\burl\\([^)]*\\)/gi, ' ');
 
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
 
@@ -157,7 +164,7 @@ export function rawColours(files: readonly StyleFile[]): readonly Finding[] {
         code: CODE,
         cause: \`\${file.path}:\${lineOf(scss, index)} sets \${property} to the raw colour \${literal} — a value no theme can restate, so dark theme renders it unchanged\`,
         fix: \`replace \${literal} in \${file.path} with tokens.role('fg'), tokens.role('bg') or the role this element means, then: x verify --only boundaries\`,
-        at: file.path,
+        at: \`\${file.path}:\${lineOf(scss, index)}\`,
       });
     }
   }
@@ -198,7 +205,7 @@ export function inlineColours(
           code: CODE,
           cause: \`\${file.path}:\${lineOf(text, attribute.index)} sets \${property} to the raw colour \${literal} in an inline style — a value no theme can restate, so dark theme renders it unchanged\`,
           fix: \`replace \${literal} in \${file.path} with rgb(var(--color-fg)), rgb(var(--color-bg)) or the role this element means — or a class whose stylesheet sets tokens.role('fg') — then: x verify --only boundaries\`,
-          at: file.path,
+          at: \`\${file.path}:\${lineOf(text, attribute.index)}\`,
         });
       }
     }
