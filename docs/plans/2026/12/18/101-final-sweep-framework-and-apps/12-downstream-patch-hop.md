@@ -6,7 +6,7 @@
 `pc-ws list | cut -f1` → for each, `grep -l '"@ultimat3/core": *"32\.0\.0"' $HOME/workspace/<path>/{,*/,*/*/}package.json`. As of 2026-12-18: 9 repos (7 full apps, 1 web app beside a native engine, 1 repo with pins but no app yet). The infra consoles are slice 14.
 
 ## Per repo
-1. `bunx x upgrade --to <slice-11 version> --json` (`--plan` first). Dev stack: the 06 compose fix handles volumes; confirm `docker volume ls` still lists the old data.
+1. `bunx x upgrade --to <slice-11 version> --json` (`--plan` first). Dev stack: the 06 compose fix handles volumes; prove it with one known record: before the upgrade, save a seeded row's primary key and its full row (`psql -Atc "select row_to_json(t) from <table> t where id = '<pk>'"`); after, query that key through the renamed stack (`docker compose -p <app>-dev exec postgres psql …`) and compare the JSON byte for byte — the old volume merely existing proves nothing.
 2. `x doctor --json` → apply every superseded row (06 Q list). Expected per shape:
 
 | Workaround seen | Replace with |

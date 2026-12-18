@@ -22,5 +22,5 @@ Neither production cluster uses the shipped Helm chart; both hand-write kustomiz
 - `bun test ./packages/cli/src/deploy-probes.test.ts`.
 
 ## Done when
-- `x deploy --method kustomize --emit` on `examples/dummy` passes `kubectl kustomize` and `x deploy verify`.
+- `x deploy --method kustomize --emit node_modules/.cache/kustomize-dummy --cwd examples/dummy`, then `kubectl kustomize node_modules/.cache/kustomize-dummy/overlays/production` and `x deploy verify` against that directory, both pass.
 - `bun run verify` green.

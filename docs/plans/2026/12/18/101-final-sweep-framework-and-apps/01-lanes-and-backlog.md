@@ -10,7 +10,6 @@
 | 3 | Restore the scheduled next-sync report; its branch failed `scripts` coverage | fix the uncovered branch in the report script, re-run | #1764 |
 | 4 | Dependabot health query vs verdict; gate isolation beside an active Compose stack | finish the stalled slices named in each issue | #1763, #1723 |
 | 5 | Open a tracking issue for the flake bar (6 of the last 8 `flake-hunt.yml` runs red; `finished.ts` row `tests-deterministic`) with the failing test names from each run | `gh run list -w flake-hunt.yml --limit 8`, `gh run view <id> --log-failed` | feeds 09 |
-| 6 | Refresh the parked-breaks tracker after 08 adds the Sass rename row | `bun run scripts/next-breaks.ts` | — |
 
 ## Done when
 - `gh pr list --state open` holds no PR older than this plan except release lanes.
