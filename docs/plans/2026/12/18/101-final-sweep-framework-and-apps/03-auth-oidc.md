@@ -25,5 +25,5 @@ Five downstream apps carry a near-identical `apps/web/app/auth/` slice, 772–13
 - `bun test ./packages/cli/src/templates/sign-in-oidc.test.ts`.
 
 ## Done when
-- A downstream slice can be replaced by `oidcLogin(...)` + its `toActor` (proved in 12 on one app, the rest follow).
+- `examples/dummy` signs in through `oidcLogin` against the dev IdP in its e2e (closes this slice). Downstream replacement is proved in 12, after the release — not a condition here.
 - `bun run verify` green.

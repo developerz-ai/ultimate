@@ -11,13 +11,13 @@
 | coverage pins | `scripts` 86/91, `cli` functions 94.3 (`scripts/lib/coverage-pins.ts`) | 95/95 or a pin row with a reason |
 
 ## Steps
-1. V: every test named in the 01 flake issue — root cause (order dependence, wall-clock, port reuse, shared tmp); fix the cause, never a retry. Re-run `gh workflow run flake-hunt.yml` until 4 green.
+1. V: every test named in the 01 flake issue — root cause (order dependence, wall-clock, port reuse, shared tmp); fix the cause, never a retry. Verify each fix with `gh workflow run flake-hunt.yml` (dispatches prove a fix, they do not count). The 4-green bar counts **scheduled** weekly runs only (`gh run list -w flake-hunt.yml --event schedule`).
 2. W: split the four `realtime` files at 500 by responsibility; X: same for `cli`, `jobs`, `auth/src/errors.ts`, scripts. One file, one job; header comment states it.
 3. Y: rebalance `scripts/test-shard*` by measured per-file time (from the last 10 main runs), add a shard if a job is still > 4 min; e2e and deploy-proof: cache the built image between them.
 4. Scripts coverage: move each script's `import.meta.main` body into a tested `run(argv)`.
 
 ## Tests
-- `bun run filesize`, `bun run coverage`, `gh run list -w ci.yml --branch main --limit 5 --json updatedAt,createdAt`.
+- `bun run filesize`, `bun run coverage`, per completed attempt, `gh api repos/{owner}/{repo}/actions/runs/<id>/attempts/<n>` → `run_started_at` to the latest job's `completed_at` (never `createdAt`→`updatedAt`: a re-run an hour later inflates it).
 
 ## Done when
 - `bun run scripts/finished.ts --check` row `tests-deterministic` green.
