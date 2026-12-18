@@ -238,6 +238,20 @@ describe('public API lock · what is a break', () => {
     expect((await scan(dir)).diff).toEqual(NO_CHANGE);
   });
 
+  // `recentEventLoopLagMs` (sweep 101): added, recorded by --write, removed again, never released.
+  // Nothing anyone compiled against changed, so nothing breaks — and the export simply drops.
+  test('an export added, recorded and removed again before the release is no finding', async () => {
+    const dir = await locked();
+    await Bun.write(`${dir}/packages/alpha/src/sub.ts`, `${SUB}export const EXTRA = 1;\n`);
+    const added = await scan(dir);
+    if (added.next === undefined) expect.unreachable('a readable surface has a next lock');
+    await Bun.write(`${dir}/${LOCK_PATH}`, renderLock(added.next));
+    await Bun.write(`${dir}/packages/alpha/src/sub.ts`, SUB);
+    const removed = await scan(dir);
+    expect(removed.findings).toEqual([]);
+    expect(removed.diff).toEqual(NO_CHANGE);
+  });
+
   test('reordered exports and imports, CRLF, comments and quote style are not reported', async () => {
     const dir = await locked();
     const reordered = [

@@ -17,10 +17,18 @@ export const SEEDED = {
   worker: 'worker-a',
   relay: 'relay-a',
   event: 'order.paid',
+  /** A webhook endpoint the ledger has counted: `ep-3` under `org-3`, as the bulk writes it. */
+  endpoint: 'ep-3',
+  endpointTenant: 'org-3',
 } as const;
 
 /** The table sizes the seed writes, asserted after it so a shrunk seed cannot pass vacuously. */
-export const SEEDED_FLOOR = { x_jobs: 60_000, x_outbox: 20_000 } as const;
+export const SEEDED_FLOOR = {
+  x_jobs: 60_000,
+  x_outbox: 20_000,
+  x_webhook_attempts: 40_000,
+  x_webhook_endpoints: 10_000,
+} as const;
 
 const QUEUES = `(array['default', 'mail', 'reports'])[1 + g % 3]`;
 const NAMES = `(array['mail.send', 'report.build', 'invoice.sync', 'webhook.deliver'])[1 + g % 4]`;
@@ -127,5 +135,17 @@ export const SEED_STATEMENTS: readonly string[] = [
   `insert into x_backfills (run_id, name, checksum, app_version, status)
    select gen_random_uuid(), 'backfill-' || g, 'c', 'v1', 'completed'
      from generate_series(1, 10) g`,
+  // The webhook ledger: endpoints across tenants, and two months of attempts against them — half
+  // past a 30-day retention window, so a prune batch has rows to take.
+  `insert into x_webhook_endpoints (tenant, endpoint_id, consecutive_failures)
+   select 'org-' || (g % 20), 'ep-' || g, g % 4
+     from generate_series(1, 10000) g`,
+  `insert into x_webhook_attempts
+     (webhook, tenant, endpoint_id, event_id, topic, attempt, ok, status, at_ms, duration_ms,
+      recorded_at)
+   select 'orders', 'org-' || ((1 + g % 10000) % 20), 'ep-' || (1 + g % 10000), 'evt-' || g,
+          'order.paid', 1 + g % 3, g % 5 <> 0, case when g % 5 = 0 then 500 else 200 end,
+          0, 120, now() - (g::bigint * ${2 * 30 * 24 * 3600} / 40000) * interval '1 second'
+     from generate_series(1, 40000) g`,
   'analyze',
 ];

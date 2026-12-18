@@ -6,7 +6,7 @@
  * inside the delivery's run, under the endpoint's org.
  */
 
-import { WEBHOOK_ERROR_MAX } from '@postly/db';
+import { driver, WEBHOOK_ERROR_MAX } from '@postly/db';
 import { isUltimateError } from '@ultimat3/core';
 import type { WebhookAttempt, WebhookDisableOptions, WebhookLedger } from '@ultimat3/jobs';
 import { countAttempt, disableEndpoint, endpointById, insertDelivery, lastDelivery } from './repo';
@@ -52,24 +52,34 @@ export const postlyWebhookLedger: WebhookLedger = {
    * a success), so two deliveries finishing together both count and the disable below reads the
    * same row it writes. The delivery row records the count this attempt left.
    *
+   * Both writes are ONE transaction: a row that fails to land takes its count back with it, or the
+   * job's retry of the attempt would count it twice and disable the endpoint early. On Postgres the
+   * count's row lock also orders concurrent attempts to one endpoint, numbering them in turn.
+   *
    * Rows are numbered per endpoint: `(endpointId, seq)` is unique, so of two attempts reading row N
-   * the database takes exactly one N+1 and the other re-reads.
+   * the database takes exactly one N+1 and the other re-reads. Each insert is its own savepoint, so
+   * a lost number aborts only it — the memory driver holds no row lock, and races here.
    */
-  async record(attempt: WebhookAttempt): Promise<number> {
-    const endpoint = await countAttempt(attempt.endpointId, attempt.ok);
-    // The mechanism read this endpoint a moment ago; gone now means deleted mid-attempt, and its
-    // rows cascade with it — there is nothing left to count toward.
-    if (endpoint === null) return 0;
-    const { orgId, consecutiveFailures } = endpoint;
-    for (let tries = 1; ; tries += 1) {
-      const previous = await lastDelivery(attempt.endpointId);
-      try {
-        await insertDelivery(rowOf(attempt, orgId, (previous?.seq ?? 0) + 1, consecutiveFailures));
-        return consecutiveFailures;
-      } catch (error) {
-        if (!seqTaken(error) || tries >= SEQ_TRIES) throw error;
+  record(attempt: WebhookAttempt): Promise<number> {
+    return driver.transactor().run(async () => {
+      const endpoint = await countAttempt(attempt.endpointId, attempt.ok);
+      // The mechanism read this endpoint a moment ago; gone now means deleted mid-attempt, and its
+      // rows cascade with it — there is nothing left to count toward.
+      if (endpoint === null) return 0;
+      const { orgId, consecutiveFailures } = endpoint;
+      for (let tries = 1; ; tries += 1) {
+        try {
+          await driver.transactor().run(async () => {
+            const previous = await lastDelivery(attempt.endpointId);
+            const seq = (previous?.seq ?? 0) + 1;
+            await insertDelivery(rowOf(attempt, orgId, seq, consecutiveFailures));
+          });
+          return consecutiveFailures;
+        } catch (error) {
+          if (!seqTaken(error) || tries >= SEQ_TRIES) throw error;
+        }
       }
-    }
+    });
   },
 
   /**

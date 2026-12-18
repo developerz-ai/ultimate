@@ -98,20 +98,17 @@ export interface WorkerPoolOptions {
   readonly container?: ContainerPoolNeed | undefined;
 }
 
-/** `max/slots` pairs already logged by this process: the boot and the worker's start ask twice. */
-const logged = new Set<string>();
-
+// No process-wide "already logged" memo: one outlived the boot it deduplicated, so a second boot
+// in one process (a re-run test, a restarted server) went silent. Once per boot is structural —
+// the boot asks here once, and the worker's start re-asks only when its slots outgrew the boot's.
 const logShortfall = (shortfall: PoolShortfall): void => {
-  const key = `${String(shortfall.max)}/${String(shortfall.slots)}`;
-  if (logged.has(key)) return;
-  logged.add(key);
   logger.warn(POOL_BELOW_CONCURRENCY, { ...shortfall });
 };
 
 /**
- * A pool of `max` already built, judged against the `slots` the worker now knows it runs — the
- * worker's start, where every registered job's queue is counted, which the boot's sizing could
- * not. Logged once per pair per process; answered either way.
+ * A pool of `max` judged against `slots`: the shortfall, logged through `warn` (the process
+ * logger by default) on every call that finds one, and answered either way. A caller that asks
+ * twice about one pool dedups itself, as the worker's start does (`recheckWorkerPool`).
  */
 export function notePoolShortfall(
   max: number,

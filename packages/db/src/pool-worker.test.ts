@@ -109,9 +109,9 @@ describe('X_DB_POOL_EXHAUSTED', () => {
 });
 
 describe('notePoolShortfall', () => {
-  // The boot sizes before the app's jobs load; the worker's start knows its exact slots and asks
-  // again. The same pool and slots are one line per process, never one per asker.
-  test('logs a shortfall once per pool and slot count, and a new count again', () => {
+  // No process memo: a second boot in one process (a re-run, a restart) is told again, never
+  // silenced by the first. `bun test --rerun-each` is the second boot that caught it.
+  test('logs every shortfall it is asked about, and nothing for a pool that fits', () => {
     const lines: unknown[] = [];
     subscribe('log.record', (event) => lines.push(event.payload.fields?.['slots']));
     const release = installLogSink(() => undefined);
@@ -123,7 +123,7 @@ describe('notePoolShortfall', () => {
     } finally {
       release();
     }
-    expect(lines).toEqual([6, 7]);
+    expect(lines).toEqual([6, 6, 7]);
   });
 });
 

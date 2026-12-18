@@ -39,6 +39,18 @@ describe('unit · shipped guard · image-excluded-import', () => {
     ]);
   });
 
+  test('an import into a directory a wildcard pattern drops is reported', async () => {
+    const report = await shippedGuardReport('image-excluded-import', {
+      ...IMAGE,
+      'docker/Dockerfile.dockerignore': '**/__fixtures__\n',
+      'apps/web/site/home/page.ts': "import { data } from '../__fixtures__/data';\n",
+      'apps/web/site/__fixtures__/data.ts': 'export const data = 1;\n',
+    });
+    expect(report.warnings.map((finding) => [finding.code, finding.at])).toEqual([
+      ['X_IMAGE_EXCLUDED_IMPORT', 'apps/web/site/home/page.ts:1'],
+    ]);
+  });
+
   test('a shipped path, a test file and a type import are silent', async () => {
     const report = await shippedGuardReport('image-excluded-import', {
       ...IMAGE,

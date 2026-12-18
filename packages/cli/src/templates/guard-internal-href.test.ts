@@ -44,6 +44,24 @@ describe('unit · shipped guard · internal-href', () => {
     expect([...report.findings, ...report.warnings]).toEqual([]);
   });
 
+  test('a catch-all route answers its prefix and any depth below it, never a sibling', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': JSON.stringify({ routes: [{ url: '/docs/*path' }] }),
+      [PAGE]: [
+        'export const Page = () => (',
+        '  <nav>',
+        '    <a href="/docs">x</a>',
+        '    <a href="/docs/a">x</a>',
+        '    <a href="/docs/a/b/c">x</a>',
+        '    <a href="/doc/a">x</a>',
+        '  </nav>',
+        ');',
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([`${PAGE}:6`]);
+  });
+
   test('an app with no x.manifest.json has nothing to judge against', async () => {
     const report = await shippedGuardReport('internal-href', { [PAGE]: '<a href="/gone">x</a>\n' });
     expect([...report.findings, ...report.warnings]).toEqual([]);

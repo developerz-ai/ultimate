@@ -16,3 +16,10 @@
 - **Two apps on one NATS account no longer receive each other's change feed.** Every framework subject on NATS (change feed, channels, device claims, `x.cache.invalidate`) names its app (`x.app.<app>.…`), and presence keys start with it. A rolling deploy bridges old and new nodes through 32.x (`NATS_LEGACY_SUBJECTS`, default on).
 - A NATS client whose parser loses the protocol framing reconnects at once, logging one coded line with no payload bytes, instead of sitting unread until the next ping (up to 20 s).
 - The shipped `state-colour` guard no longer loops forever on a Sass sheet with a nested interpolation (`#{t.role('c-#{$n}')}`) or an unclosed quote. It hung the `boundaries` step at 100% CPU with no heartbeat (#1775).
+- `withLimiter` siblings inside a job that holds the same limiter wait their turn instead of being refused: a `Promise.all` of two calls no longer defers the run forever, re-running the first call each time.
+- The NATS legacy bridge marks its bare copy inside the payload too, so a client that drops headers no longer gets every event twice. A refused bare copy is reported and no longer fails the publish. The boot warns once while the bridge is on.
+- `agent({ models })` refuses a `fallbackModels` id outside the declared set.
+- The shipped `internal-href` guard accepts catch-all routes; `fixture-in-image` and `image-excluded-import` treat a wildcard `.dockerignore` pattern as a directory, as Docker does.
+- The Postgres webhook ledger's prune no longer scans the whole attempts table.
+- A worker pool shortfall is warned on every boot that has one, not once per process.
+- `x g` refuses an `app.config.ts` whose import cannot resolve with `X_APP_IMPORT_UNRESOLVED` and its fix, never a raw stack.

@@ -44,7 +44,7 @@ export interface LimiterGate {
    * `body` as one CALL (`withLimiter`): always a start, so it always spends the rate — a worker
    * frame's re-entry belongs to the job run, never to a call inside it. Same admission as `run`,
    * except inside code that already holds this limiter: that admission is reused, nothing spent —
-   * by one nested call at a time; a parallel sibling is admitted as its own call.
+   * by one nested call at a time; a parallel sibling waits its turn on it, never refused.
    */
   spend<T>(caller: string, body: () => Promise<T>): Promise<T>;
 }
@@ -260,8 +260,8 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
   return {
     run: (job, runId, body) =>
       admit('job', job, runId, async () => !(await reentered(runId)), body),
-    // Inside an admission of this limiter not lent to a sibling: its slot and its start ARE this
-    // call's. A parallel sibling is admitted as its own call.
+    // Inside an admission of this limiter: its slot and its start ARE this call's, once a sibling
+    // borrowing it has settled. Admitted afresh, a sibling would refuse its own holder.
     spend: (caller, body) =>
       onHeldAdmission(limiter, body) ??
       admit('call', caller, crypto.randomUUID(), () => Promise.resolve(true), body),

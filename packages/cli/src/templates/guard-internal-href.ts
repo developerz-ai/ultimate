@@ -59,16 +59,19 @@ export function internalPath(value: string, locales: readonly string[]): string 
   return path;
 }
 
-/** Whether a route pattern (\`/posts/:id\`) answers a path. \`\${…}\` in a path is a param. */
+/**
+ * Whether a route pattern (\`/posts/:id\`) answers a path. \`\${…}\` in a path is a param. A last
+ * \`*rest\` segment answers zero or more segments, as \`compilePattern\` in \`@ultimat3/render\` does.
+ */
 export function answers(pattern: string, path: string): boolean {
-  const want = pattern.split('/').filter(Boolean);
+  const all = pattern.split('/').filter(Boolean);
+  const catchAll = all.at(-1)?.startsWith('*') === true;
+  const want = catchAll ? all.slice(0, -1) : all;
   const have = path.split('/').filter(Boolean);
-  if (want.length !== have.length) return false;
+  if (catchAll ? have.length < want.length : want.length !== have.length) return false;
   return want.every((segment, index) => {
     const own = have[index] ?? '';
-    return (
-      segment.startsWith(':') || segment.startsWith('*') || own.includes('\${') || segment === own
-    );
+    return segment.startsWith(':') || own.includes('\${') || segment === own;
   });
 }
 

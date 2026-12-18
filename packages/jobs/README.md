@@ -1867,8 +1867,8 @@ const quote = await withLimiter(vendorApi, () => vendor.quote(input), { caller: 
 |---|---|
 | the same gate `job({ limiter })` runs its body in (`limiterGateFor`), over the installed driver's `LeaseStore` | one implementation, one budget: a call and a job count against the same rows |
 | every call is a START: it spends the rate, inside a resumed job run too | re-entry belongs to a job run; a call inside one is a fresh vendor call |
-| inside code already holding the SAME limiter — its `job({ limiter })` body, an outer `withLimiter` — the held admission is reused: no second slot, no second rate stamp — by ONE nested call at a time; a parallel sibling (`Promise.all`) is admitted as its own call, its own slot and stamp, or refused | a second slot would refuse its own holder at `concurrency: 1`, and `X_RATE_LIMITED` defers uncounted: the run would never run nor dead-letter. Lent to one at a time, a fan-out cannot run N vendor calls under one slot |
-| over budget: `X_RATE_LIMITED`, `meta.retryAfterSeconds`, `fn` never ran — no wait | the caller decides what "later" means; a job that should wait is a `job({ limiter })` |
+| inside code already holding the SAME limiter — its `job({ limiter })` body, an outer `withLimiter` — the held admission is reused: no second slot, no second rate stamp — by ONE nested call at a time; a parallel sibling (`Promise.all`) WAITS its turn on it, in call order, and runs once the one before settles | a second slot would refuse its own holder at `concurrency: 1`, and `X_RATE_LIMITED` defers uncounted: the run would never run nor dead-letter, and a sibling's vendor call re-ran on every retry. Lent to one at a time, a fan-out cannot run N vendor calls under one slot |
+| over budget: `X_RATE_LIMITED`, `meta.retryAfterSeconds`, `fn` never ran — no wait on the fleet | the caller decides what "later" means; a job that should wait is a `job({ limiter })` |
 | no lease store (or no driver): `X_JOB_CONCURRENCY_UNENFORCEABLE` | a per-process budget is spent once per replica |
 
 ### The process cap: `maxInFlight`

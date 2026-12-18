@@ -959,9 +959,20 @@ made it — a key already queued collapses as always, and nothing queued is ever
   publishes `x.app.<app>.<subject>` and hands a handler back `<subject>`; a presence key is
   `<app>.<room>.<member>`. `<app>` is `NatsTransportOptions.app` / `selectTransport(env, { app })`,
   else the installed service name, fixed at first use. `legacySubjects` (default on through 32.x;
-  `NATS_LEGACY_SUBJECTS=0` turns it off, `legacySubjectsFromEnv`) bridges a rolling deploy: each publish also goes out bare with `X-Ultimate-App`, each
-  subscription also hears the bare subject and keeps only messages without that header. Table and
-  rollout: [`wiki/Realtime.md`](../../wiki/Realtime.md#two-apps-on-one-nats-account).
+  `NATS_LEGACY_SUBJECTS=0` turns it off, `legacySubjectsFromEnv`) bridges a rolling deploy: each
+  publish also goes out bare, marked with the app twice — the `X-Ultimate-App` header and an
+  `x-ultimate-app` key in its JSON payload (`bus-subject.ts`), so a client that drops headers
+  delivers no duplicate — and each subscription also hears the bare subject and keeps only an
+  unmarked message. A bare copy the server refuses is reported (`onError`), never a rejected
+  publish: the scoped copy already went out. While the bridge is on, the boot warns once
+  (`ultimate bus bridges legacy subjects`). Table and rollout:
+  [`wiki/Realtime.md`](../../wiki/Realtime.md#two-apps-on-one-nats-account).
+- **Isolation: the namespace prevents accidental crosstalk only — it is not an authorization
+  boundary.** Any client holding the account's credentials may publish or subscribe to
+  `x.app.<other-app>.>` and read or write another app's presence keys. Against such a client, give
+  each app its own NATS account, or per-app subject permissions: `publish` and `subscribe` allowed
+  on `x.app.<app>.>` only, plus the KV bucket's own subjects (`$KV.<bucket>.>`, `$JS.API.>` as the
+  bucket needs). And while the legacy bridge is on, the bare subjects cross apps by design.
 - **A reader that dies on a byte it cannot frame reconnects at once** (`nats-reader-watch.ts`):
   nats@2.29.3 ends its reader loop on a parser throw and leaves the socket open until the ping
   gives up on it; the watch wraps the parser per dial and calls `reconnect()`.

@@ -40,7 +40,7 @@ const contextFor = (argv: readonly string[]): CommandContext => ({
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'x-query-slice-'));
-  await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
 });
 
 afterEach(async () => {

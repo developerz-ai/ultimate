@@ -1,6 +1,7 @@
 // `withLimiter(L)` inside code that already holds L — a `job({ limiter: L })` body, or an outer
 // `withLimiter(L)` — reuses the held admission: no second slot, no second rate stamp. Refusing it
-// was `X_RATE_LIMITED`, a retry that is never counted, so the run deferred forever.
+// was `X_RATE_LIMITED`, a retry that is never counted, so the run deferred forever. Parallel
+// siblings wait their turn on it rather than being refused.
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { frozenClock, isUltimateError } from '@ultimat3/core';
@@ -72,26 +73,67 @@ describe('withLimiter inside a holder of the same limiter', () => {
     await outer;
   });
 
-  test('parallel nested calls share NO slot: one reuses, siblings acquire their own or are refused', async () => {
+  test('parallel nested calls WAIT for the lent admission: one at a time, every one runs', async () => {
     const leases = install();
     const vendor = limiter('vendor', { concurrency: 2 });
+    let active = 0;
     let peak = 0;
+    let slots = 0;
     const call = (n: number) =>
       withLimiter(vendor, async () => {
-        peak = Math.max(peak, await leases.held(limiterLeaseKey('vendor', 'concurrency')));
+        active += 1;
+        peak = Math.max(peak, active);
+        slots = Math.max(slots, await leases.held(limiterLeaseKey('vendor', 'concurrency')));
         await Promise.resolve();
-        return n;
-      }).then(
-        (value) => `ran ${value}`,
-        async (error: unknown) => (isUltimateError(error) ? error.code : 'other'),
-      );
+        active -= 1;
+        return `ran ${n}`;
+      });
     const outcomes = await limiterGateFor(vendor).run('sync', 'run-1', () =>
       Promise.all([call(1), call(2), call(3)]),
     );
-    // The first reuses the run's slot, the second takes the fleet's other one, the third is over.
-    expect(outcomes).toEqual(['ran 1', 'ran 2', 'X_RATE_LIMITED']);
-    expect(peak).toBe(2);
+    // One slot never covers N parallel calls: they serialise on it, and none takes a second.
+    expect(outcomes).toEqual(['ran 1', 'ran 2', 'ran 3']);
+    expect(peak).toBe(1);
+    expect(slots).toBe(1);
     expect(await leases.held(limiterLeaseKey('vendor', 'concurrency'))).toBe(0);
+  });
+
+  for (const [label, limits] of [
+    ['concurrency 1', { concurrency: 1 }],
+    ['rate-only limit 1', { rate: { limit: 1, windowMs: 60_000 } }],
+  ] as const) {
+    test(`${label}: a body running Promise.all of two calls completes, each call once`, async () => {
+      install();
+      const vendor = limiter('vendor', limits);
+      const runs = { a: 0, b: 0 };
+      const ran = await limiterGateFor(vendor).run('sync', 'run-1', () =>
+        Promise.all([
+          withLimiter(vendor, async () => {
+            runs.a += 1;
+            await Promise.resolve();
+            return 'a';
+          }),
+          withLimiter(vendor, () => {
+            runs.b += 1;
+            return 'b';
+          }),
+        ]),
+      );
+      expect(ran).toEqual(['a', 'b']);
+      expect(runs).toEqual({ a: 1, b: 1 });
+    });
+  }
+
+  test('a sibling that failed hands the admission on: the next one still runs', async () => {
+    install();
+    const vendor = limiter('vendor', { concurrency: 1 });
+    const outcomes = await limiterGateFor(vendor).run('sync', 'run-1', () =>
+      Promise.allSettled([
+        withLimiter(vendor, () => Promise.reject(new TypeError('vendor down'))),
+        withLimiter(vendor, () => 'b'),
+      ]),
+    );
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(['rejected', 'fulfilled']);
   });
 
   test('a nested call that has ended frees the reuse for the next sequential one', async () => {

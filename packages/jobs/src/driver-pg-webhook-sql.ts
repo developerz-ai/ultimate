@@ -108,7 +108,9 @@ update x_webhook_endpoints
 
 /**
  * One bounded batch of attempts older than `$1` ms, by the database clock. Bounded so a first
- * prune of a year of rows is many short statements, never one long lock. `$2` the batch.
+ * prune of a year of rows is many short statements, never one long lock. `$2` the batch. The
+ * batch is handed to the delete as an id array, never joined: a join of a batch an eighth of the
+ * table plans as a hash join over a sequential scan of every attempt (`statement-plans.live.test.ts`).
  */
 export const SQL_WEBHOOK_PRUNE = `
 with doomed as (
@@ -118,8 +120,7 @@ with doomed as (
    order by recorded_at
    limit $2
 )
-delete from x_webhook_attempts a
- using doomed
- where a.id = doomed.id
-returning a.id
+delete from x_webhook_attempts
+ where id = any(array(select id from doomed))
+returning id
 `.trim();

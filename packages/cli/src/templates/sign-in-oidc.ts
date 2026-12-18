@@ -42,7 +42,6 @@ const oidcSource = (
 // the FIRST sign-in (never at import — an IdP that is down costs a sign-in, not a deploy), PKCE, the
 // sealed handshake, the id-token checks and the session. This file is the wiring, and \`toActor\`.
 import { type OAuthGrants, oidcLogin } from '@ultimat3/auth';
-import { oidcDevIdp } from '@ultimat3/auth/oidc-dev';
 import { isLocal } from '@ultimat3/core';
 import { appAuth } from './auth';
 ${OIDC_MFA_IMPORT}
@@ -60,10 +59,11 @@ export const toActor = (_claims: Readonly<Record<string, unknown>>): OAuthGrants
 
 const issuer = (process.env[OIDC_ISSUER_ENV] ?? '').trim();
 const DEV_ORIGIN = process.env.APP_URL ?? \`http://localhost:\${process.env.PORT ?? '3000'}\`;
-/** No issuer set, in development and test: the in-process one, so a fresh clone signs in. */
+/** No issuer set, in development and test: the in-process one, so a fresh clone signs in. Loaded
+ * inside the branch: a production role never evaluates an issuer that signs in anyone. */
 export const devIdp =
   issuer === '' && isLocal({ fallback: 'production' })
-    ? oidcDevIdp({ origin: DEV_ORIGIN })
+    ? (await import('@ultimat3/auth/oidc-dev')).oidcDevIdp({ origin: DEV_ORIGIN })
     : undefined;
 
 /** The client is \`${oidcEnvPrefix(provider)}_CLIENT_ID\` / \`_CLIENT_SECRET\`, read per request. */

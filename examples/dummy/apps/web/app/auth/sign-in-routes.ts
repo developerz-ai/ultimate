@@ -7,9 +7,13 @@
  */
 
 import { type Auth, oauthProviderUnknown } from '@ultimat3/auth';
-import { OIDC_DEV_IDP_PATH } from '@ultimat3/auth/oidc-dev';
 import type { RequestContext, Route, UltimateRequest } from '@ultimat3/http';
-import { DEV_OIDC_PROVIDER, type DevSignInSeams, devSignIn } from './dev-sign-in';
+import {
+  assertThisMachine,
+  DEV_OIDC_PROVIDER,
+  type DevSignInSeams,
+  devSignIn,
+} from './dev-sign-in';
 import type { PostlyLoginOptions } from './login';
 import { SSO_PROVIDER } from './sign-in-paths';
 import { ssoRoutes } from './sso-routes';
@@ -23,8 +27,11 @@ export const SIGN_IN_CALLBACK_PATH = '/auth/sso/:provider/callback';
 /** Each GET leg's `meta`, read when the router mounts — before the legs are built. */
 export const SIGN_IN_START_META = { name: 'auth.sign-in.start', auth: 'public' } as const;
 export const OAUTH_CALLBACK_META = { name: 'auth.oauth.callback', auth: 'public' } as const;
-/** `oidcDevIdp().authorize`'s own path and meta, restated so the mount builds no issuer. */
-export const DEV_IDP_AUTHORIZE_PATH = `${OIDC_DEV_IDP_PATH}/authorize`;
+/**
+ * `oidcDevIdp().authorize`'s own path and meta, restated so the mount builds no issuer and a
+ * production role never evaluates `@ultimat3/auth/oidc-dev` (`sign-in-routes.test.ts` pins both).
+ */
+export const DEV_IDP_AUTHORIZE_PATH = '/_dev/idp/authorize';
 export const DEV_IDP_AUTHORIZE_META = {
   name: 'auth.oidc.dev-idp.authorize',
   auth: 'public',
@@ -100,7 +107,10 @@ export function signInRoutes(env: Env, seams: SignInSeams = {}): readonly Route[
           {
             method: 'GET' as const,
             path: DEV_IDP_AUTHORIZE_PATH,
-            handler: (request: UltimateRequest) => dev.idp().authorize.handle(request.raw),
+            handler: async (request: UltimateRequest) => {
+              assertThisMachine(request);
+              return (await dev.idp()).authorize.handle(request.raw);
+            },
             meta: DEV_IDP_AUTHORIZE_META,
           },
         ]),

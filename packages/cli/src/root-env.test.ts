@@ -20,7 +20,7 @@ afterEach(async () => {
 const app = async (): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), 'x-root-env-'));
   roots.push(dir);
-  await Bun.write(join(dir, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(dir, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   await Bun.write(join(dir, 'apps/web/page.ts'), '');
   await Bun.write(join(dir, '.env'), 'A=base\nB=base\n');
   await Bun.write(join(dir, '.env.development'), 'DATABASE_URL=postgres://root/db\nB=dev\n');
@@ -166,7 +166,10 @@ describe('unit · a key Bun loaded from ANOTHER app is not a real environment va
     const appB = await app();
     const appA = await mkdtemp(join(tmpdir(), 'x-root-env-a-'));
     roots.push(appA);
-    await Bun.write(join(appA, 'app.config.ts'), 'export default {};\n');
+    await Bun.write(
+      join(appA, 'app.config.ts'),
+      "export const config = { name: 'fixture-app' };\n",
+    );
     await Bun.write(join(appA, '.env'), 'DATABASE_URL=postgres://a/db\nONLY_A=1\n');
     // What Bun.env holds in a process started in app-a: its file, plus one real variable.
     const env = { DATABASE_URL: 'postgres://a/db', ONLY_A: '1', A: 'real' };
@@ -219,7 +222,10 @@ describe('unit · a key Bun loaded from ANOTHER app is not a real environment va
     await Bun.write(join(appB, '.env.test'), 'DATABASE_URL=postgres://test/db\n');
     const appA = await mkdtemp(join(tmpdir(), 'x-root-env-a-'));
     roots.push(appA);
-    await Bun.write(join(appA, 'app.config.ts'), 'export default {};\n');
+    await Bun.write(
+      join(appA, 'app.config.ts'),
+      "export const config = { name: 'fixture-app' };\n",
+    );
     const web = join(appA, 'apps/web');
     await Bun.write(join(web, '.env'), 'NODE_ENV=test\n');
     const changes = await rootEnvChanges({ cwd: appB, processCwd: web, env: { NODE_ENV: 'test' } });

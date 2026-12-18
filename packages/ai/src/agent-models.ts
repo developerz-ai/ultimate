@@ -12,9 +12,9 @@ const listed = (models: readonly ModelId[]): string => models.join("', '");
 
 /**
  * The set, screened where it is written: `agent()` runs at module scope, so an empty set (no run
- * could ever start) or a fixed `model` outside its own set fails the boot, not the first run. The
- * REGISTRY is not asked here — a row is registered at boot, after this module loads; the run's
- * own `modelSpec` refuses an unregistered id (`X_AI_MODEL_UNKNOWN`).
+ * could ever start), a fixed `model` or a `fallbackModels` id outside its own set fails the boot,
+ * not the first run. The REGISTRY is not asked here — a row is registered at boot, after this
+ * module loads; the run's own `modelSpec` refuses an unregistered id (`X_AI_MODEL_UNKNOWN`).
  */
 export function screenModels<
   TInput extends StandardSchemaV1,
@@ -38,6 +38,14 @@ export function screenModels<
     throw new AiRequestInvalidError({
       detail: `agent "${name}" declares model "${def.model}", which its own models list leaves out`,
       fix: `models: ['${listed([...(models as ModelId[]), def.model])}']   # on the agent — or set model to one it lists`,
+    });
+  }
+  // A failover answers the run too: an id outside the set is a model the run may end up on.
+  const outside = (def.fallbackModels ?? []).filter((id) => !models.includes(id));
+  if (outside.length > 0) {
+    throw new AiRequestInvalidError({
+      detail: `agent "${name}" falls back to '${listed(outside)}', which its own models list leaves out`,
+      fix: `models: ['${listed([...(models as ModelId[]), ...outside])}']   # on the agent — or drop '${listed(outside)}' from fallbackModels`,
     });
   }
 }

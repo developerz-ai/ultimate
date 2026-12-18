@@ -25,9 +25,11 @@ under its 24 KB ceiling. Each is still a rule: a change that breaks one is a def
   `job({ limiter: L })` body or an outer `withLimiter(L)`, a second slot would refuse its own
   holder at `concurrency: 1` — `X_RATE_LIMITED`, deferred uncounted, so the run never ran nor
   dead-lettered.
-- **Lent to ONE nested call at a time**, borrowed synchronously: a parallel sibling
-  (`Promise.all`) is admitted as its own call — its own slot and rate stamp — or refused. A fan-out
-  never runs N vendor calls under one slot.
+- **Lent to ONE nested call at a time**, borrowed synchronously. Until 2026-12-18 a parallel
+  sibling (`Promise.all`) was admitted as its own call or refused — and a refusal inside the holder
+  was `X_RATE_LIMITED`, deferred uncounted, forever, re-running the first sibling's vendor call each
+  time. Since then siblings queue on the held admission in call order and are never refused by
+  their own holder. A fan-out still never runs N vendor calls under one slot.
 
 ## File-table detail moved out the same day
 

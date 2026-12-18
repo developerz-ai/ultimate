@@ -18,9 +18,10 @@ export interface WithLimiterOptions {
  * fleet-wide. Every call is a START — it always spends the rate, inside a resumed job run too —
  * except inside code already holding `limiter` (its `job({ limiter })` body, an outer
  * `withLimiter`): that admission is reused, no second slot or stamp, so a job never refuses itself.
- * One nested call borrows it at a time; a parallel sibling takes its own slot (or is refused).
+ * One nested call borrows it at a time; a parallel sibling (`Promise.all`) waits its turn on it.
  * Refused: `X_RATE_LIMITED` (`meta.retryAfterSeconds`), or `X_JOB_CONCURRENCY_UNENFORCEABLE` when
- * the installed driver keeps no lease store. Never waits: the caller decides what "later" means.
+ * the installed driver keeps no lease store. Never waits on the fleet: the caller decides what
+ * "later" means — only for its own holder's admission, which is already this run's.
  */
 export async function withLimiter<T>(
   limiter: JobLimiter,

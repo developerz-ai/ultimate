@@ -95,22 +95,27 @@ test('an attempt that loses its number to a concurrent one re-reads, and neither
   const endpoint = await anEndpoint();
   await inOrg(endpoint.orgId, async () => {
     // The race, made deterministic: between this attempt's read of the history (empty) and its
-    // write, a concurrent failed delivery to the same endpoint counts and lands as row 1.
+    // write, a concurrent failed delivery to the same endpoint counts and lands as row 1. Started
+    // HERE, outside the attempt, so it runs in its own scope as a concurrent delivery does — a
+    // write begun inside the attempt's hook would join the attempt's transaction instead.
     const handle = db.webhookDeliveries;
     const insert = handle.insert;
+    type Row = Parameters<typeof insert>[0];
+    let race = (_row: Row): void => undefined;
+    const concurrent = new Promise<Row>((open) => (race = open)).then(async (row) => {
+      const counted = await countAttempt(endpoint.id, false);
+      await insert({
+        ...row,
+        eventId: 'evt-concurrent',
+        consecutiveFailures: counted?.consecutiveFailures ?? 0,
+      });
+    });
     let raced = false;
     handle.insert = async (row, options) => {
       if (!raced) {
         raced = true;
-        const concurrent = await countAttempt(endpoint.id, false);
-        await insert(
-          {
-            ...row,
-            eventId: 'evt-concurrent',
-            consecutiveFailures: concurrent?.consecutiveFailures ?? 0,
-          },
-          options,
-        );
+        race(row);
+        await concurrent;
       }
       return insert(row, options);
     };
@@ -129,6 +134,31 @@ test('an attempt that loses its number to a concurrent one re-reads, and neither
       [1, 2],
       [2, 1],
     ]);
+  });
+});
+
+test('an attempt whose row fails to land is not counted: the retry counts it once', async () => {
+  const endpoint = await anEndpoint();
+  await inOrg(endpoint.orgId, async () => {
+    await postlyWebhookLedger.record(attempt(endpoint.id, false, 1_000));
+    // The delivery row's write fails after the count moved — a database error, or the seq race
+    // lost every time. The job retries the attempt, so a count left behind is counted twice.
+    const handle = db.webhookDeliveries;
+    const insert = handle.insert;
+    handle.insert = () => Promise.reject(new TypeError('the connection dropped'));
+    try {
+      await expect(postlyWebhookLedger.record(attempt(endpoint.id, false, 2_000))).rejects.toThrow(
+        'the connection dropped',
+      );
+    } finally {
+      handle.insert = insert;
+    }
+    const counted = async () =>
+      (await db.webhookEndpoints.where({ id: endpoint.id }).one())?.consecutiveFailures;
+    expect(await counted()).toBe(1);
+    // The retry of that same attempt: counted once, on top of the first failure.
+    expect(await postlyWebhookLedger.record(attempt(endpoint.id, false, 2_000))).toBe(2);
+    expect(await counted()).toBe(2);
   });
 });
 

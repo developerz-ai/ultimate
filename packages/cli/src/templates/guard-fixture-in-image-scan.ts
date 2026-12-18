@@ -51,8 +51,9 @@ export function ignoredBy(dockerignore: string): (path: string) => boolean {
     .map((line) => line.replace(/^\\//, '').replace(/\\/$/, ''));
   return (path) =>
     patterns.some((pattern) =>
+      // Docker drops a matched DIRECTORY whole, so a pattern also answers everything under it.
       /[*?[]/.test(pattern)
-        ? new Bun.Glob(pattern).match(path)
+        ? new Bun.Glob(pattern).match(path) || new Bun.Glob(\`\${pattern}/**\`).match(path)
         : path === pattern || path.startsWith(\`\${pattern}/\`),
     );
 }

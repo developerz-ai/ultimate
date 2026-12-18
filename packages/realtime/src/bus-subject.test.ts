@@ -2,9 +2,18 @@
 // no other app's wildcard, and no pre-namespace `x.change.>`, can match.
 
 import { describe, expect, test } from 'bun:test';
-import { busNamespace, scopedSubject, unscopedSubject } from './bus-subject';
+import {
+  busNamespace,
+  isMarkedPayload,
+  markedPayload,
+  scopedSubject,
+  unscopedSubject,
+} from './bus-subject';
 import { subjectMatches } from './fanout';
+import { encodeResync, parseResync } from './replication-resync';
+import { encodeHandover, parseHandover } from './replicator-handover';
 import { CHANGE_SUBJECT_ALL } from './replicator-subject';
+import { decode, PROTOCOL_VERSION } from './sync-protocol';
 
 describe('busNamespace', () => {
   test('an app name that is already a subject token is kept as written', () => {
@@ -45,5 +54,43 @@ describe('scopedSubject', () => {
     expect(unscopedSubject('shop', scopedSubject('shop', subject))).toBe(subject);
     // A subject without this app's prefix is handed back unchanged — a legacy delivery.
     expect(unscopedSubject('shop', subject)).toBe(subject);
+  });
+});
+
+// The mark a bare copy carries in its payload, for a client that drops headers. Every 32.0
+// receiver must read the marked frame exactly as the unmarked one: that is what keeps the bridge.
+describe('markedPayload', () => {
+  const handover = encodeHandover({ producer: 'r1', seq: 3, through: '0/9' });
+  const resync = encodeResync({ producer: 'r1', reason: 'slot recreated' });
+  const frame = JSON.stringify({ type: 'events', v: PROTOCOL_VERSION, channel: 'room', event: {} });
+
+  test('every byte of the frame is kept; the mark goes before the closing bracket', () => {
+    expect(markedPayload('{"a":1}', 'shop')).toBe('{"a":1,"x-ultimate-app":"shop"}');
+    expect(markedPayload('{}', 'shop')).toBe('{"x-ultimate-app":"shop"}');
+    expect(markedPayload('["t1"]', 'shop')).toBe('["t1",{"x-ultimate-app":"shop"}]');
+    expect(markedPayload('[]', 'shop')).toBe('[{"x-ultimate-app":"shop"}]');
+    // A large integer survives: no parse and re-stringify.
+    expect(markedPayload('{"n":9007199254740993}', 'a')).toStartWith('{"n":9007199254740993,');
+  });
+
+  test('a payload that is neither object nor array is left alone, and is not marked', () => {
+    for (const payload of ['plain', '"text"', '42', 'null', '']) {
+      expect(markedPayload(payload, 'shop')).toBe(payload);
+      expect(isMarkedPayload(payload)).toBe(false);
+    }
+  });
+
+  test('a 32.0 reader decodes the marked frame as the unmarked one', () => {
+    expect(parseHandover(markedPayload(handover, 'shop'))).toEqual(parseHandover(handover));
+    expect(parseResync(markedPayload(resync, 'shop'))).toEqual(parseResync(resync));
+    expect(decode(markedPayload(frame, 'shop'))).toEqual(decode(frame));
+  });
+
+  test('isMarkedPayload: only the mark, with a string, at the top level', () => {
+    expect(isMarkedPayload(markedPayload('{"a":1}', 'shop'))).toBe(true);
+    expect(isMarkedPayload(markedPayload('["t"]', 'shop'))).toBe(true);
+    expect(isMarkedPayload('{"a":1}')).toBe(false);
+    expect(isMarkedPayload('{"x-ultimate-app":1}')).toBe(false);
+    expect(isMarkedPayload('{"e":{"x-ultimate-app":"shop"}}')).toBe(false);
   });
 });

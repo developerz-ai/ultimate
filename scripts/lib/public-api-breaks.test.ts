@@ -132,6 +132,17 @@ describe('public-api-breaks · between releases', () => {
     expect(rewritten.entries).toEqual(released);
   });
 
+  // A declared break, once recorded, is the new baseline: its `BREAKING —` line moves into the
+  // release's own changelog at the bump, and the release view must not bring the old symbol back.
+  test('a declared break is recorded as the new baseline, with no release history', () => {
+    const required = one('interface X { a : 1 ; b : 2 ; }');
+    const tree = { '@a/b': { x: required } };
+    const { breaks } = diffApi(released, tree);
+    const next = nextLock(released, tree, '1.0.0', [], '1.0.0', breaks);
+    expect(next.entries['@a/b']).toEqual({ x: required });
+    expect(diffApi(releasedView(next.entries), tree).breaks).toEqual([]);
+  });
+
   test('a release bump records the tree as it ships, with no release field left in it', () => {
     const written = nextLock(released, { '@a/b': { x: grown, lag } }, '1.0.0', [], '1.0.0');
     const bumped = nextLock(

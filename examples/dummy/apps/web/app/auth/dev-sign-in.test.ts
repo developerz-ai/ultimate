@@ -123,4 +123,29 @@ describe('the development sign-in', () => {
     const back = await server.fetch(new Request(`${ORIGIN}/auth/sso/dev/callback?code=c&state=s`));
     expect(back.status).toBe(404);
   });
+
+  // `x dev --host` binds past loopback: the issuer signs in WHOEVER asks, so it answers this
+  // machine alone — by the Host it was named with (a rebound name is not this machine) and by the
+  // peer (a LAN socket may name `localhost` itself).
+  test('the authorize leg refuses a Host or a caller that is not this machine', async () => {
+    const { server } = serve({ ULTIMATE_ENV: 'test' });
+    const refusals = [
+      new Request(`http://192.168.1.20:3000${DEV_IDP_AUTHORIZE_PATH}`),
+      new Request(`http://rebound.example${DEV_IDP_AUTHORIZE_PATH}`),
+      new Request(`${ORIGIN}${DEV_IDP_AUTHORIZE_PATH}`, {
+        headers: { 'x-forwarded-for': '192.168.1.20' },
+      }),
+    ];
+    for (const request of refusals) {
+      const refused = await server.fetch(request);
+      expect(refused.status).toBe(403);
+      expect(refused.headers.get('location')).toBeNull();
+      expect(((await refused.json()) as { code?: unknown }).code).toBe('X_FORBIDDEN');
+    }
+    // The same leg, named as this machine, still answers (with its own refusal of a bare call).
+    for (const host of [ORIGIN, 'http://127.0.0.1:3000', 'http://app.localhost:3000']) {
+      const answered = await server.fetch(new Request(`${host}${DEV_IDP_AUTHORIZE_PATH}`));
+      expect(answered.status).not.toBe(403);
+    }
+  });
 });

@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
-import { OAUTH_BASE_PATH, oauthStartPath } from '@ultimat3/auth';
+import { OAUTH_BASE_PATH, OAUTH_CALLBACK_ROUTE_PATH, oauthStartPath } from '@ultimat3/auth';
 import { exec } from '../exec';
 import { workspaceRoot } from '../scaffold-typecheck-fixture';
 import { oidcSignInFiles } from './sign-in-oidc';
@@ -70,6 +70,7 @@ describe('unit · x g sign-in --oidc is wiring over oidcLogin', () => {
     }
   });
 
+  // was: "one value: handed to oauthLogin as callbackPath, mounted by the routes"
   test('one value: the routes mount the legs oidcLogin returned, path and meta included', () => {
     const oidc = ofName('/oidc.ts');
     expect(oidc).toContain('export const OIDC_START_PATH = oidc.start.path;');
@@ -80,6 +81,23 @@ describe('unit · x g sign-in --oidc is wiring over oidcLogin', () => {
     expect(routes).toContain('path: leg.path,');
     expect(routes).toContain('meta: leg.meta,');
     expect(ofName('/sign-in-routes.test.ts')).toContain("['GET', OIDC_CALLBACK_PATH, 'public'],");
+  });
+
+  test('by default the generated app mounts exactly the framework`s callback path', () => {
+    // oidc.ts names no `redirectPath`, so `oidcLogin` mounts auth's own pattern, unchanged.
+    expect(OAUTH_CALLBACK_ROUTE_PATH).toBe(`${OAUTH_BASE_PATH}/:provider/callback`);
+    expect(ofName('/oidc.ts')).not.toContain('redirectPath');
+    for (const [path, contents] of files) {
+      expect(`${path}: ${contents.includes('/callback')}`).toBe(`${path}: false`);
+    }
+  });
+
+  test('no generated file but oidc.ts names the callback constant: a second mount cannot drift', () => {
+    // The constant is `oidc.callback.path` now: the routes mount the leg, never a path of their own.
+    const naming = [...files.entries()]
+      .filter(([, contents]) => contents.includes('oidc.callback.path'))
+      .map(([path]) => path.split('/').at(-1));
+    expect(naming).toEqual(['oidc.ts']);
   });
 
   test('the wiring is under 60 generated lines, oidc.ts and its routes together', () => {
@@ -93,9 +111,11 @@ describe('unit · x g sign-in --oidc signs in on a fresh clone, and guards a dep
   test('with no issuer set, development and test get the in-process issuer — nowhere else', () => {
     const oidc = ofName('/oidc.ts');
     expect(oidc).toContain("issuer === '' && isLocal({ fallback: 'production' })");
-    // Off its own subpath: the barrel every production role imports carries no dev issuer.
-    expect(oidc).toContain("import { oidcDevIdp } from '@ultimat3/auth/oidc-dev';");
-    expect(oidc).toContain('oidcDevIdp({ origin: ');
+    // Off its own subpath, and only inside the local branch: a production role never evaluates it.
+    expect(oidc).toContain(
+      "? (await import('@ultimat3/auth/oidc-dev')).oidcDevIdp({ origin: DEV_ORIGIN })",
+    );
+    expect(oidc).not.toMatch(/^import .* from '@ultimat3\/auth\/oidc-dev';$/m);
     // Spread last-but-one: the dev issuer's own client, transport, origin and handshake secret.
     expect(oidc).toContain('  ...devIdp?.loginOptions,\n');
     expect(ofName('/sign-in-routes.ts')).toContain(
@@ -129,6 +149,7 @@ describe('unit · x g sign-in --oidc signs in on a fresh clone, and guards a dep
 });
 
 describe('unit · x g sign-in --oidc carries an MFA-enrolled user through', () => {
+  // was: "oauthLogin is handed the mfaPath, and the page it names is generated"
   test('oidcLogin is handed the mfaPath, and the page it names is generated', () => {
     const oidc = ofName('/oidc.ts');
     expect(oidc).toContain('mfaPath: SECOND_FACTOR_PATH,');

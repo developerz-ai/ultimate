@@ -77,7 +77,8 @@ describe("NatsTransport with presenceBucket: 'first-use'", () => {
     expect(transport.connected).toBe(true);
     expect(bus.broker.streams).toEqual([]);
     const seen: string[] = [];
-    bus.broker.client().subscribe('x.cache.invalidate', (message) => {
+    // The scoped subject, as a node of this app hears it (the bare copy carries the app's mark).
+    bus.broker.client().subscribe('x.app.*.x.cache.invalidate', (message) => {
       seen.push(new TextDecoder().decode(message.payload));
     });
     await transport.publish('x.cache.invalidate', '["post:1"]');

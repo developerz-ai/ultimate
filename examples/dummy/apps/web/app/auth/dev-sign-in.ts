@@ -3,15 +3,16 @@
  * framework's in-process OpenID Connect issuer — discovery, an ES256 id token, PKCE, the sealed
  * handshake and the session, exactly as against a production IdP, with no client registered
  * anywhere. Development and test only: anywhere else this mounts nothing (`oidcDevIdp` would refuse,
- * because it signs in whoever asks). Who consents is the demo persona cookie, as a seeded member.
+ * because it signs in whoever asks), and never evaluates the issuer's module. Who consents is the
+ * demo persona cookie, as a seeded member — asked of this machine only (`assertThisMachine`).
  */
 
 import type { Auth, OAuthGrants, OidcLogin } from '@ultimat3/auth';
 import { normaliseEmail, oidcLogin } from '@ultimat3/auth';
 import type { OidcDevIdp, OidcDevUser } from '@ultimat3/auth/oidc-dev';
-import { oidcDevIdp } from '@ultimat3/auth/oidc-dev';
-import { isLocal, readCookie } from '@ultimat3/core';
+import { isLocal, peerAddressClass, readCookie } from '@ultimat3/core';
 import { seedId } from '@ultimat3/entity';
+import { callerLocality, HttpError, type UltimateRequest } from '@ultimat3/http';
 import { appOrigin } from '../../shared/app-origin';
 import { AFTER_SIGN_IN } from './sign-in-paths';
 
@@ -88,9 +89,37 @@ export interface DevSignInSeams {
   readonly origin?: string;
 }
 
+/** `localhost`, a `*.localhost` name (RFC 6761) or a loopback literal: a name for this machine. */
+const isLoopbackName = (hostname: string): boolean => {
+  const name = hostname.toLowerCase();
+  return (
+    name === 'localhost' || name.endsWith('.localhost') || peerAddressClass(name) === 'loopback'
+  );
+};
+
+/**
+ * The issuer signs in WHOEVER asks, so it answers this machine alone. `x dev --host` binds past
+ * loopback, and then a LAN device reached the consent leg and signed in as any seeded member. Both
+ * halves are asked: the Host (a DNS-rebound name is not this machine) and the caller (a LAN socket
+ * may name `localhost` itself, and a relay speaks for someone else) — http's `callerLocality`.
+ */
+export function assertThisMachine(request: UltimateRequest): void {
+  const host = URL.parse(`http://${request.header('host') ?? request.url.host}`)?.hostname;
+  const local = callerLocality({ ip: request.ctx.ip, headers: request.headers }) === 'local';
+  if (host !== undefined && isLoopbackName(host) && local) return;
+  throw new HttpError({
+    code: 'X_FORBIDDEN',
+    cause: `${request.pathname} denied: the development issuer signs in any seeded member without a password, so it answers only a request to and from this machine (a localhost Host, a direct loopback caller) — x dev --host exposed it to the network`,
+    fix: 'curl -sS -o /dev/null -w "%{http_code}" http://localhost:3000/auth/sso/dev   # sign in from the machine x dev runs on, through localhost',
+  });
+}
+
 export interface DevSignIn {
-  /** `GET /_dev/idp/authorize` — the one leg a browser visits on the issuer. */
-  readonly idp: () => OidcDevIdp;
+  /**
+   * `GET /_dev/idp/authorize` — the one leg a browser visits on the issuer. Loaded on the first
+   * call: a production role never evaluates `@ultimat3/auth/oidc-dev`.
+   */
+  readonly idp: () => Promise<OidcDevIdp>;
   /** The two sign-in legs for `dev`, built on the first request. */
   readonly login: () => Promise<OidcLogin>;
 }
@@ -101,9 +130,11 @@ export interface DevSignIn {
  */
 export function devSignIn(env: Env, seams: DevSignInSeams = {}): DevSignIn | undefined {
   if (!isLocal({ env, fallback: 'production' })) return undefined;
-  let idp: OidcDevIdp | undefined;
-  const issuer = (): OidcDevIdp => {
-    idp ??= oidcDevIdp({ origin: seams.origin ?? appOrigin(), user: personaOf, env });
+  let idp: Promise<OidcDevIdp> | undefined;
+  const issuer = (): Promise<OidcDevIdp> => {
+    idp ??= import('@ultimat3/auth/oidc-dev').then(({ oidcDevIdp }) =>
+      oidcDevIdp({ origin: seams.origin ?? appOrigin(), user: personaOf, env }),
+    );
     return idp;
   };
   let built: Promise<OidcLogin> | undefined;
@@ -114,7 +145,7 @@ export function devSignIn(env: Env, seams: DevSignInSeams = {}): DevSignIn | und
       return oidcLogin(auth, {
         toActor: seatMember(() => Promise.resolve(auth)),
         id: DEV_OIDC_PROVIDER,
-        ...issuer().loginOptions,
+        ...(await issuer()).loginOptions,
         successPath: AFTER_SIGN_IN,
       });
     })();

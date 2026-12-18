@@ -18,7 +18,14 @@ import { loadChangelog } from './lib/changelog-store';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import type { ApiBreak, ApiDiff } from './lib/public-api-breaks';
-import { declaredBreak, diffApi, nextLock, releasedView } from './lib/public-api-breaks';
+import {
+  declaredBreak,
+  diffApi,
+  diffSince,
+  nextLock,
+  recordedView,
+  releasedView,
+} from './lib/public-api-breaks';
 import type { ApiPackage } from './lib/public-api-emit';
 import type { ApiLock, ApiSnapshot } from './lib/public-api-lock';
 import { LOCK_PATH, parseLock, renderLock } from './lib/public-api-lock';
@@ -143,7 +150,10 @@ export async function publicApiReport(
       ? await migrateLock(root, shipped, packages, options.tags, options.tsc, stale)
       : undefined;
   const baseline: ApiSnapshot = migrated?.entries ?? shipped?.entries ?? tree;
-  const diff = diffApi(baseline, tree);
+  const diff =
+    lock === undefined
+      ? diffApi(baseline, tree)
+      : diffSince(baseline, recordedView(lock.entries, baseline), tree);
   const changelog = await loadChangelog(root);
   const undeclared = diff.breaks.filter((one) => !declaredBreak(changelog, version, one.name));
   const sourceOf = new Map(entries.map((entry) => [entry.specifier, entry.source]));
@@ -169,6 +179,7 @@ export async function publicApiReport(
       version,
       undeclared,
       lock?.version,
+      diff.breaks.filter((one) => !undeclared.includes(one)),
     ),
     symbols,
     migratedFrom: migrated?.tags ?? [],
@@ -179,18 +190,15 @@ export async function publicApiReport(
 export const refuses = (strict: boolean, env: Readonly<Record<string, string | undefined>>) =>
   strict || REFUSE_ON_BRANCHES.includes(targetBranch(env) ?? '');
 
-/**
- * ` (2 added, 1 compatible change since the release: record them with --write)`, or nothing. Counted
- * against the release the lock's version shipped, so `recorded` says whether the lock holds them.
- */
-function additive(result: PublicApiReport, recorded: boolean): string {
+/** ` (2 added, 1 compatible change: record them with --write)`, or nothing. */
+function additive(result: PublicApiReport, write: boolean): string {
   const { added, compatible } = result.diff;
   const parts = [
     ...(added.length > 0 ? [`${added.length} added`] : []),
     ...(compatible.length > 0 ? [`${compatible.length} compatible change(s)`] : []),
   ];
   if (parts.length === 0) return '';
-  return ` (${parts.join(', ')} since the release${recorded ? ', recorded' : ': record them with --write'})`;
+  return ` (${parts.join(', ')}${write ? ', recorded' : ': record them with --write'})`;
 }
 
 const warningLine = (finding: Finding): string =>
@@ -234,11 +242,9 @@ if (import.meta.main) {
   const started = performance.now();
   const result = await publicApiReport(root);
   const write = flagBool(args, 'write');
-  const lockFile = Bun.file(`${root}/${LOCK_PATH}`);
-  const held = (await lockFile.exists()) ? await lockFile.text() : '';
-  const recorded = result.next !== undefined && held === renderLock(result.next);
-  if (write && result.next !== undefined && !recorded)
-    await Bun.write(lockFile, renderLock(result.next));
+  if (write && result.next !== undefined) {
+    await Bun.write(`${root}/${LOCK_PATH}`, renderLock(result.next));
+  }
   const red = refuses(flagBool(args, 'strict'), Bun.env);
   const ms = Math.round(performance.now() - started);
   const scanned = result.symbols > 0;
@@ -248,7 +254,7 @@ if (import.meta.main) {
       script: SCRIPT,
       summary:
         result.findings.length === 0
-          ? `${result.symbols} exported symbols match ${LOCK_PATH}${additive(result, recorded || (write && result.next !== undefined))} — ${ms} ms`
+          ? `${result.symbols} exported symbols match ${LOCK_PATH}${additive(result, write)} — ${ms} ms`
           : `${result.findings.length} public API finding(s)${red ? '' : ' — report-only, exit 0'}${scanned ? ` over ${result.symbols} symbols` : ''} — ${ms} ms`,
       findings: red ? result.findings : [],
       lines: red ? [] : result.findings.map((finding) => `  warning: ${warningLine(finding)}`),

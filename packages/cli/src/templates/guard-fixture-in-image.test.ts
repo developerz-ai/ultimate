@@ -42,6 +42,16 @@ describe('unit · shipped guard · fixture-in-image', () => {
     expect([...report.findings, ...report.warnings]).toEqual([]);
   });
 
+  test('a file under a directory a wildcard pattern drops is not in the image', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      ...IMAGE,
+      'docker/Dockerfile.dockerignore': '**/__fixtures__\napps/web/legacy/*\n',
+      'apps/web/app/__fixtures__/data.ts': "import { expect } from '@ultimat3/testing';\n",
+      'apps/web/legacy/old/page.ts': "import { expect } from '@ultimat3/testing';\n",
+    });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+
   test('an app that builds no image has nothing to guard', async () => {
     const report = await shippedGuardReport('fixture-in-image', {
       'package.json': IMAGE['package.json'],

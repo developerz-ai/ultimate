@@ -5,9 +5,11 @@
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { BUS_APP_HEADER, scopedSubject } from './bus-subject';
-import type { NatsClient, NatsMessage } from './nats-client';
+import { TransportUnavailableError } from './errors';
+import type { NatsClient, NatsConnect, NatsMessage } from './nats-client';
 import { FakeNatsBroker, fakeNatsConnect } from './nats-fake';
 import { NatsTransport, type NatsTransportOptions } from './nats-transport';
+import { parseEnvelope } from './replicator-envelope';
 import { turns } from './turns-fixture';
 
 const settle = (): Promise<void> => turns(3);
@@ -164,6 +166,89 @@ describe('the rollout window (legacySubjects, on by default)', () => {
     await settle();
 
     expect(seen).toEqual([]);
+    await close();
+  });
+});
+
+// The bridge is what keeps a shared account UNISOLATED, so a boot must be able to say it is on.
+describe('legacySubjects, as a boot reads it', () => {
+  test('on by default, off only when asked', async () => {
+    const { node, close } = bus();
+    expect(node('shop').legacySubjects).toBe(true);
+    expect(node('shop', { legacySubjects: true }).legacySubjects).toBe(true);
+    expect(node('shop', { legacySubjects: false }).legacySubjects).toBe(false);
+    await close();
+  });
+});
+
+/** A client written against 32.0's port: `publish(subject, payload)`, so `headers` never leave. */
+const dropping =
+  (broker: FakeNatsBroker, refuse?: (subject: string) => boolean): NatsConnect =>
+  async (options) => {
+    const client = broker.client(options);
+    return new Proxy(client, {
+      get(target, key) {
+        if (key !== 'publish') {
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
+        return (subject: string, payload: Uint8Array): void => {
+          if (refuse?.(subject) === true) {
+            throw new TransportUnavailableError({
+              transport: 'nats',
+              reason: `HPUB on ${subject}`,
+            });
+          }
+          target.publish(subject, payload);
+        };
+      },
+    });
+  };
+
+describe('the bridge, when the client drops headers', () => {
+  test('a node of the same app hears one copy, not the scoped one and the bare one', async () => {
+    const { node, broker, close } = bus();
+    const seen: string[] = [];
+    const sub = node('shop', { connect: dropping(broker) });
+    await sub.subscribe('x.change.>', heard(seen));
+
+    await node('shop', { connect: dropping(broker) }).publish('x.change.posts.org-1', '{"a":1}');
+    await settle();
+
+    expect(seen).toEqual(['x.change.posts.org-1={"a":1}']);
+    await close();
+  });
+
+  test('an old node still reads the bare copy: the mark is one more key it never asks for', async () => {
+    const { node, legacy, broker, close } = bus();
+    const old: string[] = [];
+    legacy().subscribe('x.change.>', (message) => old.push(decoder.decode(message.payload)));
+    const envelope = '{"table":"posts","op":"insert","lsn":"0/1","after":{"id":"p1"}}';
+
+    await node('shop', { connect: dropping(broker) }).publish('x.change.posts.org-1', envelope);
+    await settle();
+
+    expect(old).toHaveLength(1);
+    expect(old[0]?.startsWith(envelope.slice(0, -1))).toBe(true);
+    expect(parseEnvelope(old[0] ?? '')?.change).toEqual(parseEnvelope(envelope)?.change);
+    await close();
+  });
+
+  test('a bare copy the server refuses is reported, never a rejected publish', async () => {
+    const { node, broker, close } = bus();
+    const seen: string[] = [];
+    const faults: string[] = [];
+    await node('shop').subscribe('x.change.>', heard(seen));
+    const publisher = node('shop', {
+      connect: dropping(broker, (subject) => !subject.startsWith('x.app.')),
+      onError: (_error, subject) => faults.push(subject),
+    });
+
+    await publisher.publish('x.change.posts.org-1', '{}');
+    await settle();
+
+    expect(seen).toEqual(['x.change.posts.org-1={}']);
+    expect(faults).toEqual(['x.change.posts.org-1']);
     await close();
   });
 });

@@ -36,7 +36,11 @@ const STEPS: readonly VerifyStep[] = [
 const run = async (input: { app: boolean; floor?: object }) => {
   const root = await mkdtemp(join(tmpdir(), 'x-verify-framework-only-'));
   try {
-    if (input.app) await Bun.write(join(root, APP_CONFIG_FILE), 'export default {};\n');
+    if (input.app)
+      await Bun.write(
+        join(root, APP_CONFIG_FILE),
+        "export const config = { name: 'fixture-app' };\n",
+      );
     if (input.floor !== undefined) {
       await Bun.write(join(root, VERIFY_FLOOR_FILE), JSON.stringify(input.floor));
     }

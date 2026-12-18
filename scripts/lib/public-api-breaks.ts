@@ -116,6 +116,43 @@ export function releasedView(entries: ApiSnapshot): ApiSnapshot {
   return view;
 }
 
+/**
+ * The lock as the last `--write` recorded it: each entry's own symbol, `released` dropped. Where the
+ * lock holds no release history, `shipped` (the release view, shapes re-read from the tags) stands.
+ */
+export function recordedView(entries: ApiSnapshot, shipped: ApiSnapshot): ApiSnapshot {
+  const view: Record<string, Record<string, ApiSymbol>> = {};
+  for (const [specifier, names] of Object.entries(entries)) {
+    const kept: Record<string, ApiSymbol> = {};
+    for (const [name, symbol] of Object.entries(names)) {
+      const { released, ...current } = symbol;
+      kept[name] =
+        released === undefined ? (own(own(shipped, specifier), name) ?? current) : current;
+    }
+    view[specifier] = kept;
+  }
+  return view;
+}
+
+const keyOf = (one: { readonly specifier: string; readonly name: string }): string =>
+  `${one.specifier}\u0000${one.name}`;
+
+/**
+ * Breaks judged against the RELEASE — only what shipped can break a caller, so a change undone
+ * before it ships is none — and what was added or changed compatibly listed against what the lock
+ * RECORDED, so a `--write` leaves nothing still to record.
+ */
+export function diffSince(release: ApiSnapshot, recorded: ApiSnapshot, tree: ApiSnapshot): ApiDiff {
+  const { breaks } = diffApi(release, tree);
+  const now = diffApi(recorded, tree);
+  const broken = new Set(breaks.map(keyOf));
+  return {
+    breaks,
+    compatible: now.compatible.filter((one) => !broken.has(keyOf(one))),
+    added: now.added,
+  };
+}
+
 /** `symbol` as the tree has it, carrying what `shipped` was when it differs from it. */
 function since(symbol: ApiSymbol, shipped: ApiSymbol | undefined): ApiSymbol {
   if (shipped === undefined) return { ...symbol, released: null };
@@ -133,7 +170,10 @@ export function nextLock(
   version: string,
   undeclared: readonly ApiBreak[],
   releasedAt?: string,
+  declared: readonly ApiBreak[] = [],
 ): ApiLock {
+  // A declared break is the new baseline: no release history, so the old symbol never returns.
+  const accepted = new Set(declared.map(keyOf));
   // Between releases (the lock's version is still the tree's) each entry remembers what shipped;
   // a bump records the tree as the release it now is.
   const between = baseline !== undefined && releasedAt === version;
@@ -144,7 +184,10 @@ export function nextLock(
       specifier,
       between
         ? Object.fromEntries(
-            Object.entries(names).map(([name, one]) => [name, since(one, own(shipped, name))]),
+            Object.entries(names).map(([name, one]) => [
+              name,
+              accepted.has(keyOf({ specifier, name })) ? one : since(one, own(shipped, name)),
+            ]),
           )
         : { ...names },
     );

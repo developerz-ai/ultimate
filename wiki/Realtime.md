@@ -505,19 +505,28 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
 | presence (`NATS_KV_BUCKET`, default `x_presence`) | key `<app>.<room>.<member>` |
 
 - `<app>`: the boot passes `app.config.ts`'s `name` (`selectBus({ app })`, `startCacheTiers({ app })`), so every role of one app resolves the same one whatever `OTEL_SERVICE_NAME` says per role. Bare `selectTransport(env)` / `new NatsTransport()` with no `app` take the installed service name, fixed at first use. Outside `[A-Za-z0-9_-]` becomes `_`.
-- Isolation from an app on the same account, not from a hostile one: an account per app is the security boundary (`docs/ops/04-datastores.md`).
+- **The namespace prevents accidental crosstalk only. It is not an authorization boundary.** Any client holding the shared credentials can publish or subscribe to `x.app.<another-app>.>` and read another app's presence keys. Isolation against such a client needs one of:
+
+  | Boundary | How |
+  |---|---|
+  | an account per app | each app its own NATS account and credentials (`docs/ops/04-datastores.md`) |
+  | per-app subject permissions | the app's user may `publish` and `subscribe` only on `x.app.<app>.>`, plus its KV bucket (`$KV.<bucket>.>`, and the `$JS.API.>` calls the bucket needs) |
+
+  While `NATS_LEGACY_SUBJECTS` is on, the bare subjects cross apps by design: neither boundary holds until it is `0` on every role.
 - The job queue's wake is Postgres `LISTEN/NOTIFY`, never NATS: not scoped here.
 
 **A rolling deploy loses nothing: `legacySubjects` bridges old and new nodes of one app**, on by default through 32.x.
 
 | Publisher → subscriber | Heard through |
 |---|---|
-| new → new | the scoped subject, once: the bare copy carries `X-Ultimate-App` and is dropped |
+| new → new | the scoped subject, once: the bare copy is marked — the `X-Ultimate-App` header and an `x-ultimate-app` key in its JSON payload — and dropped |
 | new → old | the bare copy every new publish also sends |
 | old → new | the bare subject every new subscription also holds; no header, so kept |
 | old → old | unchanged |
 
-Until every node of every app on the account is upgraded, a new node still hears a bare message from another app's OLD node: there is no way to tell whose it is. Once they are, **`NATS_LEGACY_SUBJECTS=0`** in every role's environment stops the bare copies and the bare subscriptions — on NATS and on the Redis cache channel alike.
+The payload mark is there because a header is not enough: a `connect` client written against 32.0's port, `publish(subject, payload)`, drops the headers, and every subscriber delivered both copies. Every framework payload is a JSON object or array, and a 32.0 receiver reads named keys and array strings only, so the extra key reads as the unmarked frame. A bare copy the server refuses is reported through `onError`, never a rejected `publish()`: the scoped copy already went out, and a retry would deliver it twice.
+
+Until every node of every app on the account is upgraded, a new node still hears a bare message from another app's OLD node, and an old node hears every new node's bare copy: there is no way to tell whose an unmarked message is. **So while the bridge is on, apps on a shared account are not isolated**, and every boot says so once, at `warn`: `ultimate bus bridges legacy subjects`, its `fix:` naming the variable. Once every app on the account runs 32.1.0 or later, **`NATS_LEGACY_SUBJECTS=0`** in every role's environment stops the bare copies and the bare subscriptions — on NATS and on the Redis cache channel alike.
 
 | `NATS_LEGACY_SUBJECTS` | Means |
 |---|---|

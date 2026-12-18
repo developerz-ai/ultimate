@@ -12,7 +12,14 @@
 // until the dial lands.
 
 import { finiteOption, serviceResource, systemClock } from '@ultimat3/core';
-import { BUS_APP_HEADER, busNamespace, scopedSubject, unscopedSubject } from './bus-subject';
+import {
+  BUS_APP_HEADER,
+  busNamespace,
+  isMarkedPayload,
+  markedPayload,
+  scopedSubject,
+  unscopedSubject,
+} from './bus-subject';
 import { TransportUnavailableError } from './errors';
 import type { Transport, TransportHandler, TransportSet, TransportSubscription } from './fanout';
 import type { NatsClient, NatsMessage } from './nats-client';
@@ -62,14 +69,19 @@ export class NatsTransport implements Transport {
   readonly #announcer: NatsReconnectAnnouncer;
   /** This app's subject token, fixed at its first read (`#namespace()`). */
   #ns: string | undefined;
-  readonly #legacy: boolean;
+  /**
+   * The rolling-deploy bridge (`NatsTransportOptions.legacySubjects`) is on: bare copies go out and
+   * unheaded bare messages are heard, so the account does not isolate this app. Read by the boot,
+   * which says so once (`packages/cli/src/runtime-bus.ts`).
+   */
+  readonly legacySubjects: boolean;
 
   constructor(options: NatsTransportOptions) {
     // Parsed here rather than at the first publish: a malformed NATS_URL is a boot-time fault, and
     // a container that reports itself healthy on one is a container nothing will ever page about.
     parseNatsUrl(options.url);
     this.#options = options;
-    this.#legacy = options.legacySubjects ?? true;
+    this.legacySubjects = options.legacySubjects ?? true;
     this.#reports = new NatsReports({
       transport: this.name,
       onError: options.onError,
@@ -162,12 +174,27 @@ export class NatsTransport implements Transport {
     // are the LIBRARY's errors — or an app-supplied `connect`'s — so they arrive uncoded, and
     // `ChannelHub`'s bridge, `SocketRegistry` and the replicator all await this call.
     const namespace = this.#namespace();
-    const bytes = encoder.encode(payload);
     translating(this.name, `publish to ${subject}`, () => {
-      client.publish(scopedSubject(namespace, subject), bytes);
-      // The bare copy an old node of this app can hear; a scoped subscriber drops it by its header.
-      if (this.#legacy) client.publish(subject, bytes, new Map([[BUS_APP_HEADER, namespace]]));
+      client.publish(scopedSubject(namespace, subject), encoder.encode(payload));
     });
+    if (this.legacySubjects) this.#publishBare(client, subject, payload, namespace);
+  }
+
+  /**
+   * The bare copy an old node of this app can hear; a scoped subscriber drops it by its header or,
+   * from a client that never sends one, by the mark in its payload. Its own error boundary: the
+   * scoped copy already went out, so a refusal here rejecting `publish` would have a retrying
+   * caller deliver the event twice. Reported, as a failing subscriber is.
+   */
+  #publishBare(client: NatsClient, subject: string, payload: string, namespace: string): void {
+    try {
+      translating(this.name, `legacy publish to ${subject}`, () => {
+        const bytes = encoder.encode(markedPayload(payload, namespace));
+        client.publish(subject, bytes, new Map([[BUS_APP_HEADER, namespace]]));
+      });
+    } catch (error) {
+      this.#reports.fault(error, subject);
+    }
   }
 
   /**
@@ -195,10 +222,12 @@ export class NatsTransport implements Transport {
     const scoped = bind(scopedSubject(namespace, subject), deliver);
     let bare = (): void => undefined;
     try {
-      // Only an old node's message: one with the header was published scoped too.
-      if (this.#legacy) {
+      // Only an old node's message: one with the header, or the mark, was published scoped too.
+      if (this.legacySubjects) {
         bare = bind(subject, (message) => {
-          if (message.header(BUS_APP_HEADER) === undefined) deliver(message);
+          if (message.header(BUS_APP_HEADER) !== undefined) return;
+          if (isMarkedPayload(decoder.decode(message.payload))) return;
+          deliver(message);
         });
       }
     } catch (error) {

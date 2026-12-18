@@ -74,7 +74,7 @@ test('a template that cannot be laid down leaves no half-written directory, and 
 
 test('laid for real: a migrated app on disk, its ledger full before any migrate runs', async () => {
   const root = await scratch();
-  await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   await Bun.write(
     join(root, 'packages/db/migrations/20260101000000_notes.sql'),
     'create table notes (id text primary key);\n-- down\ndrop table notes;\n',

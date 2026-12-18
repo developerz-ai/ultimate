@@ -31,7 +31,7 @@ const contextFor = (argv: readonly string[]): CommandContext => ({
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'x-foreign-entity-'));
-  await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   await Bun.write(join(root, SLICE, 'entity.ts'), HANDWRITTEN_ENTITY_NO_TENANT);
 });
 

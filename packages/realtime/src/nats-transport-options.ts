@@ -50,7 +50,9 @@ export interface NatsTransportOptions {
   readonly name?: string;
   /**
    * The app whose subjects and presence keys this transport speaks (`bus-subject.ts`): two apps
-   * on one NATS account never hear each other. Default the installed service name — the `<app>`
+   * on one NATS account do not hear each other by accident. Not an authorization boundary: a
+   * client with the account's credentials reaches every app's subjects — isolation from one is an
+   * account per app, or per-app permissions on `x.app.<app>.>` and the KV bucket. Default the installed service name — the `<app>`
    * of the connection name — read at the first publish, subscribe or presence call and then fixed.
    * Every role of one app must resolve the SAME name: an `OTEL_SERVICE_NAME` that differs per role
    * splits the app's own bus, so a boot that knows the app's name passes it here.
@@ -58,11 +60,13 @@ export interface NatsTransportOptions {
   readonly app?: string;
   /**
    * The rolling-deploy bridge to nodes that predate the namespace, on by default for the 32.x
-   * minors: each publish ALSO goes out on the bare subject with `X-Ultimate-App` naming this app,
-   * and each subscription ALSO hears the bare subject, keeping only messages WITHOUT that header —
-   * an old node's, which a scoped copy never duplicates. Turn it off once every node of every app
-   * on the account runs a version with the namespace: until then a bare message from another
-   * app's old node is still heard, as it was before.
+   * minors: each publish ALSO goes out on the bare subject, marked with this app twice — the
+   * `X-Ultimate-App` header and an `x-ultimate-app` key in its JSON payload, for a client that
+   * drops headers — and each subscription ALSO hears the bare subject, keeping only UNMARKED
+   * messages: an old node's, which a scoped copy never duplicates. While it is on, apps on the
+   * account are not isolated (the boot warns once): every bare copy crosses app lines, and a bare
+   * message from another app's old node is heard. Set `NATS_LEGACY_SUBJECTS=0` on every role once
+   * every app on the account runs 32.1.0 or later.
    */
   readonly legacySubjects?: boolean;
 }

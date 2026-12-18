@@ -20,7 +20,7 @@ import { isUltimateError, logger, registerReadinessCheck } from '@ultimat3/core'
 import { redisUrlSource } from '@ultimat3/core/redis';
 import { installChannelTransport } from '@ultimat3/realtime/adapter';
 import type { BusUse, SelectTransportOptions, Transport } from '@ultimat3/realtime/server';
-import { selectTransport } from '@ultimat3/realtime/server';
+import { NatsTransport, selectTransport } from '@ultimat3/realtime/server';
 import type { Env } from './runtime-bindings';
 
 /**
@@ -128,6 +128,22 @@ function warnInProcessInProduction(input: SelectBusInput, mode: 'embedded' | 'ex
 }
 
 /**
+ * The NATS rolling-deploy bridge, said once per boot while it is on. It keeps a 32.0.x node of
+ * the app hearing a newer one, and is why the default stays on until the next major — but every
+ * bare copy it publishes, and every unheaded bare message it accepts, crosses app lines on a
+ * shared account. Never refused: turning it off early silences an app's own old nodes.
+ */
+function warnLegacyBridge(input: SelectBusInput, transport: Transport): void {
+  if (input.override !== undefined) return;
+  if (!(transport instanceof NatsTransport) || !transport.legacySubjects) return;
+  logger.warn('ultimate bus bridges legacy subjects', {
+    cause:
+      'NATS_LEGACY_SUBJECTS is on (the default through 32.x): every publish also goes out on the bare x.* subject and bare messages without an X-Ultimate-App header are heard, so this app is not isolated from other apps on the same NATS account',
+    fix: 'NATS_LEGACY_SUBJECTS=0   # in the deploy environment of every role, once every app on the NATS account runs 32.1.0 or later',
+  });
+}
+
+/**
  * Selection is pure — it parses env and constructs, it dials nothing — so nothing is refused for a
  * bus that is merely away until a role that needs it dials (`selectTransport`).
  */
@@ -141,6 +157,7 @@ export function selectBus(input: SelectBusInput): SelectedBus {
     use,
   });
   warnInProcessInProduction(input, selection.mode);
+  warnLegacyBridge(input, selection.transport);
   return {
     use,
     tolerant,

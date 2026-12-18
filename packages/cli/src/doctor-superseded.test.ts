@@ -44,7 +44,7 @@ afterAll(async () => {
 async function app(files: Readonly<Record<string, string>>): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'x-superseded-'));
   roots.push(root);
-  await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   for (const [path, text] of Object.entries(files)) await Bun.write(join(root, path), text);
   return root;
 }

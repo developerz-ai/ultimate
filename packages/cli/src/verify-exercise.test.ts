@@ -23,7 +23,11 @@ afterEach(() => {
 const tree = async (app: boolean): Promise<string> => {
   const root = mkdtempSync(join(tmpdir(), 'verify-exercise-'));
   dirs.push(root);
-  if (app) await Bun.write(join(root, APP_CONFIG_FILE), 'export default {};\n');
+  if (app)
+    await Bun.write(
+      join(root, APP_CONFIG_FILE),
+      "export const config = { name: 'fixture-app' };\n",
+    );
   return root;
 };
 

@@ -33,7 +33,8 @@ const roots: string[] = [];
 const root = (app: boolean): string => {
   const dir = mkdtempSync(join(tmpdir(), 'x-test-e2e-'));
   roots.push(dir);
-  if (app) writeFileSync(join(dir, APP_CONFIG_FILE), 'export default {};\n');
+  if (app)
+    writeFileSync(join(dir, APP_CONFIG_FILE), "export const config = { name: 'fixture-app' };\n");
   return dir;
 };
 

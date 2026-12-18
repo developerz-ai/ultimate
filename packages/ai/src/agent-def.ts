@@ -76,7 +76,8 @@ export interface AgentDef<
    * The ids every run of this agent may be on — the ceiling a per-run `model()` picks inside.
    * Checked after the run's model is resolved (its pick, or the prompt's or gateway's it fell
    * through to): one outside the set is `X_AI_REQUEST_INVALID` before anything is loaded. An empty
-   * set, or a fixed `model` it leaves out, fails the declaration. Unset: any registered id.
+   * set, or a fixed `model` or a `fallbackModels` id it leaves out, fails the declaration. Unset:
+   * any registered id.
    */
   readonly models?: readonly ModelId[];
   /**

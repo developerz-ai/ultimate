@@ -1,10 +1,11 @@
-// Single responsibility: the one subject builder for a SHARED bus — which app a subject belongs
-// to. Every subject the framework puts on NATS goes through `NatsTransport`, which scopes it here;
-// presence keys are scoped by the same namespace (`nats-kv.ts`).
-//
-// The change feed, its handover and resync markers, channel events, device claims and cache
-// invalidations all cross the bus. Until 2026-12 `x.change.<table>.<orgId>` named no app, every sync node subscribed
-// to `x.change.>`, and two apps on one NATS account received each other's rows.
+// Single responsibility: which app a message on a SHARED bus belongs to — the scoped subject every
+// framework subject goes out on, and the mark a bare (legacy) copy carries. It stops accidental
+// crosstalk between apps on one NATS account; it is NOT an authorization boundary: a client holding
+// the shared credentials may publish or subscribe to any app's subjects (README, "Isolation").
+
+// Until 2026-12 `x.change.<table>.<orgId>` named no app, every sync node subscribed to `x.change.>`,
+// and two apps on one NATS account received each other's rows. Presence keys are scoped by the
+// same namespace (`nats-kv.ts`).
 
 /** The reserved root: no unscoped framework subject starts with it, so no legacy wildcard hears it. */
 export const APP_SUBJECT_ROOT = 'x.app';
@@ -16,6 +17,56 @@ export const APP_SUBJECT_ROOT = 'x.app';
  * namespace, which cannot say whose it is.
  */
 export const BUS_APP_HEADER = 'X-Ultimate-App';
+
+/**
+ * The same namespace, in the bare copy's PAYLOAD. A header is not enough: a `connect` client
+ * written against 32.0's port, `publish(subject, payload)`, type-checks and drops the headers, and
+ * every subscriber then delivered both copies. Every framework payload is a JSON object or array,
+ * and every 32.0 receiver reads named keys and array strings only, so one more key — or one more
+ * object element — reads exactly as the unmarked frame.
+ */
+export const BUS_APP_MARK = 'x-ultimate-app';
+
+const MARK_KEY_JSON = JSON.stringify(BUS_APP_MARK);
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `payload` with the mark spliced in before its closing bracket, every other byte kept: a parse and
+ * re-stringify would round an integer past 2^53, and the handover and resync frames are recognised
+ * by their opening bytes. A payload that is neither object nor array is returned as it is: only the
+ * header marks it.
+ */
+export function markedPayload(payload: string, namespace: string): string {
+  const parsed = parsedJson(payload);
+  if (typeof parsed !== 'object' || parsed === null) return payload;
+  const body = payload.trimEnd();
+  const mark = `{${MARK_KEY_JSON}:${JSON.stringify(namespace)}}`;
+  if (Array.isArray(parsed)) {
+    return `${body.slice(0, -1)}${parsed.length === 0 ? '' : ','}${mark}]`;
+  }
+  const empty = Object.keys(parsed).length === 0;
+  return `${body.slice(0, -1)}${empty ? '' : ','}${mark.slice(1, -1)}}`;
+}
+
+/** Whether a bare payload says whose it is: a marked one was published scoped too. */
+export function isMarkedPayload(payload: string): boolean {
+  // Cheap to refuse before a parse: the bridge hears every bare message on the account.
+  if (!payload.includes(MARK_KEY_JSON)) return false;
+  const parsed = parsedJson(payload);
+  const marked = (value: unknown): boolean =>
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    typeof Reflect.get(value, BUS_APP_MARK) === 'string';
+  return Array.isArray(parsed) ? parsed.some(marked) : marked(parsed);
+}
 
 /**
  * An app name as ONE subject token and one KV key token: anything outside `[A-Za-z0-9_-]` becomes
