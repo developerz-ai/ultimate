@@ -125,9 +125,10 @@ export function stampHead(text: string, sha: string): string | undefined {
 }
 
 /**
- * A header's repair, as one portable command: `--stamp` rewrites or inserts it. Every file of the
- * set is stamped to the PR head and dry-run together — a conflict mended one file at a time could
- * write a head back unchanged and pass alone while the set still fails.
+ * A header's repair, as one portable command: `--stamp` rewrites or inserts it. The head is the
+ * checkout the fixes were verified in (`git rev-parse HEAD`), never the PR's latest, which a push
+ * may have moved past what anyone checked — `--resolve` then refuses unless the two agree. Every
+ * file of the set is stamped and dry-run together: one mended alone could pass while the set fails.
  */
 const headless = (
   pr: number,
@@ -139,15 +140,19 @@ const headless = (
   const n = String(pr);
   const all = paths.map(quoteArg).join(' ');
   const when = conflict
-    ? 'only after re-verifying the fixes of EVERY file on that pushed head (the files disagree, so some were checked on other code); then'
-    : 'only once every fix in them is verified on that pushed head; then';
+    ? 'only in a pushed checkout where you re-verify the fixes of EVERY file (the files disagree, so some were checked on other code); then'
+    : 'only in the pushed checkout where every fix in them was verified; then';
   return {
     code: 'X_PR_THREADS_TSV_INVALID',
     cause,
-    fix: `bun run scripts/pr-threads.ts --stamp ${all} --head "$(gh pr view ${n} --json headRefOid --jq .headRefOid)"   # ${when} bun run scripts/pr-threads.ts --resolve ${n} ${all} --dry-run`,
+    fix: `bun run scripts/pr-threads.ts --stamp ${all} --head "$(git rev-parse HEAD)"   # ${when} bun run scripts/pr-threads.ts --resolve ${n} ${all} --dry-run`,
     at,
   };
 };
+
+/** An edit instruction, never a command: a TSV row's own shape is not valid shell. */
+export const EMPTY_EDIT = (path: string): string =>
+  `edit ${path}: add one tab-separated line per decided thread, e.g. "PRRT_kwDOexample<TAB>FIX<TAB>fixed in scripts/x.ts", then stamp it with --stamp`;
 
 /** A file with no verdict row: nothing to bind or post, so it leaves the set. */
 const emptyFile = (pr: number, paths: readonly string[], path: string): Finding => {
@@ -157,7 +162,7 @@ const emptyFile = (pr: number, paths: readonly string[], path: string): Finding 
     cause: `${path} holds no verdict rows, so it binds nothing and posts nothing`,
     fix:
       rest.length === 0
-        ? `printf '%s\\t%s\\t%s\\n' <PRRT_threadId> <FIX|ALREADY|DECLINE|HANDOFF> '<reply>' >> ${quoteArg(path)}   # one line per decided thread, then --stamp it`
+        ? EMPTY_EDIT(path)
         : `bun run scripts/pr-threads.ts --resolve ${String(pr)} ${rest.join(' ')} --dry-run   # without the empty file`,
     at: `${path}:1`,
   };

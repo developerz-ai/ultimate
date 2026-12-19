@@ -28,9 +28,15 @@ export interface Resolved {
   readonly handedOff: readonly string[];
   /**
    * Threads this sweep closed whose resolve could not be verified against the expected head — a
-   * moved or unreadable head, or any error — so the sweep reopened them: re-verify each.
+   * moved or unreadable head, or any error — so the sweep reopened them, or failed to: re-verify
+   * each, and handle every reopen or ambiguous finding first.
    */
   readonly needsRevalidation: readonly string[];
+  /**
+   * The thread whose resolve `gh` reported failed or timed out: GitHub may apply it after any one
+   * read, so no read verifies it — its finding prints the state check and the reopen to run.
+   */
+  readonly ambiguous: readonly string[];
   /** Verdicts for a thread not open (resolved, or no such id): a rerun posts nothing twice. */
   readonly skipped: readonly string[];
   readonly findings: readonly Finding[];
@@ -43,6 +49,8 @@ interface Stop {
   /** The head read when it stopped: `undefined` when unreadable. */
   readonly head: string | undefined;
   readonly at?: string;
+  /** The thread whose resolve failed: never verified by a read, see `Resolved.ambiguous`. */
+  readonly ambiguous?: string;
 }
 
 /**
@@ -64,6 +72,7 @@ export async function resolve(
     resolved: [],
     handedOff: [],
     needsRevalidation: [],
+    ambiguous: [],
     skipped: [],
     findings,
   });
@@ -82,6 +91,7 @@ export async function resolve(
       resolved: due.filter((line) => line.verdict !== 'HANDOFF').map((line) => line.id),
       handedOff: due.filter((line) => line.verdict === 'HANDOFF').map((line) => line.id),
       needsRevalidation: [],
+      ambiguous: [],
       skipped,
       findings: [],
     };
@@ -118,22 +128,25 @@ export async function resolve(
       resolved: closed.map((line) => line.id),
       handedOff,
       needsRevalidation: [],
+      ambiguous: [],
       skipped,
       findings: [],
     };
-  const reopened = await reconcile(gh, closed);
+  const reopened = await reconcile(gh, closed, ending.ambiguous);
   const rerun = `bun run scripts/pr-threads.ts --resolve ${String(pr)} ${files.map((file) => quoteArg(file.path)).join(' ')} --json`;
   return {
     pr,
     dryRun: false,
     resolved: [],
     handedOff,
-    needsRevalidation: reopened.reopened,
+    needsRevalidation: reopened.unverified,
+    ambiguous: ending.ambiguous === undefined ? [] : [ending.ambiguous],
     skipped,
     findings: [
       stopFinding(pr, sha, ending, {
         done: handedOff,
         reopened: reopened.reopened,
+        unverified: reopened.unverified.filter((id) => !reopened.reopened.includes(id)),
         left: left.map((line) => line.id),
         rerun,
       }),
@@ -165,11 +178,17 @@ async function step(
     readonly closed: VerdictLine[];
   },
 ): Promise<Stop | undefined> {
-  const fault = (what: string, answer: { code: number | null; output: string }): Stop => ({
+  // The head is read again after a failure: a push mid-mutation turns a rerun into a re-verify.
+  const fault = async (
+    what: string,
+    answer: { code: number | null; output: string },
+    ambiguous?: string,
+  ): Promise<Stop> => ({
     code: 'X_PR_THREADS_GH_FAILED',
     why: `${what} for ${line.id} failed (gh exited ${String(answer.code)}): ${answer.output.slice(0, 200)}`,
-    head: run.sha,
+    head: await run.readHead(),
     at: line.at,
+    ...(ambiguous === undefined ? {} : { ambiguous }),
   });
   if (!run.posted) {
     const moved = await headStop(run.readHead, run.sha);
@@ -185,21 +204,37 @@ async function step(
   if (moved !== undefined) return moved;
   run.closed.push(line);
   const resolved = await mutate(gh, RESOLVE_MUTATION, { id: line.id });
-  return resolved.ok ? undefined : fault('the resolve', resolved);
+  return resolved.ok ? undefined : fault('the resolve', resolved, line.id);
 }
 
 /**
  * The one recovery: every thread the sweep sent a resolve for, read back from GitHub and reopened
  * when it says resolved (or cannot say) — a fresh dump reads open threads only, so a thread left
- * closed would never be offered for re-verification. A reopen that fails is a pasteable command.
+ * closed would never be offered for re-verification. A reopen that fails is a pasteable command;
+ * the ambiguous resolve is never verified by the read, so it always gets its own finding.
  */
 async function reconcile(
   gh: Gh,
   closed: readonly VerdictLine[],
-): Promise<{ readonly reopened: readonly string[]; readonly failed: readonly Finding[] }> {
+  ambiguous: string | undefined,
+): Promise<{
+  readonly reopened: readonly string[];
+  readonly unverified: readonly string[];
+  readonly failed: readonly Finding[];
+}> {
   const reopened: string[] = [];
+  const unverified: string[] = [];
   const failed: Finding[] = [];
   for (const line of closed) {
+    if (line.id === ambiguous) {
+      unverified.push(line.id);
+      failed.push({
+        code: 'X_PR_THREADS_GH_FAILED',
+        cause: `${line.id}'s resolve failed or timed out, so it is ambiguous: GitHub may apply it after any read, and recovery is not complete until it is checked again`,
+        fix: `${stateCall(line.id)}   # "isResolved": true → ${reopenCall(line.id)}`,
+        at: line.at,
+      });
+    }
     const state = await gh([
       'api',
       'graphql',
@@ -211,6 +246,7 @@ async function reconcile(
     const open = state.ok && /"isResolved"\s*:\s*false/.test(state.output);
     if (open) continue;
     const answer = await mutate(gh, UNRESOLVE_MUTATION, { id: line.id });
+    if (!unverified.includes(line.id)) unverified.push(line.id);
     if (answer.ok) reopened.push(line.id);
     else
       failed.push({
@@ -220,7 +256,7 @@ async function reconcile(
         at: line.at,
       });
   }
-  return { reopened, failed };
+  return { reopened, unverified, failed };
 }
 
 /** Re-verify on the new head: a fresh dump and fresh verdicts, never the old ones rebound to it. */
@@ -242,6 +278,7 @@ const stopFinding = (
   at: {
     readonly done: readonly string[];
     readonly reopened: readonly string[];
+    readonly unverified: readonly string[];
     readonly left: readonly string[];
     readonly rerun: string;
   },
@@ -256,11 +293,15 @@ const stopFinding = (
         : REVERIFY(n);
   return {
     code: stop.code,
-    cause: `#${n}'s sweep stopped: ${stop.why} — handed off: ${list(at.done)}; reopened for revalidation: ${list(at.reopened)}; left: ${list(at.left)}`,
+    cause: `#${n}'s sweep stopped: ${stop.why} — handed off: ${list(at.done)}; reopened for revalidation: ${list(at.reopened)}; left: ${list(at.left)}${at.unverified.length > 0 ? `; recovery is not complete: ${list(at.unverified)} may still be closed, see the findings below` : ''}`,
     fix,
     ...(stop.at === undefined ? {} : { at: stop.at }),
   };
 };
+
+/** `THREAD_STATE_QUERY` as a pasteable call: GitHub's `isResolved` for one thread. */
+const stateCall = (id: string): string =>
+  `gh api graphql -f query=${quoteArg(THREAD_STATE_QUERY)} -f id=${quoteArg(id)}`;
 
 /** `UNRESOLVE_MUTATION` itself as a pasteable call: one constant, so the two never drift. */
 const reopenCall = (id: string): string =>

@@ -10,6 +10,7 @@ import {
   REPLY_MUTATION,
   RESOLVE_MUTATION,
   resolve,
+  THREAD_STATE_QUERY,
   UNRESOLVE_MUTATION,
 } from './pr-threads-resolve';
 
@@ -122,15 +123,38 @@ describe('any trouble stops the sweep and reopens every thread it closed', () =>
   });
 
   // The resolve truly failed: GitHub says open, so there is nothing of it to reopen.
-  test('a resolve that never landed is not reopened, only what did land', async () => {
-    const { gh, calls } = fakeGh(threeOpen(), (args) =>
+  // A failed or timed-out resolve can still land LATER: one open read proves nothing, so it stays
+  // ambiguous, with the exact state check and reopen printed, and recovery is never complete.
+  test('a failed resolve is ambiguous whatever isResolved reads, and says how to check it', async () => {
+    const { gh } = fakeGh(threeOpen(), (args) =>
       args.includes('id=PRRT_3') && args[3] === `query=${RESOLVE_MUTATION}`
-        ? ran('boom', 1)
+        ? ran('context deadline exceeded', 1)
         : ran('{}'),
     );
     const result = await resolve(gh, 5, [three], { dryRun: false });
-    expect(result.needsRevalidation).toEqual(['PRRT_1']);
-    expect(sent(calls).filter((one) => one.startsWith('reopen'))).toEqual(['reopen PRRT_1']);
+    expect(result.needsRevalidation).toEqual(['PRRT_1', 'PRRT_3']);
+    expect(result.ambiguous).toEqual(['PRRT_3']);
+    expect(result.findings[0]?.cause).toContain('recovery is not complete');
+    const check = result.findings.find(
+      (finding) => finding.at === 'v.tsv:3' && finding.cause.includes('ambiguous'),
+    );
+    expect(check?.fix).toBe(
+      `gh api graphql -f query='${THREAD_STATE_QUERY}' -f id=PRRT_3   # "isResolved": true → gh api graphql -f query='${UNRESOLVE_MUTATION}' -f id=PRRT_3`,
+    );
+  });
+
+  // A push while a reply failed: the head is read again, so the fix is re-verify, never a rerun.
+  test('a failed mutation reads the head again before choosing the fix', async () => {
+    const { gh } = fakeGh(threeOpen(), (args, github) => {
+      if (args.includes('id=PRRT_3') && args[3] === `query=${REPLY_MUTATION}`) {
+        github.push(PUSHED);
+        return ran('boom', 1);
+      }
+      return ran('{}');
+    });
+    const result = await resolve(gh, 5, [three], { dryRun: false });
+    expect(result.findings[0]?.fix).toContain('--dump 5');
+    expect(result.findings[0]?.fix).not.toContain('--resolve 5');
   });
 
   test('a push during a resolve reopens what the sweep closed and says re-verify', async () => {
@@ -173,6 +197,8 @@ describe('any trouble stops the sweep and reopens every thread it closed', () =>
     const result = await resolve(gh, 5, [three], { dryRun: false });
     const reopen = result.findings.filter((finding) => finding.cause.includes('still closed'));
     expect(reopen.map((finding) => finding.at)).toEqual(['v.tsv:2', 'v.tsv:3']);
+    // Still closed and unverified: counted where the summary counts them.
+    expect(result.needsRevalidation).toEqual(['PRRT_1', 'PRRT_3']);
     for (const [index, id] of ['PRRT_1', 'PRRT_3'].entries()) {
       expect(reopen[index]?.fix).toBe(
         `gh api graphql -f query='${UNRESOLVE_MUTATION}' -f id=${id}`,
@@ -192,6 +218,19 @@ describe('any trouble stops the sweep and reopens every thread it closed', () =>
     expect(result.handedOff).toEqual(['PRRT_1']);
     expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_GH_FAILED']);
     expect(result.findings[0]?.cause).toContain('left: PRRT_3');
+    expect(sent(calls)).toEqual(['reply PRRT_1']);
+  });
+
+  // A HANDOFF-only sweep: the head read at the END is what catches the 502.
+  test('a HANDOFF-only sweep whose final head read fails is not a clean sweep', async () => {
+    const handoff = bound('h.tsv', 'PRRT_1\tHANDOFF\tS2 owns it\n');
+    const { gh, calls } = fakeGh(twoOpen(), (args, github) => {
+      if (args[3] === `query=${REPLY_MUTATION}`) github.push(UNREADABLE);
+      return ran('{}');
+    });
+    const result = await resolve(gh, 5, [handoff], { dryRun: false });
+    expect(result.handedOff).toEqual(['PRRT_1']);
+    expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_GH_FAILED']);
     expect(sent(calls)).toEqual(['reply PRRT_1']);
   });
 

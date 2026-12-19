@@ -8,7 +8,7 @@ import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempTrees } from '../packages/testing/src/temp-tree';
 import type { Gh } from './pr-threads';
-import { dump, openThreads } from './pr-threads';
+import { dump, openThreads, resolve } from './pr-threads';
 import { bound, fakeGh, HEAD, node, PUSHED, page, ran } from './pr-threads.fixtures';
 import { areaMarkdown, areaOf, OTHER_AREA, parseVerdicts, replyBody } from './pr-threads-plan';
 
@@ -114,16 +114,25 @@ describe('the verdict TSV', () => {
     expect(empty.invalid.map((one) => one.at)).toEqual(['e.tsv:1']);
     expect(empty.invalid[0]?.cause).toContain('no verdict');
     expect(empty.invalid[0]?.fix).toContain('--resolve 5 a.tsv --dry-run');
+    // The only file, empty: an edit instruction naming it, never a command with bare `<…|…>`.
+    const sole = parseVerdicts(5, [{ path: 'e.tsv', text: '' }]);
+    expect(sole.invalid[0]?.fix).toStartWith('edit e.tsv');
   });
 });
 
 /**
- * The repair a finding prints, RUN: its command part through `sh`, against TSVs in a temp dir, a
- * fake `gh` on PATH answering the PR head — then the files reparsed as `--resolve` would.
+ * The repair a finding prints, RUN: its command part through `sh`, against TSVs in a temp dir. On
+ * PATH a fake `git` answers `rev-parse HEAD` — the checkout the fixes were verified in — and
+ * nothing else, and a fake `gh` fails: a repair that stamps the PR's LATEST head instead fails.
  */
 async function runRepair(fix: string, cwd: string): Promise<{ code: number; output: string }> {
   const bin = join(cwd, 'bin');
-  await Bun.write(join(bin, 'gh'), `#!/bin/sh\necho ${HEAD}\n`);
+  await Bun.write(
+    join(bin, 'git'),
+    `#!/bin/sh\n[ "$*" = "rev-parse HEAD" ] && echo ${HEAD} && exit 0\necho "unexpected git $*" >&2\nexit 1\n`,
+  );
+  await Bun.write(join(bin, 'gh'), '#!/bin/sh\necho "gh must not be asked" >&2\nexit 1\n');
+  chmodSync(join(bin, 'git'), 0o755);
   chmodSync(join(bin, 'gh'), 0o755);
   const command = fix.split('   # ')[0] ?? '';
   const run = Bun.spawnSync(['sh', '-c', command], {
@@ -164,12 +173,24 @@ describe('the header repair, run as printed', () => {
       }
       const before = await reparse(paths);
       const fix = before.invalid[0]?.fix ?? expect.unreachable('no repair printed');
+      // The head the operator verified on: this checkout's, never the PR's latest.
+      expect(fix).toContain('--head "$(git rev-parse HEAD)"');
       const ran = await runRepair(fix, join(dir, String(index)));
       expect(ran).toMatchObject({ code: 0 });
       const after = await reparse(paths);
       expect(after.invalid).toEqual([]);
       expect(after.head).toBe(HEAD);
       expect(after.lines.length).toBe(paths.length);
+      // Stamped to the checkout, yet a PR whose head is elsewhere still refuses the whole set.
+      const files = await Promise.all(
+        paths.map(async (path) => ({ path, text: await Bun.file(path).text() })),
+      );
+      const { gh, calls } = fakeGh([page([node('PRRT_1', 'a.ts')], undefined, PUSHED)], () =>
+        expect.unreachable('a stale set mutated'),
+      );
+      const stale = await resolve(gh, 5, files, { dryRun: false });
+      expect(stale.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_TSV_INVALID']);
+      expect(calls.some((call) => call.join(' ').includes('mutation'))).toBe(false);
     }
   }, 30_000);
 
@@ -185,6 +206,20 @@ describe('the header repair, run as printed', () => {
     expect(ran.output).toContain('X_PR_THREADS_TSV_INVALID');
     expect(ran.output).toContain('no verdict');
     expect(await Bun.file(empty).text()).toBe('');
+  }, 30_000);
+
+  // A stamp is a write: a --dry-run beside it is refused before any file is touched.
+  test('--stamp with --dry-run is refused, and writes nothing', async () => {
+    const dir = trees.make('pr-threads-stamp-dry-');
+    const tsv = join(dir, 'n.tsv');
+    await Bun.write(tsv, 'PRRT_1\tFIX\tx\n');
+    const ran = await runRepair(
+      `bun run scripts/pr-threads.ts --stamp ${tsv} --head ${HEAD} --dry-run`,
+      dir,
+    );
+    expect(ran.code).not.toBe(0);
+    expect(ran.output).toContain('X_CLI_BAD_FLAG');
+    expect(await Bun.file(tsv).text()).toBe('PRRT_1\tFIX\tx\n');
   }, 30_000);
 });
 

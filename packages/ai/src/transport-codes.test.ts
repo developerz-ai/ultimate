@@ -13,9 +13,29 @@ import { providerGateway } from ${at('gateway.ts')};
 import { registerFixtureModels } from ${at('model-fixture.ts')};
 import { openAiProvider } from ${at('openai-provider.ts')};
 registerFixtureModels();
-// Port 1 is privileged: no unprivileged process can bind it, so the dial is refused every time —
-// a port freed by stopping a listener could be taken by another process before the fetch.
-const primary = openAiProvider({ baseUrl: 'http://127.0.0.1:1/v1', models: ['gpt-5.6-sol'], apiKey: 'k' });
+// Port 1 is privileged: refused unless \`ip_unprivileged_port_start\` is lowered, and then a listener
+// there answers and the test fails loudly rather than passing falsely.
+const real = openAiProvider({ baseUrl: 'http://127.0.0.1:1/v1', models: ['gpt-5.6-sol'], apiKey: 'k' });
+// Observes only: every call reaches the real provider, and the SAME error is rethrown.
+const codes = [];
+const primary = Object.create(real, {
+  generate: {
+    value: async (request) => {
+      try {
+        return await real.generate(request);
+      } catch (error) {
+        codes.push(error?.code ?? null);
+        throw error;
+      }
+    },
+  },
+  stream: {
+    value: (request) => {
+      codes.push('stream');
+      return real.stream(request);
+    },
+  },
+});
 // The real echo provider, its served list narrowed to the fallback model: it otherwise serves every
 // registered model, the primary included, and would answer the primary itself.
 const fallback = Object.create(echoProvider(), { models: { value: ['claude-opus-5'] } });
@@ -30,12 +50,11 @@ const result = await gateway.generate({
   messages: [{ role: 'user', content: 'ping' }],
   maxTokens: 16,
 });
-const [first] = result.fallbacks ?? [];
 console.log(JSON.stringify({
+  codes,
   model: result.model,
   provider: result.provider,
-  reason: first?.reason ?? null,
-  attempts: (first?.cause.match(/openai#\\d+: TypeError: ECONNREFUSED/g) ?? []).length,
+  reasons: (result.fallbacks ?? []).map((fallback) => fallback.reason),
 }));
 `;
 
@@ -51,10 +70,13 @@ test('a real refused fetch is retried, then the declared fallback model answers'
     child.exited,
   ]);
   expect(code, err).toBe(0);
-  expect(JSON.parse(out)).toEqual({
+  const seen = JSON.parse(out);
+  // The primary, retried: every attempt reached the real provider and was refused by the socket.
+  expect(seen.codes).toEqual(['ECONNREFUSED', 'ECONNREFUSED', 'ECONNREFUSED']);
+  // Then the declared fallback model answered, the refusal classed as an outage.
+  expect(seen).toMatchObject({
     model: 'claude-opus-5',
     provider: 'echo',
-    reason: 'unavailable',
-    attempts: 3,
+    reasons: ['unavailable'],
   });
 });

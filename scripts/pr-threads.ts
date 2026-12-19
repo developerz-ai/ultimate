@@ -19,7 +19,7 @@ import type { Gh } from './lib/gh-graphql';
 import { report } from './lib/log';
 import { repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
-import { areaMarkdown, groupByArea, stampHead } from './pr-threads-plan';
+import { areaMarkdown, EMPTY_EDIT, groupByArea, stampHead } from './pr-threads-plan';
 import { openThreads } from './pr-threads-read';
 import { resolve } from './pr-threads-resolve';
 
@@ -73,12 +73,13 @@ export async function stamp(
     throw new ScriptError({
       code: 'X_PR_THREADS_TSV_INVALID',
       cause: `${empty.path} holds no verdict rows, so there is nothing to bind to ${head}; no file was stamped`,
-      fix: `bun run scripts/pr-threads.ts --stamp ${
-        files
-          .filter((file) => file.path !== empty.path)
-          .map((file) => quoteArg(file.path))
-          .join(' ') || '<a TSV with verdict rows>'
-      } --head ${head}   # without the empty file`,
+      fix:
+        files.length === 1
+          ? EMPTY_EDIT(empty.path)
+          : `bun run scripts/pr-threads.ts --stamp ${files
+              .filter((file) => file.path !== empty.path)
+              .map((file) => quoteArg(file.path))
+              .join(' ')} --head ${head}   # without the empty file`,
     });
   for (const file of stamped) await Bun.write(file.path, `${file.text ?? ''}\n`);
   return stamped.map((file) => file.path);
@@ -128,6 +129,11 @@ if (import.meta.main) {
   if (modes !== 1)
     throw refuse('pr-threads takes exactly one of --dump <pr>, --resolve <pr> and --stamp <tsv>');
   if (first !== undefined) {
+    // A stamp is a write: a dry run asked beside it would rewrite the files it promised to spare.
+    if (flagBool(args, 'dry-run'))
+      throw refuse(
+        '--stamp writes the TSVs and takes no --dry-run; --resolve <pr> <tsv…> --dry-run previews a sweep',
+      );
     const head = flagString(args, 'head') ?? '';
     if (!/^[0-9a-f]{40}$/i.test(head))
       throw refuse(
@@ -169,7 +175,7 @@ if (import.meta.main) {
       {
         ok: result.findings.length === 0,
         script: SCRIPT,
-        summary: `#${String(pr)}: ${verb} ${String(result.resolved.length)}, ${String(result.handedOff.length)} handed off (left open), ${String(result.needsRevalidation.length)} need revalidation, ${String(result.skipped.length)} not open, ${String(result.findings.length)} failed`,
+        summary: `#${String(pr)}: ${verb} ${String(result.resolved.length)}, ${String(result.handedOff.length)} handed off (left open), ${String(result.needsRevalidation.length)} need revalidation (${String(result.ambiguous.length)} ambiguous), ${String(result.skipped.length)} not open, ${String(result.findings.length)} failed`,
         findings: result.findings,
         data: result,
       },
