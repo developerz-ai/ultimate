@@ -64,7 +64,7 @@ export function areaMarkdown(
   threads: readonly ReviewThread[],
 ): string {
   const n = String(pr);
-  const head = `# PR #${n} — ${area}: ${String(threads.length)} open thread(s)\n\nSwept at \`${sha}\`. Verdicts go to \`${area}.verdicts.tsv\`, one line per thread, written as each is decided: \`<threadId>\\t<${VERDICTS.join('|')}>\\t<one-line reply>\`. Resolve after the push that carries the fixes: \`bun run scripts/pr-threads.ts --resolve ${n} <tsv…> --sha <the head your fixes are pushed in>\`.\n\n`;
+  const head = `# PR #${n} — ${area}: ${String(threads.length)} open thread(s)\n\nSwept at \`${sha}\`. Verdicts go to \`${area}.verdicts.tsv\`, one line per thread, written as each is decided: \`<threadId>\\t<${VERDICTS.join('|')}>\\t<one-line reply>\`. Its first line is \`# head <40-hex sha>\`: the pushed head the fixes were verified on. Resolved only while that is the PR's head: \`bun run scripts/pr-threads.ts --resolve ${n} <tsv…>\`.\n\n`;
   const blocks = threads.map(
     (thread) =>
       `## ${thread.id} — ${thread.path}${thread.line === undefined ? '' : `:${String(thread.line)}`}\n\n${thread.body.trim()}\n\n---\n`,
@@ -111,9 +111,21 @@ function verdictLine(
   return { id, verdict, reply, at };
 }
 
+/** A verdict file's first line: the head its fixes were verified on, a full sha, never a prefix. */
+const HEAD_LINE = /^#\s*head\s+([0-9a-f]{40})\s*$/i;
+
+const headless = (pr: number, path: string, cause: string): Finding => ({
+  code: 'X_PR_THREADS_TSV_INVALID',
+  cause,
+  fix: `sed -i "1i # head $(git rev-parse HEAD)" ${quoteArg(path)}   # only once the fixes are pushed and verified on that head; then bun run scripts/pr-threads.ts --resolve ${String(pr)} ${quoteArg(path)} --dry-run`,
+  at: `${path}:1`,
+});
+
 /**
  * Every verdict line in the files, or every malformed one: a sweep posts all or nothing, so one bad
  * line never leaves half the threads answered and the other half to find by hand. Blank lines skip.
+ * Each file opens with `# head <sha>`, the head its fixes were verified on; every file names the
+ * same one, which is `head` — a binding no flag can retarget.
  */
 export function parseVerdicts(
   pr: number,
@@ -121,13 +133,36 @@ export function parseVerdicts(
 ): {
   readonly lines: readonly VerdictLine[];
   readonly invalid: readonly Finding[];
+  readonly head: string | undefined;
 } {
   const lines: VerdictLine[] = [];
   const invalid: Finding[] = [];
   const seen = new Map<string, string>();
+  let head: { readonly sha: string; readonly path: string } | undefined;
   for (const file of files) {
     const raws = file.text.split('\n');
+    const first = raws.findIndex((raw) => raw.trim() !== '');
+    const sha = HEAD_LINE.exec((raws[first] ?? '').replace(/\r$/, ''))?.[1]?.toLowerCase();
+    if (sha === undefined)
+      invalid.push(
+        headless(
+          pr,
+          file.path,
+          `${file.path} does not open with \`# head <40-hex sha>\`, the pushed head its fixes were verified on, so nothing binds its verdicts to code`,
+        ),
+      );
+    else if (head === undefined) head = { sha, path: file.path };
+    else if (head.sha !== sha)
+      invalid.push(
+        headless(
+          pr,
+          file.path,
+          `${file.path} was verified on ${sha} but ${head.path} on ${head.sha}: one sweep resolves against one head`,
+        ),
+      );
     for (const [index, raw] of raws.entries()) {
+      // The head line, well-formed or not, is the head's to judge: one finding, not two.
+      if (index === first && raw.trimStart().startsWith('#')) continue;
       const text = raw.replace(/\r$/, '');
       if (text.trim() === '') continue;
       const parsed = verdictLine(pr, text, `${file.path}:${String(index + 1)}`, seen);
@@ -138,7 +173,7 @@ export function parseVerdicts(
       }
     }
   }
-  return { lines, invalid };
+  return { lines, invalid, head: invalid.length === 0 ? head?.sha : undefined };
 }
 
 /** The reply as posted: the verdict leads, so a reader of the thread sees the decision first. */

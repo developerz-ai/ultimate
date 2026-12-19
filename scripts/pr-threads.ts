@@ -4,10 +4,11 @@
 // verdict TSV line as a reply on its thread and resolves it — a HANDOFF is replied to and left open.
 //
 //   bun run scripts/pr-threads.ts --dump <pr> [--out <dir>] [--json]
-//   bun run scripts/pr-threads.ts --resolve <pr> <file.tsv>… --sha <pushed head> [--dry-run] [--json]
+//   bun run scripts/pr-threads.ts --resolve <pr> <file.tsv>… [--dry-run] [--json]
 //
-// `--sha` is the PR head your fixes are pushed in: resolve AFTER the push. It is re-read before
-// every mutation, and the sweep stops the moment another push moves it.
+// Each verdict TSV opens with `# head <sha>`: the pushed head its fixes were verified on. It is
+// resolved only while that is the PR's head — re-read before and after every mutation — and no
+// flag rebinds it: a push means re-verifying on the new head.
 
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { flagBool, flagString, parseScriptArgs } from './lib/args';
@@ -140,7 +141,7 @@ export interface Dumped {
 
 /**
  * One `<area>.md` per area under `out`, plus `threads.json`: the whole read, for any re-split. Both
- * name the head swept; `--resolve --sha` later names the head the fixes are pushed in.
+ * name the head swept; a verdict TSV's `# head` line later names the head its fixes were verified on.
  */
 export async function dump(gh: Gh, pr: number, out: string): Promise<Dumped> {
   const { head, threads } = await openThreads(gh, pr);
@@ -160,6 +161,8 @@ export interface Resolved {
   readonly resolved: readonly string[];
   /** HANDOFF threads: replied to and left OPEN, so `pr-ready` still counts what is owed. */
   readonly handedOff: readonly string[];
+  /** Resolved while a push landed: closed on code nobody checked, so re-verify on the new head. */
+  readonly needsRevalidation: readonly string[];
   /** Verdicts for a thread not open (resolved, or no such id): a rerun posts nothing twice. */
   readonly skipped: readonly string[];
   readonly findings: readonly Finding[];
@@ -167,104 +170,105 @@ export interface Resolved {
 
 /**
  * Post and resolve each verdict, a failed thread a finding; nothing is sent when any line is bad or
- * `sha` is not the PR head. The head is re-read before every mutation and the sweep stops the
- * moment it moves. A HANDOFF is posted and left open; a reply already last on its thread is not
- * posted again, so a rerun after a failed resolve owes the resolve alone.
+ * the head the files were verified on is not the PR's. The head is re-read before every mutation
+ * and after every resolve; the sweep stops the moment it moves. A HANDOFF is posted and left open;
+ * a reply already last on its thread is not posted again, so a rerun owes the resolve alone.
  */
 export async function resolve(
   gh: Gh,
   pr: number,
   files: readonly { readonly path: string; readonly text: string }[],
-  options: { readonly dryRun: boolean; readonly sha?: string },
+  options: { readonly dryRun: boolean },
 ): Promise<Resolved> {
   const refused = (findings: readonly Finding[]): Resolved => ({
     pr,
     dryRun: options.dryRun,
     resolved: [],
     handedOff: [],
+    needsRevalidation: [],
     skipped: [],
     findings,
   });
   const parsed = parseVerdicts(pr, files);
-  if (parsed.invalid.length > 0) return refused(parsed.invalid);
-  if (options.sha === undefined && !options.dryRun) return refused([shaFinding(pr, undefined, '')]);
+  if (parsed.invalid.length > 0 || parsed.head === undefined) return refused(parsed.invalid);
+  const sha = parsed.head;
   const sweep = await openThreads(gh, pr);
-  const sha = options.sha === undefined ? undefined : headNamed(options.sha, sweep.head);
-  if (options.sha !== undefined && sha === undefined)
-    return refused([shaFinding(pr, options.sha, sweep.head)]);
+  if (sweep.head.toLowerCase() !== sha) return refused([staleFinding(pr, sha, sweep.head)]);
   const open = new Map(sweep.threads.map((thread) => [thread.id, thread]));
   const due = parsed.lines.filter((line) => open.has(line.id));
   const skipped = parsed.lines.filter((line) => !open.has(line.id)).map((line) => line.id);
-  if (options.dryRun || sha === undefined)
+  if (options.dryRun)
     return {
       pr,
       dryRun: true,
       resolved: due.filter((line) => line.verdict !== 'HANDOFF').map((line) => line.id),
       handedOff: due.filter((line) => line.verdict === 'HANDOFF').map((line) => line.id),
+      needsRevalidation: [],
       skipped,
       findings: [],
     };
   const repo = await ghRepo(gh, ghFailed);
   const resolved: string[] = [];
   const handedOff: string[] = [];
+  const needsRevalidation: string[] = [];
   const findings: Finding[] = [];
-  // Before EACH mutation: a push between two leaves the rest checked against nobody's code.
+  // Around EACH mutation: a push between two leaves the rest checked against nobody's code.
   const stillHead = async (): Promise<string | undefined> => {
-    const now = headOf(await askPr(gh, repo, pr, HEAD_QUERY));
+    const now = headOf(await askPr(gh, repo, pr, HEAD_QUERY)).toLowerCase();
     return now === sha ? undefined : now;
   };
+  const rerunArgs = `${String(pr)} ${files.map((file) => quoteArg(file.path)).join(' ')}`;
   for (const [index, line] of due.entries()) {
     const posted = open.get(line.id)?.lastReply === replyBody(line, sha);
-    const step = await postAndResolve(gh, line, sha, posted, stillHead);
+    const step = await postAndResolve(gh, line, { sha, posted, stillHead, rerunArgs });
     if (step.moved !== undefined) {
+      if (step.closed === true) needsRevalidation.push(line.id);
       const done = [...resolved, ...handedOff];
-      const left = due.slice(index).map((one) => one.id);
-      findings.push(
-        movedFinding(pr, sha, step.moved, done, left, step.replied ? line.id : undefined),
-      );
+      const left = due.slice(index + (step.closed === true ? 1 : 0)).map((one) => one.id);
+      findings.push(movedFinding(pr, sha, step.moved, { done, left, line: line.id, step }));
       break;
     }
     if (step.failure !== undefined) findings.push(step.failure);
     else (line.verdict === 'HANDOFF' ? handedOff : resolved).push(line.id);
   }
-  return { pr, dryRun: false, resolved, handedOff, skipped, findings };
+  return { pr, dryRun: false, resolved, handedOff, needsRevalidation, skipped, findings };
 }
 
-/** The full head `sha` names: equal, or a unique prefix of 7+ hex characters (`git log --oneline`). */
-const headNamed = (sha: string, head: string): string | undefined =>
-  /^[0-9a-f]{7,40}$/i.test(sha) && head.toLowerCase().startsWith(sha.toLowerCase())
-    ? head
-    : undefined;
+/** Re-verify on the new head: a fresh dump and fresh verdicts, never the old ones rebound to it. */
+const REVERIFY = (n: string): string =>
+  `bun run scripts/pr-threads.ts --dump ${n} --json   # re-verify each fix on the new head, then write fresh verdict TSVs opening with its # head line`;
 
-const HEAD_FIX = (n: string): string =>
-  `gh pr view ${n} --json headRefOid --jq .headRefOid   # push your fixes first, then rerun --resolve with --sha <that head>`;
+/** The files were verified on one head and the PR is at another: their fixes may not be in it. */
+const staleFinding = (pr: number, sha: string, head: string): Finding => ({
+  code: 'X_PR_THREADS_TSV_INVALID',
+  cause: `the verdicts were verified on ${sha} but #${String(pr)}'s head is ${head}: a push since may have undone a fix, so nothing is resolved against it`,
+  fix: REVERIFY(String(pr)),
+});
 
-/** No `--sha`, or one that is not the PR head: the verdicts would land on code nobody named. */
-const shaFinding = (pr: number, sha: string | undefined, head: string): Finding => {
-  const n = String(pr);
-  return {
-    code: 'X_CLI_BAD_FLAG',
-    cause:
-      sha === undefined
-        ? '--resolve takes --sha <the PR head your fixes are pushed in>: resolve after the push, or a thread closes on code that does not carry its fix'
-        : `--sha ${sha} does not name the head of #${n} (${head}): --sha is the PR head your fixes are pushed in, a full sha or a 7+ character prefix — resolve after the push, or a thread closes on code that does not carry its fix`,
-    fix: HEAD_FIX(n),
-  };
-};
-
-/** A push mid-sweep: what is done stays done; what is left waits for a check against the new head. */
+/** A push mid-sweep: what is done stays done; what is left waits for verification on the new head. */
 const movedFinding = (
   pr: number,
   sha: string,
   now: string,
-  done: readonly string[],
-  left: readonly string[],
-  replied: string | undefined,
-): Finding => ({
-  code: 'X_CLI_BAD_FLAG',
-  cause: `#${String(pr)}'s head moved from ${sha} to ${now} mid-sweep, so it stopped before the next mutation — done: ${done.join(', ') || 'none'}; left: ${left.join(', ')}${replied === undefined ? '' : ` (${replied} replied, still open)`}. A thread resolved now would close on code nobody checked`,
-  fix: HEAD_FIX(String(pr)),
-});
+  at: {
+    readonly done: readonly string[];
+    readonly left: readonly string[];
+    readonly line: string;
+    readonly step: Step;
+  },
+): Finding => {
+  const state =
+    at.step.closed === true
+      ? `; ${at.line} closed as the head moved — needs revalidation`
+      : at.step.replied === true
+        ? ` (${at.line} replied, still open)`
+        : '';
+  return {
+    code: 'X_PR_THREADS_TSV_INVALID',
+    cause: `#${String(pr)}'s head moved from ${sha} to ${now} mid-sweep, so it stopped — done: ${at.done.join(', ') || 'none'}; left: ${at.left.join(', ') || 'none'}${state}. A thread resolved now would close on code nobody checked`,
+    fix: REVERIFY(String(pr)),
+  };
+};
 
 const mutate = (gh: Gh, query: string, vars: Readonly<Record<string, string>>) =>
   gh([
@@ -276,24 +280,31 @@ const mutate = (gh: Gh, query: string, vars: Readonly<Record<string, string>>) =
   ]);
 
 interface Step {
-  /** The new head, when a push landed before a mutation: nothing more is sent. */
+  /** The new head, when a push landed around a mutation: nothing more is sent. */
   readonly moved?: string;
   /** This thread's reply went out before the head moved. */
   readonly replied?: boolean;
+  /** This thread's resolve went through, and the head had moved when it was re-read after. */
+  readonly closed?: boolean;
   readonly failure?: Finding;
 }
 
 async function postAndResolve(
   gh: Gh,
   line: VerdictLine,
-  sha: string,
-  alreadyPosted: boolean,
-  stillHead: () => Promise<string | undefined>,
+  run: {
+    readonly sha: string;
+    readonly posted: boolean;
+    readonly stillHead: () => Promise<string | undefined>;
+    /** `--resolve`'s arguments again: the PR number and the verdict files, quoted. */
+    readonly rerunArgs: string;
+  },
 ): Promise<Step> {
-  if (!alreadyPosted) {
-    const before = await stillHead();
+  if (!run.posted) {
+    const before = await run.stillHead();
     if (before !== undefined) return { moved: before };
-    const posted = await mutate(gh, REPLY_MUTATION, { id: line.id, body: replyBody(line, sha) });
+    const body = replyBody(line, run.sha);
+    const posted = await mutate(gh, REPLY_MUTATION, { id: line.id, body });
     if (!posted.ok) {
       const cause = `the reply to ${line.id} was not posted (gh exited ${String(posted.code)}): ${posted.output.slice(0, 200)}`;
       return { failure: { ...ghFailed(cause).toFinding(), at: line.at } };
@@ -301,24 +312,27 @@ async function postAndResolve(
   }
   // A HANDOFF is still owed by its recipient: the thread stays open until a final verdict.
   if (line.verdict === 'HANDOFF') return {};
-  const moved = await stillHead();
+  const moved = await run.stillHead();
   if (moved !== undefined) return { moved, replied: true };
   const closed = await mutate(gh, RESOLVE_MUTATION, { id: line.id });
-  if (closed.ok) return {};
-  // The reply is up: a rerun would post it twice, so the fix is the one call still owed.
+  if (closed.ok) {
+    // A push that landed while GitHub applied the resolve: closed on code nobody checked.
+    const after = await run.stillHead();
+    return after === undefined ? {} : { moved: after, closed: true };
+  }
   return {
     failure: {
       code: 'X_PR_THREADS_GH_FAILED',
       cause: `the reply to ${line.id} is posted but the thread is still open (gh exited ${String(closed.code)}): ${closed.output.slice(0, 200)}`,
-      // RESOLVE_MUTATION, spelt out: a fix splices no value into its command position.
-      fix: `gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=${quoteArg(line.id)}`,
+      // The head-checked sweep again, never a bare resolve: it skips the reply already posted.
+      fix: `bun run scripts/pr-threads.ts --resolve ${run.rerunArgs} --json   # head-checked; the reply already posted is not posted twice`,
       at: line.at,
     },
   };
 }
 
 const USAGE =
-  'bun run scripts/pr-threads.ts --dump <pr> --json   # or: --resolve <pr> <file.tsv>… --sha <pushed head> --dry-run --json';
+  'bun run scripts/pr-threads.ts --dump <pr> --json   # or: --resolve <pr> <file.tsv>… --dry-run --json   # each TSV opens with # head <verified sha>';
 
 const refuse = (cause: string): ScriptError =>
   new ScriptError({ code: 'X_CLI_BAD_FLAG', cause, fix: USAGE });
@@ -332,7 +346,7 @@ const prNumber = (value: string | undefined, flag: string): number => {
 
 if (import.meta.main) {
   const args = parseScriptArgs(Bun.argv.slice(2), {
-    names: ['dump', 'resolve', 'out', 'sha', 'dry-run'],
+    names: ['dump', 'resolve', 'out', 'dry-run'],
     refuse: (unknown) =>
       refuse(`unknown flag(s): ${unknown.map((flag) => `--${flag}`).join(', ')}`),
   });
@@ -370,15 +384,14 @@ if (import.meta.main) {
         });
       files.push({ path, text: await file.text() });
     }
-    const sha = flagString(args, 'sha');
     const dryRun = flagBool(args, 'dry-run');
-    const result = await resolve(gh, pr, files, { dryRun, ...(sha === undefined ? {} : { sha }) });
+    const result = await resolve(gh, pr, files, { dryRun });
     const verb = dryRun ? 'would resolve' : 'resolved';
     report(
       {
         ok: result.findings.length === 0,
         script: SCRIPT,
-        summary: `#${String(pr)}: ${verb} ${String(result.resolved.length)}, ${String(result.handedOff.length)} handed off (left open), ${String(result.skipped.length)} not open, ${String(result.findings.length)} failed`,
+        summary: `#${String(pr)}: ${verb} ${String(result.resolved.length)}, ${String(result.handedOff.length)} handed off (left open), ${String(result.needsRevalidation.length)} need revalidation, ${String(result.skipped.length)} not open, ${String(result.findings.length)} failed`,
         findings: result.findings,
         data: result,
       },

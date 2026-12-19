@@ -23,6 +23,12 @@ const ran = (output: string, code = 0): RunResult => ({
 const HEAD = 'abc1234def5678abc1234def5678abc1234def56';
 const PUSHED = '9999999def5678abc1234def5678abc1234def56';
 
+/** A verdict TSV bound to the head its fixes were verified on: `# head <sha>` first. */
+const bound = (path: string, body: string, head = HEAD) => ({
+  path,
+  text: `# head ${head}\n${body}`,
+});
+
 const node = (id: string, path: string, isResolved = false, lastReply = `finding ${id}`) => ({
   id,
   isResolved,
@@ -99,20 +105,23 @@ describe('the area split', () => {
     expect(md).toContain('`cli.verdicts.tsv`');
     // The head the sweep read is named; the head the verdicts resolve against is the pushed one.
     expect(md).toContain(`Swept at \`${HEAD}\``);
-    // The --sha is the head the fixes are pushed in, never the one swept.
-    expect(md).toContain('--resolve 9 <tsv…> --sha <the head your fixes are pushed in>');
+    // The TSV names the head its fixes were verified on — the pushed one, never the one swept.
+    expect(md).toContain('# head <40-hex sha>');
+    expect(md).toContain('--resolve 9 <tsv…>');
+    expect(md).not.toContain('--sha');
   });
 });
 
 describe('the verdict TSV', () => {
   test('a good line parses; a tab inside the reply stays in the reply', () => {
-    const { lines, invalid } = parseVerdicts(5, [
-      { path: 'a.tsv', text: 'PRRT_1\tFIX\tdone\there\n\nPRRT_2\tDECLINE\tno\r\n' },
+    const { lines, invalid, head } = parseVerdicts(5, [
+      bound('a.tsv', 'PRRT_1\tFIX\tdone\there\n\nPRRT_2\tDECLINE\tno\r\n'),
     ]);
     expect(invalid).toEqual([]);
+    expect(head).toBe(HEAD);
     expect(lines.map((line) => [line.id, line.verdict, line.reply, line.at])).toEqual([
-      ['PRRT_1', 'FIX', 'done\there', 'a.tsv:1'],
-      ['PRRT_2', 'DECLINE', 'no', 'a.tsv:3'],
+      ['PRRT_1', 'FIX', 'done\there', 'a.tsv:2'],
+      ['PRRT_2', 'DECLINE', 'no', 'a.tsv:4'],
     ]);
     expect(replyBody(lines[0] ?? expect.unreachable('no line'), 'abc')).toBe(
       '**FIX** (abc) — done\there',
@@ -121,20 +130,38 @@ describe('the verdict TSV', () => {
 
   test('a bad id, verdict, empty reply or second verdict for a thread is each refused at its line', () => {
     const { invalid } = parseVerdicts(5, [
-      { path: 'a.tsv', text: 'nope\tFIX\tx\nPRRT_1\tfixed\tx\nPRRT_2\tFIX\t \nPRRT_3\tFIX\tx' },
-      { path: 'b.tsv', text: 'PRRT_3\tALREADY\ty' },
+      bound('a.tsv', 'nope\tFIX\tx\nPRRT_1\tfixed\tx\nPRRT_2\tFIX\t \nPRRT_3\tFIX\tx'),
+      bound('b.tsv', 'PRRT_3\tALREADY\ty'),
     ]);
     expect(invalid.map((finding) => [finding.code, finding.at])).toEqual([
-      ['X_PR_THREADS_TSV_INVALID', 'a.tsv:1'],
       ['X_PR_THREADS_TSV_INVALID', 'a.tsv:2'],
       ['X_PR_THREADS_TSV_INVALID', 'a.tsv:3'],
-      ['X_PR_THREADS_TSV_INVALID', 'b.tsv:1'],
+      ['X_PR_THREADS_TSV_INVALID', 'a.tsv:4'],
+      ['X_PR_THREADS_TSV_INVALID', 'b.tsv:2'],
     ]);
-    expect(invalid[3]?.cause).toContain('a.tsv:4');
+    expect(invalid[3]?.cause).toContain('a.tsv:5');
     // The fix is a command to paste: the PR number in place, never a `<pr>` the shell redirects.
     expect(invalid[0]?.fix).toStartWith(
       'bun run scripts/pr-threads.ts --resolve 5 a.tsv --dry-run',
     );
+  });
+
+  // The binding is the file's, never a flag's: no head, a short one, or two files that disagree.
+  test('a file with no `# head <40-hex>` first, or files on two heads, is refused', () => {
+    const noHead = parseVerdicts(5, [{ path: 'n.tsv', text: 'PRRT_1\tFIX\tx\n' }]);
+    expect(noHead.invalid.map((one) => [one.code, one.at])).toEqual([
+      ['X_PR_THREADS_TSV_INVALID', 'n.tsv:1'],
+    ]);
+    expect(noHead.invalid[0]?.fix).toContain('# head');
+    const short = parseVerdicts(5, [bound('s.tsv', 'PRRT_1\tFIX\tx\n', HEAD.slice(0, 9))]);
+    expect(short.invalid.map((one) => one.at)).toEqual(['s.tsv:1']);
+    const split = parseVerdicts(5, [
+      bound('a.tsv', 'PRRT_1\tFIX\tx\n'),
+      bound('b.tsv', 'PRRT_2\tFIX\ty\n', PUSHED),
+    ]);
+    expect(split.invalid.map((one) => one.at)).toEqual(['b.tsv:1']);
+    expect(split.invalid[0]?.cause).toContain(HEAD);
+    expect(split.head).toBeUndefined();
   });
 });
 
@@ -193,72 +220,63 @@ describe('reading threads', () => {
 });
 
 describe('resolving', () => {
-  const tsv = { path: 'cli.verdicts.tsv', text: 'PRRT_1\tFIX\tdone\nPRRT_2\tDECLINE\tno\n' };
+  const tsv = bound('cli.verdicts.tsv', 'PRRT_1\tFIX\tdone\nPRRT_2\tDECLINE\tno\n');
   const twoOpen = () => [page([node('PRRT_1', 'a.ts'), node('PRRT_3', 'b.ts')])];
+  const mutations = (calls: readonly (readonly string[])[]) =>
+    calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
 
   test('one bad line posts nothing at all', async () => {
     const gh: Gh = async () => expect.unreachable('gh ran');
-    const result = await resolve(gh, 5, [{ path: 'x.tsv', text: 'PRRT_1\tMAYBE\tx' }], {
-      dryRun: false,
-      sha: HEAD,
-    });
+    const result = await resolve(gh, 5, [bound('x.tsv', 'PRRT_1\tMAYBE\tx')], { dryRun: false });
     expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_TSV_INVALID']);
   });
 
   test('--dry-run reads and mutates nothing', async () => {
     const { gh } = fakeGh(twoOpen(), () => expect.unreachable('a dry run mutated'));
-    const result = await resolve(gh, 5, [tsv], { dryRun: true, sha: HEAD });
+    const result = await resolve(gh, 5, [tsv], { dryRun: true });
     expect(result).toMatchObject({ dryRun: true, resolved: ['PRRT_1'], skipped: ['PRRT_2'] });
   });
 
   test('an open thread gets its reply then its resolve; a closed one is skipped', async () => {
     const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'));
-    const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: HEAD });
+    const result = await resolve(gh, 5, [tsv], { dryRun: false });
     expect(result).toMatchObject({ resolved: ['PRRT_1'], skipped: ['PRRT_2'], findings: [] });
-    const mutations = calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
-    expect(mutations.map((args) => args[3])).toEqual([
+    expect(mutations(calls).map((args) => args[3])).toEqual([
       `query=${REPLY_MUTATION}`,
       `query=${RESOLVE_MUTATION}`,
     ]);
-    expect(mutations[0]).toContain(`body=**FIX** (${HEAD}) — done`);
-    expect(mutations[1]).toContain('id=PRRT_1');
+    expect(mutations(calls)[0]).toContain(`body=**FIX** (${HEAD}) — done`);
+    expect(mutations(calls)[1]).toContain('id=PRRT_1');
   });
 
   test('a failed reply or resolve is a finding at its TSV line; the rest still run', async () => {
-    const tsv2 = { path: 'v.tsv', text: 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n' };
+    const tsv2 = bound('v.tsv', 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n');
     const { gh } = fakeGh(twoOpen(), (args) =>
       (args.includes('id=PRRT_1') && args[3] === `query=${REPLY_MUTATION}`) ||
       (args.includes('id=PRRT_3') && args[3] === `query=${RESOLVE_MUTATION}`)
         ? ran('boom', 1)
         : ran('{}'),
     );
-    const result = await resolve(gh, 5, [tsv2], { dryRun: false, sha: HEAD });
+    const result = await resolve(gh, 5, [tsv2], { dryRun: false });
     expect(result.resolved).toEqual([]);
-    expect(result.findings.map((finding) => finding.at)).toEqual(['v.tsv:1', 'v.tsv:2']);
+    expect(result.findings.map((finding) => finding.at)).toEqual(['v.tsv:2', 'v.tsv:3']);
     expect(result.findings[1]?.cause).toContain('is posted');
-    expect(result.findings[1]?.fix).toContain('resolveReviewThread');
+    // The fix reruns the head-checked sweep, never a bare resolve a later push would slip past.
+    expect(result.findings[1]?.fix).toStartWith('bun run scripts/pr-threads.ts --resolve 5 v.tsv');
+    expect(result.findings[1]?.fix).not.toContain('resolveReviewThread');
   });
 
-  // --sha names the head the fixes are pushed in: any other is refused whole, nothing posted.
-  test('a --sha that is not the PR head is refused whole, nothing posted', async () => {
-    for (const sha of [PUSHED, 'abc12', 'not-hex-at-all']) {
-      const { gh } = fakeGh(twoOpen(), () => expect.unreachable('a stale sweep mutated'));
-      const result = await resolve(gh, 5, [tsv], { dryRun: false, sha });
+  // A push after verification: the fixes were checked on code that is no longer the head.
+  test('verdicts bound to a head that is not the PR head are refused whole, nothing posted', async () => {
+    for (const dryRun of [false, true]) {
+      const pages = [page([node('PRRT_1', 'a.ts')], undefined, PUSHED)];
+      const stale = fakeGh(pages, () => expect.unreachable('a stale sweep mutated'), [PUSHED]);
+      const result = await resolve(stale.gh, 5, [tsv], { dryRun });
       expect(result.resolved).toEqual([]);
-      expect(result.findings.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
-      expect(result.findings[0]?.cause).toContain(HEAD);
-      expect(result.findings[0]?.cause).toContain('resolve after the push');
-      expect(result.findings[0]?.fix).toContain('headRefOid');
+      expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_TSV_INVALID']);
+      expect(result.findings[0]?.cause).toContain(PUSHED);
+      expect(result.findings[0]?.fix).toContain('--dump 5');
     }
-  });
-
-  // What `git log --oneline` prints is enough: a unique prefix of at least 7 hex characters.
-  test('a --sha prefix of 7+ hex characters names the head, and the reply carries the full head', async () => {
-    const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'));
-    const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: HEAD.slice(0, 9) });
-    expect(result).toMatchObject({ resolved: ['PRRT_1'], findings: [] });
-    const reply = calls.find((args) => args[3] === `query=${REPLY_MUTATION}`) ?? [];
-    expect(reply).toContain(`body=**FIX** (${HEAD}) — done`);
   });
 
   // A push mid-read: the pages after it describe threads on another revision.
@@ -275,30 +293,41 @@ describe('resolving', () => {
 
   // A push between two mutations: the rest would be resolved against code nobody checked.
   test('a push mid-sweep stops it before the next mutation, naming what is done and left', async () => {
-    const tsv2 = { path: 'v.tsv', text: 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n' };
-    // Read before PRRT_1's reply, then before its resolve; the push lands before PRRT_3's reply.
-    const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'), [HEAD, HEAD, PUSHED]);
-    const result = await resolve(gh, 5, [tsv2], { dryRun: false, sha: HEAD });
+    const tsv2 = bound('v.tsv', 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n');
+    // Read before PRRT_1's reply, before and after its resolve; the push lands before PRRT_3's.
+    const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'), [HEAD, HEAD, HEAD, PUSHED]);
+    const result = await resolve(gh, 5, [tsv2], { dryRun: false });
     expect(result.resolved).toEqual(['PRRT_1']);
-    expect(result.findings.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
+    expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_TSV_INVALID']);
     expect(result.findings[0]?.cause).toContain(PUSHED);
     expect(result.findings[0]?.cause).toContain('done: PRRT_1');
     expect(result.findings[0]?.cause).toContain('left: PRRT_3');
-    const mutated = calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
-    expect(mutated.some((args) => args.includes('id=PRRT_3'))).toBe(false);
+    // Re-verify on the new head: a fresh dump, never the old verdicts rebound to it.
+    expect(result.findings[0]?.fix).toContain('--dump 5');
+    expect(result.findings[0]?.fix).not.toContain('--sha');
+    expect(mutations(calls).some((args) => args.includes('id=PRRT_3'))).toBe(false);
+  });
+
+  // A push that lands while GitHub applies the resolve: the thread closed on code nobody checked.
+  test('a head moved across a resolve marks that thread needsRevalidation and stops', async () => {
+    const tsv2 = bound('v.tsv', 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n');
+    const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'), [HEAD, HEAD, PUSHED]);
+    const result = await resolve(gh, 5, [tsv2], { dryRun: false });
+    expect(result.resolved).toEqual([]);
+    expect(result.needsRevalidation).toEqual(['PRRT_1']);
+    expect(result.findings[0]?.cause).toContain('PRRT_1');
+    expect(mutations(calls).some((args) => args.includes('id=PRRT_3'))).toBe(false);
   });
 
   // A HANDOFF is still owed by someone: answered on its thread, left open for pr-ready to count.
   test('a HANDOFF is replied to and left open', async () => {
-    const handoff = { path: 'h.tsv', text: 'PRRT_1\tHANDOFF\tS2 owns it\n' };
+    const handoff = bound('h.tsv', 'PRRT_1\tHANDOFF\tS2 owns it\n');
     const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'));
-    const result = await resolve(gh, 5, [handoff], { dryRun: false, sha: HEAD });
+    const result = await resolve(gh, 5, [handoff], { dryRun: false });
     expect(result).toMatchObject({ resolved: [], handedOff: ['PRRT_1'], findings: [] });
-    const mutations = calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
-    expect(mutations.map((args) => args[3])).toEqual([`query=${REPLY_MUTATION}`]);
+    expect(mutations(calls).map((args) => args[3])).toEqual([`query=${REPLY_MUTATION}`]);
     const dry = await resolve(fakeGh(twoOpen(), () => ran('{}')).gh, 5, [handoff], {
       dryRun: true,
-      sha: HEAD,
     });
     expect(dry).toMatchObject({ resolved: [], handedOff: ['PRRT_1'] });
   });
@@ -308,14 +337,13 @@ describe('resolving', () => {
     const posted = `**FIX** (${HEAD}) — done`;
     const pages = [page([node('PRRT_1', 'a.ts', false, posted), node('PRRT_3', 'b.ts')])];
     const { gh, calls } = fakeGh(pages, () => ran('{}'));
-    const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: HEAD });
+    const result = await resolve(gh, 5, [tsv], { dryRun: false });
     expect(result.resolved).toEqual(['PRRT_1']);
-    const mutations = calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
-    expect(mutations.map((args) => args[3])).toEqual([`query=${RESOLVE_MUTATION}`]);
-    const handoff = { path: 'h.tsv', text: 'PRRT_1\tHANDOFF\tlater\n' };
+    expect(mutations(calls).map((args) => args[3])).toEqual([`query=${RESOLVE_MUTATION}`]);
+    const handoff = bound('h.tsv', 'PRRT_1\tHANDOFF\tlater\n');
     const again = [page([node('PRRT_1', 'a.ts', false, `**HANDOFF** (${HEAD}) — later`)])];
     const rerun = fakeGh(again, () => expect.unreachable('a HANDOFF was posted twice'));
-    expect(await resolve(rerun.gh, 5, [handoff], { dryRun: false, sha: HEAD })).toMatchObject({
+    expect(await resolve(rerun.gh, 5, [handoff], { dryRun: false })).toMatchObject({
       handedOff: ['PRRT_1'],
       findings: [],
     });
