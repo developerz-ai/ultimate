@@ -354,7 +354,7 @@ async function runStep(
     step.name,
     written,
     ctx.pace?.factor ?? 1,
-    named ? undefined : await suiteStepDeadline(ctx.root, step.name),
+    named ? undefined : await suiteStepDeadline(ctx, step.name),
   );
   const guard = guardStep(ctx.runner, `${step.name}@${runId}`);
   const raced = await raceDeadline(

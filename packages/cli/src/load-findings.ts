@@ -57,13 +57,18 @@ export function blockedByLoad(step: VerifyStep, load: LoadProbe = loadApp): Veri
   };
 }
 
-/** The owner's half: every load finding exactly once, beside what the step found itself. */
+/**
+ * The owner's half: every load finding exactly once, beside what the step found itself. Deduped
+ * RAW, then folded: a step repeating a sheet's raw clash would otherwise sit unfolded beside the
+ * load's `X_SASS_MEMBER_CLASH`, the same clash told twice.
+ */
 export async function withLoadFindings(
   root: string,
   findings: readonly Finding[],
   load: LoadProbe = loadApp,
 ): Promise<readonly Finding[]> {
-  const own = await loadFindings(load, root);
-  const seen = new Set(own.map(keyOf));
-  return [...own, ...findings.filter((finding) => !seen.has(keyOf(finding)))];
+  const raw = (await load(root)).findings;
+  const seen = new Set(raw.map(keyOf));
+  const merged = [...raw, ...findings.filter((finding) => !seen.has(keyOf(finding)))];
+  return foldSassClashes(root, merged);
 }

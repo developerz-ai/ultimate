@@ -13,15 +13,17 @@ export interface ConnectionIdentity {
   readonly role: string | undefined;
   /** The pod or container: Kubernetes and Docker both make it the hostname. */
   readonly host: string;
+  /** The process: two supervised `sync` children in one container share the other three. */
+  readonly pid: number;
 }
 
 /** Anything outside a plain identifier becomes `-`, so the `/` separators stay unambiguous. */
 const part = (value: string): string => value.replaceAll(/[^A-Za-z0-9_.:-]/g, '-') || '-';
 
-/** `ultimate/<app>/<role>/<host>`, read at each dial: the boot names the service after imports. */
+/** `ultimate/<app>/<role>/<host>/<pid>`, read at each dial: the boot names the service after imports. */
 export function natsConnectionName(identity: ConnectionIdentity = currentIdentity()): string {
   const role = identity.role === undefined || identity.role === '' ? 'web' : identity.role;
-  return `ultimate/${part(identity.app)}/${part(role)}/${part(identity.host)}`;
+  return `ultimate/${part(identity.app)}/${part(role)}/${part(identity.host)}/${identity.pid}`;
 }
 
 function currentIdentity(): ConnectionIdentity {
@@ -29,5 +31,6 @@ function currentIdentity(): ConnectionIdentity {
     app: serviceResource().serviceName,
     role: process.env['ROLE'],
     host: hostname(),
+    pid: process.pid,
   };
 }

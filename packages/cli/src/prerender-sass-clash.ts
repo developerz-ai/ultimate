@@ -98,28 +98,26 @@ interface Line {
 }
 
 /**
- * `path:line` of every line of `files` (read under `base`, labelled `label + path`) that matches.
- * A sheet that cannot be read (EACCES, a dangling link) is skipped like an unwalkable root: the
- * clash is still reported, never replaced by the read's own error.
+ * Every line of `files`, read ONCE under `base` and labelled `label + path`, so each clash's
+ * patterns match in memory. A sheet that cannot be read (EACCES, a dangling link) is skipped like
+ * an unwalkable root: the clash is still reported, never replaced by the read's own error.
  */
-async function linesMatching(
-  base: string,
-  files: Iterable<string>,
-  pattern: RegExp,
-  label = '',
-): Promise<Line[]> {
-  const found: Line[] = [];
+async function readLines(base: string, files: Iterable<string>, label = ''): Promise<Line[]> {
+  const all: Line[] = [];
   for (const file of files) {
     const lines = await Bun.file(join(base, file))
       .text()
       .then((text) => text.split('\n'))
       .catch(() => []);
     lines.forEach((text, index) => {
-      if (pattern.test(text)) found.push({ at: `${label}${file}:${index + 1}`, file, text });
+      all.push({ at: `${label}${file}:${index + 1}`, file, text });
     });
   }
-  return found;
+  return all;
 }
+
+const matching = (lines: readonly Line[], pattern: RegExp): Line[] =>
+  lines.filter((line) => pattern.test(line.text));
 
 const IGNORED = /(^|\/)(node_modules|\.x|\.git|static|dist)\//;
 
@@ -134,8 +132,8 @@ function appSheets(root: string): string[] {
   }
 }
 
-/** The tokens' own definitions, labelled from the package name so a checkout path never shows. */
-async function tokenDefinitions(root: string, pattern: RegExp): Promise<Line[]> {
+/** The tokens' own lines, labelled from the package name so a checkout path never shows. */
+async function tokenLines(root: string): Promise<Line[]> {
   let manifest: string;
   try {
     manifest = Bun.resolveSync('@ultimat3/ui/package.json', root);
@@ -145,12 +143,47 @@ async function tokenDefinitions(root: string, pattern: RegExp): Promise<Line[]> 
   const dir = dirname(manifest);
   const tokens = join(dir, 'src', 'tokens');
   const files = [...new Bun.Glob('*.scss').scanSync({ cwd: tokens })].sort();
-  return linesMatching(tokens, files, pattern, `@ultimat3/ui/${relative(dir, tokens)}/`);
+  return readLines(tokens, files, `@ultimat3/ui/${relative(dir, tokens)}/`);
 }
 
+/** `_effects.scss`, `shared/effects` → `effects`: the module name a `@forward` names a file by. */
+const moduleName = (path: string): string =>
+  (path.split('/').at(-1) ?? '').replace(/\.s[ac]ss$/, '').replace(/^_/, '');
+
+const FORWARD_TARGET = /^\s*@forward\s+['"]([^'"]+)['"]/;
+
+/**
+ * The tokens forward Sass refused: in the barrel that also defines the member, or forwards the
+ * module that does. Of two barrels forwarding the tokens, the first was not always it, and the
+ * fix edited a barrel whose build never failed. The first forward when none can be told apart.
+ */
+function clashingForward(
+  forwards: readonly Line[],
+  app: readonly Line[],
+  lines: readonly Line[],
+): Line | undefined {
+  const definers = new Set(app.map((line) => line.file));
+  const modules = new Set(app.map((line) => moduleName(line.file)));
+  const forwardsDefiner = (file: string): boolean =>
+    lines.some((line) => {
+      const target = line.file === file ? FORWARD_TARGET.exec(line.text)?.[1] : undefined;
+      return target !== undefined && modules.has(moduleName(target));
+    });
+  return (
+    forwards.find((line) => definers.has(line.file) || forwardsDefiner(line.file)) ?? forwards[0]
+  );
+}
+
+/** `hide` added to the statement, before its `;`: a trailing comment stays a trailing comment. */
 const hideEdit = (forward: Line, member: string): string => {
-  const kept = forward.text.trim().replace(/;\s*$/, '');
-  return /\bhide\b/.test(kept) ? `${kept}, ${member};` : `${kept} hide ${member};`;
+  const text = forward.text.trim();
+  const split = /^([^;]*?)\s*;(.*)$/.exec(text);
+  const statement = split?.[1] ?? text;
+  const after = split?.[2] ?? '';
+  const edited = /\bhide\b/.test(statement)
+    ? `${statement}, ${member};`
+    : `${statement} hide ${member};`;
+  return `${edited}${after}`;
 };
 
 /** One clash, both sides located: the app's definitions, the tokens', and the forward to edit. */
@@ -165,14 +198,15 @@ export async function sassMemberClashError(
   root: string,
   clashes: readonly SassClash[],
 ): Promise<SassMemberClashError> {
-  const sheets = appSheets(root);
-  const forwards = await linesMatching(root, sheets, FORWARD);
+  const lines = await readLines(root, appSheets(root));
+  const tokens = await tokenLines(root);
+  const forwards = matching(lines, FORWARD);
   const causes: string[] = [];
   const fixes: string[] = [];
   for (const { kind, name, sheets: failed, via } of clashes) {
     const pattern = declaration(kind, name);
-    const app = await linesMatching(root, sheets, pattern);
-    const framework = await tokenDefinitions(root, pattern);
+    const app = matching(lines, pattern);
+    const framework = matching(tokens, pattern);
     const where = (lines: readonly Line[]): string =>
       lines.length === 0
         ? 'a module this build could not locate'
@@ -183,7 +217,7 @@ export async function sassMemberClashError(
       `the ${kind} \`${name}\` is defined by the app (${where(app)}) and by ${TOKENS} (${where(framework)}), and ${how}, so Sass refuses each of the ${failed.length} stylesheet(s) that load it`,
     );
     const member = kind === 'variable' ? `$${name}` : name;
-    const [forward] = forwards;
+    const forward = clashingForward(forwards, app, lines);
     const rename = `rename the app's ${kind} ${member}${app[0] === undefined ? '' : ` at ${app[0].at}`}`;
     const [sheet] = failed;
     fixes.push(

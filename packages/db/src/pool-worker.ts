@@ -58,7 +58,7 @@ export function poolBelowConcurrency(
   const fewer = max - WORKER_POOL_RESERVE;
   const lower =
     fewer >= 1
-      ? `   # or jobs.concurrency: ${fewer} in app.config.ts — this process's slots across its queues, at most ${POOL_MAX_ENV} - ${WORKER_POOL_RESERVE}`
+      ? `   # or jobs.maxInFlight: ${fewer} in app.config.ts — caps this process's runs across every queue at ${POOL_MAX_ENV} - ${WORKER_POOL_RESERVE}; jobs.concurrency is per queue`
       : '';
   return {
     code: 'X_DB_POOL_BELOW_CONCURRENCY',

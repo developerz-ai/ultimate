@@ -7,11 +7,13 @@
 import { readdirSync, rmSync } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { appStatePath } from '@ultimat3/core';
 
 /** Read by an app's test disk: `localDriver({ root: Bun.env.ULTIMATE_TEST_STORAGE_ROOT ?? … })`. */
 export const TEST_STORAGE_ROOT_ENV = 'ULTIMATE_TEST_STORAGE_ROOT';
 /** Under the app's `.x/`, which every scaffold ignores and no dev disk lives in. */
 export const TEST_STORAGE_BASE = join('.x', 'test-storage');
+const TEST_STORAGE_DIR = 'test-storage';
 
 const RUN = /^run-(\d+)$/;
 
@@ -72,7 +74,9 @@ export function claimTestStorageRoot(options: TestStorageOptions = {}): TestStor
   const env = options.env ?? process.env;
   const inherited = env[TEST_STORAGE_ROOT_ENV];
   if (inherited !== undefined && inherited !== '') return { root: inherited, owned: false };
-  const base = join(options.cwd ?? process.cwd(), TEST_STORAGE_BASE);
+  // The APP ROOT's `.x/`, whichever folder the run started in: a run killed from a subdirectory
+  // left its folder where the next run from the root never swept it.
+  const base = appStatePath(options.cwd ?? process.cwd(), TEST_STORAGE_DIR);
   sweepDeadTestStorage(base, options.alive);
   const root = join(base, `run-${String(options.pid ?? process.pid)}`);
   rmSync(root, { recursive: true, force: true });

@@ -117,3 +117,36 @@ describe('unit · oidcDiscovery refuses before it fetches', () => {
     expect(issuer.calls).toHaveLength(1);
   });
 });
+
+describe('unit · oidcDiscovery answers each caller its own options', () => {
+  // The registry keeps the first registration; a second call for the same issuer and id must not
+  // be handed the first one's scopes or token endpoint method.
+  test('a second discovery of one issuer gets its own scopes and tokenEndpointAuth', async () => {
+    const issuer = issuerFetch(() => Response.json(document()));
+    const first = await oidcDiscovery({
+      id: 'corp',
+      issuer: ISSUER,
+      fetch: issuer.fetch,
+      clock,
+    }).ready();
+    const second = await oidcDiscovery({
+      id: 'corp',
+      issuer: ISSUER,
+      scopes: ['openid', 'groups'],
+      tokenEndpointAuth: 'client_secret_basic',
+      fetch: issuer.fetch,
+      clock,
+    }).ready();
+    expect(second.provider.scopes).toEqual(['openid', 'groups']);
+    expect(second.provider.tokenEndpointAuth).toBe('client_secret_basic');
+    expect(first.provider.scopes).not.toEqual(['openid', 'groups']);
+    expect(second.provider.issuers).toEqual(first.provider.issuers);
+  });
+
+  test("an empty issuer's fix quotes the URL placeholder, so it pastes into a shell", async () => {
+    const discovery = oidcDiscovery({ id: 'corp', issuer: ' ', clock });
+    expect(() => discovery.assertConfigured()).toThrow(
+      expect.objectContaining({ fix: expect.stringContaining("='https://<the issuer URL>'") }),
+    );
+  });
+});

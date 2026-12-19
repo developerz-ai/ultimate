@@ -150,6 +150,22 @@ test('in-process events alone create no state directory; an embedded database do
   });
 });
 
+// The test run's own storage root is not the state directory: with an external database, nothing
+// that binding resolves lives in `.x/`, so an uncreatable one must not refuse the boot.
+test('an external database over the test storage root needs no state directory', () => {
+  withRoot((root) => {
+    const blocker = join(root, 'not-a-dir');
+    writeFileSync(blocker, '');
+    const services = resolveServices(root, {
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgres://db:5432/app',
+      ULTIMATE_TEST_STORAGE_ROOT: join(root, 'run-7'),
+      ULTIMATE_STATE_DIR: join(blocker, 'state'),
+    });
+    expect(services.storage.url).toBe(`file://${join(root, 'run-7')}`);
+  });
+});
+
 // A read-only root filesystem (the chart's `readOnlyRootFilesystem: true`) with DATABASE_URL set
 // and no S3_ENDPOINT died here on a bare EROFS/EACCES — every role, `ROLE=migrate` included —
 // before `startStorage`'s coded refusal could run. A path under a FILE fails the same way as root.

@@ -12,7 +12,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-z-index: a layer is a name on the one z ladder, so "above the dialog" means one thing.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // The NEGATIVE of a named layer is still a named layer — \`calc(-1 * #{tokens.z(raised)})\` puts a
 // decoration behind its own stacking context — so a \`-1 *\` beside a token is not a number.

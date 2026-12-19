@@ -14,6 +14,7 @@ import {
   splitAt,
   topLevel,
 } from './public-api-shape-words';
+import type { Binds } from './public-api-supertypes';
 import { narrowedParams } from './public-api-supertypes';
 
 /** A code as it read before a reviewed supertype (`public-api-supertypes.ts`) widened it. */
@@ -21,6 +22,8 @@ export interface NarrowedCode {
   readonly code: string;
   /** The narrower type names it took. */
   readonly of: readonly string[];
+  /** A method's: `code` without each optional tail, so a widening and a new tail pass together. */
+  readonly shorter?: readonly MemberCode[];
 }
 
 /** A local type's own record: its text's digest and, when it has one, its shape. */
@@ -259,29 +262,34 @@ export function shorterOf(
 }
 
 /** A method's `name ( … ) : R` with its reviewed supertypes narrowed; property syntax never. */
-function narrowedMethod(rest: readonly string[]): NarrowedCode | undefined {
+function narrowedMethod(rest: readonly string[], binds: Binds): NarrowedCode | undefined {
   let open = rest[1] === '?' ? 2 : 1;
   if (rest[open] === '<') open = closing(rest, open) + 1;
   const close = rest[open] === '(' ? closing(rest, open) : -1;
   if (close === -1) return undefined;
-  const narrowed = narrowedParams(splitAt(rest.slice(open + 1, close), ','));
+  const narrowed = narrowedParams(splitAt(rest.slice(open + 1, close), ','), binds);
   if (narrowed === undefined) return undefined;
   const kept = narrowed.params.flatMap((param, at) => (at === 0 ? param : [',', ...param]));
+  const member = [...rest.slice(0, open + 1), ...kept, ...rest.slice(close)];
+  const shorter = withoutOptionalTail(member);
   return {
-    code: memberOf([...rest.slice(0, open + 1), ...kept, ...rest.slice(close)])[1],
+    code: memberOf(member)[1],
     of: narrowed.of.filter((one): one is string => one !== undefined),
+    ...(shorter.length === 0 ? {} : { shorter }),
   };
 }
 
 /** Each single-signature METHOD of a body → its code with its reviewed supertypes narrowed. */
 export function narrowedOf(
   body: readonly string[],
+  binds: Binds,
 ): Readonly<Record<string, NarrowedCode>> | undefined {
+  if (binds.size === 0) return undefined;
   const seen = new Map<string, NarrowedCode | undefined>();
   for (const member of splitAt(body, ';')) {
     const [key] = memberOf(member);
     if (key.startsWith('#')) continue;
-    seen.set(key, seen.has(key) ? undefined : narrowedMethod(member));
+    seen.set(key, seen.has(key) ? undefined : narrowedMethod(member, binds));
   }
   const methods = [...seen].filter(
     (entry): entry is [string, NarrowedCode] => entry[1] !== undefined,

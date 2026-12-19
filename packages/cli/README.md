@@ -212,9 +212,9 @@ An exception to a shipped guard is an `allow` row in the same file, never a fork
 |---|---|
 | `glob` | required; app-root-relative path glob. A finding whose `at` file is inside it is dropped |
 | `why` | required; the reason the rule does not apply there |
-| `match` | optional; narrows the row to findings whose named source line, or cause, holds this text (an import specifier) |
+| `match` | optional; narrows the row to findings whose named source line holds this text as a whole token (an import specifier) — never the cause |
 
-Dropped findings are counted, never listed (`allowed: n` in `--json`). A row with no `glob`, no
+Dropped findings are counted, never listed (`allowed: n` on the `boundaries` step in `--json`, never `data.allowed`). A row with no `glob`, no
 `why`, an unknown key or a name that is no shipped guard is `X_GUARD_ALLOW_INVALID`; a `glob`
 matching no file in the app is `X_GUARD_ALLOW_STALE`. Both are red. Rows apply to shipped guards
 only — an app's own guard is the app's to edit. `x upgrade`'s `guard-fork-converge` codemod turns a

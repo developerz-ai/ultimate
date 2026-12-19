@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// motion-reduced: motion plays only for a reader who has not asked for less of it.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: \`@ultimat3/ui\`'s reset answers \`prefers-reduced-motion: reduce\` with 0.01ms durations,
 // enough for a cross-fade and NOT for three things — a moved box (its transform still lands), a
@@ -86,7 +86,7 @@ const ANIMATION_KEYWORDS = new Set([
 const TIMING = new Set([...ANIMATION_KEYWORDS, 'allow-discrete']);
 
 const MOTION_DECLARATION =
-  /(?<![\\w.$@#-])(animation|animation-name|animation-timeline|transition|transition-property)\\s*:\\s*([^;{}]*)([;{}])/gi;
+  /(?<![\\w.$@#-])(animation|animation-name|animation-timeline|transition|transition-property)\\s*:\\s*([^;{}]*)([;{}])/dgi;
 
 const spaces = (match: string): string => match.replaceAll(/[^\\n]/g, ' ');
 
@@ -102,7 +102,41 @@ export function blank(scss: string): string {
     .replaceAll(/#\\{[^{}]*\\}/g, spaces);
 }
 
-const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
+/** Index → 1-based line, by a binary search over the line starts: one pass per sheet, not per finding. */
+function lineIndex(text: string): (index: number) => number {
+  const starts = [0];
+  for (let at = text.indexOf('\\n'); at !== -1; at = text.indexOf('\\n', at + 1)) starts.push(at + 1);
+  return (index) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if ((starts[mid] ?? 0) <= index) low = mid;
+      else high = mid - 1;
+    }
+    return low + 1;
+  };
+}
+
+/**
+ * Whether a block prelude only plays for a reader who has not asked for less motion. A media query
+ * list is an OR: \`(no-preference), (min-width: 60rem)\` plays wide for a reduced-motion reader too.
+ */
+function awarePrelude(prelude: string): boolean {
+  if (!/^@media\\b/i.test(prelude)) return AWARE_PRELUDE.test(prelude);
+  const alternatives: string[] = [];
+  let current = '';
+  let depth = 0;
+  for (const ch of prelude.slice('@media'.length)) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    if (ch === ',' && depth === 0) {
+      alternatives.push(current);
+      current = '';
+    } else current += ch;
+  }
+  return [...alternatives, current].every((alternative) => AWARE_PRELUDE.test(alternative));
+}
 
 interface Block {
   readonly prelude: string;
@@ -127,7 +161,7 @@ function blocksOf(text: string): readonly Block[] {
         prelude,
         open: index,
         close: text.length,
-        aware: (parent?.aware ?? false) || AWARE_PRELUDE.test(prelude),
+        aware: (parent?.aware ?? false) || awarePrelude(prelude),
         keyframes,
       };
       blocks.push(block);
@@ -144,14 +178,27 @@ function blocksOf(text: string): readonly Block[] {
   return blocks;
 }
 
-/** The innermost block holding an index; blocks are in open order, so the last hit is it. */
-function blockAt(blocks: readonly Block[], index: number): Block | undefined {
-  let found: Block | undefined;
-  for (const block of blocks) {
-    if (block.open > index) break;
-    if (index < block.close) found = block;
-  }
-  return found;
+/**
+ * The innermost block holding an index, asked in rising index order: blocks and declarations are
+ * walked together, so a sheet of n rules costs n steps, never n per declaration.
+ */
+function blockSweep(blocks: readonly Block[]): (index: number) => Block | undefined {
+  const open: Block[] = [];
+  let next = 0;
+  return (index) => {
+    for (
+      let block = blocks[next];
+      block !== undefined && block.open <= index;
+      block = blocks[next]
+    ) {
+      // Blocks nest, so every one closed before this opens is on top of the stack.
+      while ((open.at(-1)?.close ?? Number.POSITIVE_INFINITY) < block.open) open.pop();
+      open.push(block);
+      next += 1;
+    }
+    while ((open.at(-1)?.close ?? Number.POSITIVE_INFINITY) <= index) open.pop();
+    return open.at(-1);
+  };
 }
 
 /** Keyframe name → whether it moves anything. A body with any non-STILL property moves. */
@@ -183,11 +230,18 @@ const withoutCalls = (value: string): string => {
 
 const IDENTIFIER = /^-?[a-z_][\\w-]*$/i;
 
-/** The keyframe names an \`animation\` / \`animation-name\` value applies. */
-function animationNames(value: string): readonly string[] {
-  return withoutCalls(value)
+/**
+ * The keyframe names an \`animation\` / \`animation-name\` value applies. \`raw\` is the same span
+ * before blanking: a quoted name (\`animation: "spin" 1s\`) is a name, and only it holds the text.
+ */
+function animationNames(value: string, raw: string): readonly string[] {
+  const quoted = [...value.matchAll(/'( *)'/g)].map((found) =>
+    raw.slice((found.index ?? 0) + 1, (found.index ?? 0) + 1 + (found[1] ?? '').length),
+  );
+  const bare = withoutCalls(value)
     .split(/[\\s,]+/)
     .filter((token) => IDENTIFIER.test(token) && !ANIMATION_KEYWORDS.has(token.toLowerCase()));
+  return [...quoted.filter((name) => name !== ''), ...bare];
 }
 
 /** The property each comma-separated part of a \`transition\` names (undefined: none named). */
@@ -213,8 +267,9 @@ export function unguardedMotion(files: readonly StyleFile[]): readonly Finding[]
     const text = blank(file.scss);
     const blocks = blocksOf(text);
     const local = keyframeMotion([file]);
+    const lineOf = lineIndex(text);
     const report = (index: number, what: string, why: string): void => {
-      const at = \`\${file.path}:\${lineOf(text, index)}\`;
+      const at = \`\${file.path}:\${lineOf(index)}\`;
       findings.push({
         code: CODE,
         cause: \`\${at} \${what} for every reader, including one whose OS asks for reduced motion — \${why}\`,
@@ -223,10 +278,16 @@ export function unguardedMotion(files: readonly StyleFile[]): readonly Finding[]
       });
     };
 
+    const parentAt = blockSweep(blocks);
     for (const block of blocks) {
       if (!/^@view-transition\\b/i.test(block.prelude)) continue;
-      const parent = blockAt(blocks, block.open - 1);
+      const parent = parentAt(block.open - 1);
       if (parent?.aware === true) continue;
+      // \`navigation\` starts at \`none\`: only a value other than it turns transitions on.
+      const navigation = /(?<![\\w-])navigation\\s*:\\s*([^;}]*)/i.exec(
+        text.slice(block.open + 1, block.close),
+      );
+      if (navigation === null || /^none$/i.test((navigation[1] ?? '').trim())) continue;
       report(
         block.open,
         'turns on cross-document view transitions',
@@ -234,9 +295,10 @@ export function unguardedMotion(files: readonly StyleFile[]): readonly Finding[]
       );
     }
 
+    const blockAt = blockSweep(blocks);
     for (const match of text.matchAll(MOTION_DECLARATION)) {
       if (match[3] === '{') continue; // \`.transition:hover {\` is a selector, not a declaration.
-      const block = blockAt(blocks, match.index);
+      const block = blockAt(match.index);
       if (block === undefined || block.aware || block.keyframes !== null) continue;
       const property = (match[1] ?? '').toLowerCase();
       const value = (match[2] ?? '').trim();
@@ -253,7 +315,8 @@ export function unguardedMotion(files: readonly StyleFile[]): readonly Finding[]
       }
 
       if (property === 'animation' || property === 'animation-name') {
-        const moving = animationNames(value).filter(
+        const [start, end] = match.indices?.[2] ?? [0, 0];
+        const moving = animationNames(match[2] ?? '', file.scss.slice(start, end)).filter(
           (name) => local.get(name) ?? known.get(name) ?? true,
         );
         if (moving.length === 0) continue;
@@ -281,7 +344,7 @@ export function unguardedMotion(files: readonly StyleFile[]): readonly Finding[]
 
 export const guard: Guard = {
   summary: 'motion plays only inside a prefers-reduced-motion: no-preference block',
-  // REPORT ONLY: findings are warnings on the \`boundaries\` step. Delete this line to enforce it.
+  // REPORT ONLY: warnings on the \`boundaries\` step; a shipped.json "error" row gates it.
   severity: 'warning',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');

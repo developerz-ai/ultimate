@@ -17,10 +17,11 @@ export type Surface =
 export function symbolsOf(texts: Readonly<Record<string, string>>): Record<string, ApiSymbol> {
   const out: Record<string, ApiSymbol> = {};
   for (const [name, text] of Object.entries(texts)) {
-    // `inherits` lines are the parents' text: shape only, so a parent's edit is never the child's.
+    // `inherits` lines are the parents' text, `binds` lines where a reviewed name is declared:
+    // shape only, so a parent's edit is never the child's and no lock entry moves with them.
     const own = text
       .split('\n')
-      .filter((line) => !line.startsWith('inherits '))
+      .filter((line) => !line.startsWith('inherits ') && !line.startsWith('binds '))
       .join('\n');
     out[name] = { hash: digest(own), shape: shapeOf(text) };
   }

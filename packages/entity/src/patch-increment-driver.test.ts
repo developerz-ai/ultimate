@@ -4,13 +4,17 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { selectRows } from './adapter';
+import { integer, text, uuid } from './columns';
 import { database } from './database';
 import { type DriverRepo, defineDriver } from './define-driver';
-import type { EntityCore } from './entity';
+import { entityUniqueViolation } from './driver-errors';
+import { type EntityCore, entity } from './entity';
+import { invariant } from './invariants';
 import { increment } from './patch-increment';
 import {
   asOrg,
   type CountedDb,
+  codeOf,
   counted,
   incrementCases,
   lockedCounted,
@@ -29,7 +33,11 @@ type Hook = (rows: Stored) => void;
  * A Map store whose `select` runs `afterRead` once it answered; with `checked`, it offers the
  * optional `updateChecked` compare-and-set too.
  */
-const mapStore = (afterRead: { hook: Hook | undefined }, checked: boolean) =>
+const mapStore = (
+  afterRead: { hook: Hook | undefined },
+  checked: boolean,
+  refuseWrite: (row: Readonly<Record<string, unknown>>) => boolean = () => false,
+) =>
   defineDriver({
     name: 'increment-map',
     capabilities: ['upsert'],
@@ -44,6 +52,10 @@ const mapStore = (afterRead: { hook: Hook | undefined }, checked: boolean) =>
           unknown
         >[];
       const set = (hit: readonly Record<string, unknown>[], patch: object) => {
+        // The store's own refusal part way — a row it will not take — as a full disk would.
+        if (hit.some((row) => refuseWrite({ ...row, ...patch }))) {
+          throw entityUniqueViolation(table, `${table.$table}_refused`);
+        }
         for (const row of hit) rows.set(keyOf(row), { ...row, ...patch });
         return hit.length;
       };
@@ -126,6 +138,100 @@ describe.each([true, false])(
       }
       expect(fired).toBe(true);
       expect((await asOrg(ORG_A, () => db.hooks.where({ id }).one()))?.failures).toBe(11);
+    });
+  },
+);
+
+/** A rule over two columns, only one of which the increment moves: a disabled endpoint counts nothing. */
+const gated = entity('patch_increment_gated', {
+  columns: {
+    id: uuid().primaryKey(),
+    state: text({ max: 10 }).default('active'),
+    failures: integer().default(0),
+  },
+  invariants: (c) => [
+    invariant(
+      'patch_increment_gated_disabled_counts_nothing',
+      c.satisfies((state, failures) => state === 'active' || failures === 0, ['state', 'failures']),
+    ),
+  ],
+});
+
+// With `updateChecked`, a per-row increment compares the WHOLE row as read, not the counter alone: a
+// concurrent writer moving any other column is a miss, re-read and re-judged.
+describe('unit · defineDriver · increment() · the whole row as read', () => {
+  const concurrent: { hook: Hook | undefined } = { hook: undefined };
+  const driver = mapStore(concurrent, true);
+  const db = database({ gated, hooks: counted }, { driver });
+  const once = (move: (row: Record<string, unknown>) => Record<string, unknown>, key: string) => {
+    let fired = false;
+    concurrent.hook = (rows) => {
+      if (fired) return;
+      const row = rows.get(key);
+      if (row === undefined) return;
+      fired = true;
+      rows.set(key, move(row));
+    };
+    return () => fired;
+  };
+
+  test('a row disabled between the read and the write is re-judged, and the increment refused', async () => {
+    const id = '00000000-0000-7000-8000-000000003101';
+    await db.gated.insert({ id });
+    const fired = once((row) => ({ ...row, state: 'disabled' }), JSON.stringify([id]));
+    try {
+      expect(await codeOf(db.gated.where({ id }).updateAll({ failures: increment(1) }))).toBe(
+        'X_INVARIANT_VIOLATED',
+      );
+    } finally {
+      concurrent.hook = undefined;
+    }
+    expect(fired()).toBe(true);
+    expect(await db.gated.where({ id }).one()).toMatchObject({ state: 'disabled', failures: 0 });
+  });
+
+  test('updateWhereReturning answers the stored row, a concurrent note included', async () => {
+    const id = '00000000-0000-7000-8000-000000003102';
+    await asOrg(ORG_A, () => db.hooks.insert({ id, orgId: ORG_A, label: 'note-race' }));
+    const fired = once((row) => ({ ...row, note: 'theirs' }), JSON.stringify([id]));
+    try {
+      const [row] = await asOrg(ORG_A, () =>
+        db.hooks.updateWhereReturning({ id }, { failures: increment(1) }),
+      );
+      expect(row).toMatchObject({ failures: 1, note: 'theirs' });
+    } finally {
+      concurrent.hook = undefined;
+    }
+    expect(fired()).toBe(true);
+  });
+});
+
+// Two rows, the second refused by the store after the first was written: neither stays counted, so
+// re-running the call counts each once — what Postgres's one statement gives.
+describe.each([true, false])(
+  'unit · defineDriver · increment() part way · updateChecked %p',
+  (checked) => {
+    const SECOND = '00000000-0000-7000-8000-000000003202';
+    const driver = mapStore({ hook: undefined }, checked, (row) => row['id'] === SECOND);
+    const db = database({ hooks: counted }, { driver });
+
+    test('a refusal on the second row writes the first one back', async () => {
+      const first = '00000000-0000-7000-8000-000000003201';
+      await asOrg(ORG_A, () =>
+        db.hooks.insertAll([
+          { id: first, orgId: ORG_A, label: 'first' },
+          { id: SECOND, orgId: ORG_A, label: 'second' },
+        ]),
+      );
+      expect(
+        await codeOf(
+          asOrg(ORG_A, () =>
+            db.hooks.where({ orgId: ORG_A }).updateAll({ failures: increment(1) }),
+          ),
+        ),
+      ).toBe('X_DB_UNIQUE_VIOLATION');
+      const rows = await asOrg(ORG_A, () => db.hooks.where({ orgId: ORG_A }).all());
+      expect(rows.map((row) => row.failures)).toEqual([0, 0]);
     });
   },
 );

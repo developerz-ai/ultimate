@@ -16,7 +16,7 @@ export const GUARDS_FIXES = {
     'x verify --only boundaries --json   # set its severity in guards/shipped.json, or generate an app guard under another name',
   // An allow row is an edit to one file, so the edit leads (`fix-sequence.ts`), then the step.
   X_GUARD_ALLOW_INVALID:
-    'edit guards/shipped.json — write the row as "allow": { "raw-colour": [{ "glob": "apps/web/legacy/**", "why": "vendored markup" }] }; then x verify --only boundaries --json',
+    'edit guards/shipped.json — repair the row the cause names in place: a glob that names an existing path, and a "why", e.g. "allow": { "raw-colour": [{ "glob": "apps/web/legacy/**", "why": "vendored markup" }] }; then x verify --only boundaries --json',
   X_GUARD_ALLOW_STALE:
     "edit guards/shipped.json — delete the allow row whose glob the cause names, or point that glob at the file's new path; then x verify --only boundaries --json",
 } as const satisfies Partial<Record<CliErrorCode, string>>;

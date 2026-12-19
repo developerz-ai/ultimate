@@ -95,13 +95,22 @@ function defaultEvent(delivery: SignedDelivery): ReceivedEvent<JsonValue> {
   };
 }
 
-export function standardWebhooks<P extends JsonValue = JsonValue>(
+/**
+ * A typed payload takes an `event` that builds it: the default mapping answers whatever JSON the
+ * sender signed, so without one the payload is `JsonValue` — never a `P` nothing checked.
+ */
+export function standardWebhooks(
+  options: StandardWebhooksOptions<JsonValue> & { readonly event?: undefined },
+): SchemeVerify<JsonValue>;
+export function standardWebhooks<P extends JsonValue>(
+  options: StandardWebhooksOptions<P> & { readonly event: DeliveryEvent<P> },
+): SchemeVerify<P>;
+export function standardWebhooks<P extends JsonValue>(
   options: StandardWebhooksOptions<P>,
-): SchemeVerify<P> {
+): SchemeVerify<P> | SchemeVerify<JsonValue> {
   const keys = schemeSecrets('standardWebhooks', options.secret).map(keyOf);
   const tolerance = schemeTolerance('standardWebhooks', options.toleranceSeconds);
-  // Without `event`, `P` is whatever JSON the sender signed: the default answers that JSON.
-  const event = (options.event ?? defaultEvent) as DeliveryEvent<P>;
+  const event: DeliveryEvent<P> | DeliveryEvent<JsonValue> = options.event ?? defaultEvent;
   const names = options.headerNames ?? SPEC_HEADERS;
 
   return async (inbound) => {

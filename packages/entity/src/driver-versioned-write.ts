@@ -1,7 +1,7 @@
-// Single responsibility: a `defineDriver` write whose values are per row — a versioned entity's
-// `v = stored + 1`, or an `increment(n)`'s `c = stored + n` — one store call per row, conditioned on
-// the compared columns as read. `update(id)`/`updateMany` name the version and compare-and-set on
-// it; a filtered write names none and, like Postgres's `set v = v + 1`, never answers stale.
+// Single responsibility: a `defineDriver` write whose values are per row (a version's `v + 1`, an
+// `increment(n)`'s `c + n`), one store call per row, conditioned on the version, or on an unversioned
+// row WHOLE through `updateChecked`. `update(id)`/`updateMany` compare-and-set on the version; a
+// filtered write names none and, like Postgres's `set v = v + 1`, never answers stale.
 
 import { driverError, SQLSTATE } from '@ultimat3/db';
 import { valueAt } from './cursor';
@@ -28,7 +28,8 @@ export interface VersionedWrite<Row> {
   readonly patch: object;
   /**
    * The properties each row's write is conditioned on, as read: the version (`versionOf(entity)`)
-   * when one is declared, else the columns the patch increments.
+   * when one is declared, else the columns the patch increments — and, over a store offering
+   * `updateChecked`, every stored value of the row, since a rule may read a column the patch leaves.
    */
   readonly lock: readonly string[];
   /** The rows the plan matched, as read, each with the row the patch made of it. */
@@ -102,12 +103,22 @@ export const versionedWrites = async <Row>(
       valueAt(row, lock[0] ?? ''),
       undefined,
     );
+  // Unversioned, the counter alone says nothing of a column a rule reads beside it, nor of the row
+  // `updateWhereReturning` answers: a store that can compare the whole row is asked to.
+  const { updateChecked } = raw;
+  const conditioned = async (read: Row, result: Row): Promise<number> => {
+    if (version || updateChecked === undefined) {
+      return raw.update({ plan: keyed(read, true), tx }, valuesOf(result), advance);
+    }
+    const filter = { plan: keyed(read, false), tx };
+    return (await updateChecked.call(raw, filter, [read], valuesOf(result), advance)) ? 1 : 0;
+  };
   let written = 0;
   for (const [at, first] of write.found.entries()) {
     let read = first;
     let result = write.results[at] as Row;
     for (let attempt = 0; ; attempt += 1) {
-      const count = await raw.update({ plan: keyed(read, true), tx }, valuesOf(result), advance);
+      const count = await conditioned(read, result);
       if (count > 0) {
         written += count;
         write.wrote?.(read, result);

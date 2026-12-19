@@ -1131,7 +1131,7 @@ export const vendorEvents = webhookReceiver({
 ### Signature schemes: `standardWebhooks()`, `hmacSignature()`
 
 Each returns a `verify` (`SchemeVerify`): the mac checked in constant time under every secret of a
-rotation list, then the window (so `X_WEBHOOK_SIGNATURE_STALE` always means authentic and old),
+rotation list, then the window (so `X_WEBHOOK_SIGNATURE_STALE` always means authentic, timestamped outside the allowed clock skew — too old or too far ahead),
 then YOUR `event` mapping of the `SignedDelivery` (`bytes`, strict-UTF-8 `text`, `json`,
 `timestampSeconds`, `id`) to `{ eventId, orgId?, topic?, payload }`. A bad signature is
 `X_WEBHOOK_SIGNATURE_INVALID` (401); a secret that cannot key a mac is `X_CONFIG_INVALID` where the
@@ -1176,7 +1176,7 @@ export const githubVerify = (inbound: WebhookInbound) =>
 |---|---|
 | `header`, `algorithm` (`sha1`/`sha256`), `encoding` (`hex`/`base64`), `prefix?` | where the mac is and how it is written; the prefix is compared, never stripped |
 | `timestampHeader?`, `toleranceSeconds?` (300) | a signed unix-seconds timestamp and its window, both directions; a tolerance with no timestamp header is `X_CONFIG_INVALID` |
-| `signedContent?({ timestamp, bytes })` | what the mac covers when a timestamp is signed — default `<timestamp>.<body>`; Slack is `` [`v0:${timestamp}:`, bytes] ``. It must contain the timestamp (probed when the helper is called): one left out is `X_CONFIG_INVALID`, since an unsigned timestamp lets a captured delivery replay under any fresh one |
+| `signedFrame?: { before?, between? }` | what the mac covers when a timestamp is signed: `<before><timestamp><between><body>`, default `{ before: '', between: '.' }`; Slack is `{ before: 'v0:', between: ':' }`. Framing, never a callback: the verifier places the timestamp itself, so no declaration leaves it out of the mac. Without `timestampHeader`: `X_CONFIG_INVALID` |
 
 Only the symmetric `v1` of Standard Webhooks is read; asymmetric `v2a` is not shipped. A Svix sender
 writes `svix-*` headers: `standardWebhooks({ secret, headerNames: { id: 'svix-id', timestamp:
@@ -1189,12 +1189,12 @@ window is held to the millisecond; `toleranceSeconds` may be fractional.
 for a fleet: `x_webhook_attempts` (one row per attempt) and `x_webhook_endpoints` (the consecutive
 failure count, in one upsert with the attempt row, and the disable verdict, first reason kept).
 The mechanism's disable is conditional on the count (`disable(id, reason, { atLeast })`): an
-`enable(id)` landing while a failing attempt was in flight is never undone, and that attempt is a
+`enable(id, { tenant })` landing while a failing attempt was in flight is never undone, and that attempt is a
 retried failure rather than `X_WEBHOOK_ENDPOINT_DISABLED`. An app ledger honours `atLeast` the same
 way, in the same write as its verdict.
 Retention is yours: call `ledger.prune(olderThanMs)` from a `task()` at your window — the count lives
-on the endpoint row, so pruning never lowers it. `ledger.enable(endpointId)` re-enables a repaired
-endpoint.
+on the endpoint row, so pruning never lowers it. `ledger.enable(endpointId, { tenant })` re-enables a repaired
+endpoint — the tenant it was delivered under, `tenant: undefined` for a `tenant: 'none'` one.
 
 A factory built over it names its shapes from here, never re-derived: `WebhookInbound` (what
 `verify` is handed), `ReceivedEvent` / `ReceivedEventFacts` (the recorded event), and
@@ -1867,7 +1867,7 @@ const quote = await withLimiter(vendorApi, () => vendor.quote(input), { caller: 
 |---|---|
 | the same gate `job({ limiter })` runs its body in (`limiterGateFor`), over the installed driver's `LeaseStore` | one implementation, one budget: a call and a job count against the same rows |
 | every call is a START: it spends the rate, inside a resumed job run too | re-entry belongs to a job run; a call inside one is a fresh vendor call |
-| inside code already holding the SAME limiter — its `job({ limiter })` body, an outer `withLimiter` — the held admission is reused: no second slot, no second rate stamp — by ONE nested call at a time; a parallel sibling (`Promise.all`) WAITS its turn on it, in call order, and runs once the one before settles | a second slot would refuse its own holder at `concurrency: 1`, and `X_RATE_LIMITED` defers uncounted: the run would never run nor dead-letter, and a sibling's vendor call re-ran on every retry. Lent to one at a time, a fan-out cannot run N vendor calls under one slot |
+| inside code already holding the SAME limiter — its `job({ limiter })` body, an outer `withLimiter` — the held admission is reused: no second slot, no second rate stamp — by ONE nested call at a time; a parallel sibling (`Promise.all`) WAITS its turn on it, in call order, and runs once the one before settles. The holder settles after every borrow it accepted (a `Promise.all` that failed fast still holds the slot for its running sibling); a borrow whose wait would close a cycle across two held limiters is admitted afresh | a second slot would refuse its own holder at `concurrency: 1`, and `X_RATE_LIMITED` defers uncounted: the run would never run nor dead-letter, and a sibling's vendor call re-ran on every retry. Lent to one at a time, a fan-out cannot run N vendor calls under one slot |
 | over budget: `X_RATE_LIMITED`, `meta.retryAfterSeconds`, `fn` never ran — no wait on the fleet | the caller decides what "later" means; a job that should wait is a `job({ limiter })` |
 | no lease store (or no driver): `X_JOB_CONCURRENCY_UNENFORCEABLE` | a per-process budget is spent once per replica |
 

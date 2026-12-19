@@ -60,4 +60,27 @@ describe('unit · shipped guard · image-excluded-import', () => {
     });
     expect([...report.findings, ...report.warnings]).toEqual([]);
   });
+
+  test('exact keys beat wildcards, every paths target is tried, a shipped shape resolves', async () => {
+    const report = await shippedGuardReport('image-excluded-import', {
+      ...IMAGE,
+      'packages/db/package.json': JSON.stringify({
+        name: '@app/db',
+        exports: { './*': './src/public/*.ts', './testing': './src/testing.ts' },
+      }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { paths: { '@app/tool': ['./missing', './scripts/tool'] } },
+      }),
+      'apps/web/app/a.ts': "import { fake } from '@app/db/testing';\n",
+      'apps/web/app/b.ts': "import { tool } from '@app/tool';\n",
+      'packages/web/src/c.ts': "import { x } from './testing';\n",
+      'packages/web/src/testing.ts': 'export const x = 1;\n',
+      'packages/web/src/testing/index.ts': 'export const x = 1;\n',
+      'docker/Dockerfile.dockerignore': `${IMAGE['docker/Dockerfile.dockerignore']}packages/web/src/testing.ts\n`,
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([
+      'apps/web/app/a.ts:1',
+      'apps/web/app/b.ts:1',
+    ]);
+  });
 });

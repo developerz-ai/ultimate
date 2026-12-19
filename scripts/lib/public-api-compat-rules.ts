@@ -68,7 +68,7 @@ export function members(
       // A method whose recorded code is its current one minus optional trailing parameters: every
       // call still compiles, and an implementation taking fewer parameters still assigns.
       const reviewed = own(narrowed, name);
-      if (reviewed?.code === was) {
+      if (reviewed !== undefined && (reviewed.code === was || reviewed.shorter?.includes(was))) {
         // A method's parameters are bivariant: an implementation still typed the narrower assigns.
         grown.push(`\`${name}\` takes a reviewed supertype where it took ${quoted(reviewed.of)}`);
         continue;

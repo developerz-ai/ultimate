@@ -277,6 +277,10 @@ const width = (step: StepResult): string => {
   return `  ${step.workers === 1 ? msg('cli.verify.serial') : msg('cli.verify.workers', { workers: step.workers })}`;
 };
 
+/** `boundaries`' allow count, 0 included: said on the terminal line as `--json` carries it. */
+const allowed = (step: StepResult): string =>
+  step.allowed === undefined ? '' : `  ${msg('cli.verify.allowed', { count: step.allowed })}`;
+
 /**
  * Why a step is a dash, when the step itself can say. `- roadmap` is "there is nothing here to
  * check"; a step that spawned a suite and executed none of it is a different state, which is what
@@ -304,7 +308,7 @@ export function renderHuman(
   const out: string[] = [];
   for (const step of result.steps ?? []) {
     out.push(
-      `  ${mark(step)} ${step.name.padEnd(18)} ${step.durationMs}ms${width(step)}${why(step)}`,
+      `  ${mark(step)} ${step.name.padEnd(18)} ${step.durationMs}ms${width(step)}${allowed(step)}${why(step)}`,
     );
     for (const finding of findingsForReader(step.findings, reader)) {
       out.push(renderFinding({ ...finding, cause: causeWithCount(finding) }, '      '));

@@ -51,6 +51,12 @@ export interface OidcLoginOptions {
   /** Default `['openid', 'email', 'profile']`. */
   readonly scopes?: readonly string[] | undefined;
   /**
+   * How a confidential client proves itself at the token endpoint. Default `client_secret_post`;
+   * `client_secret_basic` for an issuer that accepts the secret only in the `Authorization` header.
+   * A public client (no secret) is always `none`.
+   */
+  readonly tokenEndpointAuth?: Exclude<TokenEndpointAuth, 'none'> | undefined;
+  /**
    * The callback's path pattern, one whole `:provider` segment — the `redirect_uri` the issuer
    * holds. Default `/auth/sso/:provider/callback`. `callback.path` is it with the id filled in.
    */
@@ -89,7 +95,9 @@ function credentialsOf(options: OidcLoginOptions): OAuthClientCredentials | unde
   const isPublic = options.clientSecret === undefined || options.clientSecret === '';
   // Stated on the credentials, never left to the registered provider: an id discovered earlier in
   // this process keeps the method it was registered with, and this call's client is this call's.
-  const tokenEndpointAuth: TokenEndpointAuth = isPublic ? 'none' : 'client_secret_post';
+  const tokenEndpointAuth: TokenEndpointAuth = isPublic
+    ? 'none'
+    : (options.tokenEndpointAuth ?? 'client_secret_post');
   return {
     clientId: options.clientId,
     clientSecret: options.clientSecret ?? '',
@@ -116,13 +124,19 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
   });
   const { toActor } = options;
 
-  let legs: OAuthLoginRoutes | undefined;
-  const routes = async (): Promise<OAuthLoginRoutes> => {
+  // One build shared by every concurrent first request, so a lazy `auth` is asked once; a failed
+  // build is forgotten, and the next request tries again.
+  let legs: Promise<OAuthLoginRoutes> | undefined;
+  const routes = (): Promise<OAuthLoginRoutes> => {
+    legs ??= build().catch((error: unknown) => {
+      legs = undefined;
+      throw error;
+    });
+    return legs;
+  };
+  const build = async (): Promise<OAuthLoginRoutes> => {
     const { keys } = await discovery.ready();
-    if (legs !== undefined) return legs;
     const base = typeof auth === 'function' ? await auth() : auth;
-    // Asked again after the await: two first requests must share one pair of legs.
-    if (legs !== undefined) return legs;
     // Calling `oidcLogin` IS enabling this provider: `defineAuth({ providers })` need not repeat it.
     // Descriptors, never a spread: `limiter`, `orgLimiter` and `totpReplay` are getters the boot
     // fills after this may have run, and a spread would keep this process's memory ones for life.
@@ -134,7 +148,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
             providers: { value: Object.freeze([...base.providers, id]), enumerable: true },
           }),
         );
-    legs = oauthLogin(enabled, {
+    return oauthLogin(enabled, {
       credentials,
       scopes: options.scopes,
       callbackPath: back.pattern,
@@ -155,7 +169,6 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
               toActor(context.idTokenClaims ?? {}, Object.freeze({ ...context, profile })),
           }),
     });
-    return legs;
   };
 
   const leg = (which: 'start' | 'callback', path: string): AuthRouteDescriptor => {

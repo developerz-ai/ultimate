@@ -53,9 +53,13 @@ describe('unit · a module name says where it runs', () => {
       const source = await Bun.file(join(DIR, file)).text();
       for (const match of source.matchAll(/from '\.\/([\w-]+)'/g)) typeNamed.add(`${match[1]}.ts`);
       // And one a production module loads LAZILY (`await import('./runtime-queue-pool')`): still
-      // production's, kept off the boot graph only until the boot needs it.
-      for (const match of source.matchAll(/import\('\.\/([\w-]+)'\)/g)) {
-        typeNamed.add(`${match[1]}.ts`);
+      // production's, kept off the boot graph only until the boot needs it. Read by the
+      // transpiler, never the text: a commented-out import is no dependency.
+      const loader = file.endsWith('x') ? 'tsx' : 'ts';
+      for (const entry of new Bun.Transpiler({ loader }).scanImports(source)) {
+        if (entry.kind === 'dynamic-import' && entry.path.startsWith('./')) {
+          typeNamed.add(`${entry.path.slice(2)}.ts`);
+        }
       }
     }
     const stray = (await named(/^(role|runtime)-/)).filter(

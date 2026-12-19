@@ -11,7 +11,8 @@ import {
   postgresMeterStore,
   requestDeadlineMs,
 } from '@ultimat3/action';
-import { logger, renderThrowable } from '@ultimat3/core';
+import type { AppConfig } from '@ultimat3/core';
+import { logger, renderThrowable, resolveRole } from '@ultimat3/core';
 import type { PgliteClient, PoolProfile, PostgresClient } from '@ultimat3/db';
 import {
   baseClient,
@@ -48,6 +49,21 @@ import { attachReplica, type ReplicaEnv, replicaUrlFor } from './runtime-replica
 
 /** Both embedded and external clients boot lazily and close explicitly. */
 export type DevDbClient = PgliteClient | PostgresClient;
+
+/**
+ * The worker's pool from its job slots, read where the config is: sized beside them it was 4 = 4
+ * in production, and every busy slot starved the worker's own announce (#101). `undefined` for
+ * every other role — `startDb`'s own `DATABASE_POOL_MAX` profile — and the sizing module is
+ * imported only past the role check: `ROLE=migrate` boots this file too and sizes no worker
+ * (axiom 6), as `runtime-jobs-retry.ts` already holds.
+ */
+export async function workerBootPool(
+  env: ReplicaEnv,
+  config: AppConfig | undefined,
+): Promise<Partial<PoolProfile> | undefined> {
+  if (resolveRole({ env }) !== 'worker') return undefined;
+  return (await import('./runtime-queue-pool')).bootPoolProfile(env, config);
+}
 
 /** The primary this boot owns, plus the standby pool it opened — `stop()` closes both. */
 interface StartedDb {
@@ -369,11 +385,7 @@ export async function startQueue(
   // framework's `max_attempts` while the worker retried by the app's (`jobs.maxAttempts`).
   const config = await loadAppConfig(services.root);
   installJobsRetry(config);
-  // The worker's pool from its job slots, here where the config is read: sized beside them it
-  // was 4 = 4 in production, and every busy slot starved the worker's own announce (#101).
-  // Behind `await import()`: `ROLE=migrate` boots this file too and sizes no worker (axiom 6).
-  const { bootPoolProfile } = await import('./runtime-queue-pool');
-  const pool = bootPoolProfile(env, config);
+  const pool = await workerBootPool(env, config);
   const { client: db, replica } = startDb(
     services,
     env,

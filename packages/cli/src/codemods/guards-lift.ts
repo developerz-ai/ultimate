@@ -34,7 +34,7 @@ async function dropWarningRows(
 }
 
 /** Whether a companion test is one a release wrote, so it holds no case of the app's. */
-function shippedTest(name: string, test: string): boolean {
+export function shippedTest(name: string, test: string): boolean {
   if (sameText(test, shippedGuardTest(name) ?? '')) return true;
   // Hashes of public template text, never a secret: a set lookup is the right comparison.
   const known = Object.hasOwn(RELEASED_GUARD_TEST_FORMS, name)
@@ -48,7 +48,7 @@ function shippedTest(name: string, test: string): boolean {
  * Every app source besides the guard's own companions that imports `guards/<name>`.
  * Root scripts and tests can use the guard just like workspace source does.
  */
-async function importersOf(
+export async function importersOf(
   app: CodemodApp,
   name: string,
   aliases: Awaited<ReturnType<typeof guardAliases>>['aliases'],

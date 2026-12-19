@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "5658f2d1df0f2c8ee09f07ca2dd523135b8c560a072344aab8a52767ddfe33ac",
+  "buildId": "18fe6fbb1b1f404aa8c333688a4ec1c9202a6ca89f9cbdae7d2c5f9e289fc82a",
   "tiers": {
     "0": [
       "core",
@@ -4622,9 +4622,19 @@
       "at": "scripts/pr-ready-verdict.ts"
     },
     {
+      "code": "X_PR_THREADS_GH_FAILED",
+      "owner": "scripts",
+      "at": "scripts/pr-threads.ts"
+    },
+    {
       "code": "X_PR_THREADS_OPEN",
       "owner": "scripts",
       "at": "scripts/pr-ready-verdict.ts"
+    },
+    {
+      "code": "X_PR_THREADS_TSV_INVALID",
+      "owner": "scripts",
+      "at": "scripts/pr-threads-plan.ts"
     },
     {
       "code": "X_PR_UNMERGEABLE",

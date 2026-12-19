@@ -13,7 +13,7 @@
 - `serveApp({ role })` passes the resolved `ROLE` to the app.
 - Test files that reach a database get a 20 s default deadline in every file; before, a preload `setDefaultTimeout` reached only the first file on Bun 1.4.5. Each run's storage folder (`ULTIMATE_TEST_STORAGE_ROOT`) is removed after the run, and the built-in storage disk writes there under test.
 - `pr-ready` reads every review, not the last 100, and counts an unreported required status as unfinished.
-- **Two apps on one NATS account no longer receive each other's change feed.** Every framework subject on NATS (change feed, channels, device claims, `x.cache.invalidate`) names its app (`x.app.<app>.…`), and presence keys start with it. A rolling deploy bridges old and new nodes through 32.x (`NATS_LEGACY_SUBJECTS`, default on).
+- **Two apps on one NATS account no longer receive each other's change feed.** Every framework subject on NATS (change feed, channels, device claims, `x.cache.invalidate`) names its app (`x.app.<app>.…`), and presence keys start with it. A rolling deploy bridges old and new nodes through 32.x (`NATS_LEGACY_SUBJECTS`, default on). While the bridge is on, a node still on 32.0.x keeps hearing the bare subjects, so the isolation holds only once every app on the account runs 32.1.0 and sets `NATS_LEGACY_SUBJECTS=0`.
 - A NATS client whose parser loses the protocol framing reconnects at once, logging one coded line with no payload bytes, instead of sitting unread until the next ping (up to 20 s).
 - The shipped `state-colour` guard no longer loops forever on a Sass sheet with a nested interpolation (`#{t.role('c-#{$n}')}`) or an unclosed quote. It hung the `boundaries` step at 100% CPU with no heartbeat (#1775).
 - `withLimiter` siblings inside a job that holds the same limiter wait their turn instead of being refused: a `Promise.all` of two calls no longer defers the run forever, re-running the first call each time.
@@ -25,3 +25,6 @@
 - `x g` refuses an `app.config.ts` whose import cannot resolve with `X_APP_IMPORT_UNRESOLVED` and its fix, never a raw stack.
 - Framework source typechecks under `@types/bun` 1.5.0 as well as 1.4.x: the Bun plugin callbacks name `OnLoadArgs`/`OnResolveArgs`, and a killed `icacls` run's `exitCode` is `null`. Before, every app that installed 1.5.0 (2026-12-19) failed `typecheck` on `@ultimat3/*` source. `x new` now pins `@types/bun` exactly to the version the framework is gated on.
 - A second database laid in one process (`x db reset` twice, a test rerun) no longer fails on a missing `.x/`.
+- `scripts/pr-ready.ts` reads every review-thread page (a PR over 100 threads gets a verdict), counts a bot only by its approval on the head commit, holds a required check that never reported, and asks GitHub whether the PR is mergeable.
+- `x verify`'s unsharded `live`/`job`/`e2e` run only the files discovery kept, so a git-ignored test no longer runs.
+- The public-API check keeps what a declared break shipped, matches a renamed type by its declaration site, and lists a change compatible with the release that the lock never recorded.

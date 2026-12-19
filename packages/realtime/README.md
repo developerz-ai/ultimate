@@ -958,21 +958,24 @@ made it — a key already queued collapses as always, and nothing queued is ever
 - **Every subject and presence key on NATS names its app** (`bus-subject.ts`): `NatsTransport`
   publishes `x.app.<app>.<subject>` and hands a handler back `<subject>`; a presence key is
   `<app>.<room>.<member>`. `<app>` is `NatsTransportOptions.app` / `selectTransport(env, { app })`,
-  else the installed service name, fixed at first use. `legacySubjects` (default on through 32.x;
+  else the installed service name, fixed at first use, each byte outside `[A-Za-z0-9_-]` escaped as
+  `=XX` so distinct names stay distinct (`busNamespace`). `legacySubjects` (default on through 32.x;
   `NATS_LEGACY_SUBJECTS=0` turns it off, `legacySubjectsFromEnv`) bridges a rolling deploy: each
   publish also goes out bare, marked with the app twice — the `X-Ultimate-App` header and an
   `x-ultimate-app` key in its JSON payload (`bus-subject.ts`), so a client that drops headers
-  delivers no duplicate — and each subscription also hears the bare subject and keeps only an
-  unmarked message. A bare copy the server refuses is reported (`onError`), never a rejected
+  delivers no duplicate; a payload that is neither JSON object nor array is not bridged — and each
+  subscription also hears the bare subject and keeps only an unmarked message outside `x.app.`
+  (`bus-subject.ts`). A bare copy the server refuses is reported (`onError`), never a rejected
   publish: the scoped copy already went out. While the bridge is on, the boot warns once
   (`ultimate bus bridges legacy subjects`). Table and rollout:
   [`wiki/Realtime.md`](../../wiki/Realtime.md#two-apps-on-one-nats-account).
 - **Isolation: the namespace prevents accidental crosstalk only — it is not an authorization
   boundary.** Any client holding the account's credentials may publish or subscribe to
   `x.app.<other-app>.>` and read or write another app's presence keys. Against such a client, give
-  each app its own NATS account, or per-app subject permissions: `publish` and `subscribe` allowed
-  on `x.app.<app>.>` only, plus the KV bucket's own subjects (`$KV.<bucket>.>`, `$JS.API.>` as the
-  bucket needs). And while the legacy bridge is on, the bare subjects cross apps by design.
+  each app its own NATS account, or per-app subject permissions over a bucket per app
+  (`NATS_KV_BUCKET`; the shared default holds every app's keys): `publish` and `subscribe` allowed
+  on `x.app.<app>.>` only, plus that bucket's own subjects and JetStream calls (wiki). And while the
+  legacy bridge is on, the bare subjects cross apps sharing an account by design.
 - **A reader that dies on a byte it cannot frame reconnects at once** (`nats-reader-watch.ts`):
   nats@2.29.3 ends its reader loop on a parser throw and leaves the socket open until the ping
   gives up on it; the watch wraps the parser per dial and calls `reconnect()`.
@@ -1015,7 +1018,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   during the drop never arrived. `InProcessTransport` has no connection to lose and never calls it. The bucket needs
   nats-server ≥ 2.11 (batch direct get, per-message TTL); an older one is `X_TRANSPORT_PROTOCOL` on
   the first dial, never a retry loop, because no amount of reconnecting makes a server newer.
-- **A NATS connection is named `ultimate/<app>/<role>/<host>`** (`natsConnectionName()`, read at
+- **A NATS connection is named `ultimate/<app>/<role>/<host>/<pid>`** (`natsConnectionName()`, read at
   each dial): the app is the installed service name (`serviceResource()`), the role `ROLE` (`web`
   unset), the host the pod's. It is what `nats server report connections` and a server's "Slow
   Consumer" line print; `new NatsTransport({ name })` overrides it. Until 2026-12 every connection
@@ -1027,10 +1030,12 @@ made it — a key already queued collapses as always, and nothing queued is ever
   the library's reconnect budget — the client given up on, the transport's own re-dials — is said
   at `outageLevel` (`error` on `sync` and the replicator). A drop while the event loop's p99 lag
   over the last 10 s (`loopLagWindow`: `@ultimat3/core`'s `process.event_loop_lag` events, heard
-  while the transport is open; a stall still in progress counts) is over `DROP_LAG_WARN_MS` (1 s) also writes `nats
-  transport dropped under event-loop lag` `{ eventLoopLagMs, thresholdMs }`: a blocked loop stops
-  reading its socket, and the server drops the client as a slow consumer — the app's stall, not
-  the bus's. The port's `onDisconnect` carries the drop apart from `onError`.
+  while the transport is open; a stall still in progress counts, so it can fire with a p99 of 0
+  when the socket callback beats an overdue sample) is over `DROP_LAG_WARN_MS` (1 s) also writes
+  `nats transport dropped under event-loop lag` `{ eventLoopLagMs, thresholdMs }`. A correlation,
+  not proof: a network drop during a stall writes it too. The server's `Slow Consumer` line for
+  the connection confirms the loop stopped reading its socket — the app's stall, not the bus's.
+  The port's `onDisconnect` carries the drop apart from `onError`.
 - **The lsn is `<commit position><row position in the transaction>`, 24 hex characters.** Neither
   half works alone: every row of one transaction shares a commit lsn, and logical decoding emits
   *transactions* in commit order, so per-record WAL positions are not monotonic across them. The

@@ -15,22 +15,29 @@ describe.skipIf(url === undefined)('live · postgres · a worker pool grown at s
       role: 'worker',
       profile: { max: 2, acquireTimeoutMs: 2_000 },
     });
+    // Every pin taken is released whatever fails, so a broken assertion cannot leave close()
+    // waiting on it until the drain deadline.
+    const taken: { release(): void }[] = [];
     try {
       const held = await client.reserve();
+      taken.push(held);
       await held.execute(sql`begin`);
       expect(client.grow(4)).toBe(true);
       // The old pool drains: the pinned transaction is still answered, and commits.
       expect(await held.one<{ n: number }>(sql`select 1::int as n`)).toEqual({ n: 1 });
       await held.execute(sql`commit`);
-      held.release();
+      taken.pop()?.release();
 
-      const pins = await Promise.all([1, 2, 3, 4].map(() => client.reserve()));
+      const reserved = await Promise.allSettled([1, 2, 3, 4].map(() => client.reserve()));
+      const pins = reserved.flatMap((one) => (one.status === 'fulfilled' ? [one.value] : []));
+      taken.push(...pins);
+      expect(pins).toHaveLength(4);
       const answers = await Promise.all(
         pins.map((pin) => pin.one<{ n: number }>(sql`select 2::int as n`)),
       );
       expect(answers).toEqual([{ n: 2 }, { n: 2 }, { n: 2 }, { n: 2 }]);
-      for (const pin of pins) pin.release();
     } finally {
+      for (const pin of taken) pin.release();
       await client.close();
     }
   });

@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// dialog-light-dismiss: every modal closes on a click outside it and on Esc.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Two halves of one promise:
 //   1. A raw \`<dialog>\` in a rendered \`.tsx\` carries \`closedby="any"\`: the browser then closes it
@@ -58,6 +58,18 @@ const ZERO = /^0(?:px|rem|em)?(?:\\s+0(?:px|rem|em)?){0,3}$/;
 
 ${TS_BLANK_SOURCE}
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
+
+/**
+ * Whether \`source\` holds a real comment between \`from\` and \`to\`: a \`//\` or \`/*\` that
+ * \`blankScript\` blanked, so the \`//\` inside \`data-help="https://…"\` is no reason.
+ */
+function commented(source: string, blanked: string, from: number, to: number): boolean {
+  for (const marker of source.slice(from, to).matchAll(/\\/\\/|\\/\\*/g)) {
+    const at = from + marker.index;
+    if (blanked[at] !== source[at]) return true;
+  }
+  return false;
+}
 
 interface Tag {
   readonly name: string;
@@ -133,29 +145,62 @@ export function moduleImports(source: string): ReadonlyMap<string, string> {
   return out;
 }
 
-/** The declarations of \`.name\`'s own rules — nested blocks (\`&[open]\`, a media query) removed. */
-export function ownDeclarations(scss: string, name: string): string {
+/** One rule body of \`.name\` and where it starts in the sheet, so a finding names its line. */
+interface DeclarationSpan {
+  readonly text: string;
+  readonly offset: number;
+}
+
+/**
+ * The declarations of \`.name\`'s own rules — nested blocks (\`&[open]\`, a media query) blanked to
+ * a \`;\` and spaces, so every offset into a span is still an offset into the sheet.
+ */
+export function ownDeclarationSpans(scss: string, name: string): readonly DeclarationSpan[] {
   const text = blankScript(scss);
   const selector = new RegExp(\`(?:^|[\\\\s,}])\\\\.\${name}(?![\\\\w-])\\\\s*\\\\{\`, 'g');
-  let out = '';
+  const spans: DeclarationSpan[] = [];
   for (const match of text.matchAll(selector)) {
-    const body = groupAt(text, match.index + match[0].length - 1);
+    const open = match.index + match[0].length - 1;
+    const body = groupAt(text, open);
     if (body === undefined) continue;
     // Nested rules out, innermost first: what stays is this rule's own declarations.
     let flat = body;
     for (let pass = 0; pass < 20 && /\\{[^{}]*\\}/.test(flat); pass += 1) {
-      flat = flat.replaceAll(/[^;{}]*\\{[^{}]*\\}/g, ';');
+      flat = flat.replaceAll(
+        /[^;{}]*\\{[^{}]*\\}/g,
+        (nested) => \`;\${nested.slice(1).replaceAll(/[^\\n]/g, ' ')}\`,
+      );
     }
-    out += \`\${flat};\`;
+    spans.push({ text: flat, offset: open + 1 });
   }
-  return out;
+  return spans;
+}
+
+/** A non-zero \`padding\` (or a side of it) and its offset in \`declarations\`, or \`undefined\`. */
+function paddingIn(
+  declarations: string,
+): { readonly text: string; readonly index: number } | undefined {
+  for (const match of declarations.matchAll(/(?:^|[;\\s])(padding(?:-[\\w-]+)?)\\s*:\\s*([^;]+)/g)) {
+    const value = (match[2] ?? '').trim();
+    const index = match.index + match[0].indexOf(match[1] ?? '');
+    if (!ZERO.test(value)) return { text: \`\${match[1]}: \${value}\`, index };
+  }
+  return undefined;
 }
 
 /** A non-zero \`padding\` (or a side of it) among a rule's own declarations, or \`undefined\`. */
-export function paddingOf(declarations: string): string | undefined {
-  for (const match of declarations.matchAll(/(?:^|[;\\s])(padding(?:-[\\w-]+)?)\\s*:\\s*([^;]+)/g)) {
-    const value = (match[2] ?? '').trim();
-    if (!ZERO.test(value)) return \`\${match[1]}: \${value}\`;
+export const paddingOf = (declarations: string): string | undefined =>
+  paddingIn(declarations)?.text;
+
+/** The first non-zero padding of \`.name\` and the sheet line it is declared on. */
+function paddingAt(
+  scss: string,
+  name: string,
+): { readonly text: string; readonly line: number } | undefined {
+  for (const span of ownDeclarationSpans(scss, name)) {
+    const found = paddingIn(span.text);
+    if (found === undefined) continue;
+    return { text: found.text, line: lineOf(scss, span.offset + found.index) };
   }
   return undefined;
 }
@@ -170,8 +215,7 @@ export function dialogsWithoutLightDismiss(input: DialogFindingsInput): readonly
       if (tag.name !== 'dialog') continue;
       const at = \`\${file.path}:\${lineOf(text, tag.index)}\`;
       if (EXPLICIT.test(tag.attrs)) {
-        const before = file.source.slice(Math.max(0, tag.index - REASON_WINDOW), tag.index);
-        if (!/\\/\\/|\\/\\*/.test(before + file.source.slice(tag.index, tag.end))) {
+        if (!commented(file.source, text, Math.max(0, tag.index - REASON_WINDOW), tag.end)) {
           findings.push({
             code: CODE,
             cause: \`\${at} opts out with data-dismiss="explicit" and says nothing about why — an unexplained opt-out is how light dismiss quietly stops being the rule\`,
@@ -193,13 +237,14 @@ export function dialogsWithoutLightDismiss(input: DialogFindingsInput): readonly
       const sheetPath = resolveSheet(file.path, specifier);
       const sheet = input.sheets.get(sheetPath);
       if (sheet === undefined) continue;
-      const padding = paddingOf(ownDeclarations(sheet, klass[2] ?? ''));
+      const padding = paddingAt(sheet, klass[2] ?? '');
       if (padding === undefined) continue;
+      const declared = \`\${sheetPath}:\${padding.line}\`;
       findings.push({
         code: CODE,
-        cause: \`\${sheetPath} gives the dialog class .\${klass[2]} (\${at}) \\\`\${padding}\\\` — a backdrop-click fallback reads a click whose target is the dialog itself as outside, so the padded strip inside it closes the dialog under the reader's pointer\`,
-        fix: \`set padding: 0 on .\${klass[2]} in \${sheetPath} and move the padding to an inner panel that covers the whole box (a .panel child holding it) — then: x verify --only boundaries\`,
-        at: sheetPath,
+        cause: \`\${declared} gives the dialog class .\${klass[2]} (\${at}) \\\`\${padding.text}\\\` — a backdrop-click fallback reads a click whose target is the dialog itself as outside, so the padded strip inside it closes the dialog under the reader's pointer\`,
+        fix: \`set padding: 0 on .\${klass[2]} at \${declared} and move the padding to an inner panel that covers the whole box (a .panel child holding it) — then: x verify --only boundaries\`,
+        at: declared,
       });
     }
   }
@@ -208,7 +253,7 @@ export function dialogsWithoutLightDismiss(input: DialogFindingsInput): readonly
 
 export const guard: Guard = {
   summary: 'every <dialog> closes on a click outside it: closedby="any", and no padding on the box',
-  // REPORT ONLY: findings are warnings on the \`boundaries\` step. Delete this line to enforce it.
+  // REPORT ONLY: warnings on the \`boundaries\` step; a shipped.json "error" row gates it.
   severity: 'warning',
   async check(_root, sources) {
     const files: DialogFile[] = [];

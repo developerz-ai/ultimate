@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { parseChangelog } from './changelog-sections';
-import { declaredBreak, diffApi, nextLock, releasedView } from './public-api-breaks';
+import { declaredBreak, diffApi, diffSince, nextLock, releasedView } from './public-api-breaks';
 import type { ApiSymbol } from './public-api-compat';
 import { symbolsOf } from './public-api-surface';
 
@@ -132,15 +132,28 @@ describe('public-api-breaks · between releases', () => {
     expect(rewritten.entries).toEqual(released);
   });
 
-  // A declared break, once recorded, is the new baseline: its `BREAKING —` line moves into the
-  // release's own changelog at the bump, and the release view must not bring the old symbol back.
-  test('a declared break is recorded as the new baseline, with no release history', () => {
+  // A declared break has not shipped: the release is still the baseline, its `BREAKING —` line is
+  // what excuses it until the bump records the tree, and undoing it before then breaks nothing.
+  test('a declared break is recorded with what shipped, so reverting it breaks nothing', () => {
     const required = one('interface X { a : 1 ; b : 2 ; }');
     const tree = { '@a/b': { x: required } };
-    const { breaks } = diffApi(released, tree);
-    const next = nextLock(released, tree, '1.0.0', [], '1.0.0', breaks);
-    expect(next.entries['@a/b']).toEqual({ x: required });
-    expect(diffApi(releasedView(next.entries), tree).breaks).toEqual([]);
+    const next = nextLock(released, tree, '1.0.0', [], '1.0.0');
+    expect(next.entries['@a/b']).toEqual({ x: { ...required, released: shipped } });
+    const view = releasedView(next.entries);
+    expect(view).toEqual(released);
+    expect(diffApi(view, tree).breaks.map((change) => change.name)).toEqual(['x']);
+    expect(diffApi(view, released)).toEqual({ breaks: [], compatible: [], added: [] });
+  });
+
+  // Release `X { a }`, a `--write` recorded `b?`, the tree swapped it for `c?`: compatible against
+  // the release, a removal against the record — listed, so `--write` still has something to record.
+  test('a compatible change whose record differs from the tree is listed', () => {
+    const swapped = one('interface X { a : 1 ; c ? : 3 ; }');
+    const recorded = { '@a/b': { x: grown } };
+    expect(diffSince(released, recorded, { '@a/b': { x: swapped } }).compatible).toEqual([
+      { specifier: '@a/b', name: 'x', why: 'optional `c` added' },
+    ]);
+    expect(diffSince(released, recorded, recorded).compatible).toEqual([]);
   });
 
   test('a release bump records the tree as it ships, with no release field left in it', () => {

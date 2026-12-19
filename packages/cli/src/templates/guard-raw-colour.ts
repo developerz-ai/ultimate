@@ -19,7 +19,7 @@ const source =
   (): string => `// raw-colour: every colour in this app is a semantic token, so dark theme is not a later project —
 // in a stylesheet and in a component's inline \`style\` alike.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 
@@ -65,12 +65,14 @@ const blankComments = (scss: string): string =>
     .replaceAll(/\\/\\*[\\s\\S]*?\\*\\//g, (match) => match.replaceAll(/[^\\n]/g, ' '))
     .replaceAll(/(?<![:\\w])\\/\\/[^\\n]*/g, (match) => ' '.repeat(match.length));
 
+/** Every \`url(…)\` payload blanked: a style object's \`fill: 'url(#bead)'\` is no colour either. */
+const maskUrls = (value: string): string => value.replaceAll(/\\burl\\([^)]*\\)/gi, ' ');
+
 /**
  * Quoted text is a filename or a token name, never a colour: \`url('red.png')\`, \`role('bg')\`.
  * Nor is a \`url(…)\` payload: \`fill: url(#bead)\` names a gradient by an id that spells a hex.
  */
-const unquote = (value: string): string =>
-  value.replaceAll(/'[^']*'|"[^"]*"/g, ' ').replaceAll(/\\burl\\([^)]*\\)/gi, ' ');
+const unquote = (value: string): string => maskUrls(value.replaceAll(/'[^']*'|"[^"]*"/g, ' '));
 
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
 
@@ -185,7 +187,9 @@ const styleEntries = (text: string, attribute: RegExpMatchArray) => {
   if (/^['"].*['"]$/s.test(expression)) return declarations(expression.slice(1, -1));
   return [...expression.matchAll(STYLE_ENTRY)].map((entry) => ({
     property: entry[1] ?? '',
-    value: entry[2] === '\`' ? (entry[3] ?? '').replaceAll(/\\$\\{[^}]*\\}/g, ' ') : (entry[3] ?? ''),
+    value: maskUrls(
+      entry[2] === '\`' ? (entry[3] ?? '').replaceAll(/\\$\\{[^}]*\\}/g, ' ') : (entry[3] ?? ''),
+    ),
     index: 0,
   }));
 };

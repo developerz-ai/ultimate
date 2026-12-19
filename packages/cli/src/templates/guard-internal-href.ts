@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// internal-href: every literal internal link a page renders goes to a route the app registers.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: a literal \`href="/projects/new"\` no route answers is a 404 nothing else in the gate notices
 // — the link renders, the page test passes, the reader clicks into nothing. The registry is
@@ -69,10 +69,23 @@ export function answers(pattern: string, path: string): boolean {
   const want = catchAll ? all.slice(0, -1) : all;
   const have = path.split('/').filter(Boolean);
   if (catchAll ? have.length < want.length : want.length !== have.length) return false;
-  return want.every((segment, index) => {
-    const own = have[index] ?? '';
-    return segment.startsWith(':') || own.includes('\${') || segment === own;
-  });
+  return want.every((segment, index) => segmentAnswers(segment, have[index] ?? ''));
+}
+
+const escapeRegex = (text: string): string => text.replaceAll(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+
+/**
+ * One pattern segment against one link segment. \`\${…}\` stands for any text, but only there: the
+ * literal around it stays, so \`projetcs-\${slug}\` never answers \`home\`.
+ */
+function segmentAnswers(segment: string, own: string): boolean {
+  if (segment.startsWith(':') || segment === own) return true;
+  if (!own.includes('\${')) return false;
+  const shape = own
+    .split(/\\$\\{[^}]*\\}/)
+    .map(escapeRegex)
+    .join('.*');
+  return new RegExp(\`^\${shape}$\`).test(segment);
 }
 
 /** Whether a path is something the server answers that is not a page in the registry. */
@@ -110,8 +123,11 @@ export function linksIn(source: string): readonly { index: number; value: string
           : undefined;
     if (value !== undefined) out.push({ index: match.index, value });
   }
-  // An object a component renders as a link: \`{ href: '/x', label }\`.
-  for (const match of text.matchAll(/(?<![\\w$.-])href\\s*:\\s*(['"\`])([^'"\`\\n]*)\\1/g)) {
+  // An object a component renders as a link: \`{ href: '/x', label }\`. The string must BE the value:
+  // \`{ href: '/posts/' + id }\` renders \`/posts/7\`, never \`/posts/\`.
+  for (const match of text.matchAll(
+    /(?<![\\w$.-])href\\s*:\\s*(['"\`])([^'"\`\\n]*)\\1(?=\\s*(?:[,})\\];]|$))/g,
+  )) {
     out.push({ index: match.index, value: match[2] ?? '' });
   }
   return out;
@@ -163,7 +179,7 @@ export function registryOf(text: string): Registry | undefined {
 
 export const guard: Guard = {
   summary: 'every literal internal link goes to a route x.manifest.json registers',
-  // REPORT ONLY: findings are warnings on the \`boundaries\` step. Delete this line to enforce it.
+  // REPORT ONLY: warnings on the \`boundaries\` step; a shipped.json "error" row gates it.
   severity: 'warning',
   async check(_root, sources) {
     const [manifest] = await sources.files('x.manifest.json');

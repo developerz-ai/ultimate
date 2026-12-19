@@ -117,7 +117,13 @@ describe('unit · codemod vendored-guards', () => {
   });
 
   test("the app's allow rows ride through a rewrite of guards/shipped.json", async () => {
-    const allow = { 'raw-colour': [{ glob: 'apps/web/site/brand.scss', why: 'the brand sheet' }] };
+    // The second row states no reason: the gate refuses it, and the rewrite must not drop it.
+    const allow = {
+      'raw-colour': [
+        { glob: 'apps/web/site/brand.scss', why: 'the brand sheet' },
+        { glob: 'apps/web/site/legacy.scss' },
+      ],
+    };
     const edited = rule('raw-fetch').replace(
       "const CODE = 'X_RAW_FETCH';",
       "const CODE = 'X_VENDOR_CALL';",

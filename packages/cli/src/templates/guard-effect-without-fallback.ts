@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// effect-without-fallback: a canvas or GPU effect is EffectCanvas, whose fallback is required.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Read: \`<canvas\`, \`getContext('webgl…')\` and \`navigator.gpu\` in a \`.tsx\` outside tests. A canvas
 // the app draws is

@@ -59,4 +59,21 @@ describe('unit · shipped guard · fixture-in-image', () => {
     });
     expect([...report.findings, ...report.warnings]).toEqual([]);
   });
+
+  test('the last matching dockerignore rule decides, and a shipped test file is in the image', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      ...IMAGE,
+      'docker/Dockerfile.dockerignore':
+        '**/*.test.ts\napps/web/fixtures\n!apps/web/fixtures/keep.ts\n',
+      // Re-included: it ships, so its import of a devDependency is the image's.
+      'apps/web/fixtures/keep.ts': "import { expect } from '@ultimat3/testing';\n",
+      'apps/web/fixtures/drop.ts': "import { expect } from '@ultimat3/testing';\n",
+      // `*.spec.ts` is not dropped here: the file ships and the import resolves in the image.
+      'apps/web/app/a.ts': "import { helper } from './helper.spec';\n",
+      'apps/web/app/helper.spec.ts': 'export const helper = 1;\n',
+      // A type import after a value statement is still a type import.
+      'apps/web/app/b.ts': "export const n = 1\nimport type { T } from './t.test';\n",
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual(['apps/web/fixtures/keep.ts:1']);
+  });
 });

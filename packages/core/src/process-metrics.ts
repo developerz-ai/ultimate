@@ -199,8 +199,10 @@ export function startProcessMetrics(options: ProcessMetricsOptions): () => void 
     1,
   );
   const declared = declare();
-  // A start that replaces a live one ends its sampler: two timers would sample twice.
-  active?.stopTimer();
+  // A start that replaces a live one ends its sampler — two timers would sample twice — but only
+  // once this one owns the process (below): the old one's last reading runs subscribers, and a
+  // start made from one of them must find this sampler to replace, never be overwritten by it.
+  const replaced = active;
   source = read;
   // Uptime subtracted from now: the process started before this module was asked.
   startedAtSeconds = Math.floor(clock.now().getTime() / 1000 - read().uptimeSeconds);
@@ -243,6 +245,12 @@ export function startProcessMetrics(options: ProcessMetricsOptions): () => void 
 
   const owner = { stopTimer };
   active = owner;
+  replaced?.stopTimer();
+  // Armed is said at once, after the replaced sampler's last word: a subscriber holds a deadline
+  // before the first tick, so a stall that delays that tick reads as overdue, never as 0 ms.
+  if (active === owner && !stopped) {
+    instrument('process.event_loop_lag', { lagMs: 0, nextInMs: sampleMs });
+  }
   return () => {
     stopTimer();
     if (active !== owner) return;

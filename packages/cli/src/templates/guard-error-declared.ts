@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// error-declared: an app code is declared once, with defineError — its title, its status and its class.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 // defineError is imported from @ultimat3/core/page: an errors module is shared by actions and
 // islands, and the barrel carries the framework's titles tables into every island that throws.
 //

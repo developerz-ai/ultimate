@@ -77,8 +77,11 @@ const vendorHttp = async (url: string): Promise<Response> => {
   return Response.json({ data, next_cursor: end < VENDOR_PRICES.length ? String(end) : null });
 };
 
-/** The one wrapper that decides how the vendor is reached: a named host, a deadline per call. */
-export const billingVendor = createBillingClient({
+/**
+ * The one wrapper that decides how the vendor's API is reached: a named host, a deadline per call.
+ * Module-private: `catalogPage` is its only caller, so no read of it can skip `billingApi`.
+ */
+const billingVendor = createBillingClient({
   baseUrl: 'https://billing.invalid',
   dial: 'named',
   deadlineMs: 10_000,
@@ -87,8 +90,9 @@ export const billingVendor = createBillingClient({
 
 /**
  * The vendor's published API budget — 20 calls a second, 4 in flight — counted fleet-wide in the
- * job driver's lease store, whoever makes the call. Spent with `withLimiter` at the one wrapper every
- * vendor read goes through, so a backfill page and any future action draw on the same budget.
+ * job driver's lease store, whoever makes the call. Spent with `withLimiter` in `catalogPage`, the
+ * only reader of the private API client, so a backfill page and any future caller of it draw on
+ * the same budget. The change feed (`priceFeed`) is a stream, not a catalog call, and draws none.
  */
 export const billingApi = limiter('billing-vendor', {
   rate: { limit: 20, windowMs: 1_000 },

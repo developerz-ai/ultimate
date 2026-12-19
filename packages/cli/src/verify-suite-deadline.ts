@@ -12,7 +12,8 @@ import { TEST_TYPES } from '@ultimat3/testing';
 import { TEST_TIMINGS_FILE } from './test-shards';
 import { loadTimings } from './test-timings';
 import { SUITE_DEADLINE_CEILING_MS, SUITE_STEP_TIMEOUT_MS } from './verify-step-deadline';
-import { suiteFiles } from './verify-tests';
+import type { FileSelecting } from './verify-tests';
+import { stepTestFiles } from './verify-tests';
 
 export { SUITE_DEADLINE_CEILING_MS } from './verify-step-deadline';
 
@@ -51,8 +52,9 @@ const byCount = (files: number): SuiteDeadline => {
 };
 
 /**
- * `min(ceiling, files × p95 × 1.5)` over the timings the last run left for THIS step's files, the
- * untimed rest counted at the same p95, once they cover `MEASURED_COVERAGE` of the files; with
+ * `min(ceiling, max(files × p95, serial sum) × 1.5)` over the timings the last run left for THIS
+ * step's files, the untimed rest counted at the same p95, once they cover `MEASURED_COVERAGE` of
+ * the files — the sum so a slow file above the p95 is never sized out; with
  * fewer, `min(ceiling, 480 s × ceil(files / 400))`. The p95 and not the mean: a suite's slow tail
  * is what a deadline has to cover, and files × p95 is the serial bound, which keeps the number
  * honest on a machine narrower than the one that measured it. A tail under 480 s answers the
@@ -63,7 +65,12 @@ export function suiteDeadline(input: {
   readonly perFileMs: readonly number[];
 }): SuiteDeadline {
   if (input.perFileMs.length < input.files * MEASURED_COVERAGE) return byCount(input.files);
-  const tail = Math.round(input.files * percentile95(input.perFileMs) * MEASURED_SLACK);
+  const p95 = percentile95(input.perFileMs);
+  // The serial sum too: a few known-slow files under 5 % of the suite sit above the p95, and
+  // `files × p95` alone sized them out of the deadline (20 files at 30 s among 480 at 100 ms).
+  const untimed = Math.max(0, input.files - input.perFileMs.length);
+  const serial = input.perFileMs.reduce((sum, ms) => sum + ms, 0) + untimed * p95;
+  const tail = Math.round(Math.max(input.files * p95, serial) * MEASURED_SLACK);
   if (tail <= SUITE_STEP_TIMEOUT_MS) return { ms: SUITE_STEP_TIMEOUT_MS, measured: false };
   return { ms: Math.min(SUITE_DEADLINE_CEILING_MS, tail), measured: true };
 }
@@ -85,20 +92,17 @@ const isSuite = (step: string): step is TestType =>
   (TEST_TYPES as readonly string[]).includes(step);
 
 /**
- * A suite step's own number, or `undefined` for a check step — and for a suite whose files cannot
- * be listed, which then runs under the class number rather than failing before it starts.
+ * A suite step's own number, sized from the files it RUNS (`--changed`, `--shard`), or `undefined`
+ * for a check step — and for a suite whose files cannot be listed, which then runs under the class
+ * number rather than failing before it starts.
  */
 export async function suiteStepDeadline(
-  root: string,
+  ctx: FileSelecting,
   step: string,
 ): Promise<SuiteDeadline | undefined> {
   if (!isSuite(step)) return undefined;
   try {
-    const files = await suiteFiles(root, step);
-    return await suiteDeadlineFrom(
-      root,
-      files.map((file) => file.path),
-    );
+    return await suiteDeadlineFrom(ctx.root, await stepTestFiles(ctx, step));
   } catch {
     return undefined;
   }

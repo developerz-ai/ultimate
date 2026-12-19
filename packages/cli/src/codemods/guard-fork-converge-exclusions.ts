@@ -52,8 +52,26 @@ const PATH_IN = new RegExp(String.raw`^(${ID})\.(?:has|includes)\(${PATH}\)$`);
 const PATH_UNDER = new RegExp(String.raw`^${PATH}\.startsWith\((?:${STRING})\)$`);
 /** What a specifier is read from: `specifier`, `match[2]`, `node.source.value`. */
 const REF = String.raw`${ID}(?:\[\d+\]|\.${ID})*`;
-const VALUE_EQ = new RegExp(`^${REF} === (?:${STRING})$`);
-const VALUE_IN = new RegExp(String.raw`^(${ID})\.(?:has|includes)\(${REF}\)$`);
+const VALUE_EQ = new RegExp(`^(${REF}) === (?:${STRING})$`);
+const VALUE_IN = new RegExp(String.raw`^(${ID})\.(?:has|includes)\((${REF})\)$`);
+/** A read straight off a match or a node — `match[2]`, `node.source.value` — never a derived value. */
+const DIRECT = new RegExp(String.raw`^${ID}(?:\[\d+\]|\.${ID})+$`);
+const escapeRegex = (text: string): string =>
+  text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+/**
+ * Whether `ref` is the specifier as the source spells it: a direct read, or a name bound to one
+ * (`const specifier = match[2] ?? '';`). An allow row's `match` is a whole token on the source
+ * line, so a derived value — `packageOf(match[2])` is `three` for `three/webgpu` — is no row.
+ */
+function spelledAsWritten(ref: string, sources: readonly string[]): boolean {
+  if (DIRECT.test(ref)) return true;
+  const binding = new RegExp(
+    String.raw`\bconst ${escapeRegex(ref)}\s*=\s*(${ID}(?:\[\d+\]|\.${ID})+)(?:\s*\?\?\s*(?:''|""))?\s*;`,
+  );
+  return sources.some((source) => binding.test(source));
+}
+
 /**
  * A path as a glob that matches exactly it: `posts/[id]/` is a route directory, and unescaped its
  * `[id]` is a character class matching `posts/i/` — a row that covers no file and is dropped as stale.
@@ -82,6 +100,7 @@ function commentAbove(raw: readonly string[], at: number): string | undefined {
 function condition(
   cond: string,
   tables: ReadonlyMap<string, readonly string[]>,
+  sources: readonly string[],
 ): { readonly globs: string[]; readonly matches: (string | undefined)[] } | string {
   let globs: string[] | undefined;
   let matches: string[] | undefined;
@@ -106,12 +125,16 @@ function condition(
     }
     const values =
       value !== null
-        ? [literal(value, 1)]
+        ? [literal(value, 2)]
         : valueIn !== null
           ? tables.get(valueIn[1] ?? '')
           : undefined;
     if (values === undefined || matches !== undefined) {
       return `has a condition that is not a path or specifier test (\`${shown(term)}\`)`;
+    }
+    const ref = value?.[1] ?? valueIn?.[2] ?? '';
+    if (!spelledAsWritten(ref, sources)) {
+      return `compares \`${shown(ref)}\`, a value derived from the specifier, where an allow row's "match" reads the source line as written (\`${shown(term)}\`)`;
     }
     matches = [...values];
   }
@@ -158,7 +181,7 @@ export function classifyFork(shipped: string, fork: string): ForkVerdict {
         tables.set(single[1] ?? '', [literal(single, 2)]);
         read = 'table';
       } else if (skip !== null && skip[0].length === text.length) {
-        const parsed = condition(skip[1] ?? '', tables);
+        const parsed = condition(skip[1] ?? '', tables, [shipped, fork]);
         if (typeof parsed === 'string') return { kind: 'keep', reason: `an added line ${parsed}` };
         const why = commentAbove(raw, first.raw);
         for (const glob of parsed.globs) {

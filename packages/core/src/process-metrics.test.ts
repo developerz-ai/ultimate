@@ -134,7 +134,9 @@ describe('unit · process metrics', () => {
     const release = subscribe('process.event_loop_lag', (event) => heard.push(event.payload));
     try {
       stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
-      expect(heard).toEqual([]);
+      // Armed is said at once: a stall before the first tick is already overdue to a subscriber.
+      expect(heard).toEqual([{ lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS }]);
+      heard.length = 0;
       clock.advance(EVENT_LOOP_SAMPLE_MS);
       timer.fire();
       clock.advance(EVENT_LOOP_SAMPLE_MS + 300);
@@ -163,17 +165,22 @@ describe('unit · process metrics', () => {
       clock.advance(EVENT_LOOP_SAMPLE_MS + 2_500);
       stop();
       stop = undefined;
-      // A start that replaces a live one ends the old sampler the same way.
+      // A start that replaces a live one ends the old sampler the same way — its last word said
+      // BEFORE the new one's arming, so a subscriber's deadline is the live sampler's.
       stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
       stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      const armed = { lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS };
       expect(heard).toEqual([
+        armed,
         { lagMs: 2_500, nextInMs: null },
+        armed,
         { lagMs: 0, nextInMs: null },
+        armed,
       ]);
       stop();
       stop = undefined;
       // A stop already stopped says nothing more.
-      expect(heard).toHaveLength(3);
+      expect(heard).toHaveLength(6);
     } finally {
       release();
     }
@@ -243,6 +250,30 @@ describe('unit · process metrics', () => {
     stopFirst();
     expect(second.stopped).toBe(false);
     expect(seriesValue('process_resident_memory_bytes')).toBeGreaterThan(0);
+  });
+
+  // A subscriber that restarts the sampler on its predecessor's last reading runs INSIDE the
+  // replacing start: the sampler it arms must be the one left owning the process, not orphaned.
+  test("a start made from the replaced sampler's last reading is the one left running", () => {
+    const timers = [manualTimer(), manualTimer(), manualTimer()];
+    let restarted: (() => void) | undefined;
+    const release = subscribe('process.event_loop_lag', (event) => {
+      if (event.payload.nextInMs !== null || restarted !== undefined) return;
+      restarted = startProcessMetrics({ role: 'web', every: timers[2]?.every });
+    });
+    try {
+      const stopFirst = startProcessMetrics({ role: 'web', every: timers[0]?.every });
+      stop = startProcessMetrics({ role: 'web', every: timers[1]?.every });
+      expect(timers.map((timer) => timer.stopped)).toEqual([true, true, false]);
+      stopFirst();
+      stop();
+      expect(timers[2]?.stopped).toBe(false);
+      restarted?.();
+      expect(timers[2]?.stopped).toBe(true);
+    } finally {
+      release();
+      stop = undefined;
+    }
   });
 
   test('a new role retires the previous one: process_info is 1 for exactly one role', () => {

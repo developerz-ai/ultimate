@@ -8,6 +8,7 @@ import {
   cliTimeoutMs,
   DB_TEST_TIMEOUT_MS,
   fileDefaultTimeout,
+  psCmdline,
   touchesDatabase,
 } from './preload-timeout';
 
@@ -43,8 +44,14 @@ describe('cliTimeoutMs', () => {
     expect(cliTimeoutMs(() => 'bun\0test\0./a.test.ts\0')).toBeUndefined();
   });
 
-  test('a host with no readable command line answers nothing', () => {
-    expect(cliTimeoutMs(() => readFileSync(MISSING, 'utf8'))).toBeUndefined();
+  test('a host with no readable command line answers null: unknown, never "none given"', () => {
+    expect(cliTimeoutMs(() => readFileSync(MISSING, 'utf8'))).toBeNull();
+  });
+
+  test('ps spells this process as /proc does: NUL-joined, the flags included', () => {
+    const args = (psCmdline() ?? '').split('\0');
+    expect(args.some((arg) => arg.includes('bun'))).toBe(true);
+    expect(psCmdline(2 ** 22 + 1)).toBeNull();
   });
 });
 
@@ -61,6 +68,11 @@ describe('fileDefaultTimeout', () => {
   test('never lowers a larger --timeout the run was given', () => {
     expect(fileDefaultTimeout('/app/a.test.ts', { ...db, cliTimeout: 90_000 })).toBe(90_000);
     expect(fileDefaultTimeout('/app/a.test.ts', { ...db, cliTimeout: 100 })).toBe(20_000);
+  });
+
+  test('an unreadable command line leaves Bun its own deadline: a --timeout may be in it', () => {
+    // Windows: `bun test --timeout=90000` would have been cut to 20 s.
+    expect(fileDefaultTimeout('/app/a.test.ts', { ...db, cliTimeout: null })).toBeUndefined();
   });
 
   test('a unit, a non-test module and an unreadable file keep the run default', () => {

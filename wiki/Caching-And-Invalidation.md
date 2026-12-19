@@ -225,7 +225,7 @@ keys nothing at the edge had ever been tagged with, and answered success. An unp
 
 Which one a process installs is decided from the environment — `FASTLY_SERVICE_ID` +
 `FASTLY_API_TOKEN`, or `CLOUDFLARE_ZONE_ID` + `CLOUDFLARE_API_TOKEN`; the id selects, and a token
-alone purges nothing and logs `X_CACHE_PURGE_PARTIAL` once. See
+without its id purges nothing through its provider and logs `X_CACHE_PURGE_PARTIAL` once; the other provider's complete pair still installs. See
 [Configuration → CDN purge](Configuration#cdn-purge). With neither pair set, nothing is purged and
 no `cdn` line appears in the invalidation report: a tier that reported keys an edge that does not
 exist had accepted would be worse than no tier at all.

@@ -85,7 +85,7 @@ export function useMigratedDatabase(): void {
 
 **A test run's uploads leave with it** (`As of 2026-12`). The preload claims `.x/test-storage/run-<pid>` and publishes it as `ULTIMATE_TEST_STORAGE_ROOT`; the built-in disk (no `S3_ENDPOINT`, no `defineStorage()`) writes there under `ULTIMATE_ENV=test` by itself. An app's own local disk points at it too: `localDriver({ root: Bun.env.ULTIMATE_TEST_STORAGE_ROOT ?? '.storage' })`. Before, tests wrote to a shared folder nothing removed — one adopter held 14 GB.
 
-Every `.x` path a framework module writes resolves from the APP ROOT (`appStatePath` in `@ultimat3/core`), whichever folder the process started in. A temp directory a framework test makes is removed by the file that made it; `scripts/temp-dir-cleanup.test.ts` refuses one that is not.
+Every `.x` path a framework module writes resolves from the APP ROOT (`appStatePath` in `@ultimat3/core`): the nearest `app.config.ts` above the folder the process started in, the test-storage folder included. With none above it — a package's own suite outside any app — that folder itself. A temp directory a framework test makes is removed by the file that made it; `scripts/temp-dir-cleanup.test.ts` refuses one that is not.
 
 ## Determinism
 
@@ -189,6 +189,11 @@ app helper (`testApp`, `describeApp`, `startE2eApp`, `e2eTest`, `liveTest`, `job
 below `--timeout`; the file's own `setDefaultTimeout` still wins. Delete a preload-level
 `setDefaultTimeout(20_000)`: Bun applies one made in a preload to the first file only (1.4.5), so it
 covered one file per worker.
+
+Windows: neither `/proc` nor `ps` is readable, so the preload cannot tell whether `--timeout` was
+given and sets nothing (`cliTimeoutMs` answers `null`): a database file runs under Bun's own
+deadline — 5 s, or the `--timeout` passed. Pass `--timeout 20000`, or `setDefaultTimeout` in the
+database file itself.
 
 **`unitTest`, `contractTest`, `liveTest` and `jobTest` take [the fixture bag](#the-fixture-bag)**,
 exactly as `test` does: `unitTest('…', async ({ runJobs, clock }) => …)`. A body that destructures

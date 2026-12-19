@@ -42,7 +42,7 @@ receiving the shipped guard's fixes; a row keeps the rule and states where it do
   "allow": {
     "raw-colour": [
       { "glob": "apps/web/app/brand/**", "why": "the brand page shows the raw palette it documents" },
-      { "glob": "apps/web/shared/chart.ts", "why": "canvas takes no custom property", "match": "#" }
+      { "glob": "apps/web/shared/chart.tsx", "why": "the exported SVG carries no stylesheet", "match": "#1f77b4" }
     ]
   }
 }
@@ -51,9 +51,9 @@ receiving the shipped guard's fixes; a row keeps the rule and states where it do
 | Rule | Enforced by |
 |---|---|
 | a row is `{ glob, why, match? }`: `glob` app-root-relative, never `/`-rooted or through `..`; `why` non-empty; `match`, when present, non-empty | `X_GUARD_ALLOW_INVALID`, red: a row the gate cannot read hides nothing or too much. A key that is not a shipped guard's name is the same |
-| a finding is excused when its file is inside the glob and, with `match`, its source line or its cause holds that text. A finding naming no file is never excused | `dropAllowed` (`packages/cli/src/guards-built-in-allow.ts`), the one filter every shipped guard's findings pass |
+| a finding is excused when its file is inside the glob and, with `match`, the finding's SOURCE LINE holds that text as a whole token — never its cause: `#1f77b4` matches `style={{ fill: '#1f77b4' }}`, `#` alone matches no colour. A finding naming no file is never excused | `dropAllowed` (`packages/cli/src/guards-built-in-allow.ts`), the one filter every shipped guard's findings pass |
 | a row whose glob matches no file is stale | `X_GUARD_ALLOW_STALE`, red: the file it excused moved, and may sit where the guard gates it again |
-| the count is always said | `boundaries`' `data.allowed`, 0 included: an exception count is reviewed as it moves |
+| the count is always said | `allowed` on the `boundaries` step itself, 0 included — under `--json`, `steps.find((step) => step.name === 'boundaries')?.allowed`, never `data.allowed`: an exception count is reviewed as it moves |
 
 **Six guards promoted from app copies, report only** (`As of 2026-12`): each ships `severity:
 'warning'` to every app; `"error"` in `severity` makes one gate.

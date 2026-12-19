@@ -22,7 +22,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// image-dimensions: an image reserves its box before its bytes arrive.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 

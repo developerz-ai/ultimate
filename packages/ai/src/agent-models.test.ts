@@ -30,3 +30,15 @@ describe('models bounds fallbackModels', () => {
     expect(() => agent(unbounded)).not.toThrow();
   });
 });
+
+describe('models is a dense list of ids', () => {
+  // `some()` skips holes: `new Array(1)` once declared, and every run then refused its model.
+  test('a sparse list fails the declaration; a hole is no model id', () => {
+    const sparse = definition({ models: new Array<string>(1) });
+    expect(() => agent(sparse)).toThrow(expect.objectContaining({ code: 'X_AI_REQUEST_INVALID' }));
+    const holed = definition({
+      models: Object.assign(new Array<string>(3), { 0: FIXTURE_MODEL, 2: OTHER_MODEL }),
+    });
+    expect(() => agent(holed)).toThrow(expect.objectContaining({ code: 'X_AI_REQUEST_INVALID' }));
+  });
+});

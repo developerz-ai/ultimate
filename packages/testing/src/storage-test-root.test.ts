@@ -53,6 +53,16 @@ describe('claimTestStorageRoot', () => {
     expect(existsSync(join(base(), 'run-41', 'stale'))).toBe(false);
     expect(existsSync(join(base(), 'run-99'))).toBe(false);
   });
+
+  test('from an app subdirectory the base is the app root`s, so the next run sweeps it', () => {
+    writeFileSync(join(cwd, 'app.config.ts'), '');
+    const sub = join(cwd, 'apps', 'web', 'app', 'casos');
+    mkdirSync(sub, { recursive: true });
+    const fromSub = claimTestStorageRoot({ env: {}, cwd: sub, pid: 41, alive: () => false });
+    const fromRoot = claimTestStorageRoot({ env: {}, cwd, pid: 42, alive: () => false });
+    expect(fromSub.root).toBe(join(base(), 'run-41'));
+    expect(fromRoot.root).toBe(join(base(), 'run-42'));
+  });
 });
 
 describe('sweepDeadTestStorage', () => {

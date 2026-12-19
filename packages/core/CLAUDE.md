@@ -139,7 +139,7 @@ the uninstall.
 `runtime-metrics.ts` alone names a series the chart reads (`http_requests_total`, `connections`,
 `queue_depth`), keyed by `ScalingSignal` in `SCALING_METRICS`. `process-metrics.ts`: `process_*`
 (resident memory, heap, external, CPU seconds, event-loop lag, start time, `process_info{role}`);
-each lag sample is also the `process.event_loop_lag` bus event, a stop's last one `nextInMs: null`;
+each lag sample is also the `process.event_loop_lag` bus event, its arming the first (`lagMs: 0`), a stop's last one `nextInMs: null`;
 server-only, never on `page.ts`. One call site per recorder; a second is the bug:
 
 | Recorder | The one caller |

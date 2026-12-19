@@ -48,14 +48,12 @@ export function svixSecretBytes(secret: string): Uint8Array<ArrayBuffer> {
 const keyBytes = new WeakMap<CryptoKey, Uint8Array<ArrayBuffer>>();
 
 export async function svixKey(bytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    bytes,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  keyBytes.set(key, bytes);
+  // A copy taken before the await: the caller's buffer is theirs to clear, the key's bytes are not.
+  const own = bytes.slice();
+  const key = await crypto.subtle.importKey('raw', own, { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+  ]);
+  keyBytes.set(key, own);
   return key;
 }
 

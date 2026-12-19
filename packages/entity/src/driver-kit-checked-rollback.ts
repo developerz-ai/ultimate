@@ -1,5 +1,5 @@
-// Single responsibility: write `updateMany`'s moved rows BACK after a refusal part way, on a custom
-// store. With `updateChecked` a row is restored only while it still holds what this batch wrote: a
+// Single responsibility: write the rows a per-row write moved BACK after a refusal part way, on a
+// custom store — `updateMany`'s, and a multi-row `increment(n)`'s. With `updateChecked` a row is restored only while it still holds what this batch wrote: a
 // newer write is never clobbered, and the batch is refused as torn. Without it, today's
 // unconditional restore (#1379).
 
@@ -28,11 +28,24 @@ export interface Rollback {
   readonly tx: Tx | undefined;
 }
 
+/** Why a written row was kept rather than written back. */
+const KEPT_BECAUSE = {
+  moved:
+    'were changed by another writer before they could be written back — kept as that writer left them',
+  composite: 'have a composite primary key, which the write-back cannot address — kept as written',
+} as const;
+
 /** A batch whose rollback met a newer write: left as the newer writer made it, and refused. */
-export const tornBatch = (table: string, kept: readonly string[], cause: unknown) =>
+export const tornBatch = (
+  op: string,
+  table: string,
+  kept: readonly string[],
+  cause: unknown,
+  why: keyof typeof KEPT_BECAUSE = 'moved',
+) =>
   driverError(`update ${table}`, {
     code: SQLSTATE.serializationFailure,
-    message: `updateMany refused part way (${renderThrowable(cause)}), and ${String(kept.length)} row(s) it had written were changed by another writer before they could be written back — kept as that writer left them (${kept.join(', ')}); re-read them and re-run the batch`,
+    message: `${op} refused part way (${renderThrowable(cause)}), and ${String(kept.length)} row(s) it had written ${KEPT_BECAUSE[why]} (${kept.join(', ')}); re-read them and re-run the batch`,
   });
 
 /**

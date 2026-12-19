@@ -179,7 +179,6 @@ export async function publicApiReport(
       version,
       undeclared,
       lock?.version,
-      diff.breaks.filter((one) => !undeclared.includes(one)),
     ),
     symbols,
     migratedFrom: migrated?.tags ?? [],

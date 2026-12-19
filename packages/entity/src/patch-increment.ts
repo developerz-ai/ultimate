@@ -23,6 +23,8 @@ export interface Increment {
  * a NOT NULL `integer()`. A nullable one is excluded because `NULL + n` is `NULL`, a counter that
  * silently never counts. Taken by `update(id, patch)`, `updateWhere`, `updateWhereReturning` and a
  * chain's `updateAll`; never by a filter, an insert, an upsert or `updateMany` (each a type error).
+ * The row type cannot tell a key or the tenant from a counter: an integer primary key or tenant
+ * column type-checks here and is refused at runtime, before any statement (`assertIncrementable`).
  */
 export type RowUpdate<Row> = {
   readonly [K in keyof Row]?: RowPatch<Row>[K] | ([Row[K]] extends [number] ? Increment : never);

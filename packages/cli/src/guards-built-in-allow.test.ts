@@ -140,6 +140,25 @@ describe('unit · guards/shipped.json allow — a stale glob', () => {
     });
   });
 
+  test('one inventory answers every row, the trees that are never source pruned', async () => {
+    const files = {
+      'apps/web/.hidden/kept.ts': 'a\n',
+      '.x/cache/legacy.ts': 'a\n',
+      '.git/legacy.ts': 'a\n',
+      'packages/a/node_modules/legacy.ts': 'a\n',
+    };
+    await withRoot(files, async (root) => {
+      const allow = {
+        'raw-colour': [
+          { glob: '**/legacy.ts', why: 'w' },
+          { glob: '**/kept.ts', why: 'w' },
+        ],
+      };
+      const stale = await allowStaleFindings(root, allow, JSON.stringify({ allow }, null, 2));
+      expect(stale.map((one) => one.cause.includes('"**/legacy.ts"'))).toEqual([true]);
+    });
+  });
+
   test('shippedAllowFindings reports the unreadable rows and the stale ones together', async () => {
     await withRoot({ 'apps/web/a.ts': 'a\n' }, async (root) => {
       const config = parse({ 'raw-colour': [{ glob: 'gone.ts', why: 'w' }, { glob: 'x' }] });
@@ -202,6 +221,15 @@ describe('unit · guards/shipped.json allow — dropping findings', () => {
         });
       },
     );
+  });
+
+  test('match is scoped to the source LINE, as documented: an import sharing it is excused too', async () => {
+    // Pinned so a change to it is deliberate: `guard-fork-converge` refuses to write a match row
+    // for a line holding a second import, and a hand-written row reads the line it names.
+    const both = "import 'three/webgpu'; import { animate } from 'motion';";
+    const rows = [{ glob: 'a/x.ts', why: 'w', match: 'three/webgpu' }];
+    const findings = [finding('a/x.ts:1'), finding('a/x.ts:1', 'a/x.ts:1 imports motion')];
+    expect(await dropAllowed(findings, rows, async () => both)).toEqual({ kept: [], allowed: 2 });
   });
 
   test('a second row excuses what the first does not', async () => {

@@ -85,10 +85,18 @@ describe('unit · shipped guard · untranslated-string', () => {
         'export const C = () => <p>&nbsp;</p>;',
         'export const D = () => <p>&#8212;&#x2014;</p>;',
         'export const E = () => <p>Saved&nbsp;now</p>;',
+        'export const F = () => <p>Save &amp; close</p>;',
+        'export const G = () => <p>&amp; &lt;&gt; &hellip;</p>;',
         '',
       ].join('\n'),
     });
-    expect(findings.map((finding) => finding.at)).toEqual(['apps/web/site/page.tsx:5']);
-    expect(findings[0]?.cause).toContain('"Saved now"');
+    expect(findings.map((finding) => finding.at)).toEqual([
+      'apps/web/site/page.tsx:5',
+      'apps/web/site/page.tsx:6',
+    ]);
+    // What the reader sees, decoded: the catalog entry an author copies holds the same characters.
+    expect(findings[0]?.cause).toContain('"Saved\u00a0now"');
+    expect(findings[1]?.cause).toContain('"Save & close"');
+    expect(findings[1]?.fix).toContain('"Save & close"');
   });
 });

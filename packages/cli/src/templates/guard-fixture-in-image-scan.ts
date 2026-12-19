@@ -29,10 +29,11 @@ const packageOf = (spec: string): string =>
 
 /**
  * \`import … from 'x'\` and \`export … from 'x'\` (never the \`type\` forms), the side-effect
- * \`import 'x'\`, \`import('x')\` and \`require('x')\`.
+ * \`import 'x'\`, \`import('x')\` and \`require('x')\`. A clause never crosses into the next
+ * statement: \`export const n = 1\` then \`import type … from\` is no value import of the second.
  */
 const VALUE_IMPORT =
-  /\\b(?:import|export)\\s+(?!type\\b)[^'";]*?\\bfrom\\s*['"]([^'"\\n]+)['"]|\\bimport\\s*['"]([^'"\\n]+)['"]|\\b(?:import|require)\\s*\\(\\s*['"]([^'"\\n]+)['"]\\s*\\)/g;
+  /\\b(?:import|export)\\s+(?!type\\b)(?:(?!\\b(?:import|export)\\b)[^'";=])*?\\bfrom\\s*['"]([^'"\\n]+)['"]|\\bimport\\s*['"]([^'"\\n]+)['"]|\\b(?:import|require)\\s*\\(\\s*['"]([^'"\\n]+)['"]\\s*\\)/g;
 
 /** Every runtime import in comment-blanked text, with where it sits. */
 export const valueImports = (text: string): readonly { spec: string; index: number }[] =>
@@ -41,21 +42,133 @@ export const valueImports = (text: string): readonly { spec: string; index: numb
     index: match.index ?? 0,
   }));
 
-/** The dockerignore's patterns, as a predicate over app-root-relative POSIX paths. */
+/**
+ * The dockerignore's rules, as a predicate over app-root-relative POSIX paths. As Docker reads
+ * them: in order, the LAST rule matching a path decides, and a \`!\` rule re-includes — so
+ * \`fixtures\` then \`!fixtures/keep.ts\` ships that one file. Each pattern compiles once.
+ */
 export function ignoredBy(dockerignore: string): (path: string) => boolean {
-  const patterns = dockerignore
+  const rules = dockerignore
     .split('\\n')
     .map((line) => line.trim())
-    // A \`!\` line re-includes; reading it as a drop would report the file it keeps.
-    .filter((line) => line !== '' && !line.startsWith('#') && !line.startsWith('!'))
-    .map((line) => line.replace(/^\\//, '').replace(/\\/$/, ''));
-  return (path) =>
-    patterns.some((pattern) =>
+    .filter((line) => line !== '' && !line.startsWith('#'))
+    .map((line) => {
+      const keep = line.startsWith('!');
+      const pattern = (keep ? line.slice(1).trim() : line).replace(/^\\//, '').replace(/\\/$/, '');
       // Docker drops a matched DIRECTORY whole, so a pattern also answers everything under it.
-      /[*?[]/.test(pattern)
-        ? new Bun.Glob(pattern).match(path) || new Bun.Glob(\`\${pattern}/**\`).match(path)
-        : path === pattern || path.startsWith(\`\${pattern}/\`),
+      const globs = /[*?[]/.test(pattern)
+        ? [new Bun.Glob(pattern), new Bun.Glob(\`\${pattern}/**\`)]
+        : undefined;
+      const matches = (path: string): boolean =>
+        globs === undefined
+          ? path === pattern || path.startsWith(\`\${pattern}/\`)
+          : globs.some((glob) => glob.match(path));
+      return { keep, matches };
+    });
+  return (path) => {
+    let ignored = false;
+    for (const rule of rules) if (rule.matches(path)) ignored = !rule.keep;
+    return ignored;
+  };
+}
+
+/** A specifier seen from a file, as the app-root-relative paths Bun tries in order; \`[]\` = external. */
+export type Resolve = (from: string, spec: string) => readonly string[];
+
+/** \`a/b/../c/./d\` → \`a/c/d\`; \`undefined\` when it climbs out of the app root. */
+const normal = (path: string): string | undefined => {
+  const out: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') out.push(part);
+    else if (out.pop() === undefined) return undefined;
+  }
+  return out.join('/');
+};
+
+const dirOf = (path: string): string => path.split('/').slice(0, -1).join('/');
+
+/** \`pattern\` (one optional \`*\`) against \`value\`: the text the star took, or \`undefined\`. */
+function starMatch(pattern: string, value: string): string | undefined {
+  const star = pattern.indexOf('*');
+  if (star === -1) return pattern === value ? '' : undefined;
+  const [head, tail] = [pattern.slice(0, star), pattern.slice(star + 1)];
+  return value.length >= head.length + tail.length && value.startsWith(head) && value.endsWith(tail)
+    ? value.slice(head.length, value.length - tail.length)
+    : undefined;
+}
+
+/**
+ * The key Bun takes for \`value\`, as Node's \`exports\` and TypeScript's \`paths\` both rank them:
+ * an exact key first, else the wildcard with the longest text before its \`*\` — never key order.
+ */
+function bestKey(
+  keys: readonly string[],
+  value: string,
+): { key: string; star: string } | undefined {
+  let best: { key: string; star: string } | undefined;
+  for (const key of keys) {
+    const star = starMatch(key, value);
+    if (star === undefined) continue;
+    if (!key.includes('*')) return { key, star };
+    if (best === undefined || key.indexOf('*') > best.key.indexOf('*')) best = { key, star };
+  }
+  return best;
+}
+
+const defined = (paths: readonly (string | undefined)[]): readonly string[] =>
+  paths.filter((path): path is string => path !== undefined);
+
+/** Relative specifiers, workspace package \`exports\`, then tsconfig \`paths\` (every target, in order). Pure. */
+export function resolverOf(image: Pick<Image, 'packages' | 'paths'>): Resolve {
+  return (from, spec) => {
+    if (spec.startsWith('.')) return defined([normal(\`\${dirOf(from)}/\${spec}\`)]);
+    for (const pkg of image.packages) {
+      if (spec !== pkg.name && !spec.startsWith(\`\${pkg.name}/\`)) continue;
+      const subpath = \`.\${spec.slice(pkg.name.length)}\`;
+      const strings = Object.keys(pkg.exports).filter(
+        (key) => typeof pkg.exports[key] === 'string',
+      );
+      const found = bestKey(strings, subpath);
+      const target = found === undefined ? undefined : pkg.exports[found.key];
+      if (found === undefined || typeof target !== 'string') return [];
+      return defined([normal(\`\${pkg.dir}/\${target.replace('*', found.star)}\`)]);
+    }
+    const found = bestKey(Object.keys(image.paths), spec);
+    if (found === undefined) return [];
+    return defined(
+      (image.paths[found.key] ?? []).map((target) => normal(target.replace('*', found.star))),
     );
+  };
+}
+
+/** A specifier naming a test file: \`./x.test\`, \`./x.spec.ts\`. */
+export const TEST_FILE = /\\.(?:test|spec)(?:\\.tsx?)?$/;
+
+/** What \`path\` can be on disk: itself, a source file, or a directory's index. */
+const candidates = (path: string): readonly string[] => [
+  path,
+  \`\${path}.ts\`,
+  \`\${path}.tsx\`,
+  \`\${path}/index.ts\`,
+  \`\${path}/index.tsx\`,
+];
+
+/**
+ * The path an import needs that the image lacks, or \`undefined\` when it resolves there. The image
+ * resolves among what SURVIVES the dockerignore, so a shipped \`testing/index.ts\` answers \`./testing\`
+ * beside a dropped \`testing.ts\`. A path outside the scan (\`docs/\`, \`scripts/\`) has no known
+ * file, so every shape of every target is asked.
+ */
+export function excludedTarget(
+  bases: readonly string[],
+  known: ReadonlySet<string>,
+  ignored: (path: string) => boolean,
+): string | undefined {
+  const shapes = bases.flatMap(candidates);
+  const existing = shapes.filter((path) => known.has(path));
+  if (existing.some((path) => !ignored(path))) return undefined;
+  return existing.length > 0 ? existing[0] : shapes.find(ignored);
 }
 
 /**

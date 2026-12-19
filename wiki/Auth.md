@@ -150,13 +150,20 @@ export const oidc = oidcLogin(appAuth, {
 | `issuer` empty — at `assertConfigured()` and each leg, never at import | `X_CONFIG_INVALID` (500) |
 | the id registered for another issuer | `X_OAUTH_PROVIDER_DUPLICATE` (502) |
 
-`clientId` with no `clientSecret` is a public client: PKCE is its proof. The `auth` thunk may be
+`clientId` with no `clientSecret` is a public client: PKCE is its proof (`tokenEndpointAuth: 'none'`). A
+confidential client posts its secret in the body (`client_secret_post`) unless
+`tokenEndpointAuth: 'client_secret_basic'` says the issuer wants it in the `Authorization` header.
+The `auth` thunk may be
 async (an `Auth` built by a lazy import). A fresh clone signs in with no network through
 `oidcDevIdp({ origin })` from `@ultimat3/auth/oidc-dev` — an in-process issuer, ES256-signed,
 PKCE-bound, development and test only
 (`X_CONFIG_INVALID` anywhere else, an unnamed environment included): spread `idp.loginOptions` into
 `oidcLogin` and mount `idp.authorize` (`/_dev/idp/authorize`) beside the two legs. The scaffold does
-both when no issuer is set. Full contract:
+both when no issuer is set, and mounts the authorize leg behind `thisMachineOnly`
+(`auth/this-machine.ts`): a localhost `Host` (`localhost`, `*.localhost`, a loopback literal) AND a
+direct loopback caller (`callerLocality` `'local'`), else `X_FORBIDDEN` (403) — the issuer signs in
+whoever asks, so a DNS-rebound name, `x dev --host` reached from the LAN and a relay are refused.
+Mounted by hand: wrap it the same way. Full contract:
 [`packages/auth/README.md` § OIDC sign-in as wiring](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#oidc-sign-in-as-wiring--oidclogin).
 
 ## SSO: OIDC and SAML behind one `IdentityProvider` port

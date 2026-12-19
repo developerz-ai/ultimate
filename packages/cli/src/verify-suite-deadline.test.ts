@@ -51,6 +51,18 @@ describe('unit · suiteDeadline', () => {
     expect(suiteDeadline({ files: 2_000, perFileMs })).toEqual({ ms: 1_800_000, measured: true });
   });
 
+  test('a few known-slow files below the p95 still count: the serial sum is a floor of the tail', () => {
+    // 480 files at 100 ms and 20 at 30 s run 648 s serially; files × p95 (100 ms) said 75 s.
+    const perFileMs = [...Array(480).fill(100), ...Array(20).fill(30_000)];
+    expect(suiteDeadline({ files: 500, perFileMs })).toEqual({ ms: 972_000, measured: true });
+    // 1,999 fast files and one 600 s file: the one file is in the estimate, not dropped as an outlier.
+    const oneSlow = [...Array(1_999).fill(50), 600_000];
+    expect(suiteDeadline({ files: 2_000, perFileMs: oneSlow })).toEqual({
+      ms: Math.round((1_999 * 50 + 600_000) * 1.5),
+      measured: true,
+    });
+  });
+
   test('a handful of timed files is no measurement: one 5 ms entry of 2,000 sizes by count', () => {
     expect(suiteDeadline({ files: 2_000, perFileMs: [5] })).toEqual({
       ms: SUITE_STEP_TIMEOUT_MS * 5,
@@ -104,8 +116,8 @@ describe('unit · suiteStepDeadline sizes the step by its own discovered files',
   test('a check step has none; a unit suite is sized by its files and their timings', async () => {
     await Bun.write(join(root, 'src/a.test.ts'), '');
     await Bun.write(join(root, 'src/b.contract.test.ts'), '');
-    expect(await suiteStepDeadline(root, 'lint')).toBeUndefined();
-    expect(await suiteStepDeadline(root, 'unit')).toEqual({
+    expect(await suiteStepDeadline({ root }, 'lint')).toBeUndefined();
+    expect(await suiteStepDeadline({ root }, 'unit')).toEqual({
       ms: SUITE_STEP_TIMEOUT_MS,
       measured: false,
     });
@@ -116,6 +128,20 @@ describe('unit · suiteStepDeadline sizes the step by its own discovered files',
       JSON.stringify({ files: { 'src/a.test.ts': 400_000, 'src/b.contract.test.ts': 9_999_999 } }),
     );
     // 1 × 400 s × 1.5 = 600 s: the contract file's 9,999 s would have hit the ceiling.
-    expect(await suiteStepDeadline(root, 'unit')).toEqual({ ms: 600_000, measured: true });
+    expect(await suiteStepDeadline({ root }, 'unit')).toEqual({ ms: 600_000, measured: true });
+  });
+
+  test('a --shard slice is sized by the files it runs, not the whole suite', async () => {
+    // 2,000 unit files: 40 min cold for the suite, 16 min for the 500 a 1/4 shard runs.
+    for (let n = 0; n < 2_000; n += 1) await Bun.write(join(root, `src/f${String(n)}.test.ts`), '');
+    expect(await suiteStepDeadline({ root }, 'unit')).toEqual({
+      ms: SUITE_STEP_TIMEOUT_MS * 5,
+      measured: false,
+    });
+    const shard = { index: 1, total: 4 };
+    expect(await suiteStepDeadline({ root, shard }, 'unit')).toEqual({
+      ms: SUITE_STEP_TIMEOUT_MS * 2,
+      measured: false,
+    });
   });
 });

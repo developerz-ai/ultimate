@@ -44,7 +44,8 @@ export interface LimiterGate {
    * `body` as one CALL (`withLimiter`): always a start, so it always spends the rate — a worker
    * frame's re-entry belongs to the job run, never to a call inside it. Same admission as `run`,
    * except inside code that already holds this limiter: that admission is reused, nothing spent —
-   * by one nested call at a time; a parallel sibling waits its turn on it, never refused.
+   * by one nested call at a time; a parallel sibling waits its turn on it, never refused — unless
+   * its wait would close a cycle with another held limiter's, when it is admitted afresh.
    */
   spend<T>(caller: string, body: () => Promise<T>): Promise<T>;
 }
@@ -187,6 +188,7 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
         refusal,
         retryAfterSeconds: Math.max(0, seconds),
         spender,
+        declared: limiter,
       });
     const { store, driver } = options.leases();
     if (store === undefined) {

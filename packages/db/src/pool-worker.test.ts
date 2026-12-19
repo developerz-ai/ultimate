@@ -92,9 +92,11 @@ describe('poolBelowConcurrency', () => {
     expect(poolBelowConcurrency(10, 8)?.code).toBe('X_DB_POOL_BELOW_CONCURRENCY');
   });
 
-  test('offers lowering jobs.concurrency only when a slot would be left', () => {
-    expect(poolBelowConcurrency(6, 8)?.fix).toContain('jobs.concurrency: 3');
-    expect(poolBelowConcurrency(3, 8)?.fix).not.toContain('jobs.concurrency');
+  test('offers capping jobs.maxInFlight only when a slot would be left', () => {
+    // `jobs.concurrency` is per queue: at 3 over two queues it still runs six. The cap is the total.
+    expect(poolBelowConcurrency(6, 8)?.fix).toContain('jobs.maxInFlight: 3');
+    expect(poolBelowConcurrency(6, 8)?.fix).not.toContain('jobs.concurrency:');
+    expect(poolBelowConcurrency(3, 8)?.fix).not.toContain('jobs.maxInFlight');
   });
 });
 

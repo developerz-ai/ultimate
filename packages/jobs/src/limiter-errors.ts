@@ -3,6 +3,8 @@
 // Every code is SHIPPED and borrowed for the meaning it already has: a limiter adds no code.
 
 import { renderCauseValue, renderFixLiteral, UltimateError } from '@ultimat3/core';
+import { MAX_LIMITER_CONCURRENCY, MAX_LIMITER_RATE } from './limiter-bounds';
+import type { RateLimit } from './limits';
 
 /**
  * `limiter(name, { … })` written with a member no worker can honour, or a second declaration of
@@ -31,11 +33,38 @@ export type LimiterSpender = 'job' | 'call';
 const spenderOf = (spender: LimiterSpender | undefined, name: string): string =>
   spender === 'call' ? `withLimiter caller "${name}"` : `job "${name}"`;
 
+/** The numbers a limiter declares: what a refusal's fix restates, the refused one raised. */
+export interface LimiterDeclared {
+  readonly rate?: RateLimit | undefined;
+  readonly concurrency?: number | undefined;
+}
+
+/**
+ * The declaration with the refused member doubled, under its ceiling: one pasteable call, every
+ * other member kept so the edit does not drop a budget it never refused.
+ */
+const raisedDeclaration = (name: string, refusal: LimiterRefusal, declared: LimiterDeclared) => {
+  const members: string[] = [];
+  const rate = declared.rate ?? (refusal === 'rate' ? { limit: 10, windowMs: 1_000 } : undefined);
+  if (rate !== undefined) {
+    const limit = refusal === 'rate' ? Math.min(rate.limit * 2, MAX_LIMITER_RATE) : rate.limit;
+    members.push(`rate: { limit: ${limit}, windowMs: ${rate.windowMs} }`);
+  }
+  const concurrency = declared.concurrency ?? (refusal === 'concurrency' ? 1 : undefined);
+  if (concurrency !== undefined) {
+    const raised =
+      refusal === 'concurrency' ? Math.min(concurrency * 2, MAX_LIMITER_CONCURRENCY) : concurrency;
+    members.push(`concurrency: ${raised}`);
+  }
+  return `limiter('${name}', { ${members.join(', ')} })`;
+};
+
 /**
  * The run's start is over the fleet budget. `X_RATE_LIMITED` on purpose — the code `executeJob`
  * already reads as "not yet": the run is deferred to `retryAfterSeconds` with its attempt
  * UNCOUNTED (`rateLimitDeferralMs`), so a backlog waits for the budget and is never dead-lettered
- * for having waited.
+ * for having waited. `retryAfterSeconds` is when to look again — the oldest start's lapse, or a
+ * held slot's poll interval — never a promise the budget is free by then.
  */
 export class LimiterRefusedError extends UltimateError {
   constructor(input: {
@@ -44,21 +73,20 @@ export class LimiterRefusedError extends UltimateError {
     refusal: LimiterRefusal;
     retryAfterSeconds: number;
     spender?: LimiterSpender;
+    declared?: LimiterDeclared;
   }) {
     const what =
       input.refusal === 'rate'
         ? 'has spent its rate for this window'
         : 'already holds its concurrency in running jobs';
+    const member = input.refusal === 'rate' ? 'rate' : 'concurrency';
     super({
       code: 'X_RATE_LIMITED',
       cause:
         input.spender === 'call'
-          ? `${spenderOf('call', input.job)} spends limiter "${input.limiter}", which ${what} across the fleet; nothing ran, and the budget reopens in ${input.retryAfterSeconds}s`
-          : `job "${input.job}" spends limiter "${input.limiter}", which ${what} across the fleet; the run is deferred ${input.retryAfterSeconds}s with its attempt uncounted`,
-      fix:
-        input.spender === 'call'
-          ? `limiter('${input.limiter}', { rate: { limit: 20, windowMs: 1_000 } }) — raise rate or concurrency where it is declared, or move the call into a job({ limiter }) whose run waits for the budget; meta.retryAfterSeconds says when to call again`
-          : `limiter('${input.limiter}', { rate: { limit: 20, windowMs: 1_000 } }) — raise rate or concurrency where it is declared, or leave it: the run waits for the budget`,
+          ? `${spenderOf('call', input.job)} spends limiter "${input.limiter}", which ${what} across the fleet; nothing ran — check again in ${input.retryAfterSeconds}s (meta.retryAfterSeconds), when it may still be spent, or move the call into a job({ limiter }) whose run waits for the budget`
+          : `job "${input.job}" spends limiter "${input.limiter}", which ${what} across the fleet; the run is deferred ${input.retryAfterSeconds}s with its attempt uncounted, and waits for the budget unless it is raised`,
+      fix: `${raisedDeclaration(input.limiter, input.refusal, input.declared ?? {})}   // where limiter "${input.limiter}" is declared: more ${member}`,
       meta: {
         limiter: input.limiter,
         job: input.job,
@@ -78,8 +106,8 @@ export class LimiterUnenforceableError extends UltimateError {
   constructor(input: { limiter: string; job: string; driver: string; spender?: LimiterSpender }) {
     super({
       code: 'X_JOB_CONCURRENCY_UNENFORCEABLE',
-      cause: `${spenderOf(input.spender, input.job)} spends limiter "${input.limiter}" and the "${input.driver}" jobs driver has no lease store, so the budget would hold per process and the fleet would spend it once per replica`,
-      fix: `jobs: postgresJobDriver() in apps/<app>/runtime.ts, or no jobs: field at all (the boot installs it over DATABASE_URL) — the driver with a lease store, ${input.spender === 'call' ? 'else call the function without withLimiter' : `else remove limiter from job(${renderFixLiteral(input.job, '"<job>"')})`}`,
+      cause: `${spenderOf(input.spender, input.job)} spends limiter "${input.limiter}" and the "${input.driver}" jobs driver has no lease store, so the budget would hold per process and the fleet would spend it once per replica. Install the Postgres driver, or drop the jobs: field so the boot installs it over DATABASE_URL — ${input.spender === 'call' ? 'else call the function without withLimiter' : `else remove limiter from job(${renderFixLiteral(input.job, '"<job>"')})`}`,
+      fix: 'jobs: postgresJobDriver(),   // in apps/<app>/runtime.ts: the driver with a lease store',
       meta: { limiter: input.limiter, job: input.job, driver: input.driver },
     });
   }

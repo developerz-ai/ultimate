@@ -192,6 +192,7 @@ describe('webhook() — the ledger is keyed per tenant, as the queue is', () => 
   test("one org's dead endpoint never disables another org's endpoint of the same id", async () => {
     const ledger = memoryWebhookLedger();
     let down = true;
+    let fetches = 0;
     const handle = webhook({
       name: 'shared-id-hooks',
       tenant: ({ orgId }) => orgId,
@@ -200,14 +201,23 @@ describe('webhook() — the ledger is keyed per tenant, as the queue is', () => 
       resolve: () => Promise.resolve([PUBLIC_IP]),
       endpoint: () => ENDPOINT,
       event: () => ({ topic: 'post.published', body: '{}' }),
-      fetch: () => Promise.resolve(new Response('x', { status: down ? 500 : 200 })),
+      fetch: () => {
+        fetches += 1;
+        return Promise.resolve(new Response('x', { status: down ? 500 : 200 }));
+      },
     });
     const failed = await deliver(handle, { endpointId: 'ep_1', eventId: 'e1', orgId: 'org-1' });
     expect(failed.error).toContain('X_WEBHOOK_ENDPOINT_DISABLED');
-    expect(ledger.disabled('org-1').has('ep_1')).toBe(true);
+    expect(ledger.disabledIn?.('org-1').has('ep_1')).toBe(true);
+    expect(ledger.disabled().has('ep_1')).toBe(true);
     down = false;
     const other = await deliver(handle, { endpointId: 'ep_1', eventId: 'e2', orgId: 'org-2' });
     expect(other.outcome).toBe('completed');
     expect(ledger.attempts().map((row) => row.tenant)).toEqual(['org-1', 'org-2']);
+    // The pre-send check asks under org-1: its endpoint stays off, and no socket opens for it.
+    const before = fetches;
+    const again = await deliver(handle, { endpointId: 'ep_1', eventId: 'e3', orgId: 'org-1' });
+    expect(again.error).toContain('X_WEBHOOK_ENDPOINT_DISABLED');
+    expect(fetches).toBe(before);
   });
 });

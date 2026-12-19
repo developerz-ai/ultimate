@@ -52,6 +52,8 @@ interface DropWindow {
   outages: number;
   said: number;
   longestMs: number;
+  /** The largest loop lag read at any of the window's drops: the summary outlives a 10 s reading. */
+  lagMs: number;
   readonly cancel: () => void;
 }
 
@@ -133,15 +135,19 @@ export class NatsReports {
   dropped(error: unknown): void {
     if (this.#closed) return;
     this.#downSince ??= this.#clock.monotonic();
+    // Read at EVERY drop, the counted ones too: a stall under the window's second drop is gone
+    // from the 10 s reading long before the summary is said.
+    const lagMs = this.#lagMs();
     const window = this.#window;
     if (window !== undefined) {
       window.outages += 1;
+      window.lagMs = Math.max(window.lagMs, lagMs);
       return;
     }
-    this.#window = this.#open(1);
+    this.#window = this.#open(1, lagMs);
     this.#dropSaid = true;
     this.#say(error, this.#options.transport, 'warn');
-    this.#sayLag();
+    this.#sayLag(lagMs);
   }
 
   /** The bus answers again: one line saying after how many failures, and the count starts over. */
@@ -172,11 +178,12 @@ export class NatsReports {
     this.#releaseLag();
   }
 
-  #open(said: number): DropWindow {
+  #open(said: number, lagMs = 0): DropWindow {
     return {
       outages: said,
       said,
       longestMs: 0,
+      lagMs,
       cancel: this.#schedule(() => this.#flush(), OUTAGE_SUMMARY_WINDOW_MS),
     };
   }
@@ -198,7 +205,7 @@ export class NatsReports {
       outages: window.outages,
       windowMs: OUTAGE_SUMMARY_WINDOW_MS,
       longestMs: Math.max(window.longestMs, ongoing),
-      eventLoopLagMs: this.#lagMs(),
+      eventLoopLagMs: Math.max(window.lagMs, this.#lagMs()),
     });
     return true;
   }
@@ -213,8 +220,7 @@ export class NatsReports {
   }
 
   /** The hypothesis a drop most often hides: the app's own loop stopped reading the socket. */
-  #sayLag(): void {
-    const eventLoopLagMs = this.#lagMs();
+  #sayLag(eventLoopLagMs: number): void {
     const thresholdMs = this.#lagWarnMs;
     if (eventLoopLagMs <= thresholdMs) return;
     logger.warn('nats transport dropped under event-loop lag', {

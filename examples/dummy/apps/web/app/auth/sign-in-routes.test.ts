@@ -186,10 +186,16 @@ describe('the development issuer, from a production role', () => {
   });
 
   test('no file runtime.ts reaches imports the issuer statically: only an import() loads it', async () => {
+    // Bun's own scan, not a pattern: it sees named, namespace, default, bare and re-export forms
+    // as `import-statement`, and drops a type-only import, which evaluates nothing.
+    const scanner = new Bun.Transpiler({ loader: 'ts' });
     for (const file of ['./sign-in-routes.ts', './dev-sign-in.ts']) {
       const source = await Bun.file(new URL(file, import.meta.url)).text();
-      const value = /^import \{[^}]*\} from '@ultimat3\/auth\/oidc-dev';$/m;
-      expect(`${file} ${value.test(source)}`).toBe(`${file} false`);
+      const kinds = scanner
+        .scanImports(source)
+        .filter((found) => found.path === '@ultimat3/auth/oidc-dev')
+        .map((found) => found.kind);
+      expect(`${file} ${kinds.join(',')}`).not.toContain('import-statement');
     }
   });
 });

@@ -1,37 +1,39 @@
 #!/usr/bin/env bun
 // The one merge-readiness question for a pull request, in one call: CI on the head commit finished
-// and green, every review bot's verdict in for that commit and none asking for changes, no inline
-// thread left open. One GraphQL read through `gh`; the verdict is ./pr-ready-verdict's.
+// and green with every required check reported, every review bot's approval in for that commit and
+// none asking for changes, no inline thread left open. GraphQL plus the base's rulesets through
+// `gh`; the verdict is ./pr-ready-verdict's.
 //
 //   bun run scripts/pr-ready.ts <number> [--without-review] [--json]
 
 import { flagBool, parseScriptArgs } from './lib/args';
+import type { Gh, Paging } from './lib/gh-graphql';
+import { field, ghJson, ghRepo, list, PAGE, pagesAfter, text } from './lib/gh-graphql';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
-import type { RunResult } from './lib/run';
 import { repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
 import type { PrCheck, PrReview, PrSnapshot, PrThread } from './pr-ready-verdict';
-import { prVerdict } from './pr-ready-verdict';
+import { prVerdict, readySummary } from './pr-ready-verdict';
 
 const SCRIPT = 'pr-ready';
-/** One page of each list; checks and threads past it are refused rather than judged on a partial read. */
-const PAGE = 100;
 /**
- * Reviews are read back to the first, a page at a time: every inline reply posts its own review, so
- * a busy PR passes one page, and a bot's earlier CHANGES_REQUESTED must still be seen. Past this
- * many pages the PR is judged by hand.
+ * Reviews are read back to the first and threads forward to the last, a page at a time
+ * (./lib/gh-graphql's cap): every inline reply posts its own review, so a busy PR passes one page
+ * of either (#1782: 156 threads), and a bot's earlier CHANGES_REQUESTED or a late open thread must
+ * still be seen. Checks past one page are refused rather than judged on a partial read.
  */
-const MAX_REVIEW_PAGES = 50;
-
 const REVIEW_NODES =
   'pageInfo{hasPreviousPage startCursor} nodes{state author{login __typename} commit{oid}}';
+const THREAD_NODES =
+  'totalCount pageInfo{hasNextPage endCursor} nodes{isResolved path line comments(last:1){nodes{author{login __typename}}}}';
 
 export const PR_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-number state isDraft mergeable headRefOid
+number state isDraft mergeable headRefOid baseRefName
+baseRef{branchProtectionRule{requiredStatusCheckContexts}}
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:${PAGE}){totalCount nodes{__typename ...on CheckRun{name status conclusion} ...on StatusContext{context state}}}}}}}
 reviews(last:${PAGE}){${REVIEW_NODES}}
-reviewThreads(first:${PAGE}){totalCount nodes{isResolved path line comments(last:1){nodes{author{login __typename}}}}}
+reviewThreads(first:${PAGE}){${THREAD_NODES}}
 }}}`;
 
 /** The page of reviews before `$before`, the oldest last read. */
@@ -39,16 +41,13 @@ export const REVIEWS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$b
 reviews(last:${PAGE},before:$before){${REVIEW_NODES}}
 }}}`;
 
-const field = (value: unknown, ...path: string[]): unknown =>
-  path.reduce<unknown>(
-    (at, key) => (typeof at === 'object' && at !== null ? Reflect.get(at, key) : undefined),
-    value,
-  );
+/** The page of threads after `$after`, the newest last read. */
+export const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){
+reviewThreads(first:${PAGE},after:$after){${THREAD_NODES}}
+}}}`;
+
 /** A status context's states that are not yet a result. */
 const UNREPORTED: ReadonlySet<string> = new Set(['PENDING', 'EXPECTED']);
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-
 const unreadable = (cause: string): ScriptError =>
   new ScriptError({
     code: 'X_PR_READ_FAILED',
@@ -56,28 +55,27 @@ const unreadable = (cause: string): ScriptError =>
     fix: 'gh auth status   # then: bun run scripts/pr-ready.ts <number> --json',
   });
 
-/**
- * One page of reviews and the cursor of the page before it, `undefined` at the first. A page that
- * says there is more and names no cursor is refused: judging the rest unread is the #1765 failure.
- */
-export function reviewPage(answer: unknown): {
-  readonly nodes: readonly unknown[];
-  readonly before: string | undefined;
-} {
-  const reviews = field(answer, 'data', 'repository', 'pullRequest', 'reviews');
-  const nodes = list(field(reviews, 'nodes'));
-  if (field(reviews, 'pageInfo', 'hasPreviousPage') !== true) return { nodes, before: undefined };
-  const before = text(field(reviews, 'pageInfo', 'startCursor'));
-  if (before === '')
-    throw unreadable('a page of reviews says older ones exist and names no cursor to read them by');
-  return { nodes, before };
-}
+export type { Gh } from './lib/gh-graphql';
+
+/** How each list pages: reviews backwards from the newest, threads forwards from the oldest. */
+const paging = (key: 'reviews' | 'reviewThreads', number: number): Paging => ({
+  at: ['data', 'repository', 'pullRequest', key],
+  direction: key === 'reviews' ? 'backward' : 'forward',
+  what: key === 'reviews' ? 'reviews' : 'threads',
+  subject: `#${String(number)}`,
+  fail: unreadable,
+});
 
 /**
  * gh's GraphQL answer as a snapshot; anything not shaped like one is refused, never read as green.
- * `earlier` is the reviews older than the answer's own page, oldest first (`prReady` reads them).
+ * `earlier` is the reviews older than the answer's own page, oldest first, and `later` the threads
+ * after its own page, in order (`prReady` reads both).
  */
-export function readSnapshot(answer: unknown, earlier: readonly unknown[] = []): PrSnapshot {
+export function readSnapshot(
+  answer: unknown,
+  earlier: readonly unknown[] = [],
+  later: readonly unknown[] = [],
+): PrSnapshot {
   const pr = field(answer, 'data', 'repository', 'pullRequest');
   const number = field(pr, 'number');
   const head = text(field(pr, 'headRefOid'));
@@ -86,17 +84,19 @@ export function readSnapshot(answer: unknown, earlier: readonly unknown[] = []):
   }
   const rollup = field(list(field(pr, 'commits', 'nodes'))[0], 'commit', 'statusCheckRollup');
   const contexts = field(rollup, 'contexts');
-  const threads = field(pr, 'reviewThreads');
-  for (const [what, page] of [
-    ['checks', contexts],
-    ['threads', threads],
-  ] as const) {
-    const total = field(page, 'totalCount');
-    if (typeof total === 'number' && total > PAGE) {
-      throw unreadable(
-        `#${String(number)} has ${String(total)} ${what}, over the ${String(PAGE)} one read sees — judge it by hand`,
-      );
-    }
+  const checksTotal = field(contexts, 'totalCount');
+  if (typeof checksTotal === 'number' && checksTotal > PAGE) {
+    throw unreadable(
+      `#${String(number)} has ${String(checksTotal)} checks, over the ${String(PAGE)} one read sees — judge it by hand`,
+    );
+  }
+  const threads = [...list(field(pr, 'reviewThreads', 'nodes')), ...later];
+  // Every page read and still short of the count: a list that ended early is not every thread.
+  const threadsTotal = field(pr, 'reviewThreads', 'totalCount');
+  if (typeof threadsTotal === 'number' && threadsTotal > threads.length) {
+    throw unreadable(
+      `#${String(number)} has ${String(threadsTotal)} threads and the pages held ${String(threads.length)} — judge it by hand`,
+    );
   }
   const checks = list(field(contexts, 'nodes')).map(
     (node): PrCheck =>
@@ -121,7 +121,7 @@ export function readSnapshot(answer: unknown, earlier: readonly unknown[] = []):
       commit: text(field(node, 'commit', 'oid')) || undefined,
     }),
   );
-  const openThreads = list(field(threads, 'nodes'))
+  const openThreads = threads
     .filter((node) => field(node, 'isResolved') !== true)
     .map((node): PrThread => {
       const line = field(node, 'line');
@@ -132,72 +132,83 @@ export function readSnapshot(answer: unknown, earlier: readonly unknown[] = []):
         lastByBot: field(last, 'author', '__typename') === 'Bot',
       };
     });
+  const protection = field(pr, 'baseRef', 'branchProtectionRule', 'requiredStatusCheckContexts');
   return {
     number,
     state: text(field(pr, 'state')),
     isDraft: field(pr, 'isDraft') === true,
     mergeable: text(field(pr, 'mergeable')),
     head,
+    base: text(field(pr, 'baseRefName')),
+    required: sortedNames(list(protection).map(text)),
     checks,
     reviews,
     openThreads,
   };
 }
 
-export type Gh = (args: readonly string[]) => Promise<RunResult>;
+const sortedNames = (names: readonly string[]): string[] =>
+  [...new Set(names.filter((name) => name !== ''))].sort();
 
-const ghJson = async (gh: Gh, args: readonly string[]): Promise<unknown> => {
-  const ran = await gh(args);
-  if (!ran.ok)
-    throw unreadable(`gh ${args[0] ?? ''} exited ${String(ran.code)}: ${ran.output.slice(0, 300)}`);
-  // `run` joins stderr after stdout, and gh answers compact JSON on one line when piped.
-  const line = ran.output.split('\n').find((candidate) => candidate.startsWith('{')) ?? '';
-  try {
-    return JSON.parse(line);
-  } catch {
-    throw unreadable(`gh ${args[0] ?? ''} answered something that is not JSON`);
-  }
-};
+/**
+ * The check names a ruleset on the base requires: `gh api repos/{o}/{r}/rules/branches/{base}`,
+ * which branch protection's `requiredStatusCheckContexts` does not list.
+ */
+export function rulesetChecks(rules: unknown): string[] {
+  return list(rules)
+    .filter((rule) => field(rule, 'type') === 'required_status_checks')
+    .flatMap((rule) =>
+      list(field(rule, 'parameters', 'required_status_checks')).map((one) =>
+        text(field(one, 'context')),
+      ),
+    );
+}
 
 export async function prReady(
   number: number,
   options: { readonly withoutReview: boolean },
   gh: Gh,
 ): Promise<{ readonly snapshot: PrSnapshot; readonly findings: Finding[] }> {
-  const repo = text(
-    field(await ghJson(gh, ['repo', 'view', '--json', 'nameWithOwner']), 'nameWithOwner'),
-  );
-  const [owner, name] = repo.split('/');
-  if (owner === undefined || name === undefined)
-    throw unreadable(`gh named no repository (${repo})`);
+  const { owner, name } = await ghRepo(gh, unreadable);
   const graphql = (query: string, ...more: string[]): Promise<unknown> =>
-    ghJson(gh, [
-      'api',
-      'graphql',
-      '-f',
-      `query=${query}`,
-      '-F',
-      `owner=${owner}`,
-      '-F',
-      `name=${name}`,
-      '-F',
-      `number=${String(number)}`,
-      ...more,
-    ]);
+    ghJson(
+      gh,
+      [
+        'api',
+        'graphql',
+        '-f',
+        `query=${query}`,
+        '-F',
+        `owner=${owner}`,
+        '-F',
+        `name=${name}`,
+        '-F',
+        `number=${String(number)}`,
+        ...more,
+      ],
+      unreadable,
+    );
   const answer = await graphql(PR_QUERY);
-  const earlier: unknown[] = [];
-  let page = reviewPage(answer);
-  for (let read = 1; page.before !== undefined; read += 1) {
-    if (read >= MAX_REVIEW_PAGES) {
-      throw unreadable(
-        `#${String(number)} has more than ${String(MAX_REVIEW_PAGES * PAGE)} reviews — judge it by hand`,
-      );
-    }
-    // `-f`, never `-F`: a cursor is a string, and `-F` would read a leading `@` as a file.
-    page = reviewPage(await graphql(REVIEWS_QUERY, '-f', `before=${page.before}`));
-    earlier.unshift(...page.nodes);
-  }
-  const snapshot = readSnapshot(answer, earlier);
+  // `-f`, never `-F`, for a cursor: it is a string, and `-F` would read a leading `@` as a file.
+  const older = await pagesAfter(answer, paging('reviews', number), (before) =>
+    graphql(REVIEWS_QUERY, '-f', `before=${before}`),
+  );
+  const later = await pagesAfter(answer, paging('reviewThreads', number), (after) =>
+    graphql(THREADS_QUERY, '-f', `after=${after}`),
+  );
+  // Reviews were read newest page first: reversed, the oldest leads.
+  const read = readSnapshot(answer, older.reverse().flat(), later.flat());
+  const rules =
+    read.base === ''
+      ? []
+      : rulesetChecks(
+          await ghJson(
+            gh,
+            ['api', `repos/${owner}/${name}/rules/branches/${read.base}`],
+            unreadable,
+          ),
+        );
+  const snapshot = { ...read, required: sortedNames([...read.required, ...rules]) };
   return { snapshot, findings: prVerdict(snapshot, options) };
 }
 
@@ -231,7 +242,7 @@ if (import.meta.main) {
       ok,
       script: SCRIPT,
       summary: ok
-        ? `#${String(number)} ready to merge: ${String(snapshot.checks.length)} check(s) green on ${snapshot.head.slice(0, 8)}, review verdicts in, 0 open threads`
+        ? readySummary(snapshot, flagBool(args, 'without-review'))
         : `#${String(number)} not ready: ${String(findings.length)} finding(s)`,
       findings,
       data: snapshot,

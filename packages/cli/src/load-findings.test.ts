@@ -96,6 +96,15 @@ describe('unit · a Sass member clash is one finding', () => {
     ]);
   });
 
+  test('the step repeating a raw clash the load reported folds with it: no raw X_PRERENDER_FAILED', async () => {
+    const found = await withLoadFindings('/app', [sheetFailed('a'), own], clashing);
+    expect(found.map((finding) => finding.code).sort()).toEqual([
+      'X_APP_MODULE_FAILED',
+      'X_BUDGET_UNMEASURED',
+      'X_SASS_MEMBER_CLASH',
+    ]);
+  });
+
   test('a narrowed run without the owner carries the same one finding', async () => {
     const { step } = symptomatic();
     const result = await blockedByLoad(step, clashing).run(ctx('budgets'));

@@ -16,7 +16,11 @@ import { untilTurn } from './turns-fixture';
  * The client's first request (the bucket's STREAM.INFO) parked until the test answers it: the dial
  * has landed and is asserting the bucket on a client `close()` cannot see yet.
  */
-function heldAssert(client: NatsClient, answered: Promise<void>): NatsClient {
+function heldAssert(
+  client: NatsClient,
+  answered: Promise<void>,
+  closing: 'answers' | 'hangs' = 'answers',
+): NatsClient {
   return {
     get version() {
       return client.version;
@@ -32,12 +36,12 @@ function heldAssert(client: NatsClient, answered: Promise<void>): NatsClient {
       return client.request(subject, payload, options);
     },
     requestMany: (subject, payload, options) => client.requestMany(subject, payload, options),
-    close: () => client.close(),
+    close: () => (closing === 'hangs' ? new Promise<void>(() => undefined) : client.close()),
   };
 }
 
 /** A transport whose dial is parked at `stage` until the test lets it go on. */
-function held(stage: 'connect' | 'assert') {
+function held(stage: 'connect' | 'assert', closing: 'answers' | 'hangs' = 'answers') {
   const broker = new FakeNatsBroker({ clock: frozenClock(1_700_000_000_000) });
   const open = fakeNatsConnect(broker);
   const timers = new ManualScheduler();
@@ -49,7 +53,7 @@ function held(stage: 'connect' | 'assert') {
     if (stage === 'connect') await gate.promise;
     const client = await open(options);
     opened.push(client);
-    return stage === 'assert' ? heldAssert(client, gate.promise) : client;
+    return stage === 'assert' ? heldAssert(client, gate.promise, closing) : client;
   };
   const transport = new NatsTransport({
     url: 'nats://bus.test:4222',
@@ -126,6 +130,32 @@ describe('NatsTransport.close() racing a dial', () => {
     go();
     await untilTurn(() => broker.clients.length === 0, 'the late client closed');
     expect(broker.streams).toEqual([]);
+  });
+
+  test('a landing client whose close() never answers still holds close() to the deadline', async () => {
+    const { timers, transport, opened } = held('assert', 'hangs');
+    transport.connectInBackground();
+    await untilTurn(() => opened.length === 1, 'the dial landed, asserting the bucket');
+
+    const closing = transport.close();
+    await untilTurn(() => timers.pending === STOP_DEADLINE_MS, 'the stop deadline armed');
+    timers.fire();
+    await closing;
+  });
+
+  // The window between the assert's last closed check and the dial installing the client is a few
+  // microtasks wide: every offset across it is tried, and none may leave a client open.
+  test('a close() landing as the assert ends never leaves the client open', async () => {
+    for (let offset = 0; offset < 40; offset += 1) {
+      const { broker, transport, opened, go } = held('assert');
+      transport.connectInBackground();
+      await untilTurn(() => opened.length === 1, 'the dial landed, asserting the bucket');
+      go();
+      for (let turn = 0; turn < offset; turn += 1) await Promise.resolve();
+      await transport.close();
+      await untilTurn(() => broker.clients.length === 0, `no client left open (offset ${offset})`);
+      expect(transport.connected).toBe(false);
+    }
   });
 });
 

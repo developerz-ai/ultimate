@@ -52,6 +52,18 @@ describe('unit · the generated job names the served queue', () => {
     const files = jobFiles('purge-orphans', { ...target, queue: "o'brien" });
     expect(contentsOf(files, 'jobs/purge-orphans.ts')).toContain("  queue: 'o\\'brien',\n");
   });
+
+  test('a line terminator in a queue name is escaped: both generated files still parse', () => {
+    const files = jobFiles('purge-orphans', { ...target, queue: 'banks\nlong\r\t"x"\\' });
+    const transpiler = new Bun.Transpiler({ loader: 'ts' });
+    for (const suffix of ['jobs/purge-orphans.ts', 'jobs/purge-orphans.job.test.ts']) {
+      const source = contentsOf(files, suffix);
+      expect(() => transpiler.transformSync(source)).not.toThrow();
+    }
+    expect(contentsOf(files, 'jobs/purge-orphans.ts')).toContain(
+      '  queue: \'banks\\nlong\\r\\t"x"\\\\\',\n',
+    );
+  });
 });
 
 describe('unit · x g passes the served queue through generate()', () => {

@@ -45,10 +45,12 @@ export const FIX_SHELL_ARG_PINS: Readonly<Record<string, FixShellArgPin>> = {
   // never a request, a file's text or the network; the sentence the row's prose already states.
   // why: 24 → 27 (31.28.0) — the upgrade-fixtures harness: a cache dir under this checkout, a
   // mkdtemp dir this run made, and FIXTURE_VERSIONS, a module constant of release numbers.
+  // why: 7 → 8 (PR #1782 review) — pr-ready's fix for mergeability GitHub has not computed yet
+  // re-runs `pr-ready.ts ${n}`: the same digits-only pull request number as its other four sites.
   scripts: {
-    count: 7,
+    count: 8,
     reason:
-      "why: `lib/release-preflight.ts:40,53` splice `rerun`, a whole command `releaseInvocation` builds whose one free value, `--version`, has already passed `readReleaseVersion`'s semver check — no one-argument screen carries a command of several words; `roadmap.ts:170` joins literal paths from `REQUIRED_ARTIFACTS` in the same file; `pr-ready-verdict.ts`' four splice `n`, `String(pr.number)` of a pull request number `readSnapshot` refuses unless it is a JSON number — digits only, never shell syntax. Every other scripts site was screened in plan 101b sweep 8b.",
+      "why: `lib/release-preflight.ts:40,53` splice `rerun`, a whole command `releaseInvocation` builds whose one free value, `--version`, has already passed `readReleaseVersion`'s semver check — no one-argument screen carries a command of several words; `roadmap.ts:170` joins literal paths from `REQUIRED_ARTIFACTS` in the same file; `pr-ready-verdict.ts`' five splice `n`, `String(pr.number)` of a pull request number `readSnapshot` refuses unless it is a JSON number — digits only, never shell syntax — or `head`, the head commit's hex SHA as GitHub answered it. Every other scripts site was screened in plan 101b sweep 8b.",
   },
   db: {
     count: 5,

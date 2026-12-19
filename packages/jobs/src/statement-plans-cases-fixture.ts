@@ -95,6 +95,7 @@ import {
   SQL_WEBHOOK_ENABLE,
   SQL_WEBHOOK_IS_DISABLED,
   SQL_WEBHOOK_PRUNE,
+  SQL_WEBHOOK_PRUNE_CUTOFF,
   SQL_WEBHOOK_RECORD,
 } from './driver-pg-webhook-sql';
 import { SQL_JOB_CANCEL_FOR, SQL_JOB_STATUS_FOR } from './job-status-pg';
@@ -468,5 +469,9 @@ export const planned = (NOW: number): Readonly<Record<string, PlannedStatement>>
     sql: SQL_WEBHOOK_ENABLE,
     cases: one([SEEDED.endpoint, SEEDED.endpointTenant]),
   },
-  SQL_WEBHOOK_PRUNE: { sql: SQL_WEBHOOK_PRUNE, cases: one([30 * DAY, WEBHOOK_PRUNE_BATCH]) },
+  SQL_WEBHOOK_PRUNE_CUTOFF: { sql: SQL_WEBHOOK_PRUNE_CUTOFF, cases: one([30 * DAY]) },
+  SQL_WEBHOOK_PRUNE: {
+    sql: SQL_WEBHOOK_PRUNE,
+    cases: one(['2026-11-19 00:00:00+00', WEBHOOK_PRUNE_BATCH]),
+  },
 });

@@ -213,10 +213,37 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
         won.push(row);
         stored.push(result);
       },
+    }).catch(async (error: unknown) => {
+      // One store call per row, so a refusal part way leaves the rows before it written: written
+      // back, as Postgres's one statement leaves none, so a re-run counts each row once.
+      const moved = won.map((row, at) => ({ stored: row, result: stored[at] as Row, patch }));
+      throw await rolledBack(op, moved, options, tx, error);
     });
     if (sink !== undefined) sink(await writtenBack(op, plan, found, tx));
     return { written, found: won, results: stored };
   };
+  /**
+   * The error a per-row write refused part way rethrows, once the rows it wrote are written back:
+   * itself, or torn when another writer moved one first — or when no single key can address them.
+   */
+  const rolledBack = async (
+    op: string,
+    moved: readonly MovedRow<Row>[],
+    options: RepoOptions | undefined,
+    tx: Tx | undefined,
+    error: unknown,
+  ): Promise<unknown> => {
+    if (moved.length === 0) return error;
+    const [key] = entity.$primaryKey;
+    if (key === undefined || entity.$primaryKey.length !== 1) {
+      const keys = moved.map(({ result }) => rowKey(entity, result));
+      return tornBatch(op, entity.$table, keys, error, 'composite');
+    }
+    const properties = [...new Set(namedColumns(moved[0]?.patch ?? {}).map(([column]) => column))];
+    const kept = await restoreMoved(scope, moved, { op, key, properties, options, tx });
+    return kept.length > 0 ? tornBatch(op, entity.$table, kept, error) : error;
+  };
+
   /** A filtered write: judged by the rules its patch can move. */
   const patched = async (
     op: string,
@@ -421,7 +448,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
       } catch (error) {
         const rollback = { op, key: plan.key, properties: plan.properties, options, tx };
         const kept = await restoreMoved(scope, moved, rollback);
-        if (kept.length > 0) throw tornBatch(entity.$table, kept, error);
+        if (kept.length > 0) throw tornBatch(op, entity.$table, kept, error);
         throw error;
       }
       return written;

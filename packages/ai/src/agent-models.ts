@@ -27,17 +27,17 @@ export function screenModels<
   if (
     !Array.isArray(models) ||
     models.length === 0 ||
-    models.some((id) => typeof id !== 'string' || id === '')
+    Array.from(models).some((id) => typeof id !== 'string' || id === '')
   ) {
     throw new AiRequestInvalidError({
       detail: `agent "${name}" models is not a non-empty list of model ids`,
-      fix: "models: ['house-small', 'house-large']   # on the agent — ids your app registerModel-ed, at least one",
+      fix: "models: ['house-small', 'house-large'] // on the agent — ids your app registerModel-ed, at least one",
     });
   }
   if (typeof def.model === 'string' && !models.includes(def.model)) {
     throw new AiRequestInvalidError({
       detail: `agent "${name}" declares model "${def.model}", which its own models list leaves out`,
-      fix: `models: ['${listed([...(models as ModelId[]), def.model])}']   # on the agent — or set model to one it lists`,
+      fix: `models: ['${listed([...(models as ModelId[]), def.model])}'] // on the agent — or set model to one it lists`,
     });
   }
   // A failover answers the run too: an id outside the set is a model the run may end up on.
@@ -45,7 +45,7 @@ export function screenModels<
   if (outside.length > 0) {
     throw new AiRequestInvalidError({
       detail: `agent "${name}" falls back to '${listed(outside)}', which its own models list leaves out`,
-      fix: `models: ['${listed([...(models as ModelId[]), ...outside])}']   # on the agent — or drop '${listed(outside)}' from fallbackModels`,
+      fix: `models: ['${listed([...(models as ModelId[]), ...outside])}'] // on the agent — or drop '${listed(outside)}' from fallbackModels`,
     });
   }
 }
@@ -64,6 +64,6 @@ export function assertDeclaredModel(
   if (models === undefined || models.includes(model)) return;
   throw new AiRequestInvalidError({
     detail: `agent "${agent}" run resolved model "${model}", outside its declared models ['${listed(models)}'] — a run may only pick a declared model`,
-    fix: `model: ({ input, ctx }) => '${models[0]}'   # one of '${listed(models)}' — or add "${model}" to models on the agent declaration`,
+    fix: `model: ({ input, ctx }) => '${models[0]}' // one of '${listed(models)}' — or add "${model}" to models on the agent declaration`,
   });
 }

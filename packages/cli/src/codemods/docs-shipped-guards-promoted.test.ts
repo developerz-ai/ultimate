@@ -17,6 +17,17 @@ describe('docs-shipped-guards-promoted', () => {
     expect((await codemod.run(app)).changed).toEqual([]);
   });
 
+  test('a note naming a guard is no row; a row the app holds is not added twice', async () => {
+    const states = PROMOTED_GUARD_ROWS[4] ?? '';
+    const brief = `Note: \`internal-href\` is noisy here.\n\n${states}\n${TABLE}`;
+    const app = memoryCodemodApp({ 'CLAUDE.md': brief });
+    expect((await codemod.run(app)).changed).toEqual(['CLAUDE.md']);
+    const four = PROMOTED_GUARD_ROWS.slice(0, 4).join('\n');
+    expect(app.files['CLAUDE.md']).toBe(
+      `Note: \`internal-href\` is noisy here.\n\n${states}\n| Island mounts | m | \`island-mount-clears\` |\n${four}\n${SIZE}`,
+    );
+  });
+
   test('an app that reworded the table is told the rows to add, and left alone', async () => {
     const app = memoryCodemodApp({ 'CLAUDE.md': '| Rules | mine |\n' });
     const result = await codemod.run(app);

@@ -77,9 +77,14 @@ describe('unit · shipped guard · native-confirm', () => {
         '  }',
         '}',
         "export const ask = (ok: boolean) => (ok ? confirm('Delete?') : false);",
+        // The `: {` reads like a return type and a body; the `?` before it says it is a call.
+        "export const gate = (ok: boolean) => ok ? confirm('Delete?') : { cancelled: true };",
         '',
       ].join('\n'),
     });
-    expect(findings.map((finding) => finding.at)).toEqual(['apps/web/app/posts/api.ts:11']);
+    expect(findings.map((finding) => finding.at)).toEqual([
+      'apps/web/app/posts/api.ts:11',
+      'apps/web/app/posts/api.ts:12',
+    ]);
   });
 });

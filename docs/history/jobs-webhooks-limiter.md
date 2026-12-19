@@ -30,6 +30,14 @@ under its 24 KB ceiling. Each is still a rule: a change that breaks one is a def
   was `X_RATE_LIMITED`, deferred uncounted, forever, re-running the first sibling's vendor call each
   time. Since then siblings queue on the held admission in call order and are never refused by
   their own holder. A fan-out still never runs N vendor calls under one slot.
+- **The holder settles after its borrowers** (2026-12-19). `Promise.all` rejecting on a first
+  failure used to end the holder with a sibling still queued or running: the slot went back and a
+  fresh call overlapped that sibling at `concurrency: 1`. Now the admission closes to new borrows
+  when the holder's body settles, and the slot is released only once every accepted borrow has.
+- **A borrow that would close a wait cycle is admitted afresh** (2026-12-19). Holding A and B, one
+  branch borrowing A then B and another B then A each waited on the turn the other held, forever.
+  The cycle-closing borrow now takes its own admission — a second slot, or `X_RATE_LIMITED` with
+  nothing run at the budget's edge — never a park.
 
 ## File-table detail moved out the same day
 

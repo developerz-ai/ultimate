@@ -196,7 +196,8 @@ export interface LogRecordEvent {
  * One reading of how late the event loop ran the process-metrics sampler's timer — the sample
  * `process_event_loop_lag_seconds` records, as a fact a subscriber in this process can hold. The
  * pending lateness of a stall still in progress is the SUBSCRIBER's to compute (`nextInMs` past
- * its last reading): no code in this process runs during a stall, so no event can carry it.
+ * its last reading): no code in this process runs during a stall, so no event can carry it. A
+ * sampler's first event is its arming (`lagMs: 0`), so the first tick has a deadline too.
  */
 export interface ProcessEventLoopLagEvent {
   /** How late the timer ran, in ms; 0 for on time or early, never negative. */

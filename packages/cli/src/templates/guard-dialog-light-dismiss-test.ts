@@ -33,7 +33,7 @@ unitTest('an unexplained data-dismiss="explicit" and a padded box are refused', 
     'const X = () => <dialog closedby="any" class={styles.dialog}>x</dialog>;',
     '.dialog {\\n  padding: 1rem;\\n}\\n',
   );
-  expect(padded.map((finding) => finding.at)).toEqual([SHEET]);
+  expect(padded.map((finding) => finding.at)).toEqual([\`\${SHEET}:2\`]);
 });
 
 unitTest('closedby="any", an explained opt-out and an unpadded box pass', () => {

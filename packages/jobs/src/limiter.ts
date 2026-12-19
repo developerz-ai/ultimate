@@ -3,6 +3,7 @@
 // and 4 at once, whichever job makes them". A declaration only: the value is data, and the gate
 // that spends it is `limiter-gate.ts`, over the installed driver's `LeaseStore`.
 
+import { MAX_LIMITER_CONCURRENCY, MAX_LIMITER_RATE } from './limiter-bounds';
 import { LimiterDeclarationInvalidError } from './limiter-errors';
 import type { RateLimit } from './limits';
 
@@ -25,19 +26,7 @@ export interface JobLimiter {
   readonly concurrency: number | undefined;
 }
 
-/**
- * The most starts one rate window may hold. Each start in a window is one `x_job_leases` row and
- * a grant probes the free slots (`SQL_LEASE_ACQUIRE`'s `generate_series`), so the cost of a grant
- * grows with `limit`. A budget past it is the same budget over a shorter window.
- */
-export const MAX_LIMITER_RATE = 1_000;
-
-/**
- * The most runs one limiter may hold at once, for the same reason: a grant probes the free slots
- * (`generate_series(0, concurrency - 1)`), 294 ms at a million and `integer out of range` past
- * 2^31 — a failure that is not `X_RATE_LIMITED`, so every run dead-letters on it.
- */
-export const MAX_LIMITER_CONCURRENCY = 1_000;
+export { MAX_LIMITER_CONCURRENCY, MAX_LIMITER_RATE } from './limiter-bounds';
 
 /** A limiter name keys lease rows and appears in `x jobs show`: an id, never a payload. */
 const NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;

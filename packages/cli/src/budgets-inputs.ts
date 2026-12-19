@@ -15,15 +15,19 @@ const SCOPE = join('node_modules', '@ultimat3');
 const manifests = (cwd: string): AsyncIterableIterator<string> =>
   new Bun.Glob('*/package.json').scan({ cwd, followSymlinks: true });
 
-/** The nearest `node_modules/@ultimat3` at or above `root`: where Bun resolves the app's imports. */
-async function scopeDir(root: string): Promise<string | undefined> {
+/**
+ * Every `node_modules/@ultimat3` at or above `root`, nearest first: Bun resolves each package from
+ * the nearest scope that holds IT, so a local `core` and a hoisted `ui` are both the app's.
+ */
+async function scopeDirs(root: string): Promise<readonly string[]> {
+  const dirs: string[] = [];
   for (let dir = root; ; dir = dirname(dir)) {
     const candidate = join(dir, SCOPE);
     const found = await Array.fromAsync(manifests(candidate))
       .then((files) => files.length > 0)
       .catch(() => false);
-    if (found) return candidate;
-    if (dirname(dir) === dir) return undefined;
+    if (found) dirs.push(candidate);
+    if (dirname(dir) === dir) return dirs;
   }
 }
 
@@ -37,16 +41,22 @@ const versionOf = async (path: string): Promise<string | undefined> => {
 
 /**
  * `@ultimat3/core@32.0.1,@ultimat3/ui@32.0.1` — sorted, so equal installs compare equal — or
- * `undefined` with none installed, which leaves the budgets step on its mtime verdict alone.
+ * `undefined` with none installed, which leaves the budgets step on its mtime verdict alone. A
+ * package is read from the nearest scope holding it; a farther copy of the same name is shadowed.
  */
 export async function frameworkVersions(root: string): Promise<string | undefined> {
-  const dir = await scopeDir(root);
-  if (dir === undefined) return undefined;
-  const entries: string[] = [];
-  for await (const file of manifests(dir)) {
-    const name = file.split(/[\\/]/)[0] ?? '';
-    const version = await versionOf(join(dir, file));
-    if (version !== undefined) entries.push(`@ultimat3/${name}@${version}`);
+  const resolved = new Map<string, string>();
+  for (const dir of await scopeDirs(root)) {
+    for await (const file of manifests(dir)) {
+      const name = file.split(/[\\/]/)[0] ?? '';
+      if (resolved.has(name)) continue;
+      const version = await versionOf(join(dir, file));
+      if (version !== undefined) resolved.set(name, version);
+    }
   }
-  return entries.length === 0 ? undefined : entries.sort().join(',');
+  if (resolved.size === 0) return undefined;
+  return [...resolved]
+    .map(([name, version]) => `@ultimat3/${name}@${version}`)
+    .sort()
+    .join(',');
 }

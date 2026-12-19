@@ -20,7 +20,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// semantic-interactive: a click is answered by a control, and a role is a promise.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 

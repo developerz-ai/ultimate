@@ -15,10 +15,13 @@ export interface OidcDevStore<T> {
   take(key: string): T | undefined;
 }
 
-/** Insertion order is expiry order — one `ttlMs` for every entry — so both trims stop early. */
+/**
+ * Insertion order is expiry order — one `ttlMs` for every entry — so both trims stop early. Read on
+ * the MONOTONIC clock: a wall clock stepped back would make a newer entry expire before the oldest.
+ */
 export function oidcDevStore<T>(clock: Clock, ttlMs: number): OidcDevStore<T> {
   const held = new Map<string, { readonly value: T; readonly until: number }>();
-  const now = (): number => clock.now().getTime();
+  const now = (): number => clock.monotonic();
   const get = (key: string): T | undefined => {
     const entry = held.get(key);
     return entry === undefined || entry.until <= now() ? undefined : entry.value;

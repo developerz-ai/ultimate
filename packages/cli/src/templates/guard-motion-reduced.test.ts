@@ -40,4 +40,44 @@ describe('unit · shipped guard · motion-reduced', () => {
     });
     expect([...report.findings, ...report.warnings]).toEqual([]);
   });
+
+  test('a query list is aware only when every alternative is; navigation: none opts out', async () => {
+    const report = await shippedGuardReport('motion-reduced', {
+      [SHEET]: [
+        '@media (prefers-reduced-motion: no-preference), (min-width: 60rem) {',
+        '  .wide { transition: transform 120ms ease; }',
+        '}',
+        `${NO_PREF}, not (prefers-reduced-motion: reduce) { .both { translate: 0; transition: translate 1s; } }`,
+        '@view-transition { navigation: none; }',
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([`${SHEET}:2`]);
+  });
+
+  test('a quoted keyframe name is still the keyframes it plays', async () => {
+    const report = await shippedGuardReport('motion-reduced', {
+      [SHEET]: [
+        '@keyframes spin { to { transform: rotate(1turn); } }',
+        '.a { animation: "spin" 1s; }',
+        ".b { animation-name: 'fade'; }",
+        '@keyframes fade { from { opacity: 0; } }',
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => [finding.at, finding.cause])).toEqual([
+      [`${SHEET}:2`, expect.stringContaining('plays @keyframes spin')],
+    ]);
+  });
+
+  test('50,000 flat rules each with a transition finish inside the gate', async () => {
+    const rule = (index: number): string =>
+      `.r${String(index)} { transition: color 1s; }${index % 2 === 0 ? '' : ' .m { transition: transform 1s; }'}`;
+    const scss = `${Array.from({ length: 50_000 }, (_, index) => rule(index)).join('\n')}\n`;
+    const started = performance.now();
+    const report = await shippedGuardReport('motion-reduced', { [SHEET]: scss });
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(report.warnings).toHaveLength(25_000);
+    expect(report.warnings.at(-1)?.at).toBe(`${SHEET}:50000`);
+  }, 60_000);
 });

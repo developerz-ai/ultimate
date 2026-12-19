@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// native-confirm: a destructive question is a ConfirmDialog, never window.confirm(.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: the browser's confirm box focuses OK, so the Enter that opened it confirms it; it cannot be
 // translated, styled or refused, and it blocks the page while it is up. \`ConfirmDialog\` from
@@ -48,12 +48,29 @@ const blank = (text: string): string =>
       match.replaceAll(/[^\\n]/g, ' '),
     );
 
+/** Words that may stand between a class or object member's start and its name. */
+const MODIFIERS = /(?:\\b(?:async|static|public|private|protected|override|get|set)|\\*)\\s*$/;
+
+/**
+ * Whether \`confirm\` at \`at\` stands where a member is declared: after \`{\`, \`}\`, \`;\`, \`,\` or
+ * the file's start, modifiers aside. \`ok ? confirm(x) : { … }\` follows a \`?\`: a call.
+ */
+function memberStart(text: string, at: number): boolean {
+  let before = text.slice(0, at);
+  for (let found = MODIFIERS.exec(before); found !== null; found = MODIFIERS.exec(before)) {
+    before = before.slice(0, found.index);
+  }
+  const last = before.trimEnd().at(-1);
+  return last === undefined || '{};,'.includes(last);
+}
+
 /**
  * Whether the \`(\` at \`open\` begins a method DEFINITION's parameters: its \`)\` is followed by a body
  * \`{\`, or by a return type that reaches one before the statement ends. A call is followed by
  * anything else — \`ok ? confirm(x) : no;\` has a \`:\` and no body.
  */
-function definesMethod(text: string, open: number): boolean {
+function definesMethod(text: string, at: number, open: number): boolean {
+  if (!memberStart(text, at)) return false;
   let depth = 0;
   let close = open;
   for (; close < text.length; close += 1) {
@@ -76,7 +93,10 @@ export function nativeConfirms(files: readonly SourceFile[]): readonly Finding[]
       // A bare call to the file's own \`confirm\` is not the dialog; \`window.confirm(\` always is.
       if (local && match[0].startsWith('confirm')) continue;
       // \`confirm(input) {\` and \`confirm(x): T {\` DEFINE a method of that name; neither asks.
-      if (match[0].startsWith('confirm') && definesMethod(text, match.index + match[0].length - 1)) {
+      if (
+        match[0].startsWith('confirm') &&
+        definesMethod(text, match.index, match.index + match[0].length - 1)
+      ) {
         continue;
       }
       const line = text.slice(0, match.index).split('\\n').length;

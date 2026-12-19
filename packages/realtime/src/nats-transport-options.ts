@@ -46,7 +46,7 @@ export interface NatsTransportOptions {
    * and still serving. A subscriber that throws is an `error` under either.
    */
   readonly outageLevel?: 'warn' | 'error';
-  /** What the server calls this connection. Default `ultimate/<app>/<role>/<host>`. */
+  /** What the server calls this connection. Default `ultimate/<app>/<role>/<host>/<pid>`. */
   readonly name?: string;
   /**
    * The app whose subjects and presence keys this transport speaks (`bus-subject.ts`): two apps

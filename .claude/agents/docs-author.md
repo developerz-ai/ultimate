@@ -75,6 +75,10 @@ it answers `X_NOT_IN_APP`). A documented `bun test` path starts `./`.
 
 ## Output
 
+**Write as you go**: each result to the file your brief names (or `node_modules/.cache/<run>/`)
+the moment it is confirmed, never only in this final message. A worker that stalls with nothing
+written leaves nothing salvageable.
+
 Your final message IS the report:
 
 1. **Files written or changed** — `file:line`, one line each.

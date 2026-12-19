@@ -193,7 +193,7 @@ describe('NatsTransport.publish while the client is reconnecting', () => {
     const seen: string[] = [];
     bus.broker
       .client()
-      .subscribe('x.channel.>', (message) => seen.push(new TextDecoder().decode(message.payload)));
+      .subscribe('x.app.>', (message) => seen.push(new TextDecoder().decode(message.payload)));
 
     bus.broker.drop();
     const refused = await caught(transport.publish('x.channel.feed', 'during'));
@@ -227,8 +227,8 @@ describe('the connection name', () => {
     return name;
   };
 
-  test('defaults to ultimate/<app>/<role>/<host>', async () => {
-    expect(await named({})).toMatch(/^ultimate\/[^/]+\/[^/]+\/[^/]+$/);
+  test('defaults to ultimate/<app>/<role>/<host>/<pid>', async () => {
+    expect(await named({})).toMatch(new RegExp(`^ultimate/[^/]+/[^/]+/[^/]+/${process.pid}$`));
   });
 
   test('an explicit name wins', async () => {

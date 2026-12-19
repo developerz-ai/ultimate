@@ -104,11 +104,14 @@ export function resolveServices(root: string, env: Env): DevServices {
   const stateDir = nonEmpty(env['ULTIMATE_STATE_DIR']) ?? join(root, '.x');
   const databaseUrl = nonEmpty(env['DATABASE_URL']);
   const s3Endpoint = s3EndpointOf(env);
-  // Created only when something will actually live in it: the embedded database and the local disk
-  // do, in-process events never touch the disk. A container whose bindings are external runs
-  // non-root over a read-only app directory, and a mkdir there is an EACCES at boot for a directory
-  // that would have stayed empty — which an unset NATS_URL alone used to trigger.
-  if (databaseUrl === undefined || s3Endpoint === undefined) makeStateDir(stateDir);
+  // Created only when something will actually live in it: the embedded database and a local disk
+  // under it do; in-process events, and a test run's own storage root, never touch it. A container
+  // whose bindings are external runs non-root over a read-only app directory, and a mkdir there is
+  // an EACCES at boot for a directory that would have stayed empty — which an unset NATS_URL alone
+  // used to trigger.
+  const storageDir = embeddedStorageDir(env, stateDir);
+  const diskInState = s3Endpoint === undefined && storageDir === join(stateDir, 'storage');
+  if (databaseUrl === undefined || diskInState) makeStateDir(stateDir);
   return {
     root,
     stateDir,
@@ -127,7 +130,7 @@ export function resolveServices(root: string, env: Env): DevServices {
         ? {
             name: 'storage',
             mode: 'embedded',
-            url: embeddedLocation('file', embeddedStorageDir(env, stateDir)),
+            url: embeddedLocation('file', storageDir),
             detail: 'local directory — set S3_ENDPOINT to use S3',
           }
         : { name: 'storage', mode: 'external', url: s3Endpoint, detail: 'S3_ENDPOINT' },

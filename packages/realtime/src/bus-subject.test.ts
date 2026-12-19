@@ -20,14 +20,22 @@ describe('busNamespace', () => {
     expect(busNamespace('shop-front_2')).toBe('shop-front_2');
   });
 
-  test('every character a subject token or a KV key cannot hold becomes `_`', () => {
+  test('every character a subject token or a KV key cannot hold is escaped as `=XX`', () => {
     // `.` splits a token, `*` and `>` are wildcards, whitespace ends the subject.
-    expect(busNamespace('a.b*c>d e/f')).toBe('a_b_c_d_e_f');
-    expect(busNamespace('@scope/app')).toBe('_scope_app');
+    expect(busNamespace('a.b*c>d e/f')).toBe('a=2Eb=2Ac=3Ed=20e=2Ff');
+    expect(busNamespace('@scope/app')).toBe('=40scope=2Fapp');
+    // UTF-8 bytes, so a non-ASCII name is a token still.
+    expect(busNamespace('caf\u00e9')).toBe('caf=C3=A9');
+  });
+
+  test('two distinct app names are never one namespace', () => {
+    // Until the escape, `shop.eu` and `shop_eu` were both `shop_eu`: one app heard the other.
+    const names = ['shop.eu', 'shop_eu', 'shop-eu', 'shop=eu', 'shop=2Eeu', 'shop eu', '', '='];
+    expect(new Set(names.map(busNamespace)).size).toBe(names.length);
   });
 
   test('an empty name is a token still: never `x.app..x.change`', () => {
-    expect(busNamespace('')).toBe('_');
+    expect(busNamespace('')).toBe('=');
   });
 });
 

@@ -80,13 +80,17 @@ worker was working.
 | < slots + 3 | the value, kept — a refusal would stop a fleet whose database may have no room | one `db.pool.below_concurrency` warning, `X_DB_POOL_BELOW_CONCURRENCY`, fix `export DATABASE_POOL_MAX=<slots + 3>` or a lower `jobs.concurrency` |
 
 A supervised worker container (`ULTIMATE_PROCESSES` > 1) runs one announce, heartbeat and outbox
-claim per process, so each child needs its own reserve: the container's pool is its slots +
-3 × processes, split across the children by `childShare`
-([`supervise-pool.ts`](../../packages/cli/src/supervise-pool.ts)). Each child is handed its share
-as `DATABASE_POOL_MAX` and judged against its own share of the slots + 3.
+claim per process, so each child needs its own reserve
+([`supervise-pool.ts`](../../packages/cli/src/supervise-pool.ts)):
+
+| `DATABASE_POOL_MAX` on a supervised `worker` | Each child's pool |
+|---|---|
+| unset | its OWN slots + 3 (`childPools`) — uneven when a queue's concurrency is below N: `{ a: 1, b: 1 }` over 2 children is 5 and 3, never 4 and 4 |
+| set | the value split evenly (`childShare`), each child judged against its own share of the slots + 3 |
 
 So a modest fleet — 3 `web`, 2 `sync`, 2 `worker`, 1 `scheduler` — reserves `60 + 20 + 22 + 2 = 104`
-connections at full saturation, from one app. At `max_connections: 450` that is four such apps
+pooled connections at full saturation, from one app, plus one `LISTEN` session per worker process
+(2 here) when the wake is on — direct or `pool_mode = session` ([below](#pooling-and-the-trap-under-it)). At `max_connections: 450` that is four such apps
 before the shared server is the constraint. **Do the multiplication before you raise an HPA
 ceiling**, not after: an autoscaler that scales `web` to 30 asks for 600 connections on its own.
 

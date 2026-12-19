@@ -10,7 +10,7 @@ import { expect, unitTest } from '@ultimat3/testing';
 import { ignoredBy, testImportsInImage } from './fixture-in-image';
 
 const IGNORE = ignoredBy(
-  '# tests\\n**/*.test.ts\\ndocs\\n!**/.env.example\\npackages/db/src/testing.ts\\n',
+  '# tests\\n**/*.test.ts\\ndocs\\n**/.env*\\n!**/.env.example\\npackages/db/src/testing.ts\\n',
 );
 const DEV = new Set(['@ultimat3/testing', '@electric-sql/pglite']);
 const check = (files: readonly { path: string; source: string }[]) =>
@@ -41,7 +41,9 @@ unitTest('the dockerignore predicate reads globs, directories and exact paths', 
   expect(IGNORE('docs/x.md')).toBe(true);
   expect(IGNORE('packages/db/src/testing.ts')).toBe(true);
   expect(IGNORE('packages/db/src/seed.ts')).toBe(false);
+  // The \`!\` rule after \`**/.env*\` keeps the one file, and its sibling stays dropped.
   expect(IGNORE('apps/web/.env.example')).toBe(false);
+  expect(IGNORE('apps/web/.env.local')).toBe(true);
 });
 
 unitTest(

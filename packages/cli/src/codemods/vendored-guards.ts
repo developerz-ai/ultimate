@@ -90,6 +90,18 @@ const moveBaselines = async (
   return true;
 };
 
+/** The config's `allow` value exactly as the app wrote it, malformed rows included. */
+function allowAsWritten(configText: string | undefined): unknown {
+  if (configText === undefined) return undefined;
+  try {
+    const payload: unknown = JSON.parse(configText);
+    return isJsonObject(payload) ? payload[SHIPPED_ALLOW_FIELD] : undefined;
+  } catch {
+    // Past the parse check in `run` this cannot throw; an unreadable file carries no allow.
+    return undefined;
+  }
+}
+
 async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResult> {
   const changed: string[] = [];
   const skipped: CodemodResult['skipped'] = [];
@@ -164,15 +176,15 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
   const before = Object.entries(parsed?.severity ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
   if (configText === undefined || JSON.stringify(sorted) !== JSON.stringify(before)) {
     const severity = Object.fromEntries(sorted);
+    const allow = allowAsWritten(configText);
     await app.write(
       SHIPPED_GUARD_CONFIG,
-      // The rows this run owns are the severities; an `allow` the app wrote rides through whole.
+      // The rows this run owns are the severities; an `allow` the app wrote rides through whole,
+      // as written: a row the gate cannot read stays for X_GUARD_ALLOW_INVALID to name.
       `${JSON.stringify(
         {
           [SHIPPED_SEVERITY_FIELD]: severity,
-          ...(Object.keys(parsed?.allow ?? {}).length === 0
-            ? {}
-            : { [SHIPPED_ALLOW_FIELD]: parsed?.allow }),
+          ...(allow === undefined ? {} : { [SHIPPED_ALLOW_FIELD]: allow }),
         },
         null,
         2,

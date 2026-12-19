@@ -52,12 +52,57 @@ describe('public-api-compat · a parameter widened to a reviewed supertype', () 
   // `RowPatch` → `RowUpdate` (#1772): every RowPatch is a RowUpdate (public-api-supertypes.ts), so
   // every call compiles, and a method's parameters are bivariant: an implementation still typed
   // `RowPatch` still assigns. Only at the top of a parameter, and only where both hold.
+  const ENTITY = [
+    'binds RowUpdate entity/src/patch-increment.d.ts#RowUpdate',
+    'binds RowPatch entity/src/types.d.ts#RowPatch',
+  ].join('\n');
+  const bound = (text: string, binds = ENTITY) => `${text}\n${binds}`;
   const repo = (patch: string, returns = 'Promise < T >') =>
-    `interface Repo < T > { update ( id : string , patch : ${patch} , options ? : O ) : ${returns} ; }`;
+    bound(
+      `interface Repo < T > { update ( id : string , patch : ${patch} , options ? : O ) : ${returns} ; }`,
+    );
   const before = repo('RowPatch < T >');
 
   test("a method's parameter widened to its reviewed supertype is compatible, named", () => {
     expect(verdict(before, repo('RowUpdate < T >'))).toBe(
+      'compatible: `update` takes a reviewed supertype where it took `RowPatch`',
+    );
+  });
+
+  // `RowPatch<T> = {value:T}` and `RowUpdate<T> = {id:T}` of another module share the names and
+  // nothing else: `f({value:1})` stops compiling, so the bare name never earns the review.
+  test('the same names declared anywhere but @ultimat3/entity are not the reviewed pair', () => {
+    const elsewhere = 'binds RowUpdate app/src/rows.d.ts#RowUpdate';
+    const own = (patch: string) =>
+      bound(`interface Repo < T > { update ( patch : ${patch} ) : void ; }`, elsewhere);
+    expect(verdict(own('RowPatch < T >'), own('RowUpdate < T >'))).toBe(
+      'break: member `update` changed its type',
+    );
+    expect(
+      verdict(
+        'interface Repo < T > { update ( patch : RowPatch < T > ) : void ; }',
+        'interface Repo < T > { update ( patch : RowUpdate < T > ) : void ; }',
+      ),
+    ).toBe('break: member `update` changed its type');
+    const foreignPatch = [
+      'binds RowUpdate entity/src/patch-increment.d.ts#RowUpdate',
+      'binds RowPatch app/src/rows.d.ts#RowPatch',
+    ].join('\n');
+    const both = (patch: string) =>
+      bound(
+        `interface Repo < T > { update ( patch : ${patch} , where : RowPatch < T > ) : void ; }`,
+        foreignPatch,
+      );
+    expect(verdict(both('RowPatch < T >'), both('RowUpdate < T >'))).toBe(
+      'break: member `update` changed its type',
+    );
+  });
+
+  // Both permitted edits at once: the parameter widened AND an optional tail added.
+  test('a method widened to its reviewed supertype that also gained an optional tail is compatible', () => {
+    const method = (params: string) =>
+      bound(`interface Repo < T > { update ( ${params} ) : Promise < T > ; }`);
+    expect(verdict(method('p : RowPatch < T >'), method('p : RowUpdate < T > , opts ? : O'))).toBe(
       'compatible: `update` takes a reviewed supertype where it took `RowPatch`',
     );
   });
@@ -69,10 +114,10 @@ describe('public-api-compat · a parameter widened to a reviewed supertype', () 
       verdict(repo('RowPatch < T >', 'RowPatch < T >'), repo('RowPatch < T >', 'RowUpdate < T >')),
     ).toBe(changed);
     const property = (patch: string) =>
-      `interface Repo < T > { update : ( patch : ${patch} ) => void ; }`;
+      bound(`interface Repo < T > { update : ( patch : ${patch} ) => void ; }`);
     expect(verdict(property('RowPatch < T >'), property('RowUpdate < T >'))).toBe(changed);
     const callback = (patch: string) =>
-      `interface Repo < T > { each ( fn : ( patch : ${patch} ) => void ) : void ; }`;
+      bound(`interface Repo < T > { each ( fn : ( patch : ${patch} ) => void ) : void ; }`);
     expect(verdict(callback('RowPatch < T >'), callback('RowUpdate < T >'))).toBe(
       'break: member `each` changed its type',
     );
@@ -80,11 +125,13 @@ describe('public-api-compat · a parameter widened to a reviewed supertype', () 
 
   test('a called function accepts it; a function type an app implements does not', () => {
     const plan = (patch: string) =>
-      `const updatePlan : < Row > ( entity : E < Row > , filter : RowPatch < Row > , patch : ${patch} ) => Q`;
+      bound(
+        `const updatePlan : < Row > ( entity : E < Row > , filter : RowPatch < Row > , patch : ${patch} ) => Q`,
+      );
     expect(verdict(plan('RowPatch < Row >'), plan('RowUpdate < Row >'))).toBe(
       'compatible: parameter 3 takes a reviewed supertype of `RowPatch`',
     );
-    const hook = (patch: string) => `type Hook = ( patch : ${patch} ) => void`;
+    const hook = (patch: string) => bound(`type Hook = ( patch : ${patch} ) => void`);
     expect(verdict(hook('RowPatch < T >'), hook('RowUpdate < T >'))).toBe(
       'break: parameter 1 changed its type, or no longer accepts what it did',
     );

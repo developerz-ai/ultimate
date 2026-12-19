@@ -1,7 +1,7 @@
-// `postgresWebhookLedger({ executor })`: the durable `WebhookLedger` beside `memoryWebhookLedger()` —
-// attempts and the disable verdict shared by every replica and surviving a restart. Retention is
-// NOT decided here (axiom 8): the app schedules `prune(olderThanMs)` at its own window, and
-// re-enabling a repaired endpoint is the app calling `enable(endpointId)`.
+// `postgresWebhookLedger({ executor })`: the durable `WebhookLedger`, its attempts and disable
+// verdicts shared by every replica and kept across restarts. Retention and re-enabling are the app's
+// (axiom 8): it schedules `prune(olderThanMs)` and calls `enable(endpointId, { tenant })`, `tenant:
+// undefined` for an endpoint delivered under `tenant: 'none'`.
 
 import type { PgExecutor } from '@ultimat3/core';
 import { assert } from '@ultimat3/core';
@@ -11,6 +11,7 @@ import {
   SQL_WEBHOOK_ENABLE,
   SQL_WEBHOOK_IS_DISABLED,
   SQL_WEBHOOK_PRUNE,
+  SQL_WEBHOOK_PRUNE_CUTOFF,
   SQL_WEBHOOK_RECORD,
 } from './driver-pg-webhook-sql';
 import type {
@@ -92,9 +93,12 @@ export function postgresWebhookLedger(
         `postgresWebhookLedger prune(${String(olderThanMs)}) is not a whole number of milliseconds, zero or more`,
         'ledger.prune(30 * 86_400_000) — from a task() at the retention window your app keeps',
       );
+      const [at] = await exec.query<{ cutoff: string }>(SQL_WEBHOOK_PRUNE_CUTOFF, [olderThanMs]);
+      const cutoff = at?.cutoff;
+      if (cutoff === undefined) return 0;
       let pruned = 0;
       for (;;) {
-        const rows = await exec.query(SQL_WEBHOOK_PRUNE, [olderThanMs, WEBHOOK_PRUNE_BATCH]);
+        const rows = await exec.query(SQL_WEBHOOK_PRUNE, [cutoff, WEBHOOK_PRUNE_BATCH]);
         pruned += rows.length;
         if (rows.length < WEBHOOK_PRUNE_BATCH) return pruned;
       }

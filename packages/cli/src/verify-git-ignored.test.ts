@@ -72,6 +72,17 @@ describe('unit · withoutGitIgnored', () => {
     expect(await withoutGitIgnored(root, ['src/a.test.ts'])).toEqual(['src/a.test.ts']);
   });
 
+  test('an ignored package.json is no proxy for the root: tmp/ is still dropped', async () => {
+    // `/package.json` ignored at the repo root: the manifest is ignored, the app root is not.
+    const root = await fixture();
+    await Bun.write(join(root, '.gitignore'), '/package.json\ntmp/\n');
+    await Bun.write(join(root, 'package.json'), '{}');
+    git(root, 'init', '-q');
+    expect(await withoutGitIgnored(root, ['src/a.test.ts', 'tmp/copy/src/a.test.ts'])).toEqual([
+      'src/a.test.ts',
+    ]);
+  });
+
   test('x test discovers no git-ignored test file either: one discovery for both', async () => {
     const root = await fixture();
     git(root, 'init', '-q');

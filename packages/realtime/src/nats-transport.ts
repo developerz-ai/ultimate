@@ -16,6 +16,7 @@ import {
   BUS_APP_HEADER,
   busNamespace,
   isMarkedPayload,
+  isScopedSubject,
   markedPayload,
   scopedSubject,
   unscopedSubject,
@@ -82,15 +83,6 @@ export class NatsTransport implements Transport {
     parseNatsUrl(options.url);
     this.#options = options;
     this.legacySubjects = options.legacySubjects ?? true;
-    this.#reports = new NatsReports({
-      transport: this.name,
-      onError: options.onError,
-      outageLevel: options.outageLevel ?? 'error',
-      clock: options.clock ?? systemClock,
-      // The summary window on the redial's scheduler: a test fires it by hand, never sleeps.
-      schedule: options.scheduler,
-    });
-    this.#announcer = new NatsReconnectAnnouncer((error) => this.#reports.fault(error, this.name));
     this.#settings = natsDialSettings(options);
     this.#bucket = new NatsPresenceBucket({
       bucket: options.bucket,
@@ -101,6 +93,17 @@ export class NatsTransport implements Transport {
       ),
       when: options.presenceBucket ?? 'dial',
     });
+    // Every option checked before `NatsReports` opens its lag window: a constructor that throws
+    // past it leaves a subscription no `close()` can reach.
+    this.#reports = new NatsReports({
+      transport: this.name,
+      onError: options.onError,
+      outageLevel: options.outageLevel ?? 'error',
+      clock: options.clock ?? systemClock,
+      // The summary window on the redial's scheduler: a test fires it by hand, never sleeps.
+      schedule: options.scheduler,
+    });
+    this.#announcer = new NatsReconnectAnnouncer((error) => this.#reports.fault(error, this.name));
     this.#redial = new NatsRedial({
       dial: () => this.#dialOnce(),
       done: () => this.#closed || this.#client !== undefined,
@@ -182,15 +185,19 @@ export class NatsTransport implements Transport {
 
   /**
    * The bare copy an old node of this app can hear; a scoped subscriber drops it by its header or,
-   * from a client that never sends one, by the mark in its payload. Its own error boundary: the
-   * scoped copy already went out, so a refusal here rejecting `publish` would have a retrying
-   * caller deliver the event twice. Reported, as a failing subscriber is.
+   * from a client that never sends one, by the mark in its payload. A payload the mark cannot ride
+   * (neither a JSON object nor an array) is not bridged at all: through a client that drops the
+   * header it would go out unmarked, heard twice by its own app and once by every other. No 32.0
+   * framework subject carries one. Its own error boundary: the scoped copy already went out, so a
+   * refusal here rejecting `publish` would have a retrying caller deliver the event twice.
+   * Reported, as a failing subscriber is.
    */
   #publishBare(client: NatsClient, subject: string, payload: string, namespace: string): void {
+    const marked = markedPayload(payload, namespace);
+    if (marked === payload) return;
     try {
       translating(this.name, `legacy publish to ${subject}`, () => {
-        const bytes = encoder.encode(markedPayload(payload, namespace));
-        client.publish(subject, bytes, new Map([[BUS_APP_HEADER, namespace]]));
+        client.publish(subject, encoder.encode(marked), new Map([[BUS_APP_HEADER, namespace]]));
       });
     } catch (error) {
       this.#reports.fault(error, subject);
@@ -225,6 +232,9 @@ export class NatsTransport implements Transport {
       // Only an old node's message: one with the header, or the mark, was published scoped too.
       if (this.legacySubjects) {
         bare = bind(subject, (message) => {
+          // A wildcard (`>`, `x.>`) matches the scoped tree too: this app's copy is the scoped
+          // binding's, another app's is never ours.
+          if (isScopedSubject(message.subject)) return;
           if (message.header(BUS_APP_HEADER) !== undefined) return;
           if (isMarkedPayload(decoder.decode(message.payload))) return;
           deliver(message);
@@ -261,17 +271,22 @@ export class NatsTransport implements Transport {
     this.#announcer.close();
     this.#reports.close();
     this.#redial.wake();
+    // Both read before the first await: a dial resuming in that gap installs its client, and one
+    // read after it would find neither (`#dial` refuses to install past `#closed`, too).
     const client = this.#client;
     this.#client = undefined;
+    const landing = this.#landing;
     await client?.close();
     // A dial asserting the bucket holds a client `#client` does not: closed here, so no bucket is
-    // created past this line, and its dial waited out — bounded, as every goodbye is. A dial still
-    // connecting is not waited for: it has no client yet, may hold the whole connect budget against
-    // a black hole, and closes what it gets the moment it lands (`#assertOn`).
-    const landing = this.#landing;
+    // created past this line, and its dial waited out — bounded, as every goodbye is, the close
+    // with it: an injected client's `close()` may never answer. A dial still connecting is not
+    // waited for: it has no client yet, may hold the whole connect budget against a black hole,
+    // and closes what it gets the moment it lands (`#assertOn`).
     if (landing !== undefined) {
-      await landing.client.close();
-      await withinStopDeadline(this.#settings.schedule, landing.asserted);
+      await withinStopDeadline(
+        this.#settings.schedule,
+        Promise.all([landing.client.close(), landing.asserted]).then(() => undefined),
+      );
     }
   }
 
@@ -344,6 +359,12 @@ export class NatsTransport implements Transport {
       await asserted;
     } finally {
       this.#landing = undefined;
+    }
+    // `close()` may have run between the assert's last check and this continuation: it saw no
+    // client to close, so the dial closes its own. Checked and installed in one continuation.
+    if (this.#closed) {
+      await client.close();
+      throw this.#closedError();
     }
     opened = client;
     this.#client = client;

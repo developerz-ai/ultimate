@@ -31,14 +31,18 @@ let adapter: MemoryAuthAdapter;
 let auth: Auth;
 let user: OidcDevUser;
 let idp: OidcDevIdp;
-let calls: { url: string; body: string }[];
+let calls: { url: string; body: string; authorization?: string | null }[];
 let down: boolean;
 let logged: string[];
 let releaseLogSink: () => void;
 
 /** The issuer's transport, recorded — and switchable off, to play an outage. */
 const transport: OAuthFetch = async (input, init) => {
-  calls.push({ url: input, body: String(init.body ?? '') });
+  calls.push({
+    url: input,
+    body: String(init.body ?? ''),
+    authorization: new Headers(init.headers).get('authorization'),
+  });
   return down ? new Response('down', { status: 404 }) : await idp.fetch(input, init);
 };
 const fetched = (suffix: string): number => calls.filter((one) => one.url.endsWith(suffix)).length;
@@ -131,6 +135,15 @@ describe('unit · oidcLogin signs a person in through a discovered issuer', () =
     expect(calls.find((one) => one.url.endsWith('/token'))?.body).toContain('client_secret=shh-1');
   });
 
+  // An issuer that accepts only `client_secret_basic` refuses a secret in the form body: the
+  // method is the app's to state, and the exchange sends the secret where it says.
+  test('tokenEndpointAuth: client_secret_basic sends the secret in the header, never the body', async () => {
+    await attempt(signIn({ clientSecret: 'shh-1', tokenEndpointAuth: 'client_secret_basic' }));
+    const token = calls.find((one) => one.url.endsWith('/token'));
+    expect(token?.body).not.toContain('client_secret');
+    expect(token?.authorization).toBe(`Basic ${btoa(`${idp.clientId}:shh-1`)}`);
+  });
+
   test('redirectPath moves the callback mount and the redirect_uri together', async () => {
     const login = signIn({ redirectPath: '/auth/oauth/:provider/callback' });
     expect(login.callback.path).toBe('/auth/oauth/corp/callback');
@@ -166,9 +179,9 @@ describe('unit · oidcLogin signs a person in through a discovered issuer', () =
     );
     expect(starts.map((one) => one.status)).toEqual([302, 302, 302]);
     expect((await attempt(login)).response.status).toBe(303);
-    expect(asked).toBeLessThanOrEqual(3);
+    expect(asked).toBe(1);
     await attempt(login);
-    expect(asked).toBeLessThanOrEqual(3);
+    expect(asked).toBe(1);
   });
 });
 

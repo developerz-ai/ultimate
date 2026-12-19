@@ -66,10 +66,12 @@ const crossProcess = (): Transport => {
 };
 
 const printInfo = logger.info;
+const printWarn = logger.warn;
 afterEach(() => {
   dialled.length = 0;
   closed = 0;
   logger.info = printInfo;
+  logger.warn = printWarn;
 });
 
 describe('selectCacheBus', () => {
@@ -200,6 +202,49 @@ describe('two apps on one Redis', () => {
 
     expect(heard).toEqual(['["mine"]']);
     expect(redis.published).toEqual([SUBJECT, 'x.app.shop.x.cache.invalidate']);
+  });
+
+  test('a bare copy Redis refuses is logged, never a rejected publish: the scoped one landed', async () => {
+    const redis = sharedRedis();
+    const heard: string[] = [];
+    await app(redis, 'shop').subscribe(SUBJECT, (payload) => heard.push(payload));
+    const base = redis.bus();
+    const refusing = selectCacheBus({
+      env: REDIS,
+      transport: new InProcessTransport(),
+      app: 'shop',
+      redisPubSub: () => ({
+        ...base,
+        publish: async (channel, payload) => {
+          if (channel === SUBJECT) throw new TypeError('READONLY replica');
+          await base.publish(channel, payload);
+        },
+      }),
+    }).bus;
+    const warned: { line: string; meta: unknown }[] = [];
+    logger.warn = (line: string, meta?: Record<string, unknown>): void => {
+      warned.push({ line, meta });
+    };
+
+    expect(await refusing.publish(SUBJECT, '["post:1"]')).toBeUndefined();
+    expect(heard).toEqual(['["post:1"]']);
+    expect(warned).toEqual([
+      {
+        line: 'cache.broadcast.legacy-publish-failed',
+        meta: expect.objectContaining({ channel: SUBJECT }),
+      },
+    ]);
+  });
+
+  test('a payload the mark cannot ride is never bridged', async () => {
+    const redis = sharedRedis();
+    const heardByBlog: string[] = [];
+    await app(redis, 'blog').subscribe(SUBJECT, (payload) => heardByBlog.push(payload));
+
+    await app(redis, 'shop').publish(SUBJECT, 'opaque');
+
+    expect(heardByBlog).toEqual([]);
+    expect(redis.published).toEqual(['x.app.shop.x.cache.invalidate']);
   });
 
   test('a NATS transport is handed over as it is: it scopes its own subjects', () => {

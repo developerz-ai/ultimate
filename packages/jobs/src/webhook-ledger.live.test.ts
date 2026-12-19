@@ -8,7 +8,7 @@ import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import type { PostgresClient } from '@ultimat3/db';
 import { dbExecutor, postgresClient, raw } from '@ultimat3/db';
 import { SQL_JOBS_TABLE } from './driver-pg-ddl';
-import { postgresWebhookLedger } from './driver-pg-webhook-ledger';
+import { postgresWebhookLedger, WEBHOOK_PRUNE_BATCH } from './driver-pg-webhook-ledger';
 import type { WebhookAttempt } from './webhook-ledger';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -162,5 +162,39 @@ describe.skipIf(!hasPostgres)('live · postgres · postgresWebhookLedger()', () 
     // The count lives on the endpoint row, so pruning the history never lowers it.
     expect(await book.record(attempt('ep_a', false, 4))).toBe(4);
     expect(() => book.prune(Number.NaN)).toThrow();
+  });
+
+  // More than one batch: a prune that stopped after its first would leave the oldest behind.
+  const seedExpired = (count: number) =>
+    client.execute(
+      raw(
+        `insert into x_webhook_attempts (webhook, endpoint_id, event_id, topic, attempt, ok, at_ms, duration_ms, recorded_at)
+         select 'orders.paid', 'ep_old', 'evt_' || n, 'orders.paid', 1, true, n, 1, now() - interval '40 days'
+           from generate_series(1, ${count}) as n`,
+      ),
+    );
+  const remaining = async () =>
+    (
+      await client.query<{ endpoint_id: string; n: number | string }>({
+        text: 'select endpoint_id, count(*) as n from x_webhook_attempts group by endpoint_id order by endpoint_id',
+        values: [],
+      })
+    ).map((row) => [row.endpoint_id, Number(row.n)]);
+
+  test('one prune removes every expired attempt past one batch, and nothing fresh', async () => {
+    const book = ledger();
+    await seedExpired(WEBHOOK_PRUNE_BATCH + 1);
+    await book.record(attempt('ep_new', true));
+    expect(await book.prune(30 * 86_400_000)).toBe(WEBHOOK_PRUNE_BATCH + 1);
+    expect(await remaining()).toEqual([['ep_new', 1]]);
+  });
+
+  test('two pruners racing over a full batch leave no expired attempt behind', async () => {
+    const book = ledger();
+    await seedExpired(WEBHOOK_PRUNE_BATCH * 2 + 1);
+    await book.record(attempt('ep_new', true));
+    const [a, b] = await Promise.all([book.prune(30 * 86_400_000), book.prune(30 * 86_400_000)]);
+    expect((a ?? 0) + (b ?? 0)).toBe(WEBHOOK_PRUNE_BATCH * 2 + 1);
+    expect(await remaining()).toEqual([['ep_new', 1]]);
   });
 });

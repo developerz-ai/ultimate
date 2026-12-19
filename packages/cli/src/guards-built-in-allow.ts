@@ -2,6 +2,9 @@
 // forking it. A row is a path glob, a reason and an optional `match`; a finding inside the glob is
 // dropped and counted. A row with no reason is refused, and one matching no file is stale.
 
+// why: Bun ships no directory walk that prunes a tree before descending into it.
+import type { Dirent } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 // why: Bun ships no path joiner; a finding's file sits under the app root.
 import { join } from 'node:path';
 import { errorDocsUrl, isJsonObject } from '@ultimat3/core';
@@ -108,14 +111,31 @@ export function allowInvalidFindings(
   }));
 }
 
-/** Trees a glob may walk into that are never the app's source. */
-const NOT_SOURCE = /(?:^|\/)(?:node_modules|\.git|\.x)\//;
+/** Trees that are never the app's source: pruned BEFORE descent, never walked and filtered. */
+const NOT_SOURCE = new Set(['node_modules', '.git', '.x']);
 
-async function matchesAFile(root: string, glob: string): Promise<boolean> {
-  for await (const entry of new Bun.Glob(glob).scan({ cwd: root, onlyFiles: true, dot: true })) {
-    if (!NOT_SOURCE.test(entry.split('\\').join('/'))) return true;
-  }
-  return false;
+/**
+ * Every file under the app root, as app-root-relative POSIX paths, read ONCE however many rows
+ * there are — a glob per row walked the tree per row, `node_modules` included, before filtering.
+ */
+async function sourceInventory(root: string): Promise<readonly string[]> {
+  const files: string[] = [];
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    let entries: Dirent[];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      // An unreadable directory holds nothing a row can name; the walk goes on.
+      return;
+    }
+    for (const entry of entries) {
+      const path = `${prefix}${entry.name}`;
+      if (!entry.isDirectory()) files.push(path);
+      else if (!NOT_SOURCE.has(entry.name)) await walk(join(dir, entry.name), `${path}/`);
+    }
+  };
+  await walk(root, '');
+  return files;
 }
 
 /** A row whose glob matches no file: the code it excused moved or is gone, and it excuses nothing. */
@@ -125,9 +145,12 @@ export async function allowStaleFindings(
   configText: string,
 ): Promise<readonly Finding[]> {
   const findings: Finding[] = [];
+  if (Object.values(allow).every((rows) => rows.length === 0)) return findings;
+  const inventory = await sourceInventory(root);
   for (const [name, rows] of Object.entries(allow)) {
     for (const row of rows) {
-      if (await matchesAFile(root, row.glob)) continue;
+      const glob = new Bun.Glob(row.glob);
+      if (inventory.some((path) => glob.match(path))) continue;
       findings.push({
         code: 'X_GUARD_ALLOW_STALE',
         cause: `${CONFIG} allows ${name} in ${JSON.stringify(row.glob)}, which matches no file in this app: the exception covers nothing, and the file it was written for may have moved to where ${name} gates it again`,

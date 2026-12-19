@@ -37,6 +37,18 @@ describe('unit · frameworkVersions', () => {
     expect(await frameworkVersions(app)).toBe('@ultimat3/core@32.0.1');
   });
 
+  test('a local package shadows its hoisted copy; a hoisted-only one still counts', async () => {
+    const top = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-mixed-'));
+    roots.push(top);
+    const app = join(top, 'apps', 'web');
+    await pkg(app, '@ultimat3/core', '32.0.2');
+    await pkg(top, '@ultimat3/core', '32.0.1');
+    await pkg(top, '@ultimat3/ui', '32.0.1');
+    expect(await frameworkVersions(app)).toBe('@ultimat3/core@32.0.2,@ultimat3/ui@32.0.1');
+    await pkg(top, '@ultimat3/ui', '32.1.0');
+    expect(await frameworkVersions(app)).toBe('@ultimat3/core@32.0.2,@ultimat3/ui@32.1.0');
+  });
+
   test('a workspace-linked install counts: every package dir is a symlink to its source', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-linked-'));
     roots.push(root);

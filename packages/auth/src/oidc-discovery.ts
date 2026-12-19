@@ -57,7 +57,7 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
     if (issuer !== '') return;
     throw new ConfigInvalidError({
       cause: `the OIDC sign-in ${id} was given an empty issuer, so there is no discovery document to read and every sign-in through it would fail`,
-      fix: `export ${renderFixShellArg(envKey(id), '<ID>_ISSUER')}=https://<the issuer URL>   # the value passed as oidcLogin(auth, { issuer }), in this role's environment; then restart it`,
+      fix: `export ${renderFixShellArg(envKey(id), '<ID>_ISSUER')}='https://<the issuer URL>'   # the value passed as oidcLogin(auth, { issuer }), in this role's environment; then restart it`,
       meta: { provider: id, option: 'issuer' },
     });
   };
@@ -74,9 +74,23 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
     return provider;
   };
 
+  /**
+   * The provider as THIS call asked for it: the registry keeps the first registration of the id,
+   * so a later call's own scopes and token endpoint method are laid over it, never dropped.
+   */
+  const asAsked = (provider: OAuthProvider): OAuthProvider => {
+    const { scopes, tokenEndpointAuth } = options;
+    if (scopes === undefined && tokenEndpointAuth === undefined) return provider;
+    return Object.freeze({
+      ...provider,
+      ...(scopes === undefined ? {} : { scopes: Object.freeze([...scopes]) }),
+      ...(tokenEndpointAuth === undefined ? {} : { tokenEndpointAuth }),
+    });
+  };
+
   const discover = async (): Promise<DiscoveredIssuer> => {
     assertConfigured();
-    const provider =
+    const registered =
       held() ??
       (await (async () => {
         const discovered = await discoverOAuthProvider({
@@ -90,6 +104,7 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
         // Asked again after the await: another flow of this id may have registered meanwhile.
         return held() ?? registerOAuthProvider(discovered);
       })());
+    const provider = asAsked(registered);
     const keys = providerJwks(provider, {
       fetch: options.fetch,
       clock: options.clock,

@@ -58,7 +58,7 @@ export class OpenApiMethodClashError extends UltimateError {
     super({
       code: 'X_OPENAPI_METHOD_CLASH',
       cause: `an action and a query both declare ${input.method.toUpperCase()} ${renderCauseValue(input.path)}, so openapi.json could describe only one of them`,
-      fix: `query({ http: { path: '/orders/:id/summary' } })   # pin the read off ${input.path}, or give the action another method: action({ http: { path, method: 'PUT' } })`,
+      fix: `query({ http: { path: '/orders/:id/summary' } })   // pin the read off ${input.path}, or give the action another method: action({ http: { path, method: 'PUT' } })`,
       meta: { path: input.path, method: input.method },
     });
   }

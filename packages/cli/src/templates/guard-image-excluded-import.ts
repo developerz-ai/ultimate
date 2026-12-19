@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// image-excluded-import: nothing the production image ships imports a path the image does not hold.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: \`docker/Dockerfile.dockerignore\` keeps \`docs/\`, the tests and whatever else the app lists
 // out of the build context, and the in-image \`x build --target prebuilt\` imports every module under
@@ -23,7 +23,7 @@ const source =
 // READ from the dockerignore, never copied here, so the two cannot drift. A specifier resolves
 // relatively, through a workspace package's \`exports\`, then through tsconfig \`paths\`. A test-only
 // specifier is \`fixture-in-image\`'s finding, never a second one here. \`import type\` never counts.
-// Not read: a \`!\` line, a path a file READS (\`Bun.file\`), a specifier built at runtime.
+// Not read: a path a file READS (\`Bun.file\`), a specifier built at runtime.
 // REPORT ONLY (\`severity: 'warning'\`): listed, never red.
 
 import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
@@ -32,64 +32,6 @@ import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 const CODE = '${CODE}';
 
 ${IMAGE_SCAN_SOURCE}
-/** A specifier seen from a file, as the app-root-relative path it names; \`undefined\` = external. */
-export type Resolve = (from: string, spec: string) => string | undefined;
-
-/** \`a/b/../c/./d\` → \`a/c/d\`; \`undefined\` when it climbs out of the app root. */
-const normal = (path: string): string | undefined => {
-  const out: string[] = [];
-  for (const part of path.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part !== '..') out.push(part);
-    else if (out.pop() === undefined) return undefined;
-  }
-  return out.join('/');
-};
-
-const dirOf = (path: string): string => path.split('/').slice(0, -1).join('/');
-
-/** \`pattern\` (one optional \`*\`) against \`value\`: the text the star took, or \`undefined\`. */
-function starMatch(pattern: string, value: string): string | undefined {
-  const star = pattern.indexOf('*');
-  if (star === -1) return pattern === value ? '' : undefined;
-  const [head, tail] = [pattern.slice(0, star), pattern.slice(star + 1)];
-  return value.length >= head.length + tail.length && value.startsWith(head) && value.endsWith(tail)
-    ? value.slice(head.length, value.length - tail.length)
-    : undefined;
-}
-
-/** Relative specifiers, workspace package \`exports\`, then tsconfig \`paths\`. Pure. */
-export function resolverOf(image: Pick<Image, 'packages' | 'paths'>): Resolve {
-  return (from, spec) => {
-    if (spec.startsWith('.')) return normal(\`\${dirOf(from)}/\${spec}\`);
-    for (const pkg of image.packages) {
-      if (spec !== pkg.name && !spec.startsWith(\`\${pkg.name}/\`)) continue;
-      const subpath = \`.\${spec.slice(pkg.name.length)}\`;
-      for (const [key, target] of Object.entries(pkg.exports)) {
-        const star = starMatch(key, subpath);
-        if (star === undefined || typeof target !== 'string') continue;
-        return normal(\`\${pkg.dir}/\${target.replace('*', star)}\`);
-      }
-      return undefined;
-    }
-    for (const [key, targets] of Object.entries(image.paths)) {
-      const star = starMatch(key, spec);
-      const target = targets[0];
-      if (star !== undefined && target !== undefined) return normal(target.replace('*', star));
-    }
-    return undefined;
-  };
-}
-
-/** What \`path\` can be on disk: itself, a source file, or a directory's index. */
-const candidates = (path: string): readonly string[] => [
-  path,
-  \`\${path}.ts\`,
-  \`\${path}.tsx\`,
-  \`\${path}/index.ts\`,
-  \`\${path}/index.tsx\`,
-];
-
 /** Shipped files (not ignored) that value-import a path the image does not contain. Pure. */
 export function excludedImports(
   files: readonly ScriptFile[],
@@ -103,15 +45,9 @@ export function excludedImports(
     if (!loadedInImage(file.path, ignored)) continue;
     const text = blank(file.source);
     for (const { spec, index } of valueImports(text)) {
-      // \`fixture-in-image\` reports these; one mistake, one finding.
-      if (devOnly.has(packageOf(spec)) || /\\.(?:test|spec)(?:\\.tsx?)?$/.test(spec)) continue;
-      const base = resolve(file.path, spec);
-      if (base === undefined) continue;
-      // A file that exists decides; otherwise (a path outside the scan, like docs/) every shape
-      // the specifier can take is asked.
-      const options = candidates(base);
-      const existing = options.find((path) => known.has(path));
-      const excluded = existing === undefined ? options.find(ignored) : [existing].find(ignored);
+      // \`fixture-in-image\` reports these, by this same resolution; one mistake, one finding.
+      if (devOnly.has(packageOf(spec)) || TEST_FILE.test(spec)) continue;
+      const excluded = excludedTarget(resolve(file.path, spec), known, ignored);
       if (excluded === undefined) continue;
       const at = \`\${file.path}:\${lineOf(text, index)}\`;
       findings.push({
@@ -127,7 +63,7 @@ export function excludedImports(
 
 export const guard: Guard = {
   summary: 'nothing the production image ships imports a path the image does not contain',
-  // REPORT ONLY: findings are warnings on the \`boundaries\` step. Delete this line to enforce it.
+  // REPORT ONLY: warnings on the \`boundaries\` step; a shipped.json "error" row gates it.
   severity: 'warning',
   async check(_root, sources) {
     const image = await imageOf(sources);

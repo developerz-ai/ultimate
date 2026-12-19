@@ -7,10 +7,10 @@
  * demo persona cookie, as a seeded member — asked of this machine only (`assertThisMachine`).
  */
 
-import type { Auth, OAuthGrants, OidcLogin } from '@ultimat3/auth';
+import type { Auth, AuthUser, OAuthGrants, OidcLogin } from '@ultimat3/auth';
 import { normaliseEmail, oidcLogin } from '@ultimat3/auth';
 import type { OidcDevIdp, OidcDevUser } from '@ultimat3/auth/oidc-dev';
-import { isLocal, peerAddressClass, readCookie } from '@ultimat3/core';
+import { isLocal, isUltimateError, peerAddressClass, readCookie } from '@ultimat3/core';
 import { seedId } from '@ultimat3/entity';
 import { callerLocality, HttpError, type UltimateRequest } from '@ultimat3/http';
 import { appOrigin } from '../../shared/app-origin';
@@ -70,18 +70,34 @@ export const seatMember =
     const held = (await adapter.findUserById(sub)) ?? (await adapter.findUserByEmail(email));
     if (held !== null) return {};
     const now = clock.now();
-    const created = await adapter.createUser({
-      id: sub,
-      email,
-      passwordHash: null,
-      orgId: null,
-      roles: [],
-      createdAt: now,
-      emailVerifiedAt: now,
-    });
+    let created: AuthUser;
+    try {
+      created = await adapter.createUser({
+        id: sub,
+        email,
+        passwordHash: null,
+        orgId: null,
+        roles: [],
+        createdAt: now,
+        emailVerifiedAt: now,
+      });
+    } catch (error) {
+      if (!seatTaken(error)) throw error;
+      // A concurrent first sign-in seated them between the read and the write. Its row counts only
+      // if it is the one this call meant to write: the member's id at the member's address.
+      const winner = await adapter.findUserById(sub);
+      if (winner === null || normaliseEmail(winner.email) !== normaliseEmail(email)) throw error;
+      created = winner;
+    }
     if (created.emailVerifiedAt === null) await adapter.updateUser(sub, { emailVerifiedAt: now });
     return {};
   };
+
+/** `x_users`' own unique constraint refused the row: both adapters answer it with this code. */
+const seatTaken = (error: unknown): boolean =>
+  isUltimateError(error) &&
+  error.code === 'X_AUTH_WRITE_FAILED' &&
+  error.meta?.['table'] === 'x_users';
 
 export interface DevSignInSeams {
   readonly auth?: () => Promise<Auth>;

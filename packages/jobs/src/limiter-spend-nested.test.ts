@@ -13,6 +13,14 @@ import { limiter, resetLimiters } from './limiter';
 import { limiterGateFor, limiterLeaseKey } from './limiter-gate';
 import { withLimiter } from './limiter-spend';
 
+/** One event-loop turn: every pending promise job and I/O callback runs first. */
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** A deadlock bound in turns, not milliseconds: a loaded runner is slower, never "hung". */
+const turns = async (n: number): Promise<void> => {
+  for (let i = 0; i < n; i += 1) await turn();
+};
+
 const clock = frozenClock('2026-12-18T00:00:00Z');
 
 const install = () => {
@@ -134,6 +142,67 @@ describe('withLimiter inside a holder of the same limiter', () => {
       ]),
     );
     expect(outcomes.map((outcome) => outcome.status)).toEqual(['rejected', 'fulfilled']);
+  });
+
+  test('Promise.all failing fast: the slot is held until the sibling still running settles', async () => {
+    const leases = install();
+    const vendor = limiter('vendor', { concurrency: 1 });
+    const slot = limiterLeaseKey('vendor', 'concurrency');
+    let release = (): void => undefined;
+    let heldDuringSibling = -1;
+    let siblingDone = false;
+    const run = limiterGateFor(vendor).run('sync', 'run-1', () =>
+      Promise.all([
+        withLimiter(vendor, () => Promise.reject(new TypeError('vendor down'))),
+        withLimiter(vendor, async () => {
+          heldDuringSibling = await leases.held(slot);
+          await new Promise<void>((done) => (release = done));
+          siblingDone = true;
+          return 'b';
+        }),
+      ]),
+    );
+    const settled = run.then(
+      () => 'resolved',
+      () => (siblingDone ? 'after the sibling' : 'before the sibling'),
+    );
+    for (let tick = 0; tick < 200 && heldDuringSibling === -1; tick += 1) await turn();
+    // The sibling runs on the run's admission, so that admission is still the fleet's slot.
+    expect(heldDuringSibling).toBe(1);
+    // And a fresh caller cannot take the slot out from under it.
+    expect(await codeOf(withLimiter(vendor, () => 'fresh'))).toBe('X_RATE_LIMITED');
+    release();
+    expect(await settled).toBe('after the sibling');
+    expect(await leases.held(slot)).toBe(0);
+  });
+
+  test('a borrow that would close a wait cycle is admitted afresh, never parked forever', async () => {
+    install();
+    const a = limiter('vendor-a', { concurrency: 2 });
+    const b = limiter('vendor-b', { concurrency: 2 });
+    const order: string[] = [];
+    // Holding A and B: one branch borrows A then B, the other B then A. Lent alone, each waits on
+    // the turn the other holds.
+    const ran = limiterGateFor(a).run('sync', 'run-1', () =>
+      withLimiter(b, () =>
+        Promise.all([
+          withLimiter(a, async () => {
+            await Promise.resolve();
+            return withLimiter(b, () => order.push('a then b'));
+          }),
+          withLimiter(b, async () => {
+            await Promise.resolve();
+            return withLimiter(a, () => order.push('b then a'));
+          }),
+        ]),
+      ),
+    );
+    const outcome = await Promise.race([
+      ran.then(() => 'settled'),
+      turns(1_000).then(() => 'hung'),
+    ]);
+    expect(outcome).toBe('settled');
+    expect(order.sort()).toEqual(['a then b', 'b then a']);
   });
 
   test('a nested call that has ended frees the reuse for the next sequential one', async () => {

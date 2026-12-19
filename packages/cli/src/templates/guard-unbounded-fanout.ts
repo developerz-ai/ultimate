@@ -12,7 +12,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// unbounded-fanout: a database call per row runs a bounded number at a time, never all at once.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: \`Promise.all(rows.map(async (row) => db…))\` opens one statement per row AT ONCE. Ten rows
 // is fine; the ten thousand a table grows to is ten thousand statements queued on a pool of ten,

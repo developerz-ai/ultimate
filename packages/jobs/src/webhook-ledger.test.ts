@@ -95,8 +95,10 @@ describe('memoryWebhookLedger', () => {
     expect(await ledger.isDisabled('ep_1', { tenant: 'org-a' })).toBe(true);
     expect(await ledger.isDisabled('ep_1', { tenant: 'org-b' })).toBe(false);
     expect(await ledger.isDisabled('ep_1')).toBe(false);
-    expect(ledger.disabled('org-a').get('ep_1')).toBe('org-a is down');
-    expect(ledger.disabled().size).toBe(0);
+    expect(ledger.disabledIn?.('org-a').get('ep_1')).toBe('org-a is down');
+    expect(ledger.disabledIn?.(undefined).size).toBe(0);
+    // The shipped zero-argument read still sees every disabled endpoint, a tenant's included.
+    expect(ledger.disabled().get('ep_1')).toBe('org-a is down');
   });
 
   test('a ring that holds nothing is refused where it is written', () => {

@@ -11,9 +11,13 @@ export function servedJobQueue(configured: readonly string[] | undefined): strin
   return configured.includes('default') ? undefined : configured[0];
 }
 
-/** A queue name as a single-quoted TS string literal, whatever characters it holds. */
+/**
+ * A queue name as a single-quoted TS string literal, whatever characters it holds: JSON's escapes
+ * (a backslash, every control character — a newline left raw is an unterminated literal), then
+ * the quotes swapped, since a double quote needs none inside single ones.
+ */
 export const queueLiteral = (queue: string): string =>
-  `'${queue.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
+  `'${JSON.stringify(queue).slice(1, -1).replaceAll('\\"', '"').replaceAll("'", "\\'")}'`;
 
 /** The job's `queue:` line, or nothing for the job's own default. */
 export const queueLine = (queue: string | undefined): string =>

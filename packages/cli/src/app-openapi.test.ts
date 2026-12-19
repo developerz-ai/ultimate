@@ -12,7 +12,13 @@ import { can, clearPermissions } from '@ultimat3/policy';
 import { from, query, resetQueries } from '@ultimat3/query';
 import { registerQuery } from '@ultimat3/query/loader';
 import { t } from '@ultimat3/schema';
-import { mergeOpenApiPaths, openApiArtifacts, openApiJson, openApiStaleness } from './app-openapi';
+import {
+  mergeOpenApiPaths,
+  OpenApiMethodClashError,
+  openApiArtifacts,
+  openApiJson,
+  openApiStaleness,
+} from './app-openapi';
 
 const manifest = {
   app: { name: 'fixture', version: '1.2.3' },
@@ -204,5 +210,10 @@ describe('mergeOpenApiPaths', () => {
         { '/x/{id}': { get: { operationId: 'query' } } },
       ),
     ).toThrow(expect.objectContaining({ code: 'X_OPENAPI_METHOD_CLASH' }));
+  });
+
+  test('the fix pastes into TypeScript as written: its prose is a // comment, never a shell #', () => {
+    const fix = new OpenApiMethodClashError({ path: '/x/{id}', method: 'get' }).fix;
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(fix)).not.toThrow();
   });
 });

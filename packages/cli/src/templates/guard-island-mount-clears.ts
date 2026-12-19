@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// island-mount-clears: an island never empties its server markup with no way back.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: a \`mount\` that empties its wrapper and then renders leaves a BLANK box when the render
 // throws. \`mountOver\` from \`@ultimat3/render/client\` clears the same way, puts the server's markup

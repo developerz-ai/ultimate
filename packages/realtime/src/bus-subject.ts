@@ -68,17 +68,38 @@ export function isMarkedPayload(payload: string): boolean {
   return Array.isArray(parsed) ? parsed.some(marked) : marked(parsed);
 }
 
+const TOKEN_SAFE = /^[A-Za-z0-9_-]$/;
+const utf8 = new TextEncoder();
+
 /**
- * An app name as ONE subject token and one KV key token: anything outside `[A-Za-z0-9_-]` becomes
- * `_`. A `.` would split the token, `*`/`>` are wildcards, whitespace ends the subject.
+ * An app name as ONE subject token and one KV key token, REVERSIBLY: each UTF-8 byte outside
+ * `[A-Za-z0-9_-]` becomes `=XX` (upper-case hex), `=` itself included. A `.` would split the
+ * token, `*`/`>` are wildcards, whitespace ends the subject. Until 2026-12 each became `_`, so
+ * `shop.eu` and `shop_eu` were one namespace and heard each other's frames and presence. Empty is
+ * `=`, which no non-empty name encodes to: every escape's `=` is followed by two hex digits.
  */
 export function busNamespace(app: string): string {
-  return app.replaceAll(/[^A-Za-z0-9_-]/g, '_') || '_';
+  let token = '';
+  for (const char of app) {
+    if (TOKEN_SAFE.test(char)) {
+      token += char;
+      continue;
+    }
+    for (const byte of utf8.encode(char)) {
+      token += `=${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+    }
+  }
+  return token === '' ? '=' : token;
 }
 
 /** `x.app.<namespace>.<subject>` — the subject as the wire carries it. */
 export function scopedSubject(namespace: string, subject: string): string {
   return `${APP_SUBJECT_ROOT}.${namespace}.${subject}`;
+}
+
+/** Whether a subject is in the reserved `x.app.` tree, whichever app's: never a legacy one. */
+export function isScopedSubject(subject: string): boolean {
+  return subject === APP_SUBJECT_ROOT || subject.startsWith(`${APP_SUBJECT_ROOT}.`);
 }
 
 /** The subject the caller wrote, from the one the wire carried; a legacy subject passes as is. */

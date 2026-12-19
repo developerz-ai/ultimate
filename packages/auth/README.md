@@ -1291,6 +1291,14 @@ export const oidc = oidcLogin(appAuth, { id: 'corp-sso', ...idp.loginOptions });
 // a key the set does not hold; `user` may be a function of the authorize request (a persona).
 ```
 
+**The authorize leg answers this machine only** — the scaffold's guard, not this package's: it
+consents for whoever asks, so a generated `x g sign-in --oidc` app mounts it behind
+`thisMachineOnly` (`auth/this-machine.ts`, written beside the routes). A request passes only with
+a localhost `Host` (`localhost`, `*.localhost`, a loopback literal — a DNS-rebound name fails) AND a
+direct loopback caller (`callerLocality` is `'local'`: not `x dev --host` reached from the LAN,
+not a relay). Anything else is `X_FORBIDDEN` (403), its `fix:` signing in through localhost. An app
+that mounts `idp.authorize` by hand wraps it the same way.
+
 ## SSO: one IdentityProvider port, OIDC and SAML
 
 Every federated sign-in is an `IdentityProvider`: `begin` sends the browser out, `complete` takes

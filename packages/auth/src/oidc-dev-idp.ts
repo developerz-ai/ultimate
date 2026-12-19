@@ -73,6 +73,13 @@ interface SigningKey {
   readonly jwk: JsonWebKey;
 }
 
+interface PublishedKey {
+  readonly kid: string;
+  readonly jwk: JsonWebKey;
+  /** `clock.monotonic()` when a newer key took over signing; absent while it signs. */
+  readonly retiredAt?: number;
+}
+
 const DEFAULT_USER: OidcDevUser = {
   sub: 'dev-user-1',
   email: 'dev@example.test',
@@ -111,14 +118,27 @@ export function oidcDevIdp(options: OidcDevIdpOptions): OidcDevIdp {
   const codes = oidcDevStore<Grant>(clock, CODE_SECONDS * 1000);
   // An access token answers userinfo for as long as the `expires_in` it was issued with.
   const tokens = oidcDevStore<OidcDevUser>(clock, ID_TOKEN_SECONDS * 1000);
-  const published: SigningKey[] = [];
+  // Public halves only: the private key lives in `signer` alone. A retired one answers the key set
+  // until every token it signed has expired, then goes — rotation for days stays one or two keys.
+  let published: PublishedKey[] = [];
   let signer: Promise<SigningKey> | undefined;
   let generation = 0;
 
+  const live = (): PublishedKey[] => {
+    const at = clock.monotonic();
+    published = published.filter(
+      (key) => key.retiredAt === undefined || at - key.retiredAt < ID_TOKEN_SECONDS * 1000,
+    );
+    return published;
+  };
   const mint = async (publish: boolean): Promise<SigningKey> => {
     generation += 1;
     const key = await signingKey(`dev-key-${generation}`);
-    if (publish) published.push(key);
+    const at = clock.monotonic();
+    published = live().map((one) =>
+      one.retiredAt === undefined ? { ...one, retiredAt: at } : one,
+    );
+    if (publish) published.push({ kid: key.kid, jwk: key.jwk });
     return key;
   };
   const current = (): Promise<SigningKey> => {
@@ -195,7 +215,7 @@ export function oidcDevIdp(options: OidcDevIdpOptions): OidcDevIdp {
     }
     if (path === '/jwks') {
       await current();
-      const keys = published.map((key) => ({ ...key.jwk, kid: key.kid, alg: 'ES256', use: 'sig' }));
+      const keys = live().map((key) => ({ ...key.jwk, kid: key.kid, alg: 'ES256', use: 'sig' }));
       return Response.json({ keys });
     }
     if (path === '/token') return await token(init);

@@ -85,8 +85,17 @@ export const DEFAULT_MAX_WEBHOOK_ATTEMPTS = 1_000;
 export interface MemoryWebhookLedger extends WebhookLedger {
   /** Newest last, bounded by `maxAttempts`. */
   attempts(): readonly WebhookAttempt[];
-  /** Endpoint id -> the reason it was disabled, within one tenant (default: none). */
-  disabled(tenant?: string): ReadonlyMap<string, string>;
+  /**
+   * Endpoint id -> the reason it was disabled, across every tenant, as shipped. Two tenants that
+   * number an endpoint alike share one entry here: read `disabledIn` to tell them apart.
+   */
+  disabled(): ReadonlyMap<string, string>;
+  /**
+   * Endpoint id -> the reason it was disabled, within one tenant (`undefined`: `tenant: 'none'`).
+   * Optional on the interface only so a ledger hand-written against 32.0 still compiles;
+   * `memoryWebhookLedger()` always has it, so `?.` on one never short-circuits.
+   */
+  disabledIn?(tenant: string | undefined): ReadonlyMap<string, string>;
   reset(): void;
 }
 
@@ -142,7 +151,10 @@ export function memoryWebhookLedger(
     isDisabled: (endpointId: string, scope?: WebhookTenantScope): Promise<boolean> =>
       Promise.resolve(off.get(scope?.tenant ?? '')?.has(endpointId) === true),
     attempts: (): readonly WebhookAttempt[] => [...attempts],
-    disabled: (tenant?: string): ReadonlyMap<string, string> => new Map(off.get(tenant ?? '')),
+    disabled: (): ReadonlyMap<string, string> =>
+      new Map([...off.values()].flatMap((verdicts) => [...verdicts])),
+    disabledIn: (tenant: string | undefined): ReadonlyMap<string, string> =>
+      new Map(off.get(tenant ?? '')),
     reset(): void {
       attempts.length = 0;
       consecutive.clear();

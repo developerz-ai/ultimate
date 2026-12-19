@@ -70,7 +70,12 @@ describe('unit · shipped guard · raw-colour · inline style', () => {
         '.a {\n  fill: url(#bead);\n  mask: url(#fade);\n  stroke: #bead;\n}\n',
       'apps/web/site/a.tsx':
         'export const A = () => <rect style="fill: url(#bead)" />;\nexport const B = () => <rect style="fill: #bead" />;\n',
+      'apps/web/site/b.tsx': `export const C = () => <rect style={{ fill: 'url(#bead)' }} />;\nexport const D = () => <rect style={{ fill: \`url(#\${id})\`, stroke: '#bead' }} />;\n`,
     });
-    expect(at(findings)).toEqual(['apps/web/site/a.module.scss:4', 'apps/web/site/a.tsx:2']);
+    expect(at(findings)).toEqual([
+      'apps/web/site/a.module.scss:4',
+      'apps/web/site/a.tsx:2',
+      'apps/web/site/b.tsx:2',
+    ]);
   });
 });

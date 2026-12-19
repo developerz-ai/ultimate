@@ -89,8 +89,11 @@ describe('@ultimat3/i18n in a browser bundle', () => {
     const probe = await runInBrowser(
       'barrel',
       [
-        "import { catalogTranslator, loadCatalog } from '@ultimat3/i18n';",
-        "const t = catalogTranslator(loadCatalog({ greet: { hello: 'Hi {name}' } }), 'en');",
+        // The whole namespace kept live, as core's probe does: an export left unused could be
+        // dropped by the bundler, and its module's evaluation with it.
+        "import * as i18n from '@ultimat3/i18n';",
+        '(globalThis as Record<string, unknown>).everything = i18n;',
+        "const t = i18n.catalogTranslator(i18n.loadCatalog({ greet: { hello: 'Hi {name}' } }), 'en');",
         "(globalThis as Record<string, unknown>).probe = [t('greet.hello', { name: 'Ada' }), t('nope')];",
       ].join('\n'),
     );
@@ -101,12 +104,14 @@ describe('@ultimat3/i18n in a browser bundle', () => {
     const probe = await runInBrowser(
       'subset',
       [
-        "import { subsetTranslator } from '@ultimat3/i18n/subset';",
-        "const t = subsetTranslator({ locale: 'en', catalog: { items_one: '{count} item', items_other: '{count} items' } });",
-        "(globalThis as Record<string, unknown>).probe = t('items', { count: 2 });",
+        "import * as subset from '@ultimat3/i18n/subset';",
+        '(globalThis as Record<string, unknown>).everything = subset;',
+        "const t = subset.subsetTranslator({ locale: 'en', catalog: { items_one: '{count} item', items_other: '{count} items' } });",
+        "(globalThis as Record<string, unknown>).probe = [t('items', { count: 1 }), t('items', { count: 2 })];",
       ].join('\n'),
     );
-    expect(probe).toBe('2 items');
+    // Both plural branches: a regression that always picks `_other` reads `1 items`.
+    expect(probe).toEqual(['1 item', '2 items']);
   }, 60_000);
 
   // The harness must be able to fail, or a green run says nothing about the entries above.

@@ -16,7 +16,7 @@ const settle = (): Promise<void> => turns(3);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function bus() {
+function bus(defaults: Partial<NatsTransportOptions> = {}) {
   const clock = frozenClock(1_700_000_000_000);
   const broker = new FakeNatsBroker({ clock });
   const opened: NatsTransport[] = [];
@@ -28,6 +28,7 @@ function bus() {
       app,
       connect: fakeNatsConnect(broker),
       onError: () => undefined,
+      ...defaults,
       ...overrides,
     });
     opened.push(transport);
@@ -68,6 +69,21 @@ describe('two apps on one bus', () => {
       await close();
     });
   }
+
+  test('names one escape apart are two apps: `shop.eu` never hears `shop_eu`', async () => {
+    const { node, close } = bus({ legacySubjects: false });
+    const dotted = node('shop.eu');
+    const underscored = node('shop_eu');
+    const seen: string[] = [];
+    await dotted.subscribe('x.change.>', heard(seen));
+    await underscored.publish('x.change.posts.org-1', '{}');
+    await underscored.shared.put('presence.room', 'bob', '{}', 30_000);
+    await settle();
+
+    expect(seen).toEqual([]);
+    expect(await dotted.shared.entries('presence.room')).toEqual([]);
+    await close();
+  });
 
   test('the wire carries the scoped subject', async () => {
     const { node, broker, close } = bus();
@@ -112,11 +128,11 @@ describe('the rollout window (legacySubjects, on by default)', () => {
     const old: NatsMessage[] = [];
     legacy().subscribe('x.change.>', (message) => old.push(message));
 
-    await node('shop').publish('x.change.posts.org-1', 'from-new');
+    await node('shop').publish('x.change.posts.org-1', '["from-new"]');
     await settle();
 
     expect(old.map((m) => [m.subject, decoder.decode(m.payload)])).toEqual([
-      ['x.change.posts.org-1', 'from-new'],
+      ['x.change.posts.org-1', '["from-new",{"x-ultimate-app":"shop"}]'],
     ]);
     expect(old[0]?.header(BUS_APP_HEADER)).toBe('shop');
     await close();
@@ -152,6 +168,21 @@ describe('the rollout window (legacySubjects, on by default)', () => {
 
     expect(old).toEqual(['x.change.posts.org-1']);
     expect(seen).toEqual(['x.change.posts.org-1=p']);
+    await close();
+  });
+
+  test('a wildcard over the whole bus hears its own app once and never another app', async () => {
+    const { node, close } = bus();
+    const seen: string[] = [];
+    const shop = node('shop');
+    await shop.subscribe('>', heard(seen));
+
+    await shop.publish('x.change.posts.org-1', '{}');
+    await node('blog').publish('x.change.posts.org-1', '{}');
+    await settle();
+
+    // `>` matches `x.app.<any>.…` too: the bare binding must leave the scoped tree alone.
+    expect(seen).toEqual(['x.change.posts.org-1={}']);
     await close();
   });
 
@@ -216,6 +247,24 @@ describe('the bridge, when the client drops headers', () => {
     await settle();
 
     expect(seen).toEqual(['x.change.posts.org-1={"a":1}']);
+    await close();
+  });
+
+  test('a payload the mark cannot ride is never bridged: no unmarked bare copy goes out', async () => {
+    const { node, legacy, broker, close } = bus();
+    const old: string[] = [];
+    legacy().subscribe('x.change.>', (message) => old.push(decoder.decode(message.payload)));
+    const seenBySame: string[] = [];
+    const seenByOther: string[] = [];
+    await node('shop', { connect: dropping(broker) }).subscribe('x.change.>', heard(seenBySame));
+    await node('blog', { connect: dropping(broker) }).subscribe('x.change.>', heard(seenByOther));
+
+    await node('shop', { connect: dropping(broker) }).publish('x.change.posts.org-1', 'plain');
+    await settle();
+
+    expect(seenBySame).toEqual(['x.change.posts.org-1=plain']);
+    expect(seenByOther).toEqual([]);
+    expect(old).toEqual([]);
     await close();
   });
 

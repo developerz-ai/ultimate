@@ -163,6 +163,24 @@ describe('NatsReports', () => {
     expect(named(lines, 'nats transport dropped under event-loop lag')).toHaveLength(1);
   });
 
+  // A later drop in the window is only counted, but its lag is the one worth reading: a 10 s
+  // reading is gone by the time the minute's summary is said.
+  test("a repeat drop's lag is kept, and the summary says the largest of the window", () => {
+    const lines = capture();
+    let lagMs = 3;
+    const { timers, reports } = harness({ loopLagMs: () => lagMs, lagWarnMs: 1_000 });
+
+    reports.dropped(dropped());
+    lagMs = 2_500;
+    reports.dropped(dropped());
+    lagMs = 3;
+    timers.fire();
+
+    expect(named(lines, 'nats transport outages')).toEqual([
+      expect.objectContaining({ fields: expect.objectContaining({ eventLoopLagMs: 2_500 }) }),
+    ]);
+  });
+
   // `??` passes NaN through, and `lag <= NaN` is false: every drop would blame the event loop.
   test('a lag threshold that is not a number is refused at construction, not read as "always"', () => {
     for (const lagWarnMs of [Number.NaN, Number.POSITIVE_INFINITY]) {

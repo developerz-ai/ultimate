@@ -213,7 +213,7 @@ worker's own registry announce, lease heartbeat and outbox claim.
 | # | Step |
 |---|---|
 | 1 | read `slots` and `max` on the line; the `fix` names the number: `export DATABASE_POOL_MAX=<slots + 3>` |
-| 2 | no room in `max_connections` for that: lower `jobs.concurrency` (or `jobs.maxInFlight`) to `max - 3` instead — [connection arithmetic](04-datastores.md#connection-arithmetic) |
+| 2 | no room in `max_connections` for that: set `jobs.maxInFlight` to `max - 3` instead, as the `fix` names — it caps the process's runs across every queue; `jobs.concurrency` is per queue — [connection arithmetic](04-datastores.md#connection-arithmetic) |
 | 3 | unset `DATABASE_POOL_MAX` on the worker unless something needs it: the default is slots + 3 already, per process in a supervised container |
 | 4 | left as is, expect `X_DB_POOL_EXHAUSTED` and `jobs.worker.announce-failed` under a full queue |
 
@@ -225,11 +225,11 @@ WriteDeadline exceeded` for one app's connections while other apps on the same s
 
 | # | Step |
 |---|---|
-| 1 | name the process: the server prints `ultimate/<app>/<role>/<host>` per connection (`nats server report connections`). Drops on one role or one pod are that process, not the bus |
-| 2 | count outages, not failures: many `failures: 1` lines are many short outages — a connection that flaps — never one long one. Since 2026-12 they are one `nats transport error` at `warn`, then one `nats transport outages` `{ outages, windowMs, longestMs }` a minute |
-| 3 | read the lag: `eventLoopLagMs` on the summary, a `nats transport dropped under event-loop lag` line (p99 over the last 10 s above 1 s), and `histogram_quantile(0.99, rate(process_event_loop_lag_seconds_bucket[5m]))` for the pod. High lag is the usual cause: a loop that does not run does not read its socket, the server's write deadline passes, and it drops the client |
+| 1 | name the process: the server prints `ultimate/<app>/<role>/<host>/<pid>` per connection (`nats server report connections`). Drops on one role or one pod are that process (the pid tells two processes in one pod apart), not the bus |
+| 2 | count outages, not failures: many `failures: 1` lines are many short outages — a connection that flaps — never one long one. Since 2026-12 the first drop of a quiet spell is one `nats transport error` at `warn`, at once; `nats transport outages` `{ outages, windowMs, longestMs }` follows only for a minute that held more drops. One drop, a recovery and a quiet minute: no summary |
+| 3 | read the lag: `eventLoopLagMs` on the summary, a `nats transport dropped under event-loop lag` line (the larger of the last 10 s p99 and how late the next sample already is, above 1 s — so possible with a p99 of 0), and `histogram_quantile(0.99, rate(process_event_loop_lag_seconds_bucket[5m]))` for the pod. Lag is a signal, not proof: a network drop during a stall reads the same. Confirm on the server — `Slow Consumer` against that connection name means the loop did not read its socket and the write deadline passed |
 | 4 | lag high: find the synchronous work — a large `JSON.parse`, a sync crypto or compression call, a tight loop over a big result — or a CPU limit throttling the pod (`process_cpu_seconds_total` against the limit; [UltimateEventLoopLag](#ultimateeventlooplag)). Move it to a job or a worker, or raise the CPU limit |
-| 5 | lag low: the network or the server — the server's `max_pending` / `write_deadline`, packet loss between the pod and the server. Only `error` lines mean the library's reconnect budget was spent |
+| 5 | lag low, or no `Slow Consumer` on the server: the network or the server — the server's `max_pending` / `write_deadline`, packet loss between the pod and the server. Tell `error` lines apart by `subject` and `failures`: the transport's own name plus `failures` is a re-dial past the reconnect budget; a NATS subject with no `failures` is a fault — a subscriber that threw, a re-subscribe refused — said every time at `error` on any role, not an outage |
 
 ## Jobs are dead-lettered
 

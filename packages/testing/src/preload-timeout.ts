@@ -40,16 +40,20 @@ export const touchesDatabase = (source: string): boolean =>
   SIGNALS.some((signal) => signal.test(source));
 
 /**
- * `bun test --timeout=<ms>` as this process was started, on a host that exposes its command line
- * (`/proc`); a preload sees no flags in `process.argv`. Undefined where it cannot be read.
+ * `bun test --timeout=<ms>` as this process was started — a preload sees no flags in
+ * `process.argv` — read off `/proc` (Linux) or `ps` (macOS, the BSDs). `undefined` when the command
+ * line names none; `null` when it cannot be read at all (Windows), which is not the same answer: a
+ * deadline the run may have been given is unknown, so `fileDefaultTimeout` leaves Bun's alone.
  */
-export function cliTimeoutMs(read: () => string = readCmdline): number | undefined {
-  let args: readonly string[];
+export function cliTimeoutMs(read: () => string | null = readCmdline): number | undefined | null {
+  let text: string | null;
   try {
-    args = read().split('\0');
+    text = read();
   } catch {
-    return undefined;
+    return null;
   }
+  if (text === null) return null;
+  const args = text.split('\0');
   for (const [index, arg] of args.entries()) {
     const value = arg.startsWith('--timeout=') ? arg.slice('--timeout='.length) : undefined;
     const raw = value ?? (arg === '--timeout' ? args[index + 1] : undefined);
@@ -59,17 +63,42 @@ export function cliTimeoutMs(read: () => string = readCmdline): number | undefin
   return undefined;
 }
 
-const readCmdline = (): string => readFileSync('/proc/self/cmdline', 'utf8');
+/** A preload runs before every file: a `ps` that hangs must not hold the suite. */
+const PS_DEADLINE_MS = 2_000;
+
+/**
+ * This process's arguments from `ps`, NUL-joined as `/proc/self/cmdline` spells them, or `null`
+ * when `ps` is missing, slow or answers nothing. Split on whitespace: an argument holding a space
+ * splits too, which no `--timeout` value does.
+ */
+export function psCmdline(pid: number = process.pid): string | null {
+  const run = Bun.spawnSync(['ps', '-o', 'args=', '-p', String(pid)], {
+    stderr: 'ignore',
+    timeout: PS_DEADLINE_MS,
+  });
+  const text = run.success ? run.stdout.toString().trim() : '';
+  return text === '' ? null : text.split(/\s+/).join('\0');
+}
+
+const readCmdline = (): string | null => {
+  try {
+    return readFileSync('/proc/self/cmdline', 'utf8');
+  } catch {
+    return psCmdline();
+  }
+};
 
 export interface FileTimeoutSource {
   readonly read?: (path: string) => string;
   readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly cliTimeout?: number | undefined;
+  /** `cliTimeoutMs()`'s answer: `null` is a command line that could not be read. */
+  readonly cliTimeout?: number | undefined | null;
 }
 
 /**
  * The default this test file should run under, or undefined to leave Bun's (`--timeout`, else
- * 5 s). Never LOWERS a `--timeout` the run was given: it is the larger of the two.
+ * 5 s). Never LOWERS a `--timeout` the run was given: it is the larger of the two — and where the
+ * command line cannot be read, the run's own deadline is unknown, so Bun's is left in place.
  */
 export function fileDefaultTimeout(
   path: string,
@@ -83,8 +112,9 @@ export function fileDefaultTimeout(
     return undefined;
   }
   if (!touchesDatabase(text)) return undefined;
-  const ms = paced(DB_TEST_TIMEOUT_MS, source.env);
   const given = 'cliTimeout' in source ? source.cliTimeout : cliTimeoutMs();
+  if (given === null) return undefined;
+  const ms = paced(DB_TEST_TIMEOUT_MS, source.env);
   return given === undefined ? ms : Math.max(ms, given);
 }
 

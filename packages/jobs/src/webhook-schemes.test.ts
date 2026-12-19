@@ -236,7 +236,7 @@ describe('hmacSignature', () => {
         encoding: 'hex',
         prefix: 'v0=',
         timestampHeader: 'x-slack-request-timestamp',
-        signedContent: ({ timestamp, bytes }) => [`v0:${timestamp}:`, bytes],
+        signedFrame: { before: 'v0:', between: ':' },
         clock: frozenClock(new Date(at * 1_000).toISOString()),
         event: (delivery) => ({ eventId: `slack-${delivery.timestampSeconds}`, payload: null }),
       });
@@ -252,7 +252,7 @@ describe('hmacSignature', () => {
     );
   });
 
-  test('with a timestamp header and no signedContent, the mac covers "<timestamp>.<body>"', async () => {
+  test('with a timestamp header and no signedFrame, the mac covers "<timestamp>.<body>"', async () => {
     const at = 1_700_000_000;
     const verify = hmacSignature({
       header: 'x-sig',
@@ -287,30 +287,35 @@ describe('hmacSignature', () => {
       'X_CONFIG_INVALID',
     );
     expect(
+      await codeOf(() => hmacSignature({ ...base, secret: 's', signedFrame: { between: ':' } })),
+    ).toBe('X_CONFIG_INVALID');
+    expect(
       await codeOf(() =>
         hmacSignature({ ...base, secret: 's', timestampHeader: 'x-ts', toleranceSeconds: -1 }),
       ),
     ).toBe('X_CONFIG_INVALID');
   });
 
-  test('a signedContent that leaves the timestamp out is X_CONFIG_INVALID at construction', async () => {
-    const base = {
+  test('the frame cannot leave the timestamp out: the verifier always places it', async () => {
+    const at = 1_700_000_000;
+    const verify = hmacSignature({
       header: 'x-sig',
       secret: 's',
       algorithm: 'sha256',
       encoding: 'hex',
       timestampHeader: 'x-ts',
+      signedFrame: { before: 't=', between: ',' },
+      clock: frozenClock(new Date(at * 1_000).toISOString()),
       event: () => ({ eventId: 'e', payload: null }),
-    } as const;
-    // A mac over the body alone: a captured delivery replays under any fresh x-ts.
-    expect(
-      await codeOf(() => hmacSignature({ ...base, signedContent: ({ bytes }) => bytes })),
-    ).toBe('X_CONFIG_INVALID');
-    // The timestamp inside a byte part counts as covered.
-    const encoded = hmacSignature({
-      ...base,
-      signedContent: ({ timestamp, bytes }) => [new TextEncoder().encode(`t=${timestamp},`), bytes],
     });
-    expect(typeof encoded).toBe('function');
+    const given = hmac('sha256', 's', `t=${at},{}`, 'hex');
+    expect(
+      (await eventOf(verify(inbound('{}', { 'x-sig': given, 'x-ts': `${at}` })))).eventId,
+    ).toBe('e');
+    // A mac over the body alone is no longer a frame anyone can declare: it never verifies.
+    const bodyOnly = hmac('sha256', 's', '{}', 'hex');
+    expect(await codeOf(() => verify(inbound('{}', { 'x-sig': bodyOnly, 'x-ts': `${at}` })))).toBe(
+      'X_WEBHOOK_SIGNATURE_INVALID',
+    );
   });
 });

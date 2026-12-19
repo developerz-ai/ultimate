@@ -3,7 +3,7 @@
 // used to report one `X_PRERENDER_FAILED` per such sheet, each wrapped again: dozens of lines
 // naming the symptom, none naming the two definitions or the fix.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 // why: Bun has no recursive remove, symlink or chmod primitive.
 import { chmodSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
@@ -206,5 +206,50 @@ describe('prerenderLoadFailure', () => {
     expect(error).toBeUltimateError('X_SASS_MEMBER_CLASH');
     expect(error.cause).toContain('apps/web/shared/_vars.scss:1');
     expect(error.fix).toContain("@forward '@ultimat3/ui/tokens' hide shimmer, $motion_fast;");
+  });
+
+  test('a forward with a trailing comment gets its hide before the `;`, the comment kept', async () => {
+    await Bun.write(
+      join(ROOT, 'apps/web/shared/tokens.scss'),
+      "@forward '@ultimat3/ui/tokens'; // shared tokens\n@forward 'effects';\n",
+    );
+    const error = await prerenderLoadFailure(ROOT, [
+      failed('a.scss', 'Two forwarded modules both define a mixin named shimmer.'),
+    ]);
+    expect(error.fix).toContain("@forward '@ultimat3/ui/tokens' hide shimmer; // shared tokens");
+  });
+
+  test('of two barrels forwarding the tokens, the fix edits the one that forwards the clash', async () => {
+    await Bun.write(
+      join(ROOT, 'apps/web/shared/a-plain.scss'),
+      "@forward '@ultimat3/ui/tokens';\n@forward 'layout';\n",
+    );
+    await Bun.write(join(ROOT, 'apps/web/shared/_layout.scss'), '$gutter: 1rem;\n');
+    const error = await prerenderLoadFailure(ROOT, [
+      failed('a.scss', 'Two forwarded modules both define a mixin named shimmer.'),
+    ]);
+    expect(error.fix).toContain('edit apps/web/shared/tokens.scss:1');
+    expect(error.fix).not.toContain('a-plain.scss');
+  });
+
+  test('several clashes read each app stylesheet once, not once per member', async () => {
+    await Bun.write(join(ROOT, 'apps/web/shared/_vars.scss'), '$motion-fast: 1ms;\n');
+    const reads = new Map<string, number>();
+    const file = Bun.file;
+    const spy = spyOn(Bun, 'file').mockImplementation(((path: string) => {
+      reads.set(String(path), (reads.get(String(path)) ?? 0) + 1);
+      return file(path);
+    }) as typeof Bun.file);
+    try {
+      await prerenderLoadFailure(ROOT, [
+        failed('a.scss', 'Two forwarded modules both define a mixin named shimmer.'),
+        failed('a.scss', 'Two forwarded modules both define a variable named motion_fast.'),
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+    const appReads = [...reads].filter(([path]) => path.startsWith(join(ROOT, 'apps')));
+    expect(appReads.length).toBeGreaterThan(0);
+    expect(appReads.filter(([, count]) => count > 1)).toEqual([]);
   });
 });

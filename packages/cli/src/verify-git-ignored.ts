@@ -23,9 +23,11 @@ export async function withoutGitIgnored(
 
 /**
  * Asked beside the paths: an app root an enclosing checkout ignores (a scaffold under its `tmp/`)
- * has EVERY file reported, which says nothing about which of them are the app's suite.
+ * has EVERY file reported, which says nothing about which of them are the app's suite. The root
+ * directory ITSELF (`.`), never a file in it as a proxy: a repo ignoring `/package.json` ignores
+ * the manifest and not the root, and cancelled every exclusion.
  */
-const ROOT_SENTINEL = 'package.json';
+const ROOT_SENTINEL = '.';
 
 async function gitIgnored(root: string, paths: readonly string[]): Promise<ReadonlySet<string>> {
   try {

@@ -111,3 +111,52 @@ describe('unit · oidcDevIdp bounds what it remembers', () => {
     expect((await userinfo(idp, token)).status).toBe(401);
   });
 });
+
+describe('oidcDevIdp key rotation stays bounded', () => {
+  const kids = async (idp: OidcDevIdp): Promise<string[]> => {
+    const body: unknown = await (await idp.fetch(`${idp.issuer}/jwks`, { method: 'GET' })).json();
+    const keys = (body as { keys: { kid: string }[] }).keys;
+    return keys.map((key) => key.kid);
+  };
+
+  // A retired key verifies the tokens it signed until they expire, and is dropped after that:
+  // rotating for days must not grow every key set the issuer answers.
+  test('a retired public key is served until its tokens expire, then dropped', async () => {
+    const clock = movingClock();
+    const idp = issuerOn(clock);
+    await idp.rotateKey();
+    await idp.rotateKey();
+    expect(await kids(idp)).toEqual(['dev-key-1', 'dev-key-2']);
+    clock.advance(301_000);
+    // Key 1 retired over 300 s ago; key 2 signed until this rotation, so its tokens still verify.
+    await idp.rotateKey();
+    expect(await kids(idp)).toEqual(['dev-key-2', 'dev-key-3']);
+    for (let at = 0; at < 20; at += 1) {
+      clock.advance(301_000);
+      await idp.rotateKey();
+    }
+    expect(await kids(idp)).toEqual(['dev-key-22', 'dev-key-23']);
+    clock.advance(301_000);
+    expect(await kids(idp)).toEqual(['dev-key-23']);
+  });
+});
+
+describe('oidcDevStore reads time on the monotonic clock', () => {
+  // A wall clock stepped back must not make a newer entry expire before the oldest one.
+  test('a backward wall-clock step neither expires nor keeps an entry early', async () => {
+    const { oidcDevStore } = await import('./oidc-dev-store');
+    let wall = START;
+    let mono = 0;
+    const clock: Clock = { now: () => new Date(wall), monotonic: () => mono };
+    const store = oidcDevStore<string>(clock, 1_000);
+    store.put('a', 'first');
+    wall -= 10_000;
+    mono += 500;
+    store.put('b', 'second');
+    mono += 600;
+    expect(store.get('a')).toBeUndefined();
+    expect(store.get('b')).toBe('second');
+    mono += 500;
+    expect(store.get('b')).toBeUndefined();
+  });
+});

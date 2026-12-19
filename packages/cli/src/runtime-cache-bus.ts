@@ -4,11 +4,12 @@
 // 1: roles split, Redis, no NATS); else the in-process bus, which reaches this replica only.
 //
 // The Redis channel is scoped by the app (`x.app.<app>.<subject>`, realtime's one builder), so two
-// apps on one Redis never bust each other; NATS scopes its own subjects.
+// apps on one Redis never bust each other once the bridge is off (`NATS_LEGACY_SUBJECTS=0`): while
+// it is on, an unmarked bust from ANY app's pre-namespace replica is heard. NATS scopes its own.
 
 import type { InvalidationBus, InvalidationSubscription } from '@ultimat3/cache';
 import { redisPubSubAt } from '@ultimat3/cache';
-import { logger, serviceResource } from '@ultimat3/core';
+import { logger, renderThrowable, serviceResource } from '@ultimat3/core';
 import { redisUrlSource } from '@ultimat3/core/redis';
 import type { Transport } from '@ultimat3/realtime/server';
 import {
@@ -76,15 +77,16 @@ const APP_MARK = 'app';
 /**
  * `payload` with `{ app }` added — an element of a bust array, a key of a flush-all object. A
  * receiver from before the namespace keeps a bust's strings and reads `flush === 'all'` alone, so
- * it reads the marked frame exactly as the unmarked one. Anything else is passed as it is.
+ * it reads the marked frame exactly as the unmarked one. Anything else cannot carry the mark, and
+ * an unmarked bare copy is heard by every app's new replicas: `undefined`, and not bridged.
  */
-function marked(payload: string, namespace: string): string {
+function marked(payload: string, namespace: string): string | undefined {
   const parsed = parsedOrUndefined(payload);
   if (Array.isArray(parsed)) return JSON.stringify([...parsed, { [APP_MARK]: namespace }]);
   if (typeof parsed === 'object' && parsed !== null) {
     return JSON.stringify({ ...parsed, [APP_MARK]: namespace });
   }
-  return payload;
+  return undefined;
 }
 
 /** Whether a bare frame says whose it is: a marked one was published scoped too. */
@@ -119,7 +121,18 @@ export function scopedRedisBus(
     name: bus.name,
     async publish(subject, payload) {
       await bus.publish(scopedSubject(namespace, subject), payload);
-      if (legacy) await bus.publish(subject, marked(payload, namespace));
+      const bare = legacy ? marked(payload, namespace) : undefined;
+      if (bare === undefined) return;
+      // Its own boundary: the scoped copy landed, and a rejection would have the caller defer the
+      // bust and send it again to the replicas that already dropped it.
+      try {
+        await bus.publish(subject, bare);
+      } catch (error) {
+        logger.warn('cache.broadcast.legacy-publish-failed', {
+          channel: subject,
+          error: renderThrowable(error),
+        });
+      }
     },
     async subscribe(subject, handler): Promise<InvalidationSubscription> {
       const scoped = await bus.subscribe(scopedSubject(namespace, subject), handler);

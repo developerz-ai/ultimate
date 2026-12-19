@@ -42,7 +42,55 @@ const PROSE = /[\\p{L}\\p{N}]{2,}/u;
 /** Elements whose text is a sample of code or input, which no locale translates. */
 const CODE_ELEMENT = /^(?:code|pre|kbd|samp)$/;
 /** \`&nbsp;\`, \`&#8212;\`, \`&#x2014;\`: a character reference, never a typed word. */
-const ENTITY = /&(?:#\\d+|#x[\\da-f]+|[a-z]\\w*);/gi;
+const ENTITY = /&(?:#(\\d+)|#x([\\da-f]+)|([a-z]\\w*));/gi;
+/**
+ * The named references an author types, by code point (the emitted guard stays ASCII); any other
+ * is kept as written in what the finding shows.
+ */
+const NAMED_ENTITIES: Readonly<Record<string, number>> = {
+  amp: 0x26,
+  lt: 0x3c,
+  gt: 0x3e,
+  quot: 0x22,
+  apos: 0x27,
+  nbsp: 0xa0,
+  ndash: 0x2013,
+  mdash: 0x2014,
+  hellip: 0x2026,
+  lsquo: 0x2018,
+  rsquo: 0x2019,
+  ldquo: 0x201c,
+  rdquo: 0x201d,
+  laquo: 0xab,
+  raquo: 0xbb,
+  middot: 0xb7,
+  bull: 0x2022,
+  times: 0xd7,
+  copy: 0xa9,
+  reg: 0xae,
+  trade: 0x2122,
+};
+
+/**
+ * Character references decoded — the text a reader sees and a catalog entry holds, so
+ * \`Save &amp; close\` is "Save & close". An unknown name is kept (\`shown\`) or dropped (to judge
+ * prose by, since a reference is never a typed word).
+ */
+const decode = (text: string, unknown: 'shown' | 'dropped'): string =>
+  text.replaceAll(ENTITY, (whole, decimal?: string, hex?: string, name?: string) => {
+    const key = (name ?? '').toLowerCase();
+    const point =
+      decimal !== undefined
+        ? Number(decimal)
+        : hex !== undefined
+          ? Number.parseInt(hex, 16)
+          : // \`&constructor;\` names no entity: never Object.prototype's.
+            Object.hasOwn(NAMED_ENTITIES, key)
+            ? NAMED_ENTITIES[key]
+            : undefined;
+    if (point !== undefined) return point <= 0x10ffff ? String.fromCodePoint(point) : '';
+    return unknown === 'shown' ? whole : ' ';
+  });
 /**
  * An attribute a user reads or hears, holding a typed string: \`aria-label="…"\`, \`{'…'}\`. Biome
  * writes JSX attributes with no space around \`=\`, so \`const title = '…'\` is never one, and the
@@ -114,8 +162,10 @@ export function untranslatedStrings(
     for (const match of text.matchAll(ELEMENT)) {
       // A code sample is input, never prose a locale restates; an entity is punctuation.
       if (CODE_ELEMENT.test(match[1] ?? '')) continue;
-      const typed = withoutExpressions(match[2] ?? '').replaceAll(ENTITY, ' ').trim();
-      if (!PROSE.test(typed)) continue;
+      const written = withoutExpressions(match[2] ?? '');
+      // Decoded before judging: \`&amp; &lt;&gt;\` is punctuation, never words.
+      if (!PROSE.test(decode(written, 'dropped'))) continue;
+      const typed = decode(written, 'shown').trim();
       findings.push({
         code: CODE,
         cause: \`\${file.path}:\${lineOf(text, match.index)} renders the typed string "\${typed}" inside <\${match[1] ?? 'element'}> — it is in no catalog, so every locale but the one it was typed in reads it verbatim\`,

@@ -66,4 +66,21 @@ describe('unit · shipped guard · internal-href', () => {
     const report = await shippedGuardReport('internal-href', { [PAGE]: '<a href="/gone">x</a>\n' });
     expect([...report.findings, ...report.warnings]).toEqual([]);
   });
+
+  test('an interpolated segment keeps its literal text; a computed object href is no literal', async () => {
+    const report = await shippedGuardReport('internal-href', {
+      'x.manifest.json': JSON.stringify({ routes: [{ url: '/home' }, { url: '/posts/:id' }] }),
+      [PAGE]: [
+        'export const links = (slug: string, id: string) => [',
+        `  { href: \`/projetcs-\${slug}\` },`,
+        `  { href: \`/home-\${slug}\` },`,
+        `  { href: \`/h\${slug}e\` },`,
+        "  { href: '/posts/' + id },",
+        `  { href: \`/posts/\${id}\` },`,
+        '];',
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([`${PAGE}:2`, `${PAGE}:3`]);
+  });
 });

@@ -33,42 +33,15 @@ export interface HmacSignatureOptions<P extends JsonValue> {
   /** The replay window, either way. Default 300. Only with `timestampHeader`. */
   readonly toleranceSeconds?: number;
   /**
-   * What the mac covers, given the timestamp. Default with `timestampHeader`:
-   * `<timestamp>.<body>`; without one the body alone (and this is never called). It must contain
-   * the timestamp — probed at construction, `X_CONFIG_INVALID` otherwise.
+   * What frames the timestamp in the signed content: the mac covers
+   * `<before><timestamp><between><body>`. Default `{ before: '', between: '.' }`; Slack is
+   * `{ before: 'v0:', between: ':' }`. Framing, never a callback: the verifier places the
+   * timestamp itself, so no declaration can leave it out of the mac. Only with `timestampHeader`.
    */
-  readonly signedContent?: (parts: {
-    readonly timestamp: string;
-    readonly bytes: Uint8Array;
-  }) => HmacInput | readonly HmacInput[];
+  readonly signedFrame?: { readonly before?: string; readonly between?: string };
   readonly clock?: Clock;
   /** The app's half: the event this verified delivery is. */
   readonly event: DeliveryEvent<P>;
-}
-
-type SignedContent = NonNullable<HmacSignatureOptions<JsonValue>['signedContent']>;
-
-/** A timestamp no real delivery carries, so finding it in the output is the function using it. */
-const PROBE_TIMESTAMP = '4102444800';
-
-/**
- * The window holds only a timestamp the mac covers: one left out of `signedContent` is a header
- * the sender's attacker sets, so a captured delivery replays under any fresh one. Probed once, at
- * construction, on an empty body.
- */
-function assertCoversTimestamp(signedContent: SignedContent, timestampHeader: string): void {
-  const out = signedContent({ timestamp: PROBE_TIMESTAMP, bytes: new Uint8Array(0) });
-  const parts: readonly HmacInput[] =
-    typeof out === 'string' || out instanceof Uint8Array ? [out] : out;
-  const text = parts
-    .map((part) => (typeof part === 'string' ? part : new TextDecoder().decode(part)))
-    .join('');
-  if (text.includes(PROBE_TIMESTAMP)) return;
-  throw schemeConfigInvalid(
-    'hmacSignature',
-    `declares timestampHeader ${timestampHeader} but its signedContent leaves the timestamp out of the mac, so a captured delivery replays under any fresh ${timestampHeader}`,
-    "return the timestamp inside signedContent as text, e.g. signedContent: ({ timestamp, bytes }) => [timestamp, '.', bytes] (the check looks for its digits, so a vendor signing it only hashed or as binary is refused too: for one, drop timestampHeader and hold the window in your event mapping) — or drop timestampHeader when the vendor signs no timestamp",
-  );
 }
 
 export function hmacSignature<P extends JsonValue = JsonValue>(
@@ -85,14 +58,15 @@ export function hmacSignature<P extends JsonValue = JsonValue>(
   }
   const tolerance = schemeTolerance('hmacSignature', options.toleranceSeconds);
   const prefix = options.prefix ?? '';
-  const signedContent =
-    options.signedContent ??
-    ((parts: { readonly timestamp: string; readonly bytes: Uint8Array }) => [
-      `${parts.timestamp}.`,
-      parts.bytes,
-    ]);
-
-  if (timestampHeader !== undefined) assertCoversTimestamp(signedContent, timestampHeader);
+  if (timestampHeader === undefined && options.signedFrame !== undefined) {
+    throw schemeConfigInvalid(
+      'hmacSignature',
+      'declares signedFrame and no timestampHeader, so there is no signed timestamp to frame',
+      "hmacSignature({ …, timestampHeader: 'x-vendor-timestamp', signedFrame: { before: '', between: '.' } }) — or drop signedFrame when the vendor signs the body alone",
+    );
+  }
+  const before = options.signedFrame?.before ?? '';
+  const between = options.signedFrame?.between ?? '.';
 
   return async (inbound) => {
     const given = inbound.headers.get(options.header) ?? '';
@@ -110,8 +84,8 @@ export function hmacSignature<P extends JsonValue = JsonValue>(
         );
       }
     }
-    const content =
-      timestamp === undefined ? inbound.bytes : signedContent({ timestamp, bytes: inbound.bytes });
+    const content: HmacInput | readonly HmacInput[] =
+      timestamp === undefined ? inbound.bytes : [`${before}${timestamp}${between}`, inbound.bytes];
     let matched = false;
     // Every secret is tried, even after a match: which one matched is not worth a timing signal.
     for (const secret of secrets) {

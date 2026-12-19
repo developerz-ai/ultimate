@@ -12,7 +12,7 @@ import { seedId } from '@ultimat3/entity';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { afterEach, beforeEach, describe, expect, test } from '@ultimat3/testing';
 import { sessionAuthenticator } from './authenticator';
-import { DEV_PERSONAS } from './dev-sign-in';
+import { DEV_PERSONAS, seatMember } from './dev-sign-in';
 import { postlyAuth } from './login';
 import { AFTER_SIGN_IN } from './sign-in-paths';
 import { DEV_IDP_AUTHORIZE_PATH, signInRoutes } from './sign-in-routes';
@@ -97,6 +97,26 @@ describe('the development sign-in', () => {
     expect(actor?.id).toBe(MEMBER);
     expect((await auth.adapter.findUserById(MEMBER))?.emailVerifiedAt).not.toBeNull();
     expect(actorFact(actor ?? undefined, 'org')?.id).toBe(ORG);
+  });
+
+  // Two tabs racing their first sign-in: both find no `x_users` row and both create it under the
+  // member's id. The loser reads the winner's row back instead of failing a valid sign-in.
+  test('two concurrent first sign-ins for one persona both seat the same member', async () => {
+    const auth = postlyAuth({ adapter: memoryAuthAdapter() });
+    if (MARA === undefined) return expect.unreachable('DEV_PERSONAS names mara');
+    await db.orgs.insert({ id: ORG, slug: 'tinta-dev', name: 'Tinta', planCode: 'team' });
+    await db.members.insert({
+      id: MEMBER,
+      orgId: ORG,
+      userId: MEMBER,
+      email: MARA.email,
+      name: 'Mara',
+    });
+    const seat = seatMember(() => Promise.resolve(auth));
+    const claims = { sub: MEMBER, email: MARA.email, email_verified: true };
+    const both = runWithContext(ctxOf({}), () => Promise.all([seat(claims), seat(claims)]));
+    expect(await both).toEqual([{}, {}]);
+    expect((await auth.adapter.findUserById(MEMBER))?.emailVerifiedAt).not.toBeNull();
   });
 
   test('a persona no member row backs signs in as an identity nobody seated, with no grants', async () => {

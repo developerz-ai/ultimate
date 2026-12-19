@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// state-colour: an interactive state that repaints the background repaints the text with it.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\` step —
-// nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why, from production: \`.primary { background: accent; color: accent-fg }\` and
 // \`.primary:hover { background: accent-strong }\`. A global \`a:hover { color: … }\` is (0,1,1) and
@@ -53,6 +53,12 @@ export interface StyleFile {
   readonly scss: string;
 }
 
+/** A rule nested past \`MAX_SELECTORS\`: where, and how many flat selectors it stands for. */
+interface Wide {
+  readonly line: number;
+  readonly count: number;
+}
+
 interface Rule {
   readonly selectors: readonly string[];
   readonly properties: ReadonlySet<string>;
@@ -76,10 +82,21 @@ function splitSelectors(prelude: string): string[] {
   return parts.map((part) => part.replaceAll(/\\s+/g, ' ').trim()).filter((part) => part !== '');
 }
 
-/** Sass nesting: \`&\` is the parent; without one, the child is a descendant of it. */
-function resolve(parents: readonly string[], prelude: string): string[] {
+/**
+ * The most flat selectors one rule expands to. Nesting multiplies: six levels of ten comma-separated
+ * selectors is a million at the deepest, which a synchronous scan cannot build inside the gate.
+ */
+const MAX_SELECTORS = 10_000;
+
+/**
+ * Sass nesting: \`&\` is the parent; without one, the child is a descendant of it. The count it
+ * would reach, instead, when that passes \`MAX_SELECTORS\`.
+ */
+function resolve(parents: readonly string[], prelude: string): string[] | number {
   const children = splitSelectors(prelude);
   if (parents.length === 0) return children;
+  const count = parents.length * children.length;
+  if (count > MAX_SELECTORS) return count;
   const out: string[] = [];
   for (const parent of parents) {
     for (const child of children) {
@@ -104,15 +121,27 @@ function interpolationEnd(text: string, from: number): number {
   return text.length - 1;
 }
 
+/** The index of the quote closing a string whose body starts at \`from\`; a \`\\\` escapes the next
+ * character, so \`'it\\'s'\` is one string. The last index when it never closes. */
+function quoteEnd(text: string, from: number, quote: string): number {
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (ch === '\\\\') i += 1;
+    else if (ch === quote) return i;
+  }
+  return text.length - 1;
+}
+
 /**
  * Every style rule in the file, nesting resolved to flat selectors. At-rules that wrap rules
  * (\`@media\`, \`@supports\`, \`@include x { … }\`, \`@if\`) are transparent — what they hold still belongs
  * to the selector outside them. A \`@mixin\`/\`@function\` body is skipped: its \`&\` is whoever
  * includes it, which a text scan cannot know.
  */
-function rulesOf(scss: string): Rule[] {
+function rulesOf(scss: string): { readonly rules: Rule[]; readonly wide: Wide[] } {
   const text = blank(scss);
   const rules: Rule[] = [];
+  const wide: Wide[] = [];
   // Each open block: the selectors it stands for (\`undefined\` for a skipped body) and the
   // properties declared directly inside it.
   const stack: { selectors: string[] | undefined; properties: Set<string>; line: number }[] = [];
@@ -141,8 +170,7 @@ function rulesOf(scss: string): Rule[] {
       continue;
     }
     if (ch === '"' || ch === "'") {
-      const close = text.indexOf(ch, i + 1);
-      const end = close === -1 ? text.length - 1 : close;
+      const end = quoteEnd(text, i + 1, ch);
       const chunk = text.slice(i, end + 1);
       line += chunk.split('\\n').length - 1;
       buffer += chunk;
@@ -161,7 +189,10 @@ function rulesOf(scss: string): Rule[] {
       } else if (prelude.startsWith('@')) {
         selectors = parentSelectors;
       } else {
-        selectors = resolve(parentSelectors, prelude);
+        const resolved = resolve(parentSelectors, prelude);
+        // Too wide to expand: this block and what it nests go unchecked, and the finding says so.
+        if (typeof resolved === 'number') wide.push({ line: bufferStart, count: resolved });
+        selectors = typeof resolved === 'number' ? undefined : resolved;
       }
       stack.push({ selectors, properties: new Set(), line: bufferStart });
     } else if (ch === ';') {
@@ -179,7 +210,7 @@ function rulesOf(scss: string): Rule[] {
       buffer += ch;
     }
   }
-  return rules;
+  return { rules, wide };
 }
 
 const baseOf = (selector: string): string =>
@@ -189,7 +220,16 @@ const baseOf = (selector: string): string =>
 export function unstatedStateColours(files: readonly StyleFile[]): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
-    const rules = rulesOf(file.scss);
+    const { rules, wide } = rulesOf(file.scss);
+    for (const rule of wide) {
+      const at = \`\${file.path}:\${rule.line}\`;
+      findings.push({
+        code: CODE,
+        cause: \`\${at} nests to \${rule.count} flat selectors, past the \${MAX_SELECTORS} this scan expands, so its states and every rule inside it are unchecked\`,
+        fix: \`split the comma lists nested at \${at} into separate rules, or give the shared declarations one class — then: x verify --only boundaries\`,
+        at,
+      });
+    }
     const coloured = new Set<string>();
     for (const rule of rules) {
       if (!rule.properties.has('color')) continue;
@@ -216,7 +256,7 @@ export function unstatedStateColours(files: readonly StyleFile[]): readonly Find
 
 export const guard: Guard = {
   summary: 'a state that repaints the background states the text colour too',
-  // REPORT ONLY: findings are warnings on the \`boundaries\` step. Delete this line to enforce it.
+  // REPORT ONLY: warnings on the \`boundaries\` step; a shipped.json "error" row gates it.
   severity: 'warning',
   async check(_root, sources) {
     const sheets = await sources.files('{apps,packages}/**/*.scss');

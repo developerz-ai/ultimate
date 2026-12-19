@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// fixture-in-image: nothing the production image ships loads a module only a test install has.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: the image installs with \`bun install --production\`, so a devDependency — \`@ultimat3/testing\`
 // first among them — is not in it, and \`docker/Dockerfile.dockerignore\` drops every \`*.test.ts\`.
@@ -32,22 +32,40 @@ import type { Finding, Guard, GuardSources } from '@ultimat3/cli';
 const CODE = '${CODE}';
 
 ${IMAGE_SCAN_SOURCE}
-/** A specifier only a test install can load: a dev-only package, or a test file. */
-export const isTestOnly = (spec: string, devOnly: ReadonlySet<string>): boolean =>
-  devOnly.has(packageOf(spec)) || /\\.(?:test|spec)(?:\\.tsx?)?$/.test(spec);
+/** What the rule needs of the image beyond its files. */
+interface TestImage {
+  readonly devOnly: ReadonlySet<string>;
+  readonly ignored: (path: string) => boolean;
+  readonly resolve: Resolve;
+  readonly known: ReadonlySet<string>;
+}
+
+/**
+ * Whether \`spec\`, imported from \`from\`, is a module only a test install has: a dev-only package,
+ * or a test file the dockerignore drops. A test file that ships (\`helper.spec.ts\` under a
+ * \`*.test.ts\` rule) loads in the image; one Bun cannot place is judged by its name.
+ */
+export function isTestOnly(spec: string, from: string, image: TestImage): boolean {
+  if (image.devOnly.has(packageOf(spec))) return true;
+  if (!TEST_FILE.test(spec)) return false;
+  const bases = image.resolve(from, spec);
+  return bases.length === 0 || excludedTarget(bases, image.known, image.ignored) !== undefined;
+}
 
 /** Shipped files (not ignored) that value-import a test-only module. Pure. */
 export function testImportsInImage(
   files: readonly ScriptFile[],
   ignored: (path: string) => boolean,
   devOnly: ReadonlySet<string>,
+  resolve: Resolve = resolverOf({ packages: [], paths: {} }),
 ): readonly Finding[] {
+  const image = { devOnly, ignored, resolve, known: new Set(files.map((file) => file.path)) };
   const findings: Finding[] = [];
   for (const file of files) {
     if (!loadedInImage(file.path, ignored)) continue;
     const text = blank(file.source);
     for (const { spec, index } of valueImports(text)) {
-      if (!isTestOnly(spec, devOnly)) continue;
+      if (!isTestOnly(spec, file.path, image)) continue;
       const at = \`\${file.path}:\${lineOf(text, index)}\`;
       findings.push({
         code: CODE,
@@ -62,12 +80,12 @@ export function testImportsInImage(
 
 export const guard: Guard = {
   summary: 'nothing the production image ships imports a devDependency or a test file',
-  // REPORT ONLY: findings are warnings on the \`boundaries\` step. Delete this line to enforce it.
+  // REPORT ONLY: warnings on the \`boundaries\` step; a shipped.json "error" row gates it.
   severity: 'warning',
   async check(_root, sources) {
     const image = await imageOf(sources);
     if (image === undefined) return [];
-    return testImportsInImage(image.files, image.ignored, image.devOnly);
+    return testImportsInImage(image.files, image.ignored, image.devOnly, resolverOf(image));
   },
 };
 `;

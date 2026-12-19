@@ -677,7 +677,9 @@ In a supervised child (`ULTIMATE_PROCESSES`), the fix names the container's tota
 **`client.grow(max)` raises a pool, never lowers it**: the pool in place drains within the role's
 `drainTimeoutMs`, LISTEN moves over, and the next statement opens the larger one. A worker whose
 pool the framework sized (`DATABASE_POOL_MAX` unset, no supervisor) grows at its start to the
-slots its registered jobs' queues add (`db.pool.grown`); a number the operator set is only warned.
+slots its registered jobs' queues add (`db.pool.grown`) — one pool only: a primary and replica pair
+(`DATABASE_REPLICA_URL`) or PGlite has no `grow`, so it stays at the size the boot built; a number
+the operator set is only warned.
 `worker-pool.live.test.ts` (`@ultimat3/jobs`) holds 8 slots and runs the three through a barrier.
 
 **`acquireTimeoutMs` bounds a plain statement and `reserve()` alike** (`As of 2026-11-02`, for the

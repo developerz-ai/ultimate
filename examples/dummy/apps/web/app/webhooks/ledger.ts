@@ -1,9 +1,10 @@
 /**
  * Postly's `WebhookLedger` — the delivery mechanism's record, over the app's own
  * `webhook_deliveries` table. `postgresWebhookLedger()` is the framework's durable one, keyed by
- * endpoint alone; Postly's rows are its tenants' — org-scoped, read under the run's org and deleted
- * with their endpoint — so it implements the seam over its own entity instead. Every method runs
- * inside the delivery's run, under the endpoint's org.
+ * `(tenant, endpoint_id)` in its own `x_webhook_*` tables; Postly keeps its own because the rows are
+ * app-owned — an entity under its tenancy and policies, the verdict on the endpoint row the app
+ * already reads, and deleted with their endpoint. Every method runs inside the delivery's run,
+ * under the endpoint's org.
  */
 
 import { driver, WEBHOOK_ERROR_MAX } from '@postly/db';

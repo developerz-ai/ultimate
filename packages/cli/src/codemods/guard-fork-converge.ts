@@ -10,12 +10,19 @@ import {
   SHIPPED_SEVERITY_FIELD,
   type ShippedSeverity,
 } from '../guards-built-in';
-import { type AllowRow, SHIPPED_ALLOW_FIELD } from '../guards-built-in-allow';
+import { type AllowRow, holdsToken, SHIPPED_ALLOW_FIELD } from '../guards-built-in-allow';
 import { SHIPPED_GUARD_NAMES, shippedGuardForms } from '../templates/scaffold-guards';
 import { VERIFY_FLOOR_FILE } from '../verify-floor';
 import { GUARD_BASELINE_FIELD } from '../verify-guard-baseline';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
-import { classifyFork, type ForkVerdict } from './guard-fork-converge-exclusions';
+import {
+  classifyFork,
+  type ForkExclusion,
+  type ForkVerdict,
+} from './guard-fork-converge-exclusions';
+import { guardScripts } from './guard-project-scripts';
+import { importersOf, shippedTest } from './guards-lift';
+import { guardAliases } from './guards-lift-imports';
 
 /** The reason written for an exclusion the fork never explained: true, and visibly a placeholder. */
 export const carriedWhy = (name: string): string =>
@@ -63,9 +70,64 @@ async function moveBaseline(app: CodemodApp, names: readonly string[]): Promise<
   return true;
 }
 
+/** Whether a fork's companion test is a released test of `name`, so it holds no case of the app's. */
+export type ShippedTestOf = (name: string, test: string) => boolean;
+
+/** A match on a line no other import shares: the row then excuses only what the fork skipped. */
+const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])[^'"\n]+\1/g;
+
+async function sharedLine(
+  app: CodemodApp,
+  rows: readonly ForkExclusion[],
+): Promise<string | undefined> {
+  for (const row of rows) {
+    const { match } = row;
+    if (match === undefined) continue;
+    for (const file of await app.glob(row.glob)) {
+      const lines = ((await app.read(file)) ?? '').split('\n');
+      const at = lines.findIndex(
+        (line) => holdsToken(line, match) && [...line.matchAll(IMPORT)].length > 1,
+      );
+      if (at !== -1) {
+        return `${file}:${String(at + 1)} imports more than ${match} on one line, and an allow row's "match" excuses every finding on its line — put that import on a line of its own, then x upgrade again`;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Why the fork cannot go yet, or `undefined` when nothing the app wrote is lost with it. */
+async function keptFor(
+  app: CodemodApp,
+  name: string,
+  rows: readonly ForkExclusion[],
+  tests: readonly string[],
+  shippedTestOf: ShippedTestOf,
+): Promise<string | undefined> {
+  const scripts = await guardScripts(app);
+  const aliases = await guardAliases(app, scripts.scripts);
+  const importer = (await importersOf(app, `app-${name}`, aliases.aliases))[0];
+  if (importer !== undefined) {
+    return `${importer} imports it — move what that file reads into a module of its own, then x upgrade again`;
+  }
+  const uncertain = [...aliases.uncertain, ...scripts.unreadable][0];
+  if (uncertain !== undefined) {
+    return `${uncertain} could not be read to prove nothing imports it — fix it, then x upgrade again`;
+  }
+  for (const test of tests) {
+    // A copy of the shipped test with its import pointed at the fork holds no case of the app's.
+    const text = ((await app.read(test)) ?? '').replaceAll(`app-${name}`, name);
+    if (!shippedTestOf(name, text)) {
+      return `${test} holds cases the shipped test does not — move them into a test of your own, delete ${test}, then x upgrade again`;
+    }
+  }
+  return sharedLine(app, rows);
+}
+
 export async function convergeForks(
   app: CodemodApp,
   forms: ShippedForms = shippedGuardForms,
+  shippedTestOf: ShippedTestOf = shippedTest,
 ): Promise<CodemodResult> {
   const changed: string[] = [];
   const skipped: CodemodSkip[] = [];
@@ -97,18 +159,16 @@ export async function convergeForks(
       skipped.push({ path, reason: `kept as this app's own guard: ${verdict.reason}` });
       continue;
     }
-    const test = `guards/app-${name}.test.ts`;
-    const module = new RegExp(`['"]\\./app-${name}(?:\\.tsx?)?['"]`);
-    let importer: string | undefined;
-    for (const other of guards) {
-      if (other !== path && other !== test && module.test((await app.read(other)) ?? '')) {
-        importer = other;
-        break;
-      }
+    const tests: string[] = [];
+    for (const test of [`guards/app-${name}.test.ts`, `guards/app-${name}.test.tsx`]) {
+      if (await app.exists(test)) tests.push(test);
     }
-    if (importer !== undefined) {
-      const reason = `kept: it differs from the shipped ${name} only by exclusions, but ${importer} imports it — move what that file reads into a module of its own, then x upgrade again`;
-      skipped.push({ path, reason });
+    const blocked = await keptFor(app, name, verdict.rows, tests, shippedTestOf);
+    if (blocked !== undefined) {
+      skipped.push({
+        path,
+        reason: `kept: it differs from the shipped ${name} only by exclusions, but ${blocked}`,
+      });
       continue;
     }
     const rows = allow.get(name) ?? [];
@@ -125,11 +185,9 @@ export async function convergeForks(
     if (rows.length > 0) allow.set(name, rows);
     // `"off"` was there for the fork's sake; without the row the shipped guard reports as it ships.
     if (severity.get(name) === 'off') severity.delete(name);
-    await app.remove(path);
-    changed.push(path);
-    if (await app.exists(test)) {
-      await app.remove(test);
-      changed.push(test);
+    for (const doomed of [path, ...tests]) {
+      await app.remove(doomed);
+      changed.push(doomed);
     }
     converged.push(name);
   }
