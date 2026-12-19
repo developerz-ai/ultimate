@@ -2,6 +2,10 @@
 // a recording `gh` — so no test reaches GitHub, and a sweep's every call is asserted.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+// why: Bun has no chmod primitive, and the fake `gh` must be executable.
+import { chmodSync } from 'node:fs';
+// why: Bun exposes no path-join primitive.
+import { join } from 'node:path';
 import { tempTrees } from '../packages/testing/src/temp-tree';
 import type { Gh } from './pr-threads';
 import { dump, openThreads } from './pr-threads';
@@ -9,6 +13,7 @@ import { bound, fakeGh, HEAD, node, PUSHED, page, ran } from './pr-threads.fixtu
 import { areaMarkdown, areaOf, OTHER_AREA, parseVerdicts, replyBody } from './pr-threads-plan';
 
 const trees = tempTrees();
+const REPO = join(import.meta.dir, '..');
 afterAll(() => trees.dispose());
 
 describe('the area split', () => {
@@ -87,24 +92,100 @@ describe('the verdict TSV', () => {
     expect(noHead.invalid.map((one) => [one.code, one.at])).toEqual([
       ['X_PR_THREADS_TSV_INVALID', 'n.tsv:1'],
     ]);
-    // No header: one is INSERTED above the first verdict.
-    expect(noHead.invalid[0]?.fix).toContain('sed -i "1i # head');
     const short = parseVerdicts(5, [bound('s.tsv', 'PRRT_1\tFIX\tx\n', HEAD.slice(0, 9))]);
     expect(short.invalid.map((one) => one.at)).toEqual(['s.tsv:1']);
-    // A header already there: it is REPLACED — a second one would read as a bad verdict row.
-    expect(short.invalid[0]?.fix).toContain('sed -i "1s/.*/# head');
-    expect(short.invalid[0]?.fix).not.toContain('1i');
     const split = parseVerdicts(5, [
       bound('a.tsv', 'PRRT_1\tFIX\tx\n'),
       bound('b.tsv', 'PRRT_2\tFIX\ty\n', PUSHED),
     ]);
     expect(split.invalid.map((one) => one.at)).toEqual(['b.tsv:1']);
     expect(split.invalid[0]?.cause).toContain(HEAD);
-    // Two heads: re-verify one file's fixes on the other's head first, then replace its header.
-    expect(split.invalid[0]?.fix).toContain('sed -i "1s/.*/# head');
     expect(split.invalid[0]?.fix).toContain('re-verify');
     expect(split.head).toBeUndefined();
+    // Every repair is the portable `--stamp`, never a GNU-only `sed -i`.
+    for (const one of [noHead, short, split]) expect(one.invalid[0]?.fix).not.toContain('sed');
   });
+
+  test('a file with no verdict rows says so, never asks for a header', () => {
+    const empty = parseVerdicts(5, [
+      { path: 'e.tsv', text: '\n' },
+      bound('a.tsv', 'PRRT_1\tFIX\tx\n'),
+    ]);
+    expect(empty.invalid.map((one) => one.at)).toEqual(['e.tsv:1']);
+    expect(empty.invalid[0]?.cause).toContain('no verdict');
+    expect(empty.invalid[0]?.fix).toContain('--resolve 5 a.tsv --dry-run');
+  });
+});
+
+/**
+ * The repair a finding prints, RUN: its command part through `sh`, against TSVs in a temp dir, a
+ * fake `gh` on PATH answering the PR head — then the files reparsed as `--resolve` would.
+ */
+async function runRepair(fix: string, cwd: string): Promise<{ code: number; output: string }> {
+  const bin = join(cwd, 'bin');
+  await Bun.write(join(bin, 'gh'), `#!/bin/sh\necho ${HEAD}\n`);
+  chmodSync(join(bin, 'gh'), 0o755);
+  const command = fix.split('   # ')[0] ?? '';
+  const run = Bun.spawnSync(['sh', '-c', command], {
+    cwd: REPO,
+    timeout: 60_000,
+    env: { ...Bun.env, PATH: `${bin}:${Bun.env['PATH'] ?? ''}` },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  return { code: run.exitCode, output: `${run.stdout.toString()}${run.stderr.toString()}` };
+}
+
+describe('the header repair, run as printed', () => {
+  const reparse = async (paths: readonly string[]) =>
+    parseVerdicts(
+      5,
+      await Promise.all(paths.map(async (path) => ({ path, text: await Bun.file(path).text() }))),
+    );
+
+  test('a missing, a malformed and a conflicting header each repair to one valid set', async () => {
+    const dir = trees.make('pr-threads-stamp-');
+    const cases = [
+      { files: { 'n.tsv': 'PRRT_1\tFIX\tx\n' } },
+      { files: { 's.tsv': `# head ${HEAD.slice(0, 9)}\nPRRT_1\tFIX\tx\n` } },
+      {
+        files: {
+          'a.tsv': `# head ${PUSHED}\nPRRT_1\tFIX\tx\n`,
+          'b.tsv': `# head ${HEAD}\nPRRT_2\tFIX\ty\n`,
+        },
+      },
+    ];
+    for (const [index, one] of cases.entries()) {
+      const paths: string[] = [];
+      for (const [name, text] of Object.entries(one.files)) {
+        const path = join(dir, String(index), name);
+        await Bun.write(path, text);
+        paths.push(path);
+      }
+      const before = await reparse(paths);
+      const fix = before.invalid[0]?.fix ?? expect.unreachable('no repair printed');
+      const ran = await runRepair(fix, join(dir, String(index)));
+      expect(ran).toMatchObject({ code: 0 });
+      const after = await reparse(paths);
+      expect(after.invalid).toEqual([]);
+      expect(after.head).toBe(HEAD);
+      expect(after.lines.length).toBe(paths.length);
+    }
+  }, 30_000);
+
+  test('--stamp refuses a TSV with no verdict rows, and writes nothing', async () => {
+    const dir = trees.make('pr-threads-stamp-empty-');
+    const empty = join(dir, 'e.tsv');
+    await Bun.write(empty, '');
+    const ran = await runRepair(
+      `bun run scripts/pr-threads.ts --stamp ${empty} --head ${HEAD}`,
+      dir,
+    );
+    expect(ran.code).not.toBe(0);
+    expect(ran.output).toContain('X_PR_THREADS_TSV_INVALID');
+    expect(ran.output).toContain('no verdict');
+    expect(await Bun.file(empty).text()).toBe('');
+  }, 30_000);
 });
 
 describe('reading threads', () => {

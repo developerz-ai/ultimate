@@ -18,6 +18,7 @@ import { AiProviderUnavailableError, AiRequestInvalidError } from './errors';
 import type { ModelId } from './models';
 import { modelSpec } from './models';
 import type { GenerateResult, StreamChunk } from './provider';
+import { TIMEOUT_TRANSPORT_CODE, UNAVAILABLE_TRANSPORT_CODES } from './transport-codes';
 
 /**
  * The DECLARED classes a chain falls over on — every one a fact about the model's hosts at this
@@ -48,15 +49,6 @@ export interface ModelFallback {
 }
 
 const PROVIDER_UNAVAILABLE = 'X_AI_PROVIDER_UNAVAILABLE';
-/** The codes `gateway-providers.ts` retries, less `ETIMEDOUT` (its own class): one list of names. */
-const UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
-  'ECONNRESET',
-  'ECONNREFUSED',
-  'ConnectionRefused',
-  'ConnectionClosed',
-  'FailedToOpenSocket',
-]);
-
 /**
  * The class of ONE transport failure, read off `status` / `code` — total: the value came from an
  * app's `Provider`, and a property read on it can trap. 409 and 425 are retryable on the same
@@ -72,8 +64,10 @@ export function transportFallbackClass(error: unknown): ModelFallbackClass | und
       if (status === 408 || status === 504) return 'timeout';
       return status >= 500 ? 'unavailable' : undefined;
     }
-    if (code === 'ETIMEDOUT') return 'timeout';
-    return typeof code === 'string' && UNAVAILABLE_CODES.has(code) ? 'unavailable' : undefined;
+    if (code === TIMEOUT_TRANSPORT_CODE) return 'timeout';
+    return typeof code === 'string' && UNAVAILABLE_TRANSPORT_CODES.has(code)
+      ? 'unavailable'
+      : undefined;
   } catch {
     return undefined;
   }

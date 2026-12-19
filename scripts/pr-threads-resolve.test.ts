@@ -1,5 +1,6 @@
 // `scripts/pr-threads-resolve.ts`: each verdict posted and resolved only while the head its TSV was
-// verified on is the PR's — re-read around every mutation, the sweep stopped the moment it moves.
+// verified on is the PR's; any error, unreadable head or moved head stops the sweep, and ONE
+// reconcile step reopens every thread the sweep closed.
 
 import { describe, expect, test } from 'bun:test';
 import type { Gh } from './pr-threads';
@@ -12,19 +13,28 @@ import {
   UNRESOLVE_MUTATION,
 } from './pr-threads-resolve';
 
-describe('resolving', () => {
-  const tsv = bound('cli.verdicts.tsv', 'PRRT_1\tFIX\tdone\nPRRT_2\tDECLINE\tno\n');
-  const twoOpen = () => [page([node('PRRT_1', 'a.ts'), node('PRRT_3', 'b.ts')])];
-  const mutations = (calls: readonly (readonly string[])[]) =>
-    calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
+const tsv = bound('cli.verdicts.tsv', 'PRRT_1\tFIX\tdone\nPRRT_2\tDECLINE\tno\n');
+const twoOpen = () => [page([node('PRRT_1', 'a.ts'), node('PRRT_3', 'b.ts')])];
+const threeOpen = () => [
+  page([node('PRRT_1', 'a.ts'), node('PRRT_3', 'b.ts'), node('PRRT_4', 'c.ts')]),
+];
+const three = bound('v.tsv', 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\nPRRT_4\tFIX\tc\n');
+const mutations = (calls: readonly (readonly string[])[]) =>
+  calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
+const sent = (calls: readonly (readonly string[])[]) =>
+  mutations(calls).map(
+    (args) =>
+      `${args[3]?.includes('unresolve') ? 'reopen' : args[3]?.includes('resolve') ? 'resolve' : 'reply'} ${args.find((word) => word.startsWith('id='))?.slice(3) ?? ''}`,
+  );
 
+describe('resolving', () => {
   test('one bad line posts nothing at all', async () => {
     const gh: Gh = async () => expect.unreachable('gh ran');
     const result = await resolve(gh, 5, [bound('x.tsv', 'PRRT_1\tMAYBE\tx')], { dryRun: false });
     expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_TSV_INVALID']);
   });
 
-  test('--dry-run reads and mutates nothing', async () => {
+  test('--dry-run reads the threads from GitHub and mutates nothing', async () => {
     const { gh } = fakeGh(twoOpen(), () => expect.unreachable('a dry run mutated'));
     const result = await resolve(gh, 5, [tsv], { dryRun: true });
     expect(result).toMatchObject({ dryRun: true, resolved: ['PRRT_1'], skipped: ['PRRT_2'] });
@@ -39,30 +49,6 @@ describe('resolving', () => {
       `query=${RESOLVE_MUTATION}`,
     ]);
     expect(mutations(calls)[0]).toContain(`body=**FIX** (${HEAD}) — done`);
-    expect(mutations(calls)[1]).toContain('id=PRRT_1');
-  });
-
-  test('a failed reply or resolve is a finding at its TSV line; the rest still run', async () => {
-    // Two files, the failed resolve in the second: the retry must name both, or it drops it.
-    const first = bound('v.tsv', 'PRRT_1\tFIX\ta\n');
-    const second = bound('w x.tsv', 'PRRT_3\tFIX\tb\n');
-    const { gh } = fakeGh(twoOpen(), (args) =>
-      (args.includes('id=PRRT_1') && args[3] === `query=${REPLY_MUTATION}`) ||
-      (args.includes('id=PRRT_3') && args[3] === `query=${RESOLVE_MUTATION}`)
-        ? ran('boom', 1)
-        : ran('{}'),
-    );
-    const result = await resolve(gh, 5, [first, second], { dryRun: false });
-    expect(result.resolved).toEqual([]);
-    expect(result.findings.map((finding) => finding.at)).toEqual(['v.tsv:2', 'w x.tsv:2']);
-    expect(result.findings[1]?.cause).toContain('is posted');
-    // The fix reruns the head-checked sweep, never a bare resolve a later push would slip past.
-    expect(result.findings[1]?.fix).toStartWith(
-      "bun run scripts/pr-threads.ts --resolve 5 v.tsv 'w x.tsv' --json",
-    );
-    expect(result.findings[1]?.fix).not.toContain('resolveReviewThread');
-    // The skip holds only while the reply is still the thread's last comment.
-    expect(result.findings[1]?.fix).toContain('last comment');
   });
 
   // A push after verification: the fixes were checked on code that is no longer the head.
@@ -89,90 +75,124 @@ describe('resolving', () => {
       cause: expect.stringContaining(PUSHED),
     });
   });
+});
 
-  // A push between two mutations: the rest would be resolved against code nobody checked.
-  test('a push mid-sweep stops it before the next mutation, naming what is done and left', async () => {
-    const tsv2 = bound('v.tsv', 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n');
-    // Read before PRRT_1's reply, before and after its resolve; the push lands before PRRT_3's.
-    const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'), [HEAD, HEAD, HEAD, PUSHED]);
-    const result = await resolve(gh, 5, [tsv2], { dryRun: false });
-    expect(result.resolved).toEqual(['PRRT_1']);
-    expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_TSV_INVALID']);
-    expect(result.findings[0]?.cause).toContain(PUSHED);
-    expect(result.findings[0]?.cause).toContain('done: PRRT_1');
-    expect(result.findings[0]?.cause).toContain('left: PRRT_3');
-    // Re-verify on the new head: a fresh dump, never the old verdicts rebound to it.
-    expect(result.findings[0]?.fix).toContain('--dump 5');
-    expect(result.findings[0]?.fix).not.toContain('--sha');
-    expect(mutations(calls).some((args) => args.includes('id=PRRT_3'))).toBe(false);
-  });
-
-  // A push that lands while GitHub applies the resolve: the thread closed on code nobody checked,
-  // so it is reopened — a fresh dump reads open threads only, and would never see it again.
-  const pushDuringResolve =
-    (reopen: 'ok' | 'fails') => (args: readonly string[], push: (head: string) => void) => {
-      if (args[3] === `query=${RESOLVE_MUTATION}`) push(PUSHED);
-      if (args[3] === `query=${UNRESOLVE_MUTATION}` && reopen === 'fails') return ran('boom', 1);
-      return ran('{}');
-    };
-
-  test('a push during a resolve reopens that thread, marks it needsRevalidation and stops', async () => {
-    const tsv2 = bound('v.tsv', 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n');
-    const { gh, calls } = fakeGh(twoOpen(), pushDuringResolve('ok'));
-    const result = await resolve(gh, 5, [tsv2], { dryRun: false });
-    expect(result.resolved).toEqual([]);
-    expect(result.needsRevalidation).toEqual(['PRRT_1']);
-    expect(result.findings[0]?.cause).toContain('PRRT_1');
-    expect(result.findings[0]?.cause).toContain('reopened');
-    expect(mutations(calls).map((args) => [args[3], args.at(-1)])).toEqual([
-      [`query=${REPLY_MUTATION}`, `body=**FIX** (${HEAD}) — a`],
-      [`query=${RESOLVE_MUTATION}`, 'id=PRRT_1'],
-      [`query=${UNRESOLVE_MUTATION}`, 'id=PRRT_1'],
+describe('any trouble stops the sweep and reopens every thread it closed', () => {
+  // A failed resolve is ambiguous, and stops the sweep: PRRT_4 after it is never touched.
+  test('a failed reply stops the sweep; what it closed before is reopened, the rest left', async () => {
+    const { gh, calls } = fakeGh(threeOpen(), (args) =>
+      args.includes('id=PRRT_3') && args[3] === `query=${REPLY_MUTATION}`
+        ? ran('boom', 1)
+        : ran('{}'),
+    );
+    const result = await resolve(gh, 5, [three], { dryRun: false });
+    expect(sent(calls)).toEqual([
+      'reply PRRT_1',
+      'resolve PRRT_1',
+      'reply PRRT_3',
+      'reopen PRRT_1',
     ]);
+    expect(result).toMatchObject({ resolved: [], needsRevalidation: ['PRRT_1'] });
+    expect(result.findings.map((finding) => [finding.code, finding.at])).toEqual([
+      ['X_PR_THREADS_GH_FAILED', 'v.tsv:3'],
+    ]);
+    expect(result.findings[0]?.cause).toContain('left: PRRT_3, PRRT_4');
   });
 
-  test('a reopen that fails names the exact call that reopens the thread', async () => {
-    const tsv2 = bound('v.tsv', 'PRRT_1\tFIX\ta\n');
-    const { gh } = fakeGh(twoOpen(), pushDuringResolve('fails'));
-    const result = await resolve(gh, 5, [tsv2], { dryRun: false });
-    expect(result.needsRevalidation).toEqual(['PRRT_1']);
-    expect(result.findings.map((finding) => finding.code)).toContain('X_PR_THREADS_GH_FAILED');
-    const reopen = result.findings.find((finding) => finding.code === 'X_PR_THREADS_GH_FAILED');
-    expect(reopen?.cause).toContain('still closed');
-    expect(reopen?.fix).toContain('unresolveReviewThread');
-    expect(reopen?.fix).toContain('id=PRRT_1');
-  });
-
-  // The resolve landed and the head could not be read back: whether a push slipped in is unknown.
-  test('a head read that fails after a resolve stops the sweep, the thread unverified', async () => {
-    const tsv2 = bound('v.tsv', 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n');
-    const { gh, calls } = fakeGh(twoOpen(), (args, push) => {
-      if (args[3] === `query=${RESOLVE_MUTATION}`) push(UNREADABLE);
+  // `gh` timed out but GitHub applied the resolve: its own `isResolved` decides, never gh's exit.
+  test('a resolve gh reports failed but GitHub applied is read back and reopened', async () => {
+    const first = bound('v.tsv', 'PRRT_1\tFIX\ta\n');
+    const second = bound('w x.tsv', 'PRRT_3\tFIX\tb\nPRRT_4\tFIX\tc\n');
+    const { gh, calls, isResolved } = fakeGh(threeOpen(), (args, github) => {
+      if (args.includes('id=PRRT_3') && args[3] === `query=${RESOLVE_MUTATION}`) {
+        github.setResolved('PRRT_3', true);
+        return ran('context deadline exceeded', 1);
+      }
       return ran('{}');
     });
-    const result = await resolve(gh, 5, [tsv2], { dryRun: false });
-    expect(result.resolved).toEqual([]);
-    expect(result.needsRevalidation).toEqual(['PRRT_1']);
-    expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_GH_FAILED']);
-    expect(result.findings[0]?.cause).toContain('PRRT_1');
-    expect(result.findings[0]?.cause).toContain('unverified');
-    expect(result.findings[0]?.cause).toContain('left: PRRT_3');
-    expect(mutations(calls).some((args) => args.includes('id=PRRT_3'))).toBe(false);
+    const result = await resolve(gh, 5, [first, second], { dryRun: false });
+    expect(result.needsRevalidation).toEqual(['PRRT_1', 'PRRT_3']);
+    expect(isResolved('PRRT_1') || isResolved('PRRT_3')).toBe(false);
+    expect(sent(calls).filter((one) => one.includes('PRRT_4'))).toEqual([]);
+    // The head never moved: the fix is the same head-checked sweep, over BOTH files.
+    expect(result.findings[0]?.fix).toStartWith(
+      "bun run scripts/pr-threads.ts --resolve 5 v.tsv 'w x.tsv' --json",
+    );
+    expect(result.findings[0]?.fix).toContain('last comment');
   });
 
-  // A push while the HANDOFF reply lands: the answer went out on code nobody checked.
-  test('a push during a HANDOFF reply is reported, the thread left open', async () => {
-    const handoff = bound('h.tsv', 'PRRT_1\tHANDOFF\tS2 owns it\n');
-    const { gh, calls } = fakeGh(twoOpen(), (args, push) => {
-      if (args[3] === `query=${REPLY_MUTATION}`) push(PUSHED);
+  // The resolve truly failed: GitHub says open, so there is nothing of it to reopen.
+  test('a resolve that never landed is not reopened, only what did land', async () => {
+    const { gh, calls } = fakeGh(threeOpen(), (args) =>
+      args.includes('id=PRRT_3') && args[3] === `query=${RESOLVE_MUTATION}`
+        ? ran('boom', 1)
+        : ran('{}'),
+    );
+    const result = await resolve(gh, 5, [three], { dryRun: false });
+    expect(result.needsRevalidation).toEqual(['PRRT_1']);
+    expect(sent(calls).filter((one) => one.startsWith('reopen'))).toEqual(['reopen PRRT_1']);
+  });
+
+  test('a push during a resolve reopens what the sweep closed and says re-verify', async () => {
+    const { gh, calls } = fakeGh(threeOpen(), (args, github) => {
+      if (args.includes('id=PRRT_3') && args[3] === `query=${RESOLVE_MUTATION}`)
+        github.push(PUSHED);
+      return ran('{}');
+    });
+    const result = await resolve(gh, 5, [three], { dryRun: false });
+    expect(result.needsRevalidation).toEqual(['PRRT_1', 'PRRT_3']);
+    expect(sent(calls).slice(-2)).toEqual(['reopen PRRT_1', 'reopen PRRT_3']);
+    expect(result.findings[0]?.code).toBe('X_PR_THREADS_TSV_INVALID');
+    expect(result.findings[0]?.cause).toContain(PUSHED);
+    expect(result.findings[0]?.fix).toContain('--dump 5');
+    expect(sent(calls).some((one) => one.includes('PRRT_4'))).toBe(false);
+  });
+
+  // An unreadable head is an unknown head: reopened as a moved one is, never only "rerun".
+  test('a head read that fails after a resolve reopens the thread', async () => {
+    const one = bound('v.tsv', 'PRRT_1\tFIX\ta\n');
+    const { gh, calls, isResolved } = fakeGh(twoOpen(), (args, github) => {
+      if (args[3] === `query=${RESOLVE_MUTATION}`) github.push(UNREADABLE);
+      return ran('{}');
+    });
+    const result = await resolve(gh, 5, [one], { dryRun: false });
+    expect(result).toMatchObject({ resolved: [], needsRevalidation: ['PRRT_1'] });
+    expect(sent(calls).at(-1)).toBe('reopen PRRT_1');
+    expect(isResolved('PRRT_1')).toBe(false);
+    expect(result.findings[0]?.code).toBe('X_PR_THREADS_GH_FAILED');
+    expect(result.findings[0]?.fix).toContain('headRefOid');
+  });
+
+  // Each thread still closed gets its own pasteable reopen, built from the mutation itself.
+  test('a reopen that fails prints one reopen command per thread, from UNRESOLVE_MUTATION', async () => {
+    const { gh } = fakeGh(threeOpen(), (args, github) => {
+      if (args.includes('id=PRRT_3') && args[3] === `query=${RESOLVE_MUTATION}`)
+        github.push(PUSHED);
+      return args[3] === `query=${UNRESOLVE_MUTATION}` ? ran('boom', 1) : ran('{}');
+    });
+    const result = await resolve(gh, 5, [three], { dryRun: false });
+    const reopen = result.findings.filter((finding) => finding.cause.includes('still closed'));
+    expect(reopen.map((finding) => finding.at)).toEqual(['v.tsv:2', 'v.tsv:3']);
+    for (const [index, id] of ['PRRT_1', 'PRRT_3'].entries()) {
+      expect(reopen[index]?.fix).toBe(
+        `gh api graphql -f query='${UNRESOLVE_MUTATION}' -f id=${id}`,
+      );
+    }
+  });
+
+  // A HANDOFF reply posted, then the head read answers 502: the report still names it.
+  test('a HANDOFF reply then an unreadable head keeps the progress report', async () => {
+    const handoff = bound('h.tsv', 'PRRT_1\tHANDOFF\tS2 owns it\nPRRT_3\tFIX\tb\n');
+    const { gh, calls } = fakeGh(twoOpen(), (args, github) => {
+      if (args[3] === `query=${REPLY_MUTATION}` && args.includes('id=PRRT_1'))
+        github.push(UNREADABLE);
       return ran('{}');
     });
     const result = await resolve(gh, 5, [handoff], { dryRun: false });
-    expect(result.handedOff).toEqual([]);
-    expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_TSV_INVALID']);
-    expect(result.findings[0]?.cause).toContain(PUSHED);
-    expect(result.findings[0]?.cause).toContain('PRRT_1 replied, still open');
-    expect(mutations(calls).map((args) => args[3])).toEqual([`query=${REPLY_MUTATION}`]);
+    expect(result.handedOff).toEqual(['PRRT_1']);
+    expect(result.findings.map((finding) => finding.code)).toEqual(['X_PR_THREADS_GH_FAILED']);
+    expect(result.findings[0]?.cause).toContain('left: PRRT_3');
+    expect(sent(calls)).toEqual(['reply PRRT_1']);
   });
 
   // A HANDOFF is still owed by someone: answered on its thread, left open for pr-ready to count.
@@ -181,27 +201,20 @@ describe('resolving', () => {
     const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'));
     const result = await resolve(gh, 5, [handoff], { dryRun: false });
     expect(result).toMatchObject({ resolved: [], handedOff: ['PRRT_1'], findings: [] });
-    expect(mutations(calls).map((args) => args[3])).toEqual([`query=${REPLY_MUTATION}`]);
+    expect(sent(calls)).toEqual(['reply PRRT_1']);
     const dry = await resolve(fakeGh(twoOpen(), () => ran('{}')).gh, 5, [handoff], {
       dryRun: true,
     });
     expect(dry).toMatchObject({ resolved: [], handedOff: ['PRRT_1'] });
   });
 
-  // The reply posted and the resolve failed: a rerun owes the resolve alone, never a second reply.
+  // A rerun after a reopen: the reply is still the thread's last comment, so only the resolve goes.
   test('a reply already last on its thread is not posted twice', async () => {
     const posted = `**FIX** (${HEAD}) — done`;
     const pages = [page([node('PRRT_1', 'a.ts', false, posted), node('PRRT_3', 'b.ts')])];
     const { gh, calls } = fakeGh(pages, () => ran('{}'));
     const result = await resolve(gh, 5, [tsv], { dryRun: false });
     expect(result.resolved).toEqual(['PRRT_1']);
-    expect(mutations(calls).map((args) => args[3])).toEqual([`query=${RESOLVE_MUTATION}`]);
-    const handoff = bound('h.tsv', 'PRRT_1\tHANDOFF\tlater\n');
-    const again = [page([node('PRRT_1', 'a.ts', false, `**HANDOFF** (${HEAD}) — later`)])];
-    const rerun = fakeGh(again, () => expect.unreachable('a HANDOFF was posted twice'));
-    expect(await resolve(rerun.gh, 5, [handoff], { dryRun: false })).toMatchObject({
-      handedOff: ['PRRT_1'],
-      findings: [],
-    });
+    expect(sent(calls)).toEqual(['resolve PRRT_1']);
   });
 });

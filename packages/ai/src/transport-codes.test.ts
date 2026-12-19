@@ -1,29 +1,45 @@
-// The transport codes the gateway classifies are the ones Bun's `fetch` really throws: a refused
-// connection off a real socket, never a hand-written `{ code }` naming a code no runtime emits (the
-// set once held only `ConnectionRefused`, which `fetch` never spells). The dial runs in a child:
-// the test preload seals this process's network, and `@ultimat3/testing`'s allow is tier 5.
+// A refused connection, as Bun's `fetch` really reports it, driven THROUGH the gateway: a real
+// `openAiProvider()` on a refused port is retried, then a declared fallback model answers. A
+// hand-written `{ code }` could name a code no runtime emits (the set once held only
+// `ConnectionRefused`, which `fetch` never spells). The call runs in a child: the test preload seals
+// this process's network, and `@ultimat3/testing`'s allow is tier 5.
 import { expect, test } from 'bun:test';
 
+const at = (file: string): string => JSON.stringify(`${import.meta.dir}/${file}`);
+
 const PROBE = `
-import { isRetryable } from ${JSON.stringify(`${import.meta.dir}/gateway-providers.ts`)};
-import { transportFallbackClass } from ${JSON.stringify(`${import.meta.dir}/model-fallback.ts`)};
-const server = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
-const port = server.port;
-server.stop(true);
-let thrown;
-try {
-  await fetch('http://127.0.0.1:' + port + '/', { signal: AbortSignal.timeout(5000) });
-} catch (error) {
-  thrown = error;
-}
+import { echoProvider } from ${at('echo-provider.ts')};
+import { providerGateway } from ${at('gateway.ts')};
+import { registerFixtureModels } from ${at('model-fixture.ts')};
+import { openAiProvider } from ${at('openai-provider.ts')};
+registerFixtureModels();
+// Port 1 is privileged: no unprivileged process can bind it, so the dial is refused every time —
+// a port freed by stopping a listener could be taken by another process before the fetch.
+const primary = openAiProvider({ baseUrl: 'http://127.0.0.1:1/v1', models: ['gpt-5.6-sol'], apiKey: 'k' });
+// The real echo provider, its served list narrowed to the fallback model: it otherwise serves every
+// registered model, the primary included, and would answer the primary itself.
+const fallback = Object.create(echoProvider(), { models: { value: ['claude-opus-5'] } });
+const gateway = providerGateway({
+  providers: [primary, fallback],
+  retry: { attempts: 3, base: 0, max: 0, jitter: 'none' },
+  breaker: 'off',
+});
+const result = await gateway.generate({
+  model: 'gpt-5.6-sol',
+  fallbackModels: ['claude-opus-5'],
+  messages: [{ role: 'user', content: 'ping' }],
+  maxTokens: 16,
+});
+const [first] = result.fallbacks ?? [];
 console.log(JSON.stringify({
-  code: thrown?.code ?? null,
-  retryable: isRetryable(thrown),
-  fallback: transportFallbackClass(thrown) ?? null,
+  model: result.model,
+  provider: result.provider,
+  reason: first?.reason ?? null,
+  attempts: (first?.cause.match(/openai#\\d+: TypeError: ECONNREFUSED/g) ?? []).length,
 }));
 `;
 
-test('a real refused fetch is retried, and is the class a fallback model is tried on', async () => {
+test('a real refused fetch is retried, then the declared fallback model answers', async () => {
   const child = Bun.spawn([process.execPath, '-e', PROBE], {
     stdout: 'pipe',
     stderr: 'pipe',
@@ -36,8 +52,9 @@ test('a real refused fetch is retried, and is the class a fallback model is trie
   ]);
   expect(code, err).toBe(0);
   expect(JSON.parse(out)).toEqual({
-    code: 'ECONNREFUSED',
-    retryable: true,
-    fallback: 'unavailable',
+    model: 'claude-opus-5',
+    provider: 'echo',
+    reason: 'unavailable',
+    attempts: 3,
   });
 });

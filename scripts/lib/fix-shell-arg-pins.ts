@@ -53,8 +53,11 @@ export const FIX_SHELL_ARG_PINS: Readonly<Record<string, FixShellArgPin>> = {
   // digits-only pull request number: neither can carry shell syntax.
   // why: 10 → 11 (sweep 2) — pr-threads' unreadable-head fix names `gh pr view ${n}`: the same
   // digits-only pull request number (`String(pr)`, parsed as an integer by the CLI).
+  // why: 11 → 15 (sweep 2, #1790 review) — pr-threads' header repair and empty-file fixes name
+  // the verdict paths (`${all}`, `${rest.join(' ')}`, each through quoteArg) and the digits-only
+  // PR number (`${n}`, `String(pr)`): none can carry shell syntax.
   scripts: {
-    count: 11,
+    count: 15,
     reason:
       "why: `lib/release-preflight.ts:40,53` splice `rerun`, a whole command `releaseInvocation` builds whose one free value, `--version`, has already passed `readReleaseVersion`'s semver check — no one-argument screen carries a command of several words; `roadmap.ts:170` joins literal paths from `REQUIRED_ARTIFACTS` in the same file; `pr-ready-verdict.ts`' five splice `n`, `String(pr.number)` of a pull request number `readSnapshot` refuses unless it is a JSON number — digits only, never shell syntax — or `head`, the head commit's hex SHA as GitHub answered it; `pr-threads-plan.ts` splices the same digits-only `pr`. Every other scripts site was screened in plan 101b sweep 8b.",
   },

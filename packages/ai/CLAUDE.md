@@ -35,7 +35,7 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `openai-wire.ts` / `openai-wire-stream.ts` | its response half: one completion and the field readers; `ChatCompletionStream` (fragmented tool calls, trailing usage, `[DONE]`) |
 | `gateway.ts` / `gateway-settle.ts` | routing, cache, budget wiring; a failed settle, the cache key |
 | `model-fallback.ts` / `provider-options.ts` | `MODEL_FALLBACK_ON`, the chain walk; the `providerOptions` screen |
-| `gateway-providers.ts` | the retry loop across providers, `backoffMs`, `isRetryable`, the breakers |
+| `gateway-providers.ts`/`transport-codes.ts` | retry loop, `backoffMs`, `isRetryable`, breakers; socket codes |
 | `budget*.ts` | ledgers per request/actor/org, ALS carrier; `BudgetStore`, `memoryBudgetStore()`; the refusal's fix |
 | `prompt.ts` | `definePrompt`, `promptHash`, version registry |
 | `prompt-fence.ts` | a template's data fences: which tag pairs enclose each slot (`promptFences`), and the closer-breaking `render` applies inside one |

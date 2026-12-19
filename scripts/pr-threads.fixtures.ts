@@ -50,34 +50,59 @@ export const page = (nodes: readonly unknown[], endCursor?: string, head = HEAD)
     },
   });
 
+/** What a mutation callback may do to the fake GitHub: land a push, or set a thread's state. */
+export interface FakeGitHub {
+  /** A push landing at a precise moment: every head read after it answers `head`. */
+  readonly push: (head: string) => void;
+  /** GitHub's own record of a thread, whatever `gh` answered: a resolve applied as `gh` timed out. */
+  readonly setResolved: (id: string, resolved: boolean) => void;
+}
+
+const idOf = (args: readonly string[]): string =>
+  args.find((word) => word.startsWith('id='))?.slice(3) ?? '';
+
 /**
- * A `gh` answering the repo name, each thread page in turn, and the head re-read before each
- * mutation from `heads` (the last one repeating); every call recorded.
+ * A `gh` answering the repo name, each thread page in turn, the head re-read around mutations from
+ * `heads` (the last one repeating), and each thread's `isResolved` as the mutations left it; every
+ * call recorded. A resolve or reopen `mutation` answers ok moves the thread's state with it.
  */
 export function fakeGh(
   pages: readonly string[],
-  mutation: (args: readonly string[], push: (head: string) => void) => RunResult,
+  mutation: (args: readonly string[], github: FakeGitHub) => RunResult,
   heads: readonly string[] = [HEAD],
 ) {
   const calls: (readonly string[])[] = [];
+  const resolved = new Map<string, boolean>();
   let next = 0;
   let reads = 0;
   let pushed: string | undefined;
-  // A push landing at a precise moment: every head read after it answers `head`.
-  const push = (head: string): void => {
-    pushed = head;
+  const github: FakeGitHub = {
+    push: (head) => {
+      pushed = head;
+    },
+    setResolved: (id, state) => {
+      resolved.set(id, state);
+    },
   };
   const gh: Gh = async (args) => {
     calls.push(args);
     if (args[0] === 'repo') return ran('{"nameWithOwner":"o/r"}');
-    if (args.some((word) => word.startsWith('query=query') && word.includes('reviewThreads')))
+    const query = args.find((word) => word.startsWith('query=')) ?? '';
+    if (query.startsWith('query=query') && query.includes('reviewThreads'))
       return ran(pages[next++] ?? '');
-    if (args.some((word) => word.startsWith('query=query'))) {
+    if (query.startsWith('query=query') && query.includes('node(')) {
+      const isResolved = resolved.get(idOf(args)) ?? false;
+      return ran(JSON.stringify({ data: { node: { isResolved } } }));
+    }
+    if (query.startsWith('query=query')) {
       const head = pushed ?? heads[Math.min(reads++, heads.length - 1)];
       if (head === UNREADABLE) return ran('HTTP 502: Bad Gateway', 1);
       return ran(JSON.stringify({ data: { repository: { pullRequest: { headRefOid: head } } } }));
     }
-    return mutation(args, push);
+    const answer = mutation(args, github);
+    if (answer.ok && query.includes('unresolveReviewThread')) resolved.set(idOf(args), false);
+    else if (answer.ok && query.includes('resolveReviewThread')) resolved.set(idOf(args), true);
+    return answer;
   };
-  return { gh, calls };
+  return { gh, calls, isResolved: (id: string) => resolved.get(id) ?? false };
 }

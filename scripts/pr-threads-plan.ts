@@ -114,31 +114,52 @@ function verdictLine(
 /** A verdict file's first line: the head its fixes were verified on, a full sha, never a prefix. */
 const HEAD_LINE = /^#\s*head\s+([0-9a-f]{40})\s*$/i;
 
+/** The file's lines with its header set to `sha`, or `undefined` when it holds no verdict row. */
+export function stampHead(text: string, sha: string): string | undefined {
+  const rows = text.split('\n').map((raw) => raw.replace(/\r$/, ''));
+  const first = rows.findIndex((row) => row.trim() !== '');
+  if (first === -1) return undefined;
+  const body = rows.slice(first + (rows[first]?.trimStart().startsWith('#') ? 1 : 0));
+  if (body.every((row) => row.trim() === '')) return undefined;
+  return [`# head ${sha.toLowerCase()}`, ...body].join('\n');
+}
+
 /**
- * How a file's header is mended: a missing one INSERTED above the first verdict; one already there
- * (malformed, or naming another file's head) REPLACED in place — a second header would read as a
- * bad verdict row. Two heads also mean re-verifying one file's fixes on the other's head first.
+ * A header's repair, as one portable command: `--stamp` rewrites or inserts it. Every file of the
+ * set is stamped to the PR head and dry-run together — a conflict mended one file at a time could
+ * write a head back unchanged and pass alone while the set still fails.
  */
 const headless = (
   pr: number,
-  path: string,
+  paths: readonly string[],
+  at: string,
   cause: string,
-  header: { readonly kind: 'missing' | 'malformed' | 'conflict'; readonly line: number },
+  conflict: boolean,
 ): Finding => {
-  const at = String(header.line);
-  const edit =
-    header.kind === 'missing'
-      ? `sed -i "${at}i # head $(git rev-parse HEAD)" ${quoteArg(path)}`
-      : `sed -i "${at}s/.*/# head $(git rev-parse HEAD)/" ${quoteArg(path)}`;
-  const when =
-    header.kind === 'conflict'
-      ? 're-verify its fixes on the pushed head the other files name, then'
-      : 'only once the fixes are pushed and verified on that head;';
+  const n = String(pr);
+  const all = paths.map(quoteArg).join(' ');
+  const when = conflict
+    ? 'only after re-verifying the fixes of EVERY file on that pushed head (the files disagree, so some were checked on other code); then'
+    : 'only once every fix in them is verified on that pushed head; then';
   return {
     code: 'X_PR_THREADS_TSV_INVALID',
     cause,
-    fix: `${edit}   # ${when} then bun run scripts/pr-threads.ts --resolve ${String(pr)} ${quoteArg(path)} --dry-run`,
-    at: `${path}:${at}`,
+    fix: `bun run scripts/pr-threads.ts --stamp ${all} --head "$(gh pr view ${n} --json headRefOid --jq .headRefOid)"   # ${when} bun run scripts/pr-threads.ts --resolve ${n} ${all} --dry-run`,
+    at,
+  };
+};
+
+/** A file with no verdict row: nothing to bind or post, so it leaves the set. */
+const emptyFile = (pr: number, paths: readonly string[], path: string): Finding => {
+  const rest = paths.filter((one) => one !== path).map(quoteArg);
+  return {
+    code: 'X_PR_THREADS_TSV_INVALID',
+    cause: `${path} holds no verdict rows, so it binds nothing and posts nothing`,
+    fix:
+      rest.length === 0
+        ? `printf '%s\\t%s\\t%s\\n' <PRRT_threadId> <FIX|ALREADY|DECLINE|HANDOFF> '<reply>' >> ${quoteArg(path)}   # one line per decided thread, then --stamp it`
+        : `bun run scripts/pr-threads.ts --resolve ${String(pr)} ${rest.join(' ')} --dry-run   # without the empty file`,
+    at: `${path}:1`,
   };
 };
 
@@ -160,20 +181,25 @@ export function parseVerdicts(
   const invalid: Finding[] = [];
   const seen = new Map<string, string>();
   let head: { readonly sha: string; readonly path: string } | undefined;
+  const paths = files.map((file) => file.path);
   for (const file of files) {
     const raws = file.text.split('\n');
     const first = raws.findIndex((raw) => raw.trim() !== '');
     const opening = (raws[first] ?? '').replace(/\r$/, '');
     const sha = HEAD_LINE.exec(opening)?.[1]?.toLowerCase();
-    const line = Math.max(first, 0) + 1;
-    const kind = opening.trimStart().startsWith('#') ? 'malformed' : 'missing';
+    const at = `${file.path}:${String(Math.max(first, 0) + 1)}`;
+    if (stampHead(file.text, sha ?? '0'.repeat(40)) === undefined) {
+      invalid.push(emptyFile(pr, paths, file.path));
+      continue;
+    }
     if (sha === undefined)
       invalid.push(
         headless(
           pr,
-          file.path,
+          paths,
+          at,
           `${file.path} does not open with \`# head <40-hex sha>\`, the pushed head its fixes were verified on, so nothing binds its verdicts to code`,
-          { kind, line },
+          false,
         ),
       );
     else if (head === undefined) head = { sha, path: file.path };
@@ -181,9 +207,10 @@ export function parseVerdicts(
       invalid.push(
         headless(
           pr,
-          file.path,
+          paths,
+          at,
           `${file.path} was verified on ${sha} but ${head.path} on ${head.sha}: one sweep resolves against one head`,
-          { kind: 'conflict', line },
+          true,
         ),
       );
     for (const [index, raw] of raws.entries()) {
