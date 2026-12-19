@@ -59,6 +59,34 @@ const raisedDeclaration = (name: string, refusal: LimiterRefusal, declared: Limi
   return `limiter('${name}', { ${members.join(', ')} })`;
 };
 
+/** Whether the refused member is already at its ceiling: no declaration can raise it. */
+const atCeiling = (refusal: LimiterRefusal, declared: LimiterDeclared): number | undefined => {
+  const ceiling = refusal === 'rate' ? MAX_LIMITER_RATE : MAX_LIMITER_CONCURRENCY;
+  const value = refusal === 'rate' ? declared.rate?.limit : declared.concurrency;
+  return value !== undefined && value >= ceiling ? ceiling : undefined;
+};
+
+/** The fix for a refusal: the raised declaration, or — at the ceiling — the work deferred. */
+const refusalFix = (input: {
+  limiter: string;
+  refusal: LimiterRefusal;
+  retryAfterSeconds: number;
+  spender?: LimiterSpender;
+  declared?: LimiterDeclared;
+}): string => {
+  const member = input.refusal === 'rate' ? 'rate' : 'concurrency';
+  const declared = input.declared ?? {};
+  const ceiling = atCeiling(input.refusal, declared);
+  if (ceiling === undefined) {
+    return `${raisedDeclaration(input.limiter, input.refusal, declared)}   // where limiter "${input.limiter}" is declared: more ${member}`;
+  }
+  const ms = Math.ceil(input.retryAfterSeconds * 1_000);
+  const note = `   // limiter "${input.limiter}" is at its ${member} ceiling of ${ceiling}: no raise exists, defer the work`;
+  return input.spender === 'call'
+    ? `await Bun.sleep(${ms});${note}, then call again`
+    : `await job.enqueue(input, { runAt: Date.now() + ${ms} });${note} — enqueue fewer runs per window`;
+};
+
 /**
  * The run's start is over the fleet budget. `X_RATE_LIMITED` on purpose — the code `executeJob`
  * already reads as "not yet": the run is deferred to `retryAfterSeconds` with its attempt
@@ -79,14 +107,13 @@ export class LimiterRefusedError extends UltimateError {
       input.refusal === 'rate'
         ? 'has spent its rate for this window'
         : 'already holds its concurrency in running jobs';
-    const member = input.refusal === 'rate' ? 'rate' : 'concurrency';
     super({
       code: 'X_RATE_LIMITED',
       cause:
         input.spender === 'call'
           ? `${spenderOf('call', input.job)} spends limiter "${input.limiter}", which ${what} across the fleet; nothing ran — check again in ${input.retryAfterSeconds}s (meta.retryAfterSeconds), when it may still be spent, or move the call into a job({ limiter }) whose run waits for the budget`
           : `job "${input.job}" spends limiter "${input.limiter}", which ${what} across the fleet; the run is deferred ${input.retryAfterSeconds}s with its attempt uncounted, and waits for the budget unless it is raised`,
-      fix: `${raisedDeclaration(input.limiter, input.refusal, input.declared ?? {})}   // where limiter "${input.limiter}" is declared: more ${member}`,
+      fix: refusalFix(input),
       meta: {
         limiter: input.limiter,
         job: input.job,

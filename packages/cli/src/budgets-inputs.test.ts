@@ -49,6 +49,21 @@ describe('unit · frameworkVersions', () => {
     expect(await frameworkVersions(app)).toBe('@ultimat3/core@32.0.2,@ultimat3/ui@32.1.0');
   });
 
+  // Bun resolves the nearest copy whether or not its manifest names a version: the hoisted one's
+  // version would fingerprint code the build never read.
+  test('a versionless local package still shadows its hoisted copy', async () => {
+    const top = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-versionless-'));
+    roots.push(top);
+    const app = join(top, 'apps', 'web');
+    await Bun.write(
+      join(app, 'node_modules', '@ultimat3/core', 'package.json'),
+      JSON.stringify({ name: '@ultimat3/core', main: 'index.js' }),
+    );
+    await pkg(top, '@ultimat3/core', '32.0.1');
+    await pkg(top, '@ultimat3/ui', '32.0.1');
+    expect(await frameworkVersions(app)).toBe('@ultimat3/ui@32.0.1');
+  });
+
   test('a workspace-linked install counts: every package dir is a symlink to its source', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-budgets-inputs-linked-'));
     roots.push(root);

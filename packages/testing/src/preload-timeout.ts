@@ -66,17 +66,30 @@ export function cliTimeoutMs(read: () => string | null = readCmdline): number | 
 /** A preload runs before every file: a `ps` that hangs must not hold the suite. */
 const PS_DEADLINE_MS = 2_000;
 
+/** What `psCmdline` needs of a `ps` run: whether it exited 0, and what it printed. */
+export type PsProbe = (argv: readonly string[]) => {
+  readonly success: boolean;
+  readonly stdout: string;
+};
+
+const runPs: PsProbe = (argv) => {
+  const run = Bun.spawnSync([...argv], { stderr: 'ignore', timeout: PS_DEADLINE_MS });
+  return { success: run.success, stdout: run.stdout.toString() };
+};
+
 /**
  * This process's arguments from `ps`, NUL-joined as `/proc/self/cmdline` spells them, or `null`
- * when `ps` is missing, slow or answers nothing. Split on whitespace: an argument holding a space
- * splits too, which no `--timeout` value does.
+ * when `ps` is missing (spawning it throws), slow or answers nothing. Split on whitespace: an
+ * argument holding a space splits too, which no `--timeout` value does.
  */
-export function psCmdline(pid: number = process.pid): string | null {
-  const run = Bun.spawnSync(['ps', '-o', 'args=', '-p', String(pid)], {
-    stderr: 'ignore',
-    timeout: PS_DEADLINE_MS,
-  });
-  const text = run.success ? run.stdout.toString().trim() : '';
+export function psCmdline(pid: number = process.pid, probe: PsProbe = runPs): string | null {
+  let ran: ReturnType<PsProbe>;
+  try {
+    ran = probe(['ps', '-o', 'args=', '-p', String(pid)]);
+  } catch {
+    return null;
+  }
+  const text = ran.success ? ran.stdout.trim() : '';
   return text === '' ? null : text.split(/\s+/).join('\0');
 }
 

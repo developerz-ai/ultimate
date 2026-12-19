@@ -43,6 +43,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['3kqd7d8pzpcnn', 'error'],
   ],
   'fixture-in-image': [
+    ['1dl9wb8xfgcjw', 'warning'],
     ['20ynd8n93evh7', 'warning'],
     ['397h5up3efgcq', 'warning'],
     ['8wsv06h7qobr', 'warning'],
@@ -65,6 +66,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
   'image-excluded-import': [
     ['2117g6c5iurnp', 'warning'],
     ['24b99jby0566v', 'warning'],
+    ['34te6csj4ysd3', 'warning'],
     ['3ats55dcm6zum', 'warning'],
   ],
   'internal-href': [
@@ -89,9 +91,11 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'motion-reduced': [
     ['10vw2vghmow20', 'warning'],
+    ['3ioaod5qkygzj', 'warning'],
     ['ljlwh6kyu2gx', 'warning'],
   ],
   'native-confirm': [
+    ['1bgxhi1rr73up', 'error'],
     ['1f7eh34hj085a', 'error'],
     ['1quhr24u88aeh', 'error'],
     ['29e4oarctjm5l', 'error'],

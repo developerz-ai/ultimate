@@ -8,7 +8,20 @@ import { AiRequestInvalidError } from './errors';
 import type { ModelId } from './models';
 import type { PromptVars } from './prompt';
 
-const listed = (models: readonly ModelId[]): string => models.join("', '");
+/** Each id as a single-quoted TS literal, so an id holding a quote still pastes as valid code. */
+const quoted = (id: string): string =>
+  `'${id.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n')}'`;
+const listed = (models: readonly ModelId[]): string => models.map(quoted).join(', ');
+
+/** The first slot that is no model id — a hole included — read by index, never copied. */
+function invalidSlot(models: readonly unknown[]): boolean {
+  for (let index = 0; index < models.length; index += 1) {
+    if (!Object.hasOwn(models, index)) return true;
+    const id = models[index];
+    if (typeof id !== 'string' || id === '') return true;
+  }
+  return false;
+}
 
 /**
  * The set, screened where it is written: `agent()` runs at module scope, so an empty set (no run
@@ -24,11 +37,7 @@ export function screenModels<
   const models: unknown = def.models;
   if (models === undefined) return;
   const name = def.prompt.ref;
-  if (
-    !Array.isArray(models) ||
-    models.length === 0 ||
-    Array.from(models).some((id) => typeof id !== 'string' || id === '')
-  ) {
+  if (!Array.isArray(models) || models.length === 0 || invalidSlot(models)) {
     throw new AiRequestInvalidError({
       detail: `agent "${name}" models is not a non-empty list of model ids`,
       fix: "models: ['house-small', 'house-large'] // on the agent — ids your app registerModel-ed, at least one",
@@ -37,15 +46,15 @@ export function screenModels<
   if (typeof def.model === 'string' && !models.includes(def.model)) {
     throw new AiRequestInvalidError({
       detail: `agent "${name}" declares model "${def.model}", which its own models list leaves out`,
-      fix: `models: ['${listed([...(models as ModelId[]), def.model])}'] // on the agent — or set model to one it lists`,
+      fix: `models: [${listed([...(models as ModelId[]), def.model])}] // on the agent — or set model to one it lists`,
     });
   }
   // A failover answers the run too: an id outside the set is a model the run may end up on.
   const outside = (def.fallbackModels ?? []).filter((id) => !models.includes(id));
   if (outside.length > 0) {
     throw new AiRequestInvalidError({
-      detail: `agent "${name}" falls back to '${listed(outside)}', which its own models list leaves out`,
-      fix: `models: ['${listed([...(models as ModelId[]), ...outside])}'] // on the agent — or drop '${listed(outside)}' from fallbackModels`,
+      detail: `agent "${name}" falls back to ${listed(outside)}, which its own models list leaves out`,
+      fix: `models: [${listed([...(models as ModelId[]), ...outside])}] // on the agent — or drop ${listed(outside)} from fallbackModels`,
     });
   }
 }
@@ -63,7 +72,7 @@ export function assertDeclaredModel(
 ): void {
   if (models === undefined || models.includes(model)) return;
   throw new AiRequestInvalidError({
-    detail: `agent "${agent}" run resolved model "${model}", outside its declared models ['${listed(models)}'] — a run may only pick a declared model`,
-    fix: `model: ({ input, ctx }) => '${models[0]}' // one of '${listed(models)}' — or add "${model}" to models on the agent declaration`,
+    detail: `agent "${agent}" run resolved model "${model}", outside its declared models [${listed(models)}] — a run may only pick a declared model`,
+    fix: `model: ({ input, ctx }) => ${quoted(models[0] ?? '')} // one of ${listed(models)} — or add "${model}" to models on the agent declaration`,
   });
 }

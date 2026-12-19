@@ -276,6 +276,56 @@ describe('unit · process metrics', () => {
     }
   });
 
+  // `instrument` drops a same-name event raised inside its own dispatch: the restart's arming
+  // event waits until that dispatch unwinds, so a listener still holds the new deadline.
+  test('a restart made inside a reading still arms its listeners before its first tick', async () => {
+    const timers = [manualTimer(), manualTimer()];
+    let restarted: (() => void) | undefined;
+    const heard: (number | null)[] = [];
+    const releaseRestart = subscribe('process.event_loop_lag', (event) => {
+      if (event.payload.nextInMs !== null || restarted !== undefined) return;
+      restarted = startProcessMetrics({ role: 'web', every: timers[1]?.every });
+    });
+    const releaseHeard = subscribe('process.event_loop_lag', (event) => {
+      heard.push(event.payload.nextInMs);
+    });
+    try {
+      stop = startProcessMetrics({ role: 'web', every: timers[0]?.every });
+      heard.length = 0;
+      stop();
+      await Promise.resolve();
+      expect(heard).toEqual([null, EVENT_LOOP_SAMPLE_MS]);
+    } finally {
+      releaseRestart();
+      releaseHeard();
+      restarted?.();
+      stop = undefined;
+    }
+  });
+
+  test("the arming event's deadline is what is left after the replaced sampler's last reading", () => {
+    const clock = frozenClock('2026-12-18T12:00:00.000Z');
+    const armed: (number | null)[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => {
+      // A slow subscriber of the replaced sampler's final reading spends the new one's time.
+      if (event.payload.nextInMs === null) clock.advance(800);
+      else armed.push(event.payload.nextInMs);
+    });
+    try {
+      startProcessMetrics({ role: 'web', clock, sampleMs: 1000, every: manualTimer().every });
+      armed.length = 0;
+      stop = startProcessMetrics({
+        role: 'web',
+        clock,
+        sampleMs: 1000,
+        every: manualTimer().every,
+      });
+      expect(armed).toEqual([200]);
+    } finally {
+      release();
+    }
+  });
+
   test('a new role retires the previous one: process_info is 1 for exactly one role', () => {
     const stopFirst = startProcessMetrics({
       role: 'web',

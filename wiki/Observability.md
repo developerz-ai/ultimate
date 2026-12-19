@@ -55,7 +55,7 @@ off(); // the unsubscribe; calling it twice is a no-op
 | `cache.hit` · `cache.miss` · `cache.invalidate` · `cache.tier_failure` | tier + key · tags, busted, errors · the failure | `cache.invalidate` (internal) | `@ultimat3/cache` |
 | `span.end` | a `ReadableSpan` — SAMPLED spans only | — | core's tracer |
 | `log.record` | `at`, `level`, `message`, `fields` — after redaction | — | core's process logger |
-| `process.event_loop_lag` | `lagMs`, `nextInMs` (`null` on a stopped sampler's last reading) — one per `sampleMs` (default 1 s) | — | core's process-metrics sampler |
+| `process.event_loop_lag` | `lagMs`, `nextInMs` (`null` on a stopped sampler's last reading) — one at start (`lagMs: 0`, the arming), one per `sampleMs` tick (default 1 s), one at stop (`nextInMs: null`); a sampler stopped before its first tick emits the start and stop events only | — | core's process-metrics sampler |
 
 One `render.isr.regenerate` per generation, never per request that joined it. One `outbound.request` per call, retries inside it. A `storage.*` call a driver makes on itself is not counted twice; a driver held directly, never resolved through `defineStorage`, reports nothing.
 

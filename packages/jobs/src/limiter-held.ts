@@ -10,10 +10,15 @@ import type { JobLimiter } from './limiter';
 
 /** One nested call on a lent admission: queued, then running, until its body settles. */
 interface Borrow {
-  /** The admission it is queued on, until its turn comes; then `undefined`. */
-  waitingOn: HeldAdmission | undefined;
+  /** Still queued for its turn: it waits on `ahead`. */
+  queued: boolean;
+  settled: boolean;
+  /** The borrow queued just before it on the same admission, until its own turn comes. */
+  ahead: Borrow | undefined;
   /** The borrows it runs inside, outermost first: they settle only after it does. */
   readonly within: readonly Borrow[];
+  /** The borrows still queued somewhere inside it: it settles only after each of them. */
+  readonly inside: Set<Borrow>;
 }
 
 /** One holder's admission, lent to one nested call at a time; `turn` settles when it is free. */
@@ -21,8 +26,8 @@ interface HeldAdmission {
   turn: Promise<void>;
   /** Closed once the holder's body settled: a later call is no longer covered by its slot. */
   open: boolean;
-  /** The borrows accepted and not yet settled, in turn order. */
-  readonly queue: Borrow[];
+  /** The borrow queued last, whose settling frees the admission. */
+  last: Borrow | undefined;
 }
 
 interface Holding {
@@ -31,9 +36,6 @@ interface Holding {
 }
 
 const held = asyncContext<Holding>('the held limiters');
-
-/** Every borrow still queued, across limiters: the edges a wait cycle would run along. */
-const waiting = new Set<Borrow>();
 
 /**
  * Run `fn` as a holder of `limiter`: nested calls inside may borrow this admission. Settles only
@@ -50,7 +52,7 @@ async function holding<T>(
   fn: () => Promise<T>,
   within: readonly Borrow[],
 ): Promise<T> {
-  const admission: HeldAdmission = { turn: Promise.resolve(), open: true, queue: [] };
+  const admission: HeldAdmission = { turn: Promise.resolve(), open: true, last: undefined };
   const admissions = new Map([...(held.get()?.admissions ?? []), [limiter, admission]]);
   try {
     return await held.run({ admissions, within }, fn);
@@ -61,23 +63,25 @@ async function holding<T>(
 }
 
 /**
- * Would `borrow`, queued behind everything on `admission`, wait on itself? Each borrow ahead
- * settles only after every borrow running inside it, and one of those still queued waits on the
- * borrows ahead of IT: a path back to `borrow` or a borrow it runs inside is a cycle.
+ * Would `borrow` wait on itself? It waits on `ahead`; a queued borrow waits on the one ahead of it,
+ * and any borrow on each one still queued inside it. A path back to `borrow` or a borrow it runs
+ * inside is a cycle. Every edge is direct, so the walk visits each pending borrow at most once.
  */
-const closesCycle = (borrow: Borrow, admission: HeldAdmission): boolean => {
+const closesCycle = (borrow: Borrow): boolean => {
+  const { ahead } = borrow;
+  if (ahead === undefined) return false;
+  // Every borrow `borrow` runs inside already waits on `ahead` (it runs inside them too), and the
+  // wait graph has no cycle: no path from `ahead` can reach them. The fan-out's common case.
+  if (borrow.within.every((around) => ahead.within.includes(around))) return false;
   const mine = new Set([borrow, ...borrow.within]);
-  const ahead = [...admission.queue];
+  const next: Borrow[] = [ahead];
   const seen = new Set<Borrow>();
-  for (let next = ahead.pop(); next !== undefined; next = ahead.pop()) {
-    if (mine.has(next)) return true;
-    if (seen.has(next)) continue;
-    seen.add(next);
-    for (const other of waiting) {
-      if (other !== next && !other.within.includes(next)) continue;
-      const queue = other.waitingOn?.queue ?? [];
-      ahead.push(...queue.slice(0, queue.indexOf(other)));
-    }
+  for (let at = next.pop(); at !== undefined; at = next.pop()) {
+    if (mine.has(at)) return true;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    if (at.queued && at.ahead !== undefined && !at.ahead.settled) next.push(at.ahead);
+    for (const nested of at.inside) next.push(nested);
   }
   return false;
 };
@@ -95,23 +99,35 @@ export function onHeldAdmission<T>(
   const outer = held.get();
   const admission = outer?.admissions.get(limiter);
   if (outer === undefined || admission === undefined || !admission.open) return undefined;
-  const borrow: Borrow = { waitingOn: admission, within: outer.within };
-  if (closesCycle(borrow, admission)) return undefined;
+  const last = admission.last;
+  const borrow: Borrow = {
+    queued: true,
+    settled: false,
+    ahead: last === undefined || last.settled ? undefined : last,
+    within: outer.within,
+    inside: new Set(),
+  };
+  if (closesCycle(borrow)) return undefined;
   const before = admission.turn;
   let handBack = (): void => undefined;
   admission.turn = new Promise<void>((done) => (handBack = done));
-  admission.queue.push(borrow);
-  waiting.add(borrow);
+  admission.last = borrow;
+  // Running, it waits on no one ahead: dropping the edge also lets a settled chain be collected.
+  const started = () => {
+    borrow.queued = false;
+    borrow.ahead = undefined;
+    for (const around of borrow.within) around.inside.delete(borrow);
+  };
+  for (const around of borrow.within) around.inside.add(borrow);
   const run = async (): Promise<T> => {
     try {
       await before;
-      waiting.delete(borrow);
-      borrow.waitingOn = undefined;
+      started();
       // The borrower is itself a holder: its own nested calls borrow from it in turn.
       return await holding(limiter, body, [...outer.within, borrow]);
     } finally {
-      waiting.delete(borrow);
-      admission.queue.splice(admission.queue.indexOf(borrow), 1);
+      started();
+      borrow.settled = true;
       handBack();
     }
   };

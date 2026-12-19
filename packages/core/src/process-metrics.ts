@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { type Clock, systemClock } from './clock';
 import { finiteCount } from './finite-option';
-import { instrument } from './instrument';
+import { instrument, isDispatching } from './instrument';
 import type { Counter, Gauge, Histogram } from './metrics';
 import { counter, gauge, histogram } from './metrics';
 
@@ -247,10 +247,16 @@ export function startProcessMetrics(options: ProcessMetricsOptions): () => void 
   active = owner;
   replaced?.stopTimer();
   // Armed is said at once, after the replaced sampler's last word: a subscriber holds a deadline
-  // before the first tick, so a stall that delays that tick reads as overdue, never as 0 ms.
-  if (active === owner && !stopped) {
-    instrument('process.event_loop_lag', { lagMs: 0, nextInMs: sampleMs });
-  }
+  // before the first tick, so a stall that delays that tick reads as overdue, never as 0 ms. The
+  // deadline is what is LEFT — a slow last-reading subscriber spent some — and a start made inside
+  // a reading's dispatch says it once that unwinds: `instrument` drops a same-name re-entry.
+  const arm = (): void => {
+    if (active !== owner || stopped) return;
+    const nextInMs = Math.max(0, Math.ceil(due - clock.monotonic()));
+    instrument('process.event_loop_lag', { lagMs: 0, nextInMs });
+  };
+  if (isDispatching('process.event_loop_lag')) queueMicrotask(arm);
+  else arm();
   return () => {
     stopTimer();
     if (active !== owner) return;

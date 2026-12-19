@@ -87,4 +87,24 @@ describe('unit · shipped guard · native-confirm', () => {
       'apps/web/app/posts/api.ts:12',
     ]);
   });
+
+  test('a method after a semicolonless field is a definition; a call after ASI still asks', async () => {
+    const findings = await shippedGuardFindings('native-confirm', {
+      'apps/web/app/posts/flow.ts': [
+        'export class Flow {',
+        '  value = 1',
+        '  confirm() { return true }',
+        '}',
+        'export class Labelled {',
+        "  label = 'x'",
+        '  confirm(): boolean { return true }',
+        '}',
+        'let asked = 1',
+        "confirm('Delete?')",
+        '{ asked += 1 }',
+        '',
+      ].join('\n'),
+    });
+    expect(findings.map((finding) => finding.at)).toEqual(['apps/web/app/posts/flow.ts:10']);
+  });
 });

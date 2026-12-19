@@ -60,6 +60,7 @@ describe('coverageSlices', () => {
   });
 });
 
+// Each file anchored: a bare `a.test.ts` is a substring filter that also runs `tmp/copy/a.test.ts`.
 test('coveredArgs: lcov into the slice’s own directory, the explicit files last', () => {
   expect(coveredArgs(['a.test.ts', 'b.test.ts'], '/tmp/c/0', false)).toEqual([
     'bun',
@@ -67,15 +68,15 @@ test('coveredArgs: lcov into the slice’s own directory, the explicit files las
     '--coverage',
     '--coverage-reporter=lcov',
     '--coverage-dir=/tmp/c/0',
-    'a.test.ts',
-    'b.test.ts',
+    './a.test.ts',
+    './b.test.ts',
   ]);
   expect(coveredArgs(['a.test.ts'], '/tmp/c/0', true)).toContain('--isolate');
   // With a timings cache, a junit report beside the lcov — before the files, where bun reads flags.
   expect(coveredArgs(['a.test.ts'], '/tmp/c/0', false, undefined, true).slice(-3)).toEqual([
     '--reporter=junit',
     `--reporter-outfile=${join('/tmp/c/0', 'junit.xml')}`,
-    'a.test.ts',
+    './a.test.ts',
   ]);
 });
 
@@ -199,8 +200,8 @@ describe('runCovered', () => {
       });
       expect(run.ok).toBe(true);
       expect(commands.map((command) => command.at(-1))).toEqual([
-        'apps/web/site/loads.test.ts',
-        'apps/web/app/math.test.ts',
+        './apps/web/site/loads.test.ts',
+        './apps/web/app/math.test.ts',
       ]);
       expect(commands[0]).toContain('--reporter=junit');
       // The cache now holds this run's own measurement of both, and keeps what it did not run.

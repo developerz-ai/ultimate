@@ -70,6 +70,29 @@ describe('unit · shipped guard · motion-reduced', () => {
     ]);
   });
 
+  test('an or condition is not understood, so its block is not aware', async () => {
+    const report = await shippedGuardReport('motion-reduced', {
+      [SHEET]: [
+        '@media (prefers-reduced-motion: no-preference) or (min-width: 60rem) {',
+        '  .wide { transition: transform 120ms ease; }',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([`${SHEET}:2`]);
+  });
+
+  test('a quoted keyframes definition is read like a quoted use', async () => {
+    const report = await shippedGuardReport('motion-reduced', {
+      [SHEET]: [
+        '@keyframes "fade" { from { opacity: 0; } }',
+        '.a { animation: "fade" 1s; }',
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings).toEqual([]);
+  });
+
   test('50,000 flat rules each with a transition finish inside the gate', async () => {
     const rule = (index: number): string =>
       `.r${String(index)} { transition: color 1s; }${index % 2 === 0 ? '' : ' .m { transition: transform 1s; }'}`;

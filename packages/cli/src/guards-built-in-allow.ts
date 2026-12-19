@@ -4,7 +4,7 @@
 
 // why: Bun ships no directory walk that prunes a tree before descending into it.
 import type { Dirent } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 // why: Bun ships no path joiner; a finding's file sits under the app root.
 import { join } from 'node:path';
 import { errorDocsUrl, isJsonObject } from '@ultimat3/core';
@@ -114,13 +114,17 @@ export function allowInvalidFindings(
 /** Trees that are never the app's source: pruned BEFORE descent, never walked and filtered. */
 const NOT_SOURCE = new Set(['node_modules', '.git', '.x']);
 
+/** A glob character no backslash escapes: a segment holding one is matched, not named. */
+const GLOB_CHAR = /(?<!\\)[*?[\]{}!]/;
+const unescapeGlob = (segment: string): string => segment.replaceAll(/\\(.)/g, '$1');
+
 /**
- * Every file under the app root, as app-root-relative POSIX paths, read ONCE however many rows
- * there are — a glob per row walked the tree per row, `node_modules` included, before filtering.
+ * Every file under `prefix` (app-root-relative, `''` for the root), as POSIX paths, walked ONCE
+ * however many rows share it — a glob per row walked the tree per row, `node_modules` included.
  */
-async function sourceInventory(root: string): Promise<readonly string[]> {
+async function sourceInventory(root: string, prefix: string): Promise<readonly string[]> {
   const files: string[] = [];
-  const walk = async (dir: string, prefix: string): Promise<void> => {
+  const walk = async (dir: string, under: string): Promise<void> => {
     let entries: Dirent[];
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -129,13 +133,44 @@ async function sourceInventory(root: string): Promise<readonly string[]> {
       return;
     }
     for (const entry of entries) {
-      const path = `${prefix}${entry.name}`;
+      const path = `${under}${entry.name}`;
       if (!entry.isDirectory()) files.push(path);
       else if (!NOT_SOURCE.has(entry.name)) await walk(join(dir, entry.name), `${path}/`);
     }
   };
-  await walk(root, '');
+  await walk(join(root, prefix), prefix === '' ? '' : `${prefix}/`);
   return files;
+}
+
+/**
+ * Whether a row's glob matches a source file. A glob naming one path is one `stat`; any other is
+ * matched against a walk of its literal directory prefix only — `apps/web/**` never reads `dist/`.
+ */
+async function rowMatches(
+  root: string,
+  glob: string,
+  walks: Map<string, Promise<readonly string[]>>,
+): Promise<boolean> {
+  const segments = glob.split('/');
+  const wild = segments.findIndex((segment) => GLOB_CHAR.test(segment));
+  const literal = (wild === -1 ? segments : segments.slice(0, wild)).map(unescapeGlob);
+  // Installed and generated trees are never the app's source, however a row names them.
+  if (literal.some((segment) => NOT_SOURCE.has(segment))) return false;
+  if (wild === -1) {
+    try {
+      return (await stat(join(root, ...literal))).isFile();
+    } catch {
+      return false;
+    }
+  }
+  const prefix = literal.join('/');
+  let walk = walks.get(prefix);
+  if (walk === undefined) {
+    walk = sourceInventory(root, prefix);
+    walks.set(prefix, walk);
+  }
+  const matcher = new Bun.Glob(glob);
+  return (await walk).some((path) => matcher.match(path));
 }
 
 /** A row whose glob matches no file: the code it excused moved or is gone, and it excuses nothing. */
@@ -145,12 +180,10 @@ export async function allowStaleFindings(
   configText: string,
 ): Promise<readonly Finding[]> {
   const findings: Finding[] = [];
-  if (Object.values(allow).every((rows) => rows.length === 0)) return findings;
-  const inventory = await sourceInventory(root);
+  const walks = new Map<string, Promise<readonly string[]>>();
   for (const [name, rows] of Object.entries(allow)) {
     for (const row of rows) {
-      const glob = new Bun.Glob(row.glob);
-      if (inventory.some((path) => glob.match(path))) continue;
+      if (await rowMatches(root, row.glob, walks)) continue;
       findings.push({
         code: 'X_GUARD_ALLOW_STALE',
         cause: `${CONFIG} allows ${name} in ${JSON.stringify(row.glob)}, which matches no file in this app: the exception covers nothing, and the file it was written for may have moved to where ${name} gates it again`,

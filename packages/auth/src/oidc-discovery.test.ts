@@ -143,6 +143,25 @@ describe('unit · oidcDiscovery answers each caller its own options', () => {
     expect(second.provider.issuers).toEqual(first.provider.issuers);
   });
 
+  test("a later discovery that omits tokenEndpointAuth gets the default, not the first one's none", async () => {
+    const issuer = issuerFetch(() => Response.json(document()));
+    await oidcDiscovery({
+      id: 'corp',
+      issuer: ISSUER,
+      tokenEndpointAuth: 'none',
+      fetch: issuer.fetch,
+      clock,
+    }).ready();
+    const second = await oidcDiscovery({
+      id: 'corp',
+      issuer: ISSUER,
+      fetch: issuer.fetch,
+      clock,
+    }).ready();
+    // Absent is `client_secret_post`: the field left off, never the registered `none` carried over.
+    expect(second.provider.tokenEndpointAuth).toBeUndefined();
+  });
+
   test("an empty issuer's fix quotes the URL placeholder, so it pastes into a shell", async () => {
     const discovery = oidcDiscovery({ id: 'corp', issuer: ' ', clock });
     expect(() => discovery.assertConfigured()).toThrow(

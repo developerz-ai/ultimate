@@ -24,17 +24,22 @@ const guardsOf = (row: string): readonly string[] =>
   [...(row.split('|').at(-2) ?? '').matchAll(/`([\w-]+)`/g)].map((found) => found[1] ?? '');
 
 /**
- * A row is in the brief when a table line names every guard it does — in the app's words or the
- * template's. A note elsewhere mentioning `internal-href` is no row.
+ * A guard is in the brief when a table line names it — in the app's words or the template's, its
+ * own row or a shared one. A note elsewhere mentioning `internal-href` is no row.
  */
-const holdsRow = (text: string, row: string): boolean =>
-  text
-    .split('\n')
-    .some(
-      (line) =>
-        line.trimStart().startsWith('|') &&
-        guardsOf(row).every((name) => line.includes(`\`${name}\``)),
-    );
+const namedInTable = (text: string, name: string): boolean =>
+  text.split('\n').some((line) => line.trimStart().startsWith('|') && line.includes(`\`${name}\``));
+
+/** The row naming only the guards no brief names yet; `undefined` when every one is named. */
+function rowFor(row: string, briefs: readonly string[]): string | undefined {
+  const names = guardsOf(row);
+  const absent = names.filter((name) => !briefs.some((text) => namedInTable(text, name)));
+  if (absent.length === 0) return undefined;
+  if (absent.length === names.length) return row;
+  const cells = row.split('|');
+  cells[cells.length - 2] = ` ${absent.map((name) => `\`${name}\``).join(', ')} `;
+  return cells.join('|');
+}
 
 async function run(app: CodemodApp): Promise<CodemodResult> {
   const briefs: string[] = [];
@@ -42,7 +47,7 @@ async function run(app: CodemodApp): Promise<CodemodResult> {
     const text = await app.read(path);
     if (text !== undefined) briefs.push(text);
   }
-  const missing = PROMOTED_GUARD_ROWS.filter((row) => !briefs.some((text) => holdsRow(text, row)));
+  const missing = PROMOTED_GUARD_ROWS.flatMap((row) => rowFor(row, briefs) ?? []);
   const rows = missing.join('\n');
   return editAgentsDocRow(app, {
     from: NEXT_ROW,

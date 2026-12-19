@@ -117,7 +117,8 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
     id,
     issuer: options.issuer,
     scopes: options.scopes,
-    tokenEndpointAuth: credentials?.tokenEndpointAuth,
+    // Env-backed credentials are read per request, so the method rides on the provider instead.
+    tokenEndpointAuth: credentials?.tokenEndpointAuth ?? options.tokenEndpointAuth,
     fetch: options.fetch,
     timeoutMs: options.timeoutMs,
     clock: options.clock,

@@ -59,9 +59,13 @@ describe('claimTestStorageRoot', () => {
     const sub = join(cwd, 'apps', 'web', 'app', 'casos');
     mkdirSync(sub, { recursive: true });
     const fromSub = claimTestStorageRoot({ env: {}, cwd: sub, pid: 41, alive: () => false });
+    // An upload the dead subdirectory run left behind: the root's next claim must sweep it.
+    mkdirSync(fromSub.root, { recursive: true });
+    writeFileSync(join(fromSub.root, 'upload.pdf'), 'bytes');
     const fromRoot = claimTestStorageRoot({ env: {}, cwd, pid: 42, alive: () => false });
     expect(fromSub.root).toBe(join(base(), 'run-41'));
     expect(fromRoot.root).toBe(join(base(), 'run-42'));
+    expect(existsSync(fromSub.root)).toBe(false);
   });
 });
 

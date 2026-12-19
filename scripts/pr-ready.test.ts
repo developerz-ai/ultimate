@@ -82,6 +82,18 @@ describe('the verdict', () => {
     expect(older[0]?.cause).toContain('requested changes on bbbbbbbb');
   });
 
+  // The head's own LATEST verdict decides: an approval for an older commit submitted after a
+  // request on the head, beside an earlier approval of the head, never reads as green.
+  test('a request on the head stands though an older commit is approved after it', () => {
+    const [finding, ...rest] = prVerdict(
+      ready({ reviews: [bot('APPROVED'), bot('CHANGES_REQUESTED'), bot('APPROVED', OLD)] }),
+      { withoutReview: false },
+    );
+    expect(rest).toEqual([]);
+    expect(finding?.code).toBe('X_PR_REVIEW_UNSETTLED');
+    expect(finding?.cause).toContain('requested changes on aaaaaaaa, the head commit');
+  });
+
   // Dismissing is for a verdict a newer commit superseded, never for one on the head itself.
   test('a request on the head never offers dismissal; a superseded one does', () => {
     const fixOf = (commit: string) =>
@@ -281,6 +293,24 @@ describe('reading gh', () => {
     await expect(prReady(7, { withoutReview: false }, async () => answered('', 1))).rejects.toThrow(
       expect.objectContaining({ code: 'X_PR_READ_FAILED' }),
     );
+  });
+
+  // `-F` types its value: a repository named `true` became a boolean for a `String!`. And a base
+  // branch is a URL path segment: `release#canary` unencoded asked for the rules of `release`.
+  test('owner and name go as strings, the PR number typed, the base branch encoded', async () => {
+    const calls: (readonly string[])[] = [];
+    const based = answer();
+    based.data.repository.pullRequest.baseRefName = 'release/#canary';
+    const gh: Gh = async (words) => {
+      calls.push(words);
+      if (words[0] === 'repo') return ok('{"nameWithOwner":"acme/true"}');
+      if (words[1]?.includes('/rules/branches/')) return ok('[]');
+      return ok(JSON.stringify(based));
+    };
+    await prReady(7, { withoutReview: false }, gh);
+    const graphql = calls.find((words) => words[1] === 'graphql') ?? [];
+    expect(graphql.join(' ')).toContain('-f owner=acme -f name=true -F number=7');
+    expect(calls.at(-1)).toEqual(['api', 'repos/acme/true/rules/branches/release/%23canary']);
   });
 
   // Every inline reply posts its own COMMENTED review, so a busy PR runs past one page of 100, and

@@ -159,6 +159,32 @@ describe('unit · guards/shipped.json allow — a stale glob', () => {
     });
   });
 
+  test('a row naming one path is that file; a glob reads only under its literal prefix', async () => {
+    const files = {
+      'apps/web/posts/[id]/page.tsx': 'a\n',
+      'apps/web/dir/x.ts': 'a\n',
+      'node_modules/three/a.ts': 'a\n',
+    };
+    await withRoot(files, async (root) => {
+      const allow = {
+        'raw-colour': [
+          { glob: String.raw`apps/web/posts/\[id\]/page.tsx`, why: 'w' },
+          { glob: 'apps/web/posts/[id]/page.tsx', why: 'w' },
+          { glob: 'apps/web/dir', why: 'w' },
+          { glob: 'node_modules/three/a.ts', why: 'w' },
+          { glob: 'apps/web/posts/**/*.tsx', why: 'w' },
+        ],
+      };
+      const stale = await allowStaleFindings(root, allow, JSON.stringify({ allow }, null, 2));
+      // Unescaped, `[id]` is a class matching `posts/i/`; a directory and installed code are no file.
+      expect(stale.map((one) => / in (".*?"), which /.exec(one.cause)?.[1])).toEqual([
+        '"apps/web/posts/[id]/page.tsx"',
+        '"apps/web/dir"',
+        '"node_modules/three/a.ts"',
+      ]);
+    });
+  });
+
   test('shippedAllowFindings reports the unreadable rows and the stale ones together', async () => {
     await withRoot({ 'apps/web/a.ts': 'a\n' }, async (root) => {
       const config = parse({ 'raw-colour': [{ glob: 'gone.ts', why: 'w' }, { glob: 'x' }] });

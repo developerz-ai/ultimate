@@ -46,10 +46,14 @@ const versionOf = async (path: string): Promise<string | undefined> => {
  */
 export async function frameworkVersions(root: string): Promise<string | undefined> {
   const resolved = new Map<string, string>();
+  // Shadowing is the manifest's presence, never its version: Bun resolves the nearest copy either
+  // way, so a versionless local one still hides the hoisted copy's version.
+  const shadowed = new Set<string>();
   for (const dir of await scopeDirs(root)) {
     for await (const file of manifests(dir)) {
       const name = file.split(/[\\/]/)[0] ?? '';
-      if (resolved.has(name)) continue;
+      if (shadowed.has(name)) continue;
+      shadowed.add(name);
       const version = await versionOf(join(dir, file));
       if (version !== undefined) resolved.set(name, version);
     }

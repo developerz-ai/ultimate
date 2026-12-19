@@ -47,4 +47,16 @@ describe('docs-shipped-guards-promoted', () => {
       expect(ROWS).toContain(`\`${name}\``);
     }
   });
+
+  test('a guard the brief already names in its own row is not named again', async () => {
+    const own = '| Fixtures | tests stay out of the image | `fixture-in-image` |\n';
+    const app = memoryCodemodApp({ 'CLAUDE.md': `${own}${TABLE}` });
+    expect((await codemod.run(app)).changed).toEqual(['CLAUDE.md']);
+    const text = app.files['CLAUDE.md'] ?? '';
+    expect(text.split('`fixture-in-image`')).toHaveLength(2);
+    expect(text).toContain(
+      '| Image | a file the image ships imports no devDependency, test or dockerignored path; reported | `image-excluded-import` |',
+    );
+    expect((await codemod.run(app)).changed).toEqual([]);
+  });
 });

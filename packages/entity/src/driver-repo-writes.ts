@@ -224,7 +224,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
   };
   /**
    * The error a per-row write refused part way rethrows, once the rows it wrote are written back:
-   * itself, or torn when another writer moved one first — or when no single key can address them.
+   * itself, or torn when another writer moved one first. Addressed by the full primary key.
    */
   const rolledBack = async (
     op: string,
@@ -234,13 +234,9 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     error: unknown,
   ): Promise<unknown> => {
     if (moved.length === 0) return error;
-    const [key] = entity.$primaryKey;
-    if (key === undefined || entity.$primaryKey.length !== 1) {
-      const keys = moved.map(({ result }) => rowKey(entity, result));
-      return tornBatch(op, entity.$table, keys, error, 'composite');
-    }
+    const keys = entity.$primaryKey;
     const properties = [...new Set(namedColumns(moved[0]?.patch ?? {}).map(([column]) => column))];
-    const kept = await restoreMoved(scope, moved, { op, key, properties, options, tx });
+    const kept = await restoreMoved(scope, moved, { op, keys, properties, options, tx });
     return kept.length > 0 ? tornBatch(op, entity.$table, kept, error) : error;
   };
 
@@ -446,7 +442,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
           written += count;
         }
       } catch (error) {
-        const rollback = { op, key: plan.key, properties: plan.properties, options, tx };
+        const rollback = { op, keys: [plan.key], properties: plan.properties, options, tx };
         const kept = await restoreMoved(scope, moved, rollback);
         if (kept.length > 0) throw tornBatch(op, entity.$table, kept, error);
         throw error;

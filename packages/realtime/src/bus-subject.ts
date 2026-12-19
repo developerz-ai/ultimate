@@ -72,6 +72,17 @@ const TOKEN_SAFE = /^[A-Za-z0-9_-]$/;
 const utf8 = new TextEncoder();
 
 /**
+ * A character's UTF-8 bytes. A lone surrogate has none — `TextEncoder` answers U+FFFD's, so
+ * `a\uD800` and `a\uFFFD` were one namespace — so it is its code unit's three bytes (WTF-8),
+ * which no well-formed UTF-8 sequence holds.
+ */
+function bytesOf(char: string): Iterable<number> {
+  const unit = char.charCodeAt(0);
+  if (char.length !== 1 || unit < 0xd800 || unit > 0xdfff) return utf8.encode(char);
+  return [0xe0 | (unit >> 12), 0x80 | ((unit >> 6) & 0x3f), 0x80 | (unit & 0x3f)];
+}
+
+/**
  * An app name as ONE subject token and one KV key token, REVERSIBLY: each UTF-8 byte outside
  * `[A-Za-z0-9_-]` becomes `=XX` (upper-case hex), `=` itself included. A `.` would split the
  * token, `*`/`>` are wildcards, whitespace ends the subject. Until 2026-12 each became `_`, so
@@ -85,7 +96,7 @@ export function busNamespace(app: string): string {
       token += char;
       continue;
     }
-    for (const byte of utf8.encode(char)) {
+    for (const byte of bytesOf(char)) {
       token += `=${byte.toString(16).toUpperCase().padStart(2, '0')}`;
     }
   }

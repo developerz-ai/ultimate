@@ -48,9 +48,25 @@ describe('cliTimeoutMs', () => {
     expect(cliTimeoutMs(() => readFileSync(MISSING, 'utf8'))).toBeNull();
   });
 
-  test('ps spells this process as /proc does: NUL-joined, the flags included', () => {
-    const args = (psCmdline() ?? '').split('\0');
-    expect(args.some((arg) => arg.includes('bun'))).toBe(true);
+  // Controlled probes: the parse and the fallback are proved on every host, `ps` or none.
+  test('ps output is spelt as /proc spells it: NUL-joined, the flags included', () => {
+    const probe = () => ({ success: true, stdout: ' bun test  --timeout=900 ./a.test.ts\n' });
+    expect(psCmdline(1, probe)).toBe('bun\0test\0--timeout=900\0./a.test.ts');
+    expect(cliTimeoutMs(() => psCmdline(1, probe))).toBe(900);
+  });
+
+  test('no ps, a failed ps or an empty answer is null: the command line is unknown', () => {
+    const missing = (): never => {
+      // What Bun.spawnSync throws on a host with no `ps` on PATH (Windows).
+      throw Object.assign(new TypeError('Executable not found in $PATH: "ps"'), { code: 'ENOENT' });
+    };
+    expect(psCmdline(1, missing)).toBeNull();
+    expect(psCmdline(1, () => ({ success: false, stdout: 'bun test' }))).toBeNull();
+    expect(psCmdline(1, () => ({ success: true, stdout: '  \n' }))).toBeNull();
+  });
+
+  test.skipIf(Bun.which('ps') === null)('a real ps names this bun process', () => {
+    expect((psCmdline() ?? '').split('\0').some((arg) => arg.includes('bun'))).toBe(true);
     expect(psCmdline(2 ** 22 + 1)).toBeNull();
   });
 });

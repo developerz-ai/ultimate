@@ -12,6 +12,8 @@ export interface ReviewThread {
   /** The thread's first comment: the finding itself. */
   readonly body: string;
   readonly author: string;
+  /** The thread's LAST comment: a rerun reads its own reply here and never posts it twice. */
+  readonly lastReply: string;
 }
 
 /**
@@ -55,8 +57,14 @@ export function groupByArea(threads: readonly ReviewThread[]): Map<string, Revie
 }
 
 /** One area's threads as the markdown a worker reads: `## <id> — <path>:<line>`, then the body. */
-export function areaMarkdown(pr: number, area: string, threads: readonly ReviewThread[]): string {
-  const head = `# PR #${String(pr)} — ${area}: ${String(threads.length)} open thread(s)\n\nVerdicts go to \`${area}.verdicts.tsv\`, one line per thread, written as each is decided: \`<threadId>\\t<${VERDICTS.join('|')}>\\t<one-line reply>\`.\n\n`;
+export function areaMarkdown(
+  pr: number,
+  area: string,
+  sha: string,
+  threads: readonly ReviewThread[],
+): string {
+  const n = String(pr);
+  const head = `# PR #${n} — ${area}: ${String(threads.length)} open thread(s)\n\nSwept at \`${sha}\`. Verdicts go to \`${area}.verdicts.tsv\`, one line per thread, written as each is decided: \`<threadId>\\t<${VERDICTS.join('|')}>\\t<one-line reply>\`. Posted with \`bun run scripts/pr-threads.ts --resolve ${n} <tsv…> --sha ${sha}\`, refused once the head moves.\n\n`;
   const blocks = threads.map(
     (thread) =>
       `## ${thread.id} — ${thread.path}${thread.line === undefined ? '' : `:${String(thread.line)}`}\n\n${thread.body.trim()}\n\n---\n`,
@@ -77,28 +85,29 @@ export interface VerdictLine {
 
 const isVerdict = (word: string): word is Verdict => VERDICTS.some((one) => one === word);
 
-const malformed = (at: string, cause: string): Finding => ({
+const malformed = (pr: number, at: string, cause: string): Finding => ({
   code: 'X_PR_THREADS_TSV_INVALID',
   cause,
-  fix: `bun run scripts/pr-threads.ts --resolve <pr> ${quoteArg(at.replace(/:\d+$/, ''))} --dry-run   # once line ${at.replace(/^.*:/, '')} reads <PRRT_threadId><TAB><FIX|ALREADY|DECLINE|HANDOFF><TAB><one-line reply>`,
+  fix: `bun run scripts/pr-threads.ts --resolve ${String(pr)} ${quoteArg(at.replace(/:\d+$/, ''))} --dry-run   # once line ${at.replace(/^.*:/, '')} reads <PRRT_threadId><TAB><FIX|ALREADY|DECLINE|HANDOFF><TAB><one-line reply>`,
   at,
 });
 
 /** One non-blank line as a verdict, or why it is not one; `seen` maps a thread to its first line. */
 function verdictLine(
+  pr: number,
   text: string,
   at: string,
   seen: ReadonlyMap<string, string>,
 ): VerdictLine | Finding {
   const [id = '', verdict = '', ...rest] = text.split('\t');
   const reply = rest.join('\t').trim();
-  if (!id.startsWith('PRRT_')) return malformed(at, 'the first field is not a PRRT_ thread id');
+  if (!id.startsWith('PRRT_')) return malformed(pr, at, 'the first field is not a PRRT_ thread id');
   if (!isVerdict(verdict))
-    return malformed(at, `the verdict is not one of ${VERDICTS.join(', ')} (tab-separated?)`);
-  if (reply === '') return malformed(at, 'the reply is empty');
+    return malformed(pr, at, `the verdict is not one of ${VERDICTS.join(', ')} (tab-separated?)`);
+  if (reply === '') return malformed(pr, at, 'the reply is empty');
   const first = seen.get(id);
   if (first !== undefined)
-    return malformed(at, `${id} already has a verdict at ${first}: a thread gets one reply`);
+    return malformed(pr, at, `${id} already has a verdict at ${first}: a thread gets one reply`);
   return { id, verdict, reply, at };
 }
 
@@ -106,7 +115,10 @@ function verdictLine(
  * Every verdict line in the files, or every malformed one: a sweep posts all or nothing, so one bad
  * line never leaves half the threads answered and the other half to find by hand. Blank lines skip.
  */
-export function parseVerdicts(files: readonly { readonly path: string; readonly text: string }[]): {
+export function parseVerdicts(
+  pr: number,
+  files: readonly { readonly path: string; readonly text: string }[],
+): {
   readonly lines: readonly VerdictLine[];
   readonly invalid: readonly Finding[];
 } {
@@ -118,7 +130,7 @@ export function parseVerdicts(files: readonly { readonly path: string; readonly 
     for (const [index, raw] of raws.entries()) {
       const text = raw.replace(/\r$/, '');
       if (text.trim() === '') continue;
-      const parsed = verdictLine(text, `${file.path}:${String(index + 1)}`, seen);
+      const parsed = verdictLine(pr, text, `${file.path}:${String(index + 1)}`, seen);
       if ('code' in parsed) invalid.push(parsed);
       else {
         seen.set(parsed.id, parsed.at);

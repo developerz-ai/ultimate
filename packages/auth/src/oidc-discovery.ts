@@ -76,13 +76,15 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
 
   /**
    * The provider as THIS call asked for it: the registry keeps the first registration of the id,
-   * so a later call's own scopes and token endpoint method are laid over it, never dropped.
+   * so a later call's own scopes and token endpoint method are laid over it, never dropped. An
+   * omitted method is the default (`client_secret_post`, the field absent), never the first's.
    */
   const asAsked = (provider: OAuthProvider): OAuthProvider => {
     const { scopes, tokenEndpointAuth } = options;
-    if (scopes === undefined && tokenEndpointAuth === undefined) return provider;
+    if (scopes === undefined && tokenEndpointAuth === provider.tokenEndpointAuth) return provider;
+    const { tokenEndpointAuth: _registered, ...rest } = provider;
     return Object.freeze({
-      ...provider,
+      ...rest,
       ...(scopes === undefined ? {} : { scopes: Object.freeze([...scopes]) }),
       ...(tokenEndpointAuth === undefined ? {} : { tokenEndpointAuth }),
     });

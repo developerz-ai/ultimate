@@ -42,3 +42,23 @@ describe('models is a dense list of ids', () => {
     expect(() => agent(holed)).toThrow(expect.objectContaining({ code: 'X_AI_REQUEST_INVALID' }));
   });
 });
+
+describe('models is screened without a copy', () => {
+  // `Array.from` once materialised every slot before the first check: a huge sparse list stalled
+  // the boot it should have failed.
+  test('a billion-slot sparse list fails on its first hole, at once', () => {
+    const huge = definition({ models: new Array<string>(1_000_000_000) });
+    const started = performance.now();
+    expect(() => agent(huge)).toThrow(expect.objectContaining({ code: 'X_AI_REQUEST_INVALID' }));
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe('a model id is quoted as a literal in the fix', () => {
+  test('an id holding a quote leaves the suggested fix valid TypeScript', () => {
+    const def = definition({ models: [FIXTURE_MODEL], model: "team's-model" });
+    expect(() => agent(def)).toThrow(
+      expect.objectContaining({ fix: expect.stringContaining(String.raw`'team\'s-model'`) }),
+    );
+  });
+});

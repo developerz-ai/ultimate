@@ -120,7 +120,8 @@ function lineIndex(text: string): (index: number) => number {
 
 /**
  * Whether a block prelude only plays for a reader who has not asked for less motion. A media query
- * list is an OR: \`(no-preference), (min-width: 60rem)\` plays wide for a reduced-motion reader too.
+ * list is an OR: \`(no-preference), (min-width: 60rem)\` plays wide for a reduced-motion reader too,
+ * and so does a level-4 \`or\` inside one alternative.
  */
 function awarePrelude(prelude: string): boolean {
   if (!/^@media\\b/i.test(prelude)) return AWARE_PRELUDE.test(prelude);
@@ -135,7 +136,10 @@ function awarePrelude(prelude: string): boolean {
       current = '';
     } else current += ch;
   }
-  return [...alternatives, current].every((alternative) => AWARE_PRELUDE.test(alternative));
+  // \`… or (min-width: 60rem)\` plays for a reduced-motion reader too: an \`or\` is not understood.
+  return [...alternatives, current].every(
+    (alternative) => AWARE_PRELUDE.test(alternative) && !/\\bor\\b/i.test(alternative),
+  );
 }
 
 interface Block {
@@ -146,8 +150,14 @@ interface Block {
   readonly keyframes: string | null;
 }
 
-/** Every \`{ … }\` with its prelude, and whether it (or an ancestor) is reduced-motion-aware. */
-function blocksOf(text: string): readonly Block[] {
+/** A keyframes prelude: its bare name, or the blanked body of a quoted one (\`@keyframes "fade"\`). */
+const KEYFRAMES = /^\\s*@(?:-webkit-)?keyframes\\s+(?:([\\w-]+)|'( +)')/di;
+
+/**
+ * Every \`{ … }\` with its prelude, and whether it (or an ancestor) is reduced-motion-aware. \`raw\`
+ * is the sheet before blanking, the same length: only it holds a quoted keyframes name.
+ */
+function blocksOf(text: string, raw: string): readonly Block[] {
   const blocks: Block[] = [];
   const stack: Block[] = [];
   let start = 0;
@@ -156,7 +166,9 @@ function blocksOf(text: string): readonly Block[] {
     if (ch === '{') {
       const prelude = text.slice(start, index).trim();
       const parent = stack.at(-1);
-      const keyframes = /^@(?:-webkit-)?keyframes\\s+([\\w-]+)/i.exec(prelude)?.[1] ?? null;
+      const head = KEYFRAMES.exec(text.slice(start, index));
+      const [from, to] = head?.indices?.[2] ?? [0, 0];
+      const keyframes = head === null ? null : (head[1] ?? raw.slice(start + from, start + to));
       const block: Block = {
         prelude,
         open: index,
@@ -206,7 +218,7 @@ export function keyframeMotion(files: readonly StyleFile[]): ReadonlyMap<string,
   const moves = new Map<string, boolean>();
   for (const file of files) {
     const text = blank(file.scss);
-    for (const block of blocksOf(text)) {
+    for (const block of blocksOf(text, file.scss)) {
       if (block.keyframes === null) continue;
       const body = text.slice(block.open + 1, block.close);
       const properties = [...body.matchAll(/([\\w-]+)\\s*:[^;{}]*[;}]/g)].map((m) =>
@@ -265,7 +277,7 @@ export function unguardedMotion(files: readonly StyleFile[]): readonly Finding[]
   const findings: Finding[] = [];
   for (const file of files) {
     const text = blank(file.scss);
-    const blocks = blocksOf(text);
+    const blocks = blocksOf(text, file.scss);
     const local = keyframeMotion([file]);
     const lineOf = lineIndex(text);
     const report = (index: number, what: string, why: string): void => {

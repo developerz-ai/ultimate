@@ -7,6 +7,7 @@ import { dirname, join, relative } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import { PrerenderLoadFailedError } from './errors';
 import type { Finding } from './output';
+import { forwardEdit } from './prerender-sass-hide';
 
 const CODE = 'X_SASS_MEMBER_CLASH';
 const TOKENS = '@ultimat3/ui/tokens';
@@ -174,16 +175,12 @@ function clashingForward(
   );
 }
 
-/** `hide` added to the statement, before its `;`: a trailing comment stays a trailing comment. */
-const hideEdit = (forward: Line, member: string): string => {
-  const text = forward.text.trim();
-  const split = /^([^;]*?)\s*;(.*)$/.exec(text);
-  const statement = split?.[1] ?? text;
-  const after = split?.[2] ?? '';
-  const edited = /\bhide\b/.test(statement)
-    ? `${statement}, ${member};`
-    : `${statement} hide ${member};`;
-  return `${edited}${after}`;
+/** The edit at the clashing forward, or the rename when no one-line edit is safe. */
+const forwardFix = (forward: Line, member: string, rename: string): string => {
+  const edit = forwardEdit(forward.text, member);
+  return edit === undefined
+    ? `${rename}   # or edit ${forward.at}: keep ${member} out of that @forward — drop it from its show, or add hide before any with; \`@use\` takes no hide`
+    : `edit ${forward.at} — ${edit}   # or ${rename}; \`@use\` takes no hide`;
 };
 
 /** One clash, both sides located: the app's definitions, the tokens', and the forward to edit. */
@@ -225,7 +222,7 @@ export async function sassMemberClashError(
         ? `edit ${relative(root, sheet)} — load one of the two with a namespace, e.g. @use '${TOKENS}' as t;   # or ${rename}; \`@use\` takes no hide`
         : forward === undefined
           ? `grep -rnE '${pattern.source.replace(/'/g, "'\\''")}' apps packages   # then ${rename}`
-          : `edit ${forward.at} — ${hideEdit(forward, member)}   # or ${rename}; \`@use\` takes no hide`,
+          : forwardFix(forward, member, rename),
     );
   }
   return new SassMemberClashError({ cause: causes.join('; '), fix: fixes.join('; ') });

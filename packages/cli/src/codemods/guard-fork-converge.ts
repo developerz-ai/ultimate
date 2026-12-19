@@ -15,12 +15,13 @@ import { SHIPPED_GUARD_NAMES, shippedGuardForms } from '../templates/scaffold-gu
 import { VERIFY_FLOOR_FILE } from '../verify-floor';
 import { GUARD_BASELINE_FIELD } from '../verify-guard-baseline';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
+import { readCache } from './codemod-read-cache';
 import {
   classifyFork,
   type ForkExclusion,
   type ForkVerdict,
 } from './guard-fork-converge-exclusions';
-import { guardScripts } from './guard-project-scripts';
+import { guardScripts, scriptsReferencingGuard } from './guard-project-scripts';
 import { importersOf, shippedTest } from './guards-lift';
 import { guardAliases } from './guards-lift-imports';
 
@@ -73,8 +74,11 @@ async function moveBaseline(app: CodemodApp, names: readonly string[]): Promise<
 /** Whether a fork's companion test is a released test of `name`, so it holds no case of the app's. */
 export type ShippedTestOf = (name: string, test: string) => boolean;
 
-/** A match on a line no other import shares: the row then excuses only what the fork skipped. */
-const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])[^'"\n]+\1/g;
+/**
+ * A match on a line whose one import, if it has any, is that specifier: the row then excuses only
+ * what the fork skipped — never a second import, nor another one that names it in a comment.
+ */
+const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g;
 
 async function sharedLine(
   app: CodemodApp,
@@ -85,11 +89,17 @@ async function sharedLine(
     if (match === undefined) continue;
     for (const file of await app.glob(row.glob)) {
       const lines = ((await app.read(file)) ?? '').split('\n');
-      const at = lines.findIndex(
-        (line) => holdsToken(line, match) && [...line.matchAll(IMPORT)].length > 1,
-      );
-      if (at !== -1) {
-        return `${file}:${String(at + 1)} imports more than ${match} on one line, and an allow row's "match" excuses every finding on its line — put that import on a line of its own, then x upgrade again`;
+      for (const [at, line] of lines.entries()) {
+        if (!holdsToken(line, match)) continue;
+        const imports = [...line.matchAll(IMPORT)].map((found) => found[2] ?? '');
+        const where = `${file}:${String(at + 1)}`;
+        if (imports.length > 1) {
+          return `${where} imports more than ${match} on one line, and an allow row's "match" excuses every finding on its line — put that import on a line of its own, then x upgrade again`;
+        }
+        const other = imports.find((specifier) => specifier !== match);
+        if (other !== undefined) {
+          return `${where} holds ${match} but imports '${other}', which a row matching ${match} would excuse — move ${match} off that line, then x upgrade again`;
+        }
       }
     }
   }
@@ -110,6 +120,11 @@ async function keptFor(
   if (importer !== undefined) {
     return `${importer} imports it — move what that file reads into a module of its own, then x upgrade again`;
   }
+  // A script naming the fork or its test would point at a file that is gone.
+  const selector = scriptsReferencingGuard(scripts.scripts, `app-${name}`)[0];
+  if (selector !== undefined) {
+    return `${selector} selects it — point that script at the shipped guard or drop it, then x upgrade again`;
+  }
   const uncertain = [...aliases.uncertain, ...scripts.unreadable][0];
   if (uncertain !== undefined) {
     return `${uncertain} could not be read to prove nothing imports it — fix it, then x upgrade again`;
@@ -125,10 +140,12 @@ async function keptFor(
 }
 
 export async function convergeForks(
-  app: CodemodApp,
+  given: CodemodApp,
   forms: ShippedForms = shippedGuardForms,
   shippedTestOf: ShippedTestOf = shippedTest,
 ): Promise<CodemodResult> {
+  // Each fork asks who imports it, a walk of the whole app: one read of each file serves them all.
+  const app = readCache(given);
   const changed: string[] = [];
   const skipped: CodemodSkip[] = [];
   const configText = await app.read(SHIPPED_GUARD_CONFIG);

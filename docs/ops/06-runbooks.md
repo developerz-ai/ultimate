@@ -213,7 +213,7 @@ worker's own registry announce, lease heartbeat and outbox claim.
 | # | Step |
 |---|---|
 | 1 | read `slots` and `max` on the line; the `fix` names the number: `export DATABASE_POOL_MAX=<slots + 3>` |
-| 2 | no room in `max_connections` for that: set `jobs.maxInFlight` to `max - 3` instead, as the `fix` names — it caps the process's runs across every queue; `jobs.concurrency` is per queue — [connection arithmetic](04-datastores.md#connection-arithmetic) |
+| 2 | no room in `max_connections` for that, and `max` above 3: set `jobs.maxInFlight` to `max - 3` instead, as the `fix` names (at `max` 3 or below there is no job slot to keep — `0` is refused — so raise the pool) — it caps the process's runs across every queue; `jobs.concurrency` is per queue — [connection arithmetic](04-datastores.md#connection-arithmetic) |
 | 3 | unset `DATABASE_POOL_MAX` on the worker unless something needs it: the default is slots + 3 already, per process in a supervised container |
 | 4 | left as is, expect `X_DB_POOL_EXHAUSTED` and `jobs.worker.announce-failed` under a full queue |
 

@@ -1189,8 +1189,9 @@ window is held to the millisecond; `toleranceSeconds` may be fractional.
 for a fleet: `x_webhook_attempts` (one row per attempt) and `x_webhook_endpoints` (the consecutive
 failure count, in one upsert with the attempt row, and the disable verdict, first reason kept).
 The mechanism's disable is conditional on the count (`disable(id, reason, { atLeast })`): an
-`enable(id, { tenant })` landing while a failing attempt was in flight is never undone, and that attempt is a
-retried failure rather than `X_WEBHOOK_ENDPOINT_DISABLED`. An app ledger honours `atLeast` the same
+`enable(id, { tenant })` landing between a failing attempt's `record` and its `disable` is never
+undone, and that attempt is a retried failure rather than `X_WEBHOOK_ENDPOINT_DISABLED`. An attempt
+that records AFTER the enable counts from zero: at `disableAfter: 1` it disables the endpoint again. An app ledger honours `atLeast` the same
 way, in the same write as its verdict.
 Retention is yours: call `ledger.prune(olderThanMs)` from a `task()` at your window — the count lives
 on the endpoint row, so pruning never lowers it. `ledger.enable(endpointId, { tenant })` re-enables a repaired

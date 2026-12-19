@@ -36,6 +36,9 @@ export const oidcSignInEnv = (provider: string): readonly string[] => {
   ];
 };
 
+/** The development issuer's origin, spliced into every generated file that names it: one reading. */
+const DEV_ORIGIN_EXPR = `process.env.APP_URL?.trim() || \`http://localhost:\${process.env.PORT ?? '3000'}\``;
+
 const oidcSource = (
   provider: string,
 ): string => `// Sign-in through ${provider}, an OpenID Connect issuer. \`oidcLogin\` is the mechanism: discovery on
@@ -58,7 +61,7 @@ export const OIDC_ISSUER_ENV = '${oidcEnvPrefix(provider)}_ISSUER';
 export const toActor = (_claims: Readonly<Record<string, unknown>>): OAuthGrants => ({});
 
 const issuer = (process.env[OIDC_ISSUER_ENV] ?? '').trim();
-const DEV_ORIGIN = process.env.APP_URL?.trim() || \`http://localhost:\${process.env.PORT ?? '3000'}\`;
+const DEV_ORIGIN = ${DEV_ORIGIN_EXPR};
 /** No issuer set, in development and test: the in-process one, so a fresh clone signs in. Loaded
  * inside the branch: a production role never evaluates an issuer that signs in anyone. */
 export const devIdp =
@@ -162,7 +165,8 @@ export function assertThisMachine(request: UltimateRequest): void {
   throw new HttpError({
     code: 'X_FORBIDDEN',
     cause: \`\${request.pathname} denied: the development issuer signs anyone in without a password, so it answers only a request to and from this machine (a localhost Host, a direct loopback caller)\`,
-    fix: 'curl -sS -o /dev/null -w "%{http_code}" http://localhost:3000/auth/sign-in   # sign in from the machine the app runs on, through localhost',
+    // The issuer's own origin, read as \`oidc.ts\` reads it: \`PORT=4000\` is never sent to 3000.
+    fix: \`curl -sS -o /dev/null -w "%{http_code}" \${${DEV_ORIGIN_EXPR}}/auth/sign-in   # sign in from the machine the app runs on, through localhost\`,
   });
 }
 

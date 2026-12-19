@@ -73,13 +73,21 @@ function requireToken(env: PurgeEnvironment, pair: CdnPair): string {
  * for this module. It is still said once, because a deploy that meant to purge and forgot the id
  * would otherwise serve stale pages with no line anywhere explaining why. Key names only.
  */
-function warnLoneToken(env: PurgeEnvironment, pair: CdnPair): void {
+function warnLoneToken(env: PurgeEnvironment, pair: CdnPair, other: CdnPair): void {
   if (nonEmpty(env[pair.tokenKey]) === undefined || nonEmpty(env[pair.idKey]) !== undefined) return;
+  // Another edge already selected: setting this id too is the two-CDN refusal, never a fix.
+  const otherSelected = nonEmpty(env[other.idKey]) !== undefined;
   logger.warn('X_CACHE_PURGE_PARTIAL', {
     code: 'X_CACHE_PURGE_PARTIAL',
     cause: `${pair.tokenKey} is set but ${pair.idKey} is not, so no CDN is purged through it — only the id selects a purge driver, and a token alone may belong to another tool`,
-    fix: `printf '%s=%s\\n' ${renderFixShellArg(pair.idKey, '<the id key>')} '<its value>' >> .env.production   # to purge through it; if the token is another tool's, nothing to do`,
-    meta: { set: pair.tokenKey, missing: pair.idKey },
+    fix: otherSelected
+      ? `grep -c '^${other.idKey}=' .env.production   # ${other.idKey} already selects the purge: nothing to do; to switch edges, delete that pair before setting ${pair.idKey}`
+      : `printf '%s=%s\\n' ${renderFixShellArg(pair.idKey, '<the id key>')} '<its value>' >> .env.production   # to purge through it; if the token is another tool's, nothing to do`,
+    meta: {
+      set: pair.tokenKey,
+      missing: pair.idKey,
+      ...(otherSelected ? { selectedBy: other.idKey } : {}),
+    },
   });
 }
 
@@ -102,8 +110,8 @@ export function selectPurgeDriver(env: PurgeEnvironment): PurgeSelection {
     });
   }
 
-  warnLoneToken(env, FASTLY);
-  warnLoneToken(env, CLOUDFLARE);
+  warnLoneToken(env, FASTLY, CLOUDFLARE);
+  warnLoneToken(env, CLOUDFLARE, FASTLY);
 
   // `detail` names the pair by its token key, as it did when the token selected: the boot line
   // (`cdn=external(fastly via FASTLY_API_TOKEN)`) is read by operators and tests alike.

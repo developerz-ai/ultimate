@@ -22,7 +22,7 @@ import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
 import type { TestFile } from './test-select';
 import { discoverTests } from './test-select';
-import { TEST_TIMINGS_FILE } from './test-shards';
+import { anchored, TEST_TIMINGS_FILE } from './test-shards';
 import { machineLease, suiteWeight } from './test-slots';
 import type { WorkerPlan } from './test-workers';
 import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
@@ -130,8 +130,11 @@ const runSerial = async (
     files === undefined
       ? whole
       : // Its flags kept — the deadline and the ignore list — and its type filters replaced by
-        // the slice: `bun test` reads a positional as a path filter either way.
-        [...whole.filter((arg, at) => at < 2 || arg.startsWith('--')), ...[...files].sort()];
+        // the slice, each anchored: a bare positional is a substring filter (`anchored`).
+        [
+          ...whole.filter((arg, at) => at < 2 || arg.startsWith('--')),
+          ...[...files].sort().map(anchored),
+        ];
   const envOverrides = { ...testEnvOverrides(ctx.root, ctx.env ?? Bun.env), ...paceEnv(ctx.pace) };
   // One serial suite is one reservation for its whole length, the app it boots included.
   const execWith =

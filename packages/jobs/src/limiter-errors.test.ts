@@ -48,6 +48,23 @@ describe('LimiterRefusedError', () => {
     });
     expect(code(error.fix)).toBe("limiter('vendor', { concurrency: 1000 })");
   });
+
+  test('at the ceiling there is no raise: the fix defers the work instead', () => {
+    const atCeiling = (spender: 'job' | 'call') =>
+      new LimiterRefusedError({
+        limiter: 'vendor',
+        job: 'sync',
+        refusal: 'rate',
+        retryAfterSeconds: 2,
+        declared: { rate: { limit: 1_000, windowMs: 1_000 } },
+        spender,
+      });
+    expect(code(atCeiling('call').fix)).toBe('await Bun.sleep(2000);');
+    expect(code(atCeiling('job').fix)).toBe(
+      'await job.enqueue(input, { runAt: Date.now() + 2000 });',
+    );
+    expect(atCeiling('job').fix).toContain('ceiling of 1000');
+  });
 });
 
 describe('LimiterUnenforceableError', () => {

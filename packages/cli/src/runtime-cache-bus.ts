@@ -71,6 +71,9 @@ export function logCacheBus(selection: CacheBusSelection): void {
   logger.info('cache.broadcast', { bus: selection.label, source: selection.source });
 }
 
+/** How many refused bare copies a process keeps owing before one flush-all stands for them. */
+const MAX_OWED_BARE = 1_024;
+
 /** The marker a bare (legacy) copy carries: one more element an old receiver skips. */
 const APP_MARK = 'app';
 
@@ -110,29 +113,56 @@ function parsedOrUndefined(payload: string): unknown {
  * bridge, `NATS_LEGACY_SUBJECTS`): each bust also goes out on the bare channel, MARKED with this
  * app, for a replica from before the namespace; each subscription also hears the bare channel and
  * keeps only an UNMARKED frame — an old replica's, which no scoped copy duplicates. A marked one is
- * dropped whoever sent it: its own app heard the scoped copy.
+ * dropped whoever sent it: its own app heard the scoped copy. A bare copy Redis refuses is owed
+ * on its own and sent on the next publish or reconnect: never the scoped one again.
  */
 export function scopedRedisBus(
   bus: InvalidationBus,
   namespace: string,
   legacy: boolean,
 ): InvalidationBus {
+  // Bare copies Redis refused, oldest first, keyed by channel and frame: owed to the old replicas
+  // on their own, since the scoped copy landed and the caller defers nothing.
+  const owed = new Map<string, { readonly channel: string; readonly frame: string }>();
+  const owe = (channel: string, frame: string): void => {
+    owed.set(`${channel}\n${frame}`, { channel, frame });
+    if (owed.size <= MAX_OWED_BARE) return;
+    // A bound, not a queue: past it, one marked flush-all stands for every bust it dropped.
+    owed.clear();
+    const flush = marked(JSON.stringify({ flush: 'all' }), namespace) ?? '';
+    owed.set(`${channel}\n${flush}`, { channel, frame: flush });
+  };
+  // Taken before it is sent, so two overlapping drains never send one frame twice. Never rejects.
+  const drain = async (): Promise<void> => {
+    const batch = [...owed.values()];
+    owed.clear();
+    for (const [at, { channel, frame }] of batch.entries()) {
+      try {
+        await bus.publish(channel, frame);
+      } catch (error) {
+        logger.warn('cache.broadcast.legacy-publish-failed', {
+          channel,
+          error: renderThrowable(error),
+        });
+        // Put back in order, ahead of anything owed meanwhile.
+        const rest = [...batch.slice(at), ...owed.values()];
+        owed.clear();
+        for (const left of rest) owe(left.channel, left.frame);
+        return;
+      }
+    }
+  };
+  const offReconnect = legacy ? bus.onReconnect(() => void drain()) : () => undefined;
   return {
     name: bus.name,
     async publish(subject, payload) {
       await bus.publish(scopedSubject(namespace, subject), payload);
       const bare = legacy ? marked(payload, namespace) : undefined;
       if (bare === undefined) return;
-      // Its own boundary: the scoped copy landed, and a rejection would have the caller defer the
-      // bust and send it again to the replicas that already dropped it.
-      try {
-        await bus.publish(subject, bare);
-      } catch (error) {
-        logger.warn('cache.broadcast.legacy-publish-failed', {
-          channel: subject,
-          error: renderThrowable(error),
-        });
-      }
+      // Never the caller's rejection: the scoped copy landed, and a deferred bust would be sent
+      // again to the replicas that already dropped it. Owed, after anything owed before it.
+      owe(subject, bare);
+      await drain();
     },
     async subscribe(subject, handler): Promise<InvalidationSubscription> {
       const scoped = await bus.subscribe(scopedSubject(namespace, subject), handler);
@@ -154,6 +184,9 @@ export function scopedRedisBus(
       };
     },
     onReconnect: (listener) => bus.onReconnect(listener),
-    close: () => bus.close(),
+    close: () => {
+      offReconnect();
+      return bus.close();
+    },
   };
 }

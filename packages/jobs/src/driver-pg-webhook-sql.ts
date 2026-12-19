@@ -107,22 +107,21 @@ update x_webhook_endpoints
 `.trim();
 
 /**
- * One bounded batch of attempts older than `$1` ms, by the database clock. Bounded so a first
- * prune of a year of rows is many short statements, never one long lock. `$2` the batch. The
- * batch is handed to the delete as an id array, never joined: a join of a batch an eighth of the
- * table plans as a hash join over a sequential scan of every attempt (`statement-plans.live.test.ts`).
- */
-/**
  * The instant one `prune` deletes up to, read once by the database clock: recomputed per batch, a
- * window that new attempts age into keeps a `prune(0)` going for as long as attempts arrive.
+ * window that new attempts age into keeps a `prune(0)` going for as long as attempts arrive. `$1`
+ * the age in ms.
  */
 export const SQL_WEBHOOK_PRUNE_CUTOFF = `
 select (now() - make_interval(secs => $1::double precision / 1000))::text as cutoff
 `.trim();
 
 /**
- * One batch older than the cutoff. `skip locked`: a second pruner takes the NEXT batch rather than
- * the same one, which would delete nothing and read as "done" with old attempts left.
+ * One bounded batch of attempts older than the cutoff: `$1` the cutoff timestamp, `$2` the batch
+ * size. Bounded so a first prune of a year of rows is many short statements, never one long lock.
+ * Handed to the delete as an id array, never joined: a join of a batch an eighth of the table plans
+ * as a hash join over a sequential scan of every attempt (`statement-plans.live.test.ts`).
+ * `skip locked`: a second pruner takes the NEXT batch rather than the same one, which would delete
+ * nothing and read as "done" with old attempts left.
  */
 export const SQL_WEBHOOK_PRUNE = `
 with doomed as (

@@ -147,6 +147,9 @@ export function readSnapshot(
   };
 }
 
+/** A branch as URL path segments: `#`, `?` and `%` encoded, its `/` kept as GitHub reads it. */
+const branchPath = (branch: string): string => branch.split('/').map(encodeURIComponent).join('/');
+
 const sortedNames = (names: readonly string[]): string[] =>
   [...new Set(names.filter((name) => name !== ''))].sort();
 
@@ -170,6 +173,7 @@ export async function prReady(
   gh: Gh,
 ): Promise<{ readonly snapshot: PrSnapshot; readonly findings: Finding[] }> {
   const { owner, name } = await ghRepo(gh, unreadable);
+  // `-f` for owner and name: `-F` types a value, so a repository named `true` became a boolean.
   const graphql = (query: string, ...more: string[]): Promise<unknown> =>
     ghJson(
       gh,
@@ -178,9 +182,9 @@ export async function prReady(
         'graphql',
         '-f',
         `query=${query}`,
-        '-F',
+        '-f',
         `owner=${owner}`,
-        '-F',
+        '-f',
         `name=${name}`,
         '-F',
         `number=${String(number)}`,
@@ -204,7 +208,7 @@ export async function prReady(
       : rulesetChecks(
           await ghJson(
             gh,
-            ['api', `repos/${owner}/${name}/rules/branches/${read.base}`],
+            ['api', `repos/${owner}/${name}/rules/branches/${branchPath(read.base)}`],
             unreadable,
           ),
         );

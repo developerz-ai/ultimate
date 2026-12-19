@@ -235,3 +235,29 @@ describe.each([true, false])(
     });
   },
 );
+
+/** Two key columns: the write-back must address a row by both, as the forward write does. */
+const tallies = entity('patch_increment_tallies', {
+  columns: { day: text({ max: 10 }), slot: text({ max: 10 }), hits: integer().default(0) },
+  primaryKey: ['day', 'slot'],
+});
+
+describe.each([true, false])(
+  'unit · defineDriver · increment() part way · composite key · updateChecked %p',
+  (checked) => {
+    const driver = mapStore({ hook: undefined }, checked, (row) => row['slot'] === 'b');
+    const db = database({ tallies }, { driver });
+
+    test('a refusal on the second row writes the first one back by its full key', async () => {
+      await db.tallies.insertAll([
+        { day: 'mon', slot: 'a' },
+        { day: 'mon', slot: 'b' },
+      ]);
+      expect(await codeOf(db.tallies.where({ day: 'mon' }).updateAll({ hits: increment(1) }))).toBe(
+        'X_DB_UNIQUE_VIOLATION',
+      );
+      const rows = await db.tallies.where({ day: 'mon' }).all();
+      expect(rows.map((row) => row.hits)).toEqual([0, 0]);
+    });
+  },
+);

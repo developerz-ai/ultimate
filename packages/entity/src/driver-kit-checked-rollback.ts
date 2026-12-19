@@ -8,8 +8,9 @@ import { driverError, SQLSTATE } from '@ultimat3/db';
 import { valueAt } from './cursor';
 import { MAX_CHECKED_RETRIES } from './driver-kit-checked-update';
 import type { DriverScope } from './driver-scope';
-import { idPlan, namedColumns } from './plan';
+import { namedColumns, readPlan } from './plan';
 import type { RepoOptions, Tx } from './repo';
+import { rowKey } from './row-key';
 
 /** One row the batch wrote: as read before, as written, and the patch that moved it. */
 export interface MovedRow<Row> {
@@ -20,8 +21,8 @@ export interface MovedRow<Row> {
 
 export interface Rollback {
   readonly op: string;
-  /** The key `updateMany` addresses rows by. */
-  readonly key: string;
+  /** Every column of the key a row is addressed by — a composite primary key names them all. */
+  readonly keys: readonly string[];
   /** Every property the batch's patches named: what an unconditional restore writes. */
   readonly properties: readonly string[];
   readonly options: RepoOptions | undefined;
@@ -29,23 +30,14 @@ export interface Rollback {
 }
 
 /** Why a written row was kept rather than written back. */
-const KEPT_BECAUSE = {
-  moved:
-    'were changed by another writer before they could be written back — kept as that writer left them',
-  composite: 'have a composite primary key, which the write-back cannot address — kept as written',
-} as const;
+const KEPT_BECAUSE =
+  'were changed by another writer before they could be written back — kept as that writer left them';
 
 /** A batch whose rollback met a newer write: left as the newer writer made it, and refused. */
-export const tornBatch = (
-  op: string,
-  table: string,
-  kept: readonly string[],
-  cause: unknown,
-  why: keyof typeof KEPT_BECAUSE = 'moved',
-) =>
+export const tornBatch = (op: string, table: string, kept: readonly string[], cause: unknown) =>
   driverError(`update ${table}`, {
     code: SQLSTATE.serializationFailure,
-    message: `${op} refused part way (${renderThrowable(cause)}), and ${String(kept.length)} row(s) it had written ${KEPT_BECAUSE[why]} (${kept.join(', ')}); re-read them and re-run the batch`,
+    message: `${op} refused part way (${renderThrowable(cause)}), and ${String(kept.length)} row(s) it had written ${KEPT_BECAUSE} (${kept.join(', ')}); re-read them and re-run the batch`,
   });
 
 /**
@@ -58,21 +50,31 @@ export const restoreMoved = async <Row>(
   rollback: Rollback,
 ): Promise<readonly string[]> => {
   const { entity, raw } = scope;
-  const { op, key, options, tx } = rollback;
+  const { op, keys, options, tx } = rollback;
   const kept: string[] = [];
   for (const { stored, result, patch } of [...moved].reverse()) {
-    const id = String(valueAt(result, key));
-    const where = scope.storePlan(op, idPlan(entity, id, options, op), true);
+    // By every key column, as the forward write addressed it: one column of a composite key
+    // matches its siblings too.
+    const at = keys.map((column) => ({
+      column,
+      op: 'eq' as const,
+      value: valueAt(result, column),
+    }));
+    const where = scope.storePlan(
+      op,
+      readPlan(entity, { ...options, where: at, limit: 1 }, op),
+      true,
+    );
     const { updateChecked } = raw;
     if (updateChecked === undefined) {
       const values = Object.fromEntries(
-        [...rollback.properties, key].map((property) => [property, valueAt(stored, property)]),
+        [...rollback.properties, ...keys].map((property) => [property, valueAt(stored, property)]),
       );
       await raw.update({ plan: where, tx }, values);
       continue;
     }
     // Only what this row's patch named: a property it never touched is another writer's to keep.
-    const named = [...namedColumns(patch).map(([property]) => property), key];
+    const named = [...namedColumns(patch).map(([property]) => property), ...keys];
     const values = Object.fromEntries(
       named.map((property) => [property, valueAt(stored, property)]),
     );
@@ -88,7 +90,7 @@ export const restoreMoved = async <Row>(
       if (!ours) break;
       restored = await updateChecked.call(raw, { plan: where, tx }, read, values);
     }
-    if (!restored) kept.push(id);
+    if (!restored) kept.push(rowKey(entity, result));
   }
   return kept;
 };

@@ -11,10 +11,12 @@ const TIMESTAMP = '1791288000'; // 2026-10-06T12:00:00Z
 const clock = frozenClock('2026-10-06T12:01:00.000Z');
 
 describe('svixKey', () => {
-  test('a caller clearing its buffer after the key is built changes nothing', async () => {
+  // Cleared while the key is still being built: only a copy taken before the await survives.
+  test('a caller clearing its buffer while the key is built changes nothing', async () => {
     const bytes = svixSecretBytes(RESEND_SECRET);
-    const key = await svixKey(bytes);
+    const pending = svixKey(bytes);
     bytes.fill(0);
+    const key = await pending;
     const body = '{"type":"email.sent"}';
     const headers = {
       id: ID,

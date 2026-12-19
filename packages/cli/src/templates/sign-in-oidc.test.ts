@@ -167,6 +167,21 @@ describe('unit · x g sign-in --oidc signs in on a fresh clone, and guards a dep
       expect(verdict(request('localhost:3000', '127.0.0.1', true))).toBe('X_FORBIDDEN');
       // A DNS-rebound name reaching this machine's loopback socket.
       expect(verdict(request('evil.example:3000', '127.0.0.1'))).toBe('X_FORBIDDEN');
+      // The refusal's fix names the issuer's own origin: PORT, never a hardcoded 3000.
+      const saved = { PORT: process.env['PORT'], APP_URL: process.env['APP_URL'] };
+      process.env['PORT'] = '4000';
+      delete process.env['APP_URL'];
+      try {
+        assertThisMachine(request('evil.example:4000', '127.0.0.1'));
+        expect.unreachable('a rebound name was allowed');
+      } catch (error) {
+        expect((error as { fix?: string }).fix).toContain('http://localhost:4000/auth/sign-in');
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

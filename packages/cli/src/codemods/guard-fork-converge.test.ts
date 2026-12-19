@@ -91,7 +91,13 @@ describe('unit · codemod guard-fork-converge', () => {
         // `engine` is `three` for `three/webgpu` too, and a row's match is a token on the line.
         'a derived value',
         "      if (file.path === 'a.ts' && engine === 'three') continue;\n",
-        /compares `engine`, a value derived from the specifier/,
+        /compares `engine`, not a capture read off the source line/,
+      ],
+      [
+        // `file.source` is the whole file, never a token on a line: the skip never fired.
+        'a file-level read',
+        "      if (file.path === 'a.ts' && file.source === 'three/webgpu') continue;\n",
+        /compares `file\.source`, not a capture read off the source line/,
       ],
       ['a statement', '      findings.length = 0;\n', /adds logic that is not .* exclusion/],
       [
@@ -274,5 +280,48 @@ describe('unit · codemod guard-fork-converge', () => {
     );
     expect(app.files['guards/app-motion-adapter.test.ts']).toBe(own);
     expect(app.files[FORK]).toBe(FROZEN_FORK_MOTION_ADAPTER);
+  });
+
+  test('a match token on a line whose one import is another specifier keeps the fork', async () => {
+    const app = castle(FROZEN_FORK_MOTION_ADAPTER, {
+      'packages/renderer/src/scene.ts': "import 'motion'; // three/webgpu\n",
+    });
+    const result = await converge(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain(
+      "packages/renderer/src/scene.ts:1 holds three/webgpu but imports 'motion'",
+    );
+    expect(app.files[FORK]).toBe(FROZEN_FORK_MOTION_ADAPTER);
+  });
+
+  test('a package script selecting the companion test keeps the fork and the test', async () => {
+    const app = castle(FROZEN_FORK_MOTION_ADAPTER, {
+      'package.json': JSON.stringify({
+        scripts: { 'test:guard': 'bun test ./guards/app-motion-adapter.test.ts' },
+      }),
+    });
+    const result = await converge(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain('package.json scripts.test:guard selects it');
+    expect(app.files['guards/app-motion-adapter.test.ts']).toBeDefined();
+  });
+
+  test('every fork is judged from one read of each app file', async () => {
+    const app = castle(FROZEN_FORK_MOTION_ADAPTER, {
+      'guards/app-raw-colour.ts': FROZEN_FORK_MOTION_ADAPTER,
+      'apps/web/x.ts': 'export const x = 1;\n',
+    });
+    let reads = 0;
+    const counted = {
+      ...app,
+      read: (path: string) => {
+        if (path === 'apps/web/x.ts') reads += 1;
+        return app.read(path);
+      },
+    };
+    const result = await converge(counted);
+    expect(result.changed).toContain('guards/app-raw-colour.ts');
+    expect(result.changed).toContain(FORK);
+    expect(reads).toBe(1);
   });
 });

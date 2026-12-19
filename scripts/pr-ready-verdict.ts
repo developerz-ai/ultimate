@@ -166,7 +166,12 @@ function reviewFindings(
   const findings: Finding[] = [];
   for (const bot of bots) {
     const own = pr.reviews.filter((r) => r.login === bot);
-    const verdict = own.filter((r) => VERDICTS.has(r.state)).at(-1);
+    const verdicts = own.filter((r) => VERDICTS.has(r.state));
+    // The head's own LATEST verdict decides it: an approval of an older commit submitted after a
+    // request on the head, beside an earlier approval of the head, must not read as green.
+    const onHead = verdicts.filter((r) => r.commit === pr.head).at(-1);
+    const latest = verdicts.at(-1);
+    const verdict = onHead?.state === 'CHANGES_REQUESTED' ? onHead : latest;
     if (verdict?.state === 'CHANGES_REQUESTED') {
       const onHead = verdict.commit === pr.head;
       findings.push({
@@ -176,7 +181,7 @@ function reviewFindings(
           ? `gh pr view ${n} --web   # fix every finding and push for a re-review: a request on the head commit stands until the bot reviews again`
           : `gh pr view ${n} --web   # fix every finding and push for a re-review; superseded by ${short(pr.head)} with CI green and 0 open threads: dismiss it (.claude/commands/feature.md, "CodeRabbit's stale verdict")`,
       });
-    } else if (!own.some((r) => r.commit === pr.head && r.state === 'APPROVED')) {
+    } else if (onHead?.state !== 'APPROVED') {
       const last = own.at(-1);
       findings.push({
         code: 'X_PR_REVIEW_UNSETTLED',

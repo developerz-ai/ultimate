@@ -50,26 +50,43 @@ const PATH = String.raw`(?:${ID}\.)?path`;
 const PATH_EQ = new RegExp(`^${PATH} === (?:${STRING})$`);
 const PATH_IN = new RegExp(String.raw`^(${ID})\.(?:has|includes)\(${PATH}\)$`);
 const PATH_UNDER = new RegExp(String.raw`^${PATH}\.startsWith\((?:${STRING})\)$`);
-/** What a specifier is read from: `specifier`, `match[2]`, `node.source.value`. */
+/** A compared value as written — `specifier`, `match[2]`, `file.source` — judged by `spelledAsWritten`. */
 const REF = String.raw`${ID}(?:\[\d+\]|\.${ID})*`;
 const VALUE_EQ = new RegExp(`^(${REF}) === (?:${STRING})$`);
 const VALUE_IN = new RegExp(String.raw`^(${ID})\.(?:has|includes)\((${REF})\)$`);
-/** A read straight off a match or a node — `match[2]`, `node.source.value` — never a derived value. */
-const DIRECT = new RegExp(String.raw`^${ID}(?:\[\d+\]|\.${ID})+$`);
+/** A capture read off a regex match — `match[2]` — never a file-level field like `file.source`. */
+const CAPTURE = new RegExp(String.raw`^(${ID})\[\d+\]$`);
 const escapeRegex = (text: string): string =>
   text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
+/** Whether the rule binds `root` to a regex match over the text: `for (const match of text.matchAll(…))`. */
+function boundToMatch(root: string, sources: readonly string[]): boolean {
+  const name = escapeRegex(root);
+  const loop = new RegExp(String.raw`\bfor \((?:const|let) ${name} of [^;\n]*\.matchAll\(`);
+  const exec = new RegExp(String.raw`\b(?:const|let) ${name}\s*=\s*[^;\n]*\.(?:exec|match)\(`);
+  return sources.some((source) => loop.test(source) || exec.test(source));
+}
+
 /**
- * Whether `ref` is the specifier as the source spells it: a direct read, or a name bound to one
- * (`const specifier = match[2] ?? '';`). An allow row's `match` is a whole token on the source
- * line, so a derived value — `packageOf(match[2])` is `three` for `three/webgpu` — is no row.
+ * Whether `ref` is a token the source line spells: a capture of a regex match the rule runs over
+ * the text, or a name bound to one (`const specifier = match[2] ?? '';`). An allow row's `match` is
+ * a whole token on the line, so a derived value — `packageOf(match[2])` is `three` for
+ * `three/webgpu` — or a file-level read — `file.source` — is no row: the fork's skip and the row
+ * would excuse different findings.
  */
 function spelledAsWritten(ref: string, sources: readonly string[]): boolean {
-  if (DIRECT.test(ref)) return true;
+  const capture = (read: string): boolean => {
+    const root = CAPTURE.exec(read)?.[1];
+    return root !== undefined && boundToMatch(root, sources);
+  };
+  if (capture(ref)) return true;
   const binding = new RegExp(
-    String.raw`\bconst ${escapeRegex(ref)}\s*=\s*(${ID}(?:\[\d+\]|\.${ID})+)(?:\s*\?\?\s*(?:''|""))?\s*;`,
+    String.raw`\bconst ${escapeRegex(ref)}\s*=\s*(${ID}\[\d+\])(?:\s*\?\?\s*(?:''|""))?\s*;`,
   );
-  return sources.some((source) => binding.test(source));
+  return sources.some((source) => {
+    const bound = binding.exec(source)?.[1];
+    return bound !== undefined && capture(bound);
+  });
 }
 
 /**
@@ -134,7 +151,7 @@ function condition(
     }
     const ref = value?.[1] ?? valueIn?.[2] ?? '';
     if (!spelledAsWritten(ref, sources)) {
-      return `compares \`${shown(ref)}\`, a value derived from the specifier, where an allow row's "match" reads the source line as written (\`${shown(term)}\`)`;
+      return `compares \`${shown(ref)}\`, not a capture read off the source line, where an allow row's "match" reads the source line as written (\`${shown(term)}\`)`;
     }
     matches = [...values];
   }

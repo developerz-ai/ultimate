@@ -113,6 +113,12 @@ describe('selectPurgeDriver', () => {
       expect(selection.driver.name).toBe('fastly');
     });
     expect(warnings.map((w) => w.message)).toEqual(['X_CACHE_PURGE_PARTIAL']);
+    // Setting CLOUDFLARE_ZONE_ID now would be the two-CDN refusal: the fix must not ask for it.
+    expect(String(warnings[0]?.meta?.['fix'])).not.toContain('printf');
+    expect(String(warnings[0]?.meta?.['fix'])).toContain('FASTLY_SERVICE_ID');
+    expect(
+      (warnings[0]?.meta?.['meta'] as Record<string, unknown> | undefined)?.['selectedBy'],
+    ).toBe('FASTLY_SERVICE_ID');
   });
 
   test('a complete pair, or nothing at all, warns nothing', () => {

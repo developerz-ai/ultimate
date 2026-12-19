@@ -83,4 +83,28 @@ describe('unit · shipped guard · image-excluded-import', () => {
       'apps/web/app/b.ts:1',
     ]);
   });
+
+  test('a conditional export, a ./ ignore pattern and a $import binding are read as Docker and Bun do', async () => {
+    const report = await shippedGuardReport('image-excluded-import', {
+      ...IMAGE,
+      // Docker cleans `./scripts` to `scripts`; Bun takes the first condition it is running under.
+      'docker/Dockerfile.dockerignore': '**/*.test.ts\n./scripts\npackages/db/src/testing.ts\n',
+      'packages/db/package.json': JSON.stringify({
+        name: '@app/db',
+        exports: {
+          '.': './src/index.ts',
+          './testing': { types: './src/testing.d.ts', default: './src/testing.ts' },
+        },
+      }),
+      'apps/web/app/a.ts': "import { fake } from '@app/db/testing';\n",
+      'apps/web/app/b.ts': "import { seed } from '../../../scripts/seed';\n",
+      // `$import` is an identifier: the keyword inside it neither starts nor ends a clause.
+      'apps/web/app/c.ts': "import { $import, seed } from '../../../scripts/seed';\n",
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual([
+      'apps/web/app/a.ts:1',
+      'apps/web/app/b.ts:1',
+      'apps/web/app/c.ts:1',
+    ]);
+  });
 });

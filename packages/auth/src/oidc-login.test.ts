@@ -45,6 +45,15 @@ const transport: OAuthFetch = async (input, init) => {
   });
   return down ? new Response('down', { status: 404 }) : await idp.fetch(input, init);
 };
+/** An issuer that takes the secret ONLY as Basic auth: anything else at its token endpoint is 401. */
+const basicOnly: OAuthFetch = async (input, init) => {
+  const basic =
+    new Headers(init.headers).get('authorization') === `Basic ${btoa(`${idp.clientId}:shh-1`)}`;
+  if (input.endsWith('/token') && (!basic || String(init.body ?? '').includes('client_secret'))) {
+    return Response.json({ error: 'invalid_client' }, { status: 401 });
+  }
+  return await transport(input, init);
+};
 const fetched = (suffix: string): number => calls.filter((one) => one.url.endsWith(suffix)).length;
 const refusedLine = (): string =>
   logged.findLast((line) => line.includes('auth.oauth.refused')) ?? '';
@@ -138,10 +147,26 @@ describe('unit · oidcLogin signs a person in through a discovered issuer', () =
   // An issuer that accepts only `client_secret_basic` refuses a secret in the form body: the
   // method is the app's to state, and the exchange sends the secret where it says.
   test('tokenEndpointAuth: client_secret_basic sends the secret in the header, never the body', async () => {
-    await attempt(signIn({ clientSecret: 'shh-1', tokenEndpointAuth: 'client_secret_basic' }));
+    const done = await attempt(
+      signIn({ clientSecret: 'shh-1', tokenEndpointAuth: 'client_secret_basic', fetch: basicOnly }),
+    );
+    expect(done.response.status).toBe(303);
+    expect(done.response.headers.getSetCookie().join('\n')).toContain('x_session');
     const token = calls.find((one) => one.url.endsWith('/token'));
     expect(token?.body).not.toContain('client_secret');
-    expect(token?.authorization).toBe(`Basic ${btoa(`${idp.clientId}:shh-1`)}`);
+  });
+
+  test('an env-backed confidential client takes its tokenEndpointAuth too', async () => {
+    const done = await attempt(
+      signIn({
+        clientId: undefined,
+        tokenEndpointAuth: 'client_secret_basic',
+        env: { ...LOCAL, CORP_CLIENT_ID: idp.clientId, CORP_CLIENT_SECRET: 'shh-1' },
+        fetch: basicOnly,
+      }),
+    );
+    expect(done.response.status).toBe(303);
+    expect(done.response.headers.getSetCookie().join('\n')).toContain('x_session');
   });
 
   test('redirectPath moves the callback mount and the redirect_uri together', async () => {

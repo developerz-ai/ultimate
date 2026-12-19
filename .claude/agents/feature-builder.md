@@ -50,8 +50,8 @@ wasted. Never block waiting for an answer that cannot arrive.
   index-moving loop moves forward only, tested on unterminated input — a `-1` from `indexOf` hung
   the whole gate (#1775).
 - **A review-thread sweep**: append `<threadId>\t<FIX|ALREADY|DECLINE|HANDOFF>\t<reply>` to your
-  `<area>.verdicts.tsv` as each thread is decided; `scripts/pr-threads.ts --resolve` posts it, and a
-  malformed line is `X_PR_THREADS_TSV_INVALID` before anything is sent.
+  `<area>.verdicts.tsv` as each thread is decided; `scripts/pr-threads.ts --resolve` posts it (a `HANDOFF`
+  left open), and a malformed line is `X_PR_THREADS_TSV_INVALID` before anything is sent.
 - One file, one job: target < 200 LOC, hard ceiling ~500. Split before you exceed it.
 - No hardcoded user-facing strings (`t()`), no raw colours (semantic tokens), no date without an
   explicit IANA `timeZone`, no float money.

@@ -39,29 +39,39 @@ const WHY = /\\/\\/\\s*why:/;
 
 ${LOCAL_BINDING_SOURCE}
 
-/** Comments and string bodies blanked IN PLACE, so a line number still points at the source. */
+/**
+ * Comments and string bodies blanked IN PLACE, so a line number still points at the source. A
+ * string keeps its quotes: \`label = 'x'\` still ends its line on a value (see \`memberStart\`).
+ */
 const blank = (text: string): string =>
   text
     .replaceAll(/\\/\\*[\\s\\S]*?\\*\\//g, (match) => match.replaceAll(/[^\\n]/g, ' '))
     .replaceAll(/(?<![:\\w])\\/\\/[^\\n]*/g, (match) => ' '.repeat(match.length))
     .replaceAll(/'(?:[^'\\\\\\n]|\\\\.)*'|"(?:[^"\\\\\\n]|\\\\.)*"|\`(?:[^\`\\\\]|\\\\.)*\`/g, (match) =>
-      match.replaceAll(/[^\\n]/g, ' '),
+      [match.slice(0, 1), match.slice(1, -1).replaceAll(/[^\\n]/g, ' '), match.slice(-1)].join(''),
     );
 
 /** Words that may stand between a class or object member's start and its name. */
 const MODIFIERS = /(?:\\b(?:async|static|public|private|protected|override|get|set)|\\*)\\s*$/;
 
+/** A line ending on one of these is a complete field, so ASI ends it: a value, never an operator. */
+const ENDS_VALUE = /[\\w$)\\]'"\`]/;
+
 /**
- * Whether \`confirm\` at \`at\` stands where a member is declared: after \`{\`, \`}\`, \`;\`, \`,\` or
- * the file's start, modifiers aside. \`ok ? confirm(x) : { … }\` follows a \`?\`: a call.
+ * Where \`confirm\` at \`at\` stands where a member is declared, modifiers aside: after \`{\`, \`}\`,
+ * \`;\`, \`,\` or the file's start (\`'delimited'\`), or first on a line after one ending on a value,
+ * a semicolonless field such as \`value = 1\` (\`'line'\`). \`ok ? confirm(x) : { … }\` follows a
+ * \`?\`: a call.
  */
-function memberStart(text: string, at: number): boolean {
+function memberStart(text: string, at: number): 'delimited' | 'line' | undefined {
   let before = text.slice(0, at);
   for (let found = MODIFIERS.exec(before); found !== null; found = MODIFIERS.exec(before)) {
     before = before.slice(0, found.index);
   }
-  const last = before.trimEnd().at(-1);
-  return last === undefined || '{};,'.includes(last);
+  const trimmed = before.trimEnd();
+  const last = trimmed.at(-1);
+  if (last === undefined || '{};,'.includes(last)) return 'delimited';
+  return before.slice(trimmed.length).includes('\\n') && ENDS_VALUE.test(last) ? 'line' : undefined;
 }
 
 /**
@@ -70,14 +80,17 @@ function memberStart(text: string, at: number): boolean {
  * anything else — \`ok ? confirm(x) : no;\` has a \`:\` and no body.
  */
 function definesMethod(text: string, at: number, open: number): boolean {
-  if (!memberStart(text, at)) return false;
+  const start = memberStart(text, at);
+  if (start === undefined) return false;
   let depth = 0;
   let close = open;
   for (; close < text.length; close += 1) {
     if (text[close] === '(') depth += 1;
     else if (text[close] === ')' && --depth === 0) break;
   }
-  const after = text.slice(close + 1, close + 200).trimStart();
+  const rest = text.slice(close + 1, close + 200);
+  // After ASI the body opens on the \`)\`'s line: \`confirm(x)\` then a \`{ … }\` block is a call.
+  const after = start === 'line' ? rest.replace(/^[ \\t]*/, '') : rest.trimStart();
   if (after.startsWith('{')) return true;
   return after.startsWith(':') && (/^[^;,\\n]*/.exec(after)?.[0] ?? '').includes('{');
 }

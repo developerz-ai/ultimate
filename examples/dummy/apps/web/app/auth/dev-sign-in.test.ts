@@ -95,7 +95,7 @@ describe('the development sign-in', () => {
     );
     expect(MEMBER).toBe(seedId('member:mara'));
     expect(actor?.id).toBe(MEMBER);
-    expect((await auth.adapter.findUserById(MEMBER))?.emailVerifiedAt).not.toBeNull();
+    expect((await auth.adapter.findUserById(MEMBER))?.emailVerifiedAt ?? null).not.toBeNull();
     expect(actorFact(actor ?? undefined, 'org')?.id).toBe(ORG);
   });
 
@@ -116,7 +116,10 @@ describe('the development sign-in', () => {
     const claims = { sub: MEMBER, email: MARA.email, email_verified: true };
     const both = runWithContext(ctxOf({}), () => Promise.all([seat(claims), seat(claims)]));
     expect(await both).toEqual([{}, {}]);
-    expect((await auth.adapter.findUserById(MEMBER))?.emailVerifiedAt).not.toBeNull();
+    // `?? null`: a missing row reads `undefined`, which `.not.toBeNull()` would pass.
+    const user = await auth.adapter.findUserById(MEMBER);
+    expect(user?.id).toBe(MEMBER);
+    expect(user?.emailVerifiedAt ?? null).not.toBeNull();
   });
 
   test('a persona no member row backs signs in as an identity nobody seated, with no grants', async () => {

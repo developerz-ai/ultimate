@@ -31,9 +31,10 @@ const packageOf = (spec: string): string =>
  * \`import … from 'x'\` and \`export … from 'x'\` (never the \`type\` forms), the side-effect
  * \`import 'x'\`, \`import('x')\` and \`require('x')\`. A clause never crosses into the next
  * statement: \`export const n = 1\` then \`import type … from\` is no value import of the second.
+ * A keyword inside an identifier (\`$import\`) is no keyword: \`$\` is a name character too.
  */
 const VALUE_IMPORT =
-  /\\b(?:import|export)\\s+(?!type\\b)(?:(?!\\b(?:import|export)\\b)[^'";=])*?\\bfrom\\s*['"]([^'"\\n]+)['"]|\\bimport\\s*['"]([^'"\\n]+)['"]|\\b(?:import|require)\\s*\\(\\s*['"]([^'"\\n]+)['"]\\s*\\)/g;
+  /(?<![\\w$])(?:import|export)\\s+(?!type\\b)(?:(?!(?<![\\w$])(?:import|export)(?![\\w$]))[^'";=])*?(?<![\\w$])from\\s*['"]([^'"\\n]+)['"]|(?<![\\w$])import\\s*['"]([^'"\\n]+)['"]|(?<![\\w$])(?:import|require)\\s*\\(\\s*['"]([^'"\\n]+)['"]\\s*\\)/g;
 
 /** Every runtime import in comment-blanked text, with where it sits. */
 export const valueImports = (text: string): readonly { spec: string; index: number }[] =>
@@ -54,7 +55,9 @@ export function ignoredBy(dockerignore: string): (path: string) => boolean {
     .filter((line) => line !== '' && !line.startsWith('#'))
     .map((line) => {
       const keep = line.startsWith('!');
-      const pattern = (keep ? line.slice(1).trim() : line).replace(/^\\//, '').replace(/\\/$/, '');
+      // Docker cleans each pattern first: \`./scripts\`, \`/scripts\` and \`scripts/\` are \`scripts\`.
+      const raw = keep ? line.slice(1).trim() : line;
+      const pattern = normal(raw) ?? raw;
       // Docker drops a matched DIRECTORY whole, so a pattern also answers everything under it.
       const globs = /[*?[]/.test(pattern)
         ? [new Bun.Glob(pattern), new Bun.Glob(\`\${pattern}/**\`)]
@@ -119,6 +122,21 @@ function bestKey(
 const defined = (paths: readonly (string | undefined)[]): readonly string[] =>
   paths.filter((path): path is string => path !== undefined);
 
+/** The conditions a runtime import resolves under on Bun: an \`exports\` object's FIRST such key wins. */
+const CONDITIONS = new Set(['bun', 'node', 'import', 'default']);
+
+/** An \`exports\` target as Bun takes it: a path, or the first active condition's, nested or not. */
+function exportTarget(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (!isRecord(value)) return undefined;
+  for (const [condition, target] of Object.entries(value)) {
+    if (!CONDITIONS.has(condition)) continue;
+    const found = exportTarget(target);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 /** Relative specifiers, workspace package \`exports\`, then tsconfig \`paths\` (every target, in order). Pure. */
 export function resolverOf(image: Pick<Image, 'packages' | 'paths'>): Resolve {
   return (from, spec) => {
@@ -127,10 +145,10 @@ export function resolverOf(image: Pick<Image, 'packages' | 'paths'>): Resolve {
       if (spec !== pkg.name && !spec.startsWith(\`\${pkg.name}/\`)) continue;
       const subpath = \`.\${spec.slice(pkg.name.length)}\`;
       const strings = Object.keys(pkg.exports).filter(
-        (key) => typeof pkg.exports[key] === 'string',
+        (key) => exportTarget(pkg.exports[key]) !== undefined,
       );
       const found = bestKey(strings, subpath);
-      const target = found === undefined ? undefined : pkg.exports[found.key];
+      const target = found === undefined ? undefined : exportTarget(pkg.exports[found.key]);
       if (found === undefined || typeof target !== 'string') return [];
       return defined([normal(\`\${pkg.dir}/\${target.replace('*', found.star)}\`)]);
     }
@@ -200,7 +218,7 @@ export interface WorkspacePackage {
   /** App-root-relative directory of the package.json. */
   readonly dir: string;
   readonly name: string;
-  /** The \`exports\` map as written; only string targets are read. */
+  /** The \`exports\` map as written; a target is a path or a conditions object (\`exportTarget\`). */
   readonly exports: Readonly<Record<string, unknown>>;
 }
 
@@ -245,7 +263,14 @@ export async function imageOf(sources: GuardSources): Promise<Image | undefined>
     packages.push({
       dir: manifest.path.slice(0, -'/package.json'.length),
       name,
-      exports: typeof exports === 'string' ? { '.': exports } : isRecord(exports) ? exports : {},
+      // A conditions object with no \`.\` subpath key is the package root's.
+      exports:
+        typeof exports === 'string' ||
+        (isRecord(exports) && !Object.keys(exports).some((key) => key.startsWith('.')))
+          ? { '.': exports }
+          : isRecord(exports)
+            ? exports
+            : {},
     });
   }
   const [tsconfig] = await sources.files('tsconfig.json');

@@ -34,6 +34,13 @@ describe('busNamespace', () => {
     expect(new Set(names.map(busNamespace)).size).toBe(names.length);
   });
 
+  test('a lone surrogate is escaped as itself, never as the U+FFFD UTF-8 would replace it with', () => {
+    const names = ['a\uD800', 'a\uFFFD', 'a\uDC00', 'a\uD800\uDC00'];
+    expect(new Set(names.map(busNamespace)).size).toBe(names.length);
+    // Its code unit's three bytes (WTF-8): bytes no well-formed name encodes to.
+    expect(busNamespace('a\uD800')).toBe('a=ED=A0=80');
+  });
+
   test('an empty name is a token still: never `x.app..x.change`', () => {
     expect(busNamespace('')).toBe('=');
   });

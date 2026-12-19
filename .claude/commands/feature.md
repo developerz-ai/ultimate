@@ -19,7 +19,7 @@ $ARGUMENTS
 
 1. **Cut one PR's worth** — default ≤ ~100 changed files, ≤ 4 workers — from the lowest unmerged tier. An owner ruling in the ask widens both.
 2. **Several agents build it together**, disjoint file sets, this checkout.
-3. **Gate** (`bun run verify`), commit, push, open the PR.
+3. **Gate** (step 8's), commit, push, open the PR.
 4. **CI green, every review addressed, then merge.** Nothing else in flight.
 5. **Only then** `git checkout main && git pull`, branch, brief the next PR from the new `main`.
 
@@ -27,7 +27,7 @@ Never two PRs open, never a stack, never waves piling up uncommitted. **Tier ord
 
 **Splitting.** (1) By package, when each half builds alone: gate the first commit alone, merge, cherry-pick the second onto the new `main`, gate again; a shared file splits by hunk. (2) By slice: brief an oversized slice as two PRs. (3) **Never split a package whose halves depend on each other both ways** — one PR, say why. **The replacement review** (CodeRabbit refuses > 150 files; a silent bot): `bug-hunter` ×2 by area, `concurrency-auditor`, `security-auditor`; each confirmed finding fixed and listed in the body.
 
-**Reviews.** Each review bot must approve the head; fix or answer every finding, resolve its thread. One that posted blocks until it does; one silent ~15 min past CI green: the replacement review, the bot named in the body, then `pr-ready.ts <n> --without-review`. CodeRabbit on a non-`main` base: comment `@coderabbitai review`. **A thread sweep**: `bun run scripts/pr-threads.ts --dump <n>`, a worker per area appending to `<area>.verdicts.tsv` as it decides, then `--resolve <n> <tsv…>` (`--dry-run` first). A change to `http`, `auth`, `jobs`, `realtime`, `action`, core's client path or the release workflow: `security-auditor` + `concurrency-auditor` before opening.
+**Reviews.** Each review bot must approve the head; fix or answer every finding, resolve its thread. One that posted blocks until it does; one silent ~15 min past CI green: the replacement review, the bot named in the body, then `pr-ready.ts <n> --without-review`. CodeRabbit on a non-`main` base: comment `@coderabbitai review`. **A thread sweep**: `bun run scripts/pr-threads.ts --dump <n>`, a worker per area appending to `<area>.verdicts.tsv` as it decides, then `--resolve <n> <tsv…> --sha <swept head>` (`--dry-run` first); a `HANDOFF` stays open. A change to `http`, `auth`, `jobs`, `realtime`, `action`, core's client path or the release workflow: `security-auditor` + `concurrency-auditor` before opening.
 
 ## Work as a hive mind, in one checkout
 

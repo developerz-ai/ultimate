@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // A review-thread sweep, both ends: `--dump` writes every unresolved thread of a pull request as
 // one markdown file per area (./pr-threads-plan's rules) for one worker each; `--resolve` posts each
-// verdict TSV line as a reply on its thread and resolves it. GraphQL through an injectable `gh`.
+// verdict TSV line as a reply on its thread and resolves it — a HANDOFF is replied to and left open.
 //
 //   bun run scripts/pr-threads.ts --dump <pr> [--out <dir>] [--json]
-//   bun run scripts/pr-threads.ts --resolve <pr> <file.tsv>… [--sha <sha>] [--dry-run] [--json]
+//   bun run scripts/pr-threads.ts --resolve <pr> <file.tsv>… --sha <swept head> [--dry-run] [--json]
 
 import { quoteArg } from '../packages/cli/src/shell-quote';
 import { flagBool, flagString, parseScriptArgs } from './lib/args';
@@ -22,7 +22,8 @@ const SCRIPT = 'pr-threads';
 export type { Gh } from './lib/gh-graphql';
 
 export const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
-reviewThreads(first:${PAGE},after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:1){nodes{body author{login}}}}}
+headRefOid
+reviewThreads(first:${PAGE},after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:1){nodes{body author{login}}} latest:comments(last:1){nodes{body}}}}
 }}}`;
 export const REPLY_MUTATION =
   'mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}';
@@ -36,10 +37,17 @@ const ghFailed = (cause: string): ScriptError =>
     fix: 'gh auth status   # then rerun the same bun run scripts/pr-threads.ts command',
   });
 
+export interface Sweep {
+  /** The head commit the threads were read at: the code every verdict is decided against. */
+  readonly head: string;
+  readonly threads: readonly ReviewThread[];
+}
+
 /** Every unresolved thread on the pull request, every page read; a page with no cursor is refused. */
-export async function openThreads(gh: Gh, pr: number): Promise<ReviewThread[]> {
+export async function openThreads(gh: Gh, pr: number): Promise<Sweep> {
   const { owner, name } = await ghRepo(gh, ghFailed);
-  // `-f`, never `-F`: a cursor is a string, and `-F` reads a leading `@` as a file.
+  // `-f`, never `-F`, for every string: `-F` reads a leading `@` as a file and types `true` as a
+  // boolean, so a repository named `true` failed the `String!` variable. `-F` for the number only.
   const read = (after?: string): Promise<unknown> =>
     ghJson(
       gh,
@@ -48,9 +56,9 @@ export async function openThreads(gh: Gh, pr: number): Promise<ReviewThread[]> {
         'graphql',
         '-f',
         `query=${THREADS_QUERY}`,
-        '-F',
+        '-f',
         `owner=${owner}`,
-        '-F',
+        '-f',
         `name=${name}`,
         '-F',
         `number=${String(pr)}`,
@@ -66,8 +74,9 @@ export async function openThreads(gh: Gh, pr: number): Promise<ReviewThread[]> {
     fail: ghFailed,
   };
   const first = await read();
+  const head = text(field(first, 'data', 'repository', 'pullRequest', 'headRefOid'));
   const pages = [pageOf(first, paging).nodes, ...(await pagesAfter(first, paging, read))];
-  return pages.flat().flatMap((node): ReviewThread[] => {
+  const threads = pages.flat().flatMap((node): ReviewThread[] => {
     if (field(node, 'isResolved') === true) return [];
     const comment = list(field(node, 'comments', 'nodes'))[0];
     const line = field(node, 'line');
@@ -78,13 +87,16 @@ export async function openThreads(gh: Gh, pr: number): Promise<ReviewThread[]> {
         line: typeof line === 'number' ? line : undefined,
         body: text(field(comment, 'body')),
         author: text(field(comment, 'author', 'login')),
+        lastReply: text(field(list(field(node, 'latest', 'nodes'))[0], 'body')),
       },
     ];
   });
+  return { head, threads };
 }
 
 export interface Dumped {
   readonly pr: number;
+  readonly head: string;
   readonly out: string;
   readonly threads: number;
   readonly areas: readonly {
@@ -94,52 +106,94 @@ export interface Dumped {
   }[];
 }
 
-/** One `<area>.md` per area under `out`, plus `threads.json`: the whole read, for any re-split. */
+/**
+ * One `<area>.md` per area under `out`, plus `threads.json`: the whole read, for any re-split. Both
+ * name the head swept: `--resolve --sha` must match it, so a push after the sweep is refused.
+ */
 export async function dump(gh: Gh, pr: number, out: string): Promise<Dumped> {
-  const threads = await openThreads(gh, pr);
+  const { head, threads } = await openThreads(gh, pr);
   const areas: { area: string; file: string; count: number }[] = [];
   for (const [area, group] of groupByArea(threads)) {
     const file = `${out}/${area}.md`;
-    await Bun.write(file, areaMarkdown(pr, area, group));
+    await Bun.write(file, areaMarkdown(pr, area, head, group));
     areas.push({ area, file, count: group.length });
   }
-  await Bun.write(`${out}/threads.json`, `${JSON.stringify(threads, null, 2)}\n`);
-  return { pr, out, threads: threads.length, areas };
+  await Bun.write(`${out}/threads.json`, `${JSON.stringify({ pr, head, threads }, null, 2)}\n`);
+  return { pr, head, out, threads: threads.length, areas };
 }
 
 export interface Resolved {
   readonly pr: number;
   readonly dryRun: boolean;
   readonly resolved: readonly string[];
+  /** HANDOFF threads: replied to and left OPEN, so `pr-ready` still counts what is owed. */
+  readonly handedOff: readonly string[];
   /** Verdicts for a thread not open (resolved, or no such id): a rerun posts nothing twice. */
   readonly skipped: readonly string[];
   readonly findings: readonly Finding[];
 }
 
-/** Post and resolve each verdict, a failed thread a finding; nothing is sent when any line is bad. */
+/**
+ * Post and resolve each verdict, a failed thread a finding; nothing is sent when any line is bad or
+ * the head is not the one swept (`sha`). A HANDOFF is posted and left open; a reply already last
+ * on its thread is not posted again, so a rerun after a failed resolve owes the resolve alone.
+ */
 export async function resolve(
   gh: Gh,
   pr: number,
   files: readonly { readonly path: string; readonly text: string }[],
   options: { readonly dryRun: boolean; readonly sha?: string },
 ): Promise<Resolved> {
-  const parsed = parseVerdicts(files);
-  if (parsed.invalid.length > 0)
-    return { pr, dryRun: options.dryRun, resolved: [], skipped: [], findings: parsed.invalid };
-  const open = new Set((await openThreads(gh, pr)).map((thread) => thread.id));
+  const refused = (findings: readonly Finding[]): Resolved => ({
+    pr,
+    dryRun: options.dryRun,
+    resolved: [],
+    handedOff: [],
+    skipped: [],
+    findings,
+  });
+  const parsed = parseVerdicts(pr, files);
+  if (parsed.invalid.length > 0) return refused(parsed.invalid);
+  const { sha } = options;
+  if (sha === undefined && !options.dryRun) return refused([shaFinding(pr, undefined, '')]);
+  const sweep = await openThreads(gh, pr);
+  if (sha !== undefined && sha !== sweep.head) return refused([shaFinding(pr, sha, sweep.head)]);
+  const open = new Map(sweep.threads.map((thread) => [thread.id, thread]));
   const due = parsed.lines.filter((line) => open.has(line.id));
   const skipped = parsed.lines.filter((line) => !open.has(line.id)).map((line) => line.id);
-  if (options.dryRun)
-    return { pr, dryRun: true, resolved: due.map((line) => line.id), skipped, findings: [] };
+  if (options.dryRun || sha === undefined)
+    return {
+      pr,
+      dryRun: true,
+      resolved: due.filter((line) => line.verdict !== 'HANDOFF').map((line) => line.id),
+      handedOff: due.filter((line) => line.verdict === 'HANDOFF').map((line) => line.id),
+      skipped,
+      findings: [],
+    };
   const resolved: string[] = [];
+  const handedOff: string[] = [];
   const findings: Finding[] = [];
   for (const line of due) {
-    const failure = await postAndResolve(gh, line, options.sha);
-    if (failure === undefined) resolved.push(line.id);
-    else findings.push(failure);
+    const posted = open.get(line.id)?.lastReply === replyBody(line, sha);
+    const failure = await postAndResolve(gh, line, sha, posted);
+    if (failure !== undefined) findings.push(failure);
+    else (line.verdict === 'HANDOFF' ? handedOff : resolved).push(line.id);
   }
-  return { pr, dryRun: false, resolved, skipped, findings };
+  return { pr, dryRun: false, resolved, handedOff, skipped, findings };
 }
+
+/** No `--sha`, or one the head has moved past: verdicts decided against code that is not the head. */
+const shaFinding = (pr: number, sha: string | undefined, head: string): Finding => {
+  const n = String(pr);
+  return {
+    code: 'X_CLI_BAD_FLAG',
+    cause:
+      sha === undefined
+        ? '--resolve takes --sha <the head the sweep read>: without it a push after the sweep closes threads nobody checked against the new code'
+        : `--sha ${sha} is not the head of #${n} (${head}): the verdicts were decided against code a push has since replaced, and resolving them would close threads nobody checked against it`,
+    fix: `bun run scripts/pr-threads.ts --dump ${n} --json   # sweep the new head again; the area files name its --sha`,
+  };
+};
 
 const mutate = (gh: Gh, query: string, vars: Readonly<Record<string, string>>) =>
   gh([
@@ -153,13 +207,18 @@ const mutate = (gh: Gh, query: string, vars: Readonly<Record<string, string>>) =
 async function postAndResolve(
   gh: Gh,
   line: VerdictLine,
-  sha: string | undefined,
+  sha: string,
+  alreadyPosted: boolean,
 ): Promise<Finding | undefined> {
-  const posted = await mutate(gh, REPLY_MUTATION, { id: line.id, body: replyBody(line, sha) });
-  if (!posted.ok) {
-    const cause = `the reply to ${line.id} was not posted (gh exited ${String(posted.code)}): ${posted.output.slice(0, 200)}`;
-    return { ...ghFailed(cause).toFinding(), at: line.at };
+  if (!alreadyPosted) {
+    const posted = await mutate(gh, REPLY_MUTATION, { id: line.id, body: replyBody(line, sha) });
+    if (!posted.ok) {
+      const cause = `the reply to ${line.id} was not posted (gh exited ${String(posted.code)}): ${posted.output.slice(0, 200)}`;
+      return { ...ghFailed(cause).toFinding(), at: line.at };
+    }
   }
+  // A HANDOFF is still owed by its recipient: the thread stays open until a final verdict.
+  if (line.verdict === 'HANDOFF') return undefined;
   const closed = await mutate(gh, RESOLVE_MUTATION, { id: line.id });
   if (closed.ok) return undefined;
   // The reply is up: a rerun would post it twice, so the fix is the one call still owed.
@@ -173,7 +232,7 @@ async function postAndResolve(
 }
 
 const USAGE =
-  'bun run scripts/pr-threads.ts --dump <pr> --json   # or: --resolve <pr> <file.tsv>… --dry-run --json';
+  'bun run scripts/pr-threads.ts --dump <pr> --json   # or: --resolve <pr> <file.tsv>… --sha <swept head> --dry-run --json';
 
 const refuse = (cause: string): ScriptError =>
   new ScriptError({ code: 'X_CLI_BAD_FLAG', cause, fix: USAGE });
@@ -233,7 +292,7 @@ if (import.meta.main) {
       {
         ok: result.findings.length === 0,
         script: SCRIPT,
-        summary: `#${String(pr)}: ${verb} ${String(result.resolved.length)}, ${String(result.skipped.length)} not open, ${String(result.findings.length)} failed`,
+        summary: `#${String(pr)}: ${verb} ${String(result.resolved.length)}, ${String(result.handedOff.length)} handed off (left open), ${String(result.skipped.length)} not open, ${String(result.findings.length)} failed`,
         findings: result.findings,
         data: result,
       },
