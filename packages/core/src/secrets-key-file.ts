@@ -89,7 +89,7 @@ export function ownerOnlyAclArgv(path: string, principal: string): readonly stri
 
 /** icacls refused, so the key was never written: no file is better than a readable one. */
 export class SecretsKeyAclError extends UltimateError {
-  constructor(input: { path: string; principal: string; exitCode: number | null; output: string }) {
+  constructor(input: { path: string; principal: string; exitCode: number; output: string }) {
     super({
       code: 'X_SECRETS_KEY_ACL_FAILED',
       cause: `icacls could not restrict ${renderCauseValue(input.path)} to ${renderCauseValue(input.principal)} (exit ${input.exitCode}: ${renderCauseValue(input.output)}), so the key was not written — on Windows a file's mode does not keep other accounts out, its ACL does`,
@@ -105,7 +105,13 @@ export function restrictToOwner(path: string, io: KeyFileIo = systemIo()): void 
   const principal = aclPrincipal(io.env, io.username);
   const ran = io.runAcl(ownerOnlyAclArgv(path, principal));
   if (ran.exitCode !== 0) {
-    throw new SecretsKeyAclError({ path, principal, exitCode: ran.exitCode, output: ran.output });
+    // A killed run (its bound ran out) has no code: -1 says so in the cause, never `null`.
+    throw new SecretsKeyAclError({
+      path,
+      principal,
+      exitCode: ran.exitCode ?? -1,
+      output: ran.output,
+    });
   }
 }
 
