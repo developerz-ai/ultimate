@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "18fe6fbb1b1f404aa8c333688a4ec1c9202a6ca89f9cbdae7d2c5f9e289fc82a",
+  "buildId": "9d0b3458345266a099358274777b261bb140bfb09743fad3a645a6342beea188",
   "tiers": {
     "0": [
       "core",
@@ -4624,7 +4624,7 @@
     {
       "code": "X_PR_THREADS_GH_FAILED",
       "owner": "scripts",
-      "at": "scripts/pr-threads.ts"
+      "at": "scripts/pr-threads-read.ts"
     },
     {
       "code": "X_PR_THREADS_OPEN",

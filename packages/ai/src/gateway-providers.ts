@@ -52,13 +52,15 @@ export function backoffMs(policy: RetryPolicy, attempt: number, random?: Random)
 }
 
 /**
- * A transport that never produced a response. Node spells these `ETIMEDOUT`/`ECONNRESET`; Bun's
- * `fetch` spells a refused, dropped or unopenable connection `ConnectionRefused`,
- * `ConnectionClosed` and `FailedToOpenSocket`.
+ * A transport that never produced a response. Bun's `fetch` throws the errno names: a refused
+ * connection is `ECONNREFUSED` and a dropped one `ECONNRESET` (`transport-codes.test.ts` reads a
+ * real socket). `ConnectionRefused`, `ConnectionClosed` and `FailedToOpenSocket` are Bun's own
+ * spellings, kept for a `Provider` that throws them from another socket API.
  */
 const RETRYABLE_TRANSPORT_CODES: ReadonlySet<string> = new Set([
   'ETIMEDOUT',
   'ECONNRESET',
+  'ECONNREFUSED',
   'ConnectionRefused',
   'ConnectionClosed',
   'FailedToOpenSocket',

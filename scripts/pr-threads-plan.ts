@@ -114,12 +114,33 @@ function verdictLine(
 /** A verdict file's first line: the head its fixes were verified on, a full sha, never a prefix. */
 const HEAD_LINE = /^#\s*head\s+([0-9a-f]{40})\s*$/i;
 
-const headless = (pr: number, path: string, cause: string): Finding => ({
-  code: 'X_PR_THREADS_TSV_INVALID',
-  cause,
-  fix: `sed -i "1i # head $(git rev-parse HEAD)" ${quoteArg(path)}   # only once the fixes are pushed and verified on that head; then bun run scripts/pr-threads.ts --resolve ${String(pr)} ${quoteArg(path)} --dry-run`,
-  at: `${path}:1`,
-});
+/**
+ * How a file's header is mended: a missing one INSERTED above the first verdict; one already there
+ * (malformed, or naming another file's head) REPLACED in place — a second header would read as a
+ * bad verdict row. Two heads also mean re-verifying one file's fixes on the other's head first.
+ */
+const headless = (
+  pr: number,
+  path: string,
+  cause: string,
+  header: { readonly kind: 'missing' | 'malformed' | 'conflict'; readonly line: number },
+): Finding => {
+  const at = String(header.line);
+  const edit =
+    header.kind === 'missing'
+      ? `sed -i "${at}i # head $(git rev-parse HEAD)" ${quoteArg(path)}`
+      : `sed -i "${at}s/.*/# head $(git rev-parse HEAD)/" ${quoteArg(path)}`;
+  const when =
+    header.kind === 'conflict'
+      ? 're-verify its fixes on the pushed head the other files name, then'
+      : 'only once the fixes are pushed and verified on that head;';
+  return {
+    code: 'X_PR_THREADS_TSV_INVALID',
+    cause,
+    fix: `${edit}   # ${when} then bun run scripts/pr-threads.ts --resolve ${String(pr)} ${quoteArg(path)} --dry-run`,
+    at: `${path}:${at}`,
+  };
+};
 
 /**
  * Every verdict line in the files, or every malformed one: a sweep posts all or nothing, so one bad
@@ -142,13 +163,17 @@ export function parseVerdicts(
   for (const file of files) {
     const raws = file.text.split('\n');
     const first = raws.findIndex((raw) => raw.trim() !== '');
-    const sha = HEAD_LINE.exec((raws[first] ?? '').replace(/\r$/, ''))?.[1]?.toLowerCase();
+    const opening = (raws[first] ?? '').replace(/\r$/, '');
+    const sha = HEAD_LINE.exec(opening)?.[1]?.toLowerCase();
+    const line = Math.max(first, 0) + 1;
+    const kind = opening.trimStart().startsWith('#') ? 'malformed' : 'missing';
     if (sha === undefined)
       invalid.push(
         headless(
           pr,
           file.path,
           `${file.path} does not open with \`# head <40-hex sha>\`, the pushed head its fixes were verified on, so nothing binds its verdicts to code`,
+          { kind, line },
         ),
       );
     else if (head === undefined) head = { sha, path: file.path };
@@ -158,6 +183,7 @@ export function parseVerdicts(
           pr,
           file.path,
           `${file.path} was verified on ${sha} but ${head.path} on ${head.sha}: one sweep resolves against one head`,
+          { kind: 'conflict', line },
         ),
       );
     for (const [index, raw] of raws.entries()) {

@@ -48,8 +48,10 @@ export interface ModelFallback {
 }
 
 const PROVIDER_UNAVAILABLE = 'X_AI_PROVIDER_UNAVAILABLE';
+/** The codes `gateway-providers.ts` retries, less `ETIMEDOUT` (its own class): one list of names. */
 const UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   'ECONNRESET',
+  'ECONNREFUSED',
   'ConnectionRefused',
   'ConnectionClosed',
   'FailedToOpenSocket',
