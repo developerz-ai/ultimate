@@ -32,7 +32,8 @@ export interface KeyFileIo {
   readonly writeExclusive: (path: string, text: string, mode: number) => void;
   readonly rename: (from: string, to: string) => void;
   readonly remove: (path: string) => void;
-  readonly runAcl: (argv: readonly string[]) => { exitCode: number; output: string };
+  /** `exitCode` is `null` when the run was killed (its bound ran out): a failure like any non-zero. */
+  readonly runAcl: (argv: readonly string[]) => { exitCode: number | null; output: string };
   readonly username: () => string;
   readonly sleep: (ms: number) => void;
 }
@@ -88,7 +89,7 @@ export function ownerOnlyAclArgv(path: string, principal: string): readonly stri
 
 /** icacls refused, so the key was never written: no file is better than a readable one. */
 export class SecretsKeyAclError extends UltimateError {
-  constructor(input: { path: string; principal: string; exitCode: number; output: string }) {
+  constructor(input: { path: string; principal: string; exitCode: number | null; output: string }) {
     super({
       code: 'X_SECRETS_KEY_ACL_FAILED',
       cause: `icacls could not restrict ${renderCauseValue(input.path)} to ${renderCauseValue(input.principal)} (exit ${input.exitCode}: ${renderCauseValue(input.output)}), so the key was not written — on Windows a file's mode does not keep other accounts out, its ACL does`,

@@ -68,6 +68,12 @@ export const TEMPLATE_CODEMOD_ROWS_32: readonly TemplateCodemodRow[] = [
       codemod,
     })),
   ),
+  // `@types/bun` pinned exactly in `x new` (`BUN_TYPES_VERSION`) after 1.5.0 reached every scaffold.
+  ...['package.json', 'packages/cli/src/templates/scaffold-repo.ts'].map((template) => ({
+    template,
+    since: '32.1.0',
+    none: "an existing app's ^1.4.0 is harmless: every @ultimat3/* source an app typechecks was fixed in the same release to compile under @types/bun 1.4.x AND 1.5.0 (the Bun plugin callbacks name OnLoadArgs/OnResolveArgs, a killed icacls run's exitCode is null), so the pin is x new's choice of a tested version, not a repair an app needs",
+  })),
   {
     template: 'packages/cli/src/templates/scaffold-guards.ts',
     since: '32.1.0',

@@ -3,8 +3,8 @@
 // ships while no file the app owns moves, and `bun.lock`'s mtime does not move either when the
 // lockfile was committed before the install that applied it.
 
-// why: Bun ships no path-join or dirname primitive.
-import { dirname, join } from 'node:path';
+import { dirname, join } from 'node:path'; // why: Bun ships no path-join or dirname primitive.
+import { stringField } from '@ultimat3/core';
 
 const SCOPE = join('node_modules', '@ultimat3');
 
@@ -29,9 +29,7 @@ async function scopeDir(root: string): Promise<string | undefined> {
 
 const versionOf = async (path: string): Promise<string | undefined> => {
   try {
-    const parsed: unknown = await Bun.file(path).json();
-    if (typeof parsed !== 'object' || parsed === null || !('version' in parsed)) return undefined;
-    return typeof parsed.version === 'string' ? parsed.version : undefined;
+    return stringField(await Bun.file(path).json(), 'version');
   } catch {
     return undefined;
   }

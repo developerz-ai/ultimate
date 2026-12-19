@@ -32,7 +32,11 @@ export const codemod: Codemod = {
         ],
       };
     }
-    if (!isJsonObject(floor) || !isJsonObject(floor['skip']) || !('roadmap' in floor['skip'])) {
+    if (
+      !isJsonObject(floor) ||
+      !isJsonObject(floor['skip']) ||
+      !Object.hasOwn(floor['skip'], 'roadmap')
+    ) {
       return { changed: [], skipped: [] };
     }
     const { roadmap: _dropped, ...skip } = floor['skip'];

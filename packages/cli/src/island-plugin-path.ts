@@ -1,7 +1,7 @@
 // The one way an island plugin answers `onResolve` with a file on disk: the path itself where
 // `Bun.build` takes it, and a one-line re-export of it where `Bun.build` refuses the path.
 
-import type { OnResolveResult, PluginBuilder } from 'bun';
+import type { OnLoadArgs, OnResolveResult, PluginBuilder } from 'bun';
 
 /** Where a refused path is served from; the prefix keeps the re-export from resolving to itself. */
 const NAMESPACE = 'ultimate-file';
@@ -28,7 +28,7 @@ export function fileResult(path: string): OnResolveResult {
  * only (the repo's rule: no default exports).
  */
 export function serveRefusedPaths(build: PluginBuilder): void {
-  build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({
+  build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args: OnLoadArgs) => ({
     contents: `export * from ${JSON.stringify(args.path.slice(PREFIX.length))};\n`,
     loader: 'js',
   }));

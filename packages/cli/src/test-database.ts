@@ -11,8 +11,8 @@
 // Per-test data hygiene is `reusableDatabase` (`@ultimat3/testing`): one database per test worker,
 // its data put back to this template's before every file. The wiki's Testing page is the recipe.
 
-import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir } from 'node:fs/promises'; // why: Bun has no recursive mkdir.
+import { dirname } from 'node:path'; // why: Bun has no path API; the parent of a data directory.
 import { appDirOf, assert } from '@ultimat3/core';
 import {
   migrate,

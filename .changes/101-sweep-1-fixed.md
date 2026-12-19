@@ -23,3 +23,5 @@
 - The Postgres webhook ledger's prune no longer scans the whole attempts table.
 - A worker pool shortfall is warned on every boot that has one, not once per process.
 - `x g` refuses an `app.config.ts` whose import cannot resolve with `X_APP_IMPORT_UNRESOLVED` and its fix, never a raw stack.
+- Framework source typechecks under `@types/bun` 1.5.0 as well as 1.4.x: the Bun plugin callbacks name `OnLoadArgs`/`OnResolveArgs`, and a killed `icacls` run's `exitCode` is `null`. Before, every app that installed 1.5.0 (2026-12-19) failed `typecheck` on `@ultimat3/*` source. `x new` now pins `@types/bun` exactly to the version the framework is gated on.
+- A second database laid in one process (`x db reset` twice, a test rerun) no longer fails on a missing `.x/`.

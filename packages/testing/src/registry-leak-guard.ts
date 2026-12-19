@@ -6,6 +6,7 @@
 import { afterAll } from 'bun:test';
 import { knownTags, registeredTiers } from '@ultimat3/cache';
 import { configureLocales } from '@ultimat3/i18n';
+import type { OnLoadArgs } from 'bun';
 import { captureAdminMounts, restoreAdminMounts } from './admin-mount-boundary';
 import { isAppRoot } from './app-root';
 import { captureDeclarationTables, restoreDeclarationTables } from './declaration-boundary';
@@ -316,7 +317,7 @@ export function installRegistryLeakGuard(): void {
       // render's transform for that file. Zero `.test.tsx` files exist and the convention is
       // `<file>.test.ts`, so the narrower filter costs nothing today; a `.test.tsx` added later is
       // unguarded rather than mis-compiled.
-      build.onLoad({ filter: /\.test\.ts$/ }, async (args) => {
+      build.onLoad({ filter: /\.test\.ts$/ }, async (args: OnLoadArgs) => {
         // Before the registry restore: an island disposed here still needs its fake DOM.
         runFileBoundary();
         close();

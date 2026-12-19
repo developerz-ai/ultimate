@@ -4,7 +4,7 @@
  * reaches compiles to the server factory, the same output the runtime loader gives that file.
  */
 
-import type { BunPlugin } from 'bun';
+import type { BunPlugin, OnLoadArgs } from 'bun';
 import { JSX_FACTORY_SPECIFIER, transformTsx } from './module-loader';
 
 /**
@@ -26,7 +26,7 @@ const BUILD_FACTORY_SPECIFIER = JSX_FACTORY_SPECIFIER.startsWith('file:')
 export const serverTsxBuildPlugin: BunPlugin = {
   name: 'ultimate-render-tsx',
   setup(build): void {
-    build.onLoad({ filter: /\.tsx$/ }, async ({ path }) => ({
+    build.onLoad({ filter: /\.tsx$/ }, async ({ path }: OnLoadArgs) => ({
       contents: transformTsx(await Bun.file(path).text(), BUILD_FACTORY_SPECIFIER),
       loader: 'js',
     }));

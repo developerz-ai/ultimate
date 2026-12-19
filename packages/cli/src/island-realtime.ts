@@ -10,7 +10,7 @@
 // why: Bun ships no path API; the entry is joined to the root, the runtime named by its basename,
 // core's transport found beside the core module importing it.
 import { basename, dirname, join } from 'node:path';
-import type { BunPlugin } from 'bun';
+import type { BunPlugin, OnLoadArgs, OnResolveArgs } from 'bun';
 import { fileResult, serveRefusedPaths } from './island-plugin-path';
 import { followsOnly, type IslandRealtime } from './island-realtime-state';
 import { RUNTIME_CHUNK_SPECIFIER, type RuntimeChunk } from './island-runtime';
@@ -180,7 +180,7 @@ export function islandRealtimePlugin(
       if (sendThroughRuntime) {
         // Only core's own `./client-transport` — an app file of that name is the app's. The real
         // file rides in the namespace path, so the module's SOURCE names no path on this machine.
-        build.onResolve({ filter: TRANSPORT_SPECIFIER }, async (args) =>
+        build.onResolve({ filter: TRANSPORT_SPECIFIER }, async (args: OnResolveArgs) =>
           args.namespace === 'file' && (await inCore(args.importer, cores))
             ? {
                 path: `${TRANSPORT_MODULE}${join(dirname(args.importer), 'client-transport.ts')}`,
@@ -188,11 +188,11 @@ export function islandRealtimePlugin(
               }
             : undefined,
         );
-        build.onResolve({ filter: /^ultimate:island-core-transport$/ }, (args) =>
+        build.onResolve({ filter: /^ultimate:island-core-transport$/ }, (args: OnResolveArgs) =>
           fileResult(args.importer.slice(TRANSPORT_MODULE.length)),
         );
       }
-      build.onResolve({ filter: /^ultimate:island-entry:/ }, (args) => ({
+      build.onResolve({ filter: /^ultimate:island-entry:/ }, (args: OnResolveArgs) => ({
         path: `entry:${args.path.slice(REALTIME_ISLAND_ENTRY.length)}`,
         namespace: NAMESPACE,
       }));
@@ -204,13 +204,13 @@ export function islandRealtimePlugin(
         path: 'restore',
         namespace: NAMESPACE,
       }));
-      build.onResolve({ filter: /^ultimate:island-module:/ }, (args) =>
+      build.onResolve({ filter: /^ultimate:island-module:/ }, (args: OnResolveArgs) =>
         fileResult(join(root, args.path.slice(MODULE.length))),
       );
       // The wait is realtime's, from the copy the hooks are bundled from; the runtime chunk is
       // another file of this build's output, fetched by the browser and never bundled in.
       build.onResolve({ filter: /^ultimate:island-page-wait$/ }, () => fileResult(runtime.wait));
-      build.onResolve({ filter: RUNTIME_CHUNK_SPECIFIER }, (args) => ({
+      build.onResolve({ filter: RUNTIME_CHUNK_SPECIFIER }, (args: OnResolveArgs) => ({
         path: args.path,
         external: true,
       }));
@@ -218,7 +218,7 @@ export function islandRealtimePlugin(
       // module has no directory to resolve from. The island's directory for all of them, which is
       // what the island itself would get.
       build.onResolve({ filter: /^@ultimat3\/realtime$/ }, () => fileResult(runtime.realtime));
-      build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args) => ({
+      build.onLoad({ filter: /.*/, namespace: NAMESPACE }, (args: OnLoadArgs) => ({
         contents: args.path.startsWith('entry:')
           ? entrySource(
               args.path.slice('entry:'.length),
