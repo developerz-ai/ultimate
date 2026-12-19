@@ -43,7 +43,7 @@ describe('unit · shipped guard · runtime-pin', () => {
     expect(Object.keys(pins)).toContain('docker/Dockerfile');
     expect(Object.keys(pins)).toContain('.github/workflows/ci.yml');
     expect(Object.keys(pins)).toContain('package.json');
-    expect(await report(pins)).toEqual({ findings: [], warnings: [] });
+    expect(await report(pins)).toEqual({ findings: [], warnings: [], allowed: 0 });
   });
 
   test('a CI bun-version off engines.bun is refused at its line, with the line to write', async () => {
@@ -153,7 +153,7 @@ describe('unit · shipped guard · runtime-pin', () => {
         '.github/workflows/ci.yml': workflow,
         'docker/Dockerfile': dockerfile,
       }),
-    ).toEqual({ findings: [], warnings: [] });
+    ).toEqual({ findings: [], warnings: [], allowed: 0 });
   });
 
   test('ships its own test beside the rule', () => {

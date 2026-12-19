@@ -11,6 +11,13 @@
 import './error-titles-server';
 
 export { type AdvisoryLock, type MemoryAdvisoryLock, memoryAdvisoryLock } from './advisory-lock';
+export {
+  APP_SUBJECT_ROOT,
+  BUS_APP_HEADER,
+  busNamespace,
+  scopedSubject,
+  unscopedSubject,
+} from './bus-subject';
 // ---- the retained change window one node fans out from ------------------------------------------
 export {
   type ChangeBufferOptions,
@@ -321,6 +328,7 @@ export {
   type BusUse,
   DEFAULT_PRESENCE_BUCKET,
   DEFAULT_PRESENCE_TTL_MS,
+  legacySubjectsFromEnv,
   type SelectTransportOptions,
   selectTransport,
   TRANSPORT_ENV_KEYS,

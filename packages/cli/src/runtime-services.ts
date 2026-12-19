@@ -282,7 +282,16 @@ async function prepareServices(input: PrepareInput) {
   // signs one probe — a deploy with no keys, or two halves of different pairs, refuses here.
   const push = await selectWebPush(config, env);
   const workerConfig = workerConfigOf(config, env);
-  const bus = selectBus({ env, realtime, roles, override: overrides?.transport, dev });
+  // The app's own name scopes every subject it puts on a shared bus, whatever a role's
+  // OTEL_SERVICE_NAME says: one app's roles share one namespace, another app's never.
+  const bus = selectBus({
+    env,
+    realtime,
+    roles,
+    override: overrides?.transport,
+    dev,
+    ...(config === undefined ? {} : { app: config.name }),
+  });
   // `env`, not the ambient one: this function is HANDED the boot's environment and every other
   // reader here already uses it, so a queue that asked `process.env` would decide the standby from
   // a different answer than the middleware that routes to it.
@@ -430,6 +439,7 @@ export async function startServices(
         tiers,
         defaultTtlMs: config?.cache.defaultTtlMs,
         supplied: overrides?.cacheTiers,
+        ...(config === undefined ? {} : { app: config.name }),
       }),
     );
 

@@ -119,15 +119,14 @@ describe('a seated socket through a bus outage', () => {
       expect(t.errors).toEqual([]);
 
       // Three refused beats are ONE outage: said on the 1st and 2nd, at error — the node cannot
-      // do its job — and ended by one line. The transport says its own drop once beside it.
+      // do its job — and ended by one line. The transport's own drop is a `warn` (the library is
+      // still reconnecting, inside its budget: `nats-reports.ts`), so it is not among these.
       const said = error.mock.calls.filter(([message]) => message === SYNC_BUS_UNAVAILABLE);
       expect(said.map(([, fields]) => [fields?.['operation'], fields?.['failures']])).toEqual([
         ['sync.frame', 1],
         ['sync.frame', 2],
       ]);
       expect(error.mock.calls.map(([message]) => message).sort()).toEqual([
-        'nats transport error',
-        'nats transport error',
         SYNC_BUS_UNAVAILABLE,
         SYNC_BUS_UNAVAILABLE,
       ]);

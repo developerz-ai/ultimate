@@ -106,6 +106,10 @@ export type {
   PartitionInit,
 } from './partition';
 export { partitionOf } from './partition';
+// The atomic counter patch: `updateAll({ failures: increment(1) })` — one UPDATE on Postgres; one
+// conditioned write per row on a `defineDriver` store, written back if a later row refuses.
+export type { Increment, RowUpdate } from './patch-increment';
+export { increment } from './patch-increment';
 export { persistedRecordTypes } from './persisted-types';
 // GDPR: the personal-data column marker and its readers (`personal-data.ts`).
 export type { PersonalDataColumn, PersonalDataEntity, PersonalDataKind } from './personal-data';

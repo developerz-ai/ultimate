@@ -26,6 +26,7 @@ import {
   MAX_DEFERRED_TAGS,
   startCacheTiers,
 } from './runtime-cache';
+import { decodeBustFrame, isFlushAll } from './runtime-cache-frame';
 import { turn, turnScheduler, turns, untilTurn, untilTurnAsync } from './runtime-turns-fixture';
 
 const ENV = { NATS_URL: 'nats://bus.test:4222' } as const;
@@ -105,12 +106,19 @@ async function replica(
   return { selection, lru, subscribes: () => subscribes, landed: () => landed };
 }
 
-/** Another replica, as the bus sees it: what it is sent, and what it sends. */
+/**
+ * Another replica from before the bus namespace (32.0), as the bus sees it: what it READS off the
+ * bare subject, and what it sends. Read as a 32.0 receiver reads it — the flush-all, else the bust
+ * array's strings — so the app's mark on the bridged copy is the element such a replica skips.
+ */
 function peer(broker: FakeNatsBroker) {
   const client = broker.client();
   const heard: string[] = [];
   client.subscribe(CACHE_INVALIDATE_SUBJECT, (message) => {
-    heard.push(new TextDecoder().decode(message.payload));
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(message.payload));
+    if (isFlushAll(parsed)) heard.push(CACHE_FLUSH_ALL);
+    else if (Array.isArray(parsed)) heard.push(JSON.stringify(decodeBustFrame(parsed).wire));
+    else expect.unreachable(`a frame a 32.0 receiver cannot read: ${JSON.stringify(parsed)}`);
   });
   return {
     heard,

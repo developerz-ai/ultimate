@@ -1,8 +1,9 @@
 // The per-file test durations a run learns and the next one spends: the local cache read leniently,
 // merged and written back atomically, a step's slowest files named, and work ordered longest-first.
 
-// A cache only ever orders work and names what was slow — never which files run or what a step
-// answers — so a missing, stale or broken one costs seconds, never a verdict.
+// A cache only orders work, names what was slow and sizes a suite step's deadline — never which
+// files run or what a step answers. A missing, stale or thin one costs seconds and leaves the
+// deadline on the file count (`verify-suite-deadline.ts`), never a verdict.
 
 // why: Bun has no mkdir or rename; the cache is written to a temp name and renamed into place.
 import { mkdir, rename, rm } from 'node:fs/promises';

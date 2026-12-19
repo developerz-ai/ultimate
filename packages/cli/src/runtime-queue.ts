@@ -11,8 +11,9 @@ import {
   postgresMeterStore,
   requestDeadlineMs,
 } from '@ultimat3/action';
-import { logger, renderThrowable } from '@ultimat3/core';
-import type { PgliteClient, PostgresClient } from '@ultimat3/db';
+import type { AppConfig } from '@ultimat3/core';
+import { logger, renderThrowable, resolveRole } from '@ultimat3/core';
+import type { PgliteClient, PoolProfile, PostgresClient } from '@ultimat3/db';
 import {
   baseClient,
   currentTx,
@@ -40,7 +41,7 @@ import { applyLockedSchema, ensureSchema } from './framework-schema-apply';
 import { appExtensions } from './migration-extensions';
 import type { DevServices } from './runtime-bindings';
 import { databaseSslOf, withRequiredTls } from './runtime-database-ssl';
-import { installJobsRetry } from './runtime-jobs';
+import { installJobsRetry } from './runtime-jobs-retry';
 import type { RuntimeOverrides } from './runtime-overrides';
 import { QUEUE_PORT_BINDINGS } from './runtime-port-bindings-queue';
 import { installPorts, type PortRelease, suppliedOr } from './runtime-ports';
@@ -48,6 +49,21 @@ import { attachReplica, type ReplicaEnv, replicaUrlFor } from './runtime-replica
 
 /** Both embedded and external clients boot lazily and close explicitly. */
 export type DevDbClient = PgliteClient | PostgresClient;
+
+/**
+ * The worker's pool from its job slots, read where the config is: sized beside them it was 4 = 4
+ * in production, and every busy slot starved the worker's own announce (#101). `undefined` for
+ * every other role — `startDb`'s own `DATABASE_POOL_MAX` profile — and the sizing module is
+ * imported only past the role check: `ROLE=migrate` boots this file too and sizes no worker
+ * (axiom 6), as `runtime-jobs-retry.ts` already holds.
+ */
+export async function workerBootPool(
+  env: ReplicaEnv,
+  config: AppConfig | undefined,
+): Promise<Partial<PoolProfile> | undefined> {
+  if (resolveRole({ env }) !== 'worker') return undefined;
+  return (await import('./runtime-queue-pool')).bootPoolProfile(env, config);
+}
 
 /** The primary this boot owns, plus the standby pool it opened — `stop()` closes both. */
 interface StartedDb {
@@ -107,6 +123,11 @@ export function startDb(
   ssl: boolean,
   // A seam for the one failure after the primary exists: the standby refused at construction.
   attach: typeof attachReplica = attachReplica,
+  /**
+   * What the pool layers over its role's profile. `DATABASE_POOL_MAX` from the env the boot was
+   * HANDED unless the caller sized it: `startQueue` passes `bootPoolProfile` (a worker's slots + 3).
+   */
+  pool?: Partial<PoolProfile>,
 ): StartedDb {
   const binding = services.db;
   // The primary and the standby alike, and never over a mode the URL states (`withRequiredTls`).
@@ -116,7 +137,7 @@ export function startDb(
   // without this the operator's cap reached no booted process and every role ran its
   // `POOL_PROFILES` default (web 20, sync 10, worker 8): a fleet sized to fit a role's
   // `CONNECTION LIMIT` was refused `53300` on its first roll.
-  const profile = poolMaxFromEnv(env);
+  const profile = pool ?? poolMaxFromEnv(env);
   const client =
     binding.mode === 'embedded'
       ? // `pgliteDataDir` is `@ultimat3/db`'s own reader of the `pglite://` form; a second parser
@@ -362,8 +383,16 @@ export async function startQueue(
   // Here, the boot EVERY entry point shares, and not in `startServices` alone: `x tasks run`,
   // `x jobs` and `x db backfill` boot only this, and a row they enqueued was stamped with the
   // framework's `max_attempts` while the worker retried by the app's (`jobs.maxAttempts`).
-  installJobsRetry(await loadAppConfig(services.root));
-  const { client: db, replica } = startDb(services, env, await databaseSslOf(services));
+  const config = await loadAppConfig(services.root);
+  installJobsRetry(config);
+  const pool = await workerBootPool(env, config);
+  const { client: db, replica } = startDb(
+    services,
+    env,
+    await databaseSslOf(services),
+    attachReplica,
+    pool,
+  );
   try {
     // Pay the Postgres boot here, so the first request is not the slow one and a broken database
     // fails at boot rather than on some later query.

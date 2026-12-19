@@ -1042,6 +1042,19 @@ the search mirror and the `entity.bulk` report are the same.
 | `defineDriver` store | with `updateChecked` on an unversioned entity: the won compare-and-set names exactly the rows written, read back by key (a raced row is re-judged, one that left the filter is not answered). Otherwise refuses before writing: the store reports only a count, not the rows it wrote — use `.where(filter).updateAll(patch)`, or implement `updateChecked` ("Custom drivers") |
 | `Repo` without it | optional on the contract: the call is `X_INVARIANT_VIOLATED` with nothing written |
 
+`increment(n)` is the atomic counter patch: `where({ id }).updateAll({ failures: increment(1) })` is
+`"failures" = "failures" + $1` on Postgres, the step resolved against the row it lands on in memory,
+and a per-row write conditioned on the counter as read on a `defineDriver` store. The reset is a plain
+value (`{ failures: 0 }`).
+
+| `increment(n)` | |
+|---|---|
+| Taken by | `updateAll`, `update(id, patch)`, `updateWhereReturning` (`RowUpdate<Row>`). Never a filter, `insert`, `upsertAll` or `updateMany`: a type error (`patch-increment-type-pins.ts`), and `X_INVARIANT_VIOLATED` at runtime |
+| Column | a NOT NULL `integer()`, not a key or the tenant — `X_INVARIANT_VIOLATED` from `$parsePatch` otherwise. Nullable is excluded: `NULL + n` is NULL |
+| Step | a whole number in int4, negative counts down. Only a value `increment()` minted is one: `{ by: 1 }` is a value |
+| Guards | tenancy, soft delete, invariants on the moved row, the version column bump; past int4 `X_DB_STATEMENT_FAILED` (`22003`) on every driver |
+| Proof | `entityDriverConformance`'s `INCREMENT_CHECKS` on every driver an app writes; `patch-increment-fixture.ts` on memory, Postgres (24 concurrent increments land as 24; row security framing) and a `defineDriver` store (a write raced between read and write re-reads) |
+
 | Bulk insert | Resolves | Statement |
 |---|---|---|
 | `insertAll(rows)` · `upsertAll(rows, args)` | the rows as stored | `insert … returning *` |

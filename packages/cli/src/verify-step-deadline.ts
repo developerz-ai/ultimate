@@ -4,6 +4,7 @@
 
 import { TEST_TYPES } from '@ultimat3/testing';
 import type { VerifyStepName } from './verify-step';
+import type { SuiteDeadline } from './verify-suite-deadline';
 
 /** The `x.verify.json` key: `{ "stepTimeoutMs": { "unit": 900000 } }`. */
 export const STEP_TIMEOUT_FIELD = 'stepTimeoutMs';
@@ -21,6 +22,12 @@ export const CHECK_STEP_TIMEOUT_MS = 300_000;
  */
 export const SUITE_STEP_TIMEOUT_MS = 480_000;
 
+/**
+ * The most a suite's own number may reach (`verify-suite-deadline.ts` sizes it by the suite): past
+ * 45 minutes a CI job is gone, and a hang is the likelier reading than a suite that large.
+ */
+export const SUITE_DEADLINE_CEILING_MS = 45 * 60_000;
+
 const SUITE_STEPS: readonly string[] = TEST_TYPES;
 
 export const defaultStepTimeoutMs = (step: string): number =>
@@ -31,7 +38,8 @@ export type StepTimeouts = Readonly<Partial<Record<VerifyStepName, number>>>;
 /**
  * The deadline a step runs under, and the numbers it came from so the finding past it can say
  * which: `declaredMs` as written (the step class's, or `x.verify.json`'s), `pace` when that was
- * stretched to this machine (`verify-pace.ts`), `capped` when the result passed `MAX_DEADLINE_MS`.
+ * stretched to this machine (`verify-pace.ts`), `capped` when the result passed `MAX_DEADLINE_MS` (a
+ * suite sized by its files: `SUITE_DEADLINE_CEILING_MS`).
  */
 export type StepDeadline = {
   readonly ms: number;
@@ -66,17 +74,22 @@ export const stepDeadline = (
   step: VerifyStepName,
   overrides: readonly (StepTimeouts | undefined)[],
   factor: number,
+  suite?: SuiteDeadline,
 ): StepDeadline => {
   const named = overrides.find((table) => table !== undefined && Object.hasOwn(table, step));
-  const declaredMs = named?.[step] ?? defaultStepTimeoutMs(step);
-  const measured = Number.isFinite(factor) && factor > 1 ? factor : 1;
+  // A suite sized by its own files (`verify-suite-deadline.ts`) replaces the class number; a
+  // number someone wrote still wins. Timings measured HERE are this machine's pace already.
+  const sized = named === undefined && SUITE_STEPS.includes(step) ? suite : undefined;
+  const declaredMs = named?.[step] ?? sized?.ms ?? defaultStepTimeoutMs(step);
+  const measured = Number.isFinite(factor) && factor > 1 && sized?.measured !== true ? factor : 1;
   const pace = Math.min(measured, MAX_PACE_FACTOR);
   const paced = pace === 1 ? declaredMs : Math.round(declaredMs * pace);
+  const ceiling = sized === undefined ? MAX_DEADLINE_MS : SUITE_DEADLINE_CEILING_MS;
   return {
-    ms: Math.min(paced, MAX_DEADLINE_MS),
+    ms: Math.min(paced, ceiling),
     declaredMs,
     ...(pace === 1 ? {} : { pace }),
-    ...(paced > MAX_DEADLINE_MS ? { capped: true as const } : {}),
+    ...(paced > ceiling ? { capped: true as const } : {}),
   };
 };
 

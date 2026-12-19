@@ -78,6 +78,11 @@ export interface SuperviseInput {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The container's pool, split across the children (`childShare`). */
   readonly pool: number;
+  /**
+   * Each child's own pool, by index, when the boot sized them (`childPools`: a worker's slots + its
+   * reserve each). Absent: the even `childShare` of `pool`.
+   */
+  readonly childPools?: readonly number[] | undefined;
   /** A child's drain bound until it reports its own (`ready`/`draining`). */
   readonly budgetMs: number;
   readonly spawn?: SpawnChild;
@@ -330,7 +335,9 @@ export function supervise(input: SuperviseInput): Supervisor {
       env: {
         ...input.env,
         [CHILD_ENV]: `${String(slot.index)}/${String(input.count)}`,
-        [POOL_MAX_ENV]: String(childShare(input.pool, slot.index, input.count)),
+        [POOL_MAX_ENV]: String(
+          input.childPools?.[slot.index] ?? childShare(input.pool, slot.index, input.count),
+        ),
       },
       onMessage: (message) => onMessage(slot, message),
     });

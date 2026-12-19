@@ -163,7 +163,7 @@ describe('unit · what loadApp deliberately does not import', () => {
   // `absolute.includes('.test.')` — so manifest, db gen, policy and i18n all checked nothing.
   test('a root path CONTAINING .test. still loads the app', async () => {
     const dir = tempRoot('x-app-load-my.test.app-');
-    await Bun.write(join(dir, 'app.config.ts'), 'export default {};\n');
+    await Bun.write(join(dir, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
     await Bun.write(join(dir, 'apps/web/shared/format.ts'), 'export const x = 1;\n');
     await Bun.write(join(dir, 'apps/web/shared/format.test.ts'), 'export const y = 2;\n');
 
@@ -178,7 +178,7 @@ describe('unit · what loadApp deliberately does not import', () => {
   // run alone (`bun test packages/cli`, CI's `packages` job), or the other way round.
   test('an app with an app.config.ts that loads nothing is X_APP_EMPTY, never an empty green', async () => {
     const dir = tempRoot('x-app-load-empty-');
-    await Bun.write(join(dir, 'app.config.ts'), 'export default {};\n');
+    await Bun.write(join(dir, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
     const probe = `const { loadApp } = await import(${JSON.stringify(`${import.meta.dir}/app-load.ts`)});
 const app = await loadApp(${JSON.stringify(dir)});
 console.log(JSON.stringify(app.findings.map((finding) => finding.code)));`;

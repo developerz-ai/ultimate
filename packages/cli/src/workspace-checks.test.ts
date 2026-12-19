@@ -22,6 +22,7 @@ import {
   PACKAGE_FILES,
   publishesTestsFinding,
   TEST_EXCLUSION,
+  tooLongFinding,
   workspaceDirOf,
   workspacePackages,
 } from './workspace-checks';
@@ -65,6 +66,15 @@ describe('unit · the file-size ceiling', () => {
     expect(paths).toContain('packages/long/src/index.ts');
     expect(paths).not.toContain('packages/short/src/index.ts');
     expect(findings.every((finding) => finding.code === 'X_FILE_TOO_LONG')).toBe(true);
+  });
+
+  test('the fix quotes a path with a space, so wc counts the one file', () => {
+    expect(tooLongFinding('packages/foo/src/long name.ts', 501).fix).toStartWith(
+      "wc -l 'packages/foo/src/long name.ts'   #",
+    );
+    expect(tooLongFinding('packages/foo/src/a.ts', 501).fix).toStartWith(
+      'wc -l packages/foo/src/a.ts   #',
+    );
   });
 
   // The ceiling is 500, so it has to be 500 — off by one it enforces 499 and every count it

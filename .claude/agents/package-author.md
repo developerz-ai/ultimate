@@ -72,9 +72,16 @@ substring filter that also runs the tracked apps' same-named packages). **Do not
 when otherwise done (it queues for the checkout's one compiler); the first two are shared state and
 the coordinator owns them.
 
+A third-party type release can red every fresh scaffold (`@types/bun` 1.5.0): `x new` pins it
+exactly (`BUN_TYPES_VERSION`), and framework source compiles under both the pin and the latest.
+
 No git writes — reads only. Never commit.
 
 ## Output
+
+**Write as you go**: each result to the file your brief names (or `node_modules/.cache/<run>/`)
+the moment it is confirmed, never only in this final message. A worker that stalls with nothing
+written leaves nothing salvageable.
 
 Your final message IS the report:
 

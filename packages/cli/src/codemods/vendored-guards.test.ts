@@ -116,6 +116,30 @@ describe('unit · codemod vendored-guards', () => {
     expect(result.skipped[0]?.diff).toContain('+// my case');
   });
 
+  test("the app's allow rows ride through a rewrite of guards/shipped.json", async () => {
+    // The second row states no reason: the gate refuses it, and the rewrite must not drop it.
+    const allow = {
+      'raw-colour': [
+        { glob: 'apps/web/site/brand.scss', why: 'the brand sheet' },
+        { glob: 'apps/web/site/legacy.scss' },
+      ],
+    };
+    const edited = rule('raw-fetch').replace(
+      "const CODE = 'X_RAW_FETCH';",
+      "const CODE = 'X_VENDOR_CALL';",
+    );
+    const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: JSON.stringify({ severity: {}, allow }),
+      'guards/raw-fetch.ts': edited,
+    });
+    const result = await codemod.run(app);
+    expect(result.changed).toContain(SHIPPED_GUARD_CONFIG);
+    expect(JSON.parse(app.files[SHIPPED_GUARD_CONFIG] ?? '')).toEqual({
+      severity: { 'raw-fetch': 'off' },
+      allow,
+    });
+  });
+
   test('a second run changes nothing, and an existing row is never overwritten', async () => {
     const app = memoryCodemodApp({
       ...vendoredTree(),

@@ -200,6 +200,8 @@ export interface StepOutcome {
   readonly measured?: CoverageNumbers;
   /** Set by `withTestServices` (`verify-live.ts`): whether the step's database answered. */
   readonly services?: TestServicesState;
+  /** `boundaries` only: guard findings `guards/shipped.json`'s allow rows excused (`guards.ts`). */
+  readonly allowed?: number;
 }
 
 /** The two percentages a judged run measured, and the source files they are over. */

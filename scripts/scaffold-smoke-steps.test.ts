@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import {
+  APP_STEPS,
   excusedSteps,
   ranACheck,
   ranSteps,
@@ -84,5 +85,12 @@ describe('unit · scaffold smoke · every step ran a check', () => {
     expect(ranSummary({ dir: DIR, steps, declared, excused: ['roadmap'] })).toBe(
       '2 of 4 steps ran a check, excused: roadmap',
     );
+  });
+});
+
+describe('unit · scaffold-smoke-steps holds an app to the steps an app can run', () => {
+  test('roadmap is framework-only: never owed a check or a why by a scaffold', () => {
+    expect(APP_STEPS).not.toContain('roadmap');
+    expect(APP_STEPS).toContain('unit');
   });
 });

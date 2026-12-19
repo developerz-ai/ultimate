@@ -7,7 +7,7 @@
 import { resolve } from 'node:path';
 import { renderThrowable, UltimateError } from '@ultimat3/core';
 import { compileStylesheet, loadStylesheet, registeredStylesheets } from '@ultimat3/render/server';
-import type { BunPlugin } from 'bun';
+import type { BunPlugin, OnLoadArgs } from 'bun';
 import { IslandBuildFailedError } from './errors';
 
 /**
@@ -77,7 +77,7 @@ export function islandStylesPlugin(): IslandStyles {
     name: 'ultimate-island-styles',
     dependenciesOf: (sheets) => [...new Set(sheets.flatMap((one) => partials.get(one) ?? []))],
     setup(build): void {
-      build.onLoad({ filter: STYLESHEET }, async ({ path }) => {
+      build.onLoad({ filter: STYLESHEET }, async ({ path }: OnLoadArgs) => {
         let contents = compiled.get(path);
         if (contents === undefined) {
           contents = load(path);

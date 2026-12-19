@@ -5,6 +5,7 @@
 import { invariantViolated } from './errors';
 import { assertInstantsCross } from './instant-range';
 import { holdsJsonNull } from './json-null';
+import { assertIncrementable, isIncrement } from './patch-increment';
 import { copyRow } from './sealed';
 import type { AnyColumn } from './types';
 
@@ -26,6 +27,11 @@ export const parseEntityPatch = <Patch>(
     const column = Object.hasOwn(columns, property) ? columns[property] : undefined;
     const value: unknown = descriptor.get === undefined ? descriptor.value : descriptor.get();
     if (column === undefined || value === undefined) continue;
+    // `increment(n)` stays itself for the store to resolve; only where it may land is judged here.
+    if (isIncrement(value)) {
+      assertIncrementable(name, property, column.$meta);
+      continue;
+    }
     // A NOT NULL `jsonb` column's `null` is the JSON value, judged by its schema below.
     if (value === null && !holdsJsonNull(column.$meta)) {
       if (column.$meta.notNull) {

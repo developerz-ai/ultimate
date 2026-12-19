@@ -113,6 +113,8 @@ export interface CacheTiersOptions {
    * is the in-process bus (`selectCacheBus`). Default `@ultimat3/cache`'s `redisPubSubAt`.
    */
   readonly redisPubSub?: ((url: string) => InvalidationBus) | undefined;
+  /** `config.name`: the Redis invalidation channel's namespace (`selectCacheBus`). */
+  readonly app?: string | undefined;
 }
 
 /**
@@ -278,16 +280,19 @@ export function startCacheTiers(options: CacheTiersOptions): () => Promise<void>
   // A supplied rung is used as handed over; the last of one name wins, as `registerTier` would.
   const supplied = new Map((options.supplied ?? []).map((tier) => [tier.name, tier] as const));
   const built = options.tiers.map((name) => supplied.get(name) ?? buildTier(name, options));
-  for (const tier of built) registerTier(tier);
-  warnUnnamed(options);
-  warnDefaultRedis(built, options.env);
   // NATS (or a supplied transport) when it crosses processes; Redis pub/sub when the transport is
-  // the in-process bus and REDIS_URL is set; else in-process. One rule, one boot line.
+  // the in-process bus and REDIS_URL is set; else in-process. One rule, one boot line. Selected
+  // before any rung is registered: a misspelt `NATS_LEGACY_SUBJECTS` refuses here, and a refusal
+  // after `registerTier` left the rungs installed with no release to drop them.
   const selected = selectCacheBus({
     env: options.env,
     transport: options.transport,
     redisPubSub: options.redisPubSub,
+    app: options.app,
   });
+  for (const tier of built) registerTier(tier);
+  warnUnnamed(options);
+  warnDefaultRedis(built, options.env);
   logCacheBus(selected);
   const bus = selected.bus;
 

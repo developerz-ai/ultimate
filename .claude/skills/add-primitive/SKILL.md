@@ -37,7 +37,7 @@ Full walkthrough with commands: `docs/architecture/15-adding-a-feature.md`.
 - An `action` without a `policy` fails at registration (`X_ACTION_POLICY_MISSING`; a query: `X_QUERY_POLICY_MISSING`). Add the policy first.
 - A `job` without an `idempotencyKey` won't typecheck. It's required on purpose.
 - A `route` without a coherent `offline` strategy is refused (`X_ROUTE_OFFLINE_MISSING`).
-- A `task` without an explicit `tz` is a bug — a cron in an ambiguous zone drifts across DST.
+- A `task` without a `tz` won't typecheck, and an empty one is refused at declaration — a cron in an ambiguous zone drifts across DST.
 - A route without `meta` is refused (`X_ROUTE_META_MISSING`); a `site/` page without a description fails the `seo` step (`X_SEO_META_MISSING`).
 - Any new user-facing string needs a key in **every** shipped locale.
 

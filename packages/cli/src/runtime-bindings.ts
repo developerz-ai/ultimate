@@ -6,7 +6,7 @@
 // exist as a directory before a driver opens it. Bun ships no path API either.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderThrowable } from '@ultimat3/core';
+import { renderThrowable, tryResolveEnvironment } from '@ultimat3/core';
 import { StorageUnwritableError } from './errors';
 import { safeUrlLabel } from './safe-url-label';
 
@@ -60,6 +60,24 @@ const s3EndpointOf = (env: Env): string | undefined => nonEmpty(env['S3_ENDPOINT
 export const storageIsExternal = (env: Env): boolean => s3EndpointOf(env) !== undefined;
 
 /**
+ * The run folder `@ultimat3/testing`'s preload claims and removes after the run's last file
+ * (`storage-test-root.ts`). Spelled here, not imported: this module boots every production role,
+ * which must never load the test package. `runtime-bindings.test.ts` holds the two spellings equal.
+ */
+export const TEST_STORAGE_ROOT_ENV = 'ULTIMATE_TEST_STORAGE_ROOT';
+
+/**
+ * The built-in disk's directory: the test run's own folder in a test process that has one, so its
+ * uploads leave with the run — one adopter's `.x`-style shared disk held 14 GB of test bytes.
+ */
+const embeddedStorageDir = (env: Env, stateDir: string): string => {
+  const runRoot = nonEmpty(env[TEST_STORAGE_ROOT_ENV]);
+  return runRoot !== undefined && tryResolveEnvironment({ env }) === 'test'
+    ? runRoot
+    : join(stateDir, 'storage');
+};
+
+/**
  * `.x/`, coded. A read-only root filesystem (the chart's `readOnlyRootFilesystem: true`) with
  * `DATABASE_URL` set and no `S3_ENDPOINT` threw a bare `EROFS`/`EACCES` here — every role,
  * `ROLE=migrate` included — before `startStorage`'s own coded refusal of the same disk could run.
@@ -86,11 +104,14 @@ export function resolveServices(root: string, env: Env): DevServices {
   const stateDir = nonEmpty(env['ULTIMATE_STATE_DIR']) ?? join(root, '.x');
   const databaseUrl = nonEmpty(env['DATABASE_URL']);
   const s3Endpoint = s3EndpointOf(env);
-  // Created only when something will actually live in it: the embedded database and the local disk
-  // do, in-process events never touch the disk. A container whose bindings are external runs
-  // non-root over a read-only app directory, and a mkdir there is an EACCES at boot for a directory
-  // that would have stayed empty — which an unset NATS_URL alone used to trigger.
-  if (databaseUrl === undefined || s3Endpoint === undefined) makeStateDir(stateDir);
+  // Created only when something will actually live in it: the embedded database and a local disk
+  // under it do; in-process events, and a test run's own storage root, never touch it. A container
+  // whose bindings are external runs non-root over a read-only app directory, and a mkdir there is
+  // an EACCES at boot for a directory that would have stayed empty — which an unset NATS_URL alone
+  // used to trigger.
+  const storageDir = embeddedStorageDir(env, stateDir);
+  const diskInState = s3Endpoint === undefined && storageDir === join(stateDir, 'storage');
+  if (databaseUrl === undefined || diskInState) makeStateDir(stateDir);
   return {
     root,
     stateDir,
@@ -109,7 +130,7 @@ export function resolveServices(root: string, env: Env): DevServices {
         ? {
             name: 'storage',
             mode: 'embedded',
-            url: embeddedLocation('file', join(stateDir, 'storage')),
+            url: embeddedLocation('file', storageDir),
             detail: 'local directory — set S3_ENDPOINT to use S3',
           }
         : { name: 'storage', mode: 'external', url: s3Endpoint, detail: 'S3_ENDPOINT' },

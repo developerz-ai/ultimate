@@ -73,6 +73,14 @@ export interface AgentDef<
    */
   readonly model?: AgentModel<TInput>;
   /**
+   * The ids every run of this agent may be on — the ceiling a per-run `model()` picks inside.
+   * Checked after the run's model is resolved (its pick, or the prompt's or gateway's it fell
+   * through to): one outside the set is `X_AI_REQUEST_INVALID` before anything is loaded. An empty
+   * set, or a fixed `model` or a `fallbackModels` id it leaves out, fails the declaration. Unset:
+   * any registered id.
+   */
+  readonly models?: readonly ModelId[];
+  /**
    * Tried in order, per turn, when the run's model fails with a declared class
    * (`MODEL_FALLBACK_ON`) — never on a 400, a refusal or a budget. Each attempt is reserved and
    * billed. The handle stays bound to the run's model; `onTurn` names the model that answered.

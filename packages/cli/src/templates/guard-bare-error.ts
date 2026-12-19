@@ -60,7 +60,7 @@ export function bareThrows(files: readonly SourceFile[]): readonly Finding[] {
         code: CODE,
         cause: \`\${file.path}:\${line} throws a bare \${thrown} — it reaches its reader as a stack trace with no code, no cause and nothing to run\`,
         fix: \`declare the failure in \${file.path} with defineError({ code, title, status, cause, fix }) from @ultimat3/core/page — an X_SCREAMING_SNAKE code and a fix naming a command — and throw its class, then: x verify --only boundaries\`,
-        at: file.path,
+        at: \`\${file.path}:\${line}\`,
       });
     }
   }

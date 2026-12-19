@@ -118,7 +118,7 @@ export function unzonedDates(files: readonly SourceFile[]): readonly Finding[] {
             : bare
               ? \`in \${file.path}: a Date → pass an explicit IANA zone, at.toLocaleString(locale, { timeZone: 'UTC' }); a NUMBER → new Intl.NumberFormat(locale).format(n) instead — then: x verify --only boundaries\`
               : \`pass an explicit IANA zone in \${file.path} — toLocaleDateString(locale, { timeZone: 'UTC' }) — then: x verify --only boundaries\`,
-        at: file.path,
+        at: \`\${file.path}:\${line}\`,
       });
     }
   }

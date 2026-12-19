@@ -81,8 +81,11 @@ export function useMigratedDatabase(): void {
 | a `.x` below the app root (written beside the code by a process started in a source folder, before 27.3.0) | removed | removed |
 | a probe database whose process is dead, with no connection, older than 10 min (`TEST_DATABASE_URL` set) | dropped | dropped |
 | `.x/pgdata` (the dev database), `.x/storage`, the build output | never touched | never touched |
+| `.x/test-storage/run-<pid>` — the test run's disk (`As of 2026-12`) | removed after the run's last file; a killed run's folder is swept by the next run | — |
 
-Every `.x` path a framework module writes resolves from the APP ROOT (`appStatePath` in `@ultimat3/core`), whichever folder the process started in. A temp directory a framework test makes is removed by the file that made it; `scripts/temp-dir-cleanup.test.ts` refuses one that is not.
+**A test run's uploads leave with it** (`As of 2026-12`). The preload claims `.x/test-storage/run-<pid>` and publishes it as `ULTIMATE_TEST_STORAGE_ROOT`; the built-in disk (no `S3_ENDPOINT`, no `defineStorage()`) writes there under `ULTIMATE_ENV=test` by itself. An app's own local disk points at it too: `localDriver({ root: Bun.env.ULTIMATE_TEST_STORAGE_ROOT ?? '.storage' })`. Before, tests wrote to a shared folder nothing removed — one adopter held 14 GB.
+
+Every `.x` path a framework module writes resolves from the APP ROOT (`appStatePath` in `@ultimat3/core`): the nearest `app.config.ts` above the folder the process started in, the test-storage folder included. With none above it — a package's own suite outside any app — that folder itself. A temp directory a framework test makes is removed by the file that made it; `scripts/temp-dir-cleanup.test.ts` refuses one that is not.
 
 ## Determinism
 
@@ -175,8 +178,22 @@ Locale and zone are declared per test when the behavior under test depends on th
 
 **Each helper takes `{ timeoutMs }`** — `unitTest(name, body, { timeoutMs: 30_000 })`, the same
 on `contractTest`, `liveTest`, `jobTest`, `e2eTest` and `test`, and a key of `evalTest`'s options.
-Handed to `bun:test` at this machine's pace; absent is Bun's 5 s default, paced the same way. Never `test(testName('unit', …), body, 30_000)`
+Handed to `bun:test` at this machine's pace; absent is the FILE's default, paced the same way. Never `test(testName('unit', …), body, 30_000)`
 to buy a deadline.
+
+**A file that reaches a database runs under 20 s; a pure unit under Bun's 5 s** (`As of 2026-12`).
+The preload sets it as each file loads (`preload-timeout.ts`): any one signal makes a database file —
+an import with a `db` segment (`@ultimat3/db`, `@<app>/db/testing`, `../db/client`), a database or
+app helper (`testApp`, `describeApp`, `startE2eApp`, `e2eTest`, `liveTest`, `jobTest`, `seedGraph`,
+`reusableDatabase`, `setDbClient`, …), or the `seed` fixture. 20 s × `ULTIMATE_TEST_PACE`, never
+below `--timeout`; the file's own `setDefaultTimeout` still wins. Delete a preload-level
+`setDefaultTimeout(20_000)`: Bun applies one made in a preload to the first file only (1.4.5), so it
+covered one file per worker.
+
+Windows: neither `/proc` nor `ps` is readable, so the preload cannot tell whether `--timeout` was
+given and sets nothing (`cliTimeoutMs` answers `null`): a database file runs under Bun's own
+deadline — 5 s, or the `--timeout` passed. Pass `--timeout 20000`, or `setDefaultTimeout` in the
+database file itself.
 
 **`unitTest`, `contractTest`, `liveTest` and `jobTest` take [the fixture bag](#the-fixture-bag)**,
 exactly as `test` does: `unitTest('…', async ({ runJobs, clock }) => …)`. A body that destructures

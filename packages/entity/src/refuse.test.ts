@@ -24,6 +24,7 @@ import { arrayOf, bigint, bytes, date, decimal, json } from './columns-data';
 import { entity } from './entity';
 import { iff, invariantColumns } from './expr';
 import { allOf } from './expr-connectives';
+import { increment } from './patch-increment';
 import { clearRegistry } from './registry';
 
 afterAll(() => {
@@ -75,6 +76,7 @@ const SITES: readonly (readonly [string, () => unknown])[] = [
   ['text past max', () => text({ max: 3 }).$parse('abcdef')],
   ['text NUL character', () => text().$parse('a\u0000b')],
   ['integer value', () => integer().$parse(1.5)],
+  ['increment step', () => increment(1.5)],
   ['boolean value', () => boolean().$parse('yes')],
   ['timestamp value', () => timestamp().$parse('nope')],
   // Refused where a row is WRITTEN (`instant-range.ts`), never where one is read.

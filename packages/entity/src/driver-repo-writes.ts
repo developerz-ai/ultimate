@@ -30,6 +30,7 @@ import {
 } from './invariants';
 import { judgedRules } from './judged-write';
 import { mergedRow } from './memory-update';
+import { incrementedColumns, type RowUpdate } from './patch-increment';
 import { idPlan, namedColumns, singleKeyOf } from './plan';
 import type { FilteredWriteOptions, Repo, RepoOptions, Tx } from './repo';
 import { rowKey } from './row-key';
@@ -124,7 +125,12 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     options: RepoOptions | undefined,
     cas = false,
     rules: readonly Invariant<Row>[] = entity.$invariants,
-  ): Promise<{ readonly written: number; readonly found: readonly Row[] | undefined }> => {
+  ): Promise<{
+    readonly written: number;
+    readonly found: readonly Row[] | undefined;
+    /** What each won per-row write stored, in `found`'s order; only the per-row path knows. */
+    readonly results?: readonly Row[];
+  }> => {
     const tx = scope.txOf(op, options);
     // Nothing to judge: no read-back and no cap — one store call, as Postgres sends one statement.
     // The patch's tenant was judged by the caller; a soft-delete stamp names none.
@@ -133,11 +139,14 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     );
     const sink = writtenRowsSink();
     const { advance, narrowed } = shapeOf(patch);
-    // A declared version lock is per row (`v = stored + 1`), which one store patch cannot say: the
-    // judged path below, one write per row (`driver-versioned-write.ts`).
-    const lock = versionOf(entity);
+    // A declared version lock is per row (`v = stored + 1`), and so is `increment(n)` (`c = stored
+    // + n`), which one store patch cannot say: the judged path below, one write per row conditioned
+    // on the compared columns as read (`driver-versioned-write.ts`). The version alone suffices
+    // where declared: every write moves it.
+    const version = versionOf(entity);
+    const lock = version === null ? incrementedColumns(patch) : [version];
     const nothingToJudge = rules.length === 0 && !movesReference;
-    if (nothingToJudge && lock === null && !(cas && raw.updateChecked !== undefined)) {
+    if (nothingToJudge && lock.length === 0 && !(cas && raw.updateChecked !== undefined)) {
       // The search mirror asked for the rows: read them first, as the judged path does. Past the
       // judged bound they are not handed over — the mirror logs the write it could not name.
       const before =
@@ -155,7 +164,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
       return { written, found: undefined };
     }
     // Unversioned: the judge and the write are one compare-and-set when the store offers it.
-    if (lock === null) {
+    if (lock.length === 0) {
       const checked = await checkedUpdate(scope, {
         op,
         plan,
@@ -188,6 +197,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     await references(results);
     // The row each won write was conditioned on: what `updateMany`'s rollback restores.
     const won: Row[] = [];
+    const stored: Row[] = [];
     const written = await versionedWrites(scope, {
       op,
       plan,
@@ -199,11 +209,36 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
       narrowed,
       tx,
       references,
-      wrote: (row) => won.push(row),
+      wrote: (row, result) => {
+        won.push(row);
+        stored.push(result);
+      },
+    }).catch(async (error: unknown) => {
+      // One store call per row, so a refusal part way leaves the rows before it written: written
+      // back, as Postgres's one statement leaves none, so a re-run counts each row once.
+      const moved = won.map((row, at) => ({ stored: row, result: stored[at] as Row, patch }));
+      throw await rolledBack(op, moved, options, tx, error);
     });
     if (sink !== undefined) sink(await writtenBack(op, plan, found, tx));
-    return { written, found: won };
+    return { written, found: won, results: stored };
   };
+  /**
+   * The error a per-row write refused part way rethrows, once the rows it wrote are written back:
+   * itself, or torn when another writer moved one first. Addressed by the full primary key.
+   */
+  const rolledBack = async (
+    op: string,
+    moved: readonly MovedRow<Row>[],
+    options: RepoOptions | undefined,
+    tx: Tx | undefined,
+    error: unknown,
+  ): Promise<unknown> => {
+    if (moved.length === 0) return error;
+    const keys = entity.$primaryKey;
+    const kept = await restoreMoved(scope, moved, { op, keys, options, tx });
+    return kept.length > 0 ? tornBatch(op, entity.$table, kept, error) : error;
+  };
+
   /** A filtered write: judged by the rules its patch can move. */
   const patched = async (
     op: string,
@@ -227,7 +262,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
   const updated = async (
     op: 'updateWhere',
     filter: RowPatch<Row>,
-    given: RowPatch<Row>,
+    given: RowUpdate<Row>,
     options: FilteredWriteOptions | undefined,
   ): Promise<number> => {
     refuseAbandoned();
@@ -245,7 +280,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
    */
   const returning = async (
     filter: RowPatch<Row>,
-    given: RowPatch<Row>,
+    given: RowUpdate<Row>,
     options: FilteredWriteOptions | undefined,
   ): Promise<readonly Row[]> => {
     refuseAbandoned();
@@ -256,6 +291,13 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
     const tx = scope.txOf(op, options);
     const bound = (matched: number) => returnedBound(entity.$name, matched);
     const rules = judgedRules(entity, patch);
+    // `increment(n)` is per row: the per-row path, whose results are what each won write stored.
+    if (incrementedColumns(patch).length > 0) {
+      bound(await raw.count({ plan, tx }));
+      const { results = [] } = await patchedRows(op, plan, patch, options, false, rules);
+      // The search mirror was already handed these rows by the per-row path.
+      return shapeOf(patch).advance === undefined ? results : writtenBack(op, plan, results, tx);
+    }
     const write = { op, plan, patch, ...shapeOf(patch), tx, references, bound, rules };
     const { written, found } = await checkedUpdate(scope, write);
     if (written === 0) return [];
@@ -399,9 +441,9 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
           written += count;
         }
       } catch (error) {
-        const rollback = { op, key: plan.key, properties: plan.properties, options, tx };
+        const rollback = { op, keys: [plan.key], options, tx };
         const kept = await restoreMoved(scope, moved, rollback);
-        if (kept.length > 0) throw tornBatch(entity.$table, kept, error);
+        if (kept.length > 0) throw tornBatch(op, entity.$table, kept, error);
         throw error;
       }
       return written;

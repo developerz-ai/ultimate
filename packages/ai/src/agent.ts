@@ -35,6 +35,7 @@ import type { AgentDef } from './agent-def';
 import { AgentTranscriptInvalidError } from './agent-errors';
 import { registerAgentFact } from './agent-facts';
 import { runDeadline, toolLoopGuard } from './agent-guards';
+import { screenModels } from './agent-models';
 import type { Adapted, PerRun } from './agent-per-run';
 import { project, resolvePerRun } from './agent-per-run';
 import { assertRunCost } from './agent-run-limits';
@@ -99,6 +100,7 @@ export function agent<
   // a gate on a typo. An action beside this one may have no name yet, and its registry answers it.
   noteToolNames(def.tools.map((tool) => tool.name).filter((name) => name !== ''));
   const bounds = screenBounds(def);
+  screenModels(def);
   // What every run is held under; a run's `limits()` may only lower it (`narrowCeilings`).
   const declared = { bounds, deadlineMs: def.deadlineMs, budget: def.budget };
   // This declaration's identity for `.run()` / `.continue()` sessions (`claimAgentSession`).

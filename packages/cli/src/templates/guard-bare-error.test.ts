@@ -57,4 +57,9 @@ describe('unit · shipped guard · bare-error', () => {
       expect(await findingsFor(statement)).toEqual([]);
     }
   });
+
+  test('the finding is anchored at the line, so an allow row can match it', async () => {
+    const findings = await findingsFor("throw new Error('gone');");
+    expect(findings.map((finding) => finding.at)).toEqual([`${REPO}:2`]);
+  });
 });

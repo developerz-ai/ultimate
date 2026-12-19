@@ -35,6 +35,29 @@ const failing: CommandResult = {
   ],
 };
 
+describe('unit · the boundaries allow count on the human line', () => {
+  test('said on the step line, zero included, exactly as --json carries it', () => {
+    const step = (allowed?: number): CommandResult => ({
+      ok: true,
+      command: 'verify',
+      summary: 'ok',
+      steps: [
+        {
+          name: 'boundaries',
+          ok: true,
+          durationMs: 5,
+          findings: [],
+          ...(allowed === undefined ? {} : { allowed }),
+        },
+      ],
+    });
+    expect(renderHuman(step(0))).toContain(msg('cli.verify.allowed', { count: 0 }));
+    expect(renderHuman(step(1))).toContain(msg('cli.verify.allowed', { count: 1 }));
+    expect(msg('cli.verify.allowed', { count: 1 })).toContain('1');
+    expect(renderHuman(step())).not.toContain(msg('cli.verify.allowed', { count: 0 }));
+  });
+});
+
 describe('unit · output', () => {
   test('renders the 3-line contract format', () => {
     const text = renderFinding({

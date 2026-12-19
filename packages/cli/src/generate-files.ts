@@ -85,6 +85,11 @@ export interface GenerateOptions {
   readonly sliceEntity?: string;
   /** The same kinds: the slice's `repo.ts` as it stands on disk, absent alongside `sliceEntity`. */
   readonly sliceRepo?: string;
+  /**
+   * `job` and `task`: a queue the app's worker serves (`servedJobQueue` over `jobs.queues`), read
+   * off the app by `run`; absent is the job's own `default`.
+   */
+  readonly jobQueue?: string;
   /** `action` and `mutator`: the slice's `policy.ts` as it stands on disk, absent when it has none. */
   readonly slicePolicy?: string;
   /**
@@ -255,6 +260,7 @@ export function generate(options: GenerateOptions): readonly GeneratedFile[] {
           ...target,
           ...(options.sliceEntity === undefined ? {} : { sliceEntity: options.sliceEntity }),
           ...(options.sliceRepo === undefined ? {} : { sliceRepo: options.sliceRepo }),
+          ...(options.jobQueue === undefined ? {} : { queue: options.jobQueue }),
         }),
       );
     case 'task':
@@ -263,6 +269,7 @@ export function generate(options: GenerateOptions): readonly GeneratedFile[] {
           ...target,
           ...(options.sliceEntity === undefined ? {} : { sliceEntity: options.sliceEntity }),
           ...(options.sliceRepo === undefined ? {} : { sliceRepo: options.sliceRepo }),
+          ...(options.jobQueue === undefined ? {} : { queue: options.jobQueue }),
         }),
       );
     case 'island':

@@ -3,6 +3,8 @@
 // expire on the server's own clock; nothing has to be cleaned up by whoever notices the loss.
 
 import type { Clock } from '@ultimat3/core';
+import { serviceResource } from '@ultimat3/core';
+import { busNamespace } from './bus-subject';
 import type { TransportSet, TransportSetEntry } from './fanout';
 import type { NatsClient } from './nats-client';
 import { kvGet, kvLast, kvWrite } from './nats-jetstream';
@@ -54,16 +56,34 @@ export interface NatsKvSetOptions {
   /** The live client. Awaited per call: the transport dials lazily and re-dials after a loss. */
   readonly client: () => Promise<NatsClient>;
   readonly bucket: string;
+  /**
+   * The app's bus namespace (`bus-subject.ts`), the first token of every key: a bucket shared by
+   * two apps on one account must not list one app's room members in the other's room of that name.
+   * Unset: the service's own, as `NatsTransport` derives it — optional because a set built by hand
+   * before it existed must still compile, and must still scope its keys.
+   */
+  readonly namespace?: (() => string) | undefined;
   /** Only the fallback when a reply carries no server timestamp; the server's clock is the truth. */
   readonly clock: Clock;
 }
 
-/** Presence's shared state. One KV key per `<set>.<member>`, one JetStream ack per write. */
+/** The transport's default namespace, resolved at the first key and then fixed, as it is there. */
+const serviceNamespace = (): (() => string) => {
+  let namespace: string | undefined;
+  return () => {
+    namespace ??= busNamespace(serviceResource().serviceName);
+    return namespace;
+  };
+};
+
+/** Presence's shared state. One KV key per `<app>.<set>.<member>`, one JetStream ack per write. */
 export class NatsKvSet implements TransportSet {
   readonly #options: NatsKvSetOptions;
+  readonly #namespace: () => string;
 
   constructor(options: NatsKvSetOptions) {
     this.#options = options;
+    this.#namespace = options.namespace ?? serviceNamespace();
   }
 
   async put(key: string, member: string, value: string, ttlMs: number): Promise<void> {
@@ -113,7 +133,7 @@ export class NatsKvSet implements TransportSet {
     const records = await kvLast(
       await this.#options.client(),
       this.#options.bucket,
-      `${encodeToken(key)}.*`,
+      `${this.#namespace()}.${encodeToken(key)}.*`,
     );
     const now = this.#now();
     const live: TransportSetEntry[] = [];
@@ -129,16 +149,17 @@ export class NatsKvSet implements TransportSet {
   }
 
   #key(key: string, member: string): string {
-    return `${encodeToken(key)}.${encodeToken(member)}`;
+    return `${this.#namespace()}.${encodeToken(key)}.${encodeToken(member)}`;
   }
 
   /**
-   * Token `[1]` is the member — `#key` writes exactly two, because `encodeToken` emits no dot.
+   * Token `[2]` is the member — `#key` writes exactly three: the namespace holds no dot
+   * (`busNamespace`) and `encodeToken` emits none.
    * A key this class did not write is skipped rather than read: the bucket may hold anything, and
    * one foreign key must not take the whole presence listing down with it.
    */
   #member(kvKey: string): string | undefined {
-    const token = kvKey.split('.')[1];
+    const token = kvKey.split('.')[2];
     if (token === undefined) return undefined;
     try {
       return decodeToken(token);

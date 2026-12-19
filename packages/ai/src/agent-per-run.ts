@@ -8,6 +8,7 @@ import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import { limitsOf } from './agent-declared';
 import type { AgentDef } from './agent-def';
 import { AgentToolUndeclaredError } from './agent-errors';
+import { assertDeclaredModel } from './agent-models';
 import type { RunCeilings } from './agent-run-limits';
 import { narrowCeilings } from './agent-run-limits';
 import { AiRequestInvalidError } from './errors';
@@ -64,6 +65,7 @@ export async function resolvePerRun<
       ? declared.adapted
       : offered(name, declared.adapted, await def.offerTools(args));
   const model = await modelOf(def, args);
+  assertDeclaredModel(name, def.models, model);
   return { ...ceilings, model, adapted };
 }
 

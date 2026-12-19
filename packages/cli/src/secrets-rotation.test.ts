@@ -51,7 +51,7 @@ const keyOf = async (root: string): Promise<string> =>
 
 async function initialized(name: string): Promise<string> {
   const root = join(base, name);
-  await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   await secretsCommand.run(context(['secrets', 'init'], root));
   return root;
 }

@@ -97,7 +97,7 @@ export const FRAMEWORK_ENV: readonly FrameworkEnvName[] = [
   ...contract('mail', 'SES_REGION', 'SES_ENDPOINT', 'SES_CONFIGURATION_SET'),
   ...contract('notify', 'ULTIMATE_APNS_PRIVATE_KEY', 'ULTIMATE_FCM_PRIVATE_KEY'),
   ...contract('pwa', 'ULTIMATE_VAPID_PUBLIC_KEY', 'ULTIMATE_VAPID_PRIVATE_KEY'),
-  ...contract('realtime', 'NATS_URL', 'NATS_KV_BUCKET'),
+  ...contract('realtime', 'NATS_URL', 'NATS_KV_BUCKET', 'NATS_LEGACY_SUBJECTS'),
   ...contract('realtime', 'REPLICATION_URL', 'REPLICATION_SLOT', 'REPLICATION_PUBLICATION'),
   ...contract('scraping', 'CHROME_PATH', 'PUPPETEER_EXECUTABLE_PATH'),
   ...host('scraping', 'HOME', 'TMPDIR', 'LOCALAPPDATA'),

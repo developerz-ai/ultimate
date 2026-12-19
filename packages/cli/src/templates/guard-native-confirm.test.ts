@@ -62,4 +62,49 @@ describe('unit · shipped guard · native-confirm', () => {
       'apps/web/app/i.ts:1',
     ]);
   });
+
+  test('a method DEFINED as confirm is not a call; a call in a ternary still is', async () => {
+    const findings = await shippedGuardFindings('native-confirm', {
+      'apps/web/app/posts/api.ts': [
+        'export const api = {',
+        '  confirm(input: string) {',
+        '    return input;',
+        '  },',
+        '};',
+        'export class Flow {',
+        '  confirm(step: number): Promise<number> {',
+        '    return Promise.resolve(step);',
+        '  }',
+        '}',
+        "export const ask = (ok: boolean) => (ok ? confirm('Delete?') : false);",
+        // The `: {` reads like a return type and a body; the `?` before it says it is a call.
+        "export const gate = (ok: boolean) => ok ? confirm('Delete?') : { cancelled: true };",
+        '',
+      ].join('\n'),
+    });
+    expect(findings.map((finding) => finding.at)).toEqual([
+      'apps/web/app/posts/api.ts:11',
+      'apps/web/app/posts/api.ts:12',
+    ]);
+  });
+
+  test('a method after a semicolonless field is a definition; a call after ASI still asks', async () => {
+    const findings = await shippedGuardFindings('native-confirm', {
+      'apps/web/app/posts/flow.ts': [
+        'export class Flow {',
+        '  value = 1',
+        '  confirm() { return true }',
+        '}',
+        'export class Labelled {',
+        "  label = 'x'",
+        '  confirm(): boolean { return true }',
+        '}',
+        'let asked = 1',
+        "confirm('Delete?')",
+        '{ asked += 1 }',
+        '',
+      ].join('\n'),
+    });
+    expect(findings.map((finding) => finding.at)).toEqual(['apps/web/app/posts/flow.ts:10']);
+  });
 });

@@ -8,7 +8,7 @@ import type { RenderMode, SpeculationConfig } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import type { RouteNavigationMode } from '@ultimat3/render';
 import { clearRoutes, defineRoute, registerRoute } from '@ultimat3/render';
-import { measureDocumentJs } from './budgets';
+import { measureDocumentJs } from './budgets-measure';
 import type { NavigationDocumentHead } from './page-navigation';
 import { pageSpeculation, speculationCandidate } from './page-speculation';
 import { appRoutes } from './runtime-render';

@@ -12,8 +12,13 @@ type PlatformPath = typeof hostPath.posix;
 /** The define `raster-pool.ts` reads inside a compiled executable — one name, both sides. */
 export const RASTER_WORKER_DEFINE = 'ULTIMATE_RASTER_WORKER';
 
-/** The worker file on disk: the extra entrypoint. */
-export const RASTER_WORKER_ENTRY: string = hostPath.resolve(import.meta.dir, 'raster-worker.ts');
+/**
+ * The worker file on disk: the extra entrypoint. A function, never a module-scope constant: a
+ * browser bundle of the core barrel swaps `node:path` for an empty module, so a `resolve()` at
+ * evaluation threw before a Vite or Tauri app's first line (`browser-safe.test.ts`).
+ */
+export const rasterWorkerEntry = (): string =>
+  hostPath.resolve(import.meta.dir, 'raster-worker.ts');
 
 export interface RasterWorkerBundle {
   /** Pass beside the executable's own entry: `entrypoints: [entry, bundle.entrypoint]`. */
@@ -59,7 +64,7 @@ function commonDirectory(path: PlatformPath, paths: readonly string[]): string |
  * `<root>/proj/b/w.ts`, and `./b/w.ts` does not).
  */
 export function rasterWorkerBundle(entrypoints: readonly string[]): RasterWorkerBundle {
-  return workerLayout(hostPath, entrypoints, RASTER_WORKER_ENTRY);
+  return workerLayout(hostPath, entrypoints, rasterWorkerEntry());
 }
 
 /** The rule with the platform's path flavour passed in, so the Windows half is tested on any host. */

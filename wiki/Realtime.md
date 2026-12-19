@@ -488,6 +488,54 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
 | every tab | one socket per origin (the SharedWorker): the engine's own beat is the re-ask, and the refusal and the answer are routed to every tab holding the topic |
 | a records-only channel on a seated socket | its beat touches nothing on the bus, so it is **not** refused and reads `live` through the outage, with no row arriving; the `replay-gap` on return repairs it |
 
+### What the server calls a connection
+
+`ultimate/<app>/<role>/<host>/<pid>` (`As of 2026-12`) — `<app>` the installed service name, `<role>` `ROLE` (unset: `web`), `<host>` the pod's hostname, `<pid>` the process (two supervised `sync` children in one container differ only there); anything outside `[A-Za-z0-9_.:-]` becomes `-`. What `nats server report connections` and every `Slow Consumer` line print. Before, every connection of every app was `ultimate`. Override: `new NatsTransport({ …, name })` from `@ultimat3/realtime/server` (`NatsTransportOptions.name`).
+
+### Two apps on one NATS account
+
+**Every subject the framework puts on NATS names its app** (`As of 2026-12`). `NatsTransport` scopes each publish and subscribe through one builder (`packages/realtime/src/bus-subject.ts`): the subject the code writes, `x.change.<table>.<orgId>`, travels as `x.app.<app>.x.change.<table>.<orgId>`, and a handler is handed back the unscoped one. Presence keys in the KV bucket start with the same `<app>` token. Before, the change feed named no app and every `sync` node subscribed to `x.change.>`: two apps on one account received each other's rows.
+
+| Crosses the bus | Wire subject or key |
+|---|---|
+| change feed, handover, resync | `x.app.<app>.x.change.…` |
+| channel records and events | `x.app.<app>.x.channel.…` |
+| device-socket claims | `x.app.<app>.x.device.…` |
+| cache / ISR invalidation (`x.cache.invalidate`, sent by `@ultimat3/cli`) | `x.app.<app>.x.cache.invalidate` — on NATS, and on the Redis pub/sub channel when the cache bus is Redis (`REDIS_URL`, no NATS) |
+| presence (`NATS_KV_BUCKET`, default `x_presence`) | key `<app>.<room>.<member>` |
+
+- `<app>`: the boot passes `app.config.ts`'s `name` (`selectBus({ app })`, `startCacheTiers({ app })`), so every role of one app resolves the same one whatever `OTEL_SERVICE_NAME` says per role. Bare `selectTransport(env)` / `new NatsTransport()` with no `app` take the installed service name, fixed at first use. Each UTF-8 byte outside `[A-Za-z0-9_-]` becomes `=XX` (`=` included; empty is `=`): reversible, so `shop.eu` (`shop=2Eeu`) and `shop_eu` are two namespaces. Before, both were `shop_eu`.
+- **The namespace prevents accidental crosstalk only. It is not an authorization boundary.** Any client holding the shared credentials can publish or subscribe to `x.app.<another-app>.>` and read another app's presence keys. Isolation against such a client needs one of:
+
+  | Boundary | How |
+  |---|---|
+  | an account per app | each app its own NATS account and credentials (`docs/ops/04-datastores.md`) |
+  | per-app subject permissions | a **bucket per app** (`NATS_KV_BUCKET`, e.g. `x_presence_<app>`): the shared default `x_presence` holds every app's keys, and a grant on it is a grant on all of them. The app's user may `publish` and `subscribe` only on `x.app.<app>.>`, `$KV.<its bucket>.>`, the JetStream API for that bucket alone — publish `$JS.API.STREAM.INFO.KV_<its bucket>`, `$JS.API.STREAM.CREATE.KV_<its bucket>`, `$JS.API.DIRECT.GET.KV_<its bucket>` and `$JS.API.DIRECT.GET.KV_<its bucket>.>`, never `$JS.API.>` — and subscribe `_INBOX.>` for the replies (`nats-jetstream.ts` makes no other call) |
+
+  While `NATS_LEGACY_SUBJECTS` is on, apps on **one account** share the bare subjects by design, so per-app subject permissions hold only once it is `0` on every role. An account per app is unaffected: bare subjects never cross accounts.
+- The job queue's wake is Postgres `LISTEN/NOTIFY`, never NATS: not scoped here.
+
+**A rolling deploy loses no bridged message: `legacySubjects` bridges old and new nodes of one app**, on by default through 32.x. Presence is not bridged (below).
+
+| Publisher → subscriber | Heard through |
+|---|---|
+| new → new | the scoped subject, once: the bare copy is marked — the `X-Ultimate-App` header and an `x-ultimate-app` key in its JSON payload — and dropped |
+| new → old | the bare copy every new publish also sends |
+| old → new | the bare subject every new subscription also holds; no header, so kept |
+| old → old | unchanged |
+
+The payload mark is there because a header is not enough: a `connect` client written against 32.0's port, `publish(subject, payload)`, drops the headers, and every subscriber delivered both copies. Every framework payload is a JSON object or array, and a 32.0 receiver reads named keys and array strings only, so the extra key reads as the unmarked frame. A payload that is neither is **not bridged**: through such a client it would go out unmarked, heard twice by its own app and once by every other; it reaches new nodes only. A bare subscription never delivers a subject under `x.app.`: `subscribe('>')` hears its own app once and no other app's scoped subjects — while the bridge is on, it still hears another app's unmarked legacy messages (below). A bare copy the server refuses is reported through `onError`, never a rejected `publish()`: the scoped copy already went out, and a retry would deliver it twice.
+
+Until every node of every app on the account is upgraded, a new node still hears a bare message from another app's OLD node, and an old node hears every new node's bare copy: there is no way to tell whose an unmarked message is. **So while the bridge is on, apps on a shared account — or a shared Redis, on the Redis cache rung — are not isolated**, and every boot on NATS says so once, at `warn`: `ultimate bus bridges legacy subjects`, its `fix:` naming the variable (`runtime-bus.ts`). The Redis cache rung writes no such line: its bridge is on under the same default, silently. Once every app on the account runs 32.1.0 or later, **`NATS_LEGACY_SUBJECTS=0`** in every role's environment stops the bare copies and the bare subscriptions — on NATS and on the Redis cache channel alike.
+
+| `NATS_LEGACY_SUBJECTS` | Means |
+|---|---|
+| unset, blank, `1`, `true`, `on` (any case) | the bridge is on: the 32.x default |
+| `0`, `false`, `off` (any case) | off: scoped subjects only |
+| anything else | `X_TRANSPORT_PROTOCOL` at boot, on every rung — the value is never guessed |
+
+Read once, by `selectTransport` (the NATS bus) and by the cache bus's selection (Redis). In code: `selectTransport(env, { legacySubjects })` wins over the variable. On Redis there are no headers: the bare copy carries the app as one more frame element (`{ "app": "<app>" }` in a bust array, an `app` key on a flush-all), which a pre-namespace replica skips. A bare copy Redis refuses is `cache.broadcast.legacy-publish-failed` at `warn`, never a rejected publish: the scoped copy already landed. Presence does not bridge: a new node reads scoped keys only and an old node bare ones, so while both serve sockets each lists only the members on its own generation. A member stays missing from the other generation's list until its socket reconnects to an upgraded node, not for a TTL: an old node keeps renewing its members until it stops, so the rosters converge once the last old node is gone.
+
 ### What an outage logs
 
 One outage is one fact. Each condition below is written on its 1st, 2nd, 4th, 8th, … failure and once more when it ends (`outageLog`, `isOutageMilestone`, on `@ultimat3/core`), at a level chosen by what the process can still do: **`warn`** for one that is degraded and serving, **`error`** for one that cannot do its job.
@@ -496,7 +544,12 @@ One outage is one fact. Each condition below is written on its 1st, 2nd, 4th, 8t
 |---|---|---|---|
 | `sync.bus_unavailable` `{ operation, failures, error }` | `error` | `sync` | failures 1, 2, 4, 8, … of anything on the node that needed the bus — a page's refused beat (`operation: 'sync.frame'`), a presence sweep, a presence leave. One count for the node, and the error monitor is sent the same failures and no others |
 | `sync.bus_unavailable recovered` `{ after }` | `info` | `sync` | once, when the bus answers |
-| `nats transport error` `{ transport, failures, code, error }` | `error` on `sync` and the replicator, `warn` on `web`, `worker`, `scheduler` | every role | failures 1, 2, 4, 8, … of the connection itself: the drop, each refused dial. The library giving up on a client (`…reconnect budget was spent; re-dialling`) is always written — once per client |
+| `nats transport error` `{ transport, subject, code, error }` | `warn` | every role | a connection drop the library is still reconnecting from: once per quiet spell, then only counted. `As of 2026-12`; before, every drop was its own `error` line (one app: 5,000 in 48 h) |
+| `nats transport error` … `the reader lost the protocol framing (parse error [<state>]; ~N chars of buffered input discarded); reconnecting at once` | as the outage it starts | every role | the client's parser met a byte it could not frame: the connection is replaced at once, never left unread until the ping gives up on it (up to 20 s). The discarded bytes are never logged — they are other messages' payloads. `As of 2026-12` (`nats-reader-watch.ts`) |
+| `nats transport outages` `{ transport, outages, windowMs, longestMs, eventLoopLagMs }` | `warn` | every role | at most once a minute (`OUTAGE_SUMMARY_WINDOW_MS`), only for a window that held drops past the first; a pending window is said on close. `eventLoopLagMs`: the largest lag read at any drop of the window, or now |
+| `nats transport dropped under event-loop lag` `{ transport, eventLoopLagMs, thresholdMs }` | `warn` | every role | with a drop, when the loop's p99 lag over the last 10 s — or a stall still in progress, if longer — is above 1 s (`DROP_LAG_WARN_MS`) — so it can fire with a p99 of 0 when the socket callback beats an overdue sample. A correlation, not proof: a network drop during a stall writes it too; the server's `Slow Consumer` line for the connection confirms the loop stopped reading its socket. Read off core's `process.event_loop_lag` events (one a second wherever process metrics run; none, and this line never fires), heard while the transport is open. `As of 2026-12` |
+| `nats transport error` `{ transport, subject, failures, code, error }` | `error` on `sync` and the replicator, `warn` on `web`, `worker`, `scheduler` | every role | past the reconnect budget only — failures 1, 2, 4, 8, … of each refused re-dial. The library giving up on a client (`…reconnect budget was spent; re-dialling`) is always written — once per client |
+| `nats transport error` `{ transport, subject, code, error }` — `subject` a NATS subject, no `failures` | `error` | every role | a FAULT, not an outage: a subscriber that threw, a re-subscribe the server refused. Written every time, on any role, the reconnect budget untouched — tell it from a spent budget by `subject` and the missing `failures` |
 | `nats transport recovered` `{ transport, after }` | `info` | every role | once per recovery |
 | `cache.invalidate.partial` `{ …report, failures }` | `warn` | a publisher | refusals 1, 2, 4, 8, … **per failing tier** (`broadcast`, `redis`, …). Every bust's report still carries its `errors`, and `/_x` still records every bust |
 | `cache.invalidate.partial recovered` `{ tier, after }` | `info` | a publisher | once, when that tier clears again |

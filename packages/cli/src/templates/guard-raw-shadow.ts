@@ -12,7 +12,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-shadow: elevation comes off the shadow scale, so dark theme deepens it instead of losing it.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // A shadow is RAW when a length in it was written by hand. \`tokens.shadow('md')\`, \`none\`, a
 // hairline ring (\`inset 0 0 0 1px …\`) and a line drawn from tokens (\`inset 0 #{tokens.stroke(thick)} …\`)

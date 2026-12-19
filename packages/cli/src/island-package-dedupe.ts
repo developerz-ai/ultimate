@@ -13,7 +13,7 @@
 // does, `join` builds each candidate, and `existsSync` asks whether one is installed.
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { BunPlugin } from 'bun';
+import type { BunPlugin, OnResolveArgs } from 'bun';
 import { conditionTarget } from './island-solid-dedupe';
 
 /** `@ultimat3/<name>` and every subpath of it. */
@@ -70,7 +70,7 @@ export function frameworkDedupePlugin(root: string): BunPlugin {
   return {
     name: 'ultimate-framework-dedupe',
     setup(build): void {
-      build.onResolve({ filter: FRAMEWORK_SPECIFIER }, async (args) => {
+      build.onResolve({ filter: FRAMEWORK_SPECIFIER }, async (args: OnResolveArgs) => {
         const { name, subpath } = splitFrameworkSpecifier(args.path);
         let pending = found.get(name);
         if (pending === undefined) {

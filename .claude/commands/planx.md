@@ -107,7 +107,7 @@ Execution follows [`feature.md` § Work as a hive mind](feature.md#work-as-a-hiv
 
 - **Coordinator + ≤ 4 workers per sweep.** Coordinator owns git, the gate, the PR, the reviews and the merge; it does not code.
 - **The file set is the lock.** The sweep table names each agent's **exclusive paths**; no path in two agents' sets. Two agents that must edit one file are one agent.
-- **Shared files are coordinator-only:** `CHANGELOG.md` + `wiki/Upgrading.md` (they move together: `bun run changelog-check`), `wiki/Error-Codes.md` + `packages/http/src/error-map.ts` (`bun run new-error-code` writes both), `framework.manifest.json` (`bun run manifest`, once), `bun.lock`, `status.yml`.
+- **Shared files are coordinator-only:** `CHANGELOG.md` + `wiki/Upgrading.md` (they move together: `bun run changelog-check`), `wiki/Error-Codes*.md` + `packages/http/src/error-map.ts` (`bun run new-error-code` writes both), `framework.manifest.json` (`bun run manifest`, once), `bun.lock`, `status.yml`.
 - **Workers are long-lived.** A sweep with more slices than 4 re-tasks a finished worker via `SendMessage` (keeps context + lock); never a fifth spawn.
 - **Workers never spawn, never git**, run checks narrowed to their own files; the coordinator runs `bun run verify` once per sweep.
 
@@ -162,6 +162,10 @@ Any plan that violates one is wrong, not "a tradeoff":
 ### Cross-repo work
 
 One `<NN>-<aspect>.md` per repo. Infrastructure lives in `../infrastructure` and is edited **from its own repo**, never from here — a slice touching it says so in its header. Another repo may be checked out on the owner's own branch: the executor works there in a git worktree (the no-worktree rule is this repo's only). **Never name another product, client or repository in a plan file**: plans are committed. Describe a comparison generically ("a sibling deployment on the same cluster"), and keep measured facts without the source's name.
+
+## Landing the plan
+
+A plan is a PR like any other: it merges only on a green `bun run scripts/pr-ready.ts <n>` — the review bot's verdict in for the head commit, every inline finding fixed or answered and its thread resolved (`feature.md` step 9). Plan reviews catch circular prerequisites between slices and acceptance rows that can pass without proving the rollout.
 
 ## Output
 ```

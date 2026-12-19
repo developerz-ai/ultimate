@@ -27,7 +27,7 @@ import { poolListeners } from './pool-listeners';
 import { noteAnswered, pinBound, pinDeadlineMs } from './pool-pins';
 import { assertPoolProfile, type PoolProfile, poolProfileFor } from './pool-profile';
 import { reserveWithin } from './pool-reserve';
-import { closeRetiredPool } from './pool-retire';
+import { closeRetiredPool, drainRetiredPool } from './pool-retire';
 import { poolSweep, UNANSWERED_GRACE_MS } from './pool-sweep';
 import { type PoolerMode, poolerFromEnv, poolerSessionRequired, poolerWaitFor } from './pooler';
 import { type SqlFragment, sql } from './sql';
@@ -91,8 +91,15 @@ export interface PostgresClientOptions {
 export interface PostgresClient extends ReservableClient, ListeningClient, CopyInClient {
   /** A pin copies too: a `COPY` inside a transaction is that transaction's (`copy-in.ts`). */
   reserve(): Promise<DbConnection & CopyInClient>;
+  /** The profile in force: `grow` raises its `max`, so read it, never keep a copy. */
   readonly profile: PoolProfile;
   readonly pooler: PoolerMode | undefined;
+  /**
+   * Raise `max` to `max` (never lower it): the pool in place drains within `drainTimeoutMs` and the
+   * next statement opens the larger one. `false` when `max` is no larger. A worker's start calls it
+   * once every queue it serves is known — the boot sized the pool before the app's jobs loaded.
+   */
+  grow(max: number): boolean;
   ping(): Promise<void>;
   close(): Promise<void>;
 }
@@ -111,7 +118,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   if (pooler === 'transaction' && (role === 'migrate' || role === 'replicator')) {
     throw poolerSessionRequired(`ROLE=${role}`);
   }
-  const profile: PoolProfile = assertPoolProfile({
+  let profile: PoolProfile = assertPoolProfile({
     ...poolProfileFor(role),
     ...(options.profile ?? {}),
   });
@@ -196,8 +203,25 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   }
 
   const client: PostgresClient = {
-    profile,
+    get profile(): PoolProfile {
+      return profile;
+    },
     pooler,
+    grow(max: number): boolean {
+      const raised = assertPoolProfile({ ...profile, max });
+      if (raised.max <= profile.max) return false;
+      profile = raised;
+      // Read-then-clear, as `retire` does: queued statements re-ask and get the larger pool, work in
+      // flight settles against the old one's gate and gauge while it drains, and LISTEN moves over.
+      const old = driver;
+      driver = undefined;
+      if (old === undefined) return true;
+      old.demand.close();
+      old.gate.handOverWaiting();
+      drainRetiredPool(old.pool, profile.drainTimeoutMs);
+      listeners.redial();
+      return true;
+    },
     copyIn: copyPooled,
     async query<T>(fragment: SqlFragment): Promise<readonly T[]> {
       return rowsOf<T>(await run(fragment));

@@ -27,9 +27,45 @@ fixed guard reaches the app on its next install. `As of 2026-11`.
 | You want | Do |
 |---|---|
 | a shipped guard to report only, gate, or not run | a row in `guards/shipped.json`: `{ "severity": { "raw-fetch": "warning" } }` — `"error"`, `"warning"` or `"off"` |
+| a shipped guard not to apply in some files | an `allow` row in `guards/shipped.json`, never a fork (`As of 2026-12`) — below |
 | a shipped guard held at its current count while the tree is brought under it | `"guardBaseline": { "raw-fetch": 3 }` in `x.verify.json` — the count only falls |
 | a rule of your own | `x g guard <name>`: `guards/<name>.ts` and its test, discovered, never registered |
 | off vendored copies (an app whose `guards/` holds them) | `x upgrade` — the `vendored-guards` codemod deletes each identical copy; a severity edit becomes a row; any other edit is kept as `guards/app-<name>.ts`, the shipped one `"off"`, with the reason and the diff |
+| off a fork that only excluded paths | `x upgrade` — the `guard-fork-converge` codemod (32.1.0) turns a `guards/app-<shipped>.ts` that differs from the shipped rule only by path or specifier exclusions into `allow` rows, deletes the fork, drops its `"off"` row and moves its `guardBaseline` count back to the shipped name. Each row's `why` reads `excluded in guards/app-<name>.ts before allow rows existed (carried by x upgrade): restate the reason` — replace it. A fork that changes the rule itself is the app's own guard: reported, kept |
+
+**An exception to a shipped guard is an `allow` row, never a fork** (`As of 2026-12`). A fork stops
+receiving the shipped guard's fixes; a row keeps the rule and states where it does not apply.
+
+```json
+{
+  "severity": { "internal-href": "error" },
+  "allow": {
+    "raw-colour": [
+      { "glob": "apps/web/app/brand/**", "why": "the brand page shows the raw palette it documents" },
+      { "glob": "apps/web/shared/chart.tsx", "why": "the exported SVG carries no stylesheet", "match": "#1f77b4" }
+    ]
+  }
+}
+```
+
+| Rule | Enforced by |
+|---|---|
+| a row is `{ glob, why, match? }`: `glob` app-root-relative, never `/`-rooted or through `..`; `why` non-empty; `match`, when present, non-empty | `X_GUARD_ALLOW_INVALID`, red: a row the gate cannot read hides nothing or too much. A key that is not a shipped guard's name is the same |
+| a finding is excused when its file is inside the glob and, with `match`, the finding's SOURCE LINE holds that text as a whole token — never its cause: `#1f77b4` matches `style={{ fill: '#1f77b4' }}`, `#` alone matches no colour. A finding naming no file is never excused | `dropAllowed` (`packages/cli/src/guards-built-in-allow.ts`), the one filter every shipped guard's findings pass |
+| a row whose glob matches no file is stale | `X_GUARD_ALLOW_STALE`, red: the file it excused moved, and may sit where the guard gates it again |
+| the count is always said | `allowed` on the `boundaries` step itself, 0 included — under `--json`, `steps.find((step) => step.name === 'boundaries')?.allowed`, never `data.allowed`: an exception count is reviewed as it moves |
+
+**Six guards promoted from app copies, report only** (`As of 2026-12`): each ships `severity:
+'warning'` to every app; `"error"` in `severity` makes one gate.
+
+| Guard | What it refuses |
+|---|---|
+| `dialog-light-dismiss` | a raw `<dialog>` that does not close on Esc and an outside click (`closedby="any"`, or a commented opt-out), or whose own box carries the padding a backdrop-click fallback would read as outside |
+| `fixture-in-image` | a file the production image ships value-importing a devDependency or a test file |
+| `image-excluded-import` | a file the production image ships importing a path `docker/Dockerfile.dockerignore` drops |
+| `internal-href` | a literal internal link to a route `x.manifest.json` does not register |
+| `motion-reduced` | a moved box, a scroll-driven animation or `@view-transition` outside `(prefers-reduced-motion: no-preference)` |
+| `state-colour` | a state rule that repaints a coloured base's background without stating the text colour |
 
 `guards/shipped.json` present is the opt-in: absent, the app is legacy — a copy it holds runs in
 place of the shipped guard (`X_GUARD_VENDORED`, a warning, fix `x upgrade`), and a shipped guard it

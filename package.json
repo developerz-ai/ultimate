@@ -59,6 +59,8 @@
     "pin-raises": "bun run scripts/pin-raises.ts",
     "plan-status": "bun run scripts/plan-status.ts",
     "posix-relative": "bun run scripts/posix-relative.ts",
+    "pr-ready": "bun run scripts/pr-ready.ts",
+    "pr-threads": "bun run scripts/pr-threads.ts",
     "preflight": "bun run scripts/preflight.ts",
     "private-names": "bun run scripts/private-names.ts",
     "probe-databases": "bun run scripts/probe-databases.ts",
@@ -95,6 +97,7 @@
     "tsconfig-paths": "bun run scripts/tsconfig-paths.ts",
     "url-pathname": "bun run scripts/url-pathname.ts",
     "verify": "bun run scripts/verify.ts",
+    "verify:fast": "bun run scripts/verify.ts --only typecheck,lint,boundaries,filesize,package-shape,errors,manifest,roadmap",
     "workspaces:list": "bun run scripts/list-workspaces.ts",
     "x": "bun run packages/cli/src/bin.ts",
     "gate:remote": "bun run scripts/remote-verify.ts"

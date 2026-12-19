@@ -31,7 +31,7 @@ import { execOutput } from './exec';
 import { msg } from './messages';
 import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
-import { failureOf } from './test-shards';
+import { anchored, failureOf } from './test-shards';
 import type { MachineLease } from './test-slots';
 import {
   costOf,
@@ -139,7 +139,7 @@ export const coveredArgs = (
   '--coverage-reporter=lcov',
   `--coverage-dir=${dir}`,
   ...(junit ? ['--reporter=junit', `--reporter-outfile=${join(dir, JUNIT_FILE)}`] : []),
-  ...files,
+  ...files.map(anchored),
 ];
 
 export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun> {

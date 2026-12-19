@@ -88,6 +88,16 @@ import {
   SQL_TRY_ADVISORY_LOCK,
 } from './driver-pg-sql';
 import { SQL_WAKE } from './driver-pg-wake-sql';
+import { WEBHOOK_PRUNE_BATCH } from './driver-pg-webhook-ledger';
+import {
+  SQL_WEBHOOK_DISABLE,
+  SQL_WEBHOOK_DISABLE_AT_LEAST,
+  SQL_WEBHOOK_ENABLE,
+  SQL_WEBHOOK_IS_DISABLED,
+  SQL_WEBHOOK_PRUNE,
+  SQL_WEBHOOK_PRUNE_CUTOFF,
+  SQL_WEBHOOK_RECORD,
+} from './driver-pg-webhook-sql';
 import { SQL_JOB_CANCEL_FOR, SQL_JOB_STATUS_FOR } from './job-status-pg';
 import {
   SQL_JOBS_RETENTION_BATCH,
@@ -153,6 +163,21 @@ const listParams = (over: Partial<Record<number, unknown>> = {}): readonly unkno
   [null, null, null, 50, null, null, null, null, null, null].map((value, index) =>
     index in over ? over[index] : value,
   );
+
+/** `SQL_WEBHOOK_RECORD`'s eleven, in `postgresWebhookLedger().record`'s order. */
+const webhookAttempt = (endpoint: string, ok: boolean, now: number): readonly unknown[] => [
+  'orders',
+  endpoint,
+  crypto.randomUUID(),
+  'order.paid',
+  1,
+  ok,
+  ok ? 200 : 500,
+  now,
+  120,
+  ok ? null : 'boom',
+  SEEDED.endpointTenant,
+];
 
 /** $1 state, $2 queue, $3 name, $4 limit, $5 tenant. */
 const bulk = (state: string): readonly unknown[] => [state, null, null, 100, null];
@@ -419,4 +444,34 @@ export const planned = (NOW: number): Readonly<Record<string, PlannedStatement>>
     cases: one([crypto.randomUUID(), 'completed', 10]),
   },
   SQL_BACKFILL_LIST: { sql: SQL_BACKFILL_LIST, cases: one([null, null, null, 50]) },
+  // The webhook ledger, as `postgresWebhookLedger()` binds it: endpoint first, tenant last.
+  SQL_WEBHOOK_RECORD: {
+    sql: SQL_WEBHOOK_RECORD,
+    cases: [
+      { label: 'a failure', params: webhookAttempt(SEEDED.endpoint, false, NOW) },
+      { label: 'a success', params: webhookAttempt(SEEDED.endpoint, true, NOW) },
+      { label: 'a first attempt', params: webhookAttempt('ep-new', false, NOW) },
+    ],
+  },
+  SQL_WEBHOOK_DISABLE: {
+    sql: SQL_WEBHOOK_DISABLE,
+    cases: one([SEEDED.endpoint, 'gone', SEEDED.endpointTenant]),
+  },
+  SQL_WEBHOOK_DISABLE_AT_LEAST: {
+    sql: SQL_WEBHOOK_DISABLE_AT_LEAST,
+    cases: one([SEEDED.endpoint, 'gone', 3, SEEDED.endpointTenant]),
+  },
+  SQL_WEBHOOK_IS_DISABLED: {
+    sql: SQL_WEBHOOK_IS_DISABLED,
+    cases: one([SEEDED.endpoint, SEEDED.endpointTenant]),
+  },
+  SQL_WEBHOOK_ENABLE: {
+    sql: SQL_WEBHOOK_ENABLE,
+    cases: one([SEEDED.endpoint, SEEDED.endpointTenant]),
+  },
+  SQL_WEBHOOK_PRUNE_CUTOFF: { sql: SQL_WEBHOOK_PRUNE_CUTOFF, cases: one([30 * DAY]) },
+  SQL_WEBHOOK_PRUNE: {
+    sql: SQL_WEBHOOK_PRUNE,
+    cases: one(['2026-11-19 00:00:00+00', WEBHOOK_PRUNE_BATCH]),
+  },
 });

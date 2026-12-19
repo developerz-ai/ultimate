@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { SCAFFOLD_AGENTS_MD_MAX_BYTES } from '../templates/scaffold-docs';
-import { codemod } from './agents-md-budget';
+import { AGENTS_MD_BUDGET_31_53, codemod } from './agents-md-budget';
 import { memoryCodemodApp } from './codemod';
 
 const FLOOR = 'x.verify.json';
@@ -12,7 +11,7 @@ describe('unit · agents-md-budget codemod', () => {
     expect(JSON.parse(app.files[FLOOR] ?? '')).toEqual({
       steps: ['unit'],
       strict: true,
-      agentsMdMaxBytes: SCAFFOLD_AGENTS_MD_MAX_BYTES,
+      agentsMdMaxBytes: AGENTS_MD_BUDGET_31_53,
     });
   });
 
@@ -31,8 +30,8 @@ describe('unit · agents-md-budget codemod', () => {
   test('the default declared out loud becomes exactly the scaffold budget, and a second run changes nothing', async () => {
     const app = memoryCodemodApp({ [FLOOR]: '{"agentsMdMaxBytes":12000}\n' });
     expect((await codemod.run(app)).changed).toEqual([FLOOR]);
-    expect(JSON.parse(app.files[FLOOR] ?? '').agentsMdMaxBytes).toBe(SCAFFOLD_AGENTS_MD_MAX_BYTES);
-    expect(SCAFFOLD_AGENTS_MD_MAX_BYTES).toBe(13_120);
+    // This hop's own figure, whatever the scaffold raised it to since.
+    expect(JSON.parse(app.files[FLOOR] ?? '').agentsMdMaxBytes).toBe(13_120);
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 

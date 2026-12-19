@@ -73,6 +73,10 @@ one compiler) — the coordinator owns whole-repo checks.
 
 ## Output
 
+**Write as you go**: each result to the file your brief names (or `node_modules/.cache/<run>/`)
+the moment it is confirmed, never only in this final message. A worker that stalls with nothing
+written leaves nothing salvageable.
+
 Your final message IS the report:
 
 1. **Tests added** — `file:line`, the behaviour each pins, and the command that runs them.

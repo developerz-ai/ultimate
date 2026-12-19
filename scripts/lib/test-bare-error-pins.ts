@@ -58,10 +58,11 @@ export const BARE_ERROR_PINS: Readonly<Record<string, number>> = {
   // why: 5 input(s), never a verdict (plan 101b sweep 8b-3) — a single-flight loader or tier
   // throwing synchronously, and Proxy traps in invalidation and purge inputs.
   cache: 5,
-  // why: 24 input(s), never a verdict (plan 101b sweep 8b-3) — a step, seed, route, renderer,
-  // listener, reload or teardown failing with an uncoded error, or a hostile value (a throwing
-  // message/code getter or Proxy trap) the renderers and guards must survive.
-  cli: 24,
+  // why: 26 input(s), never a verdict (plan 101b sweep 8b-3; +2 plan 101 sweep 1, a Redis
+  // replica refusing the bare legacy copy: one double per test file) — a step, seed, route, renderer, listener, reload or
+  // teardown failing with an uncoded error, or a hostile value (a throwing message/code getter or
+  // Proxy trap) the renderers and guards must survive.
+  cli: 26,
   // why: 42 input(s), never a verdict (plan 101b sweep 8b-3) — hostile values (a throwing
   // toJSON/toString/getter or Proxy trap) fed to the error and log renderers, plus stubs for a
   // failing fetch, log sink, monitor, clock, pool, telemetry provider or lifecycle hook.

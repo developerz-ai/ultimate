@@ -10,6 +10,7 @@
 import { join } from 'node:path';
 import type { Runner } from '@ultimat3/cli';
 import { exec, VERIFY_STEP_NAMES } from '@ultimat3/cli';
+import { FRAMEWORK_ONLY_STEPS } from '../packages/cli/src/verify-framework-only';
 import { isJsonObject } from '../packages/core/src/json-object';
 import { parseScriptArgs } from './lib/args';
 import type { Finding } from './lib/log';
@@ -43,6 +44,14 @@ export const ranSteps = (stdout: string): readonly RanStep[] =>
       },
     ];
   });
+
+/**
+ * The steps an app owes a check or a written why: the gate's, less the framework-only ones, which
+ * never apply to an app (`verify-framework-only.ts`) and need no `skip` row.
+ */
+export const APP_STEPS: readonly string[] = VERIFY_STEP_NAMES.filter(
+  (step) => !FRAMEWORK_ONLY_STEPS.includes(step),
+);
 
 /** A step ran a check: it was not skipped, and a suite step executed at least one test. */
 export const ranACheck = (step: RanStep): boolean =>
@@ -131,7 +140,7 @@ if (import.meta.main) {
   const input: RanInput = {
     dir,
     steps: ranSteps(verifyStdout),
-    declared: VERIFY_STEP_NAMES,
+    declared: APP_STEPS,
     excused: excusedSteps((await floor.exists()) ? await floor.text() : undefined),
   };
   const findings = run.setupOk

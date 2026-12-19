@@ -124,7 +124,7 @@ It also lists the copies of shipped guards the app's `guards/` still holds, each
 | a copy, identical or edited | the edit that resolves it: `rm -f` for an identical copy; for an edited one, `mv` to `guards/app-<name>.ts` and `"<name>": "off"` in `guards/shipped.json` | `data.guards.vendored[]`: every copy's name |
 | an edited copy | the same line | `data.guards.differs[]`: `{ name, refresh, diff }` — `refresh` is that edit |
 
-A listing, never a finding: the verdict does not move. `x upgrade` applies the same migration (`vendored-guards` codemod); how a shipped guard reports is a row in `guards/shipped.json`.
+A listing, never a finding: the verdict does not move. `x upgrade` applies the same migration (`vendored-guards` codemod, and `guard-fork-converge` for a `guards/app-<shipped>.ts` that only excluded paths); how a shipped guard reports, and where it does not apply (`allow` rows, [Interface rules](Interface-Rules)), is in `guards/shipped.json`.
 
 Warnings about how the app is held — beside the verdict, never in it: the exit status, `findings` and `data.codes` stay as they were, and `--json` carries each as `data.warnings[]` (`{ code, cause, fix, docs, at }`). None is a gate step; on `next` they join the verdict, red:
 

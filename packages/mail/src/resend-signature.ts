@@ -1,9 +1,13 @@
-// Single responsibility: prove a Resend webhook came from Resend. Resend signs with Svix: HMAC-SHA256
-// over `<svix-id>.<svix-timestamp>.<body>` under the endpoint's `whsec_` secret, base64, sent as one
-// or more `v1,<mac>` entries in `svix-signature` (more than one while a secret rotates). The mac is
-// compared in constant time, and checked BEFORE the window, so "stale" always means authentic.
+// Single responsibility: prove a Resend webhook came from Resend. Resend signs with Svix, which IS
+// the Standard Webhooks symmetric scheme under `svix-*` header names — so the mac and the window are
+// `@ultimat3/jobs`' `standardWebhooks()`, one implementation.
+//
+// This file keeps only what is Resend's: the secret's shape refused at boot, the header shapes,
+// and the `X_MAIL_EVENT_UNVERIFIED` reasons (`unsigned`, `signature`, `stale`) a refusal is
+// reported as.
 
-import { type Clock, ConfigInvalidError, liveClock, timingSafeEqual } from '@ultimat3/core';
+import { type Clock, ConfigInvalidError, isUltimateError } from '@ultimat3/core';
+import { standardWebhooks } from '@ultimat3/jobs';
 import { deliveryEventUnverified } from './delivery-event-errors';
 
 /** Svix's own default, and the replay bound every Svix sender already assumes. */
@@ -40,22 +44,25 @@ export function svixSecretBytes(secret: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export function svixKey(bytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
-  return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+/** The key bytes behind each key `svixKey` built — the mac takes the bytes, the callers hold the key. */
+const keyBytes = new WeakMap<CryptoKey, Uint8Array<ArrayBuffer>>();
+
+export async function svixKey(bytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  // A copy taken before the await: the caller's buffer is theirs to clear, the key's bytes are not.
+  const own = bytes.slice();
+  const key = await crypto.subtle.importKey('raw', own, { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+  ]);
+  keyBytes.set(key, own);
+  return key;
 }
 
-function base64(bytes: ArrayBuffer): string {
+const SVIX_HEADERS = { id: 'svix-id', timestamp: 'svix-timestamp', signature: 'svix-signature' };
+
+function base64(bytes: Uint8Array): string {
   let binary = '';
-  for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte);
+  for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
-}
-
-/** Every `v1` mac in the header. Other versions are skipped, as Svix's own verifier does. */
-function v1Signatures(header: string): readonly string[] {
-  return header
-    .split(' ')
-    .filter((entry) => entry.startsWith('v1,'))
-    .map((entry) => entry.slice(3));
 }
 
 export interface SvixVerifyOptions {
@@ -77,17 +84,45 @@ export async function verifySvix(
   if (!SVIX_ID.test(id) || !SVIX_TIMESTAMP.test(timestamp)) {
     throw deliveryEventUnverified('resend', 'signature');
   }
-  const signed = new TextEncoder().encode(`${id}.${timestamp}.${body}`);
-  const expected = base64(await crypto.subtle.sign('HMAC', options.key, signed));
-  // Every entry is compared, with no early exit, so the position of the match leaks nothing.
-  let matched = false;
-  for (const candidate of v1Signatures(signature)) {
-    if (timingSafeEqual(candidate, expected)) matched = true;
+  const bytes = keyBytes.get(options.key);
+  if (bytes === undefined) {
+    throw new ConfigInvalidError({
+      cause:
+        'verifySvix was handed a CryptoKey svixKey() did not build, so its key bytes are unknown',
+      fix: 'svixKey(svixSecretBytes(options.secret))   // pass this as key: the one way a Resend receiver builds its key',
+    });
   }
-  if (!matched) throw deliveryEventUnverified('resend', 'signature');
-  const now = (options.clock ?? liveClock).now().getTime();
-  if (Math.abs(now - Number(timestamp) * 1000) > options.toleranceMs) {
-    throw deliveryEventUnverified('resend', 'stale');
+  const verify = standardWebhooks({
+    secret: base64(bytes),
+    headerNames: SVIX_HEADERS,
+    toleranceSeconds: options.toleranceMs / 1_000,
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
+    event: (delivery) => ({ eventId: delivery.id ?? id, payload: null }),
+  });
+  const url = new URL('https://resend.invalid/webhook');
+  const encoded = new TextEncoder().encode(body);
+  const request = new Headers({
+    'svix-id': id,
+    'svix-timestamp': timestamp,
+    'svix-signature': signature,
+  });
+  try {
+    const event = await verify({
+      bytes: encoded,
+      headers: request,
+      params: {},
+      url,
+      request: () => new Request(url, { method: 'POST', headers: request, body: encoded }),
+    });
+    return { eventId: 'eventId' in event ? event.eventId : id };
+  } catch (error) {
+    // The scheme's http codes, in this package's words: a forgery or a replay, never a 401 shape.
+    if (isUltimateError(error) && error.code === 'X_WEBHOOK_SIGNATURE_STALE') {
+      throw deliveryEventUnverified('resend', 'stale');
+    }
+    if (isUltimateError(error) && error.code === 'X_WEBHOOK_SIGNATURE_INVALID') {
+      throw deliveryEventUnverified('resend', 'signature');
+    }
+    throw error;
   }
-  return { eventId: id };
 }

@@ -41,6 +41,7 @@ import { judgeUpdate, mergedRow } from './memory-update';
 import { memoryUpsertAll } from './memory-upsert';
 import { registerMemoryScan, resolveMemoryVias } from './memory-via';
 import { assertPageBytes } from './page-bytes';
+import type { RowUpdate } from './patch-increment';
 import { idPlan, readPlan, singleKeyOf } from './plan';
 import type { FilteredWriteOptions, FindManyArgs, MemoryRepo, RepoOptions } from './repo';
 import { rowKey } from './row-key';
@@ -224,7 +225,7 @@ export const memoryRepo = <Row>(
   const updated = async (
     op: 'updateWhere' | 'updateWhereReturning',
     filter: RowPatch<Row>,
-    given: RowPatch<Row>,
+    given: RowUpdate<Row>,
     options: FilteredWriteOptions | undefined,
   ): Promise<Row[]> => {
     const patch = entity.$parsePatch(given);

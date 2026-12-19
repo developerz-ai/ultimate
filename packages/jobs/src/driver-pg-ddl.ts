@@ -13,6 +13,7 @@
 // both, plus the shape of every chunk the split yields.
 
 import { type TableAutovacuum, type TableStorage, tableDdl, tableStorage } from '@ultimat3/db';
+import { SQL_WEBHOOK_LEDGER_TABLES } from './driver-pg-webhook-sql';
 
 /**
  * `fillfactor = 80`: room on each page for a row's next version, so a lease renewal (`SQL_HEARTBEAT`)
@@ -410,4 +411,8 @@ create table if not exists x_job_counters (
 );
 
 create index if not exists x_job_counters_age_idx on x_job_counters (bucket_ms, bucket_start);
+
+-- The webhook delivery ledger behind postgresWebhookLedger(): attempts, and per endpoint the
+-- consecutive failure count and the disable verdict. Declared beside its statements.
+${SQL_WEBHOOK_LEDGER_TABLES}
 `.trim();

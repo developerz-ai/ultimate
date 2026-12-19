@@ -61,6 +61,7 @@ export const DB_OWNED_ERROR_CODES = [
   'X_MIGRATION_PARTITION_CHANGE',
   'X_MIGRATION_LOCK_HEAVY',
   'X_MIGRATION_FORKED',
+  'X_DB_POOL_BELOW_CONCURRENCY',
 ] as const;
 
 /**
@@ -137,6 +138,7 @@ export const DB_ERROR_TITLES: Readonly<Record<DbOwnedErrorCode, string>> = {
   X_MIGRATION_PARTITION_CHANGE: 'an existing table gained or lost entity({ partitionBy })',
   X_MIGRATION_LOCK_HEAVY: 'this migration holds a live table still for a full scan',
   X_MIGRATION_FORKED: 'two branches forked the migration chain',
+  X_DB_POOL_BELOW_CONCURRENCY: 'worker pool smaller than its job concurrency plus reserve',
 };
 
 // Registered unconditionally, in one call, so a second package claiming one of db's codes fails
@@ -281,7 +283,8 @@ const SQLSTATE_FIXES = Object.freeze<Record<DbSqlStateCode, string>>({
     '   # end the blockedBy session or wait for it, then re-run the statement',
   X_DB_POOL_EXHAUSTED:
     'set DATABASE_POOL_MAX below max_connections / replicas (per-role default: POOL_PROFILES), ' +
-    'or cut the replica count',
+    'or cut the replica count — and on a worker at least jobs.concurrency + 3 (its announce, ' +
+    'heartbeat and outbox claim), or lower jobs.concurrency in app.config.ts',
 });
 
 /** Substituted into a fix when the driver named no constraint — `{constraint}`'s stand-in. */

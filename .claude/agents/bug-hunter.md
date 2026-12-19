@@ -25,6 +25,8 @@ under Falsified and move on.
 
 ## Hunt list
 
+- a scanner loop whose index can move backwards or stand still — an `indexOf`/`search` `-1`
+  fed back into the cursor hung the whole gate in a shipped guard (#1775)
 - resource leaks — connections, timers, listeners, waiters left in maps, subscriptions never released
 - error paths that throw where the contract says they never throw; a bare `Error` where
   `UltimateError` is required; an `unknown` interpolated into a `cause:`/`fix:` through `${x}`,
@@ -65,6 +67,10 @@ as it is now. A finding you did not read the current code for is worthless.
 **Clean up.** **Read-only means no git writes.** The tree holds other agents' uncommitted work: never `git checkout`, `restore`, `stash`, `reset`, `clean`, `add` or `commit` — read with `git diff`, `git show`, `git status`. `git status` will not be clean, and making it clean destroys a teammate's slice. Probes go in the scratchpad or `node_modules/.cache/<run>/`, never in a tracked file; delete them when done. Never edit a tracked file — prove a bug from outside it.
 
 ## Output
+
+**Write as you go**: each result to the file your brief names (or `node_modules/.cache/<run>/`)
+the moment it is confirmed, never only in this final message. A worker that stalls with nothing
+written leaves nothing salvageable.
 
 Your final message IS the report — raw data for a coordinator, not a chat reply.
 

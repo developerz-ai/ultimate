@@ -17,6 +17,9 @@ import { formatWritten } from './generate-format-written';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 
+/** A loadable `app.config.ts` importing nothing: `x g job` reads its queues (`servedJobQueue`). */
+const APP_CONFIG = "export const config = { name: 'x-generate-format' };\n";
+
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..');
 const UGLY = 'export const a   =   {b:1}\n';
 const CONFIG = JSON.stringify({
@@ -111,7 +114,7 @@ describe('unit · x g formats through the command runner', () => {
   });
 
   test('every TypeScript file the run wrote, once, and not on a dry run', async () => {
-    await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+    await Bun.write(join(root, 'app.config.ts'), APP_CONFIG);
     const bin = await installFakeBiome();
     const { runner, calls } = recording();
 

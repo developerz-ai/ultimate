@@ -4,12 +4,19 @@
 // `public-api-compat.ts` dispatches to these by shape kind.
 
 import type { ApiShape, MemberCode, ParamCode } from './public-api-shape';
+import type { NarrowedCode } from './public-api-shape-kinds';
 
 export interface ApiSymbol {
   /** sha-256 (16 hex) of the normalised declaration. */
   readonly hash: string;
   /** Absent only in a format-1 lock, or an entry written before every declaration had a shape. */
   readonly shape?: ApiShape;
+  /**
+   * The lock's side only, between releases: the symbol as the lock's version SHIPPED it, when the
+   * tree has changed it since — `null` when that release did not export it. The release is the
+   * baseline (`releasedView`), so what is added or changed and undone before it ships breaks nothing.
+   */
+  readonly released?: ApiSymbol | null;
 }
 
 export type ApiChange =
@@ -27,6 +34,8 @@ export const own = <T>(
   key: string,
 ): T | undefined => (record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined);
 
+const quoted = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(', ');
+
 export const optional = (code: string): boolean => code.startsWith('?');
 export const bare = (code: string): string => code.replace(/^\?/, '');
 
@@ -40,10 +49,13 @@ export function members(
   after: Readonly<Record<string, MemberCode>>,
   inherited: Readonly<Record<string, { readonly code: MemberCode; readonly from: string }>> = {},
   consumedOnly = false,
+  shorter: Readonly<Record<string, readonly MemberCode[]>> = {},
+  narrowed: Readonly<Record<string, NarrowedCode>> = {},
 ): ApiChange {
   const added: string[] = [];
   const built: string[] = [];
   const redeclared: string[] = [];
+  const grown: string[] = [];
   for (const [name, was] of Object.entries(before)) {
     const now = own(after, name);
     const label = name.startsWith('#') ? 'an index or call signature' : `member \`${name}\``;
@@ -52,7 +64,18 @@ export function members(
     if (!optional(was) && optional(now)) {
       return breaks(`${label} became optional, which code reading it does not expect`);
     }
-    if (bare(was) !== bare(now)) return breaks(`${label} changed its type`);
+    if (bare(was) !== bare(now)) {
+      // A method whose recorded code is its current one minus optional trailing parameters: every
+      // call still compiles, and an implementation taking fewer parameters still assigns.
+      const reviewed = own(narrowed, name);
+      if (reviewed !== undefined && (reviewed.code === was || reviewed.shorter?.includes(was))) {
+        // A method's parameters are bivariant: an implementation still typed the narrower assigns.
+        grown.push(`\`${name}\` takes a reviewed supertype where it took ${quoted(reviewed.of)}`);
+        continue;
+      }
+      if (!own(shorter, name)?.includes(was)) return breaks(`${label} changed its type`);
+      grown.push(`optional trailing parameter(s) added to \`${name}\``);
+    }
   }
   for (const [name, now] of Object.entries(after)) {
     if (own(before, name) !== undefined) continue;
@@ -70,26 +93,23 @@ export function members(
     }
     added.push(name);
   }
-  if (built.length > 0) {
-    const names = built.map((name) => `\`${name}\``).join(', ');
-    const more =
-      added.length === 0 ? '' : `; optional ${added.map((name) => `\`${name}\``).join(', ')} added`;
-    return {
-      kind: 'compatible',
-      why: `required ${names} added to an interface only the framework builds${more}`,
-    };
-  }
-  if (redeclared.length > 0) {
-    const more =
-      added.length === 0 ? '' : `; optional ${added.map((name) => `\`${name}\``).join(', ')} added`;
-    return { kind: 'compatible', why: `${redeclared.join(', ')}${more}` };
-  }
-  return added.length === 0
-    ? { kind: 'compatible', why: 'members reordered or re-spelt only' }
-    : {
-        kind: 'compatible',
-        why: `optional ${added.map((name) => `\`${name}\``).join(', ')} added`,
-      };
+  const listed = (names: readonly string[]): string =>
+    names.map((name) => `\`${name}\``).join(', ');
+  const lead =
+    built.length > 0
+      ? [`required ${listed(built)} added to an interface only the framework builds`]
+      : redeclared.length > 0
+        ? [redeclared.join(', ')]
+        : [];
+  const parts = [
+    ...lead,
+    ...grown,
+    ...(added.length > 0 ? [`optional ${listed(added)} added`] : []),
+  ];
+  return {
+    kind: 'compatible',
+    why: parts.length === 0 ? 'members reordered or re-spelt only' : parts.join('; '),
+  };
 }
 
 interface Param {
@@ -160,6 +180,7 @@ export function params(
   before: readonly ParamCode[],
   after: readonly ParamCode[],
   implemented = false,
+  narrowed: readonly (NarrowedCode | undefined)[] = [],
 ): ApiChange {
   const whys: string[] = [];
   const more = (at: string, what: string): ApiChange | undefined =>
@@ -174,6 +195,12 @@ export function params(
     if (recorded === undefined) {
       if (!now.optional && !now.rest) return breaks(`required ${at} was added`);
       whys.push(`optional ${at} added`);
+      continue;
+    }
+    const reviewed = narrowed[index];
+    if (!implemented && reviewed !== undefined && reviewed.code === recorded && code !== recorded) {
+      // A called function: every argument of the narrower type is one of the wider.
+      whys.push(`${at} takes a reviewed supertype of ${quoted(reviewed.of)}`);
       continue;
     }
     const was = param(recorded);

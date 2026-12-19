@@ -33,7 +33,8 @@ const roots: string[] = [];
 const root = (app: boolean): string => {
   const dir = mkdtempSync(join(tmpdir(), 'x-test-e2e-'));
   roots.push(dir);
-  if (app) writeFileSync(join(dir, APP_CONFIG_FILE), 'export default {};\n');
+  if (app)
+    writeFileSync(join(dir, APP_CONFIG_FILE), "export const config = { name: 'fixture-app' };\n");
   return dir;
 };
 
@@ -57,8 +58,8 @@ const noBrowser = (dir: string) => ({
 const run = async (dir: string, env: Readonly<Record<string, string | undefined>>) => {
   const { calls, runner } = recorder();
   await runShards({ root: dir, runner, env, files: FILES, workers: 2 });
-  const e2e = calls.find((call) => call.command.includes('e2e/home.e2e.test.ts'));
-  const unit = calls.find((call) => call.command.includes('apps/web/a.test.ts'));
+  const e2e = calls.find((call) => call.command.includes('./e2e/home.e2e.test.ts'));
+  const unit = calls.find((call) => call.command.includes('./apps/web/a.test.ts'));
   return { e2e, unit };
 };
 

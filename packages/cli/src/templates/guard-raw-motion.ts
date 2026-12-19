@@ -12,7 +12,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-motion: every duration and curve comes off the motion scale, so the app moves at one tempo.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // A keyword is not a literal: \`linear\`, \`ease\`, \`infinite\` and \`0s\` are never reported, and a
 // multiple of a token is still the token — \`calc(#{tokens.duration(slower)} * 2)\`. A custom

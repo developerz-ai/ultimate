@@ -269,19 +269,25 @@ runtime, so one image deploys to every environment.
 
 | Key | Selects | Notes |
 |---|---|---|
-| `FASTLY_API_TOKEN` + `FASTLY_SERVICE_ID` | Fastly | batch surrogate-key purge, 256 keys per call |
-| `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ZONE_ID` | Cloudflare | cache-tag purge, 30 tags per call, Enterprise zones |
+| `FASTLY_SERVICE_ID` + `FASTLY_API_TOKEN` | Fastly | batch surrogate-key purge, 256 keys per call |
+| `CLOUDFLARE_ZONE_ID` + `CLOUDFLARE_API_TOKEN` | Cloudflare | cache-tag purge, 30 tags per call, Enterprise zones |
+| a token without its id | nothing through that provider — the other's complete pair still selects it | one `X_CACHE_PURGE_PARTIAL` warning at boot |
+
+The **id** selects, never the token: `CLOUDFLARE_API_TOKEN` is also wrangler's and terraform's, so
+a lone token is not a claim on the purge. `As of 2026-12` — before it, a lone token refused boot.
 
 The surrogate keys are built from the tags by `@ultimat3/cache`'s `surrogateKeys()` — `post`, `post:1`, plus one `e:<entity>` index key per entity ([Caching](Caching-And-Invalidation#the-cdn-leg)). They are sent on an `isr` document whose route declares `revalidate.tags` **while the response is shared-cacheable** — the same document answered to a signed-in visitor is rewritten to `private` and carries neither header — as `Surrogate-Key` (space-separated, what Fastly reads) and `Cache-Tag` (comma-separated, what Cloudflare reads), so the edge purges what `invalidates: [tag.post]` busts. `As of 2026-10-02` — before it no shipped response carried either header; `x-cache-tags`, which neither edge reads, is gone.
 
 | Failure | Code | Raised by | Lands |
 |---|---|---|---|
-| both pairs set — two CDNs claim one purge | `X_CONFIG_INVALID` | `selectPurgeDriver` | boot |
-| half a pair — a token with no id, or an id with no token | `X_CONFIG_INVALID` | `selectPurgeDriver` | boot |
+| both ids set — two CDNs claim one purge | `X_CONFIG_INVALID` | `selectPurgeDriver` | boot |
+| an id with no token | `X_CONFIG_INVALID` | `selectPurgeDriver` | boot |
+| a token with no id — no purge through that provider | `X_CACHE_PURGE_PARTIAL` (warning) | `selectPurgeDriver` | one boot log line |
 | the provider refused — 401, 429, `success: false` | `X_CACHE_PURGE_FAILED` | the purge driver | `report.errors`, never the write |
 
-Half a pair is refused because "no CDN" is the one wrong reading — a deployment then ships
-believing it purges. Both refusals name the keys that are actually set, never their values.
+An id with no token is refused because "no CDN" is the one wrong reading — a deployment then
+ships believing it purges. A token with no id is still said once, for the same reason. Every
+refusal and warning names the keys that are actually set, never their values.
 
 `X_CONFIG_INVALID` covers a configuration that cannot boot, env **or** `app.config.ts`
 ([Env vars](#env-vars)). `X_CACHE_PURGE_FAILED` is provider refusal only — never a configuration
@@ -799,6 +805,7 @@ One typed schema, declared with `defineEnv` at module scope **in `app.config.ts`
 | `HOST` | `web`, `sync` | no — default `0.0.0.0` | the interface the role binds, and its metrics endpoint with it. Empty or whitespace is the default. `127.0.0.1` inside a container is unreachable through a port mapping and reachable only where the container shares the host's network namespace (`--network host`, a sidecar, `ssh -L`) — what an app that admits one implicit actor without a login wants. `runRole({ hostname })` overrides it, as `port` overrides `PORT` |
 | `ULTIMATE_ENV` | all | no — default `development` | `development \| test \| staging \| production`, read by `resolveEnvironment()`. `NODE_ENV` is a fallback only, and is never policed |
 | `DATABASE_URL` | all | yes | |
+| `DATABASE_POOL_MAX` | all | no — unset is the role's profile | the pool's `max`, per container. A `worker`'s default is its job slots + 3 (Σ `jobs.concurrency` over its queues, capped by `jobs.maxInFlight`): the registry announce, the lease heartbeat and the outbox claim each need a connection while every slot is busy. Set below slots + 3 on a worker: kept, and one `db.pool.below_concurrency` warning, `X_DB_POOL_BELOW_CONCURRENCY`, fix `export DATABASE_POOL_MAX=<slots + 3>` — never a refusal. `As of 2026-12`; before, a worker's 8 equalled the default 8 slots and starved all three (`X_DB_POOL_EXHAUSTED`, then `jobs.worker.announce-failed`). A supervised worker container (`ULTIMATE_PROCESSES` > 1), unset: each child gets its OWN slots + 3 — `{ a: 1, b: 1 }` over 2 children is 5 and 3, not 4 and 4; set: split evenly, each child handed its `childShare` and judged against its own share of the slots + 3 ([connection arithmetic](https://github.com/developerz-ai/ultimate/blob/main/docs/ops/04-datastores.md#connection-arithmetic)). Not a positive integer: refused at boot |
 | `DATABASE_POOLER` | all | no — unset is a direct connection, or a pooler that forwards `options` | `As of 2026-11-02`: `session` or `transaction`, the pooler in the path. Set, the client sends neither bound as libpq `options` and the role's bounds move to `alter role`. `transaction` refuses `migrate` and `replicator` (`X_DB_POOLER_SESSION_REQUIRED`); another value refuses the boot (`X_ENV_MISSING`) — see [Deployment](Deployment.md#through-a-connection-pooler) |
 | `DATABASE_REPLICA_URL` | all | no — unset is one pool | `As of 2026-08-24`: a read-only standby. Set it and `baseClient()` builds a primary + replica client; unset and the client is byte-identical to the single-pool one. Routing is still opt-in per scope (`withReplicaReads`), so setting it alone changes nothing — see [Read replicas](#read-replicas) |
 | `APP_URL` | `web`, `sync` | yes | the canonical origin. An app-read key, not a config field — declare it in `defineEnv`. On `sync` it is also the page origin the node admits a socket from: the node compares the handshake's `Origin` exactly (scheme, host, port), and a declared `APP_URL` is the WHOLE list — the origin the node was reached on is admitted only when none is declared. So it must be RIGHT wherever it is set, and set wherever host or port differ — the Compose rung (page on `:3000`, socket on `:3001`, where the shipped compose file requires it), a `SYNC_URL` on another host. The Helm chart sets it on the sync role from `ingress.host`. Undeclared behind a TLS proxy on the same host and port, a node reached over plain http admits that host's `https` spelling too. `x dev` adds its own web role's origin (and its `localhost`, `127.0.0.1`, `[::1]` spellings) to a declared one, and keeps admitting the origin it was reached on, so `x dev --port 4000` and a forwarded host (a Codespace, a tunnel) beside `APP_URL=http://localhost:3000` connect; a container adds nothing. A socket refused: `X_SOCKET_ORIGIN_REFUSED`, not `APP_URL`'s origin when one is declared; with none declared, not the origin the node was reached on |
@@ -809,6 +816,7 @@ One typed schema, declared with `defineEnv` at module scope **in `app.config.ts`
 | `ULTIMATE_PROCESSES` | `web`, `sync`, `worker` | no — unset, blank or `auto` | `As of 2026-11`: how many processes this production container runs on its one port. `auto` is the container's CPU quota in whole CPUs (1 with none declared), clamped by memory at 256 MiB per process, the pool, per-process state and the platform; a positive whole number is honoured and checked. Anything else is `X_PROCESSES_INVALID`. `x dev`, tests and every environment but `production`/`staging` run one process. Every clamp and refusal: [Processes per container](Deployment#processes-per-container) |
 | `NATS_URL` | `sync`, `replicator` | no — unset is in-process fanout | one node only; a second replica shares nothing. Unreachable → `X_TRANSPORT_UNAVAILABLE` at boot, not at readiness |
 | `NATS_KV_BUCKET` | `sync` | no — default `x_presence` | the JetStream KV bucket presence lives in. `[a-zA-Z0-9_-]+`; anything else is `X_TRANSPORT_PROTOCOL` at boot |
+| `NATS_LEGACY_SUBJECTS` | every role | no — unset is on | `As of 2026-12`: the 32.x bridge to nodes from before subjects named their app (each publish also sent bare, each subscription also on the bare subject). `0`, `false` or `off` once every app on the bus runs 32.1.0 or later; anything else is `X_TRANSPORT_PROTOCOL` at boot. Also governs the Redis cache channel ([Realtime](Realtime#two-apps-on-one-nats-account)) |
 | `REPLICATION_URL` | `replicator` | no — defaults to `DATABASE_URL` | the connection the WAL is read from; this role must have `REPLICATION` privilege |
 | `REPLICATION_SLOT` | `replicator` | no — default `x_replicator` | logical replication slot name |
 | `REPLICATION_PUBLICATION` | `replicator` | no — default `x_changes` | the `pgoutput` publication the slot decodes |

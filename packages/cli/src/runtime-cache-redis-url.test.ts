@@ -70,3 +70,25 @@ describe('the redis rung reads the boot env, in core order', () => {
     ]);
   });
 });
+
+// The cache bus is selected before any rung is registered: a refusal after `registerTier` left the
+// rungs installed in the process-global registry with no release returned to drop them.
+describe('a misspelt NATS_LEGACY_SUBJECTS refuses the boot before anything is registered', () => {
+  test('no tier is left registered by the refused boot', () => {
+    restore = isolateTiers();
+    let refused: unknown;
+    try {
+      release = startCacheTiers({
+        env: { REDIS_URL: 'redis://cache.internal:6379', NATS_LEGACY_SUBJECTS: 'ofF-ish' },
+        purge: noopPurgeDriver(),
+        transport: new InProcessTransport(),
+        tiers: ['lru'],
+        redisPubSub: () => expect.unreachable('a refused boot dials no bus'),
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({ code: expect.stringMatching(/^X_/) });
+    expect(registeredTiers()).toEqual([]);
+  });
+});

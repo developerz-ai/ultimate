@@ -306,7 +306,7 @@ describe('unit · reading a part', () => {
   test('the command: no part is refused, a missing file is refused, parts merge', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'x-merge-'));
     try {
-      writeFileSync(join(dir, 'app.config.ts'), 'export default {};\n');
+      writeFileSync(join(dir, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
       const ctx = (argv: string[]) =>
         ({
           cwd: dir,

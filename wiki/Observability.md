@@ -55,6 +55,7 @@ off(); // the unsubscribe; calling it twice is a no-op
 | `cache.hit` · `cache.miss` · `cache.invalidate` · `cache.tier_failure` | tier + key · tags, busted, errors · the failure | `cache.invalidate` (internal) | `@ultimat3/cache` |
 | `span.end` | a `ReadableSpan` — SAMPLED spans only | — | core's tracer |
 | `log.record` | `at`, `level`, `message`, `fields` — after redaction | — | core's process logger |
+| `process.event_loop_lag` | `lagMs`, `nextInMs` (`null` on a stopped sampler's last reading) — one at start (`lagMs: 0`, the arming), one per `sampleMs` tick (default 1 s), one at stop (`nextInMs: null`); a sampler stopped before its first tick emits the start and stop events only | — | core's process-metrics sampler |
 
 One `render.isr.regenerate` per generation, never per request that joined it. One `outbound.request` per call, retries inside it. A `storage.*` call a driver makes on itself is not counted twice; a driver held directly, never resolved through `defineStorage`, reports nothing.
 
@@ -259,7 +260,7 @@ Declared in `process-metrics.ts` and `packages/db/src/pool-gauge.ts`, started by
 | `process_heap_total_bytes` | gauge | `By` | none | heap the engine has reserved |
 | `process_external_memory_bytes` | gauge | `By` | none | buffers, strings and compiled code held outside the heap |
 | `process_cpu_seconds_total` | counter | `s` | none | user + system CPU; the boot's share is counted at start |
-| `process_event_loop_lag_seconds` | histogram | `s` | none | how late a 1,000 ms timer fired, one sample a second |
+| `process_event_loop_lag_seconds` | histogram | `s` | none | how late a `sampleMs` timer fired (default 1,000 ms: one sample a second). Each sample is also the `process.event_loop_lag` event; a NATS drop reports the larger of their p99 over the last 10 s and how late the next sample already is — a correlation, not the drop's cause (`As of 2026-12`, [Realtime](Realtime#what-an-outage-logs)) |
 | `process_start_time_seconds` | gauge | `s` | none | Unix time the process started |
 | `process_info` | gauge | `1` | `role` | always 1; `role` is `ROLE`, or `x dev`'s roles joined by `+` |
 | `process_memory_limit_bytes` | gauge | `By` | none | the container's memory limit, cgroup v2 `memory.max`, read once per start (`As of 2026-11`). **Absent** where there is none: `max`, no cgroup v2 file, not Linux. `process_resident_memory_bytes / process_memory_limit_bytes` is how near the pod is to its OOMKill |

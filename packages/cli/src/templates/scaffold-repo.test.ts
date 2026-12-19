@@ -258,6 +258,19 @@ describe('unit · the first commands a scaffold tells its author to run exist on
     expect(majorOf(pinned ?? '')).toBe(majorOf(ours ?? ''));
   });
 
+  // `^1.4.0` let `@types/bun` 1.5.0 into every `x new` the hour it shipped, and the app's first
+  // typecheck of framework source went red: the app's Bun types are the framework's, exactly.
+  test('@types/bun is the exact version this repository is gated on', async () => {
+    const scaffolded = JSON.parse(emitted('package.json')) as {
+      devDependencies?: Record<string, string>;
+    };
+    const root = (await Bun.file(
+      Bun.fileURLToPath(new URL('../../../../package.json', import.meta.url)),
+    ).json()) as { devDependencies?: Record<string, string> };
+    expect(root.devDependencies?.['@types/bun']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(scaffolded.devDependencies?.['@types/bun']).toBe(root.devDependencies?.['@types/bun']);
+  });
+
   // The scaffold pinned `solid-js` 1.9.14 while this repository ran 1.9.15 and the CLI's own
   // `babel-preset-solid ^1.9.16` compiles every island against it: a literal in a dependency block
   // drifts with no failing check, so it is a constant held to the root manifest here.

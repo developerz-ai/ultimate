@@ -19,4 +19,8 @@ export const FLOOR_MESSAGES = {
     'not strict: {names} ran no check here — give each a suite, or a "skip" why in x.verify.json, then delete "strict": false',
   // A `skip` why over a step that ran: the reason is stale, and only a commit can drop it.
   'cli.verify.waiverStale': 'x.verify.json "skip" excuses {step}, which ran here — drop its entry',
+  // A `skip` why for a framework-repository step in an app (`verify-framework-only.ts`): it never
+  // runs here, so the why excuses nothing.
+  'cli.verify.waiverNotApplicable':
+    'x.verify.json "skip" excuses {step}, a framework-repository step an app never runs — drop its entry',
 } as const;

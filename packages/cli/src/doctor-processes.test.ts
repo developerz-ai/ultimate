@@ -94,7 +94,10 @@ describe('connectionsOf', () => {
     const worker = of('worker');
     if (web === undefined || worker === undefined) return expect.unreachable('roles missing');
     expect(connectionsOf(web)).toBe(20);
-    expect(connectionsOf(worker)).toBe(8 + 2);
+    // The worker's default pool is its default slots (8) plus, per process, the reserve its
+    // announce, heartbeat and outbox claim query on (3) — it was 8, and every busy slot starved
+    // all three. Two processes here, so two reserves and two LISTEN sessions.
+    expect(connectionsOf(worker)).toBe(8 + 3 * 2 + 2);
   });
 });
 
@@ -157,8 +160,8 @@ describe('withProcessesReport', () => {
         cores: 8,
         cpuBudget: 2,
         maxConnections: 100,
-        // web 20, sync 10, worker 8 + 2 LISTEN, scheduler 2, replicator 4.
-        connectionsOneOfEach: 20 + 10 + 10 + 2 + 4,
+        // web 20, sync 10, worker 8 slots + 3 reserve × 2 + 2 LISTEN, scheduler 2, replicator 4.
+        connectionsOneOfEach: 20 + 10 + 16 + 2 + 4,
         roles: expect.arrayContaining([
           { role: 'web', count: 2, binding: 'cpu', pool: 20, listen: 0, connections: 20 },
         ]),

@@ -7,7 +7,8 @@ import { describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
-import { measureDocumentJs, routeStatsRow } from './budgets';
+import { routeStatsRow } from './budgets';
+import { measureDocumentJs } from './budgets-measure';
 import { stylesheetRequests } from './budgets-requests';
 import { processRoot } from './process-root-fixture';
 

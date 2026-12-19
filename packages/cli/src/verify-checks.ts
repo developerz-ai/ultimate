@@ -137,6 +137,8 @@ export const VERIFY_STEPS: readonly VerifyStep[] = [
           ...(await hostFindings(ctx, 'boundaries')),
         ]),
         ...(warnings.length === 0 ? {} : { warnings }),
+        // Always said, 0 included: an exception count is reviewed as it moves.
+        allowed: guards.allowed,
       };
     },
   },

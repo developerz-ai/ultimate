@@ -14,9 +14,11 @@ import {
   type BuiltInMode,
   planBuiltIns,
   readShippedConfig,
+  shippedAllowFindings,
   shippedConfigFindings,
   vendoredPath,
 } from './guards-built-in';
+import { type AllowRow, dropAllowed, type LineReader, lineReader } from './guards-built-in-allow';
 import { materializeGuard } from './guards-materialize';
 import { GUARD_DIR, guardDirState, guardPaths } from './guards-paths';
 
@@ -170,9 +172,21 @@ export interface GuardReport {
   readonly findings: readonly Finding[];
   /** A report-only guard's findings, each held to the same contract. Never a failure. */
   readonly warnings: readonly Finding[];
+  /** Findings a `guards/shipped.json` allow row dropped: counted, never listed. */
+  readonly allowed: number;
 }
 
-const refused = (finding: Finding): GuardReport => ({ findings: [finding], warnings: [] });
+const refused = (finding: Finding): GuardReport => ({
+  findings: [finding],
+  warnings: [],
+  allowed: 0,
+});
+
+/** A built-in's allow rows, and the run's one reader of the lines a `match` is tested on. */
+interface AllowContext {
+  readonly rows: Readonly<Record<string, readonly AllowRow[]>>;
+  readonly read: LineReader;
+}
 
 /** A guard to run: what findings name it by, and the module that holds it. */
 interface GuardRun {
@@ -190,11 +204,12 @@ async function runGuard(
   run: GuardRun,
   sources: GuardSources,
   baseline: GuardBaseline | undefined,
+  allow: AllowContext,
 ): Promise<GuardReport> {
-  const report = await runGuardModule(root, run, sources, baseline);
+  const report = await runGuardModule(root, run, sources, baseline, allow);
   // A legacy app never had this built-in gate it: everything it says is a warning on `main`.
   return run.mode === 'legacy'
-    ? { findings: [], warnings: [...report.findings, ...report.warnings] }
+    ? { findings: [], warnings: [...report.findings, ...report.warnings], allowed: report.allowed }
     : report;
 }
 
@@ -203,6 +218,7 @@ async function runGuardModule(
   { path, file, mode }: GuardRun,
   sources: GuardSources,
   baseline: GuardBaseline | undefined,
+  allow: AllowContext,
 ): Promise<GuardReport> {
   let loaded: unknown;
   try {
@@ -224,7 +240,7 @@ async function runGuardModule(
     );
   }
   const broken: Finding[] = [];
-  const held: Finding[] = [];
+  const candidates: Finding[] = [];
   for (const candidate of returned as readonly unknown[]) {
     // Reading a candidate can throw on its own — a getter that raises, a proxy that refuses — and
     // `findingProblem` is total only for values it can read. Per candidate, so one unreadable
@@ -232,18 +248,22 @@ async function runGuardModule(
     try {
       const problem = findingProblem(candidate);
       if (problem !== undefined) broken.push(findingInvalid(path, problem));
-      else held.push(findingOf(candidate as Record<string, unknown>, path));
+      else candidates.push(findingOf(candidate as Record<string, unknown>, path));
     } catch (error) {
       broken.push(findingInvalid(path, `it could not be read: ${messageOf(error)}`));
     }
   }
+  // The ONE place an allow row applies, so every shipped guard honours it with no code of its own.
+  // Only a built-in: the app's own guard is the app's to edit.
+  const rows = mode === undefined ? undefined : allow.rows[guardNameOf(path)];
+  const { kept: held, allowed } = await dropAllowed(candidates, rows, allow.read);
   // The app's row (`guards/shipped.json`) over a built-in's own severity, either way.
   const reportOnly = mode === 'warning' || (mode !== 'error' && exported.severity === 'warning');
-  if (reportOnly) return { findings: broken, warnings: held };
+  if (reportOnly) return { findings: broken, warnings: held, allowed };
   // A gating guard under its `guardBaseline` (`verify-guard-baseline.ts`): a broken finding is
   // never counted against it — the contract fails either way.
   const judged = judgeGuardBaseline(path, held, baseline);
-  return { findings: [...broken, ...judged.findings], warnings: judged.notices };
+  return { findings: [...broken, ...judged.findings], warnings: judged.notices, allowed };
 }
 
 /**
@@ -277,12 +297,16 @@ export const guardReport = async (
   }
   // By guard name, so an app holding every shipped copy reports in the order it always did.
   runs.sort((a, b) => compareNames(sortKey(a), sortKey(b)));
+  const allow: AllowContext = { rows: config.allow, read: lineReader(root) };
+  let allowed = 0;
   for (const run of runs) {
-    const report = await runGuard(root, run, sources, baseline);
+    const report = await runGuard(root, run, sources, baseline, allow);
     findings.push(...report.findings);
     warnings.push(...report.warnings);
+    allowed += report.allowed;
   }
   findings.push(...shippedConfigFindings(config.problems));
+  findings.push(...(await shippedAllowFindings(root, config)));
   if (guardDirState(root) === 'other') findings.push(notADirectory);
   findings.push(
     ...orphanedBaselineFindings(
@@ -295,7 +319,7 @@ export const guardReport = async (
     const source = await Bun.file(join(root, path)).text();
     warnings.push(vendoredFinding(vendoredCopy(name, path, source)));
   }
-  return { findings, warnings };
+  return { findings, warnings, allowed };
 };
 
 /** The findings that fail the gate; a report-only guard's are `guardReport`'s `warnings`. */

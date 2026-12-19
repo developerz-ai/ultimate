@@ -192,6 +192,23 @@ export interface LogRecordEvent {
   readonly fields: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * One reading of how late the event loop ran the process-metrics sampler's timer — the sample
+ * `process_event_loop_lag_seconds` records, as a fact a subscriber in this process can hold. The
+ * pending lateness of a stall still in progress is the SUBSCRIBER's to compute (`nextInMs` past
+ * its last reading): no code in this process runs during a stall, so no event can carry it. A
+ * sampler's first event is its arming (`lagMs: 0`), so the first tick has a deadline too.
+ */
+export interface ProcessEventLoopLagEvent {
+  /** How late the timer ran, in ms; 0 for on time or early, never negative. */
+  readonly lagMs: number;
+  /**
+   * When the next reading is due, in ms after this one; `null` on the last reading of a sampler
+   * that stopped, so a subscriber never reads its silence as a stall.
+   */
+  readonly nextInMs: number | null;
+}
+
 /** Every event the framework emits, name → payload. Closed: `INSTRUMENT_EVENTS` must list each. */
 export interface FrameworkEventMap {
   'http.request': HttpRequestEvent;
@@ -226,6 +243,8 @@ export interface FrameworkEventMap {
   'log.record': LogRecordEvent;
   /** One push tick's cumulative collection (`exportMetrics()`) — the metric export stream. */
   'metric.export': MetricCollection;
+  /** One event-loop lag reading — once a sample interval while process metrics run. */
+  'process.event_loop_lag': ProcessEventLoopLagEvent;
 }
 
 /**
@@ -277,6 +296,7 @@ export const INSTRUMENT_EVENTS = Object.freeze({
   'span.end': { span: 'event', owner: '@ultimat3/core' },
   'log.record': { span: 'event', owner: '@ultimat3/core' },
   'metric.export': { span: 'event', owner: '@ultimat3/core' },
+  'process.event_loop_lag': { span: 'event', owner: '@ultimat3/core' },
 } as const satisfies Record<keyof FrameworkEventMap, InstrumentEventSpec>);
 
 /** A framework event name — the closed half of `InstrumentName`. */

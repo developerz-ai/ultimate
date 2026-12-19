@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-interval: an island polls with visibleInterval(), never a bare setInterval(.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: a raw interval keeps asking from a background tab, and from a tab past its session it asks
 // for a 401 forever. \`visibleInterval(run, ms)\` from \`@ultimat3/core/page\` makes no call while the

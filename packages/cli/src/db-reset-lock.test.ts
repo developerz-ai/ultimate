@@ -20,7 +20,10 @@ describe('unit · x db reset never deletes a database a running x dev holds', ()
   test('a live dev lock refuses the reset with X_DEV_ALREADY_RUNNING, and pgdata survives', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-db-reset-lock-'));
     try {
-      await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+      await Bun.write(
+        join(root, 'app.config.ts'),
+        "export const config = { name: 'fixture-app' };\n",
+      );
       await Bun.write(join(root, '.x/pgdata/PG_VERSION'), '17\n');
       const lock = { pid: process.pid, port: 3000, url: 'http://localhost:3000', startedAt: '' };
       await Bun.write(lockPath(join(root, '.x')), JSON.stringify(lock));

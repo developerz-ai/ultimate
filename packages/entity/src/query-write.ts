@@ -6,6 +6,7 @@
 import { overwrittenBy } from './bulk-write';
 import { copyColumns } from './copy-plan';
 import type { EntityCore } from './entity';
+import type { RowUpdate } from './patch-increment';
 import type { Repo, RepoOptions, UpdateManyRow, UpsertArgs } from './repo';
 import { stampedColumns, touch } from './touch';
 import type { ColumnMap, Insertable, RowPatch } from './types';
@@ -29,7 +30,7 @@ export interface ChainWrites<Row> {
    * `onUpdateNow()` stamp, search mirror and `entity.bulk` report. A chain with no predicate is
    * `X_WRITE_UNFILTERED`; `limit()`, `after()` and `search()` are refused — a write has no page.
    */
-  updateAll(patch: RowPatch<Row>, options?: RepoOptions): Promise<number>;
+  updateAll(patch: RowUpdate<Row>, options?: RepoOptions): Promise<number>;
   /** Every row the chain matches, removed (or soft-deleted) in one statement; `updateAll`'s guards. */
   deleteAll(options?: RepoOptions): Promise<number>;
 }
@@ -41,7 +42,7 @@ export const chainWrites = <Source, Row>(
 ): ChainWrites<Row> => ({
   updateAll: async (patch, options) => {
     assertWritableChain(entity.$name, 'updateAll', chain);
-    return repo.updateWhere({}, touch(entity, patch as unknown as RowPatch<Source>), {
+    return repo.updateWhere({}, touch(entity, patch as unknown as RowUpdate<Source>), {
       ...options,
       where: chain.where,
     });
