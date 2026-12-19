@@ -88,6 +88,7 @@ export const TESTING_ERROR_CODES = [
   'X_QUERY_PLAN_OVER_BUDGET',
   'X_TEST_PUSH_NO_ACTIVE_WORKER',
   'X_TEST_PUSH_WORKER_AMBIGUOUS',
+  'X_TEST_DNS_SEAL_LATE',
 ] as const;
 
 export type TestingErrorCode = (typeof TESTING_ERROR_CODES)[number];
@@ -178,6 +179,7 @@ export const TESTING_ERROR_TITLES: Readonly<Record<TestingErrorCode, string>> = 
   X_TEST_PUSH_NO_ACTIVE_WORKER: 'deliverPush found no active service worker for the origin',
   X_TEST_PUSH_WORKER_AMBIGUOUS:
     'deliverPush found more than one active service worker on the origin',
+  X_TEST_DNS_SEAL_LATE: 'node:dns was imported before the testing preload',
 };
 
 // Titles must be registered for `format()` to render the contract's first line. Every code above is

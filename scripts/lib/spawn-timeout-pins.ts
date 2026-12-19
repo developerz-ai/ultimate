@@ -29,7 +29,7 @@ export const SPAWN_TIMEOUT_PINS: Readonly<Record<string, SpawnTimeoutPin>> = {
   // why: two long-lived children each with its own stop path. Chrome's launch left this row in
   // 31.0.0: it moved to `@ultimat3/scraping/cdp`, and its spawn carries `timeout: lifetimeMs`.
   testing: {
-    count: 2,
+    count: 1,
     reason:
       "why: `e2e-spawn.ts` starts the app under test, which serves until `stop()` kills it; readiness is bounded by `DEFAULT_READY_TIMEOUT_MS`. `drill-fleet.ts`'s `spawnRole` starts each role of a drill's fleet, which serves until the fleet's `stop()` SIGKILLs every child it holds (on a failed start too); readiness and the `ROLE=migrate` run are bounded by `readyTimeoutMs`, a drain by `exitWithin`.",
   },

@@ -256,6 +256,8 @@
       "scoped": "Queues, workers and throughput are every organisation's, so they are a platform operator's view. Your organisation's jobs:",
       "ms": "{ms} ms",
       "seconds": "{seconds} s",
+      "refresh": "Refresh",
+      "updatedAt": "Updated at {time}",
       "tile": {
         "ready": "Ready",
         "running": "Running",

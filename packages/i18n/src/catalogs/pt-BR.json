@@ -256,6 +256,8 @@
       "scoped": "Filas, workers e vazão pertencem a todas as organizações, então são uma visão do operador da plataforma. Os jobs da sua organização:",
       "ms": "{ms} ms",
       "seconds": "{seconds} s",
+      "refresh": "Atualizar",
+      "updatedAt": "Atualizado: {time}",
       "tile": {
         "ready": "Prontos",
         "running": "Em execução",

@@ -1,6 +1,6 @@
 // `/admin/jobs` — the overview: depth tiles from one `stats()`, done-vs-failed over a chosen range,
-// and per job name its volume, failure rate and mean duration. A plain read that re-reads itself
-// through its route's `meta.refresh` (`route-config.ts`): no socket, no script, zero JS kept.
+// and per job name its volume, failure rate and mean duration. A plain read, stamped with when it
+// was read and re-read by a Refresh link the reader follows: no socket, no script, no timed reload.
 
 import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
@@ -25,6 +25,8 @@ const TILE_STATES = ['ready', 'running', 'delayed', 'suspended', 'dead'] as cons
 export interface JobsOverviewProps {
   readonly data: OverviewData;
   readonly range: OverviewRange;
+  /** When `data` was read: the "updated at" stamp, in `timeZone`. */
+  readonly nowMs: number;
   readonly locale: string;
   readonly timeZone: string;
   /** The runs list in one state, the workers list, the overview at a range: links, never calls. */
@@ -48,6 +50,12 @@ export function JobsOverview(props: JobsOverviewProps): JSX.Element {
     ...(OVERVIEW_RANGES[props.range].ms > 86_400_000
       ? { month: 'short', day: 'numeric' }
       : { hour: '2-digit', minute: '2-digit' }),
+  });
+  const updated = new Intl.DateTimeFormat(props.locale, {
+    timeZone: props.timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
   });
   const tile = (key: string, value: string, href: string): JSX.Element => (
     <li>
@@ -120,6 +128,12 @@ export function JobsOverview(props: JobsOverviewProps): JSX.Element {
           ))}
         </ul>
       </nav>
+      {/* A timed `<meta http-equiv="refresh">` is a reload the reader cannot stop (WCAG 2.2.1):
+          the reader re-reads the same range when they choose to. */}
+      <p class={styles['note']}>
+        {t('admin.jobs.updatedAt', { time: updated.format(new Date(props.nowMs)) })}{' '}
+        <Link href={props.hrefs.range(props.range)}>{t('admin.jobs.refresh')}</Link>
+      </p>
       <Card header={<h2>{t('admin.jobs.chart.title')}</h2>}>
         <BarChart
           label={t('admin.jobs.chart.label', { range: t(`admin.jobs.range.${props.range}`) })}
@@ -162,11 +176,13 @@ export function jobsOverviewScreen(app: AdminApp, route: AdminRoute): AdminScree
     // An unknown `?range=` is refused by name — the frame answers it 400, as a list's filter is.
     const range = rangeOf(url);
     const ctx = widgetContextOf(app, request.ctx);
-    const data = await overviewData(range, Date.now());
+    const nowMs = Date.now();
+    const data = await overviewData(range, nowMs);
     return (
       <JobsOverview
         data={data}
         range={range}
+        nowMs={nowMs}
         locale={ctx.locale}
         timeZone={ctx.timeZone}
         hrefs={{

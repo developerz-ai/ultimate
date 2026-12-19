@@ -89,6 +89,48 @@ describe('unit · migrate-job-ordered', () => {
     expect(result.skipped[0]?.diff).toContain('+    argocd.argoproj.io/hook: Sync');
   });
 
+  // The app's own TTL, in any words: a second key is a duplicate Helm resolves to the last and a
+  // strict YAML reader refuses (sweep 3, item 3).
+  const owned = {
+    'a value of its own':
+      'migrate:\n  enabled: true\n  backoffLimit: 1\n  ttlSecondsAfterFinished: 3600\n  resources: {}\n',
+    'the key below resources:':
+      'migrate:\n  enabled: true\n  backoffLimit: 1\n  resources: {}\n  ttlSecondsAfterFinished: 86400\n',
+    'the stock value with no comment':
+      'migrate:\n  enabled: true\n  backoffLimit: 1\n  ttlSecondsAfterFinished: 86400\n  resources: {}\n',
+  } as const;
+  for (const [shape, values] of Object.entries(owned)) {
+    test(`a TTL the app already sets is kept, never written twice: ${shape}`, async () => {
+      const shop = app(today('shop'));
+      shop.files[VALUES] = values;
+      const result = await codemod.run(shop);
+      expect(shop.files[VALUES]).toBe(values);
+      expect(result.changed).not.toContain(VALUES);
+      expect(result.skipped).toEqual([]);
+    });
+  }
+
+  test('the stock values gain exactly one TTL, the one x new writes', async () => {
+    const shop = app(today('shop'));
+    await codemod.run(shop);
+    const values = shop.files[VALUES] ?? '';
+    expect(values.split('ttlSecondsAfterFinished').length - 1).toBe(1);
+    const parsed: unknown = Bun.YAML.parse(values);
+    expect(parsed).toMatchObject({ migrate: { ttlSecondsAfterFinished: 86400 } });
+  });
+
+  test('values that do not parse are reported with the line to add, and left as they are', async () => {
+    const shop = app(today('shop'));
+    const broken = `${OLD_VALUES}  extra: [unclosed\n`;
+    shop.files[VALUES] = broken;
+    const result = await codemod.run(shop);
+    expect(shop.files[VALUES]).toBe(broken);
+    expect(result.changed).not.toContain(VALUES);
+    expect(result.skipped.map((skip) => skip.path)).toEqual([VALUES]);
+    expect(result.skipped[0]?.reason).toContain('does not parse as a YAML mapping');
+    expect(result.skipped[0]?.diff).toContain('+  ttlSecondsAfterFinished: 86400');
+  });
+
   test('an app with no chart gets the README row and nothing else', async () => {
     const bare = memoryCodemodApp({ [README]: OLD_ROW });
     expect(await codemod.run(bare)).toEqual({ changed: [README], skipped: [] });

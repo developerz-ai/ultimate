@@ -65,7 +65,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | repository scripts | [Error-Codes-scripts](Error-Codes-scripts) | 374 |
 | `@ultimat3/seo` | [Error-Codes-seo](Error-Codes-seo) | 12 |
 | `@ultimat3/storage` | [Error-Codes-storage](Error-Codes-storage) | 31 |
-| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 85 |
+| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 86 |
 | `@ultimat3/time` | [Error-Codes-time](Error-Codes-time) | 8 |
 | `@ultimat3/ui` | [Error-Codes-ui](Error-Codes-ui) | 7 |
 
@@ -1344,6 +1344,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_TEST_DB_UNAVAILABLE | [testing](Error-Codes-testing) |
 | X_TEST_DISCOVERY_UNSCANNED | [scripts](Error-Codes-scripts) |
 | X_TEST_DISCOVERY_UNSEEN | [scripts](Error-Codes-scripts) |
+| X_TEST_DNS_SEAL_LATE | [testing](Error-Codes-testing) |
 | X_TEST_DRIVER_CLIENT_CHANGED | [entity](Error-Codes-entity) |
 | X_TEST_EVAL_THRESHOLD | [testing](Error-Codes-testing) |
 | X_TEST_EXPECTED_INPUT_INVALID | [testing](Error-Codes-testing) |

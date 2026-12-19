@@ -15,7 +15,7 @@ export interface GrantPermissionsOptions {
    * The whole set for the origin: a later call replaces it.
    */
   readonly permissions: readonly string[];
-  /** The profile granted in. Default: the session's first one. */
+  /** The profile granted in. Default: the run's file context in an e2e run, else the first one. */
   readonly context?: E2eContext | undefined;
 }
 
@@ -31,9 +31,10 @@ export async function grantPermissions(
   options: GrantPermissionsOptions,
 ): Promise<void> {
   const port = sessionPortOf(session, 'grantPermissions');
+  const browserContextId = options.context?.id ?? (await port.context());
   await port.connection.send('Browser.grantPermissions', {
     origin: options.origin,
     permissions: [...options.permissions],
-    ...(options.context === undefined ? {} : { browserContextId: options.context.id }),
+    ...(browserContextId === undefined ? {} : { browserContextId }),
   });
 }

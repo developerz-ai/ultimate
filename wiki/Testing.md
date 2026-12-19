@@ -411,7 +411,7 @@ test('the vendor map renders', async () => {
 });
 ```
 
-An entry covers the reads after the call and ends with the test; a blank `because` is refused, as in `e2eTest`. Each `goto` now spends five CDP deadlines, not three (`E2E_GOTO_MS`), for the audit's two reads. Source: `packages/testing/src/e2e-a11y.ts` (rules), `e2e-a11y-run.ts` (one test's run), `e2e-a11y-tabs.ts` (raw tabs), `ax-node.ts` (the tree reader).
+An entry covers the reads after the call and ends with the test; a blank `because` is refused, as in `e2eTest`. Each `goto` spends six CDP deadlines (`E2E_GOTO_MS`): the navigate, two reads of the document, then the audit's three — it waits for the document to finish loading (the probe rides that call), reads the tree, then re-reads the document to drop findings from one that committed mid-read. Source: `packages/testing/src/e2e-a11y.ts` (rules), `e2e-a11y-run.ts` (one test's run), `e2e-a11y-tabs.ts` (raw tabs), `ax-node.ts` (the tree reader).
 
 ## A real click: `pointerClick`
 

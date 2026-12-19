@@ -2,6 +2,8 @@
 // memory request is what it measured idle. The rules template, still exactly the old one, is
 // replaced whole; each values.yaml line moves where it stands as `x new` wrote it.
 
+import { isJsonObject } from '@ultimat3/core';
+import { YAML } from 'bun';
 import { CHART_FILE, VALUES_FILE } from '../generate-chart-alerts';
 import { names } from '../templates/naming';
 import { helmMonitoringFiles } from '../templates/scaffold-helm-alerts';
@@ -16,16 +18,19 @@ const RULES = 'docker/helm/templates/alert-rules.yaml';
 
 const lines = (...text: readonly string[]): string => text.join('\n');
 
+/** `alerts.objective`, inserted only where the app sets none (`values`). */
+const OBJECTIVE_EDIT: SnippetEdit = {
+  from: lines('alerts:', '  enabled: auto', '  runbookBase:'),
+  to: lines(
+    'alerts:',
+    '  enabled: auto',
+    "  objective: 99.9    # percent of requests answered without a 5xx; the burn-rate rules' budget",
+    '  runbookBase:',
+  ),
+};
+
 export const HELM_VALUES_EDITS: readonly SnippetEdit[] = [
-  {
-    from: lines('alerts:', '  enabled: auto', '  runbookBase:'),
-    to: lines(
-      'alerts:',
-      '  enabled: auto',
-      "  objective: 99.9    # percent of requests answered without a 5xx; the burn-rate rules' budget",
-      '  runbookBase:',
-    ),
-  },
+  OBJECTIVE_EDIT,
   {
     from: lines('    port: 3000', '    resources:', '      requests: { cpu: 200m, memory: 256Mi }'),
     to: lines(
@@ -90,6 +95,48 @@ async function rules(app: CodemodApp, chart: string): Promise<CodemodResult> {
   };
 }
 
+const parse = (source: string): Readonly<Record<string, unknown>> | undefined => {
+  try {
+    const document: unknown = YAML.parse(source);
+    return isJsonObject(document) ? document : undefined;
+  } catch {
+    // Not YAML Helm can read either: reported by the caller, never rewritten.
+    return undefined;
+  }
+};
+
+/**
+ * The values edits, read as YAML first: an `alerts.objective` the app already sets, in whatever
+ * words or place, is kept — the template's text alone would insert a second key beside it.
+ */
+async function values(app: CodemodApp): Promise<CodemodResult> {
+  const file = await readText(app, VALUES_FILE);
+  if (file === undefined) return { changed: [], skipped: [] };
+  const document = parse(file.text);
+  if (document === undefined) {
+    const side = (key: 'from' | 'to'): string =>
+      `${HELM_VALUES_EDITS.map((edit) => edit[key]).join('\n\n')}\n`;
+    return {
+      changed: [],
+      skipped: [
+        {
+          path: VALUES_FILE,
+          reason:
+            "it does not parse as a YAML mapping, so alerts.objective and the memory requests were not written: the diff is the template's change, to make by hand",
+          diff: unifiedDiff(VALUES_FILE, side('from'), side('to')),
+        },
+      ],
+    };
+  }
+  const alerts = document['alerts'];
+  const owned = isJsonObject(alerts) && Object.hasOwn(alerts, 'objective');
+  return editSnippets(
+    app,
+    VALUES_FILE,
+    owned ? HELM_VALUES_EDITS.filter((edit) => edit !== OBJECTIVE_EDIT) : HELM_VALUES_EDITS,
+  );
+}
+
 export const codemod: Codemod = {
   id: 'helm-alerts-objective',
   since: '31.18.0',
@@ -97,9 +144,6 @@ export const codemod: Codemod = {
   async run(app) {
     const chart = chartName((await readText(app, CHART_FILE))?.text ?? '');
     if (chart === undefined) return { changed: [], skipped: [] };
-    return mergeResults([
-      await rules(app, chart),
-      await editSnippets(app, VALUES_FILE, HELM_VALUES_EDITS),
-    ]);
+    return mergeResults([await rules(app, chart), await values(app)]);
   },
 };

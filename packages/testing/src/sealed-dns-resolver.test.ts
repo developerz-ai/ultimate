@@ -81,17 +81,14 @@ describe(testName('unit', 'sealed dns resolver'), () => {
     expect(await new PromiseResolver().resolve4('localhost')).toContain('127.0.0.1');
   });
 
-  test('unseal hands back every resolver it patched, and seal takes them again', () => {
-    const bunResolve = (): unknown => Reflect.get(Bun.dns, 'resolve');
-    const sealedResolve = bunResolve();
+  // Bun.dns is gated, never swapped: sealed-dns-late.test.ts proves a binding passes through after unseal.
+  test('unseal hands back every Resolver prototype it patched, and seal takes them again', () => {
     const sealedPrototype = Resolver.prototype.resolve4;
     const sealedPromise = PromiseResolver.prototype.resolveMx;
     unsealNetwork();
     try {
-      expect(bunResolve()).not.toBe(sealedResolve);
       expect(Resolver.prototype.resolve4).not.toBe(sealedPrototype);
       expect(PromiseResolver.prototype.resolveMx).not.toBe(sealedPromise);
-      expect((bunResolve() as { name: string }).name).not.toBe('sealed');
       expect(Resolver.prototype.resolve4.name).not.toBe('sealed');
     } finally {
       sealNetwork();

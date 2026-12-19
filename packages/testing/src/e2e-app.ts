@@ -47,6 +47,7 @@ export interface E2eApp {
   /**
    * Stop the app and start it again on the SAME port and state directory, with `env` added — a
    * deploy. `{ BUILD_ID: 'b2' }` is a new build the open tabs have not seen (`deploy.newBuild()`).
+   * Through `e2eApp()`, the run's deploy: the browser is relaunched before the next test too.
    */
   restart(env?: Readonly<Record<string, string>>): Promise<void>;
 }

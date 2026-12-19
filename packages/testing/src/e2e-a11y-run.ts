@@ -1,13 +1,16 @@
 // One test's accessibility audit, for `e2eTest` and a raw tab (`e2e-a11y-tabs.ts`) alike: every
-// settled navigation and the test's end read the tree and the probe, findings no reasoned `allow`
-// covers are kept, and the test fails once with every element named. Rules: `e2e-a11y.ts`.
-// `X_E2E_A11Y_VIOLATION` is registered in `errors.ts`; its constructors live here.
+// settled navigation and the test's end read the tree and probe of a LOADED document (`e2e-a11y-
+// settle.ts`), findings no reasoned `allow` covers are kept, and the test fails once with every
+// element named. Rules: `e2e-a11y.ts`. `X_E2E_A11Y_VIOLATION`'s constructors live here.
 
 import { renderCauseValue, renderFixLiteral, UltimateError } from '@ultimat3/core';
+import { CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import { navigatedAway } from './cdp-e2e-page';
 import type { A11yFinding } from './e2e-a11y';
 import { findingKey, probeExpression, probeFindings, ruleFor, treeFinding } from './e2e-a11y';
+import { documentState, sameDocument, settledDocument, stateExpression } from './e2e-a11y-settle';
 import type { E2eBrowserPage } from './e2e-page';
+import { DEFAULT_E2E_TIMEOUT_MS } from './e2e-page';
 // Bare: the title `X_E2E_A11Y_VIOLATION` renders with is registered there.
 import './errors';
 
@@ -88,23 +91,65 @@ export const checkAllow = (options: A11yOptions | undefined): readonly A11yAllow
 const allowed = (finding: A11yFinding, allow: readonly A11yAllow[]): boolean =>
   allow.some((entry) => entry.role === finding.role && finding.matches.includes(entry.selector));
 
-/** The tree and the probe of the page as it is now: one round trip each, plus one per finding. */
-const readPage = async (
-  page: E2eBrowserPage,
+/**
+ * How many documents one read may follow. A navigation committing under a read earns ONE more read
+ * of the new document; a page still replacing itself after this many is refused, never passed.
+ */
+const MAX_READS = 4;
+
+/** The tree and the probe's answer of one document, named by `url`: one round trip, plus one per finding. */
+const readDocument = async (
+  accessibilityTree: NonNullable<E2eBrowserPage['accessibilityTree']>,
   selectors: readonly string[],
+  url: string,
+  probe: unknown,
 ): Promise<readonly A11yFinding[]> => {
-  if (page.accessibilityTree === undefined) throw new E2eA11yUnavailableError();
-  const url = page.url();
-  // A tab nothing navigated (`about:blank`) is no app's page: it has no title and no lang to give.
-  if (!/^https?:/.test(url)) return [];
-  const probed = probeFindings(await page.evaluate(probeExpression(selectors)), url);
+  const probed = probeFindings(probe, url);
   if (probed === undefined) return [];
-  const nodes = await page.accessibilityTree({
+  const nodes = await accessibilityTree({
     describe: (node) => ruleFor(node) !== undefined,
     selectors,
   });
   const fromTree = nodes.filter((node) => ruleFor(node) !== undefined);
   return [...fromTree.map((node) => treeFinding(node, url)), ...probed];
+};
+
+/**
+ * The findings of a document that had finished loading and was still the page when the read
+ * ended. Decided by the DOCUMENT's state, never by the findings: a loaded page with an empty
+ * `<title>` is told, however many times it is read.
+ */
+const readPage = async (
+  page: E2eBrowserPage,
+  selectors: readonly string[],
+  budgetMs: number,
+): Promise<readonly A11yFinding[]> => {
+  if (page.accessibilityTree === undefined) throw new E2eA11yUnavailableError();
+  const tree = page.accessibilityTree.bind(page);
+  // A tab nothing navigated (`about:blank`) is no app's page: it has no title and no lang to give.
+  if (!/^https?:/.test(page.url())) return [];
+  const deadline = performance.now() + budgetMs;
+  for (let read = 1; ; read += 1) {
+    try {
+      const settled = await settledDocument(page, probeExpression(selectors), deadline, budgetMs);
+      const before = settled.state;
+      const url = before === undefined || before.href === '' ? page.url() : before.href;
+      const findings = await readDocument(tree, selectors, url, settled.probe);
+      const after =
+        before === undefined ? undefined : documentState(await page.evaluate(stateExpression));
+      // Another document committed under the read: what was read is not one page, so it is dropped.
+      if (sameDocument(before, after)) return findings;
+    } catch (error) {
+      // A call refused as "not this document" is the same commit, told by the protocol instead.
+      if (!navigatedAway(error) || read >= MAX_READS) throw error;
+    }
+    if (read >= MAX_READS) {
+      throw new CdpTimeoutError({
+        method: `the a11y audit's read of ${page.url()} — the document was replaced under ${String(MAX_READS)} reads in a row`,
+        timeoutMs: budgetMs,
+      });
+    }
+  }
 };
 
 export interface A11yRun {
@@ -143,20 +188,14 @@ export function a11yPagesRun(
   given: readonly A11yAllow[],
   reported: Set<string>,
   auditor: A11yAuditor = 'e2eTest',
+  budgetMs: number = DEFAULT_E2E_TIMEOUT_MS,
 ): A11yPagesRun {
   const allow = [...given];
   let selectors = [...new Set(allow.map((entry) => entry.selector))];
   const kept = new Map<string, A11yFinding>();
   return {
     async check(page) {
-      let findings: readonly A11yFinding[];
-      try {
-        findings = await readPage(page, selectors);
-      } catch (error) {
-        // A document that committed under the read is "not this document": read the new one once.
-        if (!navigatedAway(error)) throw error;
-        findings = await readPage(page, selectors);
-      }
+      const findings = await readPage(page, selectors, budgetMs);
       for (const finding of findings) {
         const key = findingKey(finding);
         if (allowed(finding, allow) || reported.has(key)) continue;
@@ -182,8 +221,9 @@ export function startA11yRun(
   page: E2eBrowserPage,
   allow: readonly A11yAllow[],
   reported: Set<string>,
+  budgetMs: number = DEFAULT_E2E_TIMEOUT_MS,
 ): A11yRun {
   claimed.add(page);
-  const run = a11yPagesRun(allow, reported);
+  const run = a11yPagesRun(allow, reported, 'e2eTest', budgetMs);
   return { check: () => run.check(page), verdict: () => run.verdict() };
 }

@@ -51,6 +51,19 @@ describe('opening a browser on a machine that has none', () => {
   );
 });
 
+/** What a loaded, titled, clean document answers the audit's settle (`e2e-a11y-settle.ts`). */
+const LOADED_DOCUMENT = JSON.stringify({
+  complete: true,
+  origin: 1,
+  href: 'http://localhost:4000/',
+  probe: JSON.stringify({
+    html: true,
+    lang: true,
+    root: { html: '<html>', matches: [] },
+    hidden: [],
+  }),
+});
+
 describe('the open budget a browser hook is given', () => {
   /** Answers every call at once and announces a created tab the way Chrome does: by auto-attach. */
   const fakeBrowser = () => {
@@ -58,10 +71,15 @@ describe('the open budget a browser hook is given', () => {
     const tabCalls: string[] = [];
     const listeners = new Map<string, CdpEventListener[]>();
     const connection: CdpConnection = {
-      send(method, _params, sessionId): Promise<CdpResult> {
+      send(method, params, sessionId): Promise<CdpResult> {
         if (sessionId !== undefined) {
           tabCalls.push(method);
-          return Promise.resolve({ result: {} });
+          // The audit's settle and re-read ask the document who it is: a loaded, clean page.
+          const expression = String(params?.['expression'] ?? '');
+          if (method !== 'Runtime.evaluate' || !expression.includes('timeOrigin')) {
+            return Promise.resolve({ result: {} });
+          }
+          return Promise.resolve({ result: { result: { value: LOADED_DOCUMENT } } });
         }
         browserCalls.push(method);
         if (method !== 'Target.createTarget') return Promise.resolve({ result: {} });
@@ -97,7 +115,7 @@ describe('the open budget a browser hook is given', () => {
     expect(browserCalls.length - SESSION_SETUP_DEADLINES + 1).toBe(TAB_OPEN_DEADLINES);
   });
 
-  test('a goto spends GOTO_DEADLINES sequential calls: the navigate (raced by the load event), two reads, the audit', async () => {
+  test('a goto spends GOTO_DEADLINES sequential calls: the navigate (raced by the load event), two reads, the audit’s three', async () => {
     const { connection, tabCalls } = fakeBrowser();
     const session = await cdpE2eSession({ connection, loadTimeoutMs: 1_000 });
     const tab = await session.newTab();
@@ -109,9 +127,10 @@ describe('the open budget a browser hook is given', () => {
       'Page.navigate',
       'Runtime.evaluate',
       'Runtime.evaluate',
-      // The audit: the in-page probe, then the tree.
+      // The audit: the settle (the in-page probe rides it), the tree, the re-read of the document.
       'Runtime.evaluate',
       FULL_AX_TREE,
+      'Runtime.evaluate',
     ]);
     expect(tabCalls.length - before).toBe(GOTO_DEADLINES);
     expect(E2E_GOTO_MS).toBe(GOTO_DEADLINES * DEFAULT_CDP_TIMEOUT_MS);

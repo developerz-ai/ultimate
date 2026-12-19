@@ -1,9 +1,9 @@
 // One test's audit over a page double: what is kept, what a reasoned `allow` drops, what the
-// suite already told, the one retry a navigation earns, and the refusals — a port with no tree, an
-// `allow` with no reason. The real browser half is `e2e-a11y.e2e.test.ts`.
+// suite already told, the re-read a navigation earns, only a loaded document read, and the
+// refusals — a port with no tree, an `allow` with no reason, a page that never loads. The real browser half is `e2e-a11y.e2e.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
-import { CdpCallFailedError } from '@ultimat3/scraping/cdp';
+import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { AxTreeNode } from './ax-node';
 import type { A11yAllow } from './e2e-a11y-run';
 import { checkAllow, E2eA11yViolationError, startA11yRun } from './e2e-a11y-run';
@@ -36,16 +36,39 @@ interface Double {
 /** A page whose tree is `nodes`, described as the tab would: markup plus the selectors matched. */
 const pageWith = (
   nodes: readonly AxTreeNode[],
-  options: { url?: string; probe?: string; failFirst?: unknown } = {},
+  options: {
+    url?: string;
+    probe?: string;
+    failFirst?: unknown;
+    /** What the document says of itself, in turn; the last answer repeats. Absent: loaded. */
+    states?: readonly unknown[];
+    /** The tree after each `states` answer has been read, by the answers read so far. */
+    treeAt?: (statesRead: number) => readonly AxTreeNode[];
+  } = {},
 ): Double => {
   const requests: AxTreeRequest[] = [];
   let failing = options.failFirst;
+  let statesRead = 0;
+  const url = options.url ?? 'http://app.test/feed';
+  const state = (): unknown => {
+    const states = options.states ?? [{ complete: true, origin: 1, href: url }];
+    const answer = states[Math.min(statesRead, states.length - 1)];
+    statesRead += 1;
+    // A loaded document answers the probe in the same call, as the page does.
+    const loaded = (answer as { complete?: unknown }).complete === true;
+    return JSON.stringify(
+      loaded ? { ...(answer as object), probe: options.probe ?? CLEAN_PROBE } : answer,
+    );
+  };
   return {
     requests,
     page: {
-      url: () => options.url ?? 'http://app.test/feed',
+      url: () => url,
       goto: () => Promise.resolve(undefined),
-      evaluate: () => Promise.resolve(options.probe ?? CLEAN_PROBE),
+      evaluate: (expression) =>
+        Promise.resolve(
+          expression.includes('timeOrigin') ? state() : (options.probe ?? CLEAN_PROBE),
+        ),
       click: () => Promise.resolve(),
       accessibilityTree: (request) => {
         requests.push(request);
@@ -55,7 +78,7 @@ const pageWith = (
           return Promise.reject(error);
         }
         return Promise.resolve(
-          nodes.map((n) =>
+          (options.treeAt?.(statesRead) ?? nodes).map((n) =>
             request.describe(n)
               ? { ...n, html: '<button id="close"></button>', matches: request.selectors.slice() }
               : n,
@@ -176,6 +199,73 @@ describe('startA11yRun', () => {
     const { accessibilityTree: _, ...port } = pageWith([unnamed]).page;
     const run = startA11yRun(port, [], new Set());
     await expect(run.check()).rejects.toThrow(/accessibilityTree/);
+  });
+});
+
+describe('the audit reads only a document that has finished loading', () => {
+  const untitled: AxTreeNode = { ...titled, name: '' };
+  const loaded = { complete: true, origin: 1, href: 'http://app.test/feed' };
+
+  test('mid-load: it waits for load, and the untitled tree of the loading document is never read', async () => {
+    const double = pageWith([], {
+      states: [{ complete: false, origin: 1, href: 'http://app.test/feed' }, loaded],
+      // One answer read is the loading document: its tree has no title yet.
+      treeAt: (read) => (read <= 1 ? [untitled] : [titled]),
+    });
+    const run = startA11yRun(double.page, [], new Set());
+    await run.check();
+    expect(verdictOf(run)).toBeUndefined();
+    expect(double.requests).toHaveLength(1);
+  });
+
+  test('a document that committed under a read that did not fail: its findings are dropped, the new one read once', async () => {
+    const next = { complete: true, origin: 2, href: 'http://app.test/connectors' };
+    const double = pageWith([], {
+      // settle → document 1; the check after the read → document 2; settle and check → document 2.
+      states: [loaded, next],
+      treeAt: (read) => (read <= 1 ? [untitled] : [titled]),
+    });
+    const run = startA11yRun(double.page, [], new Set());
+    await run.check();
+    expect(verdictOf(run)).toBeUndefined();
+    expect(double.requests).toHaveLength(2);
+  });
+
+  test('not a retry until it passes: a loaded document whose title is empty is still told', async () => {
+    const double = pageWith([untitled], { states: [loaded] });
+    const run = startA11yRun(double.page, [], new Set());
+    await run.check();
+    const told = verdictOf(run) as E2eA11yViolationError;
+    expect(told).toBeInstanceOf(E2eA11yViolationError);
+    expect(told.cause).toContain('title RootWebArea');
+    expect(double.requests).toHaveLength(1);
+  });
+
+  test('a document that never finishes loading is X_CDP_TIMEOUT naming its url, never read or passed', async () => {
+    const double = pageWith([untitled], {
+      states: [{ complete: false, origin: 1, href: 'http://app.test/stuck' }],
+    });
+    const run = startA11yRun(double.page, [], new Set(), 40);
+    const refused = await run.check().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(CdpTimeoutError);
+    expect((refused as CdpTimeoutError).cause).toContain('http://app.test/stuck');
+    expect(double.requests).toHaveLength(0);
+    expect(verdictOf(run)).toBeUndefined();
+  });
+
+  test('a finding is named by the live document, not the url the tab last navigated to', async () => {
+    const double = pageWith([titled, unnamed], {
+      url: 'http://app.test/start',
+      states: [{ complete: true, origin: 1, href: 'http://app.test/late-title' }],
+    });
+    const run = startA11yRun(double.page, [], new Set());
+    await run.check();
+    const told = String(verdictOf(run));
+    expect(told).toContain('http://app.test/late-title');
+    expect(told).not.toContain('http://app.test/start');
   });
 });
 
