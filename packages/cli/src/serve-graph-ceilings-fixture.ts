@@ -421,8 +421,11 @@
  * and the worker's pool sizing sits behind `startQueue`'s `await import()` (axiom 6).
  * raised 1042 → 1043, measured 1043 (2026-12-18, #1772): `entity/src/patch-increment.ts`, the atomic
  * counter step `increment(n)` every update patch is parsed against, on the entity barrel.
+ * raised 1043 → 1044, measured 1044 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts`, the
+ * declaration ceilings split out so `limiter.ts` and `limiter-errors.ts` (whose fix doubles a refused
+ * limit up to them) no longer import each other.
  */
-export const MIGRATE_CEILING = 1043;
+export const MIGRATE_CEILING = 1044;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

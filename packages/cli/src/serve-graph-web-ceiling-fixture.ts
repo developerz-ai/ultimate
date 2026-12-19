@@ -359,5 +359,7 @@
  * `SERVING_ROLE_CEILING`, reached through the same barrels.
  * raised 1834 → 1836, measured 1836 (2026-12-18): the two on `SERVING_ROLE_CEILING`.
  * raised 1836 → 1837, measured 1837 (2026-12-18): the one on `SERVING_ROLE_CEILING`.
+ * raised 1837 → 1838, measured 1838 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts` — see
+ * `MIGRATE_CEILING`'s raise of the same day.
  */
-export const WEB_ROLE_CEILING = 1837;
+export const WEB_ROLE_CEILING = 1838;

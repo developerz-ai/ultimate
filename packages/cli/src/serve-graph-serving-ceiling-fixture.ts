@@ -417,5 +417,7 @@
  * raised 1629 → 1630, measured 1630 (2026-12-18, instrument bus): `realtime/src/loop-lag-window.ts`,
  * the NATS reports' 10 s event-loop lag window over `process.event_loop_lag`, which replaced core's
  * `recentEventLoopLagMs` ring-buffer reader (`X_INSTRUMENT_SLOT_FORBIDDEN`).
+ * raised 1630 → 1631, measured 1631 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts` — see
+ * `MIGRATE_CEILING`'s raise of the same day.
  */
-export const SERVING_ROLE_CEILING = 1630;
+export const SERVING_ROLE_CEILING = 1631;
