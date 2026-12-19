@@ -12,6 +12,7 @@ export const SHIPPED_GUARD_NAMES = [
   'image-dimensions',
   'island-mount-clears',
   'island-without-states',
+  'legacy-jsx-attribute',
   'motion-adapter',
   'native-confirm',
   'raw-breakpoint',

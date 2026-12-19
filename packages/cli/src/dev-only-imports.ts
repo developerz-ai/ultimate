@@ -54,6 +54,6 @@ export function devOnlyFix(at: string, cut: DevOnlyCut, specifier: string): stri
   const line = `grep -nF -- ${quoteArg(cut.into ?? specifier)} ${quoteArg(at)}`;
   // `commentSafe`: a workspace directory's name is the repository's, and a newline ends a comment.
   return cut.into === undefined
-    ? `${line}   # test support moves to ${commentSafe(testHome(at))}, which no role loads; a module a role needs drops this import`
+    ? `${line}   # per-domain kits under app/<domain>/testing/ move to testing/<domain>/ with the testing-kits-out-of-app codemod (x upgrade); otherwise move test support to ${commentSafe(testHome(at))}, which no role loads; a module a role needs drops this import`
     : `${line}   # it brings test support into a module a role loads: only a test imports that`;
 }

@@ -49,6 +49,25 @@ export const TEMPLATE_CODEMOD_ROWS_32: readonly TemplateCodemodRow[] = [
     'apps/web/app/posts/offline-write.e2e.test.ts',
     'packages/cli/src/templates/shapes/offline-e2e.ts',
   ].map((template) => ({ template, since: '32.0.0', codemod: 'solid-2-offline-e2e' })),
+  // The new guard runs built in from this release; x new writes its error row into
+  // guards/shipped.json, and an existing app has no vendored copy to migrate.
+  {
+    template: 'packages/cli/src/templates/scaffold-guards.ts',
+    since: '32.0.2',
+    none: 'a brand-new shipped guard runs built in on install; an existing app holds no vendored copy of it to migrate, so there is nothing x upgrade can rewrite',
+  },
+  ...['AGENTS.md', 'CLAUDE.md', 'packages/cli/src/templates/scaffold-docs.ts'].map((template) => ({
+    template,
+    since: '32.0.2',
+    none: 'the new guard is a documentation row in scaffolded AGENTS.md, CLAUDE.md and the docs template; an app keeps its own copy of these notes, but a newly documented rule needs no file rewrite',
+  })),
+  // The legacy-jsx-attribute guard makes x new put `job` in steps rather than in skip in the
+  // scaffolded floor; an app keeps the floor it already has, and its own gate still runs job.
+  {
+    template: 'x.verify.json',
+    since: '32.0.2',
+    none: "the change moves `job` from the scaffolded floor's skip list into its steps; an existing app keeps the floor x new wrote for it, and its own job step keeps running where it already does, so x upgrade leaves the file alone",
+  },
   // #1722: the dev stack names its Compose project; unnamed, every app's was `docker`.
   ...['docker/docker-compose.dev.yml', 'packages/cli/src/templates/scaffold-docs.ts'].map(
     (template) => ({ template, since: '32.0.1', codemod: 'compose-dev-name' }),

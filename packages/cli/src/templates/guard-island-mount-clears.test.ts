@@ -8,7 +8,7 @@ import { names } from './naming';
 import { formIslandFiles } from './resource-form-island';
 import { SHIPPED_GUARD_NAMES, shippedGuardFiles } from './scaffold-guards';
 import { shellFiles } from './scaffold-shell';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const ISLAND = 'apps/web/app/posts/like.island.tsx';
 

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guardFindings } from '../guards';
 import { SHIPPED_GUARD_NAMES, shippedGuardFiles, shippedGuardSource } from './scaffold-guards';
-import { linkUi } from './shipped-guard-fixture';
+import { linkUi } from './shipped-guard-support';
 
 /** A `fix:` value, up to the next property or the object's close: a conditional holds several. */
 const FIX_VALUE = /\bfix:([\s\S]*?)(?=\n\s*(?:[A-Za-z]+:|\}))/g;

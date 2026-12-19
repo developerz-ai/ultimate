@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { planNewApp } from '../cmd-new';
 import { guardFindings } from '../guards';
 import type { Finding } from '../output';
-import { linkUi } from './shipped-guard-fixture';
+import { linkUi } from './shipped-guard-support';
 
 /** One extra file on top of a real `x new` tree, then the gate's own guard pass over the result. */
 async function findingsWith(files: Readonly<Record<string, string>>): Promise<readonly Finding[]> {

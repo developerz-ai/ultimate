@@ -2,7 +2,7 @@
 // into a TSX attribute is the same raw colour as one typed into a stylesheet, and it used to pass.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const at = (findings: readonly { readonly at?: string }[]) => findings.map((finding) => finding.at);
 

@@ -4,7 +4,7 @@
 // as this test stating its own verdict. The rule's own cases ship beside it, in the app.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const REPO = 'apps/web/app/post/repo.ts';
 

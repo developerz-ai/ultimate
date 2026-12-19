@@ -24,7 +24,7 @@ import {
   scaffoldGuardFiles,
   shippedGuardSource,
 } from './scaffold-guards';
-import { linkUi } from './shipped-guard-fixture';
+import { linkUi } from './shipped-guard-support';
 
 /**
  * The scaffold's own files, written to a temp root — the tree every case below starts from —
@@ -54,8 +54,8 @@ async function findingsWith(files: Readonly<Record<string, string>>): Promise<re
 
 const codes = (findings: readonly Finding[]): readonly string[] => findings.map((f) => f.code);
 
-/** Every guard the framework ships, spelled out: a thirty-third arriving unannounced fails here. */
-const THIRTY_TWO: readonly string[] = [
+/** Every guard the framework ships, spelled out: a thirty-fourth arriving unannounced fails here. */
+const THIRTY_THREE: readonly string[] = [
   'animated-layout-property',
   'animated-layout-script',
   'bare-error',
@@ -65,6 +65,7 @@ const THIRTY_TWO: readonly string[] = [
   'image-dimensions',
   'island-mount-clears',
   'island-without-states',
+  'legacy-jsx-attribute',
   'motion-adapter',
   'native-confirm',
   'raw-breakpoint',
@@ -94,7 +95,7 @@ describe('unit · x new · the guards it ships', () => {
   // Built in, never copied: `x new` writes no guard, only the file that opts the app into them —
   // so a fix to a shipped guard reaches the app on its next install, with no hand edit.
   test('guards/ holds no copy of a shipped guard, only guards/shipped.json', () => {
-    expect(SHIPPED_GUARD_NAMES).toEqual([...THIRTY_TWO]);
+    expect(SHIPPED_GUARD_NAMES).toEqual([...THIRTY_THREE]);
     expect(scaffoldGuardFiles().map((file) => file.path)).toEqual(['guards/shipped.json']);
   });
 

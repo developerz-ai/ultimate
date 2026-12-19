@@ -44,6 +44,7 @@ import { focusVisibleGuardFiles } from './guard-focus-visible';
 import { imageDimensionsGuardFiles } from './guard-image-dimensions';
 import { islandMountClearsGuardFiles } from './guard-island-mount-clears';
 import { islandWithoutStatesGuardFiles } from './guard-island-without-states';
+import { legacyJsxAttributeGuardFiles } from './guard-legacy-jsx-attribute';
 import { motionAdapterGuardFiles } from './guard-motion-adapter';
 import { nativeConfirmGuardFiles } from './guard-native-confirm';
 import { rawBreakpointGuardFiles } from './guard-raw-breakpoint';
@@ -85,6 +86,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'image-dimensions': imageDimensionsGuardFiles,
   'island-mount-clears': islandMountClearsGuardFiles,
   'island-without-states': islandWithoutStatesGuardFiles,
+  'legacy-jsx-attribute': legacyJsxAttributeGuardFiles,
   'motion-adapter': motionAdapterGuardFiles,
   'native-confirm': nativeConfirmGuardFiles,
   'raw-breakpoint': rawBreakpointGuardFiles,

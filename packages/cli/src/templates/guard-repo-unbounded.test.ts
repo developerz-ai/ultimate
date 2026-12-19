@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { repoUnboundedGuardFiles } from './guard-repo-unbounded';
 import { shippedGuardSource, shippedGuardSources } from './scaffold-guards';
-import { shippedGuardFindings, shippedGuardReport } from './shipped-guard-fixture';
+import { shippedGuardFindings, shippedGuardReport } from './shipped-guard-support';
 
 const REPO = 'apps/web/app/posts/repo.ts';
 const HIT = 'export const every = () => db.tags.all();\n';

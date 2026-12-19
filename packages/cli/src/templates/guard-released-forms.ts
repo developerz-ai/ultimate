@@ -48,6 +48,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['2os1f5fb6aass', 'error'],
     ['31gjhz3nyf0gz', 'error'],
   ],
+  'legacy-jsx-attribute': [['18mfp6l52mw62', 'error']],
   'motion-adapter': [
     ['1xwu8j0vup1kd', 'warning'],
     ['i5apliqd0r9g', 'error'],
@@ -193,6 +194,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'image-dimensions': ['3p4hkambgpb4j'],
   'island-mount-clears': ['2jkeu60fnvtdg'],
   'island-without-states': ['vls0ujdd16gw'],
+  'legacy-jsx-attribute': ['c0qsk5fo0qqk', 'xrp4htngstng'],
   'motion-adapter': ['2y1k1zjt99ndz'],
   'native-confirm': ['1c7vps5wn37uv', 'qwyn1mzn9ace'],
   'raw-breakpoint': ['w356i8dreh7j'],

@@ -3,7 +3,7 @@
 // stays silent on the legitimate lookalike. The rule's own cases ship beside it, in the app.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const SHEET = 'apps/web/site/page.module.scss';
 

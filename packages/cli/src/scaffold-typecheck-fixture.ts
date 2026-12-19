@@ -12,7 +12,7 @@ import { join, resolve, sep } from 'node:path';
 import { ScaffoldPathEscapeError } from './errors';
 import type { Runner } from './exec';
 import { exec } from './exec';
-import { linkOnce } from './link-fixture';
+import { linkOnce } from './link-support';
 import { FIXTURE_APP, scaffoldFixture } from './scaffold-fixture';
 import type { GeneratedFile } from './templates';
 

@@ -43,7 +43,7 @@ describe('a module the boot scan imports', () => {
       {
         code: 'X_BOUNDARY_DEV_IMPORT',
         cause: `the boot scan imports apps/web/app/board/board.fixture.ts, and it imports "${specifier}", a development entry: an image that leaves the test packages out boots no role`,
-        fix: `grep -nF -- ${specifier} apps/web/app/board/board.fixture.ts   # test support moves to apps/web/test/, which no role loads; a module a role needs drops this import`,
+        fix: `grep -nF -- ${specifier} apps/web/app/board/board.fixture.ts   # per-domain kits under app/<domain>/testing/ move to testing/<domain>/ with the testing-kits-out-of-app codemod (x upgrade); otherwise move test support to apps/web/test/, which no role loads; a module a role needs drops this import`,
         docs: 'https://ultimate.developerz.ai/errors/X_BOUNDARY_DEV_IMPORT/',
         at: 'apps/web/app/board/board.fixture.ts',
         meta: { specifier, chain: ['apps/web/app/board/board.fixture.ts'] },
@@ -166,7 +166,7 @@ describe('a module the boot scan imports', () => {
     expect(await devImportFindings(root)).toEqual([]);
     await write('packages/kit/src/fake.ts', "import '@ultimat3/testing';\n");
     expect((await devImportFindings(root)).map((one) => one.fix)).toEqual([
-      'grep -nF -- @ultimat3/testing packages/kit/src/fake.ts   # test support moves to packages/kit/test/, which no role loads; a module a role needs drops this import',
+      'grep -nF -- @ultimat3/testing packages/kit/src/fake.ts   # per-domain kits under app/<domain>/testing/ move to testing/<domain>/ with the testing-kits-out-of-app codemod (x upgrade); otherwise move test support to packages/kit/test/, which no role loads; a module a role needs drops this import',
     ]);
   });
 

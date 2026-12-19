@@ -394,7 +394,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_TASK_RUN_PRODUCTION:
     'x tasks list --json   # then name the task: x tasks run <name> --production --json',
   X_BOUNDARY_DEV_IMPORT:
-    'x verify --only boundaries --json   # names the module and its import: move test support to apps/web/test/, which no role loads, or drop the import from a module a role needs',
+    'x verify --only boundaries --json   # names the module and its import: move per-domain kits under app/<domain>/testing/ to testing/<domain>/ with the testing-kits-out-of-app codemod, otherwise move test support to apps/web/test/, which no role loads, or drop the import from a module a role needs',
   X_DESIGN_URL_REFUSED: 'bunx x design research --list',
   X_DESIGN_REFERENCE_UNREACHABLE: 'bunx x design research --list',
   X_SHOT_AGAINST_MISSING: 'bunx x design research --list',

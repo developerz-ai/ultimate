@@ -85,6 +85,8 @@ describe('an import that fails inside an installed package', () => {
     expect(finding?.fix).toStartWith(
       'grep -nF -- @ultimat3/cli apps/web/app/board/board.fixture.ts   # ',
     );
+    expect(finding?.fix).toContain('testing/<domain>/');
+    expect(finding?.fix).toContain('testing-kits-out-of-app');
     expect(finding?.fix).toContain('apps/web/test/');
     const edit = await exec(['sh', '-c', finding?.fix ?? ''], { cwd: root });
     expect([edit.code, edit.stdout]).toEqual([
@@ -136,6 +138,8 @@ describe('an import that fails inside an installed package', () => {
       'node_modules/@ultimat3/cli/src/test-shards.ts',
     ]);
     expect(finding?.fix).toStartWith('grep -nF -- @ultimat3/cli apps/web/app/board/a.ts   # ');
+    expect(finding?.fix).toContain('testing/<domain>/');
+    expect(finding?.fix).toContain('testing-kits-out-of-app');
   });
 
   test('two app modules that each import the package are two findings, one edit each', async () => {
@@ -160,6 +164,9 @@ describe('an import that fails inside an installed package', () => {
     expect(boot.map((one) => [one.at, one.fix])).toEqual(gate.map((one) => [one.at, one.fix]));
     expect(boot.map((one) => one.at)).toEqual(['apps/web/app/kit/a.ts', 'apps/web/app/kit/b.ts']);
     expect(boot[0]?.fix).toStartWith('grep -nF -- ../../test/kit apps/web/app/kit/a.ts   # ');
+    expect(boot[0]?.fix).toBe(
+      'grep -nF -- ../../test/kit apps/web/app/kit/a.ts   # it brings test support into a module a role loads: only a test imports that',
+    );
     expect(boot[0]?.cause).toBe(
       'apps/web/app/kit/a.ts imports "../../test/kit", which brings in "@ultimat3/cli", a development entry no role may load, and that reaches @ultimat3/testing, which is not installed: apps/web/app/kit/a.ts → apps/web/test/kit.ts → @ultimat3/cli/src/index.ts → @ultimat3/cli/src/verify.ts → @ultimat3/cli/src/test-shards.ts → @ultimat3/testing',
     );

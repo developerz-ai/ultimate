@@ -2,7 +2,7 @@
 // seam: a layout key handed to `.animate(` is refused at its line and the fix names `layout()`.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const FILE = 'apps/web/app/feed/card.island.tsx';
 

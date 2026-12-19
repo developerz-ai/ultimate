@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
-import { DIR_LINK, linkOnce } from './link-fixture';
+import { DIR_LINK, linkOnce } from './link-support';
 import { quoteArg } from './shell-quote';
 
 // A space in the root, so every refusal's `fix:` is checked as the line a reader pastes.

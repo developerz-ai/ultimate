@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generate } from '../cmd-generate';
 import { exec } from '../exec';
-import { linkOnce } from '../link-fixture';
+import { linkOnce } from '../link-support';
 import type { GeneratedFile } from './naming';
 
 let root = '';

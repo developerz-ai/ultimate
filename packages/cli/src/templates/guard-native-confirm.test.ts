@@ -2,7 +2,7 @@
 // an island or under `apps/web/` is refused at its line; a comment, a `// why:` and a test are not.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const ISLAND = 'apps/web/app/posts/delete.island.tsx';
 
