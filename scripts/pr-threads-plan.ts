@@ -64,7 +64,7 @@ export function areaMarkdown(
   threads: readonly ReviewThread[],
 ): string {
   const n = String(pr);
-  const head = `# PR #${n} — ${area}: ${String(threads.length)} open thread(s)\n\nSwept at \`${sha}\`. Verdicts go to \`${area}.verdicts.tsv\`, one line per thread, written as each is decided: \`<threadId>\\t<${VERDICTS.join('|')}>\\t<one-line reply>\`. Posted with \`bun run scripts/pr-threads.ts --resolve ${n} <tsv…> --sha ${sha}\`, refused once the head moves.\n\n`;
+  const head = `# PR #${n} — ${area}: ${String(threads.length)} open thread(s)\n\nSwept at \`${sha}\`. Verdicts go to \`${area}.verdicts.tsv\`, one line per thread, written as each is decided: \`<threadId>\\t<${VERDICTS.join('|')}>\\t<one-line reply>\`. Resolve after the push that carries the fixes: \`bun run scripts/pr-threads.ts --resolve ${n} <tsv…> --sha <the head your fixes are pushed in>\`.\n\n`;
   const blocks = threads.map(
     (thread) =>
       `## ${thread.id} — ${thread.path}${thread.line === undefined ? '' : `:${String(thread.line)}`}\n\n${thread.body.trim()}\n\n---\n`,

@@ -20,7 +20,8 @@ const ran = (output: string, code = 0): RunResult => ({
   timedOut: false,
 });
 
-const HEAD = 'abc';
+const HEAD = 'abc1234def5678abc1234def5678abc1234def56';
+const PUSHED = '9999999def5678abc1234def5678abc1234def56';
 
 const node = (id: string, path: string, isResolved = false, lastReply = `finding ${id}`) => ({
   id,
@@ -31,26 +32,39 @@ const node = (id: string, path: string, isResolved = false, lastReply = `finding
   latest: { nodes: [{ body: lastReply }] },
 });
 
-const page = (nodes: readonly unknown[], endCursor?: string) =>
+const page = (nodes: readonly unknown[], endCursor?: string, head = HEAD) =>
   JSON.stringify({
     data: {
       repository: {
         pullRequest: {
-          headRefOid: HEAD,
+          headRefOid: head,
           reviewThreads: { pageInfo: { hasNextPage: endCursor !== undefined, endCursor }, nodes },
         },
       },
     },
   });
 
-/** A `gh` answering the repo name, then each thread page in turn; every call recorded. */
-function fakeGh(pages: readonly string[], mutation: (args: readonly string[]) => RunResult) {
+/**
+ * A `gh` answering the repo name, each thread page in turn, and the head re-read before each
+ * mutation from `heads` (the last one repeating); every call recorded.
+ */
+function fakeGh(
+  pages: readonly string[],
+  mutation: (args: readonly string[]) => RunResult,
+  heads: readonly string[] = [HEAD],
+) {
   const calls: (readonly string[])[] = [];
   let next = 0;
+  let reads = 0;
   const gh: Gh = async (args) => {
     calls.push(args);
     if (args[0] === 'repo') return ran('{"nameWithOwner":"o/r"}');
-    if (args.some((word) => word.startsWith('query=query'))) return ran(pages[next++] ?? '');
+    if (args.some((word) => word.startsWith('query=query') && word.includes('reviewThreads')))
+      return ran(pages[next++] ?? '');
+    if (args.some((word) => word.startsWith('query=query'))) {
+      const head = heads[Math.min(reads++, heads.length - 1)];
+      return ran(JSON.stringify({ data: { repository: { pullRequest: { headRefOid: head } } } }));
+    }
     return mutation(args);
   };
   return { gh, calls };
@@ -83,8 +97,10 @@ describe('the area split', () => {
     ]);
     expect(md).toContain('## PRRT_a — packages/cli/src/a.ts:3\n\nbody\n');
     expect(md).toContain('`cli.verdicts.tsv`');
-    // The head the sweep read is the head its verdicts resolve against.
-    expect(md).toContain('--resolve 9 <tsv…> --sha abc');
+    // The head the sweep read is named; the head the verdicts resolve against is the pushed one.
+    expect(md).toContain(`Swept at \`${HEAD}\``);
+    // The --sha is the head the fixes are pushed in, never the one swept.
+    expect(md).toContain('--resolve 9 <tsv…> --sha <the head your fixes are pushed in>');
   });
 });
 
@@ -197,14 +213,14 @@ describe('resolving', () => {
 
   test('an open thread gets its reply then its resolve; a closed one is skipped', async () => {
     const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'));
-    const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: 'abc' });
+    const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: HEAD });
     expect(result).toMatchObject({ resolved: ['PRRT_1'], skipped: ['PRRT_2'], findings: [] });
     const mutations = calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
     expect(mutations.map((args) => args[3])).toEqual([
       `query=${REPLY_MUTATION}`,
       `query=${RESOLVE_MUTATION}`,
     ]);
-    expect(mutations[0]).toContain('body=**FIX** (abc) — done');
+    expect(mutations[0]).toContain(`body=**FIX** (${HEAD}) — done`);
     expect(mutations[1]).toContain('id=PRRT_1');
   });
 
@@ -223,14 +239,53 @@ describe('resolving', () => {
     expect(result.findings[1]?.fix).toContain('resolveReviewThread');
   });
 
-  // A push after the sweep: its verdicts were decided against code that is no longer the head.
-  test('verdicts swept at an older head are refused whole, nothing posted', async () => {
-    const { gh } = fakeGh(twoOpen(), () => expect.unreachable('a stale sweep mutated'));
-    const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: 'old' });
-    expect(result.resolved).toEqual([]);
+  // --sha names the head the fixes are pushed in: any other is refused whole, nothing posted.
+  test('a --sha that is not the PR head is refused whole, nothing posted', async () => {
+    for (const sha of [PUSHED, 'abc12', 'not-hex-at-all']) {
+      const { gh } = fakeGh(twoOpen(), () => expect.unreachable('a stale sweep mutated'));
+      const result = await resolve(gh, 5, [tsv], { dryRun: false, sha });
+      expect(result.resolved).toEqual([]);
+      expect(result.findings.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
+      expect(result.findings[0]?.cause).toContain(HEAD);
+      expect(result.findings[0]?.cause).toContain('resolve after the push');
+      expect(result.findings[0]?.fix).toContain('headRefOid');
+    }
+  });
+
+  // What `git log --oneline` prints is enough: a unique prefix of at least 7 hex characters.
+  test('a --sha prefix of 7+ hex characters names the head, and the reply carries the full head', async () => {
+    const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'));
+    const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: HEAD.slice(0, 9) });
+    expect(result).toMatchObject({ resolved: ['PRRT_1'], findings: [] });
+    const reply = calls.find((args) => args[3] === `query=${REPLY_MUTATION}`) ?? [];
+    expect(reply).toContain(`body=**FIX** (${HEAD}) — done`);
+  });
+
+  // A push mid-read: the pages after it describe threads on another revision.
+  test('a thread page read at another head is refused, never merged into one sweep', async () => {
+    const { gh } = fakeGh(
+      [page([node('PRRT_1', 'a.ts')], 'CUR'), page([node('PRRT_2', 'c.ts')], undefined, PUSHED)],
+      () => expect.unreachable('a read mutated'),
+    );
+    await expect(openThreads(gh, 5)).rejects.toMatchObject({
+      code: 'X_PR_THREADS_GH_FAILED',
+      cause: expect.stringContaining(PUSHED),
+    });
+  });
+
+  // A push between two mutations: the rest would be resolved against code nobody checked.
+  test('a push mid-sweep stops it before the next mutation, naming what is done and left', async () => {
+    const tsv2 = { path: 'v.tsv', text: 'PRRT_1\tFIX\ta\nPRRT_3\tFIX\tb\n' };
+    // Read before PRRT_1's reply, then before its resolve; the push lands before PRRT_3's reply.
+    const { gh, calls } = fakeGh(twoOpen(), () => ran('{}'), [HEAD, HEAD, PUSHED]);
+    const result = await resolve(gh, 5, [tsv2], { dryRun: false, sha: HEAD });
+    expect(result.resolved).toEqual(['PRRT_1']);
     expect(result.findings.map((finding) => finding.code)).toEqual(['X_CLI_BAD_FLAG']);
-    expect(result.findings[0]?.cause).toContain('abc');
-    expect(result.findings[0]?.fix).toContain('--dump 5');
+    expect(result.findings[0]?.cause).toContain(PUSHED);
+    expect(result.findings[0]?.cause).toContain('done: PRRT_1');
+    expect(result.findings[0]?.cause).toContain('left: PRRT_3');
+    const mutated = calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
+    expect(mutated.some((args) => args.includes('id=PRRT_3'))).toBe(false);
   });
 
   // A HANDOFF is still owed by someone: answered on its thread, left open for pr-ready to count.
@@ -250,7 +305,7 @@ describe('resolving', () => {
 
   // The reply posted and the resolve failed: a rerun owes the resolve alone, never a second reply.
   test('a reply already last on its thread is not posted twice', async () => {
-    const posted = '**FIX** (abc) — done';
+    const posted = `**FIX** (${HEAD}) — done`;
     const pages = [page([node('PRRT_1', 'a.ts', false, posted), node('PRRT_3', 'b.ts')])];
     const { gh, calls } = fakeGh(pages, () => ran('{}'));
     const result = await resolve(gh, 5, [tsv], { dryRun: false, sha: HEAD });
@@ -258,7 +313,7 @@ describe('resolving', () => {
     const mutations = calls.filter((args) => args.some((word) => word.startsWith('query=mut')));
     expect(mutations.map((args) => args[3])).toEqual([`query=${RESOLVE_MUTATION}`]);
     const handoff = { path: 'h.tsv', text: 'PRRT_1\tHANDOFF\tlater\n' };
-    const again = [page([node('PRRT_1', 'a.ts', false, '**HANDOFF** (abc) — later')])];
+    const again = [page([node('PRRT_1', 'a.ts', false, `**HANDOFF** (${HEAD}) — later`)])];
     const rerun = fakeGh(again, () => expect.unreachable('a HANDOFF was posted twice'));
     expect(await resolve(rerun.gh, 5, [handoff], { dryRun: false, sha: HEAD })).toMatchObject({
       handedOff: ['PRRT_1'],

@@ -1,7 +1,7 @@
 // Single responsibility: write the rows a per-row write moved BACK after a refusal part way, on a
-// custom store — `updateMany`'s, and a multi-row `increment(n)`'s. With `updateChecked` a row is restored only while it still holds what this batch wrote: a
-// newer write is never clobbered, and the batch is refused as torn. Without it, today's
-// unconditional restore (#1379).
+// custom store — `updateMany`'s, and a multi-row `increment(n)`'s. A row is restored only while it
+// still holds what this batch wrote — compare-and-set with `updateChecked`, else a filter on the
+// written values — so a newer write is never clobbered, and the batch is refused as torn (#1379).
 
 import { renderThrowable } from '@ultimat3/core';
 import { driverError, SQLSTATE } from '@ultimat3/db';
@@ -23,8 +23,6 @@ export interface Rollback {
   readonly op: string;
   /** Every column of the key a row is addressed by — a composite primary key names them all. */
   readonly keys: readonly string[];
-  /** Every property the batch's patches named: what an unconditional restore writes. */
-  readonly properties: readonly string[];
   readonly options: RepoOptions | undefined;
   readonly tx: Tx | undefined;
 }
@@ -42,7 +40,7 @@ export const tornBatch = (op: string, table: string, kept: readonly string[], ca
 
 /**
  * Writes each moved row back, newest first. Answers the keys left as another writer made them —
- * empty when every row was restored. A plain store answers empty: its restore is unconditional.
+ * empty when every row was restored.
  */
 export const restoreMoved = async <Row>(
   scope: DriverScope<Row>,
@@ -65,19 +63,25 @@ export const restoreMoved = async <Row>(
       readPlan(entity, { ...options, where: at, limit: 1 }, op),
       true,
     );
-    const { updateChecked } = raw;
-    if (updateChecked === undefined) {
-      const values = Object.fromEntries(
-        [...rollback.properties, ...keys].map((property) => [property, valueAt(stored, property)]),
-      );
-      await raw.update({ plan: where, tx }, values);
-      continue;
-    }
     // Only what this row's patch named: a property it never touched is another writer's to keep.
     const named = [...namedColumns(patch).map(([property]) => property), ...keys];
     const values = Object.fromEntries(
       named.map((property) => [property, valueAt(stored, property)]),
     );
+    const { updateChecked } = raw;
+    if (updateChecked === undefined) {
+      // A count-only store compares in its filter: the row is written back only while every
+      // property still holds what the batch wrote, so another writer's increment is never undone.
+      const unchanged = named.map((column) => {
+        const value = valueAt(result, column);
+        return value === null
+          ? { column, op: 'is-null' as const }
+          : { column, op: 'eq' as const, value };
+      });
+      const plan = { ...where, where: [...where.where, ...unchanged] };
+      if ((await raw.update({ plan, tx }, values)) === 0) kept.push(rowKey(entity, result));
+      continue;
+    }
     let restored = false;
     for (let attempt = 0; attempt <= MAX_CHECKED_RETRIES && !restored; attempt += 1) {
       const read = await raw.select({ plan: where, after: undefined, limit: 1, tx });

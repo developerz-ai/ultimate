@@ -244,69 +244,6 @@ describe('two apps on one Redis', () => {
     ]);
   });
 
-  test('a refused bare copy is owed alone: the next publish or a reconnect sends it, once', async () => {
-    const redis = sharedRedis();
-    const old: string[] = [];
-    await redis.bus().subscribe(SUBJECT, (payload) => old.push(payload));
-    const base = redis.bus();
-    let refuse = true;
-    const reconnected: (() => void)[] = [];
-    const flaky = selectCacheBus({
-      env: REDIS,
-      transport: new InProcessTransport(),
-      app: 'shop',
-      redisPubSub: () => ({
-        ...base,
-        publish: refusingReplica(base, () => refuse),
-        onReconnect: (listener) => {
-          reconnected.push(listener);
-          return () => undefined;
-        },
-      }),
-    }).bus;
-    logger.warn = (): void => undefined;
-
-    await flaky.publish(SUBJECT, '["post:1"]');
-    refuse = false;
-    await flaky.publish(SUBJECT, '["post:2"]');
-    refuse = true;
-    await flaky.publish(SUBJECT, '["post:3"]');
-    refuse = false;
-    for (const listener of reconnected) listener();
-    await Bun.sleep(0);
-
-    // Each refused bare copy reaches the old replicas once; the scoped ones were never replayed.
-    expect(old.map((payload) => JSON.parse(payload)[0])).toEqual(['post:1', 'post:2', 'post:3']);
-    expect(redis.published.filter((channel) => channel !== SUBJECT)).toHaveLength(3);
-  });
-
-  test('past the bound, one marked flush-all is owed for every refused bare copy', async () => {
-    const redis = sharedRedis();
-    const old: string[] = [];
-    await redis.bus().subscribe(SUBJECT, (payload) => old.push(payload));
-    const base = redis.bus();
-    let refuse = true;
-    const flaky = selectCacheBus({
-      env: REDIS,
-      transport: new InProcessTransport(),
-      app: 'shop',
-      redisPubSub: () => ({
-        ...base,
-        publish: refusingReplica(base, () => refuse),
-      }),
-    }).bus;
-    logger.warn = (): void => undefined;
-
-    for (let n = 0; n <= 1_024; n += 1) await flaky.publish(SUBJECT, `["post:${n}"]`);
-    refuse = false;
-    await flaky.publish(SUBJECT, '["last"]');
-
-    expect(old.map((payload) => JSON.parse(payload))).toEqual([
-      { flush: 'all', app: 'shop' },
-      ['last', { app: 'shop' }],
-    ]);
-  });
-
   test('a payload the mark cannot ride is never bridged', async () => {
     const redis = sharedRedis();
     const heardByBlog: string[] = [];

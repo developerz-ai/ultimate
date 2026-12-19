@@ -235,8 +235,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
   ): Promise<unknown> => {
     if (moved.length === 0) return error;
     const keys = entity.$primaryKey;
-    const properties = [...new Set(namedColumns(moved[0]?.patch ?? {}).map(([column]) => column))];
-    const kept = await restoreMoved(scope, moved, { op, keys, properties, options, tx });
+    const kept = await restoreMoved(scope, moved, { op, keys, options, tx });
     return kept.length > 0 ? tornBatch(op, entity.$table, kept, error) : error;
   };
 
@@ -442,7 +441,7 @@ export const driverWrites = <Row>(scope: DriverScope<Row>): DriverWrites<Row> =>
           written += count;
         }
       } catch (error) {
-        const rollback = { op, keys: [plan.key], properties: plan.properties, options, tx };
+        const rollback = { op, keys: [plan.key], options, tx };
         const kept = await restoreMoved(scope, moved, rollback);
         if (kept.length > 0) throw tornBatch(op, entity.$table, kept, error);
         throw error;

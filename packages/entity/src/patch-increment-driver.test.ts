@@ -36,7 +36,7 @@ type Hook = (rows: Stored) => void;
 const mapStore = (
   afterRead: { hook: Hook | undefined },
   checked: boolean,
-  refuseWrite: (row: Readonly<Record<string, unknown>>) => boolean = () => false,
+  refuseWrite: (row: Readonly<Record<string, unknown>>, rows: Stored) => boolean = () => false,
 ) =>
   defineDriver({
     name: 'increment-map',
@@ -53,7 +53,7 @@ const mapStore = (
         >[];
       const set = (hit: readonly Record<string, unknown>[], patch: object) => {
         // The store's own refusal part way — a row it will not take — as a full disk would.
-        if (hit.some((row) => refuseWrite({ ...row, ...patch }))) {
+        if (hit.some((row) => refuseWrite({ ...row, ...patch }, rows))) {
           throw entityUniqueViolation(table, `${table.$table}_refused`);
         }
         for (const row of hit) rows.set(keyOf(row), { ...row, ...patch });
@@ -258,6 +258,43 @@ describe.each([true, false])(
       );
       const rows = await db.tallies.where({ day: 'mon' }).all();
       expect(rows.map((row) => row.hits)).toEqual([0, 0]);
+    });
+  },
+);
+
+// Between the batch's write of the first row and the store refusing the second, another writer
+// increments the first: its committed increment is kept, and the batch is refused as torn.
+describe.each([true, false])(
+  'unit · defineDriver · increment() part way · a newer increment · updateChecked %p',
+  (checked) => {
+    const FIRST = '00000000-0000-7000-8000-000000003301';
+    const SECOND = '00000000-0000-7000-8000-000000003302';
+    const driver = mapStore({ hook: undefined }, checked, (row, rows) => {
+      if (row['id'] !== SECOND) return false;
+      const key = JSON.stringify([FIRST]);
+      const first = rows.get(key);
+      if (first !== undefined)
+        rows.set(key, { ...first, failures: Number(first['failures']) + 10 });
+      return true;
+    });
+    const db = database({ hooks: counted }, { driver });
+
+    test("the rollback never undoes another writer's increment", async () => {
+      await asOrg(ORG_A, () =>
+        db.hooks.insertAll([
+          { id: FIRST, orgId: ORG_A, label: 'first' },
+          { id: SECOND, orgId: ORG_A, label: 'second' },
+        ]),
+      );
+      expect(
+        await codeOf(
+          asOrg(ORG_A, () =>
+            db.hooks.where({ orgId: ORG_A }).updateAll({ failures: increment(1) }),
+          ),
+        ),
+      ).toBe('X_DB_SERIALIZATION_FAILURE');
+      const rows = await asOrg(ORG_A, () => db.hooks.where({ orgId: ORG_A }).all());
+      expect(rows.map((row) => row.failures)).toEqual([11, 0]);
     });
   },
 );
