@@ -74,7 +74,19 @@ const FILES: Record<string, string> = {
   await page.goto('/');
   await offline();
 });`),
-  'b2-offline.test.ts': file(`e2eTest('b2 is online', async ({ page }) => {
+  // Read in the file's `beforeAll` too, through a tab of its own: before any per-test reset runs,
+  // so only the file switch can have put the network back.
+  'b2-offline.test.ts': file(`import { beforeAll } from 'bun:test';
+import { e2eBaseUrl, e2eBrowser } from ${JSON.stringify(join(SRC, 'e2e-browser-handle.ts'))};
+let setupOnline;
+beforeAll(async () => {
+  const tab = await e2eBrowser().session.newTab();
+  await tab.goto(e2eBaseUrl() + '/');
+  setupOnline = await tab.evaluate('fetch("/").then((r) => r.status === 200 && navigator.onLine)');
+  await tab.close();
+}, 60_000);
+e2eTest('b2 is online, in its setup and its test', async ({ page }) => {
+  expect(setupOnline).toBe(true);
   await page.goto('/');
   expect(await page.evaluate(() => navigator.onLine)).toBe(true);
   expect(await page.evaluate(() => fetch('/').then((r) => r.status))).toBe(200);

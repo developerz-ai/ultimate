@@ -3,7 +3,6 @@
 // replaced whole; each values.yaml line moves where it stands as `x new` wrote it.
 
 import { isJsonObject } from '@ultimat3/core';
-import { YAML } from 'bun';
 import { CHART_FILE, VALUES_FILE } from '../generate-chart-alerts';
 import { names } from '../templates/naming';
 import { helmMonitoringFiles } from '../templates/scaffold-helm-alerts';
@@ -13,6 +12,7 @@ import { unifiedDiff } from './engine-diff';
 import type { SnippetEdit } from './engine-edits';
 import { editSnippets, mergeResults, readText } from './engine-edits';
 import { ALERT_RULES_31_15_LINES } from './helm-alerts-stock';
+import { yamlMapping } from './yaml-mapping';
 
 const RULES = 'docker/helm/templates/alert-rules.yaml';
 
@@ -95,16 +95,6 @@ async function rules(app: CodemodApp, chart: string): Promise<CodemodResult> {
   };
 }
 
-const parse = (source: string): Readonly<Record<string, unknown>> | undefined => {
-  try {
-    const document: unknown = YAML.parse(source);
-    return isJsonObject(document) ? document : undefined;
-  } catch {
-    // Not YAML Helm can read either: reported by the caller, never rewritten.
-    return undefined;
-  }
-};
-
 /**
  * The values edits, read as YAML first: an `alerts.objective` the app already sets, in whatever
  * words or place, is kept — the template's text alone would insert a second key beside it.
@@ -112,7 +102,7 @@ const parse = (source: string): Readonly<Record<string, unknown>> | undefined =>
 async function values(app: CodemodApp): Promise<CodemodResult> {
   const file = await readText(app, VALUES_FILE);
   if (file === undefined) return { changed: [], skipped: [] };
-  const document = parse(file.text);
+  const document = yamlMapping(file.text);
   if (document === undefined) {
     const side = (key: 'from' | 'to'): string =>
       `${HELM_VALUES_EDITS.map((edit) => edit[key]).join('\n\n')}\n`;

@@ -15,7 +15,7 @@ import type { PrepareContext } from './e2e-file-context';
 import { E2E_FILE_CONTEXT_MS, fileContexts } from './e2e-file-context';
 import type { AxTreeRequest, E2eBrowserPage } from './e2e-page';
 import { answersWithin } from './e2e-probe';
-import { followingSession } from './e2e-run-session';
+import { followingSession, followingTab } from './e2e-run-session';
 import { setFailureContext } from './failure-context';
 
 /** How long a live browser gets to answer `1` before it is declared hung and relaunched. */
@@ -60,6 +60,9 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
   // build. The test that deployed asserts on exactly that; the NEXT test must not inherit it.
   let deployed = false;
   let closing = false;
+  // A file context no test has run in yet: its `beforeAll`'s setup (a viewport, the network cut on
+  // purpose) is the first test's to read, so the per-test reset starts from its SECOND test.
+  let fresh = false;
   // THE deploy: `update()`, `deploy.newBuild()` and `e2eApp().restart(env)` all come here, so no
   // door restarts the app and leaves the old build's browser to the next test.
   const deploy = async (env?: Readonly<Record<string, string>>): Promise<void> => {
@@ -83,10 +86,22 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
     },
   });
   // `e2eBrowser().page` is the FILE's tab, never the browser's first: that one is another profile.
-  const view = (): E2eBrowser => ({ ...browser, session, page: files.tab() ?? browser.page });
+  // Followed, like the session: a `beforeAll` reads it before the switch or relaunch has landed.
+  const page = followingTab({
+    now: () => files.tab() ?? browser.page,
+    settled: async () => {
+      await relaunching;
+      await files.settled();
+      return files.tab() ?? browser.page;
+    },
+  });
+  const view = (): E2eBrowser => ({ ...browser, session, page });
   const files = fileContexts({
     prepare: deps.prepareContext,
-    switched: () => republishE2eBrowser(view()),
+    switched: () => {
+      fresh = true;
+      republishE2eBrowser(view());
+    },
   });
   publishE2eRun({ browser: view(), app: { ...app, restart: deploy } });
   files.begin(browser);
@@ -168,24 +183,37 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
       const switched = (await files.settled()) === undefined;
       const alive = switched && !deployed && (await answersWithin(tab(), probeMs));
       if (alive) {
+        if (fresh) {
+          fresh = false;
+          return;
+        }
         await browser.session.offline(false);
         await files.tab()?.restoreEmulation?.();
         return;
       }
       const failed = await relaunch();
+      fresh = false;
       if (failed !== undefined) throw failed;
     },
     probeMs + LAUNCHED_CLOSE_MS + E2E_BROWSER_OPEN_MS + 2 * E2E_FILE_CONTEXT_MS,
   );
 
-  deps.afterAll(async () => {
-    closing = true;
-    // A switch or relaunch the last boundary started finishes before its browser closes under it.
-    await relaunching;
-    await files.settled();
-    setFailureContext(undefined);
-    uninstall();
-    await browser.close();
-    await app.stop();
-  }, LAUNCHED_CLOSE_MS + E2E_APP_STOP_MS);
+  // The app's stop runs BESIDE the browser's close, never behind it: a last file with no tests
+  // after a deploy leaves a relaunch in flight, and waiting it out first spent the hook's whole
+  // budget before the app was stopped. The deadline holds that relaunch, its switch and the close.
+  deps.afterAll(
+    async () => {
+      closing = true;
+      setFailureContext(undefined);
+      uninstall();
+      const browserDone = (async () => {
+        // A switch or relaunch the last boundary started finishes before its browser closes under it.
+        await relaunching;
+        await files.settled();
+        await browser.close();
+      })();
+      await Promise.all([app.stop(), browserDone]);
+    },
+    2 * LAUNCHED_CLOSE_MS + E2E_BROWSER_OPEN_MS + 2 * E2E_FILE_CONTEXT_MS + E2E_APP_STOP_MS,
+  );
 }

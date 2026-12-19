@@ -120,27 +120,40 @@ console.log(JSON.stringify(loopback(await all('localhost'))));`),
 
 describe('the testing preload, after node:dns was already imported', () => {
   const preload = join(SRC, 'preload.ts');
-  const files = {
-    'early.ts': `import { lookup } from 'node:dns/promises';\nexport { lookup };\n`,
-    'probe.test.ts': `import { expect, test } from 'bun:test';\ntest('runs', () => expect(1).toBe(1));\n`,
+  // Either spelling builds its own namespace snapshot, so each is refused on its own.
+  const EARLY: Readonly<Record<string, string>> = {
+    'node:dns/promises': `import { lookup } from 'node:dns/promises';\nexport { lookup };\n`,
+    'node:dns': `import { lookup as cb } from 'node:dns';\nexport const lookup = (name: string) => new Promise((ok, no) => cb(name, (e: unknown, a: unknown) => (e ? no(e) : ok(a))));\n`,
   };
+  // The probe resolves through the early binding: green means the run was SEALED, not merely up.
+  const probe = `import { expect, test } from 'bun:test';
+import { lookup } from './early.ts';
+test('sealed', async () => {
+  const code = await lookup('media.example.invalid').then(() => 'resolved', (error: { code?: string }) => error.code);
+  expect(code).toBe('X_TEST_NETWORK_SEALED');
+});
+`;
 
-  test('refuses to run: X_TEST_DNS_SEAL_LATE, naming the fix', async () => {
-    const { exitCode, out } = await run(
-      ['test', '--preload', './early.ts', '--preload', preload, './probe.test.ts'],
-      files,
-    );
-    expect(out).toContain('X_TEST_DNS_SEAL_LATE');
-    expect(out).toContain('grep -n preload bunfig.toml');
-    expect(exitCode).not.toBe(0);
-  });
+  for (const [spelling, early] of Object.entries(EARLY)) {
+    test(`refuses to run after an early ${spelling}: X_TEST_DNS_SEAL_LATE, naming the fix`, async () => {
+      const { exitCode, out } = await run(
+        ['test', '--preload', './early.ts', '--preload', preload, './probe.test.ts'],
+        { 'early.ts': early, 'probe.test.ts': probe },
+      );
+      expect(out).toContain('X_TEST_DNS_SEAL_LATE');
+      expect(out).toContain('grep -n preload bunfig.toml');
+      expect(out).toContain('--preload @ultimat3/testing/preload');
+      expect(exitCode).not.toBe(0);
+    });
 
-  test('runs when it comes first', async () => {
-    const { exitCode, out } = await run(
-      ['test', '--preload', preload, '--preload', './early.ts', './probe.test.ts'],
-      files,
-    );
-    expect(out).not.toContain('X_TEST_DNS_SEAL_LATE');
-    expect(exitCode, out).toBe(0);
-  });
+    test(`listed first, it seals a ${spelling} binding taken after it`, async () => {
+      const { exitCode, out } = await run(
+        ['test', '--preload', preload, '--preload', './early.ts', './probe.test.ts'],
+        { 'early.ts': early, 'probe.test.ts': probe },
+      );
+      expect(out).not.toContain('X_TEST_DNS_SEAL_LATE');
+      expect(out).toContain(' 1 pass');
+      expect(exitCode, out).toBe(0);
+    });
+  }
 });

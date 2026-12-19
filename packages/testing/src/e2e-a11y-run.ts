@@ -8,7 +8,13 @@ import { CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import { navigatedAway } from './cdp-e2e-page';
 import type { A11yFinding } from './e2e-a11y';
 import { findingKey, probeExpression, probeFindings, ruleFor, treeFinding } from './e2e-a11y';
-import { documentState, sameDocument, settledDocument, stateExpression } from './e2e-a11y-settle';
+import {
+  documentState,
+  sameDocument,
+  settledDocument,
+  shownUrl,
+  stateExpression,
+} from './e2e-a11y-settle';
 import type { E2eBrowserPage } from './e2e-page';
 import { DEFAULT_E2E_TIMEOUT_MS } from './e2e-page';
 // Bare: the title `X_E2E_A11Y_VIOLATION` renders with is registered there.
@@ -126,14 +132,15 @@ const readPage = async (
 ): Promise<readonly A11yFinding[]> => {
   if (page.accessibilityTree === undefined) throw new E2eA11yUnavailableError();
   const tree = page.accessibilityTree.bind(page);
-  // A tab nothing navigated (`about:blank`) is no app's page: it has no title and no lang to give.
-  if (!/^https?:/.test(page.url())) return [];
   const deadline = performance.now() + budgetMs;
   for (let read = 1; ; read += 1) {
     try {
       const settled = await settledDocument(page, probeExpression(selectors), deadline, budgetMs);
       const before = settled.state;
-      const url = before === undefined || before.href === '' ? page.url() : before.href;
+      // The LIVE document decides: a page reached by a script or a click is not the tracked url.
+      const url = shownUrl(before === undefined || before.href === '' ? page.url() : before.href);
+      // A tab nothing navigated (`about:blank`) is no app's page: it has no title and no lang to give.
+      if (!/^https?:/.test(url)) return [];
       const findings = await readDocument(tree, selectors, url, settled.probe);
       const after =
         before === undefined ? undefined : documentState(await page.evaluate(stateExpression));
@@ -145,7 +152,7 @@ const readPage = async (
     }
     if (read >= MAX_READS) {
       throw new CdpTimeoutError({
-        method: `the a11y audit's read of ${page.url()} — the document was replaced under ${String(MAX_READS)} reads in a row`,
+        method: `the a11y audit's read of ${shownUrl(page.url())} — the document was replaced under ${String(MAX_READS)} reads in a row`,
         timeoutMs: budgetMs,
       });
     }

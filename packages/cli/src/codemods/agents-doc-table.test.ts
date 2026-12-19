@@ -77,4 +77,29 @@ describe('unit · placeRows', () => {
     expect(placeRows('| Rule | Detail | Refused by |', ROWS)).toBe(undefined);
     expect(placeRows(HEADER, ROWS)).toBe(undefined);
   });
+
+  // Review round 1 (#1793): what is and is not a table, as GFM reads it.
+  test('a separator with fewer cells than its header is no table (GFM): no rows in the prose', () => {
+    const brief = `| Rule | Detail | Refused by |\n|---|---|\n| Colour | tokens | \`raw-colour\` |\n`;
+    expect(placeRows(brief, ROWS)).toBe(undefined);
+  });
+
+  test('a table in a fenced example is an example: the real table takes the rows', () => {
+    const example = `\`\`\`md\n${HEADER}${SIZE}\`\`\`\n`;
+    const real = `${HEADER}| Colour | tokens | \`raw-colour\` |\n`;
+    const brief = `${example}\n${real}\nAfter.\n`;
+    expect(apply(brief)).toBe(`${example}\n${real}${ROWS}\n\nAfter.\n`);
+  });
+
+  test('a tilde fence counts, and an unterminated fence hides the rest', () => {
+    const tilde = `~~~\n${HEADER}${SIZE}~~~\n\n${HEADER}| Colour | tokens | \`raw-colour\` |\n`;
+    expect(apply(tilde)).toBe(`${tilde}${ROWS}\n`);
+    expect(placeRows(`\`\`\`\n${HEADER}${SIZE}`, ROWS)).toBe(undefined);
+  });
+
+  test('outer pipes are optional on the separator and the rows, as GFM allows', () => {
+    const size = 'Size | one file, one job | `X_FILE_TOO_LONG`\n';
+    const brief = `| Rule | Detail | Refused by |\n--- | :---: | ---\nColour | tokens | \`raw-colour\`\n${size}`;
+    expect(apply(brief)).toBe(brief.replace(size, `${ROWS}\n${size}`));
+  });
 });

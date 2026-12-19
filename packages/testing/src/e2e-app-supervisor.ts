@@ -5,7 +5,8 @@
 //
 // Over IPC (`e2e-app-process.ts` is the other side):
 //   in   { op: 'spawn', id, command, cwd, env }   ·   { op: 'end', id, termGraceMs, killGraceMs }
-//   out  { op: 'exited', id, code }               ·   { op: 'ended', id }
+//   out  { op: 'exited', id, code, error? }       ·   { op: 'ended', id }
+// A spawn the OS refuses (no such root) is `exited` at once with `code: -1` and its `error`.
 // The app's output is this process's own stdout and stderr, inherited. When the test process goes
 // away (the IPC channel closes), the app is killed with it: nothing outlives the run.
 
@@ -20,6 +21,8 @@ export interface Supervisor {
   readonly handle: (message: unknown) => Promise<void>;
   /** Every app, SIGKILLed at once: the test process is gone. */
   readonly killAll: () => void;
+  /** How many apps it still holds: one that exited, on its own or told to, is forgotten. */
+  readonly running: () => number;
 }
 
 const field = (message: unknown, key: string): unknown =>
@@ -44,17 +47,28 @@ export function createSupervisor(send: (message: Record<string, unknown>) => voi
     const command = field(message, 'command');
     if (!Array.isArray(command) || !command.every((part) => typeof part === 'string')) return;
     const abort = new AbortController();
-    // A server runs until it is told to end: its deadline is that abort, never a fixed timeout.
-    const app = Bun.spawn(command, {
-      cwd: String(field(message, 'cwd')),
-      env: strings(field(message, 'env')),
-      stdin: 'ignore',
-      stdout: 'inherit',
-      stderr: 'inherit',
-      signal: abort.signal,
-    });
+    let app: Bun.Subprocess;
+    try {
+      // A server runs until it is told to end: its deadline is that abort, never a fixed timeout.
+      app = Bun.spawn(command, {
+        cwd: String(field(message, 'cwd')),
+        env: strings(field(message, 'env')),
+        stdin: 'ignore',
+        stdout: 'inherit',
+        stderr: 'inherit',
+        signal: abort.signal,
+      });
+    } catch (error) {
+      // Refused before it ran: thrown out of here it took the whole supervisor down, and the
+      // parent read a silent exit as an app that "never answered /readyz".
+      send({ op: 'exited', id, code: -1, error: String(error) });
+      return;
+    }
     apps.set(id, { app, abort });
-    void app.exited.then((code) => send({ op: 'exited', id, code }));
+    void app.exited.then((code) => {
+      apps.delete(id);
+      send({ op: 'exited', id, code });
+    });
   }
 
   /** SIGTERM, the grace, then SIGKILL and its grace: bounded, then told either way. */
@@ -78,6 +92,7 @@ export function createSupervisor(send: (message: Record<string, unknown>) => voi
       if (op === 'spawn') spawn(message);
       else if (op === 'end') await end(message);
     },
+    running: () => apps.size,
     killAll: () => {
       for (const { app, abort } of apps.values()) {
         app.kill('SIGKILL');

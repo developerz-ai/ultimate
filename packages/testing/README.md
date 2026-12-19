@@ -1289,7 +1289,7 @@ on Linux, the app bundles on macOS, Chrome under `%ProgramFiles%` / `%ProgramFil
 | `E2E_TAB_OPEN_MS` | derived: one more `session.newTab()` — `Target.createTarget`, then its attach |
 | `E2E_GOTO_MS` | derived: one `tab.goto()` — the navigate raced by the load event, two reads of the document, then the a11y audit's three (settle, tree, re-read): `GOTO_DEADLINES` |
 | `E2E_APP_START_MS` | derived: `startE2eApp()` at its default deadline — `x db reset`, `x db seed` and `/readyz` (wall-clock), each its whole 90 s, then a refused boot's stop |
-| `E2E_APP_STOP_MS` | derived: an e2e app's `stop()` — SIGTERM, the app's own drain at the defaults (readiness grace + `drain.deadlineMs`), then SIGKILL. Bounded: a wedged app no longer holds the hook forever |
+| `E2E_APP_STOP_MS` | derived: an e2e app's `stop()` — SIGTERM, the app's own drain at the defaults (readiness grace + `drain.deadlineMs`), then SIGKILL, then the app supervisor's two replies (`SUPERVISOR_REPLY_MS` each). Bounded: a wedged app no longer holds the hook forever |
 | `CdpLaunchAttempt` | one unanswered start, in `X_CDP_LAUNCH_FAILED`'s `meta.attempts`: `why` (`deadline` \| `closed` \| `spawn` — the binary could not be started at all), `waitedMs`, `exitCode` (`null` when killed), `stderr` (its last lines), `detail` (what the launcher saw end it: the refused dial and its endpoint, the call that timed out, the spawn error) |
 | `leaseE2eBrowser(key, open)` | ONE browser for every suite of the process that asks by `key`: `{ opened, release() }`, opened by the first, each suite its own tab. Closed by the last holder out — or, once a preload has called `closeE2eBrowsersAtRunEnd()`, at the run's end (Bun fires no `exit` under `bun test`, and runs one file to its end before loading the next) |
 | `LaunchedBrowser.close()` · `E2eBrowser.close()` | THE close, a promise, always awaited: the process, its whole process group (on Windows its process tree, `taskkill /T /F`), and only then its profile directory — removed again while something re-creates it, bounded — and Chrome's `com.google.Chrome.XXXXXX` singleton-socket directory beside it, when it holds nothing but singleton files. There is no synchronous close |
@@ -1335,16 +1335,19 @@ network switch of an earlier file reaches it (`e2e-file-context.ts`).
 
 | What | Where it lands |
 |---|---|
-| `page`, `e2eBrowser().page` | the file's tab, in the file's context |
-| `session.newTab()` · `session.setCookie()` · `grantPermissions` · `deliverPush` (no `context`/`tab`) | the file's context — from the file's `beforeAll` on, which waits for the switch |
+| `page`, `e2eBrowser().page` | the file's tab, in the file's context — from the file's `beforeAll` on, which waits for the switch |
+| `session.newTab()` · `session.setCookie()` · `grantPermissions` · `deliverPush` (no `context`/`tab`) | the file's context — from the file's `beforeAll` on, once the context is seeded |
+| `session.addInitScript()` · `session.sockets()` · `session.requests()` | SESSION-wide, not per file: a script added by one file runs in every later file's tabs, and the logs span the run — add a script in a file's own setup only if every later file may run it |
 | `newBrowserContext(session)` | a context beside the file's, owned by the test: not disposed at the switch |
-| the detected-zone cookie | seeded into every context |
-| between two tests of one file | the context is shared (sign in once, at the top); the network switch and the tab's `viewport` / `scripting(false)` / touch are put back (`tab.restoreEmulation()`, free when untouched) |
-| a deploy — `update()`, `deploy.newBuild()`, `e2eApp().restart(env)` | the browser is relaunched before the next test, on a fresh context |
+| the detected-zone cookie | seeded into every context, before any default above is released |
+| between two tests of one file | the context is shared (sign in once, at the top); from the file's SECOND test on, the network switch and the tab's `viewport` / `scripting(false)` / touch are put back (`tab.restoreEmulation()`, free when untouched) — what the `beforeAll` set up reaches the first |
+| a deploy — `update()`, `deploy.newBuild()`, `e2eApp().restart(env)` | the browser is relaunched before the next test — or, after a file's last test, at the next file's boundary, before its `beforeAll` — on a fresh context |
 
 The boundary is the file loader's (`file-boundary.ts`); the e2e preload installs it itself, so an
-app whose bunfig leaves out `@ultimat3/testing/preload` is still isolated. A value read off
-`e2eBrowser()` at module scope is the browser of that moment: read it inside a hook or a test.
+app whose bunfig leaves out `@ultimat3/testing/preload` is still isolated. `e2eBrowser().page`
+and `.session` are each ONE object for the run, following the current browser and file: a fixture
+may capture them. The app is owned by a supervisor process the preload starts, so a test that
+times out never takes a deployed app down with it (`e2e-app-supervisor.ts`).
 Cost: one context, one tab and one cold first navigation per file.
 
 ## The one assertion that waits

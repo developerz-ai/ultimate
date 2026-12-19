@@ -10,7 +10,7 @@ import { get } from 'node:http';
 import { dirname, join } from 'node:path';
 import { assert, DRAIN_DEADLINE_DEFAULT_MS, READINESS_GRACE_DEFAULT_MS } from '@ultimat3/core';
 import type { AppProcess } from './e2e-app-process';
-import { startAppSupervisor } from './e2e-app-process';
+import { SUPERVISOR_REPLY_MS, startAppSupervisor } from './e2e-app-process';
 import { E2eAppFailedError } from './e2e-errors';
 import { bindFreePorts, isPortClash } from './free-port-bind';
 
@@ -62,11 +62,12 @@ const TERM_GRACE_MS = READINESS_GRACE_DEFAULT_MS + DRAIN_DEADLINE_DEFAULT_MS;
 const KILL_GRACE_MS = 5_000;
 
 /**
- * The longest `stop()` is DESIGNED to take: the drain, then the kill. THE deadline a hook that
+ * The longest `stop()` is DESIGNED to take: the drain, the kill, then the supervisor's two replies
+ * (the end's, and its own exit). THE deadline a hook that
  * stops an e2e app derives from — unbounded, a wedged app held the hook until Bun killed it, and
  * the browser close behind it in the same hook never ran.
  */
-export const E2E_APP_STOP_MS = TERM_GRACE_MS + KILL_GRACE_MS;
+export const E2E_APP_STOP_MS = TERM_GRACE_MS + KILL_GRACE_MS + 2 * SUPERVISOR_REPLY_MS;
 
 export interface SpawnedE2eApp {
   /** `http://localhost:<port>`, no trailing slash. */
@@ -162,7 +163,10 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
           await Bun.sleep(POLL_MS);
         }
         await child.end(termGraceMs, KILL_GRACE_MS);
-        const output = tail.read();
+        // A spawn the OS refused printed nothing: its reason is the supervisor's report.
+        const output = [tail.read(), child.failure()]
+          .filter((part) => part !== undefined)
+          .join('\n');
         clashed = isPortClash(output);
         throw refuse(`${command.join(' ')} never answered ${base}/readyz`, output);
       };

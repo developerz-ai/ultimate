@@ -13,6 +13,7 @@ import type { E2eBrowser } from './cdp-browser';
 import { E2E_BROWSER_OPEN_MS, openE2eBrowser } from './cdp-browser';
 import { endTabA11y } from './e2e-a11y-tabs';
 import { e2eRunner } from './e2e-driver';
+import type { E2eBrowserPage } from './e2e-page';
 import type { E2eBody } from './test-types';
 
 const doc = (body: string, head = '<title>A11y fixture</title>', lang = ' lang="en"'): string =>
@@ -31,17 +32,21 @@ const PAGES: Readonly<Record<string, string>> = {
   '/start': doc('<h1>Start</h1><a id="go" href="/late-title">Late</a>'),
 };
 
-/** How long `/late-title` holds its `<title>` back after the document has committed. */
-const TITLE_HELD_MS = 1500;
+/** Sends `/late-title`'s held `<title>`: a no-op until that document has committed. */
+let releaseTitle = (): void => undefined;
 
-/** A document that commits at once and names itself only `TITLE_HELD_MS` later: a slow `<head>`. */
+/**
+ * A document that commits at once and names itself only when the test says so — a slow `<head>`
+ * whose window is opened by a signal, never by a timer a stalled runner could outlast.
+ */
 const lateTitle = (): Response => {
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
       controller.enqueue(encoder.encode('<!doctype html><html lang="en"><head>'));
-      // real-clock: the browser parses on its own clock; the held <title> is that window, opened.
-      await Bun.sleep(TITLE_HELD_MS);
+      await new Promise<void>((resolve) => {
+        releaseTitle = resolve;
+      });
       controller.enqueue(
         encoder.encode('<title>Late</title></head><body><main><h1>Late</h1></main></body></html>'),
       );
@@ -150,28 +155,42 @@ describe.skipIf(noBrowser)('every e2eTest audits the browser’s accessibility t
     'a body that returns while a clicked link’s document is still loading is judged once it has loaded',
     async () => {
       let caughtLoading = false;
-      const told = await outcome(
-        runner().run(async ({ page }) => {
-          await page.goto('/start');
-          await page.locator('#go').click();
-          // Return inside the window: the new document has committed and its <title> is held back.
-          for (let look = 0; look < 100; look += 1) {
-            const now = await page
-              .evaluate(() => `${location.pathname} ${document.readyState}`)
-              .catch(() => 'navigating');
-            if (now.startsWith('/late-title ')) {
-              caughtLoading = !now.endsWith(' complete');
-              return;
-            }
-            // real-clock: the browser commits the navigation on its own clock, not this process's.
-            await Bun.sleep(10);
+      // The title is sent as the audit's first settle read after the body leaves the page loading
+      // goes out: that read is what must wait. Before the fix nothing asks, and it is never sent.
+      let armed = false;
+      const watched: E2eBrowserPage = {
+        ...browser.page,
+        evaluate: (expression) => {
+          const answer = browser.page.evaluate(expression);
+          if (armed && expression.includes('timeOrigin')) {
+            armed = false;
+            releaseTitle();
           }
-        }),
-      );
+          return answer;
+        },
+      };
+      const run = e2eRunner({ page: watched, baseUrl }).run(async ({ page }) => {
+        await page.goto('/start');
+        await page.locator('#go').click();
+        // Return inside the window: the new document has committed and its <title> is held back.
+        for (let look = 0; look < 100; look += 1) {
+          const now = await page
+            .evaluate(() => `${location.pathname} ${document.readyState}`)
+            .catch(() => 'navigating');
+          if (now.startsWith('/late-title ')) {
+            caughtLoading = !now.endsWith(' complete');
+            armed = true;
+            return;
+          }
+          // real-clock: the browser commits the navigation on its own clock, not this process's.
+          await Bun.sleep(10);
+        }
+      });
+      const told = await outcome(run).finally(() => releaseTitle());
       expect(caughtLoading).toBe(true);
       expect(told).toBe('passed');
     },
-    TITLE_HELD_MS + E2E_BROWSER_OPEN_MS,
+    E2E_BROWSER_OPEN_MS,
   );
 
   test('a document that is not markup — JSON in the browser’s own viewer — is not judged', async () => {

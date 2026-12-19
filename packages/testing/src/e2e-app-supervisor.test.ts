@@ -1,8 +1,28 @@
 // The supervisor's operations over REAL child processes: a spawn reports its exit, an end is
 // SIGTERM then SIGKILL within its graces, `killAll` reaps every app, and a malformed spawn is ignored.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+// why: a throwaway directory for the readiness marker; Bun has no temp-dir or recursive remove.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os'; // why: as above.
+import { join } from 'node:path'; // why: as above.
+import { DRAIN_DEADLINE_DEFAULT_MS, READINESS_GRACE_DEFAULT_MS } from '@ultimat3/core';
+import { SUPERVISOR_REPLY_MS, startAppSupervisor } from './e2e-app-process';
 import { createSupervisor } from './e2e-app-supervisor';
+import { E2E_APP_STOP_MS, spawnE2eApp } from './e2e-spawn';
+
+const scratch = mkdtempSync(join(tmpdir(), 'x-e2e-supervisor-'));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** Resolves once `path` exists: what a child writes when it is ready to be signalled. */
+async function untilWritten(path: string): Promise<void> {
+  for (let look = 0; look < 400; look += 1) {
+    if (await Bun.file(path).exists()) return;
+    // real-clock: a real child process starts on the OS's clock, not the frozen one.
+    await Bun.sleep(25);
+  }
+  expect.unreachable(`${path} was never written`);
+}
 
 const BUN = process.execPath;
 const recorder = (): {
@@ -55,14 +75,20 @@ describe('e2e app supervisor', () => {
   test('end SIGKILLs an app that ignores SIGTERM, once the term grace is spent', async () => {
     const { sent, send } = recorder();
     const supervisor = createSupervisor(send);
+    const armed = join(scratch, 'armed');
     await supervisor.handle(
-      spawnMessage(3, "process.on('SIGTERM', () => {}); setInterval(() => {}, 1 << 30);"),
+      spawnMessage(
+        3,
+        `process.on('SIGTERM', () => {}); await Bun.write(${JSON.stringify(armed)}, '1'); setInterval(() => {}, 1 << 30);`,
+      ),
     );
-    // real-clock: the child must have installed its SIGTERM handler before the signal arrives.
-    await Bun.sleep(300);
+    // Signalled only once the child SAYS its handler is in: a SIGTERM before it would kill it, and
+    // the test would pass without the SIGKILL it is about.
+    await untilWritten(armed);
     await supervisor.handle({ op: 'end', id: 3, termGraceMs: 200, killGraceMs: 5_000 });
     expect(sent).toContainEqual({ op: 'ended', id: 3 });
-    expect(await untilSent(sent, 'exited', 3)).toMatchObject({ op: 'exited', id: 3 });
+    // 128 + 9: it took the SIGKILL. A SIGTERM death would read 143.
+    expect(await untilSent(sent, 'exited', 3)).toEqual({ op: 'exited', id: 3, code: 137 });
   });
 
   test('ending an app it never spawned still answers, so the caller never waits', async () => {
@@ -88,5 +114,60 @@ describe('e2e app supervisor', () => {
     await supervisor.handle({ op: 'restart', id: 6 });
     await supervisor.handle('spawn');
     expect(sent).toEqual([]);
+  });
+});
+
+describe('e2e app supervisor · review #1793', () => {
+  test('an app that exits on its own is forgotten: repeated failed boots hold no dead handles', async () => {
+    const { sent, send } = recorder();
+    const supervisor = createSupervisor(send);
+    await supervisor.handle(spawnMessage(10, 'process.exit(1)'));
+    await supervisor.handle(spawnMessage(11, 'process.exit(1)'));
+    await untilSent(sent, 'exited', 10);
+    await untilSent(sent, 'exited', 11);
+    expect(supervisor.running()).toBe(0);
+  });
+
+  test('a spawn the OS refuses is reported at once, with its reason, and the supervisor lives on', async () => {
+    const { sent, send } = recorder();
+    const supervisor = createSupervisor(send);
+    await supervisor.handle({ ...spawnMessage(12, '1'), cwd: join(scratch, 'no-such-root') });
+    const refused = await untilSent(sent, 'exited', 12);
+    expect(refused['code']).toBe(-1);
+    expect(String(refused['error'])).toContain('ENOENT');
+    await supervisor.handle(spawnMessage(13, 'process.exit(4)'));
+    expect((await untilSent(sent, 'exited', 13))['code']).toBe(4);
+  });
+
+  test('the parent hears a refused spawn as the app’s own failure, never a silent exit', async () => {
+    const supervisor = startAppSupervisor();
+    try {
+      const app = supervisor.spawn([BUN, '-e', '1'], join(scratch, 'no-such-root'), {});
+      // real-clock: the OS refuses a real child's spawn on its own clock, not the frozen one.
+      for (let look = 0; look < 400 && app.exitCode === null; look += 1) await Bun.sleep(25);
+      expect(app.exitCode).toBe(-1);
+      expect(app.failure()).toContain('ENOENT');
+    } finally {
+      await supervisor.close();
+    }
+  });
+
+  test('spawnE2eApp over a root that does not exist names the OS refusal, at once', async () => {
+    const began = performance.now();
+    const error = await spawnE2eApp({
+      root: join(scratch, 'no-such-app'),
+      mode: 'serve',
+      env: {},
+      readyTimeoutMs: 20_000,
+    }).catch((e: unknown) => e);
+    expect(error).toBeUltimateError('X_E2E_APP_FAILED');
+    expect((error as { cause: string }).cause).toContain('ENOENT');
+    expect(performance.now() - began).toBeLessThan(10_000);
+  }, 30_000);
+
+  test('the stop budget covers the drain, the kill, and both supervisor replies', () => {
+    expect(E2E_APP_STOP_MS).toBe(
+      READINESS_GRACE_DEFAULT_MS + DRAIN_DEADLINE_DEFAULT_MS + 5_000 + 2 * SUPERVISOR_REPLY_MS,
+    );
   });
 });

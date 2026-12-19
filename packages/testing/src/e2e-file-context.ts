@@ -55,14 +55,17 @@ export function fileContexts(options: {
     // The switch is SESSION-wide: a context opened while it is cut would be born offline.
     await browser.session.offline(false);
     const next = await newBrowserContext(browser.session);
-    landed.resolve(next.id);
     context = next;
+    // Its own tab and its own cookies go in by id, past the session's defaults — which are held
+    // until the context is READY: a `beforeAll`'s `newTab()` released any earlier could navigate
+    // before the zone cookie was in, and render its first page in the server's zone.
     const opened = await next.newTab();
     const port = sessionPortOf(browser.session, 'e2e file context');
     await options.prepare?.({
       setCookie: (url, name, value) => port.setCookieIn(next.id, url, name, value),
     });
     tab = opened;
+    landed.resolve(next.id);
     options.switched();
   };
 

@@ -7,6 +7,8 @@
 import { afterAll, expect, test } from 'bun:test';
 // why: Bun has no mkdtemp and no recursive remove.
 import { mkdtempSync, rmSync } from 'node:fs';
+// why: the app is probed from THIS test process, whose `fetch` the testing preload seals.
+import { get } from 'node:http';
 // why: Bun exposes no tmpdir() — only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path API — nothing native joins a path.
@@ -75,3 +77,45 @@ test('a deployed e2e app still answers after a later test timed out', async () =
     passed: true,
   });
 }, 70_000);
+
+/** Whether anything answers `url`: `node:http`, the door the spawner's own readiness poll uses. */
+const answers = (url: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const request = get(url, (response) => {
+      response.resume();
+      resolve(true);
+    });
+    request.on('error', () => resolve(false));
+    request.setTimeout(1_000, () => {
+      request.destroy();
+      resolve(false);
+    });
+  });
+
+// Review #1793: the other half. The app outlives a TEST, never the test PROCESS: one that exits
+// without `stop()` (a crash, a killed run) closes the supervisor's channel, and the app goes too.
+test('an app whose test process exits without stopping it is reaped with it', async () => {
+  await Bun.write(join(root, 'apps/web/server.ts'), SERVER);
+  const abandon = `
+import { spawnE2eApp } from ${JSON.stringify(join(import.meta.dir, 'e2e-spawn.ts'))};
+const app = await spawnE2eApp({ root: ${JSON.stringify(root)}, mode: 'serve', env: {}, readyTimeoutMs: 20_000 });
+console.log(app.base);
+process.exit(0);
+`;
+  const child = Bun.spawn([process.execPath, '-e', abandon], {
+    cwd: root,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: 30_000,
+  });
+  const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  const base = stdout.trim().split('\n').at(-1) ?? '';
+  expect(base).toStartWith('http://localhost:');
+  let alive = true;
+  for (let look = 0; look < 40 && alive; look += 1) {
+    alive = await answers(`${base}/readyz`);
+    // real-clock: the orphaned app is reaped on the OS's clock, not the frozen one.
+    if (alive) await Bun.sleep(100);
+  }
+  expect(alive).toBe(false);
+}, 40_000);

@@ -269,6 +269,60 @@ describe('the audit reads only a document that has finished loading', () => {
   });
 });
 
+describe('what the audit tells, and how long it waits', () => {
+  test('a finding names the page without its credentials, query or fragment', async () => {
+    const href = 'http://user:pw@app.test/callback?code=SECRET#access_token=TOKEN';
+    const double = pageWith([titled, unnamed], { states: [{ complete: true, origin: 1, href }] });
+    const run = startA11yRun(double.page, [], new Set());
+    await run.check();
+    const told = verdictOf(run) as E2eA11yViolationError;
+    const shown = `${told.cause} ${JSON.stringify(told.meta)}`;
+    expect(told.cause).toContain('http://app.test/callback');
+    for (const secret of ['SECRET', 'TOKEN', 'pw@']) expect(shown).not.toContain(secret);
+  });
+
+  test('a page that never loads is refused without its query either', async () => {
+    const href = 'http://app.test/stuck?code=SECRET';
+    const double = pageWith([], { states: [{ complete: false, origin: 1, href }] });
+    const refused = await startA11yRun(double.page, [], new Set(), 40)
+      .check()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect((refused as CdpTimeoutError).cause).toContain('http://app.test/stuck');
+    expect((refused as CdpTimeoutError).cause).not.toContain('SECRET');
+  });
+
+  test('a page the test reached without goto is audited: the live document decides, not the tracked url', async () => {
+    const double = pageWith([titled, unnamed], {
+      url: 'about:blank',
+      states: [{ complete: true, origin: 1, href: 'http://app.test/page' }],
+    });
+    const run = startA11yRun(double.page, [], new Set());
+    await run.check();
+    expect(String(verdictOf(run))).toContain('http://app.test/page');
+  });
+
+  test('a renderer that never answers is refused inside the audit budget, naming the page', async () => {
+    const { page } = pageWith([titled]);
+    const silent: E2eBrowserPage = {
+      ...page,
+      evaluate: () => new Promise<unknown>(() => undefined),
+    };
+    const started = performance.now();
+    const refused = await startA11yRun(silent, [], new Set(), 40)
+      .check()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(refused).toBeInstanceOf(CdpTimeoutError);
+    expect((refused as CdpTimeoutError).cause).toContain('http://app.test/feed');
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});
+
 describe('checkAllow', () => {
   test('no options is no exceptions', () => {
     expect(checkAllow(undefined)).toEqual([]);

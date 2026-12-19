@@ -1,7 +1,9 @@
 // The resolver half of the sealed network: every `Bun.dns` resolution function and `node:dns`'s
-// module functions, wrapped at load (`sealed-dns-patch.ts`; a binding captured before the seal
-// included: `sealed-dns-late.test.ts`), and its `Resolver` instances (`sealed-dns-resolver.ts`).
-// WHAT a name resolves to is `sealed-network.ts`'s one gate, handed in.
+// module functions, wrapped at load (`sealed-dns-patch.ts`), and its `Resolver` instances
+// (`sealed-dns-resolver.ts`). WHAT a name resolves to is `sealed-network.ts`'s one gate, handed in.
+
+// A binding captured before the seal is sealed too (`sealed-dns-late.test.ts`); a `Resolver` method
+// is sealed when looked up on an instance after the seal, not when bound off it before.
 
 import { setDnsGate } from './sealed-dns-patch';
 import { installResolverSeal } from './sealed-dns-resolver';
@@ -22,10 +24,11 @@ export type DnsGate = (name: string, query: string) => DnsVerdict;
 export const ADDRESS_QUERIES: ReadonlySet<string> = new Set(['LOOKUP', 'A', 'ANY']);
 
 /**
- * Point every resolver at `gate` and return the uninstaller. Nothing is swapped: the wrappers went
- * in at load (`sealed-dns-patch.ts`) and read the gate per call, so the uninstaller clears it and
- * a binding taken at any time follows. The `Resolver` prototypes are sealed here, per install: an
- * instance finds its methods on the prototype at call time, so their timing never mattered.
+ * Point every resolver at `gate` and return the uninstaller. The module functions and `Bun.dns`
+ * are not swapped: their wrappers went in at load (`sealed-dns-patch.ts`) and read the gate per
+ * call, so a binding of THEM taken at any time follows it. The `Resolver` prototypes ARE swapped
+ * here, per install: a method looked up on an instance after the seal is sealed, one bound off it
+ * before (`resolver.resolve4.bind(resolver)`) keeps the real method.
  */
 export function installDnsSeal(gate: DnsGate): () => void {
   const clearGate = setDnsGate(gate);

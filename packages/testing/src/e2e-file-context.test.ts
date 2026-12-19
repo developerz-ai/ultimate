@@ -70,3 +70,25 @@ test('a refused switch is the run’s to answer, and every session default answe
   expect(await port.context().catch((error: unknown) => error)).toBeInstanceOf(CdpCallFailedError);
   expect(files.tab()).toBeUndefined();
 });
+
+// Review #1793: the session's defaults were released once the context EXISTED, so a `beforeAll`'s
+// `newTab()` could navigate before the zone cookie was in it — a first page in the server's zone.
+test('the session’s defaults wait for the file’s preparation, and share its refusal', async () => {
+  const { browser, port } = fakeBrowser();
+  const seeding = Promise.withResolvers<void>();
+  const files = fileContexts({ prepare: () => seeding.promise, switched: () => undefined });
+  files.begin(browser);
+  let landed = false;
+  const waiting = port.context().then(
+    () => {
+      landed = true;
+    },
+    (error: unknown) => error,
+  );
+  // Enough event-loop turns for the create, the tab and the cookie call to have been answered.
+  for (let turn = 0; turn < 20; turn += 1) await new Promise((tick) => setImmediate(tick));
+  expect(landed).toBe(false);
+  seeding.reject(new CdpCallFailedError({ method: 'Storage.setCookies', detail: 'refused' }));
+  expect(await waiting).toBeInstanceOf(CdpCallFailedError);
+  expect(await files.settled()).toBeInstanceOf(CdpCallFailedError);
+});

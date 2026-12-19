@@ -106,6 +106,6 @@ export async function refuseLateDnsImport(): Promise<void> {
     cause:
       'a module imported node:dns before @ultimat3/testing/preload, so its bindings reach the real resolver and a sealed test resolves real hosts',
     // First in the LIST, never only a first line: Bun links a file's builtins before any line runs.
-    fix: 'grep -n preload bunfig.toml   # then list the testing preload first: preload = ["@ultimat3/testing/preload", "./scripts/test-setup.ts"] — a first-line import in your own preload is not enough, its other imports link node:dns before it runs',
+    fix: 'grep -n preload bunfig.toml   # then list the testing preload first: preload = ["@ultimat3/testing/preload", "./scripts/test-setup.ts"], or on the command line make it the first flag: bun test --preload @ultimat3/testing/preload --preload ./scripts/test-setup.ts — a first-line import in your own preload is not enough, its other imports link node:dns before it runs',
   });
 }

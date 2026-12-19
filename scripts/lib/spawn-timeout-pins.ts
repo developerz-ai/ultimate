@@ -26,11 +26,12 @@ export const SPAWN_TIMEOUT_PINS: Readonly<Record<string, SpawnTimeoutPin>> = {
     reason:
       "why: `cmd-heavy.ts` runs the command its caller named, for as long as the caller wants it, forwarding stop signals through `local-cli-handoff.ts`. `exec.ts` is the CLI subprocess boundary — its deadline is the caller's: `x verify` ends a step's whole tree in `verify-deadline.ts` (`X_VERIFY_STEP_TIMEOUT`). `local-cli-handoff.ts` spawns the app's own CLI with the user's argv, forwards its stop signals and answers its exit code, and `bin.ts` exits with that code, so its lifetime is the command the user typed. `dev-supervisor.ts` runs `x dev`'s server until Ctrl-C. `cmd-secrets.ts` opens `$EDITOR` on a terminal and waits for the human to close it.",
   },
-  // why: two long-lived children each with its own stop path. Chrome's launch left this row in
+  // why: one long-lived child with its own stop path; the e2e app's spawns carry an abort `signal`
+  // (`e2e-app-supervisor.ts`). Chrome's launch left this row in
   // 31.0.0: it moved to `@ultimat3/scraping/cdp`, and its spawn carries `timeout: lifetimeMs`.
   testing: {
     count: 1,
     reason:
-      "why: `e2e-spawn.ts` starts the app under test, which serves until `stop()` kills it; readiness is bounded by `DEFAULT_READY_TIMEOUT_MS`. `drill-fleet.ts`'s `spawnRole` starts each role of a drill's fleet, which serves until the fleet's `stop()` SIGKILLs every child it holds (on a failed start too); readiness and the `ROLE=migrate` run are bounded by `readyTimeoutMs`, a drain by `exitWithin`.",
+      "why: `drill-fleet.ts`'s `spawnRole` starts each role of a drill's fleet, which serves until the fleet's `stop()` SIGKILLs every child it holds (on a failed start too); readiness and the `ROLE=migrate` run are bounded by `readyTimeoutMs`, a drain by `exitWithin`.",
   },
 };

@@ -21,6 +21,12 @@ export interface DocumentState {
  */
 export const SETTLE_SLICE_MS = 1000;
 
+/**
+ * How long past the in-page slice a settle call may take to come back: the round trip. A renderer
+ * that has not answered by then is past the audit's budget, and is refused naming the page.
+ */
+export const SETTLE_GRACE_MS = 250;
+
 /** Between two tries when the document committed under the wait: the new one has no context yet. */
 const COMMIT_PAUSE_MS = 25;
 
@@ -42,11 +48,51 @@ export const settleExpression = (probe: string, ms: number): string => `(() => {
   };
   if (document.readyState === 'complete') return answer();
   return new Promise((resolve) => {
-    const done = () => resolve(answer());
+    // Whichever wins disarms the other, so a slow page's late load reruns no probe.
+    let timer;
+    const done = () => {
+      clearTimeout(timer);
+      removeEventListener('load', done);
+      resolve(answer());
+    };
     addEventListener('load', done, { once: true });
-    setTimeout(done, ${String(Math.max(0, Math.floor(ms)))});
+    timer = setTimeout(done, ${String(Math.max(0, Math.floor(ms)))});
   });
 })()`;
+
+/**
+ * A url as a finding or a refusal tells it: no credentials, query or fragment. Those carry a
+ * sign-in's code or token, and a cause is printed in CI logs; the path is what locates the page.
+ */
+export const shownUrl = (href: string): string => {
+  try {
+    const url = new URL(href);
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.href;
+  } catch {
+    return href.split(/[?#]/)[0] ?? '';
+  }
+};
+
+const SILENT = Symbol('silent');
+
+/** The page's answer, or `SILENT` once `ms` has passed: a call this side stops waiting on. */
+const answerWithin = async (answer: Promise<unknown>, ms: number): Promise<unknown> => {
+  // The abandoned call may still reject later; that is no one's failure any more.
+  answer.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silent = new Promise<typeof SILENT>((resolve) => {
+    timer = setTimeout(() => resolve(SILENT), ms);
+  });
+  try {
+    return await Promise.race([answer, silent]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 const decode = (raw: unknown): unknown => {
   if (typeof raw !== 'string') return raw;
@@ -94,22 +140,27 @@ export const settledDocument = async (
   budgetMs: number,
 ): Promise<SettledDocument> => {
   let href = page.url();
+  const refused = () =>
+    new CdpTimeoutError({
+      method: `the a11y audit's wait for ${shownUrl(href)} to finish loading (document.readyState === 'complete')`,
+      timeoutMs: budgetMs,
+    });
   for (;;) {
     const left = deadline - performance.now();
-    if (left <= 0) {
-      throw new CdpTimeoutError({
-        method: `the a11y audit's wait for ${href} to finish loading (document.readyState === 'complete')`,
-        timeoutMs: budgetMs,
-      });
-    }
+    if (left <= 0) throw refused();
+    const slice = Math.min(SETTLE_SLICE_MS, left);
     let raw: unknown;
     try {
-      raw = await page.evaluate(settleExpression(probe, Math.min(SETTLE_SLICE_MS, left)));
+      raw = await answerWithin(
+        page.evaluate(settleExpression(probe, slice)),
+        slice + SETTLE_GRACE_MS,
+      );
     } catch (error) {
       if (!navigatedAway(error)) throw error;
       await Bun.sleep(COMMIT_PAUSE_MS);
       continue;
     }
+    if (raw === SILENT) throw refused();
     const state = documentState(raw);
     if (state === undefined) return { state, probe: raw };
     if (state.complete) return { state, probe: (decode(raw) as Record<string, unknown>)['probe'] };
