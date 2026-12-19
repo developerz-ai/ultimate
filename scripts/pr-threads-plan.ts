@@ -114,12 +114,59 @@ function verdictLine(
 /** A verdict file's first line: the head its fixes were verified on, a full sha, never a prefix. */
 const HEAD_LINE = /^#\s*head\s+([0-9a-f]{40})\s*$/i;
 
-const headless = (pr: number, path: string, cause: string): Finding => ({
-  code: 'X_PR_THREADS_TSV_INVALID',
-  cause,
-  fix: `sed -i "1i # head $(git rev-parse HEAD)" ${quoteArg(path)}   # only once the fixes are pushed and verified on that head; then bun run scripts/pr-threads.ts --resolve ${String(pr)} ${quoteArg(path)} --dry-run`,
-  at: `${path}:1`,
-});
+/** The file's lines with its header set to `sha`, or `undefined` when it holds no verdict row. */
+export function stampHead(text: string, sha: string): string | undefined {
+  const rows = text.split('\n').map((raw) => raw.replace(/\r$/, ''));
+  const first = rows.findIndex((row) => row.trim() !== '');
+  if (first === -1) return undefined;
+  const body = rows.slice(first + (rows[first]?.trimStart().startsWith('#') ? 1 : 0));
+  if (body.every((row) => row.trim() === '')) return undefined;
+  return [`# head ${sha.toLowerCase()}`, ...body].join('\n');
+}
+
+/**
+ * A header's repair, as one portable command: `--stamp` rewrites or inserts it. The head is the
+ * checkout the fixes were verified in (`git rev-parse HEAD`), never the PR's latest, which a push
+ * may have moved past what anyone checked — `--resolve` then refuses unless the two agree. Every
+ * file of the set is stamped and dry-run together: one mended alone could pass while the set fails.
+ */
+const headless = (
+  pr: number,
+  paths: readonly string[],
+  at: string,
+  cause: string,
+  conflict: boolean,
+): Finding => {
+  const n = String(pr);
+  const all = paths.map(quoteArg).join(' ');
+  const when = conflict
+    ? 'only in a pushed checkout where you re-verify the fixes of EVERY file (the files disagree, so some were checked on other code); then'
+    : 'only in the pushed checkout where every fix in them was verified; then';
+  return {
+    code: 'X_PR_THREADS_TSV_INVALID',
+    cause,
+    fix: `bun run scripts/pr-threads.ts --stamp ${all} --head "$(git rev-parse HEAD)"   # ${when} bun run scripts/pr-threads.ts --resolve ${n} ${all} --dry-run`,
+    at,
+  };
+};
+
+/** An edit instruction, never a command: a TSV row's own shape is not valid shell. */
+export const EMPTY_EDIT = (path: string): string =>
+  `edit ${path}: add one tab-separated line per decided thread, e.g. "PRRT_kwDOexample<TAB>FIX<TAB>fixed in scripts/x.ts", then stamp it with --stamp`;
+
+/** A file with no verdict row: nothing to bind or post, so it leaves the set. */
+const emptyFile = (pr: number, paths: readonly string[], path: string): Finding => {
+  const rest = paths.filter((one) => one !== path).map(quoteArg);
+  return {
+    code: 'X_PR_THREADS_TSV_INVALID',
+    cause: `${path} holds no verdict rows, so it binds nothing and posts nothing`,
+    fix:
+      rest.length === 0
+        ? EMPTY_EDIT(path)
+        : `bun run scripts/pr-threads.ts --resolve ${String(pr)} ${rest.join(' ')} --dry-run   # without the empty file`,
+    at: `${path}:1`,
+  };
+};
 
 /**
  * Every verdict line in the files, or every malformed one: a sweep posts all or nothing, so one bad
@@ -139,16 +186,25 @@ export function parseVerdicts(
   const invalid: Finding[] = [];
   const seen = new Map<string, string>();
   let head: { readonly sha: string; readonly path: string } | undefined;
+  const paths = files.map((file) => file.path);
   for (const file of files) {
     const raws = file.text.split('\n');
     const first = raws.findIndex((raw) => raw.trim() !== '');
-    const sha = HEAD_LINE.exec((raws[first] ?? '').replace(/\r$/, ''))?.[1]?.toLowerCase();
+    const opening = (raws[first] ?? '').replace(/\r$/, '');
+    const sha = HEAD_LINE.exec(opening)?.[1]?.toLowerCase();
+    const at = `${file.path}:${String(Math.max(first, 0) + 1)}`;
+    if (stampHead(file.text, sha ?? '0'.repeat(40)) === undefined) {
+      invalid.push(emptyFile(pr, paths, file.path));
+      continue;
+    }
     if (sha === undefined)
       invalid.push(
         headless(
           pr,
-          file.path,
+          paths,
+          at,
           `${file.path} does not open with \`# head <40-hex sha>\`, the pushed head its fixes were verified on, so nothing binds its verdicts to code`,
+          false,
         ),
       );
     else if (head === undefined) head = { sha, path: file.path };
@@ -156,8 +212,10 @@ export function parseVerdicts(
       invalid.push(
         headless(
           pr,
-          file.path,
+          paths,
+          at,
           `${file.path} was verified on ${sha} but ${head.path} on ${head.sha}: one sweep resolves against one head`,
+          true,
         ),
       );
     for (const [index, raw] of raws.entries()) {

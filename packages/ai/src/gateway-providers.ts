@@ -20,6 +20,7 @@ import type { ModelFallbackClass } from './model-fallback';
 import { transportFallbackClass } from './model-fallback';
 import type { ModelId } from './models';
 import type { GenerateResult, Provider } from './provider';
+import { TIMEOUT_TRANSPORT_CODE, UNAVAILABLE_TRANSPORT_CODES } from './transport-codes';
 
 /**
  * `providerGateway({ breaker })`: the breaker each provider sits behind, by a function of the
@@ -52,19 +53,6 @@ export function backoffMs(policy: RetryPolicy, attempt: number, random?: Random)
 }
 
 /**
- * A transport that never produced a response. Node spells these `ETIMEDOUT`/`ECONNRESET`; Bun's
- * `fetch` spells a refused, dropped or unopenable connection `ConnectionRefused`,
- * `ConnectionClosed` and `FailedToOpenSocket`.
- */
-const RETRYABLE_TRANSPORT_CODES: ReadonlySet<string> = new Set([
-  'ETIMEDOUT',
-  'ECONNRESET',
-  'ConnectionRefused',
-  'ConnectionClosed',
-  'FailedToOpenSocket',
-]);
-
-/**
  * Retryable = the request was well formed and the provider was momentarily unable. A 400 is
  * never retried: the same body produces the same rejection and only burns the budget. The status
  * half is core's `isRetryableStatus`; the `code` half has no equivalent in core (a socket that
@@ -77,7 +65,10 @@ export function isRetryable(error: unknown): boolean {
   try {
     const e = error as { status?: unknown; code?: unknown };
     if (typeof e.status === 'number') return isRetryableStatus(e.status);
-    return typeof e.code === 'string' && RETRYABLE_TRANSPORT_CODES.has(e.code);
+    return (
+      typeof e.code === 'string' &&
+      (e.code === TIMEOUT_TRANSPORT_CODE || UNAVAILABLE_TRANSPORT_CODES.has(e.code))
+    );
   } catch {
     return false;
   }
