@@ -48,7 +48,7 @@ export function DatePicker(props: DatePickerProps): JSX.Element {
     min: optionalDateProp('DatePicker min', props.min),
     max: optionalDateProp('DatePicker max', props.max),
   });
-  const [enhanced, setEnhanced] = rt.createSignal(false);
+  const [enhanced, setEnhanced] = rt.createSignal(false, { ownedWrite: true });
   const [open, setOpen] = rt.createSignal(false);
   const [current, setCurrent] = rt.createSignal<PlainDate | undefined>(
     optionalDateProp('DatePicker value', props.value),

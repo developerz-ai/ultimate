@@ -54,7 +54,7 @@ export class ImageNotPrebuiltError extends UltimateError {
     super({
       code: 'X_IMAGE_NOT_PREBUILT',
       cause: `the ${input.role} role ${built.join(' and ')}, ${String(input.elapsedMs)} ms into its boot — work this image repeats on every start of every replica`,
-      fix: `edit docker/Dockerfile: add RUN ${PREBUILT_COMMAND} after COPY . . in the runtime stage, then rebuild the image`,
+      fix: `grep -n 'COPY \\. \\.' docker/Dockerfile   # add RUN ${PREBUILT_COMMAND} after that line in the runtime stage, then rebuild the image`,
       meta: {
         role: input.role,
         islands: islands?.chunks ?? 0,

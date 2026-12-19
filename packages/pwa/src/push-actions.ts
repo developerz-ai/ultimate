@@ -19,6 +19,7 @@ import { t } from '@ultimat3/schema';
 import { subscriptionKeyBytes } from './push-encrypt';
 import { webPushRuntime } from './push-runtime';
 import { assertPushEndpoint } from './push-send';
+import { subscribeSettled } from './push-session';
 
 /** `PushSubscription.toJSON()`, plus the two facts a server-rendered notification needs. */
 const subscribeInput = () =>
@@ -82,7 +83,7 @@ export function pushSubscribe(
       // Refused HERE rather than at the first send: a key no message can be encrypted for is a
       // subscription that fails every notification, silently, on a device that thinks it is on.
       subscriptionKeyBytes(input.keys);
-      await runtime.store.save({
+      const record = {
         endpoint: input.endpoint,
         keys: { p256dh: input.keys.p256dh, auth: input.keys.auth },
         locale: input.locale,
@@ -92,7 +93,10 @@ export function pushSubscribe(
         ...(ctx.actor.sessionId === undefined ? {} : { sessionId: ctx.actor.sessionId }),
         createdAt: ctx.now().getTime(),
         expirationTime: storableExpiry(input.expirationTime),
-      });
+      };
+      // In flight until saved, so a sign-out's cleanup in this process waits for the row; and
+      // taken back if that sign-out's cleanup already ran (`push-session.ts`).
+      await subscribeSettled(runtime.store, record, () => runtime.store.save(record));
       return { endpoint: input.endpoint };
     },
   });

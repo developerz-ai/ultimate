@@ -3,6 +3,7 @@
 // `codemods/index.ts` with the same `since`), or the written reason no app needs one. One row per
 // template per release; a row at or below the last release tag is history and binds nothing.
 import { TEMPLATE_CODEMOD_ROWS_31_40 } from './template-codemods-rows-31.40';
+import { TEMPLATE_CODEMOD_ROWS_31_64 } from './template-codemods-rows-31.64';
 import { TEMPLATE_CODEMOD_ROWS_32 } from './template-codemods-rows-32';
 import { TEMPLATE_CODEMOD_HISTORY } from './template-codemods-rows-history';
 
@@ -33,17 +34,8 @@ const KIT_MANAGED_WHY =
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
+  ...TEMPLATE_CODEMOD_ROWS_31_64,
   ...TEMPLATE_CODEMOD_ROWS_32,
-  {
-    template: 'package.json',
-    since: '31.64.0',
-    none: 'the root `solid-js` pin moves to 1.9.20, what x new writes; an existing app retains its installed versions, and its own dependency ranges are its to set, so x upgrade leaves it alone',
-  },
-  {
-    template: 'packages/cli/src/templates/scaffold-repo.ts',
-    since: '31.64.0',
-    none: 'x new now writes the solid-js 1.9.20 pin; an existing app keeps its own pins, so x upgrade leaves the app files alone',
-  },
   {
     template: 'biome.json',
     since: '31.57.0',
@@ -486,5 +478,15 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     template: 'docker/docker-compose.test.yml',
     since: '31.57.0',
     none: 'new test stacks use Versity Gateway v1.11.0; existing v1.10.0 stacks still serve the same S3 test API with the same bucket bootstrap, so no image rewrite is required',
+  },
+  {
+    template: 'apps/web/site/icon.png',
+    since: '31.63.3',
+    none: "the lock now hashes the icon's pixels instead of its deflated bytes (a runtime's deflate moved the bytes of the same image); the pixels x new writes are unchanged, so no app's icon moves",
+  },
+  {
+    template: 'biome.json',
+    since: '31.63.3',
+    none: 'the merge moves only the `$schema` editor hint to 2.6.10; an existing app keeps its installed Biome and its own config remains valid, so no codemod moves an app file',
   },
 ];

@@ -46,6 +46,13 @@ wasted. Never block waiting for an answer that cannot arrive.
   `cause:`/`fix:`; use the package's render helpers. Shipped codes never change.
 - **No `any`** (use `unknown` + a schema parse), no default exports, `import type` for type-only
   imports, explicit named re-exports in `src/index.ts` — never `export *`.
+- **A shipped guard is a synchronous scanner** (`packages/cli/src/templates/guard-*`): every
+  index-moving loop moves forward only, tested on unterminated input — a `-1` from `indexOf` hung
+  the whole gate (#1775).
+- **A review-thread sweep**: append `<threadId>\t<FIX|ALREADY|DECLINE|HANDOFF>\t<reply>` to your
+  `<area>.verdicts.tsv` as each thread is decided; `scripts/pr-threads.ts --resolve` posts it (a `HANDOFF`
+  left open) only while its first line, `# head <sha>` — the pushed head the fix was verified on —
+  is the PR's head; a malformed line is `X_PR_THREADS_TSV_INVALID` before anything is sent.
 - One file, one job: target < 200 LOC, hard ceiling ~500. Split before you exceed it.
 - No hardcoded user-facing strings (`t()`), no raw colours (semantic tokens), no date without an
   explicit IANA `timeZone`, no float money.
@@ -67,11 +74,12 @@ Run lint and tests **narrowed to your own files** — `bun test ./<path>` (the `
 wrong config), `bunx @biomejs/biome check <paths>`. `bun run typecheck` **once, when otherwise done**: it
 queues in the machine ledger and takes this checkout's one-compiler lock, because `tsc -b` writes
 `.tsbuildinfo` and `dist/` for every workspace and two unserialised runs produce errors that belong
-to neither.
+to neither. Then `bun run preflight <your paths>` once: the cheap ratchets and coverage for the units you
+touched, one verdict (a checkout never installed is `X_PREFLIGHT_TOOLCHAIN_MISSING` — `bun install`).
 
 **Do not run `bun run verify`, `bun run manifest` or `bun run new-error-code`** unless the brief
 hands it to you: the gate is the coordinator's, `manifest` rewrites a generated file, and
-`new-error-code` edits shared files (`wiki/Error-Codes.md`, the error map). Whole-repo green is never
+`new-error-code` edits shared files (`wiki/Error-Codes*.md`, the error map). Whole-repo green is never
 your job; `bun run x -- verify` at the root answers `X_NOT_IN_APP` anyway.
 
 ## Finishing
@@ -81,6 +89,10 @@ stray `dist/`. **No git writes at all** — never `commit`, `add`, `stash`, `che
 `reset`; reads (`git diff`, `git show`, `git status`) only. The coordinator owns git.
 
 ## Output
+
+**Write as you go**: each result to the file your brief names (or `node_modules/.cache/<run>/`)
+the moment it is confirmed, never only in this final message. A worker that stalls with nothing
+written leaves nothing salvageable.
 
 Your final message IS the report. Cover, in order:
 

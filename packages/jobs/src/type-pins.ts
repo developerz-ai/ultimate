@@ -6,6 +6,8 @@ import type { JsonValue } from '@ultimat3/schema';
 import { t } from '@ultimat3/schema';
 import type { JobSettled } from './settled-types';
 import type { StepApi, StepOutput } from './steps';
+import { standardWebhooks } from './webhook-scheme-standard';
+import type { SchemeVerify } from './webhook-schemes';
 
 /** Fails to compile when `T` is anything but `true`. The whole mechanism. */
 type Assert<T extends true> = T;
@@ -105,14 +107,38 @@ export async function waitForEventPins(step: StepApi): Promise<void> {
  */
 export function onSettledResultPins(settled: JobSettled<{ id: string }, Date>): void {
   if (settled.outcome !== 'completed') return;
-  // @ts-expect-error a re-drive hands over the JSON form: narrow on `redriven` first.
+  // @ts-expect-error a replay has no result by default: narrow on `redriven` first.
   void settled.result.getTime();
   if (settled.redriven === true) {
-    const stored: Assert<Same<typeof settled.result, string | undefined>> = true;
+    const stored: Assert<Same<typeof settled.result, undefined>> = true;
     void stored;
     const reason: Assert<Same<typeof settled.reason, 'lost'>> = true;
     void reason;
     return;
   }
   void settled.result.getTime();
+}
+
+export function projectedSettleResultPins(settled: JobSettled<{ id: string }, Date, string>): void {
+  if (settled.outcome !== 'completed' || settled.redriven !== true) return;
+  const stored: Assert<Same<typeof settled.result, string | undefined>> = true;
+  void stored;
+}
+
+/** Never called: a typed Standard Webhooks payload needs the mapping that builds it. */
+export function standardWebhooksPayloadPins(): void {
+  const untyped = standardWebhooks({ secret: 'whsec_c2VjcmV0' });
+  const json: Assert<Same<typeof untyped, SchemeVerify<JsonValue>>> = true;
+  void json;
+  // @ts-expect-error the default mapping answers the sender's JSON, not an `{ invoice }` checked.
+  standardWebhooks<{ invoice: string }>({ secret: 'whsec_c2VjcmV0' });
+  const typed = standardWebhooks<{ invoice: string }>({
+    secret: 'whsec_c2VjcmV0',
+    event: (delivery) => ({
+      eventId: delivery.id ?? '',
+      payload: { invoice: delivery.text ?? '' },
+    }),
+  });
+  const invoice: Assert<Same<typeof typed, SchemeVerify<{ invoice: string }>>> = true;
+  void invoice;
 }

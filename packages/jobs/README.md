@@ -1021,7 +1021,7 @@ export const deliver = webhook({
   // output is written to `x_job_steps`.
   endpoint: ({ endpointId }) => db.endpoints.byId(endpointId),
   event: ({ eventId }) => db.events.byId(eventId),
-  ledger: memoryWebhookLedger(), // dev only — a bounded ring in one heap
+  ledger: memoryWebhookLedger(), // dev only — a bounded ring in one heap; a fleet: postgresWebhookLedger({ executor })
   disableAfter: 10,
 });
 
@@ -1088,8 +1088,9 @@ only when its lease lapses, as a COUNTED attempt the receiver may already have p
 feeds it. The route reads the exact bytes under `maxBytes`, asks your `verify`, enqueues the
 payload it answered with `outbox: false`, and only then answers `200 { ok: true, eventId,
 deduped }`. `handle` is the job's body and receives that payload, already verified. **No vendor
-verifier ships**: `verify` is a plain function, `verifyBodyHmac` from `@ultimat3/http` the one
-helper. **Declaring it is its registration**: list it in `defineApi({ jobs })`, and both boots mount
+verifier ships**: `verify` is a plain function. Two SCHEMES ship as helpers returning one —
+`standardWebhooks()` and `hmacSignature()`, below — and `verifyBodyHmac` from `@ultimat3/http`
+stays the building block for anything else. **Declaring it is its registration**: list it in `defineApi({ jobs })`, and both boots mount
 its routes (`webhookReceiverRoutes()`), with no `runtime.ts` line.
 
 ```ts
@@ -1126,6 +1127,75 @@ export const vendorEvents = webhookReceiver({
 | `verify` may answer `{ answer: Response }`, and `handshake` mounts `GET` | a subscription confirm or a challenge is the vendor's protocol; nothing queues |
 | `.routes()` is set on the job handle in place, never on a copy | `isJobHandle` proves the object `job()` built, so `defineApi({ jobs })` registers it like any job |
 | the path is absolute and outside `/api` and `/_x` | `X_WEBHOOK_RECEIVER_INVALID` at declaration, beside a missing `verify`/`handle` or a bad `maxBytes` |
+
+### Signature schemes: `standardWebhooks()`, `hmacSignature()`
+
+Each returns a `verify` (`SchemeVerify`): the mac checked in constant time under every secret of a
+rotation list, then the window (so `X_WEBHOOK_SIGNATURE_STALE` always means authentic, timestamped outside the allowed clock skew — too old or too far ahead),
+then YOUR `event` mapping of the `SignedDelivery` (`bytes`, strict-UTF-8 `text`, `json`,
+`timestampSeconds`, `id`) to `{ eventId, orgId?, topic?, payload }`. A bad signature is
+`X_WEBHOOK_SIGNATURE_INVALID` (401); a secret that cannot key a mac is `X_CONFIG_INVALID` where the
+helper is CALLED — so build it per delivery, inside `verify`: one at module scope throws at import
+when the secret is unset, and that kills the boot scan, `x build` and every role that lacks it.
+
+```ts
+import type { WebhookInbound } from '@ultimat3/jobs';
+import { hmacSignature, standardWebhooks, webhookReceiver } from '@ultimat3/jobs';
+
+declare function orgOf(json: unknown): string;
+declare function deliveryIdOf(json: unknown): string;
+
+// Standard Webhooks (Svix senders): webhook-id / webhook-timestamp / webhook-signature `v1,<b64>`.
+// Default event: eventId = the SIGNED webhook-id, payload = the JSON body, topic = its `type`.
+export const billingEvents = webhookReceiver({
+  name: 'billing.events',
+  path: '/hooks/billing',
+  tenant: ({ orgId }) => orgId,
+  // Per delivery: an unset secret refuses THIS route's requests, never the import.
+  verify: (inbound) =>
+    standardWebhooks({
+      secret: [Bun.env['BILLING_WEBHOOK_SECRET'] ?? ''], // whsec_…; list the old one while rotating
+      event: ({ id, json }) => ({ eventId: id ?? '', orgId: orgOf(json), payload: json ?? null }),
+    })(inbound),
+  handle: async ({ payload }) => payload,
+});
+
+// GitHub: X-Hub-Signature-256 = sha256=<hex HMAC-SHA256(body)>; the id from the signed body.
+export const githubVerify = (inbound: WebhookInbound) =>
+  hmacSignature({
+    header: 'x-hub-signature-256',
+    secret: Bun.env['GITHUB_WEBHOOK_SECRET'] ?? '',
+    algorithm: 'sha256',
+    encoding: 'hex',
+    prefix: 'sha256=',
+    event: ({ json, text }) => ({ eventId: deliveryIdOf(json), payload: text }),
+  })(inbound);
+```
+
+| Option (`hmacSignature`) | Meaning |
+|---|---|
+| `header`, `algorithm` (`sha1`/`sha256`), `encoding` (`hex`/`base64`), `prefix?` | where the mac is and how it is written; the prefix is compared, never stripped |
+| `timestampHeader?`, `toleranceSeconds?` (300) | a signed unix-seconds timestamp and its window, both directions; a tolerance with no timestamp header is `X_CONFIG_INVALID` |
+| `signedFrame?: { before?, between? }` | what the mac covers when a timestamp is signed: `<before><timestamp><between><body>`, default `{ before: '', between: '.' }`; Slack is `{ before: 'v0:', between: ':' }`. Framing, never a callback: the verifier places the timestamp itself, so no declaration leaves it out of the mac. Without `timestampHeader`: `X_CONFIG_INVALID` |
+
+Only the symmetric `v1` of Standard Webhooks is read; asymmetric `v2a` is not shipped. A Svix sender
+writes `svix-*` headers: `standardWebhooks({ secret, headerNames: { id: 'svix-id', timestamp:
+'svix-timestamp', signature: 'svix-signature' } })` (`@ultimat3/mail`'s Resend receivers do). The
+window is held to the millisecond; `toleranceSeconds` may be fractional.
+
+### A durable delivery ledger: `postgresWebhookLedger()`
+
+`webhook({ ledger })` takes `memoryWebhookLedger()` in dev and `postgresWebhookLedger({ executor })`
+for a fleet: `x_webhook_attempts` (one row per attempt) and `x_webhook_endpoints` (the consecutive
+failure count, in one upsert with the attempt row, and the disable verdict, first reason kept).
+The mechanism's disable is conditional on the count (`disable(id, reason, { atLeast })`): an
+`enable(id, { tenant })` landing between a failing attempt's `record` and its `disable` is never
+undone, and that attempt is a retried failure rather than `X_WEBHOOK_ENDPOINT_DISABLED`. An attempt
+that records AFTER the enable counts from zero: at `disableAfter: 1` it disables the endpoint again. An app ledger honours `atLeast` the same
+way, in the same write as its verdict.
+Retention is yours: call `ledger.prune(olderThanMs)` from a `task()` at your window — the count lives
+on the endpoint row, so pruning never lowers it. `ledger.enable(endpointId, { tenant })` re-enables a repaired
+endpoint — the tenant it was delivered under, `tenant: undefined` for a `tenant: 'none'` one.
 
 A factory built over it names its shapes from here, never re-derived: `WebhookInbound` (what
 `verify` is handed), `ReceivedEvent` / `ReceivedEventFacts` (the recorded event), and
@@ -1781,6 +1851,27 @@ list says so; outside a worker the step store is read). A retry whose steps only
 `once` step only `started`) has done no work, and spends again. A slot lost mid-run (its renewal
 answered "not yours") is logged `jobs.limiter.slot-lost`, not cancelled.
 
+### Spending a limiter outside a job: `withLimiter()`
+
+```ts
+import { limiter, withLimiter } from '@ultimat3/jobs';
+
+declare const vendor: { quote(input: { readonly sku: string }): Promise<number> };
+declare const input: { readonly sku: string };
+const vendorApi = limiter('vendor-api', { rate: { limit: 10, windowMs: 1_000 }, concurrency: 4 });
+
+// An action, a route, a step of a job that declares no limiter — the same budget the jobs spend.
+const quote = await withLimiter(vendorApi, () => vendor.quote(input), { caller: 'checkout.quote' });
+```
+
+| Rule | Why |
+|---|---|
+| the same gate `job({ limiter })` runs its body in (`limiterGateFor`), over the installed driver's `LeaseStore` | one implementation, one budget: a call and a job count against the same rows |
+| every call is a START: it spends the rate, inside a resumed job run too | re-entry belongs to a job run; a call inside one is a fresh vendor call |
+| inside code already holding the SAME limiter — its `job({ limiter })` body, an outer `withLimiter` — the held admission is reused: no second slot, no second rate stamp — by ONE nested call at a time; a parallel sibling (`Promise.all`) WAITS its turn on it, in call order, and runs once the one before settles. The holder settles after every borrow it accepted (a `Promise.all` that failed fast still holds the slot for its running sibling); a borrow whose wait would close a cycle across two held limiters is admitted afresh | a second slot would refuse its own holder at `concurrency: 1`, and `X_RATE_LIMITED` defers uncounted: the run would never run nor dead-letter, and a sibling's vendor call re-ran on every retry. Lent to one at a time, a fan-out cannot run N vendor calls under one slot |
+| over budget: `X_RATE_LIMITED`, `meta.retryAfterSeconds`, `fn` never ran — no wait on the fleet | the caller decides what "later" means; a job that should wait is a `job({ limiter })` |
+| no lease store (or no driver): `X_JOB_CONCURRENCY_UNENFORCEABLE` | a per-process budget is spent once per replica |
+
 ### The process cap: `maxInFlight`
 
 `jobWorker({ maxInFlight })` — `jobs.maxInFlight` in `app.config.ts` — is the most runs ONE worker
@@ -2017,13 +2108,17 @@ export const syncAccountWatched = job({
     progress(2, 2);
     return { rows: 2 };
   },
+  settleReplay: {
+    schema: t.object({ rows: t.number }),
+    project: ({ rows }) => ({ rows }),
+  },
   async onSettled(settled) {
     if (settled.input === undefined) return;
     // `redriven: true`: its worker died before the hook returned, so this may be the second
     // telling — `markBroken` and `markSynced` are written to be repeated.
     if (settled.outcome !== 'completed') await markBroken(settled.input.accountId, settled.code);
     else {
-      // Live: what `run` returned. Re-driven: its JSON form, or `undefined` — narrow first.
+      // Live: what `run` returned. Re-driven: the selected JSON projection, or `undefined` — narrow first.
       const rows = settled.redriven ? settled.result?.rows : settled.result.rows;
       if (rows !== undefined) await markSynced(settled.input.accountId, rows);
     }
@@ -2034,7 +2129,7 @@ export const syncAccountWatched = job({
 | The run ended | `outcome` | Carries | Row state when the hook runs |
 |---|---|---|---|
 | the body returned and the ack landed | `completed` | `input`, `result` — what `run` returned, typed from it | `done` |
-| the same, and the worker died before its hook returned — re-driven by the scheduler leader | `completed` | `redriven: true`, `reason: 'lost'`, `input`, `result` — the returned value's JSON form, or `undefined` (`StepOutput<R> \| undefined`) | `done` |
+| the same, and the worker died before its hook returned — re-driven by the scheduler leader | `completed` | `redriven: true`, `reason: 'lost'`, `input`, `result` — the optional JSON projection from `settleReplay` | `done` |
 | any ending below, its worker dead before the hook returned — re-driven | the same `outcome` | the same fields read off the row, plus `redriven: true`, `reason: 'lost'` | the same |
 | failed for good, parked in the dead-letter queue | `dead-lettered` | `input` (or `undefined`: the stored payload no longer parses), `error`, `code` | `dead` |
 | its lease lapsed on the final attempt and the claim buried it — every worker that took it died | `dead-lettered` | `input`, `error` (`LEASE_LAPSED_FINAL_ATTEMPT`), `code: undefined` — nothing was thrown. Told by the burying worker beside its claim pass — never inside it, so a `'5m'` hook cannot hold the loop past its liveness bound, and a stop waits the telling out — and only while the hook still ends inside the debt's grace — a row past it is left to the re-drive, never told by both at once; the claim records the debt in the burial's write, so a burier that dies first is re-driven | `dead` |
@@ -2051,11 +2146,16 @@ export const syncAccountWatched = job({
 | Guarantee | Stated plainly |
 |---|---|
 | when | AFTER the row is settled, by the worker whose settle landed, under the job's declared tenant; `settled.ctx` is that context |
-| how often | **at least once** per ending a worker settles, across a crash, a completion included: the settle records the debt in its own write (`x_jobs.settle_owed`) and the body's returned value beside it (`x_jobs.settle_result`, JSON text, dropped once the hook returns) — the claim too, for a row it settles itself (a final-attempt burial, an expiry), named by `ClaimOptions.settleOwed` (`burialPolicy()`); the hook's return pays it, its last failed try too. A debt older than `onSettledTimeout` × 3 (`SETTLE_GRACE_FACTOR`) is a dead worker's: the scheduler leader re-drives it, ≤ 50 a pass, every minute after a find and every 5 min after none, with `redriven: true, reason: 'lost'`. A pass starts no hook it could not finish inside the grace its take bought (`onSettledTimeout` × 2 into the pass) and stops between rows once its node stops leading or drains — a drain hands the lock back first; the rest stay owed for the next pass. Every driver records it; a custom driver without `settleDebt` runs the hook at most once |
+| how often | **at least once** per ending a worker settles, across a crash, a completion included: the settle records the debt in its own write (`x_jobs.settle_owed`) and the optional `settleReplay` projection beside it (`x_jobs.settle_result`, erased once the hook returns) — the claim too, for a row it settles itself (a final-attempt burial, an expiry), named by `ClaimOptions.settleOwed` (`burialPolicy()`); the hook's return pays it, its last failed try too. A debt older than `onSettledTimeout` × 3 (`SETTLE_GRACE_FACTOR`) is a dead worker's: the scheduler leader re-drives it, ≤ 50 a pass, every minute after a find and every 5 min after none, with `redriven: true, reason: 'lost'`. A pass starts no hook it could not finish inside the grace its take bought (`onSettledTimeout` × 2 into the pass) and stops between rows once its node stops leading or drains — a drain hands the lock back first; the rest stay owed for the next pass. Every driver records it; a custom driver without `settleDebt` runs the hook at most once |
 | inside one process | `ON_SETTLED_ATTEMPTS` (3) tries, back to back. A hook that threw halfway is run again from the top, so write it idempotent |
 | a hook that keeps throwing | logged `jobs.on-settled.failed` and reported as `X_JOB_ON_SETTLED_FAILED`. The row, the outcome, the counters and `JobExecution` are untouched |
-| `result` | typed by `redriven`: the value itself (`R`) on the worker that ran the body; on a re-drive (`redriven: true`), its JSON form, `StepOutput<R> \| undefined` — a `Date` is its ISO string, a value JSON cannot hold (a cycle, a `bigint`) or `undefined` is `undefined`. Narrow on `redriven` before reading it as `R`: `result.getTime()` on a re-driven `Date` is a compile error. `JobExecution.result` carries the live value to a caller driving a run by hand |
+| `result` | the live hook and `JobExecution.result` receive the body's original return. With `redriven: true`, the result is the optional `settleReplay` projection. Without a valid stored projection it is `undefined`. When the stored input no longer parses, the scheduler reports and clears the completed debt without calling the hook |
 | idempotency | every hook, a value-returning completion's included: any ending may be told twice — a re-drive after a crash, a retried try. Key the write on `jobId` / `runId` (an upsert, an idempotency key on the outbound call) so a second telling changes nothing. What needs the body's own live values is recorded by the BODY, inside a `step.run`; the hook is for a notification, a status column, a usage line |
+
+Declare `settleReplay.project` for the data the scheduler needs to deliver again. Its
+`schema` validates the projection before it is stored and validates older projections before
+the current hook receives them. The projection must return JSON data or `undefined`.
+Convert dates explicitly and exclude credentials and private fields.
 
 ## Introspection
 

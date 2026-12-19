@@ -67,6 +67,7 @@ Run everything from the repo root.
 | install | `bun install` |
 | fresh clone to running | `bun run setup` — idempotent; safe to re-run after every pull |
 | **the gate** | `bun run verify` — `x verify` at the repo root, 21 steps: typecheck, lint, boundaries, filesize, package-shape, errors, unit, contract, live, job, exercise, e2e, eval, drift, contract-diff, budgets, seo, i18n, policy, manifest, roadmap. Green = shippable; list: `VERIFY_STEP_NAMES`, `packages/cli/src/verify-step.ts` |
+| the gate, locally on a small machine | `bun run verify:fast` — the steps that need no database, browser or test run; CI's runners gate the suites |
 | typecheck | `bun run typecheck` (queues; one compiler per checkout) · start over: `bun run typecheck:clean` |
 | lint | `bun run lint` · fix: `bun run lint:fix` |
 | test (all) | `bun run test` — every framework suite, opt-in ones included |
@@ -74,6 +75,7 @@ Run everything from the repo root.
 | test services | `docker compose -f docker/docker-compose.test.yml up -d --wait`, then `set -a; . docker/test-services.env; set +a` — in RAM; unset, live suites skip |
 | test (one name) | `bun test ./packages/core/src/errors.test.ts -t '<name>'` — **always with a path** (a bare `-t` loads every file) |
 | before reporting | `bun run preflight [<paths>]` — cheap ratchets, touched units' coverage, serve-graph on a moved src file: one verdict |
+| before merging a PR | `bun run scripts/pr-ready.ts <n>` — head-commit + required checks, each bot's approval on the head, open threads, mergeable: one verdict (`--required` is not it) |
 | coverage, per unit | `bun run coverage` — 30 packages, `create-ultimate` and `scripts/` · `bun run coverage:package <pkg>` |
 | **the app gate** | `bun run scripts/reference-app-gate.ts` — builds the three apps (`x build --target static`), then verifies. `--app <dir>` gates one |
 | a new error code | `bun run new-error-code <CODE> --package <pkg> --title '…' --cause '…' --fix '…' (--status <n> \| --off-socket) [--browser \| --server-only]` — registration + `wiki/Error-Codes-<pkg>.md` row + HTTP status. Tier ≤ 4: one of pair 1, tier 5 none; realtime: one of pair 2. A script's code: `--script scripts/<f>.ts`, no `--package` (never-ships list + row) |

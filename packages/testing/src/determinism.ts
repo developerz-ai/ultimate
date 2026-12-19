@@ -10,6 +10,9 @@ export const DEFAULT_NOW = '2026-01-01T00:00:00.000Z';
 
 const RealDate = Date;
 const realRandom = Math.random;
+// Elapsed-time budgets need a clock that no test can freeze; performance.now stays the engine's
+// live clock, while callers that must measure real time use this nanosecond-backed helper.
+const realPerformanceNow = (): number => Number(Bun.nanoseconds()) / 1e6;
 // Captured up front: the brand check below is only unforgeable while this is the engine's own
 // `getTime` and not whatever a later assignment to `Date.prototype.getTime` left there.
 const dateGetTime = RealDate.prototype.getTime;
@@ -105,6 +108,13 @@ class FrozenClassDate extends RealDate {
 const FrozenDate = new Proxy(FrozenClassDate, {
   apply: (): string => new RealDate(frozenAt).toString(),
 });
+
+/**
+ * The unfreezable monotonic clock, in milliseconds. Use it for elapsed-time budgets that must keep
+ * working when a test pins `performance.now` locally. The harness leaves that clock live;
+ * Bun.nanoseconds is unaffected by the pin, and dividing by 1e6 gives milliseconds.
+ */
+export { realPerformanceNow };
 
 export interface DeterminismOptions {
   readonly seed?: number;

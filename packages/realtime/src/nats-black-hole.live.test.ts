@@ -167,12 +167,13 @@ describe.skipIf(url === undefined)('a nats-server that goes silent under open co
         expect(t.membership.state()).toBe('joining');
         expect(t.membership.error()).toBeUndefined();
 
-        // LEVELS. The publisher is degraded and still serving: its outage is a warning. The
-        // node cannot do its job: its own is an error.
+        // LEVELS. A drop the library is still reconnecting from is a warning for BOTH roles —
+        // one line each, the repeats summarised (`nats-reports.ts`). An `error` is an outage that
+        // outlived the reconnect budget, which this one does not.
         const outageLines = (spy: typeof error): unknown[] =>
           spy.mock.calls.filter(([message]) => message === 'nats transport error');
-        expect(outageLines(warn).length).toBeGreaterThanOrEqual(1);
-        expect(outageLines(error).length).toBeGreaterThanOrEqual(1);
+        expect(outageLines(warn).length).toBeGreaterThanOrEqual(2);
+        expect(outageLines(error)).toEqual([]);
 
         relay.release();
         await waitFor(() => publisher.connected && transport.connected, 800, 25);

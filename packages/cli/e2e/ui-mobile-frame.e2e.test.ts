@@ -30,6 +30,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -42,7 +43,7 @@ const PLACES = [
 ];
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const [open, setOpen] = createSignal(false);
   const host = window as unknown as { __refreshes: number };
   host.__refreshes = 0;

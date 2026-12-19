@@ -12,7 +12,8 @@ import type { RouteFact } from '@ultimat3/manifest';
 import { buildManifest } from '@ultimat3/manifest';
 import { themeScriptBody } from '@ultimat3/render';
 import type { RouteStats } from './budgets';
-import { checkBudgets, measureDocumentJs, routeStatsRow } from './budgets';
+import { checkBudgets, routeStatsRow } from './budgets';
+import { measureDocumentJs } from './budgets-measure';
 import { processRoot } from './process-root-fixture';
 
 const dirFor = (name: string): string =>

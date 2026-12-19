@@ -116,7 +116,7 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | The micro-DOM records and does not pretend | records `style`/`classList`; the box is 0 until written; `ResizeObserver` never fires itself † |
 | The selector grammar is SMALL and REFUSES | `island-selector.ts`: anything else is `X_TEST_ISLAND_SELECTOR_UNSUPPORTED` † |
 | A mount installs process globals | so `MountedIsland` is `Disposable` and a `mount` that THROWS restores before it rethrows. A fake `document` left installed reaches every later FILE in the run |
-| `fire`/`resize`/`scroll` drain the microtasks | `island-microtasks.ts`: Solid 2 writes land on a microtask; the fixture's `queueMicrotask` also queues locally and the drivers drain it, as a browser does when a listener returns. `flush()` for any other write |
+| `fire`/`resize`/`scroll` drain intercepted callbacks | Solid 2 writes use `queueMicrotask`. `flush()` drains that queue synchronously. Await Promise-based work on the native queue |
 | `fire` answers whether a handler ran | a selector matching nothing and an island that attached no handler are the same silence otherwise — the second is a bug, the first a typo. |
 | A states file is PURE DATA, and it is enforced | `defineIslandStates` declares the states an island can be photographed in — error, empty, over-quota, read-only |
 | The rule is the RELATIVENESS, not the extension | `import { X } from './settings.island'` resolves to `./settings.island.tsx` under Bun, so any relative runtime import is refused |

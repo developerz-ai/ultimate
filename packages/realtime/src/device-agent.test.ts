@@ -219,6 +219,14 @@ describe('unit · a device agent meets a newer wire', () => {
     expect(beats).toEqual([5]);
   });
 
+  test('a newer hello is refused even when its payload changed', async () => {
+    const { closes, beats } = await against(
+      JSON.stringify({ type: 'hello', v: DEVICE_WIRE_VERSION + 1, heartbeatInterval: 5 }),
+    );
+    expect(closes).toEqual([{ code: CLOSE.versionSkew, reason: 'X_DEVICE_WIRE_VERSION' }]);
+    expect(beats).toEqual([]);
+  });
+
   test('a hello with no v closes with X_DEVICE_WIRE_VERSION, no beat — it is never read as 1', async () => {
     const { closes, beats } = await against(hello(undefined));
     expect(closes).toEqual([{ code: CLOSE.versionSkew, reason: 'X_DEVICE_WIRE_VERSION' }]);

@@ -20,10 +20,8 @@ export interface SettleBy extends ClaimIdentity {
    */
   readonly owesSettle?: boolean;
   /**
-   * An ack's only: what the body returned, as JSON text, stored with the debt `owesSettle` records.
-   * A re-drive hands the hook what it parses back — the value's JSON form (a `Date` is its ISO
-   * string), not the value. Absent: nothing to store (the body returned `undefined` or a value
-   * JSON cannot hold), and the re-drive hands over `undefined`.
+   * The job's explicit replay projection as JSON text, stored on a completed ack with the debt.
+   * When absent, the re-drive hands the hook `undefined`.
    */
   readonly settleResult?: string;
 }

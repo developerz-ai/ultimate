@@ -29,7 +29,15 @@ import { verifyFloor } from './scaffold-verify-floor';
  * config as out of date on every `bun run lint`. A formatter is a build input: a floating range
  * is a `lint` step whose verdict depends on the day the app was installed.
  */
-const BIOME_VERSION = '2.6.8';
+const BIOME_VERSION = '2.6.10';
+
+/**
+ * Pinned EXACTLY, to the version the framework is gated on (`scaffold-repo.test.ts` holds it to the
+ * root `package.json`): `@ultimat3/*` ships its TypeScript source, so an app typechecks framework
+ * code against ITS Bun types. A caret let `@types/bun` 1.5.0 (2026-12-19, `exitCode: number | null`)
+ * reach every `x new` the hour it was published, and the scaffold's first `bun run verify` was red.
+ */
+export const BUN_TYPES_VERSION = '1.4.4';
 
 /**
  * The checker a scaffolded app typechecks with, and it must not lag the one the FRAMEWORK is built
@@ -86,7 +94,7 @@ const rootPackage = (app: NameSet, version: string): string => `{
   "devDependencies": {
     "@biomejs/biome": "${BIOME_VERSION}",
     "@electric-sql/pglite": "^0.5.4",
-    "@types/bun": "^1.4.0",
+    "@types/bun": "${BUN_TYPES_VERSION}",
     "@ultimat3/testing": "${version}",
     "typescript": "${TYPESCRIPT_VERSION}"
   },

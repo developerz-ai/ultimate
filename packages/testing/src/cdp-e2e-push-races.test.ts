@@ -40,6 +40,7 @@ describe('deliverPush deadlines and races', () => {
         return enable.answered.then(() => connection.send(method, params, sessionId, deadlineMs));
       },
     };
+
     const deliver = pushDelivery({
       connection: slow,
       pageSessions: () => ['tab-session'],

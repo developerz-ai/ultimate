@@ -28,13 +28,14 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
 import { Field, Menu, SearchableSelect, setSolidRuntime, Table, Tree, UiProvider } from '@ultimat3/ui';
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const [open, setOpen] = createSignal(false);
     render(
     () => (

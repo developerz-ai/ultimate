@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-fetch: a server fetch( carries a signal in its own options, or is outbound().
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Read: a bare or \`globalThis.\` \`fetch(\` call. Not read: an injected \`deps.fetch(\`, a bare
 // \`fetch(\` in a file that binds its own \`fetch\` (declared, imported, a parameter, destructured),

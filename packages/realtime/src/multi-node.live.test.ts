@@ -365,7 +365,13 @@ describe.skipIf(url === undefined)('two sync nodes over a real bus', () => {
     const dialled = moving.dials();
     await a.kill();
     await writing;
-    await waitFor(() => moving.dials() > dialled && shows(moving, f.table), 2_000);
+    await waitFor(
+      () =>
+        moving.dials() > dialled &&
+        shows(moving, f.table) &&
+        audit(moving.frames).lsns.length >= 60,
+      2_000,
+    );
 
     expect(moving.dials()).toBe(dialled + 1);
     expect(shows(moving, f.table)).toBe(true);

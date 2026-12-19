@@ -11,6 +11,7 @@ import type { Page } from '@ultimat3/core';
 import type { AggregateFn } from './aggregate';
 import type { LatestBySpec } from './latest-by';
 import type { CountByOptions, MeasureMap } from './measures';
+import type { RowUpdate } from './patch-increment';
 import type { Predicate, SortKey } from './tenancy';
 import type { SeriesPoint, SeriesSpec } from './time-bucket';
 import type { IdOf, RowPatch, RowWrite } from './types';
@@ -141,7 +142,7 @@ export interface Repo<T = unknown> {
    * which is what `returning *` says on the Postgres side.
    */
   upsertAll(rows: readonly RowWrite<T>[], args: UpsertArgs<T>): Promise<readonly T[]>;
-  update(id: IdOf<T>, patch: RowPatch<T>, options?: RepoOptions): Promise<T>;
+  update(id: IdOf<T>, patch: RowUpdate<T>, options?: RepoOptions): Promise<T>;
   delete(id: IdOf<T>, options?: RepoOptions): Promise<void>;
   /**
    * Delete by filter, returning how many rows went. The only way to remove a row from an entity
@@ -158,7 +159,7 @@ export interface Repo<T = unknown> {
    */
   updateWhere(
     filter: RowPatch<T>,
-    patch: RowPatch<T>,
+    patch: RowUpdate<T>,
     options?: FilteredWriteOptions,
   ): Promise<number>;
   /**
@@ -171,7 +172,7 @@ export interface Repo<T = unknown> {
    */
   updateWhereReturning?(
     filter: RowPatch<T>,
-    patch: RowPatch<T>,
+    patch: RowUpdate<T>,
     options?: FilteredWriteOptions,
   ): Promise<readonly T[]>;
   /**

@@ -1,28 +1,29 @@
 /**
  * The billing provider's events, received. `webhookReceiver()` is a factory over `job()`: the
- * route reads the exact bytes, `verify` checks the vendor's hmac and reads the event OUT OF THE
- * SIGNED BYTES — its id included, so one captured signature cannot be replayed under fresh ids —
- * the event is queued durably and only then acknowledged. `handle` receives that verified payload
- * in the worker and never re-verifies, so a retry an hour later is not refused by a closed window.
+ * route reads the exact bytes, `verify` checks the vendor's signature and reads the event OUT OF
+ * SIGNED DATA, the event is queued durably and only then acknowledged. `handle` receives that
+ * verified payload in the worker and never re-verifies, so a retry an hour later is not refused by a
+ * closed window.
  *
- * Declaring it is its registration: `defineApi({ jobs })` lists it, and the boot mounts its route.
- * Which vendor and what an event means stay Postly's — no vendor verifier ships.
+ * The vendor signs with the Standard Webhooks scheme, so `verify` is `standardWebhooks()` — the mac,
+ * the rotation list and the replay window are the framework's; the event id is the SIGNED
+ * `webhook-id`, so one captured signature cannot be replayed under a fresh id. What an event means
+ * stays Postly's. Declaring it is its registration: `defineApi({ jobs })` lists it.
  */
 
-import { verifyBodyHmac } from '@ultimat3/http';
-import { t, webhookReceiver } from '@ultimat3/jobs';
+import { standardWebhooks, t, webhookReceiver } from '@ultimat3/jobs';
 import { BillingEventUnreadable } from '../errors';
 
-/** Where the vendor sends events, and the header its signature rides in. */
+/** Where the vendor sends events. */
 export const BILLING_EVENTS_PATH = '/hooks/billing';
-export const BILLING_SIGNATURE_HEADER = 'x-billing-signature';
 
 /** The part of the vendor's payload Postly reads. Postly's schema, never the framework's. */
 const BillingEvent = t.object({ id: t.string, type: t.string, invoice: t.string });
 
 /**
- * Comma-separated, so a rotation keeps the old secret live beside the new one. Unset is `['']`,
- * which `verifyBodyHmac` refuses as `X_CONFIG_INVALID` — never a mac under an empty key.
+ * `whsec_…` keys, comma-separated, so a rotation keeps the old secret live beside the new one.
+ * Unset is `['']`, which `standardWebhooks` refuses as `X_CONFIG_INVALID` — never a mac under an
+ * empty key. Read per delivery, so a boot without the secret still serves every other route.
  */
 const billingSecrets = (): readonly string[] =>
   (Bun.env['BILLING_WEBHOOK_SECRET'] ?? '').split(',');
@@ -50,17 +51,14 @@ export const billingEventsReceiver = webhookReceiver({
   path: BILLING_EVENTS_PATH,
   // The vendor's account is Postly's, not an org's: the event names the invoice, not a tenant.
   tenant: 'none',
-  verify: (inbound) => {
-    const { text } = verifyBodyHmac({
-      bytes: inbound.bytes,
+  verify: (inbound) =>
+    standardWebhooks({
       secret: billingSecrets(),
-      given: inbound.headers.get(BILLING_SIGNATURE_HEADER),
-      encoding: 'hex',
-      prefix: 'sha256=',
-    });
-    const event = readBillingEvent(text);
-    return { eventId: event.id, topic: event.type, payload: event };
-  },
+      event: ({ id, text }) => {
+        const event = readBillingEvent(text);
+        return { eventId: id ?? event.id, topic: event.type, payload: event };
+      },
+    })(inbound),
   // At least once per event id: a redelivery after this settles runs again, so a write here is an
   // upsert keyed by `eventId`, never an insert.
   handle: async ({ eventId, payload }) => ({

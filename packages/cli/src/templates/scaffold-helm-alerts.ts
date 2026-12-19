@@ -57,6 +57,7 @@ export function alertRuleGroups(own = '', objective: number = DEFAULT_OBJECTIVE)
           severity: ${a.severity}
         annotations:
           summary: ${JSON.stringify(a.summary)}
+          description: ${JSON.stringify(a.description)}
           runbook_url: ${JSON.stringify(`${RUNBOOK_BASE}#${a.anchor}`)}
 `,
   ).join('');
@@ -76,6 +77,7 @@ const chartRule = (
             severity: {{ $r.severity | default "${a.severity}" }}
           annotations:
             summary: ${JSON.stringify(a.summary)}
+            description: ${JSON.stringify(a.description)}
             runbook_url: {{ printf "%s#${a.anchor}" $base | quote }}
         {{- end }}
 `;

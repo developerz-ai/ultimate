@@ -10,7 +10,7 @@
 // in `@ultimat3/cli` — a tier-5 package pinning a tier-0 invariant, which nothing required to
 // exist. It is deleted with this change.
 
-import { SCHEMA_ERROR_CODES } from '@ultimat3/schema';
+import { SCHEMA_ERROR_CODES, type SchemaErrorCodeDeclaration } from '@ultimat3/schema';
 import { registerErrorCodes } from './error-codes';
 import { registerErrorRetry } from './error-retry';
 
@@ -20,7 +20,9 @@ import { registerErrorRetry } from './error-retry';
  */
 export const SCHEMA_ERROR_CODE_TITLES: Readonly<Record<string, string>> = Object.freeze(
   Object.fromEntries(
-    Object.entries(SCHEMA_ERROR_CODES).map(([code, declared]) => [code, declared.title]),
+    Object.entries(SCHEMA_ERROR_CODES).map(
+      ([code, declared]: [string, SchemaErrorCodeDeclaration]) => [code, declared.title],
+    ),
   ),
 );
 

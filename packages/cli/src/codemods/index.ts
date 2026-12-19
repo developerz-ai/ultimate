@@ -6,6 +6,7 @@ import { codemod as agentKit } from './agent-kit';
 import { codemod as agentWorktreesGitignore } from './agent-worktrees-gitignore';
 import { codemod as agentsDevMcp } from './agents-dev-mcp';
 import { codemod as agentsMdBudget } from './agents-md-budget';
+import { codemod as agentsMdBudgetPromoted } from './agents-md-budget-promoted';
 import { codemod as authenticatorSessionRefusal } from './authenticator-session-refusal';
 import { codemod as biomeNoDefaultExport } from './biome-no-default-export';
 import { codemod as bunfigIslandCoverage } from './bunfig-island-coverage';
@@ -16,6 +17,7 @@ import { codemod as ciPinnedActions } from './ci-pinned-actions';
 import { codemod as ciServicesEnv } from './ci-services-env';
 import { codemod as ciWeeklySchedule } from './ci-weekly-schedule';
 import type { Codemod } from './codemod';
+import { codemod as composeDevName } from './compose-dev-name';
 import { codemod as defineErrorLeaf } from './define-error-leaf';
 import { codemod as docsCiParts } from './docs-ci-parts';
 import { codemod as docsEnvGuard } from './docs-env-guard';
@@ -23,13 +25,16 @@ import { codemod as docsGateProse } from './docs-gate-prose';
 import { codemod as docsIslandRows } from './docs-island-rows';
 import { codemod as docsManyAgents } from './docs-many-agents';
 import { codemod as docsShippedGuards } from './docs-shipped-guards';
+import { codemod as docsShippedGuardsPromoted } from './docs-shipped-guards-promoted';
 import { codemod as docsTestServices } from './docs-test-services';
 import { codemod as docsVisualQuality } from './docs-visual-quality';
 import { codemod as docsWorkerCommands } from './docs-worker-commands';
 import { codemod as e2eSuiteFloor } from './e2e-suite-floor';
 import { codemod as filteredWriteChain } from './filtered-write-chain';
 import { codemod as formatEditedHook } from './format-edited-hook';
+import { codemod as guardForkConverge } from './guard-fork-converge';
 import { codemod as helmAlertsDeploy } from './helm-alerts-deploy';
+import { codemod as helmAlertsDescriptions } from './helm-alerts-descriptions';
 import { codemod as helmAlertsObjective } from './helm-alerts-objective';
 import { codemod as mergeDrivers } from './merge-drivers';
 import { codemod as metricsProbeHealthz } from './metrics-probe-healthz';
@@ -50,6 +55,7 @@ import { codemod as testServices } from './test-services';
 import { codemod as testSuites } from './test-suites';
 import { codemod as themeToggleMountOver } from './theme-toggle-mount-over';
 import { codemod as vendoredGuards } from './vendored-guards';
+import { codemod as verifyFloorRoadmap } from './verify-floor-roadmap';
 import { codemod as verifyFloorSkips } from './verify-floor-skips';
 import { codemod as verifyFloorSteps } from './verify-floor-steps';
 
@@ -95,6 +101,7 @@ export const CODEMODS: readonly Codemod[] = [
   docsVisualQuality,
   settingsKitAllow,
   agentWorktreesGitignore,
+  helmAlertsDescriptions,
   filteredWriteChain,
   motionGuardsError,
   repoUnboundedError,
@@ -103,4 +110,9 @@ export const CODEMODS: readonly Codemod[] = [
   solid2OfflineE2e,
   solid2Pins,
   solid2RuntimeOwner,
+  composeDevName,
+  agentsMdBudgetPromoted,
+  docsShippedGuardsPromoted,
+  guardForkConverge,
+  verifyFloorRoadmap,
 ];

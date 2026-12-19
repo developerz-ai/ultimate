@@ -16,7 +16,7 @@ import {
 import { ctxOf, userActor } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
-import { t } from '@ultimat3/schema';
+import { checkOf, makeSchema, pass, t } from '@ultimat3/schema';
 import { toQueryRoute } from './http';
 import { toLiveQuery } from './live';
 import { parsedQueryInput } from './parsed-input';
@@ -121,8 +121,13 @@ describe('parsedQueryInput', () => {
 
 describe('a live read’s identity', () => {
   test('`.live()` hashes the parsed input, and an undeclared key opens no window', async () => {
+    const checkString = checkOf(t.string);
+    const normalizedString = makeSchema<string, string>({ kind: 'string' }, (raw, path) => {
+      const checked = checkString(raw, path);
+      return checked.ok ? pass(checked.value.trim()) : checked;
+    });
     const feed = query({
-      input: t.object({ q: t.string }),
+      input: t.object({ q: normalizedString }),
       policy: allow(),
       live: true,
       sql: (input: { q: string }) =>
@@ -134,10 +139,12 @@ describe('a live read’s identity', () => {
     const { ctx } = asReader();
 
     const plain = await toLiveQuery(feed, { q: 'a' }, { ctx, epoch: 'e' });
+    const normalized = await toLiveQuery(feed, { q: ' a ' }, { ctx, epoch: 'e' });
     await expect(toLiveQuery(feed, { q: 'a', junk: 1 }, { ctx, epoch: 'e' })).rejects.toMatchObject(
       { code: 'X_INPUT_INVALID' },
     );
 
     expect(plain.queryHash).toBe(queryHash('liveJunk', { q: 'a' }));
+    expect(normalized.queryHash).toBe(plain.queryHash);
   });
 });

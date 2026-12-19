@@ -194,6 +194,33 @@ and in `x doctor`, fix `x upgrade` — whose `vendored-guards` codemod deletes e
 keeps an edit as a row or as `guards/app-<name>.ts`. A built-in is held by `guardBaseline` under
 its name like any guard.
 
+An exception to a shipped guard is an `allow` row in the same file, never a fork
+(`guards-built-in-allow.ts`, `As of 2026-12`):
+
+```json
+{
+  "severity": { "runtime-pin": "warning" },
+  "allow": {
+    "motion-adapter": [
+      { "glob": "packages/renderer/src/scene.ts", "why": "the WebGPU game renderer", "match": "three/webgpu" }
+    ]
+  }
+}
+```
+
+| Key | Rule |
+|---|---|
+| `glob` | required; app-root-relative path glob. A finding whose `at` file is inside it is dropped |
+| `why` | required; the reason the rule does not apply there |
+| `match` | optional; narrows the row to findings whose named source line holds this text as a whole token (an import specifier) — never the cause |
+
+Dropped findings are counted, never listed (`allowed: n` on the `boundaries` step in `--json`, never `data.allowed`). A row with no `glob`, no
+`why`, an unknown key or a name that is no shipped guard is `X_GUARD_ALLOW_INVALID`; a `glob`
+matching no file in the app is `X_GUARD_ALLOW_STALE`. Both are red. Rows apply to shipped guards
+only — an app's own guard is the app's to edit. `x upgrade`'s `guard-fork-converge` codemod turns a
+`guards/app-<shipped>.ts` fork that differs only by path or specifier exclusions into rows, and
+reports and keeps any other fork.
+
 ## Layout
 
 | File | Responsibility |
@@ -212,6 +239,7 @@ its name like any guard.
 | `guards.ts` | the app's own conventions: `guards/` discovered, run, and held to the error contract |
 | `guard-sources.ts` | one walk, one read and one Sass compile per file per gate run, shared by every guard |
 | `guards-built-in.ts` | the shipped guards, run from the installed CLI: `guards/shipped.json`, the plan, the module under `.x/cache/guards/` |
+| `guards-built-in-allow.ts` | `guards/shipped.json`'s `allow` rows: parse, the stale-glob check, the one filter every shipped guard's findings pass |
 | `codemods/vendored-guards.ts` | `x upgrade`'s migration off vendored copies: identical deleted, an edit kept as config or an app guard |
 | `cmd-*.ts` | one command group each |
 | `templates/` | scaffolding as typed string modules, not copied fixtures |

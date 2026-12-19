@@ -10,6 +10,7 @@ import {
   type WebhookEndpoint,
   type WebhookEndpointSlot,
 } from '@postly/db';
+import { increment } from '@ultimat3/entity';
 import { ENDPOINTS_PER_ORG } from './entity';
 
 export function endpointById(id: string): Promise<WebhookEndpoint | null> {
@@ -62,12 +63,27 @@ export function insertEndpoint(row: {
 }
 
 /**
- * Switch an endpoint off, once. Filtered on `disabledReason: null`, so a second attempt that was
- * already in flight when the first crossed `disableAfter` changes nothing — the FIRST reason stays.
+ * Count one attempt on the endpoint, in the write itself: `increment(1)` on a failure, `0` on a
+ * success, so two attempts finishing together both count. Answers the endpoint as stored — its org
+ * and the count — or `null` when it is gone.
  */
-export function disableEndpoint(id: string, reason: string): Promise<number> {
+export async function countAttempt(id: string, ok: boolean): Promise<WebhookEndpoint | null> {
+  const [row] = await db.webhookEndpoints.updateWhereReturning(
+    { id },
+    { consecutiveFailures: ok ? 0 : increment(1) },
+  );
+  return row ?? null;
+}
+
+/**
+ * Switch an endpoint off, once, and only while its count still meets `atLeast` — ONE statement, so
+ * a success that reset the count before it is seen, never lost. Filtered on `disabledReason: null`,
+ * so a second attempt already in flight changes nothing: the FIRST reason stays.
+ */
+export function disableEndpoint(id: string, reason: string, atLeast = 0): Promise<number> {
   return db.webhookEndpoints
     .where({ id, disabledReason: null })
+    .andWhere('consecutiveFailures', 'gte', atLeast)
     .updateAll({ disabledReason: reason });
 }
 

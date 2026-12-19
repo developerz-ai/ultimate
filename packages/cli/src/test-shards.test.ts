@@ -19,8 +19,9 @@ import { testCommand } from './cmd-test';
 import type { ExecOptions, Runner } from './exec';
 import { renderJson } from './output';
 import { flagBool, flagString, parseArgs } from './parse';
+import { reproduceFor } from './test-reproduce';
 import type { TestFile } from './test-select';
-import { filesIn, reproduceFor, runShards, testArgs } from './test-shards';
+import { filesIn, runShards, testArgs } from './test-shards';
 import { SHARED_BATCH_FILES_PER_WORKER as BATCH_FILES_PER_WORKER } from './test-workers';
 
 interface Call {
@@ -61,14 +62,15 @@ const firstCode = (result: {
 }): string => result.steps?.flatMap((step) => [...step.findings])[0]?.code ?? '';
 
 describe('unit · the argv one bun test receives', () => {
+  // Anchored: a bare `a.test.ts` is a substring filter that also runs `tmp/copy/a.test.ts`.
   test('the whole selection is one --parallel run, files listed explicitly, NOT isolated', () => {
     expect(testArgs({ files: ['b.test.ts', 'a.test.ts'], workers: 4 })).toEqual([
       'bun',
       'test',
       '--parallel=4',
       '--no-isolate',
-      'a.test.ts',
-      'b.test.ts',
+      './a.test.ts',
+      './b.test.ts',
     ]);
   });
 

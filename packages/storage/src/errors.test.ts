@@ -1,7 +1,4 @@
-// Single responsibility: where a storage failure sends its reader. `StorageError` passes no
-// `docs:` at all, so the link is whatever the registry resolved for the code — one page, one
-// declaration. Pinned against `errorDocsUrl` rather than a literal, because a hand-copied URL is
-// exactly how the dead `https://ultimate.dev/errors/<code>` host survived every suite in the tree.
+// Single responsibility: storage errors' per-code documentation links.
 
 import { describe, expect, test } from 'bun:test';
 import { describeErrorCode, errorDocsUrl, hasErrorCode } from '@ultimat3/core';
@@ -13,8 +10,8 @@ import {
   tooLarge,
 } from './errors';
 
-describe('unit · every storage code resolves to the one docs page', () => {
-  test('a constructed error carries it, and never a per-code URL', () => {
+describe('unit · every storage code resolves to its docs URL', () => {
+  test('a constructed error carries the URL core resolves for its code', () => {
     const errors = [
       diskUnknown('photos', ['uploads']),
       objectNotFound('uploads', 'a/b.png'),

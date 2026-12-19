@@ -128,6 +128,51 @@ describe('unit · the budgets step measures first when the stats are unusable', 
     expect(outcome).toMatchObject({ state: 'older-than-source', built: true, findings: [] });
   });
 
+  // A framework or dependency upgrade moves bytes with no app source touched: `bun.lock` is one
+  // of the build's inputs, and app.config.ts (pwa, theme, surfaces) is the other.
+  test.each(['bun.lock', 'app.config.ts'])(
+    'a %s written after the stats rebuilds; one older than them does not',
+    async (input) => {
+      const root = await appTree(1_000_000_000);
+      await writeStats(root, 1_500_000_000);
+      await Bun.write(join(root, input), '{}\n');
+      utimesSync(join(root, input), 1_400_000_000, 1_400_000_000);
+      const before = recording(root, 'writes');
+      expect((await measureIfStale({ root, runner: before.runner })).state).toBe('fresh');
+      expect(before.calls).toEqual([]);
+      utimesSync(join(root, input), 1_600_000_000, 1_600_000_000);
+      const after = recording(root, 'writes');
+      expect((await measureIfStale({ root, runner: after.runner })).state).toBe(
+        'older-than-source',
+      );
+      expect(after.calls.length).toBe(1);
+    },
+  );
+
+  test('an upgraded @ultimat3 package rebuilds; the version the stats recorded does not', async () => {
+    const root = await appTree(1_000_000_000);
+    const ui = join(root, 'node_modules', '@ultimat3', 'ui', 'package.json');
+    await Bun.write(ui, JSON.stringify({ name: '@ultimat3/ui', version: '32.0.1' }));
+    const path = join(root, BUILD_STATS_FILE);
+    await Bun.write(
+      path,
+      JSON.stringify({
+        routes: [],
+        measuredBy: BUILD_STATS_RULES,
+        frameworkVersions: '@ultimat3/ui@32.0.1',
+      }),
+    );
+    utimesSync(path, 1_500_000_000, 1_500_000_000);
+    const same = recording(root, 'writes');
+    expect((await measureIfStale({ root, runner: same.runner })).state).toBe('fresh');
+    await Bun.write(ui, JSON.stringify({ name: '@ultimat3/ui', version: '32.1.0' }));
+    const upgraded = recording(root, 'writes');
+    expect((await measureIfStale({ root, runner: upgraded.runner })).state).toBe(
+      'framework-changed',
+    );
+    expect(upgraded.calls.length).toBe(1);
+  });
+
   test('stats of an earlier measurement rule rebuild', async () => {
     const root = await appTree(1_000_000_000);
     await writeStats(root, 1_500_000_000, BUILD_STATS_RULES - 1);

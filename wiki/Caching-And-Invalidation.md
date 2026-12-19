@@ -223,8 +223,9 @@ keys nothing at the edge had ever been tagged with, and answered success. An unp
 | `fastlyPurgeDriver({ apiToken, serviceId })` | `POST /service/<id>/purge` with `surrogate_keys` | `POST /service/<id>/purge_all` | 256 keys |
 | `cloudflarePurgeDriver({ apiToken, zoneId })` | `POST /zones/<id>/purge_cache` with `tags` | same call with `purge_everything` | 30 tags |
 
-Which one a process installs is decided from the environment — `FASTLY_API_TOKEN` +
-`FASTLY_SERVICE_ID`, or `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ZONE_ID`. See
+Which one a process installs is decided from the environment — `FASTLY_SERVICE_ID` +
+`FASTLY_API_TOKEN`, or `CLOUDFLARE_ZONE_ID` + `CLOUDFLARE_API_TOKEN`; the id selects, and a token
+without its id purges nothing through its provider and logs `X_CACHE_PURGE_PARTIAL` once; the other provider's complete pair still installs. See
 [Configuration → CDN purge](Configuration#cdn-purge). With neither pair set, nothing is purged and
 no `cdn` line appears in the invalidation report: a tier that reported keys an edge that does not
 exist had accepted would be worse than no tier at all.

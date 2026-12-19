@@ -88,6 +88,21 @@ roles:
 
 Seal each one as above, under the name its role reads.
 
+## What a deploy must set, and what selects by itself
+
+`As of 2026-12`, read off the boot (`packages/cli/src/serve.ts`, `packages/core/src/dev-secrets.ts`,
+`packages/cache/src/purge-env.ts`):
+
+| Variable | Outside `development` / `test` | Unset or empty |
+|---|---|---|
+| `ULTIMATE_CURSOR_SECRET` | **required** — signs every page cursor, and keys the persisted fingerprints derived from it | the boot refuses: `X_CURSOR_SECRET_DEV` (the shipped development key would sign, and anyone could forge a page position). Fails closed: a process with neither `ULTIMATE_ENV` nor `NODE_ENV` counts as production. Fix: `openssl rand -hex 32` into this deploy's secret store |
+| `CLOUDFLARE_ZONE_ID` · `FASTLY_SERVICE_ID` | optional — the **id** selects the CDN purge driver, and its token (`CLOUDFLARE_API_TOKEN` · `FASTLY_API_TOKEN`) is then required | no purge. An id without its token refuses the boot (`X_CONFIG_INVALID`); both ids at once refuse it too — one process purges one edge |
+| `CLOUDFLARE_API_TOKEN` · `FASTLY_API_TOKEN` alone | not a claim: the same token may be wrangler's, terraform's or a DNS script's | no purge, and one `X_CACHE_PURGE_PARTIAL` warning naming the missing id. Before 2026-12 a lone token refused the boot |
+
+The refusal runs first in every role's boot (`serveApp`), so the cursor secret belongs in every
+role's Secret, the same value fleet-wide — a cursor issued by one pod is read by another. The CDN
+pair only where a process purges.
+
 ## Footguns
 
 | Footgun | Symptom | Fix |

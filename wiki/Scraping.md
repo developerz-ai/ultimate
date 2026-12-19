@@ -432,12 +432,12 @@ No quota, plan or ledger reads these numbers. What a number is worth is the app'
 
 | `settled.outcome` | Carries |
 |---|---|
-| `completed` | `result` — the whole `ScrapeReport`: `rows`, `artifacts`, `usage` — on a re-drive, its JSON form or `undefined`: narrow on `redriven` |
+| `completed` | the live `result` is the whole `ScrapeReport` with `rows`, `artifacts` and `usage`. A replay carries only stored usage measurements or `undefined`. Narrow on `redriven` |
 | `dead-lettered` / `dropped` | `error`, `code`, and `usage`: what the last attempt used. A failed run has no report and was billed all the same |
 | `refused` | `code: 'X_JOB_KEY_BUSY'`; `usage` is `undefined` — the body never ran |
 
 After the row is settled, under the job's tenant, **at least once** across a crash: a re-drive
-(`redriven: true`) hands a completion its report's JSON form or `undefined`, and any other ending
+(`redriven: true`) hands a completion its stored usage measurements or `undefined`, and any other ending
 `usage: undefined`. Write the hook to be repeated. A hook that
 throws is `X_JOB_ON_SETTLED_FAILED` and changes nothing. `run({ progress })` is the job's own
 `progress(done, total, note?)`, passed through.

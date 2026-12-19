@@ -1,38 +1,55 @@
-// What a completed run returned, as the JSON text kept with its `onSettled` debt (J11): the ack
-// writes it, the leader's re-drive reads it back. A round trip, not the value: the re-drive hands
-// the hook its JSON form (a `Date` is its ISO string), or `undefined` for one JSON cannot hold.
+// The explicitly selected completion data kept with an onSettled debt. Validate the projection
+// before storing it and again before replay, when the job's schema may have changed.
 
-import { logger, renderThrowable } from '@ultimat3/core';
-import type { JsonValue } from '@ultimat3/schema';
+import { logger } from '@ultimat3/core';
+import { type JsonValue, jsonSchema, parse, type StandardSchemaV1 } from '@ultimat3/schema';
+import type { JobReplayProjection } from './job-types';
+
+const replayValue = jsonSchema();
+
+function parseStored(schema: StandardSchemaV1, stored: string): JsonValue {
+  const input = parse(replayValue, JSON.parse(stored) as unknown);
+  return parse(replayValue, parse(schema, input));
+}
 
 /**
- * The text an ack stores for `result`, or `undefined` when there is nothing to store: the body
- * returned nothing, or a value JSON cannot hold (a cycle, a `bigint`). The debt is still owed in
- * that case and its re-drive hands the hook `undefined` — a warning says which job lost its value.
+ * The text an ack stores after applying the job's projection. A failed projection or validation
+ * leaves the debt owed without replay data. Diagnostic text never comes from the result.
  */
-export function encodeSettleResult(job: string, result: unknown): string | undefined {
-  if (result === undefined) return undefined;
+export function encodeSettleResult(
+  job: string,
+  replay: JobReplayProjection<unknown, unknown>,
+  result: unknown,
+): string | undefined {
   try {
-    const text = JSON.stringify(result);
-    if (text !== undefined) return text;
-  } catch (error) {
-    logger.warn('jobs.on-settled.result-unstored', { job, error: renderThrowable(error) });
-    return undefined;
+    const projected = replay.project(result);
+    if (projected === undefined) return undefined;
+    const stored = JSON.stringify(parse(replayValue, projected));
+    parseStored(replay.schema, stored);
+    return stored;
+  } catch {
+    // A projection can fail or expose a caller-supplied exception. Report the fixed reason below.
   }
-  logger.warn('jobs.on-settled.result-unstored', { job, error: 'a function or symbol' });
+  logger.warn('jobs.on-settled.result-unstored', { job, error: 'invalid settlement replay data' });
   return undefined;
 }
 
 /**
- * The JSON form of the value `encodeSettleResult` stored — `JSON.parse` yields nothing else — or
- * `undefined` when none was stored or it no longer parses.
+ * The stored projection as the current hook expects it, or `undefined` when it no longer fits.
  */
-export function decodeSettleResult(job: string, stored: string | undefined): JsonValue | undefined {
+export function decodeSettleResult(
+  job: string,
+  schema: StandardSchemaV1,
+  stored: string | undefined,
+): JsonValue | undefined {
   if (stored === undefined) return undefined;
   try {
-    return JSON.parse(stored) as JsonValue;
-  } catch (error) {
-    logger.error('jobs.on-settled.result-unreadable', { job, error: renderThrowable(error) });
+    return parseStored(schema, stored);
+  } catch {
+    logger.error('jobs.on-settled.result-unreadable', {
+      job,
+      error: 'stored replay data did not match its schema',
+    });
     return undefined;
   }
 }

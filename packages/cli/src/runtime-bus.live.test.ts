@@ -228,7 +228,8 @@ describe.skipIf(url === undefined)('a web role and a NATS that is not there', ()
       expect(performance.now() - refusedAt).toBeLessThan(1_000);
 
       // The subscriber a `sync` node is: on the real server, with the presence bucket it needs.
-      syncSide = selectTransport({ NATS_URL: url }, { use: 'sockets' });
+      // The SAME app as the web role (`config.name`): another app's node never hears its frames.
+      syncSide = selectTransport({ NATS_URL: url }, { use: 'sockets', app: 'bus-down' });
       await syncSide.connect();
       const heard: string[] = [];
       await syncSide.transport.subscribe('x.channel.bus-live-feed.>', (payload) => {

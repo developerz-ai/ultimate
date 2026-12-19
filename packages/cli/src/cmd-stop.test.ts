@@ -104,9 +104,33 @@ describe('unit · x stop ends the x dev this checkout lock names', () => {
   test('a child that ignores SIGTERM is X_DEV_STOP_TIMEOUT naming its pid, and keeps its lock', async () => {
     const dir = stateDir();
     const child = await holder(dir, false);
-    const refused = await stopDev({ stateDir: dir, timeoutMs: 300 }).catch(
-      (error: unknown) => error,
-    );
+    // The deadline must be reached on the unfreezable monotonic clock, not the deterministic one.
+    // Pin `performance.now` by hand so the case proves that even a fully frozen timestamp clock
+    // cannot hold stopDev past its SIGTERM deadline.
+    const frozenAt = Date.now();
+    const previousNow = performance.now;
+    const realNow = (): number => Number(Bun.nanoseconds()) / 1e6;
+    expect(frozenAt).not.toBe(realNow());
+    performance.now = () => frozenAt;
+    expect(performance.now()).toBe(frozenAt);
+    // real-clock: another process, the child, decides when SIGTERM ends it, and we bound how long
+    // stopDev may spend waiting on one that ignores the signal.
+    const began = realNow();
+    let refused: unknown;
+    let nowAtReturn: number;
+    try {
+      refused = await stopDev({ stateDir: dir, timeoutMs: 300 }).catch((error: unknown) => error);
+      nowAtReturn = performance.now();
+    } finally {
+      performance.now = previousNow;
+    }
+    const elapsed = realNow() - began;
+    expect(elapsed).toBeGreaterThanOrEqual(299);
+    expect(elapsed).toBeLessThan(5_000);
+    // Deterministic timestamps stayed fixed across the wait: freezing them did not leak into, or
+    // get unfrozen by, the deadline measurement.
+    expect(nowAtReturn).toBe(frozenAt);
+    expect(Date.now()).toBe(frozenAt);
     if (!(refused instanceof DevStopTimeoutError)) {
       return expect.unreachable('x stop returned while the pid it signalled was still running');
     }
@@ -116,6 +140,11 @@ describe('unit · x stop ends the x dev this checkout lock names', () => {
     expect(refused.cause).toContain(String(child.pid));
     expect(child.exitCode).toBeNull();
     expect(await Bun.file(lockPath(dir)).exists()).toBe(true);
+    // Teardown proof: end the child here and await its exit, so no process is left dangling.
+    // A SIGKILL'd child has no exitCode; its signalCode is the verdict that it is gone.
+    child.kill('SIGKILL');
+    await child.exited;
+    expect(child.signalCode).toBe('SIGKILL');
   });
 
   test('Windows terminates without a drain: drained false, and x stop clears the lock', async () => {

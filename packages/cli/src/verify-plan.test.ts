@@ -116,7 +116,7 @@ describe('unit · x verify plan · --parts', () => {
   test('`x verify plan --parts 4` parses and dispatches to the plan, spawning nothing', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'x-verify-plan-'));
     try {
-      writeFileSync(join(dir, 'app.config.ts'), 'export default {};\n');
+      writeFileSync(join(dir, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
       const result = await verifyCommand.run({
         cwd: dir,
         args: parseArgs(['verify', 'plan', '--parts', '4', '--json'], SPECS),

@@ -155,6 +155,7 @@ function hitNode(hit: Accessor<ChartHit>): JSX.Element {
     <span
       class={styles['hit']}
       role="img"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a hit target the keyboard reaches: arrow keys move between points, and a role=img span is its accessible name
       tabindex={0}
       aria-label={hit().label}
       data-hit={hit().id}

@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-breakpoint: a viewport query names a rung of the one breakpoint ladder, never a width.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Only WIDTH queries are a breakpoint. \`prefers-reduced-motion\`, \`prefers-color-scheme\`, \`print\`,
 // \`hover\` and a height query ask a different question and are never reported; a \`@container\`

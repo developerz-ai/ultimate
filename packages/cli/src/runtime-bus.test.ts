@@ -13,6 +13,7 @@ import {
   readyzPayload,
   resetLifecycle,
 } from '@ultimat3/core';
+import { installTelemetry } from '@ultimat3/core/adapter';
 import { allow } from '@ultimat3/policy';
 import { channel, clearChannels } from '@ultimat3/realtime';
 import type { SelectTransportOptions } from '@ultimat3/realtime/server';
@@ -311,6 +312,55 @@ describe('selectBus().start(), under x dev with a role that serves sockets', () 
     expect(
       selectBus({ env: ENV, realtime: NATS, roles: ['web'], dev: true, select }).tolerant,
     ).toBe(false);
+  });
+});
+
+describe('selectBus(), the bus namespace', () => {
+  // A deploy that names each role for its traces (`OTEL_SERVICE_NAME=shop-web`, `shop-sync`) must
+  // not split the app's own bus: the namespace is the config's `name`, never the service name.
+  test('two roles with different service names share one namespace: the app name', async () => {
+    const broker = new FakeNatsBroker();
+    const heard: string[] = [];
+    const asSync = installTelemetry({ serviceName: 'shop-sync' });
+    const sync = await selectBus({
+      env: ENV,
+      realtime: NATS,
+      roles: ['sync'],
+      app: 'shop',
+      select: fake(broker),
+    }).start();
+    const wire: string[] = [];
+    broker.client().subscribe('x.app.>', (message) => wire.push(message.subject));
+    let web: Awaited<ReturnType<ReturnType<typeof selectBus>['start']>> | undefined;
+    try {
+      await sync.transport.subscribe('x.cache.invalidate', (payload) => heard.push(payload));
+      asSync();
+      // Two boots in one process: the second registers its own readiness check.
+      resetLifecycle();
+      const asWeb = installTelemetry({ serviceName: 'shop-web' });
+      try {
+        web = await selectBus({
+          env: ENV,
+          realtime: NATS,
+          roles: ['web'],
+          app: 'shop',
+          select: fake(broker),
+        }).start();
+        await untilTurn(
+          () => busLabel(web?.transport ?? sync.transport) === 'nats(up)',
+          'web dials',
+        );
+        await web.transport.publish('x.cache.invalidate', '["post:1"]');
+        await turns(3);
+      } finally {
+        asWeb();
+      }
+      expect(heard).toEqual(['["post:1"]']);
+      expect(wire).toEqual(['x.app.shop.x.cache.invalidate']);
+    } finally {
+      await web?.stop();
+      await sync.stop();
+    }
   });
 });
 

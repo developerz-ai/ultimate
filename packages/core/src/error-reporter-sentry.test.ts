@@ -24,7 +24,7 @@ import {
 } from './error-reporter-sentry';
 import { UltimateError } from './errors';
 import { REDACTED } from './logger';
-import { frameworkVersion, readPackageVersion, VERSION_MANIFEST } from './version';
+import { frameworkVersion, readPackageVersion, versionManifest } from './version';
 
 afterEach(() => {
   resetErrorReporting();
@@ -133,7 +133,7 @@ describe('sentryEnvelope', () => {
   test('framework_version: every event is tagged with the stamped framework version', () => {
     // The release tag is the APP's build; mapping an event to a framework release used to mean
     // reading the app's lockfile by hand. The tag is the manifest's version, through the one reader.
-    const stamped = readPackageVersion(VERSION_MANIFEST);
+    const stamped = readPackageVersion(versionManifest());
     for (const severity of ['warning', 'error', 'fatal'] as const) {
       const built = { ...report(), severity };
       const envelope = sentryEnvelope(built, {

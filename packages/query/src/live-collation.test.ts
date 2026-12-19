@@ -98,12 +98,13 @@ describe('assertLiveOrderCollation', () => {
 
   test('an entity with no orderable non-text column is told to declare one, by name', () => {
     entity(`${TABLE}_texts`, {
-      columns: { id: text().primaryKey(), label: enumerated(['a', 'b']) },
+      columns: { id: text().primaryKey(), label: enumerated(['a', 'b']), createdAt: text() },
     });
     const { fix } = refusal('label', `${TABLE}_texts`);
     expect(fix).not.toContain('collate');
-    expect(fix).toContain('declare a non-text order key');
-    expect(fix).toContain(".orderBy('createdAt')");
+    expect(fix).toStartWith('liveOrderAt: timestamp().defaultNow(),');
+    expect(fix).toContain(`2. Run \`x db gen "${TABLE}_texts liveOrderAt"\``);
+    expect(fix).toContain(".orderBy('liveOrderAt')");
   });
 
   // `enumerated()`, `url()`, `tz()` and `locale()` are text in Postgres but have no `.collate()`:

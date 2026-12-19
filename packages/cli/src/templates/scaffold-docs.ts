@@ -22,9 +22,11 @@ import { testServicesFiles } from './scaffold-test-services';
  * plus 1,120 B, measured — the motion-adapter, frame-loop and effects rows, the TS-scan guards on
  * the timing and motion rows, the Visual quality section and the kit line (plan 101, slice 09) took
  * the default scaffold from 11,723 B to 12,843 B and the largest shape (`saas`) from 11,998 B to
- * 13,118 B. A raise, not a cut: each added row names a guard or a check the gate runs.
+ * 13,118 B. A raise, not a cut: each added row names a guard or a check the gate runs. Then
+ * +620 B (plan 101 sweep 1, slice 05): the five rows naming the six promoted guards (612 B) took the
+ * default to 13,455 B and `saas` to 13,730 B.
  */
-export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 13_120;
+export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 13_740;
 
 /**
  * The one convention file, under two names: `CLAUDE.md` holds it and `AGENTS.md` is a relative
@@ -82,6 +84,11 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Motion | animate \`transform\` and \`opacity\` — never a layout property, never \`transition: all\`; reorder with \`layout()\` from \`@ultimat3/ui/motion\` | \`animated-layout-property\`, \`animated-layout-script\` |
 | Islands | every \`*.island.tsx\` has a sibling \`*.island.states.ts\`, so \`bunx x shot --island\` can photograph its failures | \`island-without-states\` |
 | Island mounts | a \`mount\` replaces its server markup through \`mountOver\`, so a render that throws shows the server's HTML, not a blank box | \`island-mount-clears\` |
+| Image | a file the image ships imports no devDependency, test or dockerignored path; reported | \`fixture-in-image\`, \`image-excluded-import\` |
+| Links | a literal internal link names a route in \`x.manifest.json\`; reported | \`internal-href\` |
+| Dialogs | a raw \`<dialog>\` takes \`closedby="any"\` (or is \`<Dialog>\`), its box unpadded; reported | \`dialog-light-dismiss\` |
+| Reduced motion | a moved box, scroll timeline or \`@view-transition\` sits in \`prefers-reduced-motion: no-preference\`; reported | \`motion-reduced\` |
+| States | a state that repaints the background restates \`color\`; reported | \`state-colour\` |
 | Size | one file, one job — ${LINE_CEILING} lines of reviewable logic, and split past it | \`X_FILE_TOO_LONG\` |
 
 Each lowercase name is a guard the framework ships, run on \`bunx x verify\`'s \`boundaries\` step
@@ -215,6 +222,20 @@ has run (\`x merge-driver install\`). After the merge run \`bunx x manifest\`. A
 | \`.github/workflows/image.yml\` | after a green \`ci\` on the default branch: \`docker/Dockerfile\` to \`ghcr.io\`, tagged \`sha-<7>\`, always on \`ubuntu-latest\` (bash and Docker). \`ci.yml\` runs on \`vars.CI_RUNNER\`, default \`ubuntu-latest\` |
 `;
 
+/** The dev stack's Compose project, as `docker/docker-compose.dev.yml` names it. */
+export const devProjectName = (app: NameSet): string => `${app.kebab}-dev`;
+
+/**
+ * The dev compose file's `name:` and the comment over it. Unnamed, Compose calls the project after
+ * the file's directory — `docker` in every app — and two apps' dev stacks on one machine are one.
+ */
+export const devProjectBlock = (app: NameSet): string => `#
+# The project is named, never derived: Compose would call it after this directory, \`docker\`, and
+# every app's dev stack on one machine would be one project, each \`up\` taking over the other's.
+name: ${devProjectName(app)}
+
+`;
+
 const composeDev = (
   app: NameSet,
 ): string => `# Optional: x dev needs none of this. Use it when you want a real Postgres, NATS and S3 locally:
@@ -230,7 +251,7 @@ const composeDev = (
 # Docker publishes a port by writing DNAT rules, so a host firewall does not stop it. To reach this
 # stack from another machine, put a tunnel in front of it (\`ssh -L\`) rather than widening the bind;
 # production topology is docker-compose.prod.yml, and it is a different file for a reason.
-services:
+${devProjectBlock(app)}services:
   db:
     image: postgres:18-alpine
     environment:

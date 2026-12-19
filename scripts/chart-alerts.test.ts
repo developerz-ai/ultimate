@@ -125,6 +125,78 @@ describe('unit · the chart alert rules read declared series', () => {
   });
 });
 
+interface RenderedRule {
+  readonly alert: string;
+  readonly for?: string | undefined;
+  readonly labels?: Record<string, string>;
+  readonly annotations?: Record<string, string>;
+}
+
+/** What an operator's pager shows for each rule: the findings a weekly alert-rule scan reports. */
+function ruleFindings(rules: readonly RenderedRule[]): string[] {
+  return rules.flatMap((rule) => {
+    const found: string[] = [];
+    if (!['warning', 'critical'].includes(rule.labels?.['severity'] ?? '')) found.push('severity');
+    if ((rule.annotations?.['summary'] ?? '').trim() === '') found.push('summary');
+    // The description is the instruction: what is wrong, then the first check an operator runs.
+    if (!/First check/.test(rule.annotations?.['description'] ?? '')) found.push('description');
+    // A rule with no positive `for` fires on the first evaluation: only a documented, deliberate
+    // one (an `immediate` annotation stating why) may. None of the shipped rules is one.
+    const waits = /^[1-9]\d*[smh]$/.test(rule.for ?? '');
+    if (!waits && (rule.annotations?.['immediate'] ?? '').trim() === '') found.push('for');
+    return found.map((what) => `${rule.alert}: ${what}`);
+  });
+}
+
+describe('unit · every shipped alert says what it is and how long it waits', () => {
+  const plain = (
+    Bun.YAML.parse(alertRuleGroups('job="app"')) as { groups: { rules: RenderedRule[] }[] }
+  ).groups.flatMap((group) => group.rules);
+
+  test('the plain rule groups carry severity, summary, description and a duration on every rule', () => {
+    // fix: give the rule in scaffold-helm-alert-rules.ts / scaffold-helm-alert-deploy.ts the missing
+    // field, then regenerate docker/helm/templates/alert-rules.yaml from helmMonitoringFiles.
+    expect(plain).toHaveLength(CHART_ALERTS.length);
+    expect(ruleFindings(plain)).toEqual([]);
+  });
+
+  test('a rule missing a label, an annotation or its duration is a finding', () => {
+    const [first] = plain;
+    if (first === undefined) throw expect.unreachable('no rules rendered');
+    expect(ruleFindings([{ ...first, labels: {} }])).toEqual([`${first.alert}: severity`]);
+    expect(
+      ruleFindings([{ ...first, annotations: { ...first.annotations, description: '' } }]),
+    ).toEqual([`${first.alert}: description`]);
+    expect(ruleFindings([{ ...first, for: undefined }])).toEqual([`${first.alert}: for`]);
+    const documented = { ...first.annotations, immediate: 'an event, not a level: it fires once' };
+    expect(ruleFindings([{ ...first, for: undefined, annotations: documented }])).toEqual([]);
+  });
+
+  test.skipIf(HELM === null)('the rendered chart carries the same on every rule', async () => {
+    const helm = Bun.spawn(
+      [
+        HELM ?? 'helm',
+        'template',
+        'app',
+        join(ROOT, 'docker', 'helm'),
+        '--set-string',
+        'image.repository=x',
+        '--set',
+        'alerts.enabled=true',
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    const [out, code] = await Promise.all([new Response(helm.stdout).text(), helm.exited]);
+    expect(code).toBe(0);
+    const rule = Bun.YAML.parse(
+      out.split('---').find((doc) => /^kind: PrometheusRule$/m.test(doc)) ?? '',
+    ) as { spec: { groups: { rules: RenderedRule[] }[] } };
+    const rules = rule.spec.groups.flatMap((group) => group.rules);
+    expect(rules).toHaveLength(CHART_ALERTS.length);
+    expect(ruleFindings(rules)).toEqual([]);
+  });
+});
+
 const kinds = async (...args: readonly string[]): Promise<readonly string[]> => {
   const helm = Bun.spawn(
     [

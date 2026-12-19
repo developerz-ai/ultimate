@@ -20,6 +20,7 @@ import { oidcIdentityProvider } from './identity-provider-oidc';
 import {
   type SignInRouteDescriptor,
   type SignInRouteMeta,
+  signInRefusal,
   signInRoutes,
 } from './identity-provider-route-core';
 import type { IdTokenKeys } from './jwks';
@@ -134,6 +135,13 @@ function uncoded(error: unknown): UltimateError {
     fix: "authWriteFailed('updateUser', 'x_users')   // throw an UltimateError like this one from the AuthAdapter or OAuthFetch that failed — the factories are in packages/auth/src/errors.ts, and the OAuth ones in packages/auth/src/oauth-errors.ts",
   });
 }
+
+/**
+ * `oauthLogin`'s own refusal for a failure met before its legs could be built — `oidcLogin`'s
+ * discovery. The same body, status table and `auth.oauth.refused` line a leg answers with.
+ */
+export const oauthLoginRefusal = (error: unknown): Response =>
+  signInRefusal({ event: 'auth.oauth', uncoded }, error, []);
 
 /**
  * Unknown and not-enabled are one 404, listing the BUILT-INS only: the caller is an anonymous

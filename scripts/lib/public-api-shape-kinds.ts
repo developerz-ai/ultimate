@@ -14,6 +14,17 @@ import {
   splitAt,
   topLevel,
 } from './public-api-shape-words';
+import type { Binds } from './public-api-supertypes';
+import { narrowedParams } from './public-api-supertypes';
+
+/** A code as it read before a reviewed supertype (`public-api-supertypes.ts`) widened it. */
+export interface NarrowedCode {
+  readonly code: string;
+  /** The narrower type names it took. */
+  readonly of: readonly string[];
+  /** A method's: `code` without each optional tail, so a widening and a new tail pass together. */
+  readonly shorter?: readonly MemberCode[];
+}
 
 /** A local type's own record: its text's digest and, when it has one, its shape. */
 export interface LocalShape {
@@ -27,6 +38,10 @@ export type ApiShape =
       /** The heading (`interface X<T> extends Y`, `type X =`) and every local type it names. */
       readonly head: string;
       readonly members: Readonly<Record<string, MemberCode>>;
+      /** As a class's: each method's codes without its optional tail. The tree's side only. */
+      readonly shorter?: Readonly<Record<string, readonly MemberCode[]>>;
+      /** Each method's code with its reviewed supertypes narrowed back. The tree's side only. */
+      readonly narrowed?: Readonly<Record<string, NarrowedCode>>;
       /**
        * What its `extends` ancestors declare, member → code and the parent's name. The tree's side
        * only: never written to the lock, read to tell a re-declared member from a new one.
@@ -56,6 +71,8 @@ export type ApiShape =
        * may not accept more. The tree's side only — the lock's `shapeBody` never writes it.
        */
       readonly implemented?: true;
+      /** Its parameters with each reviewed supertype narrowed back. The tree's side only. */
+      readonly narrowed?: readonly (NarrowedCode | undefined)[];
     }
   | {
       readonly kind: 'literals';
@@ -126,6 +143,36 @@ function localObjectKeys(locals: readonly string[], name: string): string[] | un
   return undefined;
 }
 
+/**
+ * `( typeof L ) [ number ] [ "k" ]` over `local const L : readonly [ { … k : "v" … } , … ]`: each
+ * row's `k`. `undefined` unless every row holds `k` as one literal — then the type is that set, and
+ * another column's text is no name the type admits.
+ */
+function tupleColumnOf(body: readonly string[], locals: readonly string[]): string[] | undefined {
+  const [open, keyword, name, close, index, number, shut, pick, key, end] = body;
+  if (body.length !== 10 || open !== '(' || keyword !== 'typeof' || close !== ')') return undefined;
+  if (index !== '[' || number !== 'number' || shut !== ']' || pick !== '[' || end !== ']') {
+    return undefined;
+  }
+  const column = /^"([\w$]+)"$/.exec(key ?? '')?.[1];
+  const line = locals.find((one) => one.split(' ').slice(1, 3).join(' ') === `const ${name}`);
+  if (column === undefined || line === undefined) return undefined;
+  const words = line.split(' ').slice(1);
+  if (words[2] !== ':' || words[3] !== 'readonly' || words[4] !== '[') return undefined;
+  if (closing(words, 4) !== words.length - 1) return undefined;
+  const values: string[] = [];
+  for (const row of splitAt(words.slice(5, -1), ',')) {
+    if (row[0] !== '{' || closing(row, 0) !== row.length - 1) return undefined;
+    const cell = splitAt(row.slice(1, -1), ';')
+      .map((member) => (member[0] === 'readonly' ? member.slice(1) : member))
+      .find((member) => member[0] === column && member[1] === ':');
+    const value = literalsIn(cell === undefined ? [] : [cell.slice(2)]);
+    if (value === undefined) return undefined;
+    values.push(...value);
+  }
+  return values.length === 0 ? undefined : values;
+}
+
 /** `type X = "a" | "b"` · `type X = keyof typeof L` · `const X : readonly [ "a" , "b" ]`. */
 export function literalsOf(
   words: readonly string[],
@@ -136,6 +183,10 @@ export function literalsOf(
     if (from === 0) return undefined;
     const body = words.slice(from);
     const head = shortDigest(words.slice(0, from).join(' '));
+    const column = tupleColumnOf(body, locals);
+    if (column !== undefined) {
+      return { kind: 'literals', head: shortDigest(words.join(' ')), values: set(column) };
+    }
     if (body.length === 3 && body[0] === 'keyof' && body[1] === 'typeof') {
       const keys = localObjectKeys(locals, body[2] ?? '');
       return keys === undefined
@@ -158,14 +209,22 @@ export function literalsOf(
   return undefined;
 }
 
-/** `const X : { … }`, its locals folded into the heading as an interface's are. */
+/**
+ * `const X : { … }`, and `const X : Readonly < { … } >` (what `Object.freeze({ … })` emits), its
+ * locals folded into the heading as an interface's are. The bare form keeps the heading it always
+ * had; the wrapper is part of the frozen form's, so moving between the two is a changed heading.
+ */
 export function constObjectOf(words: readonly string[], locals: string): ApiShape | undefined {
-  if (words[0] !== 'const' || words[2] !== ':' || words[3] !== '{') return undefined;
-  if (closing(words, 3) !== words.length - 1) return undefined;
+  if (words[0] !== 'const' || words[2] !== ':') return undefined;
+  const frozen = words[3] === 'Readonly' && words[4] === '<' && words.at(-1) === '>';
+  const open = frozen ? 5 : 3;
+  if (words[open] !== '{') return undefined;
+  if (closing(words, open) !== words.length - (frozen ? 2 : 1)) return undefined;
+  if (frozen && closing(words, 4) !== words.length - 1) return undefined;
   return {
     kind: 'value',
-    head: shortDigest([words.slice(0, 3).join(' '), locals].join('\n')),
-    members: membersOf(words.slice(4, -1)),
+    head: shortDigest([words.slice(0, open).join(' '), locals].join('\n')),
+    members: membersOf(words.slice(open + 1, frozen ? -2 : -1)),
   };
 }
 
@@ -185,6 +244,57 @@ function withoutOptionalTail(rest: readonly string[]): MemberCode[] {
     codes.push(memberOf([...rest.slice(0, open + 1), ...kept, ...rest.slice(close)])[1]);
   }
   return codes;
+}
+
+/** Each single-signature method of a body's members → its codes without each optional tail. */
+export function shorterOf(
+  body: readonly string[],
+): Readonly<Record<string, readonly MemberCode[]>> | undefined {
+  const shorter = new Map<string, MemberCode[]>();
+  for (const member of splitAt(body, ';')) {
+    const [key] = memberOf(member);
+    if (key.startsWith('#')) continue;
+    // An overload set's code is all of its signatures: no one shorter form is what it was.
+    shorter.set(key, shorter.has(key) ? [] : withoutOptionalTail(member));
+  }
+  const methods = [...shorter].filter(([, codes]) => codes.length > 0);
+  return methods.length === 0 ? undefined : Object.fromEntries(methods);
+}
+
+/** A method's `name ( … ) : R` with its reviewed supertypes narrowed; property syntax never. */
+function narrowedMethod(rest: readonly string[], binds: Binds): NarrowedCode | undefined {
+  let open = rest[1] === '?' ? 2 : 1;
+  if (rest[open] === '<') open = closing(rest, open) + 1;
+  const close = rest[open] === '(' ? closing(rest, open) : -1;
+  if (close === -1) return undefined;
+  const narrowed = narrowedParams(splitAt(rest.slice(open + 1, close), ','), binds);
+  if (narrowed === undefined) return undefined;
+  const kept = narrowed.params.flatMap((param, at) => (at === 0 ? param : [',', ...param]));
+  const member = [...rest.slice(0, open + 1), ...kept, ...rest.slice(close)];
+  const shorter = withoutOptionalTail(member);
+  return {
+    code: memberOf(member)[1],
+    of: narrowed.of.filter((one): one is string => one !== undefined),
+    ...(shorter.length === 0 ? {} : { shorter }),
+  };
+}
+
+/** Each single-signature METHOD of a body → its code with its reviewed supertypes narrowed. */
+export function narrowedOf(
+  body: readonly string[],
+  binds: Binds,
+): Readonly<Record<string, NarrowedCode>> | undefined {
+  if (binds.size === 0) return undefined;
+  const seen = new Map<string, NarrowedCode | undefined>();
+  for (const member of splitAt(body, ';')) {
+    const [key] = memberOf(member);
+    if (key.startsWith('#')) continue;
+    seen.set(key, seen.has(key) ? undefined : narrowedMethod(member, binds));
+  }
+  const methods = [...seen].filter(
+    (entry): entry is [string, NarrowedCode] => entry[1] !== undefined,
+  );
+  return methods.length === 0 ? undefined : Object.fromEntries(methods);
 }
 
 /** `class X … { … }`: members keyed `static x` / `x`, private dropped, the constructor apart. */

@@ -271,6 +271,7 @@ describe('the sitemap reads time the way the feed does', () => {
       // @ts-expect-error `now` left the options in 32.0.0; `clock: frozenClock(at)` is the seam
       now: new Date('2020-01-01T00:00:00Z'),
     });
+    expect(urls[0]?.lastmod).toBeDefined();
     expect(urls[0]?.lastmod).not.toBe('2020-01-01T00:00:00.000Z');
   });
 });

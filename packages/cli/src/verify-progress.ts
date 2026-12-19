@@ -49,7 +49,8 @@ const SUITES: ReadonlySet<string> = new Set(TEST_TYPES);
  * The narrowest command that runs a red step again: the suite over the test files its findings
  * name, or the step alone. Never the whole gate — a person fixing one step re-runs one step.
  */
-export function narrowestRerun(step: StepResult): string {
+export function narrowestRerun(step: StepResult, repoGate?: string): string {
+  if (repoGate !== undefined) return `${repoGate} --only ${step.name} --json`;
   const files = [
     ...new Set(step.findings.flatMap((f) => (f.at !== undefined && isTest(f.at) ? [f.at] : []))),
   ];
@@ -59,10 +60,14 @@ export function narrowestRerun(step: StepResult): string {
 }
 
 /** `✓ lint 22.0s`, `○ seo 0.0s` (did not apply), `✗ unit 3.1s → x test unit --filter … --json`. */
-export function humanStepLine(step: StepResult, reader: ReaderOptions = {}): string {
+export function humanStepLine(
+  step: StepResult,
+  reader: ReaderOptions = {},
+  repoGate?: string,
+): string {
   const mark = step.skipped === true ? '○' : step.ok ? '✓' : '✗';
   const line = `${mark} ${step.name} ${(step.durationMs / 1000).toFixed(1)}s`;
-  return step.ok ? line : `${line} → ${fixForReader(narrowestRerun(step), reader)}`;
+  return step.ok ? line : `${line} → ${fixForReader(narrowestRerun(step, repoGate), reader)}`;
 }
 
 /** `12m 3s`, `45s`: a person reading a CI log, not a parser — the step lines carry exact ms. */
@@ -94,6 +99,8 @@ export interface VerifyProgressOptions {
   readonly render?: 'json' | 'human';
   /** Who reads the human line's pointer: `x` is not every reader's command. */
   readonly reader?: ReaderOptions;
+  /** The framework checkout has its own gate and cannot run app-scoped `x test`. */
+  readonly repoGate?: string;
   /**
    * The memory story (`verify-memory.ts`): `plan` is written before the first step — the limit read
    * and each suite's worker plan — and `watch` samples the tree, its peak written after the last.
@@ -153,7 +160,11 @@ export async function withVerifyProgress<T>(
       },
       onStep: (step) => {
         running.delete(step.name);
-        write(options.render === 'human' ? humanStepLine(step, options.reader) : stepLine(step));
+        write(
+          options.render === 'human'
+            ? humanStepLine(step, options.reader, options.repoGate)
+            : stepLine(step),
+        );
       },
     });
   } finally {

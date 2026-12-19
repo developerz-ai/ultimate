@@ -6,6 +6,7 @@
 import { isJsonObject } from '@ultimat3/core';
 import { floorSteps } from '../templates/scaffold-verify-floor';
 import { VERIFY_FLOOR_FILE } from '../verify-floor';
+import { FRAMEWORK_ONLY_STEPS } from '../verify-framework-only';
 import { VERIFY_STEP_NAMES } from '../verify-step';
 import type { Codemod, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
@@ -69,7 +70,10 @@ export const codemod: Codemod = {
     const skipped: CodemodResult['skipped'][number][] = [];
     if (next['strict'] === undefined) {
       const named = new Set([...(next['steps'] as unknown[]), ...Object.keys(skip)]);
-      const unnamed = VERIFY_STEP_NAMES.filter((step) => !named.has(step));
+      // A framework-only step never applies to an app, so it is owed neither a row nor a why.
+      const unnamed = VERIFY_STEP_NAMES.filter(
+        (step) => !FRAMEWORK_ONLY_STEPS.includes(step) && !named.has(step),
+      );
       next = withStrict(next, unnamed.length === 0);
       if (unnamed.length > 0) {
         skipped.push({

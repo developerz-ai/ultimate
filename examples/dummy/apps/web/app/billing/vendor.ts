@@ -12,6 +12,7 @@
 
 import type { PlanRow } from '@postly/db';
 import { BILLING_CURRENCIES, PLAN_CATALOG, PLAN_CODES, priceOf } from '@postly/domain';
+import { limiter, withLimiter } from '@ultimat3/jobs';
 import { createBillingClient } from '../../clients/billing/client';
 import type { Price } from '../../clients/billing/schemas';
 
@@ -76,12 +77,26 @@ const vendorHttp = async (url: string): Promise<Response> => {
   return Response.json({ data, next_cursor: end < VENDOR_PRICES.length ? String(end) : null });
 };
 
-/** The one wrapper that decides how the vendor is reached: a named host, a deadline per call. */
-export const billingVendor = createBillingClient({
+/**
+ * The one wrapper that decides how the vendor's API is reached: a named host, a deadline per call.
+ * Module-private: `catalogPage` is its only caller, so no read of it can skip `billingApi`.
+ */
+const billingVendor = createBillingClient({
   baseUrl: 'https://billing.invalid',
   dial: 'named',
   deadlineMs: 10_000,
   deps: { fetch: vendorHttp },
+});
+
+/**
+ * The vendor's published API budget — 20 calls a second, 4 in flight — counted fleet-wide in the
+ * job driver's lease store, whoever makes the call. Spent with `withLimiter` in `catalogPage`, the
+ * only reader of the private API client, so a backfill page and any future caller of it draw on
+ * the same budget. The change feed (`priceFeed`) is a stream, not a catalog call, and draws none.
+ */
+export const billingApi = limiter('billing-vendor', {
+  rate: { limit: 20, windowMs: 1_000 },
+  concurrency: 4,
 });
 
 /** The vendor's price, in Postly's shape: a `Money` is both its minor units and its currency. */
@@ -99,9 +114,16 @@ export async function catalogPage(
   signal: AbortSignal,
 ): Promise<{ readonly rows: readonly VendorPrice[]; readonly next: string | null }> {
   signal.throwIfAborted();
-  const page = await billingVendor.listPrices(
-    { limit: CATALOG_PAGE_SIZE, ...(cursor === null ? {} : { starting_after: cursor }) },
-    { signal },
+  // Over budget is `X_RATE_LIMITED` before the call is made: inside a job run, the run is
+  // deferred with its attempt uncounted; anywhere else the caller reads `retryAfterSeconds`.
+  const page = await withLimiter(
+    billingApi,
+    () =>
+      billingVendor.listPrices(
+        { limit: CATALOG_PAGE_SIZE, ...(cursor === null ? {} : { starting_after: cursor }) },
+        { signal },
+      ),
+    { caller: 'billing.catalog-page' },
   );
   return { rows: page.data.map(fromVendor), next: page.next_cursor };
 }

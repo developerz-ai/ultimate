@@ -6,6 +6,13 @@
 // why: Bun ships no path joiner; `guards/shipped.json` sits under the app root.
 import { join } from 'node:path';
 import { errorDocsUrl, isJsonObject } from '@ultimat3/core';
+import {
+  allowInvalidFindings,
+  allowStaleFindings,
+  parseAllow,
+  SHIPPED_ALLOW_FIELD,
+  type ShippedAllow,
+} from './guards-built-in-allow';
 import { SHIPPED_GUARD_NAMES, type ShippedGuardName } from './guards-shipped-names';
 import type { Finding } from './output';
 
@@ -27,30 +34,53 @@ export type ShippedSeverities = Readonly<Record<string, ShippedSeverity>>;
 
 const SEVERITIES: readonly string[] = ['error', 'warning', 'off'];
 
+export interface ShippedConfig {
+  readonly severity: ShippedSeverities;
+  /** The exceptions per shipped guard (`guards-built-in-allow.ts`); `{}` when none is stated. */
+  readonly allow: ShippedAllow;
+  /** The file's own problems (`X_CONFIG_INVALID`). */
+  readonly problems: readonly string[];
+  /** Each allow row that does not read (`X_GUARD_ALLOW_INVALID`); the severities still apply. */
+  readonly allowProblems: readonly string[];
+}
+
 /**
- * `{ "severity": { "<shipped guard>": "error" | "warning" | "off" } }`, or the problems. A row
- * naming a guard the framework does not ship is a problem, never ignored: a typo covers nothing.
+ * `{ "severity": { "<shipped guard>": "error" | "warning" | "off" }, "allow": { "<shipped guard>":
+ * [{ "glob", "why", "match"? }] } }`, or the problems. A row naming a guard the framework does not
+ * ship is a problem, never ignored: a typo covers nothing.
  */
 export function parseShippedConfig(
   text: string,
   names: readonly string[] = SHIPPED_GUARD_NAMES,
-): { readonly severity: ShippedSeverities; readonly problems: readonly string[] } {
+): ShippedConfig {
+  const unread = (problem: string): ShippedConfig => ({
+    severity: {},
+    allow: {},
+    problems: [problem],
+    allowProblems: [],
+  });
   let payload: unknown;
   try {
     payload = JSON.parse(text);
   } catch {
-    return { severity: {}, problems: ['it does not parse as JSON'] };
+    return unread('it does not parse as JSON');
   }
-  if (!isJsonObject(payload)) return { severity: {}, problems: ['it is not a JSON object'] };
+  if (!isJsonObject(payload)) return unread('it is not a JSON object');
   const problems: string[] = Object.keys(payload)
-    .filter((key) => key !== SHIPPED_SEVERITY_FIELD)
-    .map((key) => `${JSON.stringify(key)} is not a key it reads — "${SHIPPED_SEVERITY_FIELD}" is`);
+    .filter((key) => key !== SHIPPED_SEVERITY_FIELD && key !== SHIPPED_ALLOW_FIELD)
+    .map(
+      (key) =>
+        `${JSON.stringify(key)} is not a key it reads — "${SHIPPED_SEVERITY_FIELD}" and "${SHIPPED_ALLOW_FIELD}" are`,
+    );
+  const { allow, problems: allowProblems } = parseAllow(payload[SHIPPED_ALLOW_FIELD], names);
   const raw = payload[SHIPPED_SEVERITY_FIELD];
-  if (raw === undefined) return { severity: {}, problems };
+  if (raw === undefined) return { severity: {}, allow, problems, allowProblems };
   if (!isJsonObject(raw)) {
     return {
       severity: {},
+      allow,
       problems: [...problems, `"${SHIPPED_SEVERITY_FIELD}" is not an object of guard → severity`],
+      allowProblems,
     };
   }
   const severity: Record<string, ShippedSeverity> = {};
@@ -65,16 +95,30 @@ export function parseShippedConfig(
       );
     } else severity[name] = value as ShippedSeverity;
   }
-  return { severity, problems };
+  return { severity, allow, problems, allowProblems };
 }
 
 /** The app's config; `severity` undefined when it has none — a legacy app, not yet migrated. */
 export async function readShippedConfig(
   root: string,
-): Promise<{ readonly severity?: ShippedSeverities; readonly problems: readonly string[] }> {
+): Promise<Omit<ShippedConfig, 'severity'> & { readonly severity?: ShippedSeverities }> {
   const file = Bun.file(join(root, SHIPPED_GUARD_CONFIG));
-  if (!(await file.exists())) return { problems: [] };
+  if (!(await file.exists())) return { allow: {}, problems: [], allowProblems: [] };
   return parseShippedConfig(await file.text());
+}
+
+/** What the allow rows themselves owe the gate: each unreadable row, and each that covers no file. */
+export async function shippedAllowFindings(
+  root: string,
+  config: Pick<ShippedConfig, 'allow' | 'allowProblems'>,
+): Promise<readonly Finding[]> {
+  // The text as written, so each fix names the line to edit.
+  const file = Bun.file(join(root, SHIPPED_GUARD_CONFIG));
+  const text = (await file.exists()) ? await file.text() : '';
+  return [
+    ...allowInvalidFindings(config.allowProblems, text),
+    ...(await allowStaleFindings(root, config.allow, text)),
+  ];
 }
 
 /**

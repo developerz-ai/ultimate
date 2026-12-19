@@ -54,6 +54,7 @@ jobs:
         version: ['31.4.0', '31.15.0', '31.20.0', '31.22.0']
     env:
       VERSION: ${{ matrix.version }}
+      FIXTURE_RELEASE_SUBJECT: ${{ github.event.pull_request.title || github.event.head_commit.message }}
       # The same refusal `scaffold-smoke` holds: a fixture floored on `e2e` with no browser is red.
       E2E_BROWSER_REQUIRED: '1'
     steps:

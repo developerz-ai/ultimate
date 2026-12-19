@@ -38,6 +38,12 @@ export interface SecretComparePin {
  * every row in `data.counts`; no number below is a claim the command cannot check.
  */
 export const SECRET_COMPARE_PINS: Readonly<Record<string, SecretComparePin>> = {
+  'scripts/pr-ready-verdict.ts: pr.state === ?': {
+    // why: plan 101 sweep 1 review — the verdict names a PR that is not OPEN.
+    count: 1,
+    reason:
+      'Reads a pull request’s GitHub `state` (`OPEN`, `CLOSED`, `MERGED`), a public lifecycle value from `gh`, the word the rule reads as an OAuth state.',
+  },
   'packages/admin/src/dev/jobs-state-chart.tsx: run.status === state': {
     // why: re-keyed per site in plan 101 sweep 11; it was counted under the `admin` package row.
     count: 1,

@@ -11,6 +11,7 @@ import { BadFlagError } from './errors';
 import type { ParsedArgs } from './parse';
 import { flagString } from './parse';
 import { isIgnoredTestPath } from './test-ignores';
+import { withoutGitIgnored } from './verify-git-ignored';
 import type { TestType } from './verify-tests';
 import { ownerOf } from './verify-tests';
 
@@ -58,7 +59,15 @@ export async function discoverTests(
     if (type !== undefined && !belongsToType(path, type)) continue;
     files.push({ path, bytes: Bun.file(join(root, path)).size });
   }
-  return files;
+  // Minus what git ignores (`verify-git-ignored.ts`): a scratch copy under `tmp/` is not the suite,
+  // for `x test` and `x verify` alike.
+  const kept = new Set(
+    await withoutGitIgnored(
+      root,
+      files.map((file) => file.path),
+    ),
+  );
+  return kept.size === files.length ? files : files.filter((file) => kept.has(file.path));
 }
 
 // Not localeCompare: its ordering depends on the machine's locale, and the split must not.

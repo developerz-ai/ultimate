@@ -18,7 +18,7 @@ export function MotionToggle(props: MotionToggleProps): JSX.Element {
   const ui = useUi();
   const rt = solid();
   // Moving until the effect reads the page: the server cannot know a stored choice.
-  const [paused, setPaused] = rt.createSignal(false);
+  const [paused, setPaused] = rt.createSignal(false, { ownedWrite: true });
 
   rt.createEffect(
     () => undefined,

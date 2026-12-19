@@ -300,7 +300,7 @@ return out
 /**
  * `SQL_ACK`. `ARGV`: the fence's four, then now (`NOW_OF`), the done row's time to live (0: none),
  * `1` when the job declares `onSettled` — its debt, in `owed` by time (`driver-redis-settle.ts`) —
- * then the body's result as JSON text (`''` for none), kept in the row's `settleResult` with it.
+ * then the body's replay projection as JSON text (`''` for none), kept in `settleResult`.
  */
 export const REDIS_ACK = `
 ${NOW_OF}

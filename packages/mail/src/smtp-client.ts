@@ -80,8 +80,8 @@ const FIXES: Readonly<Partial<Record<SendStage, string>>> = {
   from: 'MAIL_FROM="App <no-reply@yourdomain.test>"   # in .env.production — an address this server is willing to relay for',
   recipient:
     "send(mail, data, { to: ['ada@example.test'], locale })   // the reply above names the address the server refused — correct or drop it",
-  data: 'the reply above says why the body was refused (size, content or policy)',
-  quit: 'nothing to fix: the message was already accepted before the goodbye failed',
+  data: 'send(mail, data, { to, locale })   // after shrinking or correcting the body: the reply above says why it was refused (size, content or policy)',
+  quit: 'x jobs list --json   # nothing to fix: the server accepted the message before the goodbye failed',
 };
 
 const refused = (stage: SendStage, reply: SmtpReply): MailError =>

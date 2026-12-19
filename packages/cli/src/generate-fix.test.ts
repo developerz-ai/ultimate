@@ -16,6 +16,9 @@ import { exec } from './exec';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 
+/** A loadable `app.config.ts` importing nothing: `x g job` reads its queues (`servedJobQueue`). */
+const APP_CONFIG = "export const config = { name: 'x-generate-fix' };\n";
+
 const contextFor = (argv: readonly string[], cwd: string): CommandContext => ({
   args: parseArgs(argv, SPECS),
   cwd,
@@ -36,7 +39,7 @@ describe('unit · x g conflict fix reproduces the invocation, every flag include
   test('x g action publish --feature post, twice, then its printed fix, overwrites the same path', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-generate-fix-'));
     try {
-      await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+      await Bun.write(join(root, 'app.config.ts'), APP_CONFIG);
       // The slice exists: `--feature` writes INTO one and refuses one that is not there.
       await Bun.write(join(root, 'apps/web/app/post/.keep'), '');
       const argv = ['g', 'action', 'publish', '--feature', 'post'];
@@ -70,7 +73,7 @@ describe('unit · x g --feature never invents the slice it names', () => {
   test('X_BOUNDARY_ROUTE_TO_DB, its printed fix: a query in the slice, no entity', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-generate-boundary-fix-'));
     try {
-      await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+      await Bun.write(join(root, 'app.config.ts'), APP_CONFIG);
       await Bun.write(join(root, 'apps/web/app/post/entity.ts'), 'export const posts = {};\n');
       const fix =
         checkImportRules([
@@ -93,7 +96,7 @@ describe('unit · x g --feature never invents the slice it names', () => {
   test('a feature with no directory is X_FEATURE_UNKNOWN, and nothing is written', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-generate-feature-'));
     try {
-      await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+      await Bun.write(join(root, 'app.config.ts'), APP_CONFIG);
       const refused = await generateCommand
         .run(contextFor(['g', 'task', 'nightly', '--feature', 'reports'], root))
         .catch((error: unknown) => error);
@@ -108,7 +111,7 @@ describe('unit · x g --feature never invents the slice it names', () => {
   test('with no --feature, a job writes its own slice and no entity', async () => {
     const root = await mkdtemp(join(tmpdir(), 'x-generate-neutral-'));
     try {
-      await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+      await Bun.write(join(root, 'app.config.ts'), APP_CONFIG);
       const result = await generateCommand.run(contextFor(['g', 'task', 'nightly'], root));
       const files = (result.data as { files: readonly string[] }).files;
       expect(files).toContain('apps/web/app/nightly/tasks/nightly.ts');

@@ -80,6 +80,7 @@ export {
   frozenNow,
   installDeterminism,
   isDeterminismInstalled,
+  realPerformanceNow,
   restoreCapturedDeterminism,
   restoreDeterminism,
   seededRandom,

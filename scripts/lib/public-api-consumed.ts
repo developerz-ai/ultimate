@@ -7,6 +7,8 @@
 export const CONSUMED_ONLY: Readonly<Record<string, string>> = Object.freeze({
   '@ultimat3/entity#Table':
     "why: every Table is entity's tableFor over a Repo (query.ts), reached as database()'s or db's handle; an app's store implements the Repo port (defineDriver), whose new members stay optional (repo.ts), never Table",
+  '@ultimat3/db#PostgresClient':
+    "why: every PostgresClient is postgresClient()'s (client.ts), and no app, the dummy apps and @ultimat3/testing included, builds one — they hold the one postgresClient() returns; what an app may implement is the narrower port it extends (DbClient, ReservableClient, ListeningClient, CopyInClient), never the pool's own handle",
 });
 
 export const isConsumedOnly = (specifier: string, name: string): boolean =>

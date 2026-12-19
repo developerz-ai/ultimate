@@ -412,8 +412,20 @@
  * `download-http.ts` so both share it) on the http barrel.
  * raised 1033 → 1035, measured 1035 (2026-12-07, main merged into next): next's two, `schema/src/error-docs.ts` (the one `errorDocsUrl` builder) and
  * `jobs/src/settle-result.ts` (a completion's result kept with its `onSettled` debt).
+ * raised 1035 → 1042, measured 1042 (2026-12-18, plan 101 sweep 1): +8 real function every role's
+ * barrel carries — on the jobs barrel `withLimiter` (`limiter-spend.ts`, `limiter-held.ts`), the
+ * webhook schemes ×3 (`webhook-schemes.ts`, `webhook-scheme-hmac.ts`, `webhook-scheme-standard.ts`)
+ * and `postgresWebhookLedger` ×2 (`driver-pg-webhook-ledger.ts`, `driver-pg-webhook-sql.ts`); on the
+ * db barrel `pool-worker.ts` (a worker's pool from its job slots). +1 `cli/src/runtime-jobs-retry.ts`,
+ * −2 `runtime-jobs.ts` and `runtime-jobs-share.ts`: the boot now loads only the retry it installs,
+ * and the worker's pool sizing sits behind `startQueue`'s `await import()` (axiom 6).
+ * raised 1042 → 1043, measured 1043 (2026-12-18, #1772): `entity/src/patch-increment.ts`, the atomic
+ * counter step `increment(n)` every update patch is parsed against, on the entity barrel.
+ * raised 1043 → 1044, measured 1044 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts`, the
+ * declaration ceilings split out so `limiter.ts` and `limiter-errors.ts` (whose fix doubles a refused
+ * limit up to them) no longer import each other.
  */
-export const MIGRATE_CEILING = 1035;
+export const MIGRATE_CEILING = 1044;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

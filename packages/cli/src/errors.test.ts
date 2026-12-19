@@ -11,12 +11,15 @@ import {
   BadFlagError,
   BunVersionError,
   FrameworkScriptBuildFailedError,
+  GenerateJsonInvalidError,
   LocalDiskUnsafeError,
   MissingSubcommandError,
+  ScaffoldPathEscapeError,
   UnknownCommandError,
   VerifyFailedError,
 } from './errors';
 import { NoTestFilesError } from './errors-suite';
+import { fixSequenceProblem } from './fix-sequence';
 import { thrownBy } from './thrown-by-fixture';
 
 describe('unit · a fix never starts a whole suite by accident', () => {
@@ -124,5 +127,16 @@ describe('unit · an invocation in a fix is inert word by word', () => {
     expect(new MissingSubcommandError({ command: 'db `id`', known: [] }).fix).toBe(
       "x help db '`id`'",
     );
+  });
+});
+
+describe('unit · a generator-bug fix finds the template first, then runs the test', () => {
+  test('X_SCAFFOLD_PATH_ESCAPE and X_GENERATE_JSON_INVALID never defer the edit to a re-run', () => {
+    const outside = new ScaffoldPathEscapeError({ path: '../a.ts', dir: '/app' }).fix;
+    const json = new GenerateJsonInvalidError({ path: 'packages/i18n/catalogs/en.json' }).fix;
+    for (const fix of [outside, json]) expect(fixSequenceProblem(fix)).toBeUndefined();
+    // Each opens with the search that finds the template to edit, not the test that failed.
+    expect(outside).toStartWith('grep -rnF -- ../a.ts packages/cli/src/templates');
+    expect(json).toStartWith(`grep -rln "merge: 'json'" packages/cli/src/templates`);
   });
 });

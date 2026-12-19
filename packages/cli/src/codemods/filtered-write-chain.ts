@@ -12,7 +12,7 @@ import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod'
  * so blank space between the parts covers a comment, and a call inside a string is never one.
  */
 const CALL =
-  /(?<![\w$])([A-Za-z_$][\w$]*)\s*\??\.\s*([A-Za-z_$][\w$]*)\s*\??\.\s*(updateWhere|deleteWhere)\s*\(/g;
+  /(?<![\w$])([A-Za-z_$][\w$]*(?:\s*\??\.\s*[A-Za-z_$][\w$]*)+?)\s*(\??\.)\s*(updateWhere|deleteWhere)\s*\(/g;
 
 const CHAIN = {
   updateWhere: '.where(filter).updateAll(patch, options)',
@@ -24,10 +24,11 @@ type Verb = keyof typeof CHAIN;
 function notices(source: string, path: string): readonly CodemodSkip[] {
   const lineAt = lineIndex(source);
   return [...maskLiterals(source).matchAll(CALL)].map((match) => {
-    const [, root, table, verb] = match as unknown as [string, string, string, Verb];
+    const [, receiver, operator, verb] = match as unknown as [string, string, string, Verb];
+    const table = receiver.replace(/\s+/g, '');
     return {
       path,
-      reason: `${root}.${table}.${verb}(…) at line ${lineAt(match.index)}: a database() table handle has no ${verb} from 32.0.0 — write ${root}.${table}${CHAIN[verb]}, options only where the call passed them, and guard a filter value that can be undefined (X_WRITE_UNFILTERED); a Repo of your own keeps its ${verb}. A call this list misses is TS2339 in x verify's typecheck`,
+      reason: `${table}${operator}${verb}(…) at line ${lineAt(match.index)}: a database() table handle has no ${verb} from 32.0.0 — write ${table}${operator}${CHAIN[verb].slice(1)}, options only where the call passed them, and guard a filter value that can be undefined (X_WRITE_UNFILTERED); a Repo of your own keeps its ${verb}. A call this list misses is TS2339 in x verify's typecheck`,
     };
   });
 }

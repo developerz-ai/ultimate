@@ -4,6 +4,7 @@
 // `controllerchange` ever fires, and the whole budget went to waiting for nothing.
 
 import { describe, expect, test } from 'bun:test';
+import { realPerformanceNow, withFrozenClock } from './determinism';
 import { runInFakePage } from './e2e-dom-fixture';
 import type { E2eBrowserPage } from './e2e-page';
 import { e2ePage } from './e2e-page';
@@ -44,6 +45,35 @@ describe('unit · waitForServiceWorker hands the first page over', () => {
     await e2ePage({ page: browser, baseUrl: BASE }).waitForServiceWorker();
     expect(browser.visited).toEqual(['https://app.test/banks']);
     expect(browser.evaluated).toHaveLength(2);
+  });
+
+  test('the reload receives the remaining budget when performance.now is pinned', async () => {
+    await withFrozenClock('2026-01-01T00:00:00.000Z', async () => {
+      const browser = recorder(['unclaimed', 'controlled']);
+      const originalPerformanceNow = performance.now;
+      performance.now = () => 1234.5;
+      try {
+        const page: E2eBrowserPage = {
+          ...browser,
+          goto: async (url, options) => {
+            // real-clock: the handover must account for time spent in navigation.
+            await Bun.sleep(100);
+            return browser.goto(url, options);
+          },
+        };
+        await e2ePage({ page, baseUrl: BASE }).waitForServiceWorker({ timeoutMs: 10_000 });
+        expect(browser.visited).toHaveLength(1);
+        expect(browser.evaluated).toHaveLength(2);
+        const budget = browser.evaluated[1]?.match(
+          /setTimeout\(\(\) => resolve\('absent'\), (\d+)\)/,
+        );
+        expect(budget).not.toBeNull();
+        expect(Number(budget?.[1])).toBeLessThanOrEqual(9_950);
+        expect(Number(budget?.[1])).toBeGreaterThanOrEqual(CLAIM_GRACE_MS);
+      } finally {
+        performance.now = originalPerformanceNow;
+      }
+    });
   });
 
   // A navigation to the same URL with a `#fragment` is a SAME-DOCUMENT navigation: the uncontrolled
@@ -135,10 +165,26 @@ describe('unit · the in-page half', () => {
     });
   });
 
+  // The frozen harness clock must not turn a real-time grace into an instantaneous assertion.
   test('an active worker that never claims the page answers unclaimed, after the grace', async () => {
-    const began = performance.now();
-    expect(await run(container({ controller: false }))).toEqual({ state: 'unclaimed' });
-    expect(performance.now() - began).toBeGreaterThanOrEqual(CLAIM_GRACE_MS - 50);
+    await withFrozenClock('2026-01-01T00:00:00.000Z', async () => {
+      const frozen = Date.now();
+      // Pin this clock locally: the harness leaves performance.now live for the many elapsed-time
+      // readers that need it, so this test freezes it for its own body and puts it back in finally.
+      const originalPerformanceNow = performance.now;
+      const frozenPerformanceNow = 1234.5;
+      performance.now = () => frozenPerformanceNow;
+      try {
+        const began = realPerformanceNow();
+        expect(await run(container({ controller: false }))).toEqual({ state: 'unclaimed' });
+        expect(realPerformanceNow() - began).toBeGreaterThanOrEqual(CLAIM_GRACE_MS - 50);
+        // The wait advances real time without moving either of the deterministic clocks.
+        expect(performance.now()).toBe(frozenPerformanceNow);
+        expect(Date.now()).toBe(frozen);
+      } finally {
+        performance.now = originalPerformanceNow;
+      }
+    });
   });
 
   test('no registration ever ready answers absent at the deadline', async () => {

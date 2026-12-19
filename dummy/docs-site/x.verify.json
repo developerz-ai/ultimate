@@ -21,9 +21,6 @@
     "policy",
     "manifest"
   ],
-  "skip": {
-    "roadmap": "a framework-repository step: it checks docs/idea/14-roadmap.md, which only the Ultimate monorepo ships"
-  },
   "strict": true,
   "coverage": {
     "lines": 95,

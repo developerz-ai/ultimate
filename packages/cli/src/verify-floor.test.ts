@@ -455,6 +455,7 @@ describe('strict: every step runs, or carries a written why', () => {
   test('a strict fix runs verbatim: a shipped command first, the edit behind the #', () => {
     const fix = strictUnrunFinding('live', 'r').fix;
     expect(fix.startsWith('x verify --only live --json')).toBe(true);
+    expect(fix).toContain('{ "steps": [], "skip": { "live": "<why>" } }');
     expect(fixProblem(fix)).toBeUndefined();
   });
 

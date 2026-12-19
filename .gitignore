@@ -36,7 +36,9 @@ packages/cli/wiki/
 # Task-master local state
 .*-task-master/
 
-# CodeGraph index
+# ulsp index marker (the index itself lives in the user cache)
+.ulsp/
+# left behind by CodeGraph in older checkouts
 .codegraph/
 
 # Tests / coverage
@@ -116,3 +118,7 @@ docker/.tls/
 docker/.remote-gate.override.yml
 docker/.remote-gate.env
 docker/.remote-gate.list
+
+# scripts/setup.ts writes these per box: shifted ports when fixed test-service ports are occupied.
+docker/gate-services.env
+docker/.local-gate.override.yml

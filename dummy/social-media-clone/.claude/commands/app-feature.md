@@ -4,7 +4,7 @@ description: Ship one feature end to end — understand, build primitive-first, 
 
 Ship the feature described in `$ARGUMENTS`.
 
-1. **Understand.** Ask CodeGraph, not grep, for structure. Read `AGENTS.md` and the feature's
+1. **Understand.** Ask the `ulsp` MCP, not grep, for structure. Read `AGENTS.md` and the feature's
    existing `apps/web/app/<feature>/` if it has one.
 2. **Distrust the paperwork.** Check any plan or doc against the code and `git log` before planning
    off it. Say plainly which claims you falsified.

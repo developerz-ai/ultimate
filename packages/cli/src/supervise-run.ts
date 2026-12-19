@@ -4,11 +4,12 @@
 
 import type { Role } from '@ultimat3/core';
 import { drainDeadlineMs, readinessGraceMs } from '@ultimat3/core';
+import { loadAppConfig } from './app-config-load';
 import { containerBinding, metricsPortFor, portFromEnv } from './serve-env';
 import type { ServeOptions } from './serve-types';
 import type { SuperviseInput, Supervisor, SupervisorView } from './supervise';
 import { supervise } from './supervise';
-import { containerPool } from './supervise-pool';
+import { childPools, containerPool } from './supervise-pool';
 import { childHealthy, startSupervisorProbe } from './supervise-probe';
 
 /** The process seams `supervise()` defaults to the real ones: a test hands in fakes. */
@@ -22,6 +23,7 @@ export async function runSupervised(
   seams: SupervisedSeams = {},
 ): Promise<number> {
   let supervisor: Supervisor | undefined;
+  const config = role === 'worker' ? await loadAppConfig(options.root) : undefined;
   const view: SupervisorView = {
     children: () => supervisor?.view.children() ?? [],
     ready: () => supervisor?.view.ready() ?? false,
@@ -42,7 +44,9 @@ export async function runSupervised(
       role,
       // The role this process resolved, whatever `options.role` overrode: a child re-reads `ROLE`.
       env: { ...options.env, ROLE: role },
-      pool: containerPool(options, role),
+      // A worker's pool from its job slots, a reserve per child, each child sized to its own share.
+      pool: containerPool(options, role, { config, processes: count }),
+      childPools: childPools(options, role, config, count),
       // Until each child reports its own: the framework default, which an app may only raise.
       budgetMs: readinessGraceMs() + drainDeadlineMs(),
       healthy: childHealthy,

@@ -198,6 +198,7 @@ describe('the gate', () => {
     ).toEqual([]);
     await write('apps/web/app/a.ts', 'export const a = 1;\n');
     const cleared = await step?.run({ root, runner: exec });
+    expect(cleared?.ok).toBe(true);
     expect(cleared?.findings?.filter((one) => one.code === 'X_BOUNDARY_DEV_IMPORT') ?? []).toEqual(
       [],
     );

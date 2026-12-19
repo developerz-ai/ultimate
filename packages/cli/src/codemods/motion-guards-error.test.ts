@@ -69,6 +69,7 @@ describe('unit · codemod motion-guards-error', () => {
     const copy = shippedGuardSource('raw-frame-loop') ?? '';
     const edited = `${shippedGuardTest('raw-frame-loop') ?? ''}\ntest('my case', () => {});\n`;
     const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: config({}),
       'guards/raw-frame-loop.ts': copy,
       'guards/raw-frame-loop.test.ts': edited,
     });
@@ -90,6 +91,7 @@ describe('unit · codemod motion-guards-error', () => {
     const shippedTest = shippedGuardTest('raw-frame-loop') ?? '';
     const tsx = "import { rawFrameLoops } from './raw-frame-loop';\ntest('mine', () => {});\n";
     const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: config({}),
       'guards/raw-frame-loop.ts': copy,
       'guards/raw-frame-loop.test.ts': shippedTest,
       'guards/raw-frame-loop.test.tsx': tsx,
@@ -108,6 +110,7 @@ describe('unit · codemod motion-guards-error', () => {
   test('a guard another file imports is kept, and every importer is named', async () => {
     const copy = shippedGuardSource('raw-frame-loop') ?? '';
     const files = {
+      [SHIPPED_GUARD_CONFIG]: config({}),
       'guards/raw-frame-loop.ts': copy,
       'guards/raw-frame-loop.test.ts': shippedGuardTest('raw-frame-loop') ?? '',
       'guards/no-loops.ts': "import { rawFrameLoops } from './raw-frame-loop';\n",
@@ -132,6 +135,7 @@ describe('unit · codemod motion-guards-error', () => {
 
   test('a side-effect, re-export or dynamic import in app source is an importer too', async () => {
     const files = {
+      [SHIPPED_GUARD_CONFIG]: config({}),
       'guards/raw-frame-loop.ts': shippedGuardSource('raw-frame-loop') ?? '',
       'guards/setup.ts': "import './raw-frame-loop';\n",
       'apps/web/lib/frames.ts': "export { rawFrameLoops } from '../../../guards/raw-frame-loop';\n",
@@ -149,6 +153,7 @@ describe('unit · codemod motion-guards-error', () => {
   test('edited tests and importers together are one notice: move both, then one rm', async () => {
     const mine = "import { rawFrameLoops } from './raw-frame-loop';\ntest('mine', () => {});\n";
     const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: config({}),
       'guards/raw-frame-loop.ts': shippedGuardSource('raw-frame-loop') ?? '',
       'guards/raw-frame-loop.test.ts': mine,
       'guards/no-loops.ts': "import { rawFrameLoops } from './raw-frame-loop';\n",
@@ -168,6 +173,7 @@ describe('unit · codemod motion-guards-error', () => {
     const copy = shippedGuardSource('raw-frame-loop') ?? '';
     const mine = "import { rawFrameLoops } from './raw-frame-loop';\ntest('mine', () => {});\n";
     const app = memoryCodemodApp({
+      [SHIPPED_GUARD_CONFIG]: config({}),
       'guards/raw-frame-loop.ts': copy,
       'guards/raw-frame-loop.test.ts': mine,
       'guards/raw-frame-loop.test.tsx': mine,

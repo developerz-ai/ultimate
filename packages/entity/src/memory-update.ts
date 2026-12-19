@@ -7,10 +7,13 @@
 // row by row, so a row refused half way through left the rows before it stored: one call, two
 // answers — a test over the memory driver saw a partial write, and production rolled it back.
 
+import { driverError } from '@ultimat3/db';
 import { narrowRow } from './columns';
+import { INT4_MAX, INT4_MIN } from './columns-scalar';
 import type { EntityCore } from './entity';
 import { assertInvariants, type Invariant } from './invariants';
 import { uniqueIndex, uniqueViolation } from './memory-unique';
+import { incrementedColumns, isIncrement } from './patch-increment';
 import { rowKey } from './row-key';
 import { advanceVersion } from './search-index-version';
 import { assertRowTenant } from './tenancy';
@@ -25,6 +28,35 @@ const defined = (patch: object): object =>
   Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
 
 /**
+ * Each `increment(n)` resolved against the row it lands on — what `"c" = "c" + $n` reads in
+ * Postgres. A sum past int4 is the `22003` Postgres answers, with that state and its code.
+ */
+const resolved = (table: string, row: object, given: object): object => {
+  const columns = incrementedColumns(given);
+  if (columns.length === 0) return given;
+  const stored = row as Readonly<Record<string, unknown>>;
+  const patch = given as Readonly<Record<string, unknown>>;
+  const values: Record<string, unknown> = { ...given };
+  for (const property of columns) {
+    // Own keys only: a property name is the caller's, and `__proto__` must read as absent.
+    const step = Object.hasOwn(patch, property) ? patch[property] : undefined;
+    const current = Object.hasOwn(stored, property) ? stored[property] : undefined;
+    if (!isIncrement(step)) continue;
+    // SQL's `NULL + n` is NULL. A NOT NULL counter never holds one; this mirrors the store anyway.
+    if (typeof current !== 'number') {
+      values[property] = current ?? null;
+      continue;
+    }
+    const next = current + step.by;
+    if (next < INT4_MIN || next > INT4_MAX) {
+      throw driverError(`update ${table}`, { code: '22003', message: 'integer out of range' });
+    }
+    values[property] = next;
+  }
+  return values;
+};
+
+/**
  * The row a patch makes of a stored one: the patch's values over the row's own, narrowed to what
  * the store holds.
  *
@@ -34,7 +66,7 @@ const defined = (patch: object): object =>
  * left to change.
  */
 export const mergedRow = <Row>(entity: EntityCore<Row>, row: Row, patch: object): Row => {
-  const given = defined(patch);
+  const given = resolved(entity.$table, row as object, defined(patch));
   const merged = narrowRow<Row>(entity.$columns, Object.assign({}, row, given));
   // A searchable entity's version moves past the stored one even inside one millisecond.
   const advanced = advanceVersion(entity, row, merged, (property) =>

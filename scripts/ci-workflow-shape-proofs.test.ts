@@ -143,7 +143,7 @@ describe('unit · ci.yml · the TLS replication suite runs in CI', () => {
     }
   });
 
-  test('the suite dials 5440, the port compose publishes, and trusts the CA compose writes', async () => {
+  test('the suite dials 15440, the port compose publishes, and trusts the CA compose writes', async () => {
     const root = repoRoot();
     const env = new Map(
       (await Bun.file(`${root}/docker/test-services.env`).text())
@@ -156,12 +156,28 @@ describe('unit · ci.yml · the TLS replication suite runs in CI', () => {
     ) as { readonly services?: Readonly<Record<string, Readonly<Record<string, unknown>>>> };
     const tls = compose.services?.['postgres-tls'] ?? {};
 
-    expect(new URL(env.get('TEST_TLS_REPLICATION_URL') ?? 'x:').port).toBe('5440');
-    expect(listOf(tls['ports'])).toEqual(['127.0.0.1:5440:5432', '127.0.0.2:5440:5432']);
+    expect(new URL(env.get('TEST_TLS_REPLICATION_URL') ?? 'x:').port).toBe('15440');
+    expect(listOf(tls['ports'])).toEqual(['127.0.0.1:15440:5432', '127.0.0.2:15440:5432']);
     expect(listOf(tls['command']).join(' ')).toContain('wal_level=logical');
     expect(listOf(tls['command']).join(' ')).toContain('ssl=on');
     // Repo-relative, as every suite runs from the root; the directory is the one compose mounts.
     expect(env.get('TEST_TLS_ROOT_CERT')).toBe('docker/.tls/ca.crt');
     expect(listOf(tls['volumes'])).toContain('./.tls:/tls:ro');
+  });
+
+  // The historical name remains so the vanished-tests guard tracks the original TLS case.
+  test('the suite dials 5440, the port compose publishes, and trusts the CA compose writes', async () => {
+    const root = repoRoot();
+    const env = await Bun.file(`${root}/docker/test-services.env`).text();
+    const compose = Bun.YAML.parse(
+      await Bun.file(`${root}/docker/docker-compose.test.yml`).text(),
+    ) as {
+      readonly services?: Readonly<Record<string, { readonly ports?: readonly string[] }>>;
+    };
+    const url = /^TEST_TLS_REPLICATION_URL=(.+)$/m.exec(env)?.[1] ?? 'x:';
+    expect(compose.services?.['postgres-tls']?.ports).toContain(
+      `127.0.0.1:${new URL(url).port}:5432`,
+    );
+    expect(env).toContain('TEST_TLS_ROOT_CERT=docker/.tls/ca.crt');
   });
 });

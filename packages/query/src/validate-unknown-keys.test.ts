@@ -68,6 +68,7 @@ describe('a query input carrying an undeclared key', () => {
     expect(problem.code).toBe('X_INPUT_INVALID');
     expect(problem.issues.map((issue) => issue.path)).toEqual(['limt', 'offset']);
     expect(problem.issues[0]?.message).toContain('"limit"');
+    expect(problem.fix).toContain('remove "limt" in the caller — "limit" is already sent');
   });
 
   test('the fix line names the rename and still prints the schema', async () => {
@@ -144,4 +145,22 @@ describe('a query input carrying an undeclared key', () => {
     expect(failure.fix).not.toContain('rename');
     expect(failure.issues?.[0]?.message).not.toContain('did you mean');
   });
+});
+
+test('an exactly full issue list is complete', () => {
+  const raw = Object.fromEntries(
+    Array.from({ length: MAX_ISSUES }, (_, index) => [`k${index}`, 1]),
+  );
+  const refusal = unknownKeyRefusal(t.object({ limit: t.number.optional() }), raw);
+  expect(refusal.issues).toHaveLength(MAX_ISSUES);
+  expect(refusal.truncated).toBe(false);
+});
+
+test('a clipped object path cannot produce a rename target', () => {
+  const parent = 'p'.repeat(128);
+  const schema = t.object({ [parent]: t.object({ limit: t.number.optional() }) });
+  const refusal = unknownKeyRefusal(schema, { [parent]: { limt: 1 } });
+  expect(refusal.issues[0]?.path).toBe(`${parent}…`);
+  expect(refusal.issues[0]?.message).not.toContain('did you mean');
+  expect(refusal.rename).toBeUndefined();
 });

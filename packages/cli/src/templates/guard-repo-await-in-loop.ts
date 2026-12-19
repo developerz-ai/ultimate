@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// repo-await-in-loop: a repo.ts sends one statement for a set, never one per turn of a loop.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: an \`await\` inside a \`for\`/\`while\`/\`do\` body or a \`.forEach\`/\`.map\` callback is one round
 // trip per element. The statement ledger catches it only on a path a test or \`x exercise\` happens
@@ -196,7 +196,7 @@ export function awaitsInLoops(files: readonly RepoFile[]): readonly Finding[] {
 
 export const guard: Guard = {
   summary: 'a repo.ts sends one statement for a set, never an await per turn of a loop',
-  // REPORT ONLY: findings are warnings on the \`boundaries\` step. Delete this line to enforce it.
+  // REPORT ONLY: warnings on the \`boundaries\` step; a shipped.json "error" row gates it.
   severity: 'warning',
   async check(_root, sources) {
     // The run's ONE read of these files: \`repo-raw-sql\` asks for the same glob, so they share it.

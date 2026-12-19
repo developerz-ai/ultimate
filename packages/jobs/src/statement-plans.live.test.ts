@@ -1,8 +1,8 @@
 // Every framework jobs statement, EXPLAIN ANALYZEd against a seeded queue (tens of thousands of
 // `x_jobs` rows across states, queues and tenants) inside a transaction that is rolled back. A
-// sequential scan of `x_jobs` or `x_outbox`, or any node of either reading past `READ_FLOOR`, fails
-// it: those two grow with what the queue has
-// finished, so a scan of either costs more every day the app runs (182k scans reading 4.55B tuples,
+// sequential scan of `x_jobs`, `x_outbox` or the webhook ledger's tables, or any node of one reading
+// past `READ_FLOOR`, fails it: those grow with what the queue has finished and delivered, so a
+// scan of one costs more every day the app runs (182k scans reading 4.55B tuples,
 // production 2026-11-14, from a statement evicted out of `pg_stat_statements`). The table of cases
 // is held equal to the `export const SQL_*` the package source declares, so no new statement
 // escapes it. Skips unless `TEST_DATABASE_URL`.
@@ -25,8 +25,21 @@ const SRC = import.meta.dir;
 /** The table's SHAPE — names and labels, which the tests are declared by. Bound values come later. */
 const SHAPE = planned(0);
 
-/** The tables a scan of which grows with the queue's history. */
+/**
+ * The install DDL, run once by `beforeAll` and never planned: `SQL_WEBHOOK_LEDGER_TABLES` is spliced
+ * into `SQL_JOBS_TABLE`, so the probe database holds the ledger's tables from the one install point.
+ */
+const DDL: ReadonlySet<string> = new Set(['SQL_JOBS_TABLE', 'SQL_WEBHOOK_LEDGER_TABLES']);
+
+/** The tables a scan of which grows with the queue's history, or its endpoints'. */
 const WATCHED = new Set(Object.keys(SEEDED_FLOOR));
+
+/**
+ * The tables whose every index a framework statement must read. Not the webhook ledger's:
+ * `x_webhook_attempts_endpoint_idx` serves an app's per-endpoint delivery log, which no framework
+ * statement reads.
+ */
+const INDEX_AUDITED: readonly string[] = ['x_jobs', 'x_outbox'];
 
 /**
  * The most rows one scan node may read (produced plus filtered out, over its loops). Every live row
@@ -52,7 +65,7 @@ const declaredStatements = async (): Promise<readonly string[]> => {
       if (match[1] !== undefined) names.push(match[1]);
     }
   }
-  return names.filter((name) => name !== 'SQL_JOBS_TABLE').sort();
+  return names.filter((name) => !DDL.has(name)).sort();
 };
 
 interface ScanNode {
@@ -182,7 +195,7 @@ describe.skipIf(!hasPostgres)('live · postgres · every jobs statement plans wi
 
   for (const [name, statement] of Object.entries(SHAPE)) {
     for (const [index, { label }] of statement.cases.entries()) {
-      test(`${name} · ${label}: no scan of x_jobs or x_outbox past the floor`, async () => {
+      test(`${name} · ${label}: no scan of a watched table past the floor`, async () => {
         const scans = await plan(statement.sql, cases[name]?.cases[index]?.params ?? []);
         const offending = scans
           .filter((scan) => scan.type === 'Seq Scan' || scan.read > READ_FLOOR)
@@ -203,7 +216,7 @@ describe.skipIf(!hasPostgres)('live · postgres · every jobs statement plans wi
   test('every index on x_jobs and x_outbox is read by some statement', async () => {
     const rows = await client.query<{ indexname: string }>({
       text: 'select indexname from pg_indexes where tablename = any($1::text[]) order by indexname',
-      values: [[...WATCHED]],
+      values: [[...INDEX_AUDITED]],
     });
     const unread = rows.map((row) => row.indexname).filter((index) => !read.has(index));
     expect(unread).toEqual([]);

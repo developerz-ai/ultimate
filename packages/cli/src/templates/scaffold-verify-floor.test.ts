@@ -7,6 +7,7 @@ import { planNewApp } from '../cmd-new';
 import { NEW_SHAPES } from '../new-shapes';
 import { belongsToType } from '../test-select';
 import { parseVerifyFloor, VERIFY_FLOOR_FILE } from '../verify-floor';
+import { FRAMEWORK_ONLY_STEPS } from '../verify-framework-only';
 import { VERIFY_STEP_NAMES } from '../verify-step';
 import { readStrict } from '../verify-strict';
 import { SCAFFOLD_AGENTS_MD_MAX_BYTES } from './scaffold-docs';
@@ -37,7 +38,9 @@ describe('unit · x new · the floor names every gate step', () => {
       const { floor, strict } = floorOf(variant.files);
       expect([...floor.problems, ...strict.problems]).toEqual([]);
       const excused = Object.keys(strict.skip ?? {});
-      expect([...floor.steps, ...excused].toSorted()).toEqual([...VERIFY_STEP_NAMES].toSorted());
+      // Every step an app can run: a framework-only one never applies here, so it is in neither.
+      const appSteps = VERIFY_STEP_NAMES.filter((step) => !FRAMEWORK_ONLY_STEPS.includes(step));
+      expect([...floor.steps, ...excused].toSorted()).toEqual([...appSteps].toSorted());
       expect(floor.steps.filter((step) => excused.includes(step))).toEqual([]);
     });
 
@@ -80,9 +83,9 @@ describe('unit · x new · the floor names every gate step', () => {
     }
   });
 
-  test('roadmap is excused everywhere: only the framework repository ships its file', () => {
+  test('roadmap is excused nowhere: it never applies to an app, so there is nothing to excuse', () => {
     for (const variant of variants) {
-      expect(floorOf(variant.files).strict.skip?.['roadmap']).toContain('docs/idea/14-roadmap.md');
+      expect(floorOf(variant.files).strict.skip?.['roadmap']).toBeUndefined();
     }
   });
 });

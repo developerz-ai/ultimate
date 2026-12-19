@@ -153,18 +153,23 @@ export function registerIn(errorsTs: string, path: string, input: NewErrorCode):
     if (codes === undefined) return next;
     return insertBefore(next, codes, '\n] as const;', `  '${input.code}',`) ?? next;
   }
-  // `registerErrorCodes({ … })` flat, or wrapped by Biome once it carries `{ owner: 'framework' }`.
   const literal = /\bregisterErrorCodes\(\s*\{/.exec(errorsTs);
-  const wrapped = literal !== null && /\n/.test(literal[0]);
+  const rest = literal === null ? '' : errorsTs.slice(literal.index + literal[0].length);
+  const closer = /\n([ \t]*)\}(?=\s*(?:\)|,\s*\{\s*owner\s*:))/.exec(rest);
   const registered =
     literal === null
       ? frozenDeclarationIn(errorsTs, input)
-      : insertBefore(
-          errorsTs,
-          literal.index,
-          wrapped ? '\n  },\n  { owner' : '\n});',
-          indented(entry(input.code, `{ title: ${tsString(input.title)} }`), wrapped ? 2 : 0),
-        );
+      : closer === null
+        ? undefined
+        : insertBefore(
+            errorsTs,
+            literal.index + literal[0].length + closer.index,
+            closer[0],
+            indented(
+              entry(input.code, `{ title: ${tsString(input.title)} }`),
+              closer[1]?.length ?? 0,
+            ),
+          );
   if (registered === undefined) throw unknownShape(path, input.code);
   return registered;
 }

@@ -7,7 +7,7 @@
 // package importing it (same-tier packages must not depend on each other).
 
 import type { Clock } from '@ultimat3/core';
-import { logger, readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
+import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
@@ -256,8 +256,9 @@ export async function rotateSession(
   session: AuthSession,
   patch?: { readonly mfaSatisfied?: boolean | undefined },
 ): Promise<IssuedSession> {
-  // S' is minted first so `rotated` is announced while S still stands: a listener that throws (a
-  // push device not moved) leaves S live and S' gone, so the caller retries with what it holds.
+  // S' is minted first so `rotated` is announced while S still stands. A listener that fails to
+  // move a device is logged by the announce, not fatal: undoing a mint here cannot undo a row an
+  // earlier listener already moved, and the caller's S is invalidated by the delete below.
   const issued = await createSession(runtime, {
     userId: session.userId,
     ip: session.ip,
@@ -266,26 +267,15 @@ export async function rotateSession(
     createdAt: session.createdAt,
     absoluteExpiresAt: session.absoluteExpiresAt,
   });
-  const moved = { kind: 'rotated', userId: session.userId, from: session.id } as const;
-  try {
-    // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
-    // a privilege change would orphan it where no sign-out can find it.
-    await announceSessionEvent({ ...moved, to: issued.session.id });
-  } catch (thrown) {
-    // A listener before the one that threw may already have moved its rows to S': moved back, so
-    // S — the session that stays — still owns them. The first failure is the one reported.
-    let undo: unknown;
-    try {
-      await announceSessionEvent({ ...moved, from: issued.session.id, to: session.id });
-    } catch (failed) {
-      undo = failed;
-    }
-    await runtime.store.deleteSession(issued.session.id);
-    if (undo !== undefined) {
-      logger.warn('auth.rotation-undo-failed', { sessionId: session.id, cause: String(undo) });
-    }
-    throw thrown;
-  }
+  // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
+  // a privilege change would orphan it where no sign-out can find it. A listener that fails is
+  // reported by the announce; it cannot hold back the rotation S' has already been minted for.
+  await announceSessionEvent({
+    kind: 'rotated',
+    userId: session.userId,
+    from: session.id,
+    to: issued.session.id,
+  } as const);
   // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
   // answer resurrected a session revoked between verify and rotate, and let two concurrent
   // rotations fork one session into two live ones. The caller whose delete did not land ends its

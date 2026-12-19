@@ -38,6 +38,17 @@ export interface SplitRequest {
   readonly args: ToolArgs;
 }
 
+/**
+ * The envelope as the caller sent it, tenant included: on a tenant-scoped server `tenantStep` strips
+ * `tenant.arg` before any door reads the call, so the value it resolved is said again under it.
+ */
+const withTenant = (
+  args: ToolArgs,
+  arg: string | undefined,
+  tenant: string | undefined,
+): Readonly<Record<string, unknown>> =>
+  arg === undefined || tenant === undefined ? args : { [arg]: tenant, ...args };
+
 export async function splitCall(
   host: MetaHost,
   meta: MetaSurface,
@@ -123,8 +134,9 @@ export async function splitCall(
         resource,
         action,
         params: lifted.params,
-        // Every other top-level argument the caller sent: the dispatcher's declared envelope fields.
-        extra: args,
+        // Every other top-level argument the caller sent: the dispatcher's declared envelope fields,
+        // and the tenant, which `tenantStep` stripped before this door saw the call (#1727).
+        extra: withTenant(args, host.tools.tenantArg, caller.tenant),
       }),
       caller,
     );

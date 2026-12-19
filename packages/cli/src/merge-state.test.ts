@@ -110,7 +110,7 @@ describe('unit · withMergeCauses', () => {
 describe('unit · loadApp over a catalog a merge broke', () => {
   test('names the catalog instead of the module that imported it', async () => {
     catalog('<<<<<<< HEAD\n{}\n');
-    writeFileSync(join(root, 'app.config.ts'), 'export default {};\n');
+    writeFileSync(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
     mkdirSync(join(root, 'apps/web/api'), { recursive: true });
     writeFileSync(
       join(root, 'apps/web/api/uses-catalog.ts'),

@@ -40,7 +40,7 @@ export interface UiProviderProps {
 export function UiProvider(props: UiProviderProps): JSX.Element {
   if (!hasSolidRuntime()) throw providerNeedsRuntimeError();
   const rt = solid();
-  const read = (): UiContextValue => {
+  const read = rt.createMemo((): UiContextValue => {
     const locale = props.locale ?? UI_DEFAULT_LOCALE;
     return {
       theme: props.theme ?? 'light',
@@ -50,7 +50,7 @@ export function UiProvider(props: UiProviderProps): JSX.Element {
       dir: directionOf(locale),
       t: props.t ?? fallbackTranslator(locale),
     };
-  };
+  });
 
   rt.createEffect(
     () => ({ next: read(), stampsTheme: props.theme !== undefined }),
@@ -63,9 +63,27 @@ export function UiProvider(props: UiProviderProps): JSX.Element {
     },
   );
 
-  // A Solid 2 provider reads its value ONCE, so the value is a plain object read once, here: a memo
-  // handed to it was a reactive read the provider never followed (`STRICT_READ_UNTRACKED`).
-  const value = read();
+  // The provider keeps one context object. Consumers track each read through its getters.
+  const value: UiContextValue = {
+    get theme() {
+      return read().theme;
+    },
+    get locale() {
+      return read().locale;
+    },
+    get timeZone() {
+      return read().timeZone;
+    },
+    get currency() {
+      return read().currency;
+    },
+    get dir() {
+      return read().dir;
+    },
+    get t() {
+      return read().t;
+    },
+  };
   const Ctx = uiContext();
   return <Ctx value={value}>{props.children}</Ctx>;
 }

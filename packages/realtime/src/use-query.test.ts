@@ -7,8 +7,9 @@ import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { isUltimateError, type Row } from '@ultimat3/core';
 import { rescope, sessionIsLost } from '@ultimat3/core/page';
 import { makeCursor } from './cursor';
-import { flush, liveFeed, pageHarness, querySid, resetPage } from './hooks-fixture';
+import { flush, liveFeed, pageHarness, querySid, resetPage, signal } from './hooks-fixture';
 import { pollEvery } from './query-poll';
+import { installRealtime } from './reactivity';
 import { PROTOCOL_VERSION } from './sync-protocol';
 import { useQuery } from './use-query';
 
@@ -228,6 +229,43 @@ describe('useQuery — a live read', () => {
 });
 
 describe('useQuery — paged', () => {
+  test('refetch notifies readers when it clears a cursor after a failed more()', async () => {
+    pageHarness();
+    let updates = 0;
+    installRealtime({
+      signal(initial) {
+        const [read, write] = signal(initial);
+        return [
+          read,
+          (value) => {
+            write(value);
+            updates += 1;
+          },
+        ];
+      },
+    });
+    answering(
+      { rows: [{ id: 'p1' }], nextCursor: 'c1', hasMore: true },
+      { rows: [{ id: 'p1' }], nextCursor: null, hasMore: false },
+    );
+    const successful = globalThis.fetch;
+    const posts = useQuery({ name: 'listPosts', entity: 'posts' }, null, { first: 1 });
+    await flush();
+    globalThis.fetch = Object.assign(() => Promise.reject(new TypeError('network unavailable')), {
+      preconnect: successful.preconnect,
+    });
+    posts.more();
+    await flush();
+    expect(posts().status).toBe('failed');
+    expect(posts.hasMore()).toBe(true);
+    const beforeReset = updates;
+    globalThis.fetch = successful;
+    const pending = posts.refetch();
+    expect(updates).toBe(beforeReset + 1);
+    expect(posts.hasMore()).toBe(false);
+    await pending;
+  });
+
   test('first page, then more() appends from the server cursor; hasMore follows the answer', async () => {
     pageHarness();
     const urls = answering(

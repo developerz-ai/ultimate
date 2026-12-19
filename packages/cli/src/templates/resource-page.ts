@@ -46,6 +46,10 @@ import { LINE_WIDTH, wrapImport } from './wrap';
  */
 export const RESOURCE_PAGE_BUDGET = '92kb';
 export const RESOURCE_PAGE_MEASURED = '90,797 B';
+export const RESOURCE_PAGE_BUDGET_BLOCK = `  // measured: ${RESOURCE_PAGE_MEASURED} (\`x build --target static\`, Bun 1.4.4) — the form island and the
+  // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.
+  // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
+  budget: { js: '${RESOURCE_PAGE_BUDGET}' },`;
 
 /** How the page reaches a string — the same rule `route.ts` states, for the same issue (#249). */
 const catalogImport = (module: string | undefined): string =>
@@ -208,10 +212,7 @@ export const config = defineRoute({
   // An org's rows are not public: a route with no policy registers \`auth: 'public'\` and its
   // response carries no \`vary: cookie\`. Which ORG is the query's decision, on every read.
   policy: { permission: '${feature.kebab}:read' satisfies KnownPermission },
-  // measured: ${RESOURCE_PAGE_MEASURED} (\`x build --target static\`, Bun 1.4.4) — the form island and the
-  // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.
-  // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
-  budget: { js: '${RESOURCE_PAGE_BUDGET}' },
+${RESOURCE_PAGE_BUDGET_BLOCK}
   meta: ({ t }) => ({
     title: t('${titleKey(path)}'),
     description: t('${titleKey(path).replace('.title', '.description')}'),

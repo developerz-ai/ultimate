@@ -79,7 +79,7 @@ describe('NatsTransport, once the library has given up on a connection', () => {
     expect(transport.connected).toBe(true);
     const listener = bus.broker.client();
     const seen: string[] = [];
-    listener.subscribe('x.change.>', (message) =>
+    listener.subscribe('x.app.>', (message) =>
       seen.push(new TextDecoder().decode(message.payload)),
     );
     await transport.publish('x.change.posts', 'after');

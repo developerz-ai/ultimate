@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// undefined-style-class: a class a component asks its stylesheet for is a class the sheet compiles.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Read from the COMPILED sheet, so a class a mixin generates or \`&-suffix\` nests is one, and a
 // class inside \`:global()\` is not. A computed member (\`styles[name]\`) is out of scope: its key is

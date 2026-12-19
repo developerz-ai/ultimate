@@ -142,7 +142,9 @@ export const config = defineRoute({
   // measured: 158,700 B (2026-12-08; x build --target static; was 134,874) — why: Solid 2
   // (solid-js + @solidjs/web 2.0.5): its runtime and compiled islands, +23,826 B here. A
   // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 132kb → 155.5kb.
-  budget: { js: '155.5kb' },
+  // measured: 159,300 B (2026-12-09; bunx x build --target static; +600 B) — why: Solid 2
+  // review fixes for function-valued list items and reactive UI context. Raised 155.5kb → 156kb.
+  budget: { js: '156kb' },
   load: () => memberQueries.orgPosts({ orgId: useActor().orgId }),
   meta: ({ t }) => ({ title: t('app.board.metaTitle'), robots: { index: false } }),
 });

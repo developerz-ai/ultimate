@@ -1,7 +1,7 @@
 // What the boot reads of `jobs.*` off the app's own `app.config.ts`: the queues a `worker` serves
 // and the per-CONTAINER slots each gets (a supervised child's share: `runtime-jobs-share.ts`),
-// `WORKER_QUEUES` off the Deployment's env (issues #673, #676), and the retry of a job that
-// declares none (`jobs.maxAttempts` / `jobs.backoff`), installed for every role.
+// and `WORKER_QUEUES` off the Deployment's env (issues #673, #676). The retry of a job that declares
+// none is every role's: `runtime-jobs-retry.ts`.
 
 import type { AppConfig, JobsConcurrency, SupervisedChild } from '@ultimat3/core';
 import {
@@ -11,9 +11,15 @@ import {
   supervisedChild,
   UltimateError,
 } from '@ultimat3/core';
+import { poolMaxFromEnv } from '@ultimat3/db';
 import { DEFAULT_QUEUE, registeredJobs, type WorkerOptions } from '@ultimat3/jobs';
-import { installDefaultRetry, resetDefaultRetry } from '@ultimat3/jobs/adapter';
 import type { Env } from './runtime-bindings';
+import {
+  growWorkerPool,
+  installedPoolMax,
+  recheckWorkerPool,
+  servedSlots,
+} from './runtime-jobs-pool';
 import { childWorkerShare } from './runtime-jobs-share';
 
 /** The env key a worker Deployment names its queues with: `WORKER_QUEUES=banks,banks-long`. */
@@ -39,6 +45,17 @@ export interface WorkerConfig {
   readonly visibilityTimeoutMs: number | undefined;
   /** `ULTIMATE_CHILD`, read once: absent when this process is the container's only one. */
   readonly child?: SupervisedChild | undefined;
+  /**
+   * The slots the boot sized this worker's pool for (`ROLE=worker` only; `x dev` runs every role on
+   * one pool): read here, before the app loads, as `startDb` reads them. The start re-judges the
+   * pool only when its served slots outgrew these (`recheckWorkerPool`).
+   */
+  readonly sizedSlots?: number | undefined;
+  /**
+   * `true` when the framework chose the pool — `DATABASE_POOL_MAX` unset and no supervisor, whose
+   * children are handed one — so the start GROWS it to fit (`growWorkerPool`) instead of warning.
+   */
+  readonly poolDerived?: boolean | undefined;
 }
 
 /** A root with no `app.config.ts`: no queue of its own, and the worker's own timings. */
@@ -71,18 +88,8 @@ export function workerQueuesFromEnv(env: Env): readonly string[] | undefined {
 }
 
 /**
- * `jobs.maxAttempts` and `jobs.backoff`, installed as the retry of a job that declares none. In
- * EVERY role, never the worker alone: the process that enqueues stamps the row's `max_attempts`
- * from the policy the worker retries by. No config is the framework's own default again.
- */
-export function installJobsRetry(config: AppConfig | undefined): void {
-  if (config === undefined) resetDefaultRetry();
-  else installDefaultRetry({ attempts: config.jobs.maxAttempts, backoff: config.jobs.backoff });
-}
-
-/**
  * What the boot reads of `jobs.*` for the worker, once. It installs nothing: the default retry is
- * every role's, so the boot calls `installJobsRetry` itself (`startQueue`, `runtime-queue.ts`).
+ * every role's, so the boot calls `installJobsRetry` itself (`runtime-jobs-retry.ts`, `startQueue`).
  */
 export function workerConfigOf(config: AppConfig | undefined, env: Env = {}): WorkerConfig {
   const fromEnv = workerQueuesFromEnv(env);
@@ -99,7 +106,10 @@ export function workerConfigOf(config: AppConfig | undefined, env: Env = {}): Wo
         };
   const child = supervisedChild(env);
   const read = child === undefined ? base : { ...base, child };
-  return fromEnv === undefined ? read : { ...read, queues: fromEnv, exact: true };
+  const worker = fromEnv === undefined ? read : { ...read, queues: fromEnv, exact: true };
+  if (env['ROLE'] !== 'worker') return worker;
+  const poolDerived = child === undefined && poolMaxFromEnv(env).max === undefined;
+  return { ...worker, sizedSlots: servedSlots(worker), poolDerived };
 }
 
 /**
@@ -201,6 +211,13 @@ export function workerOptionsFor(config: WorkerConfig | undefined): WorkerConfig
           maxInFlight: config?.maxInFlight,
           child,
         });
+  // Now every job the app registered is counted: a pool the boot sized short for them is said once.
+  // The CONTAINER's options and the child apart, so a child's fix names the container's total.
+  if (config?.sizedSlots !== undefined) {
+    const served = { queues, concurrency: config.concurrency, maxInFlight: config.maxInFlight };
+    if (config.poolDerived === true) growWorkerPool(served, config.sizedSlots);
+    else recheckWorkerPool(served, config.sizedSlots, installedPoolMax(), undefined, child);
+  }
   return {
     ...(queues === undefined ? {} : { queues }),
     ...(concurrency === undefined ? {} : { concurrency }),

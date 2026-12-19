@@ -34,6 +34,7 @@ import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import type { Api } from '../../api';
@@ -272,6 +273,7 @@ export function mount(el: HTMLElement, props: SettingsProps): () => void {
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   });
   // Returned: the router calls it when it swaps this page out, so every effect this island
   // registered — a socket read, a page-wide hotkey — ends with the page that drew it.

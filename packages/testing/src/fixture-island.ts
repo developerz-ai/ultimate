@@ -137,9 +137,8 @@ export interface MountedIsland extends Disposable {
   /** Whether any live `ResizeObserver` is watching the element — `false` once it disconnected. */
   observing(target: string | FakeElement | null | undefined): boolean;
   /**
-   * The microtask checkpoint `fire`, `resize` and `scroll` already take: Solid lands a write on a
-   * microtask, so a write the test caused some other way (a timer, a hook the island exposed) is
-   * on the page only after this — or after any `await`.
+   * Drain intercepted `queueMicrotask` callbacks, as `fire`, `resize` and `scroll` do.
+   * Await Promise-based work on the native queue.
    */
   flush(): void;
 }
@@ -230,14 +229,21 @@ async function shippedCode(
   file: string,
   shipped: Promise<IslandBundleLike>,
   mounted: IslandBundleLike,
-  chunk: IslandChunkLike,
+  root: string,
   covered: boolean,
 ): Promise<string> {
   const bundle = await shipped;
   // Only a coverage build's reuse is a wrong number; a builder that ignored `development` handed
   // back the production build both times, which is what ships.
   if (bundle === mounted && covered) throw new IslandBuildReusedError({ file });
-  return bundle.chunks.find((each) => each.file === file)?.code ?? chunk.code;
+  const chunk = bundle.chunks.find((each) => each.file === file);
+  if (chunk === undefined)
+    throw islandNotBuilt(
+      file,
+      root,
+      bundle.chunks.map((each) => each.file),
+    );
+  return chunk.code;
 }
 
 export async function mountIsland(options: MountIslandOptions): Promise<MountedIsland> {
@@ -287,13 +293,13 @@ export async function mountIsland(options: MountIslandOptions): Promise<MountedI
     options.file,
     shippedBuild,
     bundle,
-    chunk,
+    options.root,
     coverage !== undefined,
   );
 
   const { documentElement, globals, resizeObservers } = createIslandDocument();
-  // Solid 2 lands a write on a microtask; a browser drains them as each listener returns, so every
-  // driver below takes that checkpoint before it answers (`island-microtasks.ts`).
+  // Solid 2 lands a write on queueMicrotask. The synchronous drivers drain intercepted callbacks
+  // before they answer; Promise reactions stay on the native queue.
   const microtasks = microtaskCheckpoint();
   const restore = installGlobals({
     ...globals,

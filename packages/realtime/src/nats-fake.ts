@@ -69,7 +69,7 @@ interface StreamRecord {
 interface BrokerPort {
   readonly version: string;
   up(): boolean;
-  publish(subject: string, payload: Uint8Array): void;
+  publish(subject: string, payload: Uint8Array, headers: NatsHeaders | undefined): void;
   request(subject: string, payload: Uint8Array, headers: NatsHeaders | undefined): NatsMessage;
   requestMany(
     subject: string,
@@ -148,11 +148,11 @@ class FakeNatsClient implements NatsClient {
     return !this.#closed && !this.#dropped;
   }
 
-  publish(subject: string, payload: Uint8Array): void {
+  publish(subject: string, payload: Uint8Array, headers?: NatsHeaders): void {
     this.#assertOpen();
     // A publish into a dropped connection is lost, exactly as a real disconnect loses it.
     if (this.#dropped) return;
-    this.#broker.publish(subject, payload);
+    this.#broker.publish(subject, payload, headers);
   }
 
   subscribe(subject: string, handler: NatsMessageHandler): NatsSubscription {
@@ -215,7 +215,7 @@ class FakeNatsClient implements NatsClient {
   markDropped(error: unknown): void {
     if (this.#closed || this.#dropped) return;
     this.#dropped = true;
-    this.#options.onError?.(error);
+    (this.#options.onDisconnect ?? this.#options.onError)?.(error);
   }
 
   markRestored(): void {
@@ -309,7 +309,7 @@ export class FakeNatsBroker {
     return {
       version: this.#version,
       up: () => this.#up,
-      publish: (subject, payload) => this.#publish(subject, payload),
+      publish: (subject, payload, headers) => this.#publish(subject, payload, headers),
       request: (subject, payload, headers) => this.#request(subject, payload, headers),
       requestMany: (subject, payload, until) => this.#requestMany(subject, payload, until),
       release: (client) => {
@@ -318,8 +318,8 @@ export class FakeNatsBroker {
     };
   }
 
-  #publish(subject: string, payload: Uint8Array): void {
-    const delivered = message(subject, payload, STATUS_OK, new Map());
+  #publish(subject: string, payload: Uint8Array, headers: NatsHeaders | undefined): void {
+    const delivered = message(subject, payload, STATUS_OK, lowercased(headers));
     for (const client of [...this.#clients]) {
       if (client.closed) continue;
       client.deliver(delivered);

@@ -109,6 +109,14 @@ export function subscribed(name: InstrumentName): boolean {
 }
 
 /**
+ * Whether a handler of `name` is running now, so an event of that name raised here would be
+ * dropped (see `instrument`): the emitter that must be heard defers it until the dispatch unwinds.
+ */
+export function isDispatching(name: InstrumentName): boolean {
+  return dispatching.has(name);
+}
+
+/**
  * Publish one event. Fired for EVERY occurrence — before, and regardless of, trace sampling — so a
  * subscriber counting statements or decisions sees unsampled traffic too.
  *

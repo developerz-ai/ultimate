@@ -55,25 +55,23 @@ const componentOf = (exported: readonly string[]): string | undefined => {
  * throws on a page that passed every gate. Naming the exports it DOES have is what separates a
  * renamed export from a file that exports only its component.
  *
- * The paste is built from THOSE exports rather than from a sketch. It read
- * `render(() => <Island {...props} />, el)` with `props: Props` until 2026-08-21, and none of
- * `Island`, `Props` or `render` exists in the file the reader was told to paste it into — three
- * compile errors handed out as the remedy for one. Two of them the error already knew the answer
- * to, from its own cause; the third is an import, so the import is in the line.
+ * The example stays literal so an export name or path cannot become code in the suggested edit.
+ * The cause identifies the candidate component for the app to bind to the placeholder.
  */
 export class IslandMountMissingError extends UltimateError {
   constructor(input: { file: string; exported: readonly string[] }) {
-    const file = renderFixLiteral(input.file, ISLAND_PLACEHOLDER);
     const component = componentOf(input.exported);
+    const exports =
+      input.exported.length === 0 ? 'nothing' : input.exported.map(renderCauseValue).join(', ');
+    const suggestion =
+      component === undefined ? '' : ` (suggested component: ${renderCauseValue(component)})`;
     super({
       code: 'X_TEST_ISLAND_NO_MOUNT',
-      cause: `the chunk built from ${renderCauseValue(input.file)} exports ${
-        input.exported.length === 0 ? 'nothing' : input.exported.join(', ')
-      } — the hydration runtime calls m.mount(el, props)`,
+      cause: `the chunk built from ${renderCauseValue(input.file)} exports ${exports}${suggestion} — the hydration runtime calls m.mount(el, props)`,
       fix:
         component === undefined
-          ? `${file} exports nothing a mount could render — x g island <name> --at apps/web/site writes an island whose mount() is already there, and its shape is the one to copy`
-          : `import { mountOver } from '@ultimat3/render/client'; import { render } from '@solidjs/web'; export function mount(el: HTMLElement, props: Parameters<typeof ${component}>[0]): () => void { return mountOver(el, (root) => render(() => <${component} {...props} />, root)); }   // add to ${file}`,
+          ? 'x g island <name> --at apps/web/site   # copy its mount export into the island named above'
+          : "import { mountOver } from '@ultimat3/render/client'; import { render } from '@solidjs/web'; export function mount(el: HTMLElement, props: Parameters<typeof IslandComponent>[0]): () => void { return mountOver(el, (root) => render(() => <IslandComponent {...props} />, root)); }   // bind IslandComponent to the suggested component in the island named above",
     });
   }
 }

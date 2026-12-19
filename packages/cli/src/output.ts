@@ -102,6 +102,11 @@ export interface StepResult {
    * part so `x verify merge` judges a skip as the run that made it saw its database.
    */
   readonly services?: TestServicesState;
+  /**
+   * `boundaries` only: the guard findings `guards/shipped.json`'s allow rows excused, 0 included —
+   * an exception is a decision, and a count that moves is how a reviewer sees it moved.
+   */
+  readonly allowed?: number;
 }
 
 // `@ultimat3/schema`'s one declaration, re-exported for this package's callers — never restated.
@@ -272,6 +277,10 @@ const width = (step: StepResult): string => {
   return `  ${step.workers === 1 ? msg('cli.verify.serial') : msg('cli.verify.workers', { workers: step.workers })}`;
 };
 
+/** `boundaries`' allow count, 0 included: said on the terminal line as `--json` carries it. */
+const allowed = (step: StepResult): string =>
+  step.allowed === undefined ? '' : `  ${msg('cli.verify.allowed', { count: step.allowed })}`;
+
 /**
  * Why a step is a dash, when the step itself can say. `- roadmap` is "there is nothing here to
  * check"; a step that spawned a suite and executed none of it is a different state, which is what
@@ -299,7 +308,7 @@ export function renderHuman(
   const out: string[] = [];
   for (const step of result.steps ?? []) {
     out.push(
-      `  ${mark(step)} ${step.name.padEnd(18)} ${step.durationMs}ms${width(step)}${why(step)}`,
+      `  ${mark(step)} ${step.name.padEnd(18)} ${step.durationMs}ms${width(step)}${allowed(step)}${why(step)}`,
     );
     for (const finding of findingsForReader(step.findings, reader)) {
       out.push(renderFinding({ ...finding, cause: causeWithCount(finding) }, '      '));
@@ -375,6 +384,7 @@ export function renderJson(
     ...(step.tests === undefined ? {} : { tests: step.tests }),
     // What a `live` step's database was: `x verify merge` reads it from the part to judge skips.
     ...(step.services === undefined ? {} : { services: step.services }),
+    ...(step.allowed === undefined ? {} : { allowed: step.allowed }),
     // A FAILED step carries its captured stdout, exactly as the human renderer prints it. CI runs
     // `--json`, and without this the log said only "one or more unit tests failed" with a generic
     // fix line — the failing test's name and its assertion diff existed and were thrown away, so

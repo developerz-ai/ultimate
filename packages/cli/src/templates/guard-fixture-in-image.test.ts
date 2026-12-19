@@ -1,0 +1,79 @@
+// The `fixture-in-image` guard as `x new` emits it, run through the gate's own seam: a shipped file
+// importing a devDependency or a test file is reported at its line, REPORT ONLY; a dropped file,
+// a type import and an app with no image are not.
+
+import { describe, expect, test } from 'bun:test';
+import { shippedGuardReport } from './shipped-guard-fixture';
+
+const IMAGE = {
+  'docker/Dockerfile.dockerignore': '**/*.test.ts\ndocs\n',
+  'package.json': JSON.stringify({
+    devDependencies: { '@ultimat3/testing': '*', typescript: '*' },
+    dependencies: { '@ultimat3/core': '*' },
+  }),
+};
+
+describe('unit · shipped guard · fixture-in-image', () => {
+  test('a shipped value import of a devDependency or a test file is X_FIXTURE_IN_IMAGE, a warning', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      ...IMAGE,
+      'packages/db/src/seed.ts':
+        "import { a } from './a';\nimport { expect } from '@ultimat3/testing';\n",
+      'apps/web/app/x.ts': "export { helper } from './helper.test';\n",
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.warnings.map((finding) => [finding.code, finding.at])).toEqual([
+      ['X_FIXTURE_IN_IMAGE', 'apps/web/app/x.ts:1'],
+      ['X_FIXTURE_IN_IMAGE', 'packages/db/src/seed.ts:2'],
+    ]);
+    expect(report.warnings[0]?.fix).toContain('docker/Dockerfile.dockerignore');
+  });
+
+  test('a dropped file, a tool input, a type import and a dependency are silent', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      ...IMAGE,
+      'apps/web/app/a.test.ts': "import { expect } from '@ultimat3/testing';\n",
+      'apps/web/app/b.ts': "import type { States } from '@ultimat3/testing';\n",
+      'apps/web/app/c.ts': "import { defineError } from '@ultimat3/core/page';\n",
+      'apps/web/app/d.island.states.ts':
+        "import { defineIslandStates } from '@ultimat3/testing';\n",
+      'apps/web/exercise.ts': "import { defineExercise } from '@ultimat3/testing';\n",
+    });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+
+  test('a file under a directory a wildcard pattern drops is not in the image', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      ...IMAGE,
+      'docker/Dockerfile.dockerignore': '**/__fixtures__\napps/web/legacy/*\n',
+      'apps/web/app/__fixtures__/data.ts': "import { expect } from '@ultimat3/testing';\n",
+      'apps/web/legacy/old/page.ts': "import { expect } from '@ultimat3/testing';\n",
+    });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+
+  test('an app that builds no image has nothing to guard', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      'package.json': IMAGE['package.json'],
+      'packages/db/src/seed.ts': "import { expect } from '@ultimat3/testing';\n",
+    });
+    expect([...report.findings, ...report.warnings]).toEqual([]);
+  });
+
+  test('the last matching dockerignore rule decides, and a shipped test file is in the image', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      ...IMAGE,
+      'docker/Dockerfile.dockerignore':
+        '**/*.test.ts\napps/web/fixtures\n!apps/web/fixtures/keep.ts\n',
+      // Re-included: it ships, so its import of a devDependency is the image's.
+      'apps/web/fixtures/keep.ts': "import { expect } from '@ultimat3/testing';\n",
+      'apps/web/fixtures/drop.ts': "import { expect } from '@ultimat3/testing';\n",
+      // `*.spec.ts` is not dropped here: the file ships and the import resolves in the image.
+      'apps/web/app/a.ts': "import { helper } from './helper.spec';\n",
+      'apps/web/app/helper.spec.ts': 'export const helper = 1;\n',
+      // A type import after a value statement is still a type import.
+      'apps/web/app/b.ts': "export const n = 1\nimport type { T } from './t.test';\n",
+    });
+    expect(report.warnings.map((finding) => finding.at)).toEqual(['apps/web/fixtures/keep.ts:1']);
+  });
+});

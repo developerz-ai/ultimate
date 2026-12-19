@@ -18,10 +18,8 @@ import {
 import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
 import { FakeElement, installFakeDom, keydown } from '../fake-dom-fixture';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
-import { COMBOBOX_LIMIT } from './combobox-filter';
 import { SearchableSelect } from './SearchableSelect';
 import type { SearchableOption } from './searchable-select-view';
-import { checkOptions, searchableView } from './searchable-select-view';
 
 const ZONES: readonly SearchableOption[] = [
   { value: 'Europe/Berlin', label: 'Berlin', group: 'Europe' },
@@ -76,7 +74,7 @@ describe('SearchableSelect, server render', () => {
 describe('SearchableSelect under a real Solid runtime', () => {
   let solid: Solid;
   beforeAll(async () => {
-    solid = await browserSolid();
+    solid = await browserSolid('development');
   });
   afterEach(clearSolidRuntime);
 
@@ -101,24 +99,26 @@ describe('SearchableSelect under a real Solid runtime', () => {
     const dom = installFakeDom(new FakeElement('div'));
     if (focusSelect) dom.document.activeElement = selectElement;
     let output: unknown;
+    let owner: ReturnType<Solid['getOwner']> = null;
     let dispose = (): void => {};
     try {
       solid.createRoot((done) => {
         dispose = done;
+        owner = solid.getOwner();
         output = SearchableSelect(props as never);
         // The ref the first render hands out is the select's — attached before the effect runs.
         attachRef(one(byTag(nodesOf(output), 'select'), '<select>'), selectElement);
       });
-      // Solid 2 runs the swap's effect at the flush after the build — with the page still there.
-      solid.flush();
+      // Island bootstrap flushes under its render owner, with the page still there.
+      solid.runWithOwner(owner, solid.flush);
     } finally {
       dom.restore();
     }
-    const nodes = (): RenderNode[] => nodesOf(output);
+    const nodes = (): RenderNode[] => solid.runWithOwner(owner, () => nodesOf(output));
     const combobox = (): RenderNode =>
       one(withAttr(nodes(), 'role', 'combobox'), 'role="combobox"');
     // The field's ref, as Solid would hand it once the swap rendered it.
-    attachRef(one(withAttr(nodesOf(output), 'role', 'combobox'), 'role="combobox"'), field);
+    attachRef(combobox(), field);
     return { nodes, combobox, field, focused, form, validity, dispose: () => dispose() };
   };
 
@@ -160,6 +160,26 @@ describe('SearchableSelect under a real Solid runtime', () => {
     expect(view.combobox().props['value']).toBe('Zürich');
     expect(view.combobox().props['aria-expanded']).toBe('false');
     expect(posted(view.nodes())).toEqual([['tz', 'Europe/Zurich']]);
+    view.dispose();
+  });
+
+  test('changing an option label reranks the existing query without replacing options', () => {
+    const [label, setLabel] = solid.createSignal('Zurich');
+    const options = [
+      {
+        value: 'ch',
+        get label() {
+          return label();
+        },
+      },
+    ];
+    const view = mount({ name: 'tz', options });
+    act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
+    expect(withAttr(view.nodes(), 'role', 'option')).toHaveLength(1);
+
+    setLabel('Bern');
+    solid.flush();
+    expect(withAttr(view.nodes(), 'role', 'option')).toHaveLength(0);
     view.dispose();
   });
 
@@ -264,20 +284,15 @@ describe('SearchableSelect under a real Solid runtime', () => {
     return { options, reads };
   };
 
-  test('one keystroke is one pass over the options, however often the view is read', () => {
+  test('keystrokes reuse the reactive option snapshot for ranking', () => {
     const { options, reads } = counted();
-    checkOptions(options, []);
-    searchableView(options, 'zur', COMBOBOX_LIMIT);
-    const pass = reads.group;
-    expect(pass).toBeGreaterThan(0);
-
     const view = mount({ name: 'tz', options });
+    expect(reads.group).toBeGreaterThan(0);
+
     reads.group = 0;
     act(view.combobox(), 'onInput', { currentTarget: { value: 'zur' } });
-    // The re-render reads the view for the rows, the status text and its class; the keys read it
-    // for the active row. Unmemoised, each of those was its own O(n) pass.
     view.nodes();
-    expect(reads.group).toBe(pass);
+    expect(reads.group).toBe(0);
 
     reads.group = 0;
     act(view.combobox(), 'onKeyDown', keydown('ArrowDown'));

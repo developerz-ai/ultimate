@@ -3,6 +3,7 @@
 // one found by port or by name, so agents sharing a box cannot end each other's servers.
 
 import { drainDeadlineMs, renderThrowable, stringField, UltimateError } from '@ultimat3/core';
+import { realPerformanceNow } from '@ultimat3/testing';
 import { parseDuration } from '@ultimat3/time';
 import { requireAppRoot } from './app-root';
 import { stopSpec } from './cmd-stop-spec';
@@ -120,9 +121,9 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
     return { stopped: false, stale: true };
   }
   const windows = (input.platform ?? process.platform) === 'win32';
-  const started = performance.now();
+  const started = realPerformanceNow();
   signal(lock.pid, input.kill ?? ((pid: number) => process.kill(pid, 'SIGTERM')));
-  const waited = (): number => Math.round(performance.now() - started);
+  const waited = (): number => Math.round(realPerformanceNow() - started);
   // The drain removes the lock BEFORE it stops the server (`cmd-dev.ts`), so a pid that is gone
   // is a lock already cleared — unless no drain ran, which the clear below finishes.
   while (alive(lock.pid)) {

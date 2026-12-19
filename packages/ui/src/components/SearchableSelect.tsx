@@ -74,9 +74,10 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   const base = props.id ?? useId('searchable-select');
   const listId = `${base}-list`;
   const statusId = `${base}-status`;
-  const initial = valuesOf(props);
-  const [mounted, setMounted] = rt.createSignal(false);
-  const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial);
+  // The seed, read once on purpose: the effect below follows `value` from here on.
+  const initial = rt.untrack(() => valuesOf(props));
+  const [mounted, setMounted] = rt.createSignal(false, { ownedWrite: true });
+  const [chosen, setChosen] = rt.createSignal<readonly string[]>(initial, { ownedWrite: true });
   // `null` is "not typing": the field shows the chosen label. Free text lives only here.
   const [query, setQuery] = rt.createSignal<string | null>(null);
   const [open, setOpen] = rt.createSignal(false);
@@ -97,18 +98,29 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   // A keystroke's handler asks for the view its new query WILL draw (Solid 2 lands the write at the
   // next flush), and the memo then asks for the same one: the last answer is kept, so it is one
   // O(n) pass per keystroke, not two.
+  // Observe option properties even when a caller keeps the same array, such as translated labels.
+  const rankedOptions = rt.createMemo(() =>
+    props.options.map(({ value, label, group, disabled, description, keywords }) => ({
+      value,
+      label,
+      group,
+      disabled,
+      description,
+      keywords: keywords === undefined ? undefined : [...keywords],
+    })),
+  );
   let last: { options: unknown; text: string; limit: number; view: SearchableView } | undefined;
   const viewAt = (query: string | null): SearchableView => {
     const limit = finiteCount('SearchableSelect', 'limit', props.limit ?? COMBOBOX_LIMIT, 0);
     // Under `onSearch` the caller already matched: ranking again could drop what it found.
     const text = props.onSearch === undefined ? (query ?? '') : '';
-    const options = props.options;
+    const options = rankedOptions();
     if (last?.options === options && last.text === text && last.limit === limit) return last.view;
     last = { options, text, limit, view: searchableView(options, text, limit) };
     return last.view;
   };
   const view = rt.createMemo((): SearchableView => {
-    checkOptions(props.options, chosen());
+    checkOptions(rankedOptions(), chosen());
     return viewAt(query());
   });
   const picked = (): readonly SearchableOption[] => chosenOptions(props.options, chosen());
@@ -182,7 +194,8 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
   );
   rt.createEffect(
     () => [chosen(), props.required],
-    () => validity(),
+    // The compute tracked both; `validity` reads them again, and an apply's read is meant untracked.
+    () => rt.untrack(validity),
   );
   rt.createEffect(
     () => open(),
@@ -260,7 +273,6 @@ export function SearchableSelect(props: SearchableSelectProps): JSX.Element {
               {row.opensGroup}
             </div>
           )}
-          {/* biome-ignore lint/a11y/useFocusableInteractive: focus never leaves the combobox; the active row is aria-activedescendant */}
           {/* biome-ignore lint/a11y/useKeyWithClickEvents: the combobox's own onKeyDown is the keyboard path to every row */}
           <div
             id={`${base}-row-${index}`}

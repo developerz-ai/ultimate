@@ -25,8 +25,17 @@ const runner: VerifyContext['runner'] = async () => ({
   durationMs: 0,
 });
 
-/** Every step of the real list, each logging its start and end around a tick. */
-function recordingSteps(log: string[]): readonly VerifyStep[] {
+const turn = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * Every step of the real list, each logging its start and end around a tick. A `hold` keeps
+ * one step open until another has started, bounded in turns (never a clock): one tick was a race
+ * against the run's own I/O on a loaded runner, so an overlap the scheduler allows was missed.
+ */
+function recordingSteps(
+  log: string[],
+  holds: readonly { readonly step: string; readonly started: string }[] = [],
+): readonly VerifyStep[] {
   return VERIFY_STEP_NAMES.map((name) => ({
     name,
     summary: name,
@@ -34,7 +43,10 @@ function recordingSteps(log: string[]): readonly VerifyStep[] {
       log.push(`start ${name}`);
       // A macrotask, so a step that is truly concurrent with another shows up between its edges.
       // `setImmediate` is one with no clock in it: the order is the scheduler's, never a race.
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await turn();
+      for (const hold of holds.filter((h) => h.step === name)) {
+        for (let i = 0; i < 10_000 && !log.includes(`start ${hold.started}`); i += 1) await turn();
+      }
       log.push(`end ${name}`);
       return { ok: true, findings: [] };
     },
@@ -55,7 +67,16 @@ describe('unit · the static steps overlap the serial suites', () => {
 
   test('lint starts after unit and contract, and while live is still running', async () => {
     const log: string[] = [];
-    await runVerify(recordingSteps(log), { root: '/nonexistent', runner });
+    await runVerify(
+      recordingSteps(log, [
+        { step: 'live', started: 'lint' },
+        { step: 'lint', started: 'live' },
+      ]),
+      {
+        root: '/nonexistent',
+        runner,
+      },
+    );
 
     // Never beside `unit`, which saturates every core, and never beside `typecheck`, which writes.
     expect(log.indexOf('start lint')).toBeGreaterThan(log.indexOf('end contract'));

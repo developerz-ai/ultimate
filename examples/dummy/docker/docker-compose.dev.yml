@@ -33,7 +33,7 @@ services:
     ports: ['127.0.0.1:4222:4222']
 
   redis:
-    image: redis:7-alpine
+    image: redis:8.6.3-alpine
     command: ['redis-server', '--save', '', '--appendonly', 'no']
     ports: ['127.0.0.1:6379:6379']
 

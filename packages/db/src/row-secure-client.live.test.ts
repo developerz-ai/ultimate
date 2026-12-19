@@ -142,6 +142,25 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
+  /** `run` on a client and a watch of its own: no announcement an earlier test sent can move them. */
+  const onOwnReach = async (run: (own: PostgresClient) => Promise<void>): Promise<void> => {
+    const own = postgresClient({
+      url: inDatabase(url ?? '', ROLE),
+      role: 'web',
+      profile: { max: 1 },
+    });
+    const ownWatch = await watchRowSecurityReach(own);
+    await ownWatch.settled();
+    setDbClient(rowSecureClientWithReach(own, ownWatch.current));
+    try {
+      await run(own);
+    } finally {
+      setDbClient(rowSecureClientWithReach(app, watch?.current ?? (() => undefined)));
+      await ownWatch.stop();
+      await own.close();
+    }
+  };
+
   test('the catalog read as the app role: the open table is open, the guarded one is not', async () => {
     const reach = await rowSecurityReachOf(app);
     expect(reach.open.has('x_rsc_open')).toBe(true);
@@ -152,13 +171,17 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
 
   test('a bare read of an open table under a tenant is one statement', async () => {
     settings = { 'x.tenant': A };
-    const { texts, value } = await sent(() =>
-      repositoryRead(() =>
-        db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
-      ),
-    );
-    expect(texts).toEqual(['select name from x_rsc_open where id = $1']);
-    expect(value).toEqual([{ name: 'one' }]);
+    // On a reach of its own: a migration test that ran first (`--randomize`) announces a schema
+    // change, and the shared watch frames every bare statement until it reads again (#1689).
+    await onOwnReach(async () => {
+      const { texts, value } = await sent(() =>
+        repositoryRead(() =>
+          db().query<{ name: string }>(sql`select name from x_rsc_open where id = ${1}`),
+        ),
+      );
+      expect(texts).toEqual(['select name from x_rsc_open where id = $1']);
+      expect(value).toEqual([{ name: 'one' }]);
+    });
   });
 
   test('a raw read of an open table is framed: only a repository statement may skip', async () => {
@@ -391,16 +414,7 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
    */
   const framedOnceShadowed = async (shadow: () => Promise<unknown>): Promise<void> => {
     settings = { 'x.tenant': A };
-    // A client and a watch of this test's own: no announcement an earlier test sent can move them.
-    const own = postgresClient({
-      url: inDatabase(url ?? '', ROLE),
-      role: 'web',
-      profile: { max: 1 },
-    });
-    const ownWatch = await watchRowSecurityReach(own);
-    await ownWatch.settled();
-    setDbClient(rowSecureClientWithReach(own, ownWatch.current));
-    try {
+    await onOwnReach(async (own) => {
       const before = await sent(() =>
         repositoryRead(() =>
           db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
@@ -416,11 +430,7 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       );
       expect(texts[0]).toBe(BOUND_READ_ONLY);
       expect(value).toEqual([{ id: 1 }]);
-    } finally {
-      setDbClient(rowSecureClientWithReach(app, watch?.current ?? (() => undefined)));
-      await ownWatch.stop();
-      await own.close();
-    }
+    });
   };
 
   test('a temporary relation created through the client shadows the reading: reads are framed again', async () => {

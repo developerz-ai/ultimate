@@ -94,7 +94,7 @@ export const strictUnrunFinding = (
 ): Finding => ({
   code: STRICT_UNRUN_CODE,
   cause: `x verify is strict and the ${step} step ran no check (${reason}) with no written why in x.verify.json`,
-  fix: `${command} --only ${renderFixShellArg(step, '<step>')} --json   # give ${step} a suite or an input to run, or write "${SKIP_FIELD}": { "${step}": "<why>" } in x.verify.json`,
+  fix: `${command} --only ${renderFixShellArg(step, '<step>')} --json   # give ${step} a suite or an input to run, or write "${SKIP_FIELD}": { "${step}": "<why>" } in x.verify.json (new file: { "steps": [], "${SKIP_FIELD}": { "${step}": "<why>" } })`,
   docs: errorDocsUrl(STRICT_UNRUN_CODE),
   at: 'x.verify.json',
 });

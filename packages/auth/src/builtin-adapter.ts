@@ -319,6 +319,13 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return await this.#db.execute(sql`delete from x_sessions where created_at < ${before}`);
   }
 
+  async listSessionsCreatedBefore(before: Date): Promise<readonly AuthSession[]> {
+    const rows = await this.#db.query<Row>(
+      sql`select * from x_sessions where created_at < ${before} order by id`,
+    );
+    return rows.map(toSession);
+  }
+
   async listSessions(userId: string): Promise<readonly AuthSession[]> {
     const rows = await this.#db.query<Row>(
       sql`select * from x_sessions where user_id = ${userId} order by last_seen_at desc`,

@@ -8,6 +8,7 @@
 
 import type { Clock } from '@ultimat3/core';
 import { finiteOption } from '@ultimat3/core';
+import { TransportProtocolError } from './errors';
 import type { Transport } from './fanout';
 import { InProcessTransport } from './fanout';
 import type { NatsConnect } from './nats-client';
@@ -20,7 +21,7 @@ import type { ReconnectBackoff, Scheduler } from './thundering-herd';
  * `NATS_URL` set is the bus; unset is the in-process one. Any other bus is `apps/<app>/runtime.ts`'s
  * `transport`, which the boot takes INSTEAD of calling this.
  */
-export const TRANSPORT_ENV_KEYS = ['NATS_URL', 'NATS_KV_BUCKET'] as const;
+export const TRANSPORT_ENV_KEYS = ['NATS_URL', 'NATS_KV_BUCKET', 'NATS_LEGACY_SUBJECTS'] as const;
 
 /** Where a bus that is neither NATS nor in-process is handed over. */
 const RUNTIME_FILE = 'apps/<app>/runtime.ts';
@@ -100,10 +101,42 @@ export interface SelectTransportOptions {
   readonly scheduler?: Scheduler | undefined;
   /** Where the transport's background failures go; its own logger line when unset. */
   readonly onError?: ((error: unknown, subject: string) => void) | undefined;
+  /**
+   * The app whose subjects and presence keys the bus speaks (`NatsTransportOptions.app`). A boot
+   * passes its config's `name`: the default, the installed service name, follows an
+   * `OTEL_SERVICE_NAME` that a deploy may set differently per role.
+   */
+  readonly app?: string | undefined;
+  /** The rolling-deploy bridge to pre-namespace nodes (`NatsTransportOptions.legacySubjects`). */
+  readonly legacySubjects?: boolean | undefined;
 }
 
 const nonEmpty = (value: string | undefined): string | undefined =>
   value === undefined || value.trim().length === 0 ? undefined : value.trim();
+
+const LEGACY_ON = new Set(['1', 'true', 'on']);
+const LEGACY_OFF = new Set(['0', 'false', 'off']);
+
+/**
+ * `NATS_LEGACY_SUBJECTS`: the rolling-deploy bridge to nodes from before the bus namespace
+ * (`NatsTransportOptions.legacySubjects`) — and the same switch for the Redis cache channel.
+ * Unset or blank is ON through 32.x; `0`/`false`/`off` turns it off once every node of every app
+ * on the bus is upgraded. Any other spelling is refused, never read as either: a typo that kept
+ * the bridge on would keep another app's old nodes audible, and one that turned it off mid-rollout
+ * would drop this app's own events.
+ */
+export function legacySubjectsFromEnv(env: TransportEnvironment): boolean {
+  const raw = nonEmpty(env['NATS_LEGACY_SUBJECTS'])?.toLowerCase();
+  if (raw === undefined || LEGACY_ON.has(raw)) return true;
+  if (LEGACY_OFF.has(raw)) return false;
+  throw new TransportProtocolError({
+    transport: 'nats',
+    stage: 'env',
+    // Its length, never its value: an env read can be anything, and this reaches a log.
+    detail: `NATS_LEGACY_SUBJECTS holds a ${String(raw.length)}-character value that is neither on (1, true, on) nor off (0, false, off)`,
+    fix: 'export NATS_LEGACY_SUBJECTS=0   # once every node of every app on the bus publishes x.app.<app>.* subjects; unset keeps the bridge on',
+  });
+}
 
 /**
  * The environment decides the default bus: `NATS_URL` set (and not blank) is NATS, unset is the
@@ -128,6 +161,9 @@ export function selectTransport(
   );
   const use = options.use ?? 'sockets';
   const url = nonEmpty(env['NATS_URL']);
+  // Read on every rung, the in-process one included: a typo is refused where it is set, not on
+  // the day NATS_URL is added beside it.
+  const legacyFromEnv = legacySubjectsFromEnv(env);
 
   if (url === undefined) {
     const transport = new InProcessTransport(
@@ -160,6 +196,8 @@ export function selectTransport(
     ...(options.backoff === undefined ? {} : { backoff: options.backoff }),
     ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
     ...(options.onError === undefined ? {} : { onError: options.onError }),
+    ...(options.app === undefined ? {} : { app: options.app }),
+    legacySubjects: options.legacySubjects ?? legacyFromEnv,
   });
   const withinMs = finiteOption(
     'the transport env',

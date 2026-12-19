@@ -12,7 +12,8 @@ export type SeverityLift =
 
 const GUARD_EXPORT = /\bexport\s+const\s+guard\b[^=;]*=\s*/;
 const KEY = /^(?:([A-Za-z_$][\w$]*)|(['"])([^'"]*)\2)\s*(:?)/;
-const LITERAL = /^(['"`])(error|warning)\1$/;
+const SEVERITY_ACCESSOR = /^(?:get|set)\s+(?:severity|(['"])severity\1)\s*\(/;
+const WARNING_LITERAL = /^(['"`])warning\1$/;
 
 interface Property {
   readonly name: string | undefined;
@@ -41,7 +42,7 @@ function properties(source: string, masked: string, open: number): Property[] | 
     const valueAt = key === null || key[4] === '' ? at : at + key[0].length;
     const tail = masked.slice(at, end).trimEnd().length;
     found.push({
-      name: key === null ? undefined : (key[1] ?? key[3]),
+      name: SEVERITY_ACCESSOR.test(text) ? 'severity' : (key?.[1] ?? key?.[3]),
       start: at,
       end: at + tail,
       value: source.slice(valueAt, at + tail).trim(),
@@ -126,13 +127,17 @@ export function liftSeverity(source: string): SeverityLift {
   const index = props.findIndex((property) => property.name === 'severity');
   const severity = props[index];
   if (severity === undefined) return { kind: 'gates' };
-  const literal = LITERAL.exec(severity.value);
-  if (literal === null) {
+  if (SEVERITY_ACCESSOR.test(severity.value)) {
     return {
       kind: 'unreadable',
-      reason: `its exported \`guard\`'s severity is \`${severity.value}\`, not a literal`,
+      reason: "its exported `guard`'s severity is an accessor",
     };
   }
-  if (literal[2] === 'error') return { kind: 'gates' };
+  if (!WARNING_LITERAL.test(severity.value)) {
+    return {
+      kind: 'unreadable',
+      reason: `its exported \`guard\`'s severity is \`${severity.value}\`, not a warning literal`,
+    };
+  }
   return { kind: 'lifted', source: without(source, severity, props[index - 1]) };
 }

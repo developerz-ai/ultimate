@@ -17,7 +17,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-motion-script: a script's durations and curves come off the motion scale, never a literal.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Read: a nonzero number written as \`duration\`, \`delay\` or \`endDelay\` inside a \`.animate(\` call,
 // and any \`cubic-bezier(\` string, in a script outside tests. REPORT ONLY (\`severity: 'warning'\`).

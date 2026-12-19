@@ -8,7 +8,7 @@
 // AT LEAST ONCE per settlement across a crash (J11): the settle — or the claim's burial — records
 // the debt in its own write (`SettleBy.owesSettle`, `ClaimOptions.settleOwed`), the hook's return
 // clears it, and the scheduler leader re-drives a debt a dead worker left (`settle-redrive.ts`,
-// `redriven: true`) — a completion too: its returned value rides the debt as JSON text
+// `redriven: true`) — a completion too: its explicit projection can ride the debt as JSON text
 // (`settle-result.ts`). Write the hook to be repeated.
 
 import type { Actor, Ctx } from '@ultimat3/core';
@@ -23,6 +23,7 @@ import {
   useContext,
   withChildContext,
 } from '@ultimat3/core';
+import type { JsonValue } from '@ultimat3/schema';
 import type { ClaimedJob } from './driver';
 import type { SettleDebt } from './driver-settle';
 import { JobTimeoutError } from './errors';
@@ -83,7 +84,7 @@ export interface AnnounceOptions {
 type Identity = 'attempt' | 'jobId' | 'runId' | 'ctx';
 type Ending =
   | Omit<JobCompletedLive<unknown, unknown>, Identity>
-  | Omit<JobCompletedRedriven<unknown, unknown>, Identity>
+  | Omit<JobCompletedRedriven<unknown, JsonValue>, Identity>
   | Omit<JobFailed<unknown>, Identity>;
 
 /** What the hook is handed, apart from the run's identity and context. */
@@ -142,6 +143,17 @@ export async function announceSettled(options: AnnounceOptions): Promise<void> {
 async function tell(options: AnnounceOptions): Promise<void> {
   const { handle, claimed, settlement } = options;
   const run = options.run ?? unstartedRun(options);
+  if (
+    settlement.outcome === 'completed' &&
+    settlement.redriven === true &&
+    run.input === undefined
+  ) {
+    logger.warn('jobs.on-settled.redrive-invalid-input', {
+      job: handle.name,
+      jobId: claimed.id,
+    });
+    return;
+  }
   const identity = { attempt: claimed.attempt, jobId: claimed.id, runId: claimed.runId };
   const timeoutMs = handle.onSettledTimeoutMs;
   // One budget over every try, read by the hook as `ctx.signal`: past it, its writes refuse too.

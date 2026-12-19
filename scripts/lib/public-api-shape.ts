@@ -5,7 +5,13 @@
 
 import { tokenize } from './public-api-dts';
 import type { ApiShape, LocalShape } from './public-api-shape-kinds';
-import { classOf, constObjectOf, literalsOf } from './public-api-shape-kinds';
+import {
+  classOf,
+  constObjectOf,
+  literalsOf,
+  narrowedOf,
+  shorterOf,
+} from './public-api-shape-kinds';
 import {
   closing,
   membersOf,
@@ -14,6 +20,8 @@ import {
   splitAt,
   topLevel,
 } from './public-api-shape-words';
+import type { Binds } from './public-api-supertypes';
+import { bindsOf, narrowedParams } from './public-api-supertypes';
 
 export type { ApiShape, LocalShape } from './public-api-shape-kinds';
 export type { MemberCode, ParamCode } from './public-api-shape-words';
@@ -25,14 +33,25 @@ function functionOf(
   open: number,
   arrow: string,
   locals: string,
+  binds: Binds,
 ): ApiShape | undefined {
   const close = closing(words, open);
   if (close === -1 || words[close + 1] !== arrow || close + 2 >= words.length) return undefined;
+  const params = splitAt(words.slice(open + 1, close), ',');
+  const narrowed = narrowedParams(params, binds);
   return {
     kind: 'function',
     head: shortDigest([words.slice(0, open).join(' '), locals].join('\n')),
-    params: splitAt(words.slice(open + 1, close), ',').map(paramOf),
+    params: params.map(paramOf),
     returns: shortDigest(words.slice(close + 2).join(' ')),
+    ...(narrowed === undefined
+      ? {}
+      : {
+          narrowed: narrowed.params.map((param, at) => {
+            const of = narrowed.of[at];
+            return of === undefined ? undefined : { code: paramOf(param), of: [of] };
+          }),
+        }),
   };
 }
 
@@ -50,7 +69,11 @@ function trailingObject(words: readonly string[], from: number): number {
   return -1;
 }
 
-function structural(words: readonly string[], localLines: readonly string[]): ApiShape | undefined {
+function structural(
+  words: readonly string[],
+  localLines: readonly string[],
+  binds: Binds = new Map(),
+): ApiShape | undefined {
   const locals = localLines.join('\n');
   const [keyword] = words;
   if (keyword === 'interface' || keyword === 'type') {
@@ -60,26 +83,31 @@ function structural(words: readonly string[], localLines: readonly string[]): Ap
     if (keyword === 'type' && from > 0 && (words[from] === '(' || words[from] === '<')) {
       // `type F = ( … ) => R` and `type F = < T > ( … ) => R`: a function type is a function.
       const open = words[from] === '<' ? closing(words, from) + 1 : from;
-      const shape = words[open] === '(' ? functionOf(words, open, '=>', locals) : undefined;
+      const shape = words[open] === '(' ? functionOf(words, open, '=>', locals, binds) : undefined;
       return shape?.kind === 'function' ? { ...shape, implemented: true } : shape;
     }
     const open = keyword === 'type' ? trailingObject(words, from) : topLevel(words, '{', 2);
     if (from === 0 || open === -1 || words[open] !== '{') return undefined;
     if (closing(words, open) !== words.length - 1) return undefined;
+    const body = words.slice(open + 1, -1);
+    const shorter = shorterOf(body);
+    const narrowed = narrowedOf(body, binds);
     return {
       kind: 'members',
       head: shortDigest([words.slice(0, open).join(' '), locals].join('\n')),
-      members: membersOf(words.slice(open + 1, -1)),
+      members: membersOf(body),
+      ...(shorter === undefined ? {} : { shorter }),
+      ...(narrowed === undefined ? {} : { narrowed }),
     };
   }
-  if (keyword === 'function') return functionOf(words, topLevel(words, '(', 2), ':', locals);
+  if (keyword === 'function') return functionOf(words, topLevel(words, '(', 2), ':', locals, binds);
   if (keyword === 'class' || keyword === 'abstract') return classOf(words, locals);
   if (keyword === 'const' && words[2] === ':') {
     const shaped = literalsOf(words, localLines) ?? constObjectOf(words, locals);
     if (shaped !== undefined) return shaped;
     const open = words[3] === '<' ? closing(words, 3) + 1 : 3;
     if (words[open] !== '(') return undefined;
-    return functionOf(words, open, '=>', locals);
+    return functionOf(words, open, '=>', locals, binds);
   }
   return undefined;
 }
@@ -105,8 +133,8 @@ function localShapes(lines: readonly string[]): Record<string, LocalShape> {
 }
 
 /** One line of an overload set, carrying the heading the same name has as an arrow `const`. */
-function overloadOf(words: readonly string[], localLines: readonly string[]) {
-  const shape = structural(words, localLines);
+function overloadOf(words: readonly string[], localLines: readonly string[], binds: Binds) {
+  const shape = structural(words, localLines, binds);
   if (shape?.kind !== 'function' || words[0] !== 'function') return shape;
   const heading = ['const', words[1], ':', ...words.slice(2, topLevel(words, '(', 2))].join(' ');
   return { ...shape, constHead: shortDigest([heading, localLines.join('\n')].join('\n')) };
@@ -121,15 +149,16 @@ export function shapeOf(text: string): ApiShape {
   const lines = text.split('\n');
   const localLines = lines.filter((line) => line.startsWith('local '));
   const parents = lines.filter((line) => line.startsWith('inherits '));
-  const own = lines.filter((line) => !line.startsWith('local ') && !line.startsWith('inherits '));
+  const binds = bindsOf(lines);
+  const own = lines.filter((line) => !/^(?:local|inherits|binds) /.test(line));
   if (own.length === 1) {
-    const shaped = structural(tokenize(own[0] ?? ''), localLines);
+    const shaped = structural(tokenize(own[0] ?? ''), localLines, binds);
     if (shaped?.kind === 'members' && parents.length > 0) {
       return { ...shaped, inherited: inheritedOf(parents) };
     }
     if (shaped !== undefined) return shaped;
   }
-  const signatures = own.map((line) => overloadOf(tokenize(line), localLines));
+  const signatures = own.map((line) => overloadOf(tokenize(line), localLines, binds));
   if (own.length > 1 && signatures.every((one) => one?.kind === 'function')) {
     return { kind: 'overloads', signatures: signatures.filter((one) => one?.kind === 'function') };
   }

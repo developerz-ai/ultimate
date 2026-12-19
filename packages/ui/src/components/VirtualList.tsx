@@ -72,9 +72,10 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
   // the box until the box has been measured, so the first paint is a screenful, not the list.
   const [viewport, setViewport] = rt.createSignal<number | undefined>(
     typeof window === 'undefined' ? undefined : window.innerHeight,
+    { ownedWrite: true },
   );
-  const [scrollTop, setScrollTop] = rt.createSignal(0);
-  const [behind, setBehind] = rt.createSignal(false);
+  const [scrollTop, setScrollTop] = rt.createSignal(0, { ownedWrite: true });
+  const [behind, setBehind] = rt.createSignal(false, { ownedWrite: true });
   let box: HTMLDivElement | undefined;
   let observer: VirtualListObserver | undefined;
   const mounted = new Set<HTMLElement>();
@@ -165,13 +166,15 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
   const rowNodes = keyedRows<T, JSX.Element>(rt, (item) => props.itemKey(item), rowNode);
 
   /** Where the box is now, as the next layout change will need it. */
-  const settle = (): void => {
-    if (box === undefined) return;
-    layout();
-    capture();
-    setScrollTop(box.scrollTop);
-    setBehind(props.follow === true && !atEnd);
-  };
+  // Called from an effect's apply and from scroll handlers: its reads are a snapshot, never tracked.
+  const settle = (): void =>
+    rt.untrack(() => {
+      if (box === undefined) return;
+      layout();
+      capture();
+      setScrollTop(box.scrollTop);
+      setBehind(props.follow === true && !atEnd);
+    });
 
   rt.createEffect(
     () => undefined,
@@ -203,16 +206,17 @@ export function VirtualList<T>(props: VirtualListProps<T>): JSX.Element {
   rt.createEffect(
     () => ({ drawn: layout(), range: range(), follow: props.follow === true }),
     ({ drawn: { keys, offsets }, follow }) => {
-      if (box === undefined) return;
+      const target = box;
+      if (target === undefined) return;
       if (follow && atEnd) {
-        box.scrollTop = box.scrollHeight;
+        target.scrollTop = target.scrollHeight;
       } else if (anchor !== undefined) {
-        const drawn = domRowOffset(box, mounted, anchor.key);
+        const drawn = domRowOffset(target, mounted, anchor.key);
         const delta =
           drawn === undefined
-            ? targetTop(keys, offsets, box.clientHeight) - box.scrollTop
+            ? rt.untrack(() => targetTop(keys, offsets, target.clientHeight)) - target.scrollTop
             : anchorCorrection(anchor, drawn);
-        if (Math.abs(delta) >= 1) box.scrollTop += delta;
+        if (Math.abs(delta) >= 1) target.scrollTop += delta;
       }
       settle();
     },

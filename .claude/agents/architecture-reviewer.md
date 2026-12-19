@@ -68,6 +68,10 @@ instead of imported.
 
 ## Output
 
+**Write as you go**: each result to the file your brief names (or `node_modules/.cache/<run>/`)
+the moment it is confirmed, never only in this final message. A worker that stalls with nothing
+written leaves nothing salvageable.
+
 Your final message IS the report. Markdown, ordered by **structural cost**, Critical → Low. Each:
 
 - `path/file.ts:LINE` (plus the second site, when the finding is a duplicate path) — one sentence

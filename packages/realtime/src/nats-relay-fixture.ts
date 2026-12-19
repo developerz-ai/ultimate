@@ -1,9 +1,10 @@
 // A TCP relay in front of a real nats-server, so a live test can break ONE connection without
 // touching the server: the container is shared, and stopping it is not a test file's to do.
 //
-// Two breaks, because they are two different outages. `cut()` ends every relayed connection the way
-// a partition with a reset does. `hold()` is the black hole: every socket stays open and accepting,
-// and nothing is forwarded in either direction — the failure only a ping can notice. A
+// Three breaks, because they are three different outages. `cut()` ends every relayed connection
+// the way a partition with a reset does. `hold()` is the black hole: every socket stays open and
+// accepting, and nothing is forwarded in either direction — the failure only a ping can notice.
+// `inject()` writes bytes the client's parser cannot frame, as if the server had sent them. A
 // `-fixture.ts` file is test material and is excluded from the package tarball.
 
 import { parseNatsUrl } from './nats-client';
@@ -26,6 +27,8 @@ export interface NatsRelay {
    * ended — what a network does to a flow it dropped packets of — and the next dial is clean.
    */
   release(): void;
+  /** Write `bytes` to every relayed client as if the server had sent them: a corrupt frame. */
+  inject(bytes: Uint8Array): void;
   stop(): void;
 }
 
@@ -35,7 +38,7 @@ export async function relayTo(
   /** Listen on this port rather than a fresh one: a relay "restarted" where the client dials. */
   listenOn = 0,
 ): Promise<NatsRelay> {
-  const clients = new Set<{ end(): void }>();
+  const clients = new Set<{ end(): void; write(bytes: Uint8Array): number }>();
   let held = false;
   const listener = Bun.listen<Leg>({
     hostname: '127.0.0.1',
@@ -92,6 +95,9 @@ export async function relayTo(
     release: () => {
       held = false;
       cut();
+    },
+    inject: (bytes) => {
+      for (const client of clients) client.write(bytes);
     },
     stop: () => listener.stop(true),
   };

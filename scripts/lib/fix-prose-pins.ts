@@ -21,9 +21,6 @@ export const FIX_PROSE_PINS: Readonly<Record<string, number>> = {
   // paste (trusting the claimed issuer trusts the attacker); azp is set in the identity provider
   // console
   auth: 3,
-  // why: plan 101b sweep 8b-4 (917 → 55) — two Dockerfile edits (no line known, no extension);
-  // two generator bugs whose template the thrower cannot locate; "split this file" is judgement
-  cli: 5,
   // why: plan 101b sweep 8b-4 (917 → 55) — assert.ts's caller switch, toInternalError's default
   // for any thrown value, an image asset to shrink outside code, an env name no shell can assign,
   // a broken framework publish
@@ -37,9 +34,6 @@ export const FIX_PROSE_PINS: Readonly<Record<string, number>> = {
   // why: plan 101b sweep 8b-4 (917 → 55) — webhook-errors.ts: how an app names its own event ids
   // is the app's convention
   jobs: 1,
-  // why: plan 101b sweep 8b-4 (917 → 55) — the SMTP server's reply names the remedy; an accepted
-  // message has nothing to run; the remote server's log is somewhere the framework cannot know
-  mail: 3,
   // why: plan 101b sweep 8b-4 (917 → 55) — AGENTS.md is hand-written by design; which facts count
   // as generated is judgement; two manifest positions the thrower cannot map to a declaration
   manifest: 4,

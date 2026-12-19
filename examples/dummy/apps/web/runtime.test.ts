@@ -2,7 +2,11 @@
 // the GitHub sign-in legs — and loads nothing that constructs an `Auth`: every role imports this file before its boot
 // installs the shared rate limiter and replay guard a `defineAuth()` call would capture.
 import { expect, unitTest } from '@ultimat3/testing';
-import { SIGN_IN_CALLBACK_PATH, SIGN_IN_START_PATH } from './app/auth/sign-in-routes';
+import {
+  DEV_IDP_AUTHORIZE_PATH,
+  SIGN_IN_CALLBACK_PATH,
+  SIGN_IN_START_PATH,
+} from './app/auth/sign-in-routes';
 import { partnerOAuth } from './app/partners/oauth';
 import { runtime } from './runtime';
 
@@ -15,6 +19,8 @@ unitTest('the runtime loads and mounts the authorization server and the sign-in 
     ...mounts(partnerOAuth.routes),
     `GET ${SIGN_IN_START_PATH}`,
     `GET ${SIGN_IN_CALLBACK_PATH}`,
+    // `bun test` is the `test` environment, where the development issuer is mounted too.
+    `GET ${DEV_IDP_AUTHORIZE_PATH}`,
   ]);
 });
 

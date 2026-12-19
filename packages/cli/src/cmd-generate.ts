@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { MANIFEST_FILENAME } from '@ultimat3/manifest';
 import { indexBindingFindings } from './api-registration';
 import { writeAppArtifacts } from './app-artifacts';
+import { loadAppConfig } from './app-config-load';
 import { appManifest } from './app-manifest';
 import { requireAppRoot } from './app-root';
 import { generateSpec } from './cmd-generate-spec';
@@ -44,6 +45,7 @@ import { quoteArg } from './shell-quote';
 import type { GeneratedFile } from './templates';
 import { kebab, names, resolveLocales } from './templates';
 import { isEntityModule } from './templates/entity-module';
+import { servedJobQueue } from './templates/job-queue';
 
 // One import path for the generator, unchanged by the split: `index.ts`, `x new` and the scaffold
 // fixture reach the kinds, the pure file list and the writer through this module, and a second path
@@ -136,6 +138,11 @@ export const generateCommand: CliCommand = {
     // THIS feature's own `entity.ts`/`repo.ts`, not a default the template gets to assume.
     const sliceEntity = await readSliceFile(root, kind, slice, 'entity.ts');
     const sliceRepo = await readSliceFile(root, kind, slice, 'repo.ts');
+    // And which queue a job lands on: one THIS app's worker serves (`templates/job-queue.ts`).
+    const jobQueue =
+      kind === 'job' || kind === 'task'
+        ? servedJobQueue((await loadAppConfig(root))?.jobs.queues)
+        : undefined;
     // A feature's SECOND entity: `entity.ts` is another table's, so this one lands beside it.
     const sibling =
       kind === 'entity' &&
@@ -150,6 +157,7 @@ export const generateCommand: CliCommand = {
         ...(slicePolicy === undefined ? {} : { slicePolicy }),
         ...(sliceEntity === undefined ? {} : { sliceEntity }),
         ...(sliceRepo === undefined ? {} : { sliceRepo }),
+        ...(jobQueue === undefined ? {} : { jobQueue }),
         ...(at === undefined ? {} : { at }),
         ...(effect === undefined ? {} : { effect }),
         ...(app === DEFAULT_APP ? {} : { app }),

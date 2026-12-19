@@ -30,6 +30,7 @@ import {
   type NatsTarget,
   parseNatsUrl,
 } from './nats-client';
+import { framingLoss, watchReader } from './nats-reader-watch';
 
 /** A message that has already left the library: the port's shape, read lazily off the headers. */
 const messageOf = (message: Msg): NatsMessage => ({
@@ -85,6 +86,16 @@ class LibNatsClient implements NatsClient {
     );
     this.#report = options.onError ?? ((): void => undefined);
     void this.#watch(options);
+    // A reader that died on a byte it could not frame is replaced NOW: left to the ping, every
+    // message for this client is lost unread for up to `PING_INTERVAL_MS` × `MAX_PINGS_OUT`.
+    watchReader(connection, (error) => {
+      this.#report(unavailable(this.#target, `${framingLoss(error)}; reconnecting at once`));
+      void connection.reconnect().catch((failure: unknown) => {
+        this.#report(
+          unavailable(this.#target, `the forced reconnect failed: ${describe(failure)}`),
+        );
+      });
+    });
   }
 
   get version(): string {
@@ -95,8 +106,13 @@ class LibNatsClient implements NatsClient {
     return this.#connected && !this.#connection.isClosed() && protocolUp(this.#connection);
   }
 
-  publish(subject: string, payload: Uint8Array): void {
-    this.#connection.publish(subject, payload);
+  publish(subject: string, payload: Uint8Array, headers?: NatsHeaders): void {
+    const built = headersOf(headers);
+    this.#connection.publish(
+      subject,
+      payload,
+      built === undefined ? undefined : { headers: built },
+    );
   }
 
   subscribe(subject: string, handler: NatsMessageHandler): NatsSubscription {
@@ -211,7 +227,7 @@ class LibNatsClient implements NatsClient {
       for await (const status of stream) {
         if (status.type === Events.Disconnect) {
           this.#connected = false;
-          report(unavailable(this.#target, 'the connection dropped'));
+          (options.onDisconnect ?? report)(unavailable(this.#target, 'the connection dropped'));
         } else if (status.type === Events.Reconnect) {
           this.#connected = true;
           options.onReconnect?.();

@@ -13,7 +13,7 @@
 // why: Bun ships no path API; `dirname` recovers the package directory from the manifest path
 // `Bun.resolveSync` answers, and `join` puts an export target under it.
 import { dirname, join } from 'node:path';
-import type { BunPlugin } from 'bun';
+import type { BunPlugin, OnResolveArgs } from 'bun';
 
 /**
  * Solid 2's two runtime packages: the reactive core, and the DOM renderer the compiled JSX imports.
@@ -120,7 +120,7 @@ export function solidDedupePlugin(root: string, development = false): BunPlugin 
   return {
     name: 'ultimate-solid-dedupe',
     setup(build): void {
-      build.onResolve({ filter: SOLID_SPECIFIER }, async (args) => {
+      build.onResolve({ filter: SOLID_SPECIFIER }, async (args: OnResolveArgs) => {
         const name = solidPackage(args.path);
         if (name === undefined) return undefined;
         let app = apps.get(name);

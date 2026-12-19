@@ -145,10 +145,12 @@ export function selectionControls<Item>(
     () => {
       const s = selection();
       if (s?.onChange === undefined || !settled()) return undefined;
-      return { onChange: s.onChange, held: s.value, pruned: shown() };
+      return { selection: s, onChange: s.onChange, held: s.value, pruned: shown() };
     },
     (next) => {
-      if (next !== undefined && next.pruned !== next.held) next.onChange(next.pruned);
+      if (next !== undefined && next.pruned !== next.held) {
+        next.onChange.call(next.selection, next.pruned);
+      }
     },
   );
 

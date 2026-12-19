@@ -48,6 +48,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -57,7 +58,7 @@ const w = window as unknown as Record<string, unknown>;
 const line = (n: number) => ({ id: String(n), text: 'line ' + n, level: 'info' as const });
 
 export function mount(el: HTMLElement, props: { body: string }): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const [lines, setLines] = createSignal(Array.from({ length: 2000 }, (_, i) => line(i)));
   w.__more = () => setLines([...lines(), line(lines().length)]);
   render(

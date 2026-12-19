@@ -5,7 +5,7 @@
 
 // why: Bun exposes no path-join primitive, and the config path is app-root-relative.
 import { join } from 'node:path';
-import type { AppConfig, AppConfigInput } from '@ultimat3/core';
+import type { AppConfig, AppConfigInput, UltimateError } from '@ultimat3/core';
 import {
   APP_CONFIG_FILE,
   ConfigInvalidError,
@@ -19,14 +19,37 @@ export const APP_CONFIG_EXPORT = 'config';
 
 /**
  * One named export of `root`'s `app.config.ts`, or `undefined` when the root has no such file or
- * the module does not export `name`. A module that will not import throws as it did — the callers
- * that report rather than crash (`x doctor`'s env check) turn that into a finding.
+ * the module does not export `name`. An import that does not resolve is `X_APP_IMPORT_UNRESOLVED`;
+ * any other failure to import throws as it did — the callers that report rather than crash
+ * (`x doctor`'s env check) turn that into a finding.
  */
 export async function appConfigExport(root: string, name: string): Promise<unknown> {
   const path = join(root, APP_CONFIG_FILE);
   if (!(await Bun.file(path).exists())) return undefined;
-  const module = (await import(path)) as Record<string, unknown>;
+  const module = (await import(path).catch(async (error: unknown) => {
+    throw (await unresolvedConfigImport(error, root)) ?? error;
+  })) as Record<string, unknown>;
   return Object.hasOwn(module, name) ? module[name] : undefined;
+}
+
+/**
+ * The coded refusal for an unresolved import under the config, or `undefined` for any other.
+ * Loaded on the failure only: every role boots through this file, and the reader is the failure's.
+ */
+async function unresolvedConfigImport(
+  error: unknown,
+  root: string,
+): Promise<UltimateError | undefined> {
+  const [{ unresolvedImport }, { AppConfigImportUnresolvedError }, { posixRelative }] =
+    await Promise.all([
+      import('./app-load-unresolved'),
+      import('./errors-app-import'),
+      import('./posix-path'),
+    ]);
+  const found = unresolvedImport(error, root);
+  if (found === undefined) return undefined;
+  const at = found.referrer === undefined ? undefined : posixRelative(root, found.referrer);
+  return new AppConfigImportUnresolvedError({ config: APP_CONFIG_FILE, at, found });
 }
 
 /**

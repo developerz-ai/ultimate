@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { TEST_SERVICES_START } from '@ultimat3/testing';
-import { reproduceWords } from './test-shards';
+import { reproduceWords } from './test-reproduce';
 import { allSkippedFinding, failingFiles } from './test-verdict';
 
 /** Bun 1.4's own output, `--parallel=2`, one failing file, one load error, one that only logged. */

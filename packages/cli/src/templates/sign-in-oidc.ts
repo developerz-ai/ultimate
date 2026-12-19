@@ -1,7 +1,7 @@
-// `x g sign-in --oidc <provider>`: an OpenID Connect issuer, discovered when the first sign-in
-// arrives, its two legs (`oauthLogin`) mounted on `runtime.routes`, and the page linking the first.
-// PKCE, the sealed handshake and the account link are the framework's; which IdP group means which
-// role stays the app's (`resolveGrants`). The second factor's leg is `sign-in-oidc-mfa.ts`'s.
+// `x g sign-in --oidc <provider>`: WIRING over `oidcLogin` — the provider's id, its issuer env key,
+// the two legs mounted on `runtime.routes`, and the page linking the first. Discovery, PKCE, the
+// sealed handshake and the account link are the framework's; which IdP claim means which role stays
+// the app's (`toActor`). The second factor's leg is `sign-in-oidc-mfa.ts`'s.
 
 // The literal the generated tests pin comes from auth itself, so the scaffold cannot drift from it.
 import { oauthStartPath } from '@ultimat3/auth';
@@ -36,72 +36,52 @@ export const oidcSignInEnv = (provider: string): readonly string[] => {
   ];
 };
 
+/** The development issuer's origin, spliced into every generated file that names it: one reading. */
+const DEV_ORIGIN_EXPR = `process.env.APP_URL?.trim() || \`http://localhost:\${process.env.PORT ?? '3000'}\``;
+
 const oidcSource = (
   provider: string,
-): string => `// Sign-in through ${provider}, an OpenID Connect issuer. Discovered on the FIRST sign-in, never at
-// import: the boot scan imports this module before anything may open a socket, and an IdP that is
-// down must cost a sign-in, not a deploy. A failed discovery is retried by the next request.
-//
-// Who a first-time user IS here — roles, org — is \`resolveGrants\` (\`oauthLogin\`'s option): omitted,
-// they arrive with no roles and no org, and every \`can()\` denies them. That mapping is this app's.
-import {
-  type Auth,
-  defineAuth,
-  discoverOAuthProvider,
-  hasOAuthProvider,
-  OAUTH_CALLBACK_ROUTE_PATH,
-  type OAuthLoginRoutes,
-  oauthLogin,
-  oauthStartPath,
-  registerOAuthProvider,
-} from '@ultimat3/auth';
+): string => `// Sign-in through ${provider}, an OpenID Connect issuer. \`oidcLogin\` is the mechanism: discovery on
+// the FIRST sign-in (never at import — an IdP that is down costs a sign-in, not a deploy), PKCE, the
+// sealed handshake, the id-token checks and the session. This file is the wiring, and \`toActor\`.
+import { type OAuthGrants, oidcLogin } from '@ultimat3/auth';
+import { isLocal } from '@ultimat3/core';
 import { appAuth } from './auth';
 ${OIDC_MFA_IMPORT}
 import { AFTER_SIGN_IN } from './sign-in-flow';
 
 export const OIDC_PROVIDER = '${provider}';
 export const OIDC_ISSUER_ENV = '${oidcEnvPrefix(provider)}_ISSUER';
-/** Where the sign-in page sends a browser: the start leg, \`${oauthStartPath(provider)}\`. */
-export const OIDC_START_PATH = oauthStartPath(OIDC_PROVIDER);
-/**
- * The callback leg's mount AND the \`redirect_uri\` the issuer must have registered: one value,
- * handed to \`oauthLogin({ callbackPath })\` below and mounted by \`sign-in-routes.ts\`. The
- * framework's default; set it (e.g. \`'/auth/oauth/:provider/callback'\`) to keep a URI an IdP
- * already holds, and both move together.
- */
-export const OIDC_CALLBACK_PATH: string = OAUTH_CALLBACK_ROUTE_PATH;
-
-type Env = Readonly<Record<string, string | undefined>>;
 
 /**
- * The app's \`Auth\` over the same adapter, naming the one provider it serves. A second instance
- * and not an edit to \`auth.ts\`: its sessions are the same rows, so \`authenticator.ts\` reads them.
+ * Who a signed-in person IS here — \`{ roles, orgId }\` — from the issuer's verified claims, on every
+ * sign-in. This app's to write: \`{}\` leaves a first-time user with no roles and no org, so every
+ * \`can()\` denies them. Throw a coded error to refuse someone. An MFA user finishes at \`mfaPath\`.
  */
-const signInAuth = (): Auth =>
-  defineAuth({ adapter: appAuth().adapter, providers: [OIDC_PROVIDER] });
+export const toActor = (_claims: Readonly<Record<string, unknown>>): OAuthGrants => ({});
 
-let legs: Promise<OAuthLoginRoutes> | undefined;
+const issuer = (process.env[OIDC_ISSUER_ENV] ?? '').trim();
+const DEV_ORIGIN = ${DEV_ORIGIN_EXPR};
+/** No issuer set, in development and test: the in-process one, so a fresh clone signs in. Loaded
+ * inside the branch: a production role never evaluates an issuer that signs in anyone. */
+export const devIdp =
+  issuer === '' && isLocal({ fallback: 'production' })
+    ? (await import('@ultimat3/auth/oidc-dev')).oidcDevIdp({ origin: DEV_ORIGIN })
+    : undefined;
 
-/** The two legs, built once the issuer answered. \`sign-in-guard.ts\` refuses a deploy without it. */
-export const oidcLegs = (env: Env = process.env): Promise<OAuthLoginRoutes> => {
-  legs ??= (async () => {
-    const issuer = (env[OIDC_ISSUER_ENV] ?? '').trim();
-    if (!hasOAuthProvider(OIDC_PROVIDER)) {
-      registerOAuthProvider(await discoverOAuthProvider({ id: OIDC_PROVIDER, issuer }));
-    }
-    return oauthLogin(signInAuth(), {
-      successPath: AFTER_SIGN_IN,
-      callbackPath: OIDC_CALLBACK_PATH,
-      // An MFA-enrolled user finishes on this app's second-factor page; without it their
-      // callback is a 401 they can never get past.
-      ${OIDC_MFA_OPTION}
-    });
-  })().catch((error: unknown) => {
-    legs = undefined;
-    throw error;
-  });
-  return legs;
-};
+/** The client is \`${oidcEnvPrefix(provider)}_CLIENT_ID\` / \`_CLIENT_SECRET\`, read per request. */
+export const oidc = oidcLogin(appAuth, {
+  id: OIDC_PROVIDER,
+  issuer,
+  toActor,
+  successPath: AFTER_SIGN_IN,
+  ${OIDC_MFA_OPTION}
+  ...devIdp?.loginOptions,
+});
+
+/** The start leg (\`${oauthStartPath(provider)}\`), and the callback: its mount AND the \`redirect_uri\`. */
+export const OIDC_START_PATH = oidc.start.path;
+export const OIDC_CALLBACK_PATH = oidc.callback.path;
 `;
 
 const oidcTest = (
@@ -109,60 +89,94 @@ const oidcTest = (
 ): string => `// The provider's names, and the one rule discovery keeps: nothing is fetched at import.
 import { hasOAuthProvider } from '@ultimat3/auth';
 import { expect, unitTest } from '@ultimat3/testing';
-import { OIDC_ISSUER_ENV, OIDC_PROVIDER, OIDC_START_PATH, oidcLegs } from './oidc';
+import { OIDC_ISSUER_ENV, OIDC_PROVIDER, OIDC_START_PATH, oidc, toActor } from './oidc';
 
 unitTest('the provider, its issuer key and its start path are spelled once', () => {
   expect(OIDC_PROVIDER).toBe('${provider}');
   expect(OIDC_ISSUER_ENV).toBe('${oidcEnvPrefix(provider)}_ISSUER');
   expect(OIDC_START_PATH).toBe('${oauthStartPath(provider)}');
+  expect(oidc.id).toBe(OIDC_PROVIDER);
   // Importing this module registered nothing: the first sign-in does.
   expect(hasOAuthProvider(OIDC_PROVIDER)).toBe(false);
 });
 
-unitTest('a discovery that fails is refused, and the next sign-in tries again', async () => {
-  // No issuer configured: the sealed network refuses the fetch, and nothing is memoised.
-  await expect(oidcLegs({})).rejects.toBeDefined();
-  await expect(oidcLegs({})).rejects.toBeDefined();
-  expect(hasOAuthProvider(OIDC_PROVIDER)).toBe(false);
+unitTest('toActor answers grants for any claims — replace this with the app own mapping', () => {
+  expect(toActor({ sub: 'someone' })).toEqual({});
 });
 `;
 
 const routesSource =
-  (): string => `// The two OIDC legs as plain HTTP routes — \`runtime.ts\` hands them to both boots. Plain routes,
-// not actions: the callback is a redirect protocol whose shape the provider fixes. The callback is
-// mounted at \`OIDC_CALLBACK_PATH\` — the \`callbackPath\` \`oauthLogin\` was handed, so its
-// \`callback.path\` — never at a constant of its own: the mount and the \`redirect_uri\` move together.
-import { OAUTH_START_ROUTE_PATH } from '@ultimat3/auth';
+  (): string => `// The OIDC legs as plain HTTP routes (\`runtime.ts\` hands them to both boots), not actions: the
+// provider fixes the callback's shape. Path and meta are the leg's own: mount = \`redirect_uri\`.
+import type { AuthRouteDescriptor } from '@ultimat3/auth';
 import type { Route } from '@ultimat3/http';
-import { OIDC_CALLBACK_PATH, oidcLegs } from './oidc';
+import { devIdp, oidc } from './oidc';
+import { thisMachineOnly } from './this-machine';
 
-const leg = (name: 'start' | 'callback', path: string): Route => ({
-  method: 'GET',
-  path,
-  // Public by definition: these two requests are how an anonymous visitor stops being one.
-  meta: { name: \`auth.oidc.\${name}\`, auth: 'public' },
-  handler: async (request) => (await oidcLegs())[name].handle(request.raw),
+const mount = (leg: AuthRouteDescriptor): Route => ({
+  method: leg.method,
+  path: leg.path,
+  meta: leg.meta,
+  handler: (request) => leg.handle(request.raw),
 });
 
 export const signInRoutes: readonly Route[] = [
-  leg('start', OAUTH_START_ROUTE_PATH),
-  leg('callback', OIDC_CALLBACK_PATH),
+  mount(oidc.start),
+  mount(oidc.callback),
+  ...(devIdp === undefined ? [] : [thisMachineOnly(mount(devIdp.authorize))]),
 ];
 `;
 
 const routesTest =
-  (): string => `// Both legs are mounted, public: the start leg at the framework's path, the callback at the one
-// \`oauthLogin\` is handed as \`callbackPath\` — so the mount is the \`redirect_uri\` the IdP holds.
-import { OAUTH_START_ROUTE_PATH } from '@ultimat3/auth';
+  (): string => `// Both legs are mounted, public, at the paths \`oidcLogin\` answers — the callback's is the
+// \`redirect_uri\` the IdP holds.
 import { expect, unitTest } from '@ultimat3/testing';
-import { OIDC_CALLBACK_PATH } from './oidc';
+import { devIdp, OIDC_CALLBACK_PATH, OIDC_START_PATH } from './oidc';
 import { signInRoutes } from './sign-in-routes';
 
-unitTest('the start and callback legs are public GET routes at the paths oauthLogin serves', () => {
-  expect(signInRoutes.map((route) => [route.method, route.path, route.meta.auth])).toEqual([
-    ['GET', OAUTH_START_ROUTE_PATH, 'public'],
+unitTest('the start and callback legs are public GET routes at the paths oidcLogin serves', () => {
+  const mounted = signInRoutes.map((route) => [route.method, route.path, route.meta.auth]);
+  expect(mounted.slice(0, 2)).toEqual([
+    ['GET', OIDC_START_PATH, 'public'],
     ['GET', OIDC_CALLBACK_PATH, 'public'],
   ]);
+  // The development issuer's authorize leg, exactly when this process built one.
+  expect(mounted).toHaveLength(devIdp === undefined ? 2 : 3);
+});
+`;
+
+const thisMachineSource =
+  (): string => `// Whether a request is to AND from this machine: the development issuer's one gate.
+import { peerAddressClass } from '@ultimat3/core';
+import { callerLocality, HttpError, type Route, type UltimateRequest } from '@ultimat3/http';
+
+/**
+ * The development issuer consents for WHOEVER asks, so it answers this machine alone: a localhost
+ * Host (a DNS-rebound name is not this machine) AND a direct loopback caller (\`x dev --host\`
+ * binds past loopback; a relay speaks for someone else).
+ */
+export function assertThisMachine(request: UltimateRequest): void {
+  const host = URL.parse(\`http://\${request.header('host') ?? request.url.host}\`)?.hostname ?? '';
+  const name = host.toLowerCase();
+  const loopbackHost =
+    name === 'localhost' || name.endsWith('.localhost') || peerAddressClass(name) === 'loopback';
+  const caller = callerLocality({ ip: request.ctx.ip, headers: request.headers });
+  if (loopbackHost && caller === 'local') return;
+  throw new HttpError({
+    code: 'X_FORBIDDEN',
+    cause: \`\${request.pathname} denied: the development issuer signs anyone in without a password, so it answers only a request to and from this machine (a localhost Host, a direct loopback caller)\`,
+    // The issuer's own origin, read as \`oidc.ts\` reads it: \`PORT=4000\` is never sent to 3000.
+    fix: \`curl -sS -o /dev/null -w "%{http_code}" \${${DEV_ORIGIN_EXPR}}/auth/sign-in   # sign in from the machine the app runs on, through localhost\`,
+  });
+}
+
+/** \`route\` behind \`assertThisMachine\`: the development issuer's authorize leg consents at once. */
+export const thisMachineOnly = (route: Route): Route => ({
+  ...route,
+  handler: (request, ctx) => {
+    assertThisMachine(request);
+    return route.handler(request, ctx);
+  },
 });
 `;
 
@@ -193,6 +207,7 @@ export function oidcSignInFiles(
     { path: `${AUTH_DIR}/oidc.test.ts`, contents: oidcTest(provider) },
     { path: `${AUTH_DIR}/sign-in-routes.ts`, contents: routesSource() },
     { path: `${AUTH_DIR}/sign-in-routes.test.ts`, contents: routesTest() },
+    { path: `${AUTH_DIR}/this-machine.ts`, contents: thisMachineSource() },
     { path: `${AUTH_DIR}/sign-in/page.tsx`, contents: signInPageSource(module, OIDC_FORM) },
     {
       path: `${AUTH_DIR}/sign-in/page.test.ts`,

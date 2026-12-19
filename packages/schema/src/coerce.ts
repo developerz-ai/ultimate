@@ -181,10 +181,17 @@ export function coerceQuery(schema: unknown, source: QuerySource): Record<string
     // See `toRecord`: a declared property is coerced only when the caller actually sent it.
     if (!Object.hasOwn(record, key)) continue;
     const raw = record[key];
-    out[key] = coerceNode(child, child.kind === 'array' ? (raw ?? []) : normaliseSingle(raw));
+    if (child.kind === 'array') out[key] = coerceNode(child, raw ?? []);
+    // A repeated key reaches a union whole when a member takes a list: the union's own member
+    // trial decides, so `string[] | string` keeps every ticked checkbox, not the last one.
+    else if (Array.isArray(raw) && takesList(child)) out[key] = coerceNode(child, raw);
+    else out[key] = coerceNode(child, normaliseSingle(raw));
   }
   return out;
 }
+
+const takesList = (node: SchemaNode): boolean =>
+  node.kind === 'array' || (node.kind === 'union' && (node.anyOf ?? []).some(takesList));
 
 function normaliseSingle(raw: string | readonly string[] | undefined): unknown {
   return Array.isArray(raw) ? raw[raw.length - 1] : raw;

@@ -34,7 +34,12 @@ export function Table(props: TableProps): JSX.Element {
     // nothing, so the box is a region named with the caption's own text. On the <section>, the
     // name is the box's alone: the <table> keeps its <caption>. `aria-label` from the same prop,
     // not `aria-labelledby`: an id costs an island `useId` (+563 B measured) for the same name.
-    <section class={cx(styles['scroller'], props.class)} tabindex="0" aria-label={props.caption}>
+    <section
+      class={cx(styles['scroller'], props.class)}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable so a keyboard can scroll it (WCAG 2.1.1, axe scrollable-region-focusable)
+      tabindex="0"
+      aria-label={props.caption}
+    >
       <table
         role={props.explicitRoles === true ? 'table' : undefined}
         // An attribute, not a class: it is state the stylesheet and a test both read.

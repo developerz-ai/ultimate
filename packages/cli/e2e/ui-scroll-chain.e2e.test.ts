@@ -30,6 +30,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -41,7 +42,7 @@ const PLACES = [
 ];
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const drawer = new URLSearchParams(location.search).get('drawer') === '1';
   render(
     () => (
@@ -149,8 +150,6 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
         deltaX: 0,
         deltaY: 300,
       });
-      // real-clock: the compositor applies a wheel after the call returns.
-      await Bun.sleep(SETTLE_MS);
     };
 
     beforeAll(async () => {
@@ -210,6 +209,7 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
         await visit('');
         expect(await read('scrollY')).toBe(0);
         await wheelOver('nav[popover]');
+        await until('scrollY > 0', 'the page to scroll');
         expect(Number(await read('scrollY'))).toBeGreaterThan(0);
       },
       STEP_MS * 2,
@@ -221,6 +221,7 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
         await visit('');
         expect(await read('scrollY')).toBe(0);
         await wheelOver('section[aria-label="Runs"]');
+        await until('scrollY > 0', 'the page to scroll');
         expect(Number(await read('scrollY'))).toBeGreaterThan(0);
       },
       STEP_MS * 2,
@@ -234,6 +235,8 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
           `(() => { const d = document.querySelector('dialog[open]'); const b = [...d.querySelectorAll('*')].find((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY === 'auto'); b.scrollTop = b.scrollHeight; return true; })()`,
         );
         await wheelOver('dialog[open] #drawer-fill');
+        // real-clock: allow the compositor to apply any wheel before asserting no scroll.
+        await Bun.sleep(SETTLE_MS);
         expect(await read('scrollY')).toBe(0);
         // A modal makes the page inert to a wheel in Chrome either way, so the wheel alone cannot
         // tell a trapping body from a chaining one: the computed style is the contract.

@@ -63,12 +63,14 @@ export function Presence<T>(props: PresenceProps<T>): JSX.Element {
     if (next.shown === null) node = undefined;
     setState?.(next);
   };
-  // `props.when` is read once here, untracked by design: the effect below follows it.
-  const view = presenceView<T>(props.when, { play }, publish, {
-    exitBeforeEnter: props.exitBeforeEnter,
-    appear: props.appear,
-    onExit: () => props.onExit?.(),
-  });
+  // Seed the view once. The effect follows later changes.
+  const view = rt.untrack(() =>
+    presenceView<T>(props.when, { play }, publish, {
+      exitBeforeEnter: props.exitBeforeEnter,
+      appear: props.appear,
+      onExit: () => props.onExit?.(),
+    }),
+  );
   const [state, write] = rt.createSignal<PresenceState<T>>(view.state());
   setState = write;
 

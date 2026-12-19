@@ -71,8 +71,8 @@ export const wire = {
   heldSignal: undefined as AbortSignal | undefined,
   /** The next `?break` answer breaks; the real load that recovers it does not. */
   breakNext: false,
-  /** Errors the broken answer's body, after its shell went out. */
-  breakBody: (): void => undefined,
+  /** The pending break request: armed before navigation, fulfilled when `broken()` wraps its body. */
+  breakRequest: undefined as ((breakBody: () => void) => void) | undefined,
   /** Sends a `?hold` answer held before it was sent. */
   release: (): void => undefined,
   /** POSTs the server answered, by path: a POST is never re-sent. */
@@ -92,6 +92,16 @@ export const holdHole = (): void => {
     wire.open = resolve;
   });
 };
+
+/**
+ * Arm the request for the next broken answer before navigating. Its promise resolves with the
+ * answer's body lever, which cannot exist until the server has wrapped that body, and the shell
+ * reaching the page is not enough to order the two.
+ */
+export const armBreak = (): Promise<() => void> =>
+  new Promise<() => void>((resolve) => {
+    wire.breakRequest = resolve;
+  });
 
 /** Resolves when the client cancels its read of `path`. */
 export const cancelOf = (path: string): Promise<void> =>
@@ -115,8 +125,9 @@ const broken = (response: Response): Response => {
   if (response.body === null) return response;
   const reader = response.body.getReader();
   const failure = new Promise<void>((resolve) => {
-    wire.breakBody = resolve;
+    wire.breakRequest?.(resolve);
   });
+  wire.breakRequest = undefined;
   let shellSent = false;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {

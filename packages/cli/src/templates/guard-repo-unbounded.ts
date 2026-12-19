@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 
 const source = `// repo-unbounded: a repo.ts read says how many rows it wants, never a bare \`.all()\`.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: \`.all()\` with no \`.limit(n)\` answers ONE page — the handle's default, 50 rows — and refuses
 // (\`X_ENTITY_ALL_TRUNCATED\`) once more rows match: a read that names no bound works until the

@@ -224,6 +224,8 @@ export function webhook(definition: WebhookDefinition): JobHandle<WebhookDeliver
             };
       // Before either seam: the org they are handed must be the org every read runs under.
       assertInputOrg(definition.name, input.orgId, ctx);
+      // The ledger's half of the endpoint key: the tenant the queue scoped this row by.
+      const tenant = handle.tenantFor(input);
       const endpoint = await definition.endpoint({
         endpointId: input.endpointId,
         orgId: input.orgId,
@@ -239,7 +241,10 @@ export function webhook(definition: WebhookDefinition): JobHandle<WebhookDeliver
       // whole point of disabling one.
       // Asked of BOTH sources, because `disableAfter` writes only the ledger: an endpoint the
       // mechanism switched off must stop here whether or not the app mirrored it onto its row.
-      if (endpoint.disabled === true || (await definition.ledger.isDisabled(endpoint.id))) {
+      if (
+        endpoint.disabled === true ||
+        (await definition.ledger.isDisabled(endpoint.id, { tenant }))
+      ) {
         throw new WebhookEndpointDisabledError({
           webhook: definition.name,
           endpointId: endpoint.id,
@@ -319,6 +324,7 @@ export function webhook(definition: WebhookDefinition): JobHandle<WebhookDeliver
       // failure the consecutive count cannot see, which is an endpoint that never gets disabled.
       const failures = await definition.ledger.record({
         webhook: definition.name,
+        tenant,
         endpointId: endpoint.id,
         eventId: input.eventId,
         topic: event.topic,
@@ -341,7 +347,12 @@ export function webhook(definition: WebhookDefinition): JobHandle<WebhookDeliver
 
       if (failures >= disableAfter) {
         const reason = `${failures} consecutive failed deliveries, disableAfter is ${disableAfter}`;
-        await definition.ledger.disable(endpoint.id, reason);
+        // Conditional on the count decided from: an app's re-enable since `record` stays, and
+        // this attempt is then an ordinary failure, retried, never a terminal "disabled".
+        await definition.ledger.disable(endpoint.id, reason, { atLeast: disableAfter, tenant });
+        if (!(await definition.ledger.isDisabled(endpoint.id, { tenant }))) {
+          throw deliveryError(definition.name, endpoint, outcome);
+        }
         // The endpoint's own code and not this attempt's: what an operator needs to see is that
         // deliveries have STOPPED, not the status of the one that tipped it over.
         throw new WebhookEndpointDisabledError({

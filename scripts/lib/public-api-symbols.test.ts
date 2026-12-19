@@ -39,3 +39,28 @@ describe('public-api-symbols · inherited members', () => {
     expect(symbolsOf({ x: text })['x']?.hash).toBe(symbolsOf({ x: own })['x']?.hash);
   });
 });
+
+// A reviewed supertype is trusted by WHERE it is declared, never by its bare name: a `binds` line,
+// read by the shape and never the hash, names the declaration each reviewed name resolves to.
+describe('public-api-symbols · reviewed names, by declaration', () => {
+  const files = {
+    'index.d.ts': [
+      "import type { RowUpdate as Patch } from './entity';",
+      "import type { RowPatch } from './local';",
+      'export interface Repo { update ( p : Patch < T > , q : RowPatch < T > ) : void ; }',
+    ].join('\n'),
+    'entity.d.ts': "export type { RowUpdate } from './patch-increment';",
+    'patch-increment.d.ts': 'export type RowUpdate < Row > = { a : Row ; };',
+    'local.d.ts': 'export type RowPatch < T > = { value : T ; };',
+  };
+
+  test('each reviewed name is followed through aliases and re-exports to its declaration', () => {
+    const text = symbolReader(tree(files))('index.d.ts')['Repo'] ?? '';
+    expect(text.split('\n').filter((line) => line.startsWith('binds '))).toEqual([
+      'binds Patch patch-increment.d.ts#RowUpdate',
+      'binds RowPatch local.d.ts#RowPatch',
+    ]);
+    const own = text.split('\n')[0] ?? '';
+    expect(symbolsOf({ x: text })['x']?.hash).toBe(symbolsOf({ x: own })['x']?.hash);
+  });
+});

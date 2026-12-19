@@ -77,6 +77,8 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `matcher-row.ts` | `toEqualRow` — equality over every OWN property, so a `.sealed()` column (not enumerable on a repository row) is compared; a server-only difference is named, never printed |
 | `app-assets.ts` | the app's site asset table installed into `asset()` (Sass `asset()` included) when the run's root is an app, again at every file boundary — installed by the preload, exported from nowhere |
 | `test-seal-key.ts` | the throwaway master key a test process seals under when the app has none — installed by the preload, handed to the app `startE2eApp` spawns, exported from nowhere |
+| `preload-timeout.ts` | the per-test default deadline, set as each FILE loads: 20 s (× `ULTIMATE_TEST_PACE`, never below `--timeout`, read off `/proc` or `ps`; where neither answers — Windows — Bun's own deadline stands) for a file that imports a `db` module or uses a database/app helper (`testApp`, `describeApp`, `liveTest`, `jobTest`, `e2eTest`, the `seed` fixture…), Bun's default for a pure unit. A preload-level `setDefaultTimeout` reaches only the first file (Bun 1.4.5) — delete yours. Installed by the preload, exported from nowhere |
+| `storage-test-root.ts` | this run's storage folder, `.x/test-storage/run-<pid>`, published as `ULTIMATE_TEST_STORAGE_ROOT` and removed after the run's last file; a killed run's folder is swept by the next. Installed by the preload, exported from nowhere |
 | `local-tx.ts` | `memoryLocalTx()` — the client store a mutator's `local()` half writes into under test, with the record store's own rules |
 | `render-view.ts` | `renderView()` / `renderRoute()` — what the server renders, for a unit test: one component, or a whole route module with its `load`, `meta` and islands |
 | `retry.ts` | the one retry loop every waiting assertion is built from — a budget, a fixed interval, and an injectable sleep |
@@ -123,6 +125,14 @@ The preload also sets `ULTIMATE_SECRETS_KEY` to a fixed throwaway key, so a test
 | The app's key wins | nothing is installed when the variable is set or `.secrets.key` exists |
 | e2e | `startE2eApp` hands the same key to the reset, the seed and the app it spawns |
 | Not an export | the key is module-private; `installTestSealKey` is not on the barrel |
+
+The built-in disk (no `S3_ENDPOINT`, no `defineStorage()`) writes to the run folder under test by itself. An app that declares its own local disk points it there too, so a test's uploads leave with the run:
+
+```ts
+import { localDriver } from '@ultimat3/storage';
+
+export const uploads = localDriver({ root: Bun.env['ULTIMATE_TEST_STORAGE_ROOT'] ?? '.storage' });
+```
 
 ## Fixtures
 
@@ -1043,10 +1053,10 @@ line and makes the direction visible instead of hidden.
 **`fire` answers whether a handler RAN.** A selector that matches nothing and an island that
 attached no handler are the same silence; the second is a bug and the first is a typo in the test.
 
-**`fire`, `resize` and `scroll` take the microtask checkpoint** a browser takes as a listener
-returns: Solid 2 lands a signal write on a microtask, and the fixture drains the queue before it
-answers, so the next line of the test reads the updated DOM. A write the test caused any other way
-— a timer, a hook the island exposed — is on the page after `island.flush()` or any `await`.
+**`fire`, `resize`, `scroll`, and `flush` drain intercepted `queueMicrotask` callbacks.**
+Solid 2's signal writes use that queue, so a synchronous handler's changes are available to the
+next assertion. Await a handler's Promise-based work before checking its outcome. A synchronous
+checkpoint can run an intercepted callback ahead of a pending native Promise reaction.
 
 **An `async` mount is awaited**, as the shipped hydration runtime awaits it — an island that opens
 a queue or a socket before its first render (`like.island.tsx` does) needs no `settle()` helper in

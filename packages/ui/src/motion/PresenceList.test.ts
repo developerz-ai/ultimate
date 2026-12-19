@@ -28,3 +28,40 @@ describe('<PresenceList> — inert server render', () => {
     expect(byTag(div, 'li')).toEqual([]);
   });
 });
+
+test('seeds its first rows inside a development Solid component', () => {
+  const script = `
+    import * as solid from 'solid-js';
+    import { byTag, nodesOf } from './packages/core/src/render-nodes';
+    import { installRenderLoader } from './packages/render/src/module-loader';
+    import { setSolidRuntime } from './packages/ui/src/theme/runtime-slot';
+
+    installRenderLoader();
+    const { PresenceList } = await import('./packages/ui/src/motion/PresenceList');
+    setSolidRuntime(solid);
+    solid.createRoot((dispose) => {
+      try {
+        const out = solid.createComponent(PresenceList, {
+          each: [{ id: 'initial' }],
+          key: (item) => item.id,
+          children: (item) => item().id,
+        });
+        const rows = byTag(nodesOf(out), 'li');
+        if (rows.length !== 1 || !JSON.stringify(rows).includes('initial')) process.exitCode = 1;
+      } finally {
+        dispose();
+      }
+    });
+  `;
+  // The parent test process loads the server condition. The failure is specific to the
+  // browser's development graph and requires Solid to enter the component's own scope.
+  const child = Bun.spawnSync(
+    [process.execPath, '--conditions=browser', '--conditions=development', '-e', script],
+    {
+      cwd: Bun.fileURLToPath(new URL('../../../../', import.meta.url)),
+      stderr: 'pipe',
+      timeout: 10_000,
+    },
+  );
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
+});

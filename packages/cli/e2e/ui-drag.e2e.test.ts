@@ -29,6 +29,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -38,7 +39,7 @@ interface Card { id: string; title: string }
 const w = window as unknown as Record<string, unknown>;
 
 export function mount(el: HTMLElement): void {
-  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner });
+  setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
   const moves: unknown[] = [];
   const sizes: number[] = [];
   w.__moves = moves;
@@ -278,11 +279,13 @@ describe.skipIf(chrome === undefined && !required)('Board and SplitPane in a bro
       await settle();
       at(box.left + box.width * 0.7, 'pointermove', 1);
       await settle();
+      const during = separator.getAttribute('aria-valuenow');
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await settle();
-      return JSON.stringify({ sizes: window.__sizes, now: separator.getAttribute('aria-valuenow') });
-    })()`)) as { sizes: number[]; now: string };
+      return JSON.stringify({ sizes: window.__sizes, during, now: separator.getAttribute('aria-valuenow') });
+    })()`)) as { sizes: number[]; during: string; now: string };
       expect(sizes.sizes[0]).toBe(45);
+      expect(sizes.during).toBe('70');
       expect(sizes.sizes.at(-1)).toBe(45);
       expect(sizes.now).toBe('45');
     },

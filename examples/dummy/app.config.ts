@@ -31,7 +31,8 @@ export const envSchema = {
     type: 'string',
     required: false,
     secret: true,
-    description: 'Billing webhook HMAC keys, comma-separated so a rotation keeps the old one live.',
+    description:
+      'Billing Standard Webhooks signing secrets (whsec_…), comma-separated so a rotation keeps the old one live.',
   },
 } satisfies EnvSchema;
 

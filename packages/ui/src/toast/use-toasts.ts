@@ -12,7 +12,8 @@ import type { ToastStore } from './toast-store';
 
 export function useToasts(store: ToastStore): () => ToastQueue {
   const runtime = solid();
-  const [queue, setQueue] = runtime.createSignal<ToastQueue>(store.queue());
+  // Island bootstrap can flush the subscription effect under the render owner.
+  const [queue, setQueue] = runtime.createSignal<ToastQueue>(store.queue(), { ownedWrite: true });
 
   runtime.createEffect(
     () => undefined,

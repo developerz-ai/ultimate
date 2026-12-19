@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Role } from '@ultimat3/core';
 import { logger, tryResolveEnvironment } from '@ultimat3/core';
+import { loadAppConfig } from './app-config-load';
 import { PREBUILT_REGISTRY_DIR } from './serve-prebuilt-paths';
 import type { ServeOptions } from './serve-types';
 import { readCgroup } from './supervise-cgroup';
@@ -15,7 +16,10 @@ import type { ProcessCount } from './supervise-count';
 import { ignoredRequest, readProcessesRequest, resolveProcessCount } from './supervise-count';
 import { containerPool } from './supervise-pool';
 
-export function processCountFor(options: ServeOptions, role: Role): Promise<ProcessCount> {
+export async function processCountFor(options: ServeOptions, role: Role): Promise<ProcessCount> {
+  // A worker's pool is its job slots + a reserve per child, each child sized apart
+  // (`supervise-run.ts`): the clamp asks for one process' worth, the least any count holds.
+  const config = role === 'worker' ? await loadAppConfig(options.root) : undefined;
   return resolveProcessCount({
     env: options.env,
     role,
@@ -23,7 +27,7 @@ export function processCountFor(options: ServeOptions, role: Role): Promise<Proc
     environment: tryResolveEnvironment({ env: options.env }),
     cgroup: () => readCgroup(),
     parallelism: () => navigator.hardwareConcurrency,
-    pool: () => containerPool(options, role),
+    pool: () => containerPool(options, role, { config, processes: 1 }),
     // Behind `await import()`: the app config and the cache and realtime packages it reads are
     // asked only when the CPU budget already allows more than one process.
     shared: async () => (await import('./supervise-facts')).sharedStateFacts(options, role),

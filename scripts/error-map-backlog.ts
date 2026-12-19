@@ -52,7 +52,7 @@ export const OFF_SOCKET: Pins = {
   ],
   // tier 1 — a tier's ceiling or similarity floor, screened where `app.config.ts` names it: raised
   // by `new LruCache(...)` and `memorySemanticCache(...)`, which a boot builds once.
-  cache: ['X_CACHE_LIMIT_INVALID'],
+  cache: ['X_CACHE_LIMIT_INVALID', 'X_CACHE_PURGE_PARTIAL'],
   // tier 1 — `x db` commands and release-phase work, plus `close()`: the pool handle is cleared
   // before the drain's await, so nothing inside a request reaches a client that is draining.
   // `X_SCHEMA_DUMP_DRIFT` is a `drift`-step finding about files under `packages/db/schema/`.
@@ -82,6 +82,7 @@ export const OFF_SOCKET: Pins = {
     'X_MIGRATION_PARTITION_CHANGE',
     'X_MIGRATION_LOCK_HEAVY',
     'X_MIGRATION_FORKED',
+    'X_DB_POOL_BELOW_CONCURRENCY',
   ],
   // tier 1 — a flag declared twice, at registration.
   flags: ['X_FLAG_DUPLICATE'],

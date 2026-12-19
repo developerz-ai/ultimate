@@ -37,7 +37,7 @@ export class PrebuiltRegistryStaleError extends UltimateError {
     super({
       code: 'X_PREBUILT_REGISTRY_STALE',
       cause: `the prebuilt module registry ${what}, so this boot scanned the app instead of importing the registry`,
-      fix: `edit docker/Dockerfile: move RUN ${PREBUILT_COMMAND} after the last COPY in the runtime stage, then rebuild the image`,
+      fix: `grep -n 'build --target prebuilt' docker/Dockerfile   # move that RUN ${PREBUILT_COMMAND} after the last COPY in the runtime stage, then rebuild the image`,
       meta: { added: input.added, removed: input.removed, changed: input.changed === true },
     });
   }

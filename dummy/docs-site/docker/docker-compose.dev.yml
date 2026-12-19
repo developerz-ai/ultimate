@@ -11,6 +11,11 @@
 # Docker publishes a port by writing DNAT rules, so a host firewall does not stop it. To reach this
 # stack from another machine, put a tunnel in front of it (`ssh -L`) rather than widening the bind;
 # production topology is docker-compose.prod.yml, and it is a different file for a reason.
+#
+# The project is named, never derived: Compose would call it after this directory, `docker`, and
+# every app's dev stack on one machine would be one project, each `up` taking over the other's.
+name: docs-site-dev
+
 services:
   db:
     image: postgres:18-alpine

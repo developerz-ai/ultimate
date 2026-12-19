@@ -162,8 +162,12 @@ async function serveAppBound(
   // The storage twin is `startStorage`'s own `LocalDiskUnsafeError`, one step later, where the
   // disk is chosen.
   assertNoDevSecretsOutsideLocal({ env: input.env });
-  const options = await withAppRuntime(input);
-  const role = options.role ?? roleFromEnv(options.env);
+  const resolved = await withAppRuntime(input);
+  const role = resolved.role ?? roleFromEnv(resolved.env);
+  // The role resolved here is the one every later reader of the env asks — the worker's pool
+  // sizing, its start re-check, `postgresClient` — as `supervise-run.ts` hands a child its `ROLE`:
+  // `role: 'worker'` with `ROLE` unset was otherwise sized and pooled as `web`.
+  const options = { ...resolved, env: { ...resolved.env, ROLE: role } };
   // The scrape listener before ANY boot work — the services, the app's modules, the island build —
   // so a cold pod answers `/metrics` (and the chart's startup probe on it) while it boots. It was
   // opened inside `startRoles`, after all of that, so `_helpers.tpl`'s "FIRST" was not true.

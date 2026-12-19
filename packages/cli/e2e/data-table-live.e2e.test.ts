@@ -31,6 +31,7 @@ const ISLAND = `import {
   getOwner,
   onCleanup,
   runWithOwner,
+  untrack,
   useContext,
 } from 'solid-js';
 import { render } from '@solidjs/web';
@@ -49,6 +50,7 @@ export function mount(el: HTMLElement): void {
     createRoot,
     getOwner,
     runWithOwner,
+    untrack,
   });
   const b: Row = { id: 'b', title: 'B' };
   const [rows, setRows] = createSignal<Row[]>([{ id: 'a', title: 'A' }, b]);

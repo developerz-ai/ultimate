@@ -62,7 +62,7 @@ const withFloor = async (
 };
 
 describe('strict: x verify names every step that ran no check', () => {
-  test('each zero-check step is "skipped: <reason>" in --json and in the human lines', async () => {
+  test('strict zero-check steps show their reason in JSON and a failed verdict in the terminal', async () => {
     await withFloor(undefined, async (root) => {
       const result = await runVerify(STEPS, { root, runner });
       const data = result.data as unknown as Data;
@@ -71,7 +71,7 @@ describe('strict: x verify names every step that ran no check', () => {
         live: msg('cli.verify.allSkipped', { skipped: 2 }),
       });
       expect(renderHuman(result)).toContain(
-        msg('cli.verify.skip.line', { step: 'e2e', reason: appliesReason('e2e') }),
+        msg('cli.verify.zeroChecksFailed', { step: 'e2e', reason: appliesReason('e2e') }),
       );
     });
   });

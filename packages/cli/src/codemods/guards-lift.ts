@@ -3,9 +3,6 @@
 // app's own cases or another file imports it (all kept, reported once); an edited copy loses only
 // its `warning` severity (`guards-lift-severity.ts`). An `error` or `off` row is the app's and stays.
 
-// why: Bun ships no path normaliser; an importer's relative specifier is resolved against its file.
-import { posix } from 'node:path';
-import { stripComments } from '@ultimat3/core';
 import {
   parseShippedConfig,
   SHIPPED_GUARD_CONFIG,
@@ -17,6 +14,8 @@ import { RELEASED_GUARD_TEST_FORMS } from '../templates/guard-released-forms';
 import { shippedGuardTest } from '../templates/scaffold-guards';
 import type { CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
+import { guardScripts, scriptsReferencingGuard } from './guard-project-scripts';
+import { guardAliases, referencesGuard } from './guards-lift-imports';
 import { liftSeverity } from './guards-lift-severity';
 
 /** The rows file without these guards' `warning` rows; `undefined` when nothing moves. */
@@ -35,7 +34,7 @@ async function dropWarningRows(
 }
 
 /** Whether a companion test is one a release wrote, so it holds no case of the app's. */
-function shippedTest(name: string, test: string): boolean {
+export function shippedTest(name: string, test: string): boolean {
   if (sameText(test, shippedGuardTest(name) ?? '')) return true;
   // Hashes of public template text, never a secret: a set lookup is the right comparison.
   const known = Object.hasOwn(RELEASED_GUARD_TEST_FORMS, name)
@@ -45,32 +44,24 @@ function shippedTest(name: string, test: string): boolean {
   return (known ?? []).some((released) => released === form);
 }
 
-/** `from '…'` (an import or an `export … from`), a bare `import '…'`, `import('…')`, `require('…')`. */
-const SPECIFIER = /\b(?:from|import|import\s*\(|require\s*\()\s*(['"])([^'"\n]+)\1/g;
-
 /**
- * Every app source besides the guard's own companions that imports `guards/<name>` — under
- * `guards/`, `apps/` or `packages/`, tests or not. Deleting the copy would break it, so it stays.
+ * Every app source besides the guard's own companions that imports `guards/<name>`.
+ * Root scripts and tests can use the guard just like workspace source does.
  */
-async function importersOf(app: CodemodApp, name: string): Promise<readonly string[]> {
+export async function importersOf(
+  app: CodemodApp,
+  name: string,
+  aliases: Awaited<ReturnType<typeof guardAliases>>['aliases'],
+): Promise<readonly string[]> {
   const target = `guards/${name}`;
   const own = new Set([`${target}.ts`, `${target}.tsx`, `${target}.test.ts`, `${target}.test.tsx`]);
-  const candidates = [
-    ...(await app.glob('guards/**/*.{ts,tsx}')),
-    ...(await app.glob('{apps,packages}/**/*.{ts,tsx}')),
-  ].filter((path) => !own.has(path) && !path.includes('node_modules/'));
+  const candidates = (await app.glob('**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}')).filter(
+    (path) => !own.has(path) && !path.split('/').includes('node_modules'),
+  );
   const found: string[] = [];
   for (const path of [...new Set(candidates)].sort()) {
-    const text = stripComments((await app.read(path)) ?? '');
-    for (const match of text.matchAll(SPECIFIER)) {
-      const specifier = match[2] as string;
-      if (!specifier.startsWith('.')) continue;
-      const resolved = posix.normalize(posix.join(posix.dirname(path), specifier));
-      if (resolved.replace(/\.(?:tsx?|js)$/, '') === target) {
-        found.push(path);
-        break;
-      }
-    }
+    const source = (await app.read(path)) ?? '';
+    if (referencesGuard(path, source, target, aliases)) found.push(path);
   }
   return found;
 }
@@ -81,12 +72,17 @@ export const liftToError =
   async (app: CodemodApp): Promise<CodemodResult> => {
     const changed: string[] = [];
     const skipped: CodemodResult['skipped'] = [];
+    const shippedConfig = await app.read(SHIPPED_GUARD_CONFIG);
+    const builtInsGate =
+      shippedConfig !== undefined && parseShippedConfig(shippedConfig).problems.length === 0;
     const rows = await dropWarningRows(app, guards);
     if (rows !== undefined) {
       await app.write(SHIPPED_GUARD_CONFIG, rows);
       changed.push(SHIPPED_GUARD_CONFIG);
     }
     const held = await app.glob('guards/*.{ts,tsx}');
+    let aliases: Awaited<ReturnType<typeof guardAliases>> | undefined;
+    let scripts: Awaited<ReturnType<typeof guardScripts>> | undefined;
     for (const name of guards) {
       const path = vendoredPath(held, name);
       const copy = path === undefined ? undefined : await app.read(path);
@@ -100,9 +96,23 @@ export const liftToError =
       const shipped = shippedFormSeverity(name, copy) !== undefined;
       const every = [path, ...tests.map(([testPath]) => testPath)].join(' ');
       const edited = tests.filter(([, test]) => !shippedTest(name, test));
-      const importers = shipped ? await importersOf(app, name) : [];
+      let importers: readonly string[] = [];
+      if (shipped) {
+        scripts ??= await guardScripts(app);
+        aliases ??= await guardAliases(app, scripts.scripts);
+        importers = await importersOf(app, name, aliases.aliases);
+      }
       // A shipped rule nothing else needs goes with its shipped tests; anything else keeps them all.
-      if (shipped && edited.length === 0 && importers.length === 0) {
+      const uncertain = [...(aliases?.uncertain ?? []), ...(scripts?.unreadable ?? [])];
+      const scriptRefs = scriptsReferencingGuard(scripts?.scripts ?? [], name);
+      if (
+        shipped &&
+        builtInsGate &&
+        edited.length === 0 &&
+        importers.length === 0 &&
+        scriptRefs.length === 0 &&
+        uncertain.length === 0
+      ) {
         for (const doomed of [path, ...tests.map(([testPath]) => testPath)]) {
           await app.remove(doomed);
           changed.push(doomed);
@@ -116,13 +126,17 @@ export const liftToError =
       } else if (lift.kind === 'unreadable') {
         skipped.push({
           path,
-          reason: `${name} gates as an error from 32.0.0, but ${lift.reason}: set it to 'error' or delete it in ${path}`,
+          reason: `${name} gates as an error from 32.0.0, but ${lift.reason}: remove the severity property in ${path}`,
         });
       }
       if (!shipped) continue;
       // One notice: every edited test's cases moved and every importer repointed, THEN one rm.
       const why: string[] = [];
       const steps: string[] = [];
+      if (!builtInsGate) {
+        why.push(`a valid ${SHIPPED_GUARD_CONFIG} is needed to make the built-in guard gate`);
+        steps.push(`set up ${SHIPPED_GUARD_CONFIG}`);
+      }
       if (edited.length > 0) {
         const names = edited.map(([testPath]) => testPath).join(', ');
         why.push(
@@ -133,6 +147,14 @@ export const liftToError =
       if (importers.length > 0) {
         why.push(`${importers.join(', ')} import it`);
         steps.push('repoint each importer off it');
+      }
+      if (scriptRefs.length > 0) {
+        why.push(`${scriptRefs.join(', ')} select the guard or its test`);
+        steps.push('update the scripts');
+      }
+      if (uncertain.length > 0) {
+        why.push(`alias settings could not be resolved for ${uncertain.join(', ')}`);
+        steps.push('resolve the TypeScript aliases and verify the copy has no importers');
       }
       if (why.length === 0) continue;
       skipped.push({

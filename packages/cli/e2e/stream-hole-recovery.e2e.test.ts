@@ -6,8 +6,9 @@
 //   bun test packages/cli/e2e/stream-hole-recovery.e2e.test.ts
 
 import { describe, expect, test } from 'bun:test';
-import { paced } from '@ultimat3/core/test-pace';
+import { tabPortOf } from '../../testing/src/cdp-ports';
 import {
+  armBreak,
   cancelOf,
   closeHole,
   freshBefore,
@@ -18,9 +19,6 @@ import {
   WAIT_MS,
   wire,
 } from './stream-hole-fixture';
-
-/** How long a negative claim watches Chrome for the load it says never comes. */
-const QUIET_MS = paced(300);
 
 describe.skipIf(noBrowser)('stream · a soft visit when the page or the line moves on', () => {
   const run = useStreamHole();
@@ -75,12 +73,13 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
       holdHole();
       await freshBefore(run());
       wire.breakNext = true;
+      const broken = armBreak();
       await tab.pointerClick('#go-broken');
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
       expect(await tab.evaluate('window.__kept')).toBe('same-document');
       // The real load asks for the hole again: it is answered at once.
       wire.gate = Promise.resolve();
-      wire.breakBody();
+      (await broken)();
       await tab.waitFor(
         'window.__kept === undefined && document.getElementById("filled") !== null',
         'a full load of the page, whose URL only differs by its fragment',
@@ -105,11 +104,12 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
         window.__failed = e.detail;
       }, { once: true })`);
       wire.breakNext = true;
+      const broken = armBreak();
       await tab.evaluate(
         `window.__xNavigation.navigate(${JSON.stringify(`${base}/streamed?break`)}, { method: 'POST', body: new FormData() })`,
       );
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
-      wire.breakBody();
+      (await broken)();
       await tab.waitFor('window.__failed !== undefined', 'the error event', WAIT_MS);
       expect(await tab.evaluate('window.__failed.method')).toBe('POST');
       expect(await tab.evaluate('window.__kept')).toBe('same-document');
@@ -125,21 +125,77 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
       const { tab } = run();
       holdHole();
       await freshBefore(run());
+      // Observe the router's own fill rejection handler returning, not merely the failed read.
+      // The held request is still pending when that handler chooses whether to defer recovery.
+      await tab.evaluate(`(() => {
+        const catchPromise = Promise.prototype.catch;
+        Promise.prototype.catch = function (handler) {
+          if (typeof handler !== 'function' || !handler.toString().includes('the answer could not be shown')) {
+            return catchPromise.call(this, handler);
+          }
+          return catchPromise.call(this, (error) => {
+            const result = handler(error);
+            window.__streamHandled = true;
+            return result;
+          });
+        };
+        const removeAttribute = Element.prototype.removeAttribute;
+        Element.prototype.removeAttribute = function (name) {
+          const result = removeAttribute.call(this, name);
+          if (this === document.documentElement && name === 'data-x-navigating' && document.title === 'before') {
+            window.__nextSettled = true;
+          }
+          return result;
+        };
+      })()`);
       wire.breakNext = true;
+      const broken = armBreak();
       await tab.pointerClick('#go-broken-plain');
       await tab.waitFor('document.getElementById("waiting") !== null', 'the shell', WAIT_MS);
-      await tab.pointerClick('#held');
-      wire.breakBody();
-      // A load NOT started has no event to await: the claim is watched for a bounded window.
-      // real-clock: only Chrome, another process, could start that load.
-      await Bun.sleep(QUIET_MS);
-      expect(await tab.evaluate('window.__kept')).toBe('same-document');
-      wire.release();
-      await tab.waitFor('document.title === "before"', 'the next page', WAIT_MS);
-      // real-clock: as above — the recovery that must not run once the next page took the tab.
-      await Bun.sleep(QUIET_MS);
+      let release = wire.release;
+      const { connection, sessionId } = tabPortOf(tab, 'stream recovery');
+      const requested: string[] = [];
+      const unlisten = connection.on('Page.frameRequestedNavigation', (event, session) => {
+        if (session === sessionId && typeof event['url'] === 'string') requested.push(event['url']);
+      });
+      let markHeld = (): void => undefined;
+      const heldRequested = new Promise<void>((resolve) => {
+        markHeld = resolve;
+      });
+      Object.defineProperty(wire, 'release', {
+        configurable: true,
+        get: () => release,
+        set: (value: () => void) => {
+          release = value;
+          markHeld();
+        },
+      });
+      try {
+        await tab.pointerClick('#held');
+        // The server installs this lever only once it has received the held request.
+        await heldRequested;
+        (await broken)();
+        await tab.waitFor(
+          'window.__streamHandled === true',
+          'the router to handle the broken stream',
+          WAIT_MS,
+        );
+        expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      } finally {
+        Object.defineProperty(wire, 'release', {
+          configurable: true,
+          writable: true,
+          value: release,
+        });
+        release();
+      }
+      // The router removes this attribute immediately before invoking deferred recovery, in the
+      // same task. A later evaluation therefore observes the recovery decision, not just the swap.
+      await tab.waitFor('window.__nextSettled === true', 'the next visit to settle', WAIT_MS);
       expect(await tab.evaluate('location.pathname')).toBe('/before');
       expect(await tab.evaluate('window.__kept')).toBe('same-document');
+      expect(requested).toEqual([]);
+      unlisten();
       closeHole();
     },
     TIMEOUT_MS,

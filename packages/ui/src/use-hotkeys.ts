@@ -178,7 +178,9 @@ export function useHotkeyRows(): Accessor<{
   readonly mac: boolean;
 }> {
   const rt = solid();
-  const [rows, setRows] = rt.createSignal(hotkeyRowsOn({ addEventListener: () => {} }));
+  const [rows, setRows] = rt.createSignal(hotkeyRowsOn({ addEventListener: () => {} }), {
+    ownedWrite: true,
+  });
   rt.createEffect(
     () => undefined,
     () => {

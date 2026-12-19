@@ -127,6 +127,89 @@ describe('selectTransport', () => {
     await selection.transport.close();
   });
 
+  test('the app it is given names the subjects, and legacySubjects reaches the transport', async () => {
+    const broker = new FakeNatsBroker();
+    const wire: string[] = [];
+    broker.client().subscribe('>', (message) => wire.push(message.subject));
+    const selection = selectTransport(
+      { NATS_URL: URL },
+      {
+        clock: frozenClock(0),
+        connect: fakeNatsConnect(broker),
+        app: 'shop',
+        legacySubjects: false,
+      },
+    );
+    await selection.connect();
+    await selection.transport.publish('x.change.posts.org-1', '{}');
+
+    expect(wire.filter((subject) => subject.includes('x.change'))).toEqual([
+      'x.app.shop.x.change.posts.org-1',
+    ]);
+    await selection.transport.close();
+  });
+
+  describe('NATS_LEGACY_SUBJECTS', () => {
+    /** The bare subjects a selection publishes on, as a pre-namespace node would hear them. */
+    const bareCopies = async (env: Record<string, string>): Promise<readonly string[]> => {
+      const broker = new FakeNatsBroker();
+      const bare: string[] = [];
+      broker.client().subscribe('x.change.>', (message) => bare.push(message.subject));
+      const selection = selectTransport(
+        { NATS_URL: URL, ...env },
+        { clock: frozenClock(0), connect: fakeNatsConnect(broker), app: 'shop' },
+      );
+      await selection.connect();
+      await selection.transport.publish('x.change.posts.org-1', '{}');
+      await selection.transport.close();
+      return bare;
+    };
+
+    test('unset, blank, 1, true or on: the rollout bridge stays on', async () => {
+      for (const value of [undefined, '', ' ', '1', 'true', 'on', 'TRUE']) {
+        const env: Record<string, string> =
+          value === undefined ? {} : { NATS_LEGACY_SUBJECTS: value };
+        expect([value, await bareCopies(env)]).toEqual([value, ['x.change.posts.org-1']]);
+      }
+    });
+
+    test('0, false or off: no bare copy leaves this process', async () => {
+      for (const value of ['0', 'false', 'off', 'False']) {
+        expect([value, await bareCopies({ NATS_LEGACY_SUBJECTS: value })]).toEqual([value, []]);
+      }
+    });
+
+    test('an option the boot passes wins over the env', async () => {
+      const broker = new FakeNatsBroker();
+      const bare: string[] = [];
+      broker.client().subscribe('x.change.>', (message) => bare.push(message.subject));
+      const selection = selectTransport(
+        { NATS_URL: URL, NATS_LEGACY_SUBJECTS: '1' },
+        { clock: frozenClock(0), connect: fakeNatsConnect(broker), legacySubjects: false },
+      );
+      await selection.connect();
+      await selection.transport.publish('x.change.posts.org-1', '{}');
+      await selection.transport.close();
+      expect(bare).toEqual([]);
+    });
+
+    test('anything else is refused at selection, coded, naming the variable and the spellings', () => {
+      const refused = caught(() =>
+        selectTransport({ NATS_URL: URL, NATS_LEGACY_SUBJECTS: 'nope' }, { app: 'shop' }),
+      );
+      expect(codeOf(refused)).toBe('X_TRANSPORT_PROTOCOL');
+      const said = isUltimateError(refused) ? `${refused.cause} | ${refused.fix}` : '';
+      expect(said).toContain('NATS_LEGACY_SUBJECTS');
+      expect(said).toContain('NATS_LEGACY_SUBJECTS=0');
+    });
+
+    test('read even with no NATS_URL: a typo is refused on the rung before the bus, too', () => {
+      expect(codeOf(caught(() => selectTransport({ NATS_LEGACY_SUBJECTS: 'yes please' })))).toBe(
+        'X_TRANSPORT_PROTOCOL',
+      );
+    });
+  });
+
   test('an embedded connect() resolves: there is nothing to reach', async () => {
     await selectTransport({}).connect();
   });
@@ -237,6 +320,6 @@ describe('selectTransport', () => {
   });
 
   test('the keys it reads are exactly these', () => {
-    expect([...TRANSPORT_ENV_KEYS]).toEqual(['NATS_URL', 'NATS_KV_BUCKET']);
+    expect([...TRANSPORT_ENV_KEYS]).toEqual(['NATS_URL', 'NATS_KV_BUCKET', 'NATS_LEGACY_SUBJECTS']);
   });
 });

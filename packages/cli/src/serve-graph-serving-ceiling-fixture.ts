@@ -405,5 +405,19 @@
  * imported by `session.ts` and re-exported by the auth barrel.
  * raised 1608 → 1610, measured 1610 (2026-12-07, main merged into next): next's two, `schema/src/error-docs.ts` (the one `errorDocsUrl` builder) and
  * `jobs/src/settle-result.ts` (a completion's result kept with its `onSettled` debt).
+ * raised 1610 → 1627, measured 1627 (2026-12-18, plan 101 sweep 1): the eight modules named on
+ * `MIGRATE_CEILING`, reached through the same barrels; the NATS transport's reconnect and naming
+ * ×5 (`realtime/src/nats-{redial,coded,connection-name,presence-bucket,transport-options}.ts`,
+ * split out of `nats-transport.ts`); `oidcLogin` ×2 (`auth/src/oidc-{login,discovery}.ts`) on the
+ * auth barrel; `cli/src/runtime-jobs-retry.ts` and `runtime-jobs-pool.ts` (the worker's pool from
+ * its job slots). The dev IdP stays off it: `@ultimat3/auth/oidc-dev`, never the barrel.
+ * raised 1627 → 1629, measured 1629 (2026-12-18, #1772 and the bus namespace): the one on
+ * `MIGRATE_CEILING`, and `realtime/src/bus-subject.ts`, the one builder that scopes every subject an
+ * app puts on a shared NATS or Redis bus by its name.
+ * raised 1629 → 1630, measured 1630 (2026-12-18, instrument bus): `realtime/src/loop-lag-window.ts`,
+ * the NATS reports' 10 s event-loop lag window over `process.event_loop_lag`, which replaced core's
+ * `recentEventLoopLagMs` ring-buffer reader (`X_INSTRUMENT_SLOT_FORBIDDEN`).
+ * raised 1630 → 1631, measured 1631 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts` — see
+ * `MIGRATE_CEILING`'s raise of the same day.
  */
-export const SERVING_ROLE_CEILING = 1610;
+export const SERVING_ROLE_CEILING = 1631;

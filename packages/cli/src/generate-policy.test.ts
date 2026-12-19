@@ -39,7 +39,7 @@ const run = (argv: readonly string[]) => generateCommand.run(contextFor(argv));
 /** A fresh app per test, under this process's own root. */
 beforeEach(async () => {
   root = trees.make('policy-append-');
-  await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   // The scaffold's role map, so a run's grants land somewhere and the run can be `ok`.
   for (const file of [...rolesFiles(), ...generate({ kind: 'policy', name: 'invoice' })]) {
     if (typeof file.contents === 'string') await Bun.write(join(root, file.path), file.contents);

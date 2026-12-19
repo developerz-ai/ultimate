@@ -193,8 +193,8 @@ runtime resolution is the `exports` map either way.
 
 `As of 2026-12-08`, on `next`: `solid-js` and `@solidjs/web` 2.0.5.
 
-- **Nine functions, Solid's own signatures.** `setSolidRuntime({ createContext, useContext,
-  createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner })`. Each
+- **Ten functions, Solid's own signatures.** `setSolidRuntime({ createContext, useContext,
+  createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack })`. Each
   method of `SolidRuntime` is the subset of Solid 2's overloads ui calls, so the real functions
   satisfy it (`runtimeOf` in `browser-fake-fixture.ts` compiles that assignment) and a fake or
   `INERT_SOLID_RUNTIME` implements one plain signature. `SolidContext<T>` IS Solid's `Context<T>`:
@@ -207,7 +207,7 @@ runtime resolution is the `exports` map either way.
   next update — the v30 bug, back. Each now takes `getOwner()` once in the body and builds a row
   under `runWithOwner(owner, () => createRoot(…))`; the body's owner also carries the contexts a
   cell's `useUi()` reads. Measured: the two picks cost an island 28 B; the namespace form
-  (`import * as`) is 144,006 B against 35,197 B for the nine picks, minified.
+  (`import * as`) is 144,006 B against 35,197 B for the original nine picks, minified.
 - **A handler never reads back its own write.** Solid 2 lands a write at the next flush, so
   `setQuery(t); view()` answers the OLD query. `searchableKeys` asks `viewAt(query)` for the view a
   write leads to (one O(n) pass, cached), `sortController` says a step against `viewWith(moving)`

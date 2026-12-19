@@ -18,10 +18,10 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `reactivity`, `record-*`, `client*`, `browser-socket`, `live-rows`, `apply-patches`,
   `offline-queue`, `sync-protocol`, `json`, `cursor`, `errors`, the client half of
   `thundering-herd`). `./server` (`server.ts`) is everything touching `nats`, Postgres, the sync node,
-  the hub, the registry or the fanout (`nats` requires `stream/web`, which a browser build cannot
-  link). `packages/cli/src/realtime-browser-barrel.test.ts` bundles a `useLive`-only entry;
-  `barrel-split.test.ts` refuses a name exported from both. `./boot` and `./sync-worker` are the page
-  boot and the SharedWorker entry; `./adapter` the bus driver's port plus the boot's installer.
+  the hub, the registry or the fanout (`nats` needs `stream/web`, no browser build links it).
+  `packages/cli/src/realtime-browser-barrel.test.ts` bundles a `useLive`-only entry;
+  `barrel-split.test.ts` refuses a name exported from both. `./boot`, `./sync-worker`: page
+  boot and SharedWorker entry; `./adapter` the bus driver's port plus the boot's installer.
 - **`error-titles.ts` holds the PAGE codes and titles** (every code a browser raises or receives on
   the wire), **`error-titles-server.ts` the server-only ones** (replication, topology, producer
   conflict — never on the wire); `errors.ts` composes `REALTIME_OWNED_ERROR_CODES` /
@@ -87,16 +87,16 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **Two reads of one entry are ordered by a READ GENERATION**, never an lsn (`QueryEntry.lsn` may be
   `''`): `entry.generation` / `entry.applied`. The lsn guard answers the other question — a read
   that resolved behind a change the fanout already folded.
-- **The definition's read is once per entry**: a cold subscriber joins the in-flight read (a share,
-  cleared on settle), and the result lands in the lane and never backwards.
+- **One in-flight read per entry**: cold subscribers join it. The share clears on settle and the
+  lane applies the result in generation order.
 - **The shared read carries a deadline and frees the SLOT**: `startRead` races it against
   `DEFAULT_READ_DEADLINE_MS` (30 s; `new LiveQueryRegistry({ readDeadlineMs, schedule })`), rejects
   joined callers with `X_TIMEOUT` (never an empty window), and puts `stale` back. No "off" spelling;
   a non-positive or non-finite value takes the default (`query-window.test.ts`).
 - The retained change window stores **pre-policy** patches; resume re-filters them per subscriber,
   outside the lane, against the live window.
-- **`cursor.ids` is trusted only under the node's `sig`** (`cursor-sign.ts`, SERVER-only):
-  asked last; mismatch/none: cold start (`cursorsRefused`, `'signature-mismatch'`).
+- **`cursor.ids` needs the node's `sig`** (`cursor-sign.ts`, server-only): checked after window
+  identity and staleness, before replay. Mismatch/none cold-starts (`cursorsRefused`).
 - **`desynced` is a mark with a reader**: the next delivery re-snapshots out of the shared window,
   then clears it; `result.refill` is checked BEFORE the mark. A quiet query's three other readers
   (drain, a landed read, `repairMarked`): `docs/history/realtime.md` (2026-11-09). A bus
@@ -138,6 +138,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **Nothing leaves `NatsTransport` uncoded** — `#translating` wraps `publish`/`subscribe` refusals
   as `X_TRANSPORT_UNAVAILABLE`. `#ensure` reuses a mid-reconnect client on purpose;
   `Transport.onReconnect(listener)` (required) announces each recovery.
+- **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects (README).
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
 - **A socket closed during its presence write takes the write back** (`joinPresence`, asked after the
@@ -305,10 +306,8 @@ side: `client*.ts`, `socket-*.ts`, `sync-worker.ts`, `record-*.ts`, `page-*.ts`,
 bun test ./packages/realtime/ # REPO ROOT; ./ keeps examples/dummy out
 ```
 
-Changing a frame shape means a fixture in `sync-protocol.test.ts` (the round trip fails
-without one) and bumping `PROTOCOL_VERSION` **when an old frame becomes unreadable in either
-direction**. `decode` is a whitelist: an additive optional field, or removing a field read through
-`list()`, is free; removing a field read through `str()`/`num()` (which throw) is a bump.
+Changing a frame shape means a fixture in `sync-protocol.test.ts` and bumping `PROTOCOL_VERSION`
+**when an old frame becomes unreadable in either direction**. `decode` is a whitelist: an
+additive optional field, or removing a field read through `list()`, is free; removing a field read through `str()`/`num()` (which throw) is a bump.
 
-Why, and bytes per hook (re-measure):
-[`docs/history/realtime.md`](../../docs/history/realtime.md).
+Why, bytes per hook: [`docs/history/realtime.md`](../../docs/history/realtime.md).

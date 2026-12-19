@@ -80,7 +80,7 @@ describe('codemod · runtime-pin', () => {
     );
     expect(app.files['.github/workflows/ci.yml']).toBe(workflow(`'${REQUIRED_BUN}'`));
     expect(app.files['package.json']).toBe(manifest(`>=${REQUIRED_BUN}`));
-    expect(await guardOver(app.files)).toEqual({ findings: [], warnings: [] });
+    expect(await guardOver(app.files)).toEqual({ findings: [], warnings: [], allowed: 0 });
   });
 
   test('run twice, the second run changes nothing', async () => {

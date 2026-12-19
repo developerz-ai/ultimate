@@ -302,7 +302,9 @@ function readAccessor<R extends object>(
     return answer;
   };
   const refetch = (): Promise<void> => {
+    const notifyCursorReset = after !== null && state.status !== 'ready';
     after = null;
+    if (notifyCursorReset) bump();
     return load();
   };
   // The poll awaits each read, so a slow answer is never overlapped by the next one.
