@@ -54,7 +54,7 @@ const systemIo = (): KeyFileIo => ({
       timeout: ACL_TIMEOUT_MS,
     });
     return {
-      exitCode: ran.exitCode,
+      exitCode: ran.exitCode ?? 1,
       output: `${ran.stdout.toString()}${ran.stderr.toString()}`.trim(),
     };
   },

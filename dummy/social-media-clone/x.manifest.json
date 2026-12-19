@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "35aee3369df1dd2d",
+  "buildId": "b3ab78965e8f544c",
   "app": {
     "name": "social-media-clone",
     "version": "1.0.0"
@@ -3022,6 +3022,10 @@
     },
     {
       "code": "X_ISLAND_WITHOUT_STATES",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_LEGACY_JSX_ATTRIBUTE",
       "package": "@ultimat3/cli"
     },
     {

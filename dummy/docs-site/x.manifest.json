@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "e264b329d8e97c27",
+  "buildId": "b9f92d582484a9d7",
   "app": {
     "name": "docs-site",
     "version": "0.1.0"
@@ -1038,6 +1038,10 @@
     },
     {
       "code": "X_ISLAND_WITHOUT_STATES",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_LEGACY_JSX_ATTRIBUTE",
       "package": "@ultimat3/cli"
     },
     {
