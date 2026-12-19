@@ -1,11 +1,16 @@
 // Whether `x verify`'s budgets step may read the stats on disk, or has to build first. Pure: the
-// stats as `readBuildStats` returned them and two mtimes in, one state out. The reads that gather
+// stats as `readBuildStats` returned them, two mtimes and the installed framework in, one state out. The reads that gather
 // the mtimes are `verify-budgets-build.ts`'s.
 
 import type { BuildStats } from './budgets';
 
 /** `fresh` is the only state the step reads without building first. */
-export type BudgetsFreshness = 'fresh' | 'missing' | 'old-rule' | 'older-than-source';
+export type BudgetsFreshness =
+  | 'fresh'
+  | 'missing'
+  | 'old-rule'
+  | 'framework-changed'
+  | 'older-than-source';
 
 export interface FreshnessInput {
   /** `readBuildStats`' answer: `undefined` is no file, `stale: true` a file of an earlier rule. */
@@ -14,6 +19,8 @@ export interface FreshnessInput {
   readonly statsMtimeMs: number | undefined;
   /** The newest mtime over the app's source set; `undefined` when the set is empty. */
   readonly newestSourceMtimeMs?: number | undefined;
+  /** The `@ultimat3/*` versions installed now (`budgets-inputs.ts`); `undefined` when none are. */
+  readonly frameworkVersions?: string | undefined;
 }
 
 /**
@@ -24,6 +31,15 @@ export interface FreshnessInput {
 export function budgetsFreshness(input: FreshnessInput): BudgetsFreshness {
   if (input.stats === undefined || input.statsMtimeMs === undefined) return 'missing';
   if (input.stats.stale === true) return 'old-rule';
+  // Compared only when both sides know: a file an older build wrote recorded none.
+  const built = input.stats.frameworkVersions;
+  if (
+    built !== undefined &&
+    input.frameworkVersions !== undefined &&
+    built !== input.frameworkVersions
+  ) {
+    return 'framework-changed';
+  }
   const newest = input.newestSourceMtimeMs;
   // What the build READ, when it said (`sourcesAt`): a save landing during the build is older than
   // the stats file and newer than that. A file an older build wrote has only its own mtime.

@@ -80,12 +80,17 @@ function parseShape(value: unknown): ApiShape | undefined {
   return undefined;
 }
 
-function parseSymbol(value: unknown, format: 1 | 2): ApiSymbol | undefined {
+function parseSymbol(value: unknown, format: 1 | 2, nested = false): ApiSymbol | undefined {
   if (format === 1) return typeof value === 'string' ? { hash: value } : undefined;
   if (!isJsonObject(value) || typeof value['hash'] !== 'string') return undefined;
-  if (value['shape'] === undefined) return { hash: value['hash'] };
+  const released = value['released'];
+  if (released !== undefined && nested) return undefined;
+  const shipped = released === null ? null : parseSymbol(released, format, true);
+  if (released !== undefined && shipped === undefined) return undefined;
+  const since = released === undefined ? {} : { released: shipped ?? null };
+  if (value['shape'] === undefined) return { hash: value['hash'], ...since };
   const shape = parseShape(value['shape']);
-  return shape === undefined ? undefined : { hash: value['hash'], shape };
+  return shape === undefined ? undefined : { hash: value['hash'], shape, ...since };
 }
 
 /** The lock parsed from `unknown`, or the reason it is not one. */
@@ -161,10 +166,14 @@ function shapeBody(shape: ApiShape): unknown {
   }
 }
 
-const symbolBody = (symbol: ApiSymbol | LocalShape): unknown =>
-  symbol.shape === undefined
-    ? { hash: symbol.hash }
-    : { hash: symbol.hash, shape: shapeBody(symbol.shape) };
+const symbolBody = (symbol: ApiSymbol | LocalShape): unknown => {
+  const body =
+    symbol.shape === undefined
+      ? { hash: symbol.hash }
+      : { hash: symbol.hash, shape: shapeBody(symbol.shape) };
+  if (!('released' in symbol) || symbol.released === undefined) return body;
+  return { ...body, released: symbol.released === null ? null : symbolBody(symbol.released) };
+};
 
 /** A symbol as one JSON line, its keys in one fixed order, so the file diffs one line a change. */
 const symbolLine = (symbol: ApiSymbol): string => JSON.stringify(symbolBody(symbol));

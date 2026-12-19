@@ -4,7 +4,7 @@
 // jitter we still hand down — never a control line or a re-bind.
 
 import { describe, expect, spyOn, test } from 'bun:test';
-import { frozenClock, isUltimateError, logger } from '@ultimat3/core';
+import { frozenClock, isUltimateError, logger, subscriberCount } from '@ultimat3/core';
 import { TransportUnavailableError } from './errors';
 import type { NatsClientOptions, NatsConnect } from './nats-client';
 import { FakeNatsBroker, fakeNatsConnect } from './nats-fake';
@@ -81,6 +81,24 @@ describe('NatsTransport', () => {
     expect(harness.dials()).toBe(1);
     expect(harness.broker.streams).toEqual(['KV_x-test']);
     await transport.close();
+  });
+
+  // `??` passes NaN through to the bucket's age limit: refused where the default is taken, at boot.
+  test('a presence TTL that is not a number is refused at construction, before any dial', () => {
+    const harness = bus();
+    const before = subscriberCount();
+    const refused = (() => {
+      try {
+        harness.transport({ presenceTtlMs: Number.NaN });
+        return 'constructed';
+      } catch (error: unknown) {
+        return codeOf(error);
+      }
+    })();
+    expect(refused).toBe('X_INVARIANT');
+    expect(harness.dials()).toBe(0);
+    // No lag window opened: a refused construction leaves no transport to close it with.
+    expect(subscriberCount()).toBe(before);
   });
 
   test('callers that race the first dial share it rather than opening one connection each', async () => {

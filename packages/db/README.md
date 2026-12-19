@@ -625,7 +625,7 @@ emptied the pool past any rate limit. `statement-cancel.ts`; `statement-cancel.l
 |---|---|---|---|---|---|
 | `web` | 20 | 10s | 30s | none | 5s |
 | `sync` | 10 | 10s | 60s | none | 5s |
-| `worker` | 8 | 120s | 30s | none | 10s |
+| `worker` | 11 (slots + 3) | 120s | 30s | none | 10s |
 | `scheduler` | 2 | 15s | 60s | none | 10s |
 | `migrate` | 1 | none | 10s | 3s | none |
 | `replicator` | 4 | none | 60s | none | none |
@@ -662,6 +662,25 @@ beside the statement bound: `web`, `sync` 30 s, `worker`, `scheduler` 120 s, `mi
 **`DATABASE_POOL_MAX` overrides `max`** (`As of 2026-08`), and it is the only pool knob an operator
 can turn without shipping an image — 400 `web` pods × the frozen `max: 20` is 8,000 backends. A
 value that is not a positive integer refuses at boot rather than falling back.
+
+**A worker's pool is its job slots plus `WORKER_POOL_RESERVE` (3)** (`As of 2026-12`): the
+registry announce, the lease heartbeat and the outbox claim each need a connection while every
+slot is busy. The table's 11 is core's `JOBS_CONCURRENCY_DEFAULT` (8) + 3; set independently at 8
+until then, a full worker starved all three (`X_DB_POOL_EXHAUSTED`, then
+`jobs.worker.announce-failed`). `workerPoolFor({ slots })` (`pool-worker.ts`) is the boot's sizing:
+unset `DATABASE_POOL_MAX` → `slots + 3`; set below it → the operator's number is kept and one
+`db.pool.below_concurrency` warning is logged with `X_DB_POOL_BELOW_CONCURRENCY` and
+`export DATABASE_POOL_MAX=<slots + 3>` — never a refusal, the database may have no room for more.
+`workerPoolMax(slots)` and `poolBelowConcurrency(max, slots)` are the two pure halves.
+In a supervised child (`ULTIMATE_PROCESSES`), the fix names the container's total: the least
+`DATABASE_POOL_MAX` whose even split covers every child's slots + 3 (`workerPoolFor({ container })`).
+**`client.grow(max)` raises a pool, never lowers it**: the pool in place drains within the role's
+`drainTimeoutMs`, LISTEN moves over, and the next statement opens the larger one. A worker whose
+pool the framework sized (`DATABASE_POOL_MAX` unset, no supervisor) grows at its start to the
+slots its registered jobs' queues add (`db.pool.grown`) — one pool only: a primary and replica pair
+(`DATABASE_REPLICA_URL`) or PGlite has no `grow`, so it stays at the size the boot built; a number
+the operator set is only warned.
+`worker-pool.live.test.ts` (`@ultimat3/jobs`) holds 8 slots and runs the three through a barrier.
 
 **`acquireTimeoutMs` bounds a plain statement and `reserve()` alike** (`As of 2026-11-02`, for the
 statement), because queueing turns exhaustion into a hang: `/readyz`'s `select 1` joins the same
@@ -851,6 +870,7 @@ job the moment Postgres fails over.
 | `X_DB_LOCK_TIMEOUT` | `55P03` — it waited past `lock_timeout` for a lock it never got; `migrate()` raises it only once `lockRetries` are spent |
 | `X_MIGRATION_ROLLING_UNSAFE` | a drop or rename the previous release would still read, from `x db gen`, the `drift` rail past `rollingSince`, or `migrate()` with a retire and its drop both pending in production |
 | `X_DB_POOL_EXHAUSTED` | `53300` / `53200`, or a statement or `reserve()` past `acquireTimeoutMs` |
+| `X_DB_POOL_BELOW_CONCURRENCY` | logged, never thrown: a worker's `DATABASE_POOL_MAX` below its job slots + 3 |
 | `X_DB_DRIFT` | live schema differs from migrations |
 | `X_MIGRATION_CONFLICT` | ledger app-version fence or checksum mismatch — never for rows that are all newer than the build (a rollback). A mismatch's fix restores the file: `git log -- packages/db/migrations/<id>.sql`, then `git checkout <rev> -- …` the revision whose checksum the ledger names, then `x db gen "<change>"` |
 | `X_MIGRATE_CONCURRENT` | another migrator still held the lock when the wait ran out |

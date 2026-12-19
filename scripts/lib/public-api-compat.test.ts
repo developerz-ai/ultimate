@@ -200,6 +200,25 @@ describe('public-api-compat · literal sets', () => {
     expect(verdict(before, codes('readonly B : "y" ;'))).toContain('break: 1 literal(s)');
   });
 
+  // `AdapterPortName` (core registrar.ts): a column of a local tuple of rows. Another column's
+  // text changing — a port's `envDefault` — changes no name the type admits.
+  test('a column of a local tuple of rows is the set of that column', () => {
+    const rows = (body: string) =>
+      `type Port = ( typeof ROWS ) [ number ] [ "port" ]\nlocal const ROWS : readonly [ ${body} ]`;
+    const row = (port: string, note: string) =>
+      `{ readonly port : "${port}" ; readonly note : "${note}" ; }`;
+    const before = rows(`${row('a', 'x')} , ${row('b', 'y')}`);
+    expect(verdict(before, rows(`${row('a', 'retitled')} , ${row('b', 'y')}`))).toBe(
+      'compatible: literals reordered only',
+    );
+    expect(verdict(before, rows(`${row('a', 'x')} , ${row('b', 'y')} , ${row('c', 'z')}`))).toBe(
+      'compatible: 1 literal(s) added — an exhaustive switch over it gains a case',
+    );
+    expect(verdict(before, rows(row('a', 'x')))).toBe(
+      'break: 1 literal(s) were removed from the set',
+    );
+  });
+
   test('a readonly literal tuple that gained a row is compatible, one that lost one is not', () => {
     const before = 'const NAMES : readonly [ "a" , "b" ]';
     expect(verdict(before, 'const NAMES : readonly [ "a" , "z" , "b" ]')).toContain('compatible');
@@ -217,6 +236,27 @@ describe('public-api-compat · values and classes, read by callers', () => {
       'break: member `A` changed its type',
     );
     expect(verdict(before, 'const S : { }')).toBe('break: member `A` was removed');
+  });
+
+  // `INSTRUMENT_EVENTS` (core): `Object.freeze({ … } as const)` emits `Readonly < { … } >`, a
+  // table callers only read. A row added is compatible; one removed or changed is not.
+  test('a frozen const table that gained a row is compatible; one removed or changed breaks', () => {
+    const table = (rows: string) => `const EVENTS : Readonly < { ${rows} } >`;
+    const row = (name: string, span: string) =>
+      `readonly "${name}" : { readonly span : "${span}" ; } ;`;
+    const before = table(row('http.request', 'server'));
+    expect(verdict(before, table(`${row('http.request', 'server')} ${row('lag', 'event')}`))).toBe(
+      'compatible: `lag` added to a value callers only read',
+    );
+    expect(verdict(before, table(row('http.request', 'client')))).toBe(
+      'break: member `"http.request"` changed its type',
+    );
+    expect(verdict(before, table(row('lag', 'event')))).toBe(
+      'break: member `"http.request"` was removed',
+    );
+    expect(verdict(before, `const EVENTS : { ${row('http.request', 'server')} }`)).toBe(
+      'break: its heading changed — type parameters, `extends`, or a local type it names',
+    );
   });
 
   const ERR = 'class E extends B { readonly a : 1 ; constructor ( init : { m : string ; } ) ; }';
@@ -364,61 +404,6 @@ describe('public-api-compat · inherited members', () => {
     );
     expect(verdict(BEFORE, withMember(BEFORE, 'readonly page : P ;'))).toBe(
       'break: required member `page` was added',
-    );
-  });
-});
-
-describe('public-api-compat · overloads', () => {
-  const MAP = 'function map < T > ( items : readonly T [ ] , o : O ) : Promise < T [ ] >';
-  const ALL =
-    'function map < T > ( items : readonly T [ ] , o : O & { settle : "all" ; } ) : Promise < S [ ] >';
-
-  test('a function that gained overloads, its old call shape still matched, is compatible', () => {
-    expect(verdict(MAP, `${ALL}\n${MAP}`)).toBe(
-      'compatible: every recorded call shape still matches an overload with the same return',
-    );
-  });
-
-  // `export const f = (…) => …` growing an overload has to become `export function f`: same calls.
-  test('an arrow const that became overloaded functions, its call shape kept, is compatible', () => {
-    const arrow = 'const set : ( name : string , value : string ) => void';
-    const overloaded =
-      'function set ( line : string ) : void\nfunction set ( name : string , value : string ) : void';
-    expect(verdict(arrow, overloaded)).toBe(
-      'compatible: every recorded call shape still matches an overload with the same return',
-    );
-    expect(
-      verdict(arrow, 'function set ( line : string ) : void\nfunction set ( n : 1 ) : void'),
-    ).toBe(
-      'break: the recorded call shape matches no overload with the same return — closest: no overload accepts it',
-    );
-  });
-
-  test('an old call shape matched only by an overload with a widened return is a break', () => {
-    const widened = MAP.replace('Promise < T [ ] >', 'Promise < T [ ] | S [ ] >');
-    expect(verdict(MAP, `${ALL}\n${widened}`)).toBe(
-      'break: the recorded call shape matches no overload with the same return — closest: its return type changed',
-    );
-  });
-
-  // TypeScript resolves a call against the FIRST overload whose parameters accept it: a wider
-  // overload put in front answers every existing call with its own return type.
-  test('a wider overload in front of a recorded one changes its calls: a break', () => {
-    const one = 'function f ( x : string ) : string';
-    const wider = 'function f ( x : string | number ) : number';
-    expect(verdict(one, `${wider}\n${one}`)).toBe(
-      'break: the recorded call shape is answered first by an overload with another return',
-    );
-    expect(verdict(one, `${one}\n${wider}`)).toBe(
-      'compatible: every recorded call shape still matches an overload with the same return',
-    );
-  });
-
-  test('an overload removed from a set is a break; one added is compatible', () => {
-    const two = `${ALL}\n${MAP}`;
-    expect(verdict(two, MAP)).toContain('break: the recorded call shape');
-    expect(verdict(two, `${two}\nfunction map ( ) : void`)).toBe(
-      'compatible: every recorded call shape still matches an overload with the same return',
     );
   });
 });

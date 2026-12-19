@@ -57,8 +57,8 @@ export const text = (options: TextOptions = {}): TextColumn => {
 };
 
 /** Postgres `integer` is int4: a safe JS integer past this range is 22003 there. */
-const INT4_MIN = -2_147_483_648;
-const INT4_MAX = 2_147_483_647;
+export const INT4_MIN = -2_147_483_648;
+export const INT4_MAX = 2_147_483_647;
 
 export const integer = (): Column<number> =>
   column<number>('integer', (value) =>

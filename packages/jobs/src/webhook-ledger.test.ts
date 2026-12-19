@@ -7,7 +7,13 @@ import { describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { memoryWebhookLedger } from './webhook-ledger';
 
-const attempt = (over: { ok: boolean; endpointId?: string; eventId?: string }) => ({
+const attempt = (over: {
+  ok: boolean;
+  endpointId?: string;
+  eventId?: string;
+  tenant?: string;
+}) => ({
+  ...(over.tenant === undefined ? {} : { tenant: over.tenant }),
   webhook: 'partner-hooks',
   endpointId: over.endpointId ?? 'ep_1',
   eventId: over.eventId ?? 'evt_1',
@@ -66,6 +72,33 @@ describe('memoryWebhookLedger', () => {
     expect(ledger.disabled().get('ep_1')).toBe('3 consecutive failed deliveries');
     ledger.reset();
     expect(await ledger.isDisabled('ep_1')).toBe(false);
+  });
+
+  test('a disable with atLeast applies only while the count still meets it', async () => {
+    const ledger = memoryWebhookLedger();
+    await ledger.record(attempt({ ok: false }));
+    await ledger.disable('ep_1', 'stale verdict', { atLeast: 2 });
+    expect(await ledger.isDisabled('ep_1')).toBe(false);
+    await ledger.record(attempt({ ok: false }));
+    await ledger.disable('ep_1', '2 consecutive failed deliveries', { atLeast: 2 });
+    expect(ledger.disabled().get('ep_1')).toBe('2 consecutive failed deliveries');
+  });
+
+  test('two tenants with the same endpoint id keep separate counts and verdicts', async () => {
+    const ledger = memoryWebhookLedger();
+    expect(await ledger.record(attempt({ ok: false, tenant: 'org-a' }))).toBe(1);
+    expect(await ledger.record(attempt({ ok: false, tenant: 'org-a' }))).toBe(2);
+    expect(await ledger.record(attempt({ ok: false, tenant: 'org-b' }))).toBe(1);
+    // No tenant is its own namespace, as the job queue's `coalesce(tenant_id, '')` is.
+    expect(await ledger.record(attempt({ ok: false }))).toBe(1);
+    await ledger.disable('ep_1', 'org-a is down', { atLeast: 2, tenant: 'org-a' });
+    expect(await ledger.isDisabled('ep_1', { tenant: 'org-a' })).toBe(true);
+    expect(await ledger.isDisabled('ep_1', { tenant: 'org-b' })).toBe(false);
+    expect(await ledger.isDisabled('ep_1')).toBe(false);
+    expect(ledger.disabledIn?.('org-a').get('ep_1')).toBe('org-a is down');
+    expect(ledger.disabledIn?.(undefined).size).toBe(0);
+    // The shipped zero-argument read still sees every disabled endpoint, a tenant's included.
+    expect(ledger.disabled().get('ep_1')).toBe('org-a is down');
   });
 
   test('a ring that holds nothing is refused where it is written', () => {

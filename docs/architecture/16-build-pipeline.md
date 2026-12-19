@@ -31,7 +31,7 @@ routeDocument(entry, data)     → renderHead(headFromMeta(await config.meta(dat
 | SCSS | [`packages/render/src/css-modules.ts`](../../packages/render/src/css-modules.ts) | `sass` + the class-scope rewrite + bare-specifier resolution |
 | which export is the page | [`packages/render/src/route-component.ts`](../../packages/render/src/route-component.ts) | `Page` → single `…Page` → single capitalised function |
 | the document | [`packages/cli/src/runtime-render.ts`](../../packages/cli/src/runtime-render.ts) | head + style + body, per mode |
-| measured budgets | [`packages/cli/src/budgets.ts`](../../packages/cli/src/budgets.ts) | `measureJsBytes` over the emitted HTML, `.x/build-stats.json` |
+| measured budgets | [`packages/cli/src/budgets.ts`](../../packages/cli/src/budgets.ts), [`budgets-measure.ts`](../../packages/cli/src/budgets-measure.ts) | `measureDocumentJs` over the emitted HTML, `.x/build-stats.json` |
 
 **`BUILD_STATS_RULES` is a version, and bumping it is a maintainer's edit.** `.x/build-stats.json`
 records the rules that wrote it (`measuredBy`), and the `budgets` step reads only a file stamped

@@ -8,6 +8,7 @@ import { CHAIN_WRITE_CHECKS } from './entity-conformance-chain-writes';
 import { CONTAINS_CHECKS } from './entity-conformance-contains';
 import { COUNTED_IN_CHECKS } from './entity-conformance-counted-in';
 import { HISTORY_CHECKS } from './entity-conformance-history';
+import { INCREMENT_CHECKS } from './entity-conformance-increment';
 import { JUDGED_SCOPE_CHECKS } from './entity-conformance-judged-scope';
 import { LATEST_BY_CHECKS } from './entity-conformance-latest-by';
 import { LOCK_KEYS_CHECKS } from './entity-conformance-lock-keys';
@@ -50,6 +51,7 @@ export const ENTITY_DRIVER_CHECKS: readonly EntityDriverCheck[] = [
   ...MATRIX_WRITE_CHECKS,
   ...VERSION_CHECKS,
   ...VERSION_LOCK_CHECKS,
+  ...INCREMENT_CHECKS,
   ...HISTORY_CHECKS,
   ...COUNTED_IN_CHECKS,
 ];

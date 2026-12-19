@@ -11,134 +11,114 @@
 // `connectInBackground()` and boots regardless — its publishes are refused, typed and at once,
 // until the dial lands.
 
+import { finiteOption, serviceResource, systemClock } from '@ultimat3/core';
 import {
-  type Clock,
-  finiteOption,
-  isUltimateError,
-  renderThrowable,
-  systemClock,
-} from '@ultimat3/core';
+  BUS_APP_HEADER,
+  busNamespace,
+  isMarkedPayload,
+  isScopedSubject,
+  markedPayload,
+  scopedSubject,
+  unscopedSubject,
+} from './bus-subject';
 import { TransportUnavailableError } from './errors';
 import type { Transport, TransportHandler, TransportSet, TransportSubscription } from './fanout';
-import type { NatsClient, NatsConnect } from './nats-client';
+import type { NatsClient, NatsMessage } from './nats-client';
 import { parseNatsUrl } from './nats-client';
-import { DIAL_TIMEOUT_MS, landWithin, type NatsConnectWait } from './nats-dial-wait';
-import { ensureKvBucket } from './nats-jetstream';
+import { codedRefusal, translating } from './nats-coded';
+import { natsConnectionName } from './nats-connection-name';
+import { landWithin, type NatsConnectWait } from './nats-dial-wait';
 import { NatsKvSet } from './nats-kv';
-import { openNatsClient } from './nats-open';
+import { NatsPresenceBucket } from './nats-presence-bucket';
+import { NatsRedial } from './nats-redial';
 import { NatsReports } from './nats-reports';
 import { NatsReconnectAnnouncer, NatsSubscriptions, untilServerHolds } from './nats-subscriptions';
 import {
-  defaultBackoff,
-  policyDelay,
-  type ReconnectBackoff,
-  type Rng,
-  type Scheduler,
-  timeoutScheduler,
-} from './thundering-herd';
+  DEFAULT_PRESENCE_TTL_MS,
+  type NatsDialSettings,
+  type NatsTransportOptions,
+  natsDialSettings,
+} from './nats-transport-options';
+import { withinStopDeadline } from './replicator-deadline';
+import { policyDelay } from './thundering-herd';
+
+export type { NatsTransportOptions } from './nats-transport-options';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-export interface NatsTransportOptions {
-  readonly url: string;
-  /** KV bucket backing `shared`. Created on first connect when the cluster has none. */
-  readonly bucket: string;
-  readonly maxReconnectAttempts?: number;
-  readonly backoff?: ReconnectBackoff;
-  readonly clock?: Clock;
-  /** Presence TTL, only as the floor for the bucket's whole-stream age limit. */
-  readonly presenceTtlMs?: number;
-  /** A failing subscriber, or a connection lost in the background, must not break the process. */
-  readonly onError?: (error: unknown, subject: string) => void;
-  readonly rng?: Rng;
-  /**
-   * Arms the re-dial loop's backoff wait. Default `timeoutScheduler` (`setTimeout`); a test hands
-   * a manual one and fires the wait itself, so a backoff is a delay it names, not one it sleeps.
-   */
-  readonly scheduler?: Scheduler;
-  /** Injected so the whole transport — reconnect included — runs in a test with no network. */
-  readonly connect?: NatsConnect;
-  /**
-   * When the presence bucket is asserted. `'dial'` (the default) is a node that serves presence: no
-   * JetStream, no connection. `'first-use'` is a process that only publishes — it never reads
-   * `shared`, so a server without JetStream, or without the bucket, must not cost it the bus.
-   */
-  readonly presenceBucket?: 'dial' | 'first-use';
-  /** One dial's connect timeout. Default `DIAL_TIMEOUT_MS`. */
-  readonly dialTimeoutMs?: number;
-  /**
-   * The level an OUTAGE is logged at. `'error'` (the default) is a process that cannot do its job
-   * without the bus — a `sync` node, a replicator. `'warn'` is one that only publishes: degraded,
-   * and still serving. A subscriber that throws is an `error` under either.
-   */
-  readonly outageLevel?: 'warn' | 'error';
-}
-
-const DEFAULT_ATTEMPTS = 10;
-const DEFAULT_PRESENCE_TTL_MS = 30_000;
 
 /** The production bus: NATS subjects for fanout, a JetStream KV bucket for presence. */
 export class NatsTransport implements Transport {
   readonly name = 'nats';
   readonly shared: TransportSet;
   readonly #options: NatsTransportOptions;
-  readonly #connect: NatsConnect;
-  readonly #backoff: ReconnectBackoff;
-  readonly #attempts: number;
-  readonly #rng: Rng;
-  readonly #schedule: Scheduler;
+  readonly #settings: NatsDialSettings;
   #client: NatsClient | undefined;
   #dialing: Promise<NatsClient> | undefined;
+  /** A dial whose connect landed, asserting the bucket on a client not yet in `#client`. */
+  #landing: { readonly client: NatsClient; readonly asserted: Promise<void> } | undefined;
   #retries = 0;
   #closed = false;
   /** False until the first dial lands: what a refusal says while a background dial is in flight. */
   #everUp = false;
-  readonly #lazyBucket: boolean;
-  readonly #dialTimeoutMs: number;
-  /** Under `'first-use'`: the clients whose bucket has been asserted since they last connected. */
-  readonly #bucketed = new WeakSet<NatsClient>();
-  /** Set while no client is held and one is being dialled in the background; the attempt in flight. */
-  #redialing: number | undefined;
-  #redialLoop: Promise<void> | undefined;
-  /** The last background dial's own refusal, for the cause of a `connect({ withinMs })` that gave up. */
-  #lastFailure: string | undefined;
-  #wakeRedial: (() => void) | undefined;
+  readonly #bucket: NatsPresenceBucket;
+  /** The first dial of a background connect, and the replacement of a client given up on. */
+  readonly #redial: NatsRedial;
   /** Where background failures go: a fault every time, an outage thinned (`nats-reports.ts`). */
   readonly #reports: NatsReports;
   readonly #subscriptions = new NatsSubscriptions();
   readonly #announcer: NatsReconnectAnnouncer;
+  /** This app's subject token, fixed at its first read (`#namespace()`). */
+  #ns: string | undefined;
+  /**
+   * The rolling-deploy bridge (`NatsTransportOptions.legacySubjects`) is on: bare copies go out and
+   * unheaded bare messages are heard, so the account does not isolate this app. Read by the boot,
+   * which says so once (`packages/cli/src/runtime-bus.ts`).
+   */
+  readonly legacySubjects: boolean;
 
   constructor(options: NatsTransportOptions) {
     // Parsed here rather than at the first publish: a malformed NATS_URL is a boot-time fault, and
     // a container that reports itself healthy on one is a container nothing will ever page about.
     parseNatsUrl(options.url);
     this.#options = options;
+    this.legacySubjects = options.legacySubjects ?? true;
+    this.#settings = natsDialSettings(options);
+    this.#bucket = new NatsPresenceBucket({
+      bucket: options.bucket,
+      presenceTtlMs: finiteOption(
+        'createNatsTransport',
+        'presenceTtlMs',
+        options.presenceTtlMs ?? DEFAULT_PRESENCE_TTL_MS,
+      ),
+      when: options.presenceBucket ?? 'dial',
+    });
+    // Every option checked before `NatsReports` opens its lag window: a constructor that throws
+    // past it leaves a subscription no `close()` can reach.
     this.#reports = new NatsReports({
       transport: this.name,
       onError: options.onError,
       outageLevel: options.outageLevel ?? 'error',
+      clock: options.clock ?? systemClock,
+      // The summary window on the redial's scheduler: a test fires it by hand, never sleeps.
+      schedule: options.scheduler,
     });
     this.#announcer = new NatsReconnectAnnouncer((error) => this.#reports.fault(error, this.name));
-    this.#connect = options.connect ?? openNatsClient;
-    this.#backoff = options.backoff ?? defaultBackoff;
-    this.#attempts = finiteOption(
-      'createNatsTransport',
-      'maxReconnectAttempts',
-      options.maxReconnectAttempts ?? DEFAULT_ATTEMPTS,
-    );
-    this.#rng = options.rng ?? Math.random;
-    this.#schedule = options.scheduler ?? timeoutScheduler;
-    this.#dialTimeoutMs = finiteOption(
-      'createNatsTransport',
-      'dialTimeoutMs',
-      options.dialTimeoutMs ?? DIAL_TIMEOUT_MS,
-    );
-    this.#lazyBucket = options.presenceBucket === 'first-use';
+    this.#redial = new NatsRedial({
+      dial: () => this.#dialOnce(),
+      done: () => this.#closed || this.#client !== undefined,
+      closed: () => this.#closed,
+      landed: (client) => this.#redialed(client),
+      // Thinned: said at once and then ever more rarely, never once per dial per pod.
+      refused: (error) => this.#reports.outage(error),
+      delay: (attempt) => policyDelay(this.#settings.backoff, attempt, this.#settings.rng),
+      schedule: this.#settings.schedule,
+    });
     this.shared = new NatsKvSet({
       client: () => this.#presenceClient(),
       bucket: options.bucket,
       clock: options.clock ?? systemClock,
+      namespace: () => this.#namespace(),
     });
   }
 
@@ -155,12 +135,12 @@ export class NatsTransport implements Transport {
       return;
     }
     const target = parseNatsUrl(this.#options.url);
-    await landWithin(this.#client === undefined ? this.#redial() : undefined, {
+    await landWithin(this.#client === undefined ? this.#redial.run() : undefined, {
       transport: this.name,
       server: `${target.host}:${target.port}`,
       withinMs: wait.withinMs,
       fix: wait.fix,
-      lastFailure: () => this.#lastFailure,
+      lastFailure: () => this.#redial.lastFailure,
     });
     // The loop also ends when the transport is closed under it.
     if (this.#client === undefined) await this.#ensure();
@@ -173,7 +153,7 @@ export class NatsTransport implements Transport {
    */
   connectInBackground(): void {
     if (this.#closed || this.#client !== undefined) return;
-    void this.#redial();
+    void this.#redial.run();
   }
 
   get connected(): boolean {
@@ -196,9 +176,32 @@ export class NatsTransport implements Transport {
     // server's `max_payload`, a connection torn down between the `#ensure` and this line. Those
     // are the LIBRARY's errors — or an app-supplied `connect`'s — so they arrive uncoded, and
     // `ChannelHub`'s bridge, `SocketRegistry` and the replicator all await this call.
-    this.#translating(`publish to ${subject}`, () =>
-      client.publish(subject, encoder.encode(payload)),
-    );
+    const namespace = this.#namespace();
+    translating(this.name, `publish to ${subject}`, () => {
+      client.publish(scopedSubject(namespace, subject), encoder.encode(payload));
+    });
+    if (this.legacySubjects) this.#publishBare(client, subject, payload, namespace);
+  }
+
+  /**
+   * The bare copy an old node of this app can hear; a scoped subscriber drops it by its header or,
+   * from a client that never sends one, by the mark in its payload. A payload the mark cannot ride
+   * (neither a JSON object nor an array) is not bridged at all: through a client that drops the
+   * header it would go out unmarked, heard twice by its own app and once by every other. No 32.0
+   * framework subject carries one. Its own error boundary: the scoped copy already went out, so a
+   * refusal here rejecting `publish` would have a retrying caller deliver the event twice.
+   * Reported, as a failing subscriber is.
+   */
+  #publishBare(client: NatsClient, subject: string, payload: string, namespace: string): void {
+    const marked = markedPayload(payload, namespace);
+    if (marked === payload) return;
+    try {
+      translating(this.name, `legacy publish to ${subject}`, () => {
+        client.publish(subject, encoder.encode(marked), new Map([[BUS_APP_HEADER, namespace]]));
+      });
+    } catch (error) {
+      this.#reports.fault(error, subject);
+    }
   }
 
   /**
@@ -208,19 +211,43 @@ export class NatsTransport implements Transport {
    */
   async subscribe(subject: string, handler: TransportHandler): Promise<TransportSubscription> {
     const client = await this.#ensure();
-    // Same seam as `publish`: a permissions violation on the subject is refused here, not later.
-    const release = this.#subscriptions.add(
-      client,
-      subject,
-      (message) => {
-        try {
-          handler(decoder.decode(message.payload), message.subject);
-        } catch (error) {
-          this.#reports.fault(error, message.subject);
-        }
-      },
-      (call) => this.#translating(`subscribe to ${subject}`, call),
-    );
+    const namespace = this.#namespace();
+    const deliver = (message: NatsMessage): void => {
+      // Handed back as the caller wrote it: fanout parses `x.change.<table>.<org>`.
+      const own = unscopedSubject(namespace, message.subject);
+      try {
+        handler(decoder.decode(message.payload), own);
+      } catch (error) {
+        this.#reports.fault(error, own);
+      }
+    };
+    const bind = (wire: string, heard: (message: NatsMessage) => void): (() => void) =>
+      // Same seam as `publish`: a permissions violation on the subject is refused here, not later.
+      this.#subscriptions.add(client, wire, heard, (call) =>
+        translating(this.name, `subscribe to ${wire}`, call),
+      );
+    const scoped = bind(scopedSubject(namespace, subject), deliver);
+    let bare = (): void => undefined;
+    try {
+      // Only an old node's message: one with the header, or the mark, was published scoped too.
+      if (this.legacySubjects) {
+        bare = bind(subject, (message) => {
+          // A wildcard (`>`, `x.>`) matches the scoped tree too: this app's copy is the scoped
+          // binding's, another app's is never ours.
+          if (isScopedSubject(message.subject)) return;
+          if (message.header(BUS_APP_HEADER) !== undefined) return;
+          if (isMarkedPayload(decoder.decode(message.payload))) return;
+          deliver(message);
+        });
+      }
+    } catch (error) {
+      scoped();
+      throw error;
+    }
+    const release = (): void => {
+      scoped();
+      bare();
+    };
     // Resolved only once the server HOLDS it: a publish from another process in the gap between
     // writing the SUB and the server reading it was lost (`nats-black-hole.live.test.ts`, CI run
     // 39145087176). Mid-reconnect there is no server to ask: the library re-sends the SUB on the
@@ -242,10 +269,25 @@ export class NatsTransport implements Transport {
   async close(): Promise<void> {
     this.#closed = true;
     this.#announcer.close();
-    this.#wakeRedial?.();
+    this.#reports.close();
+    this.#redial.wake();
+    // Both read before the first await: a dial resuming in that gap installs its client, and one
+    // read after it would find neither (`#dial` refuses to install past `#closed`, too).
     const client = this.#client;
     this.#client = undefined;
+    const landing = this.#landing;
     await client?.close();
+    // A dial asserting the bucket holds a client `#client` does not: closed here, so no bucket is
+    // created past this line, and its dial waited out — bounded, as every goodbye is, the close
+    // with it: an injected client's `close()` may never answer. A dial still connecting is not
+    // waited for: it has no client yet, may hold the whole connect budget against a black hole,
+    // and closes what it gets the moment it lands (`#assertOn`).
+    if (landing !== undefined) {
+      await withinStopDeadline(
+        this.#settings.schedule,
+        Promise.all([landing.client.close(), landing.asserted]).then(() => undefined),
+      );
+    }
   }
 
   /**
@@ -257,20 +299,17 @@ export class NatsTransport implements Transport {
    * the library's whole connect budget.
    */
   #ensure(): Promise<NatsClient> {
-    if (this.#closed) {
-      return Promise.reject(
-        new TransportUnavailableError({ transport: this.name, reason: 'transport is closed' }),
-      );
-    }
+    if (this.#closed) return Promise.reject(this.#closedError());
     const current = this.#client;
     if (current !== undefined) return Promise.resolve(current);
-    if (this.#redialing !== undefined) {
+    const attempt = this.#redial.attempt;
+    if (attempt !== undefined) {
       return Promise.reject(
         new TransportUnavailableError({
           transport: this.name,
           reason: this.#everUp
-            ? `the connection closed once its reconnect budget was spent, and re-dial attempt ${this.#redialing} is in progress`
-            : `the bus has not connected yet, and dial attempt ${this.#redialing} is in progress`,
+            ? `the connection closed once its reconnect budget was spent, and re-dial attempt ${attempt} is in progress`
+            : `the bus has not connected yet, and dial attempt ${attempt} is in progress`,
         }),
       );
     }
@@ -296,40 +335,36 @@ export class NatsTransport implements Transport {
     // the bucket is asserted: both cases are caught by identity, never by a flag on the transport.
     let opened: NatsClient | undefined;
     let closedEarly = false;
-    const client = await this.#connect({
+    const client = await this.#settings.connect({
       url: this.#options.url,
-      name: 'ultimate',
-      maxReconnectAttempts: this.#attempts,
-      connectTimeoutMs: this.#dialTimeoutMs,
+      // Read at each dial: the boot names the service after this module is imported.
+      name: this.#options.name ?? natsConnectionName(),
+      maxReconnectAttempts: this.#settings.attempts,
+      connectTimeoutMs: this.#settings.dialTimeoutMs,
       // The library retries; the spread is ours, so a cluster restart does not bring every node
       // back on the same millisecond.
-      reconnectDelay: () => policyDelay(this.#backoff, ++this.#retries, this.#rng),
+      reconnectDelay: () =>
+        policyDelay(this.#settings.backoff, ++this.#retries, this.#settings.rng),
       onError: (error) => this.#reports.outage(error),
+      onDisconnect: (error) => this.#reports.dropped(error),
       onReconnect: () => this.#recovered(),
       onClosed: () => {
         if (opened === undefined) closedEarly = true;
         else this.#lost(opened);
       },
     });
+    const asserted = this.#assertOn(client, () => closedEarly);
+    this.#landing = { client, asserted };
     try {
-      if (!this.#lazyBucket) await this.#ensureBucket(client);
-      if (closedEarly) {
-        throw new TransportUnavailableError({
-          transport: this.name,
-          reason: 'the connection closed for good while the KV bucket was being asserted',
-        });
-      }
-      // `close()` can land while a dial is in flight, and it only closes what it can see:
-      // publishing now would leave a connection open that nothing will ever close again.
-      if (this.#closed) {
-        throw new TransportUnavailableError({
-          transport: this.name,
-          reason: 'transport is closed',
-        });
-      }
-    } catch (error) {
+      await asserted;
+    } finally {
+      this.#landing = undefined;
+    }
+    // `close()` may have run between the assert's last check and this continuation: it saw no
+    // client to close, so the dial closes its own. Checked and installed in one continuation.
+    if (this.#closed) {
       await client.close();
-      throw error;
+      throw this.#closedError();
     }
     opened = client;
     this.#client = client;
@@ -338,13 +373,44 @@ export class NatsTransport implements Transport {
     return client;
   }
 
+  /** The landed client's bucket, or the client closed: a failed attempt leaks no connection. */
+  async #assertOn(client: NatsClient, closedEarly: () => boolean): Promise<void> {
+    try {
+      // Closed while the connect was in flight: no bucket asserted, let alone created, for it.
+      if (this.#closed) throw this.#closedError();
+      await this.#bucket.onDial(client);
+      if (closedEarly()) {
+        throw new TransportUnavailableError({
+          transport: this.name,
+          reason: 'the connection closed for good while the KV bucket was being asserted',
+        });
+      }
+      // `close()` can land while the bucket is asserted, and it only closes what it can see:
+      // publishing now would leave a connection open that nothing will ever close again.
+      if (this.#closed) throw this.#closedError();
+    } catch (error) {
+      await client.close();
+      throw error;
+    }
+  }
+
+  /**
+   * Resolved at the first call, then fixed: the boot names the service after this module loads,
+   * and a namespace that moved under a live subscription would strand it.
+   */
+  #namespace(): string {
+    this.#ns ??= busNamespace(this.#options.app ?? serviceResource().serviceName);
+    return this.#ns;
+  }
+
+  #closedError(): TransportUnavailableError {
+    return new TransportUnavailableError({ transport: this.name, reason: 'transport is closed' });
+  }
+
   /** `shared`'s client: under `'first-use'` this is where the bucket is asserted, once per client. */
   async #presenceClient(): Promise<NatsClient> {
     const client = await this.#ensure();
-    if (this.#lazyBucket && !this.#bucketed.has(client)) {
-      await this.#ensureBucket(client);
-      this.#bucketed.add(client);
-    }
+    await this.#bucket.onUse(client);
     return client;
   }
 
@@ -364,119 +430,32 @@ export class NatsTransport implements Transport {
       }),
       true,
     );
-    void this.#redial();
+    void this.#redial.run();
   }
 
   /**
-   * Dial until a client is up or the transport is closed — the first dial of a process that does
-   * not wait for the bus, and the replacement of a client the library gave up on. One loop however
-   * many callers ask. Bounded by our backoff between attempts (capped at the policy's `max`), so
-   * a long outage costs one dial per interval rather than a spin. A dial that lands re-binds every
-   * kept subscription and is announced: changes published in the gap are gone.
+   * A background dial landed: every kept subscription is bound again — a refusal coded like a
+   * first subscribe's, the subscription kept for the next client — and the recovery announced
+   * once the server holds what was re-sent, never awaited: a flush that hangs would hold the loop.
    */
-  #redial(): Promise<void> {
-    this.#redialLoop ??= this.#redialUntilUp();
-    return this.#redialLoop;
-  }
-
-  async #redialUntilUp(): Promise<void> {
-    try {
-      for (let attempt = 1; !this.#closed && this.#client === undefined; attempt += 1) {
-        this.#redialing = attempt;
-        try {
-          const client = await this.#dialOnce();
-          this.#lastFailure = undefined;
-          this.#reports.recovered();
-          // Coded like a first subscribe's refusal; the subscription stays kept for the next client.
-          for (const failure of this.#subscriptions.bindAll(client)) {
-            this.#reports.fault(
-              this.#coded(`re-subscribe to ${failure.subject}`, failure.error),
-              failure.subject,
-            );
-          }
-          // Announced once the server holds what `bindAll` re-sent (`nats-subscriptions.ts`), and
-          // never awaited: a flush that hangs would hold this memoised loop, and no loss re-dials.
-          void this.#announcer.announce(client);
-        } catch (error) {
-          if (this.#closed) return;
-          this.#lastFailure = renderThrowable(error);
-          // Thinned (`#outage`): said at once and then ever more rarely, rather than once per
-          // dial per pod for as long as it lasts.
-          this.#reports.outage(error);
-          await this.#pause(policyDelay(this.#backoff, attempt, this.#rng));
-        }
-      }
-    } finally {
-      // Both, HERE, in the loop's own last synchronous step — never in a reaction to its promise.
-      // A reaction runs a microtask later, and a client lost in that gap (`#lost`) was handed the
-      // finished loop back: nothing dialled again and its subscriptions stayed orphaned.
-      this.#redialing = undefined;
-      this.#redialLoop = undefined;
+  #redialed(client: NatsClient): void {
+    this.#reports.recovered();
+    for (const failure of this.#subscriptions.bindAll(client)) {
+      this.#reports.fault(
+        codedRefusal(this.name, `re-subscribe to ${failure.subject}`, failure.error),
+        failure.subject,
+      );
     }
+    void this.#announcer.announce(client);
   }
 
-  /** A wait `close()` can cut short, so a closed transport never holds a timer for `max`. */
-  #pause(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const done = (): void => {
-        cancel();
-        this.#wakeRedial = undefined;
-        resolve();
-      };
-      const cancel = this.#schedule(done, ms);
-      this.#wakeRedial = done;
-    });
-  }
-
-  #ensureBucket(client: NatsClient): Promise<void> {
-    return ensureKvBucket(
-      client,
-      this.#options.bucket,
-      finiteOption(
-        'createNatsTransport',
-        'presenceTtlMs',
-        this.#options.presenceTtlMs ?? DEFAULT_PRESENCE_TTL_MS,
-      ),
-    );
-  }
-
-  /**
-   * A reconnect may have landed on a different cluster — a restarted single node, or a failover to
-   * one that never held this bucket. The subscriptions came back with the client; the bucket is the
-   * one thing the library knows nothing about, so it is re-asserted here. It is idempotent.
-   */
+  /** The library reconnected: the subscriptions came back with the client; the bucket may not. */
   #recovered(): void {
     this.#retries = 0;
     const client = this.#client;
     if (client === undefined) return;
     this.#reports.recovered();
-    // Not awaited: the library calls this from its status loop. The failure has one place to go.
-    // A lazy bucket is forgotten instead, and asserted again by whoever next reads `shared`.
-    if (this.#lazyBucket) this.#bucketed.delete(client);
-    else void this.#ensureBucket(client).catch((error: unknown) => this.#reports.outage(error));
+    this.#bucket.onReconnect(client, (error) => this.#reports.outage(error));
     void this.#announcer.announce(client);
-  }
-
-  /**
-   * One call into the client, with its refusal translated. An `UltimateError` passes through — the
-   * port raises its own for a closed client, and re-wrapping would bury the code a caller branches
-   * on — while anything else becomes `X_TRANSPORT_UNAVAILABLE` carrying the library's own words as
-   * evidence. Never a bare `Error` out of this file: a raw `NatsError` has no code, no `fix:` and
-   * nothing an operator can act on, which is the whole reason the port is here.
-   */
-  #translating<T>(what: string, call: () => T): T {
-    try {
-      return call();
-    } catch (error) {
-      throw this.#coded(what, error);
-    }
-  }
-
-  #coded(what: string, error: unknown): unknown {
-    if (isUltimateError(error)) return error;
-    return new TransportUnavailableError({
-      transport: this.name,
-      reason: `${what} was refused: ${renderThrowable(error)}`,
-    });
   }
 }

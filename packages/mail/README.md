@@ -200,7 +200,7 @@ export const resend = resendEventReceiver({ secret: env['RESEND_WEBHOOK_SECRET']
 | Receiver | Proves |
 |---|---|
 | `sesEventReceiver` | SNS: the topic is in `topicArns`, the cert URL is `https://sns.<topic region>.amazonaws.com/…pem`, `SignatureVersion` 1 (RSA-SHA1) or 2 (RSA-SHA256) over AWS's canonical string, `Timestamp` within `toleranceMs` (1 h). A `SubscriptionConfirmation` returns its `confirmUrl`; it is fetched only with `confirmSubscriptions: true` |
-| `resendEventReceiver` | Svix: HMAC-SHA256 over `svix-id.svix-timestamp.body` under the `whsec_` secret, constant-time, any `v1,` entry, within `toleranceMs` (5 min) |
+| `resendEventReceiver` | Svix (= Standard Webhooks under `svix-*` headers, verified by `@ultimat3/jobs`' `standardWebhooks`): HMAC-SHA256 over `svix-id.svix-timestamp.body` under the `whsec_` secret, constant-time, any `v1,` entry, within `toleranceMs` (5 min) — the Standard Webhooks scheme, verified by `@ultimat3/jobs`' `standardWebhooks()` |
 
 ### Inbound mail
 

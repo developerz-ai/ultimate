@@ -26,7 +26,7 @@
 | `x509-spki.ts` | PEM → SPKI over core's `x509Spki` (Web Crypto imports no certificate) |
 | `ses-event-receiver.ts` | `sesEventReceiver`: body → verify → normalise; SubscriptionConfirmation |
 | `delivery-event-ses.ts` | SES notification JSON (`notificationType` or `eventType`) → events |
-| `resend-signature.ts` | Svix verification: HMAC over `id.timestamp.body`, constant-time, then the window |
+| `resend-signature.ts` | Svix verification: jobs' `standardWebhooks()` under `svix-*` names; Resend's id shape and refusal reasons |
 | `resend-event-receiver.ts` | `resendEventReceiver` + the Resend payload → events |
 | `events.ts` | the `@ultimat3/mail/events` subpath: the receivers, kept off the barrel |
 | `inbound.ts` · `inbound-mail.ts` | `@ultimat3/mail/inbound` · `inboundMail()`, a factory over jobs' `webhookReceiver()` |

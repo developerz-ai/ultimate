@@ -19,11 +19,10 @@ import { renderStatic } from '@ultimat3/render/server';
 import { loadAppConfig } from './app-config-load';
 import { loadApp } from './app-load';
 import { appManifest } from './app-manifest';
-import type { RouteStats } from './budgets';
-import { measureDocumentJs, routeStatsRow, writeBuildStats } from './budgets';
+import { type RouteStats, routeStatsRow, writeBuildStats } from './budgets';
+import { measureDocumentJs } from './budgets-measure';
 import { clientErrorsStaticWarning } from './client-errors-routes';
 import { errorPageDocument, STATIC_ERROR_PAGE } from './error-pages';
-import { PrerenderLoadFailedError } from './errors';
 import { FAVICON_PATH, faviconBytes } from './favicon';
 import { buildIslands, writeIslands } from './island-bundle';
 import { measureDatabase } from './measure-database';
@@ -36,6 +35,7 @@ import { heaviestSource } from './prerender-heaviest';
 import { localizedArtifacts } from './prerender-locales';
 import { clearPrerenderOut } from './prerender-out';
 import type { PrerenderedPage, PrerenderReport } from './prerender-report';
+import { prerenderLoadFailure } from './prerender-sass-clash';
 import { collectSeoReads } from './prerender-seo-reads';
 import type { ServedMeasure } from './prerender-served';
 import { servedMeasure } from './prerender-served';
@@ -122,7 +122,7 @@ export async function prerenderSite(options: PrerenderOptions): Promise<Prerende
   // gate's `budgets` step rebuilds rather than weighing bytes that predate the save.
   const sourcesAt = await newestSourceMtime(options.root);
   const loaded = await loadApp(options.root);
-  if (loaded.findings.length > 0) throw new PrerenderLoadFailedError(loaded.findings);
+  if (loaded.findings.length > 0) throw await prerenderLoadFailure(options.root, loaded.findings);
   // Emptied before anything is written: a deleted route's HTML kept shipping when it only grew.
   await clearPrerenderOut(options.out, options.root);
   const buildId = (await appManifest(options.root)).manifest.buildId;

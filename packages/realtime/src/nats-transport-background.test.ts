@@ -131,7 +131,7 @@ describe('NatsTransport.connectInBackground', () => {
     const seen: string[] = [];
     bus.broker
       .client()
-      .subscribe('x.channel.>', (message) => seen.push(new TextDecoder().decode(message.payload)));
+      .subscribe('x.app.>', (message) => seen.push(new TextDecoder().decode(message.payload)));
     await transport.publish('x.channel.feed', 'after');
     expect(seen).toEqual(['after']);
     await transport.close();

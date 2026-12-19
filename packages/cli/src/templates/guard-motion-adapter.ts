@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// motion-adapter: motion and GPU effects come from the framework's adapter, never a direct engine.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Read: an import, re-export, \`import()\` or \`require()\` of an engine's package or one of its
 // subpaths, in a script outside tests. An error; a \`guards/shipped.json\` row can lower it.

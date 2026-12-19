@@ -112,6 +112,60 @@ bound to its provider. An id token is verified against the provider's JWKS. An i
 | a public client (`As of 2026-10-18`) | `tokenEndpointAuth: 'none'` on the provider, `discoverOAuthProvider` or `credentials`: no `<PROVIDER>_CLIENT_SECRET` is read and no `client_secret` is sent; PKCE still is. `'client_secret_basic'` sends the pair in `Authorization: Basic`. Absent: `'client_secret_post'`, unchanged |
 | `apple` | not a built-in since 26.0.0 ([#709](https://github.com/developerz-ai/ultimate/issues/709)): Apple POSTs its callback and both callback routes are GET, so it could never complete a sign-in. An app that needs it registers its own with `registerOAuthProvider` |
 
+### One OIDC issuer — `oidcLogin`
+
+**`oidcLogin(auth, { issuer, toActor })` is `oauthLogin` over one OpenID Connect issuer, with the
+wiring every app wrote built in** (`As of 2026-12`). Not a second flow: the legs, PKCE, the sealed
+handshake, the id-token checks and the session are `oauthLogin`'s. `x g sign-in --oidc <provider>`
+writes it.
+
+| The framework owns | The app owns |
+|---|---|
+| discovery on the FIRST request, single-flight, forgotten on failure — nothing fetched at import | `toActor(claims, context)`: `{ roles, orgId, scopes, externalId }`, or a thrown coded error to refuse |
+| registering and enabling the provider — no `defineAuth({ providers })` entry | the issuer and client values: `<ID>_CLIENT_ID` / `<ID>_CLIENT_SECRET` read per request when omitted |
+| the key set: cached per TTL, refreshed ONCE on an unknown `kid`, then the token is refused | `successPath`, `mfaPath` |
+| `start` (`/auth/sso/<id>`) and `callback` mountable before any of that ran | listing `<ID>_ISSUER` in its boot guard's keys (`assertConfigured()` remains for a hand-written guard) |
+
+```ts
+import { type Auth, type OAuthGrants, oidcLogin } from '@ultimat3/auth';
+
+declare const appAuth: () => Auth; // a thunk is asked on the first request
+
+export const oidc = oidcLogin(appAuth, {
+  id: 'corp-sso',
+  issuer: process.env['CORP_SSO_ISSUER'] ?? '',
+  toActor: (claims): OAuthGrants => ({
+    roles: Array.isArray(claims['groups']) && claims['groups'].includes('eng') ? ['member'] : [],
+  }),
+  successPath: '/dashboard',
+});
+// Mount oidc.start and oidc.callback on runtime.routes.
+```
+
+| Refusal | Code |
+|---|---|
+| `state` not this browser's, a callback used twice, another handshake's `nonce` | `X_OAUTH_STATE_INVALID` (400) |
+| id token expired, forged, or signed by a `kid` the refreshed set does not hold | `X_OAUTH_TOKEN_INVALID` (400) |
+| discovery unanswered — the next request asks again | `X_OAUTH_EXCHANGE_FAILED` (502) |
+| `issuer` empty — at `assertConfigured()` and each leg, never at import | `X_CONFIG_INVALID` (500) |
+| the id registered for another issuer | `X_OAUTH_PROVIDER_DUPLICATE` (502) |
+
+`clientId` with no `clientSecret` is a public client: PKCE is its proof (`tokenEndpointAuth: 'none'`). A
+confidential client posts its secret in the body (`client_secret_post`) unless
+`tokenEndpointAuth: 'client_secret_basic'` says the issuer wants it in the `Authorization` header.
+The `auth` thunk may be
+async (an `Auth` built by a lazy import). A fresh clone signs in with no network through
+`oidcDevIdp({ origin })` from `@ultimat3/auth/oidc-dev` — an in-process issuer, ES256-signed,
+PKCE-bound, development and test only
+(`X_CONFIG_INVALID` anywhere else, an unnamed environment included): spread `idp.loginOptions` into
+`oidcLogin` and mount `idp.authorize` (`/_dev/idp/authorize`) beside the two legs. The scaffold does
+both when no issuer is set, and mounts the authorize leg behind `thisMachineOnly`
+(`auth/this-machine.ts`): a localhost `Host` (`localhost`, `*.localhost`, a loopback literal) AND a
+direct loopback caller (`callerLocality` `'local'`), else `X_FORBIDDEN` (403) — the issuer signs in
+whoever asks, so a DNS-rebound name, `x dev --host` reached from the LAN and a relay are refused.
+Mounted by hand: wrap it the same way. Full contract:
+[`packages/auth/README.md` § OIDC sign-in as wiring](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#oidc-sign-in-as-wiring--oidclogin).
+
 ## SSO: OIDC and SAML behind one `IdentityProvider` port
 
 Rule: every federated sign-in is an `IdentityProvider` (`@ultimat3/auth`), and `signInWithIdentity(auth, identity)` is the one path from it to a session — the same account-link, MFA and grant rules as [OAuth](#oauth). `As of 2026-11-09`.

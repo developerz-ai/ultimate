@@ -12,6 +12,7 @@
       "@ultimat3/admin/schema": ["./packages/admin/src/audit-schema.ts"],
       "@ultimat3/admin/error-groups": ["./packages/admin/src/error-groups.ts"],
       "@ultimat3/auth/client": ["./packages/auth/src/client.ts"],
+      "@ultimat3/auth/oidc-dev": ["./packages/auth/src/oidc-dev-idp.ts"],
       "@ultimat3/auth/soft-authenticator": ["./packages/auth/src/soft-authenticator.ts"],
       "@ultimat3/auth/saml-test-idp": ["./packages/auth/src/saml-test-idp.ts"],
       "@ultimat3/auth/schema": ["./packages/auth/src/tables.ts"],

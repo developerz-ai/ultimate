@@ -46,6 +46,58 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
       },
     ],
   },
+  {
+    ids: '101-08 Sass',
+    title: 'the ui effect mixins take an `fx-` prefix',
+    change:
+      "`t.shimmer`, `t.glow-edge` and `t.grid-texture` become `t.fx-shimmer`, `t.fx-glow-edge` and `t.fx-grid-texture`, so an app forwarding its own `shimmer` beside the tokens no longer clashes (`X_SASS_MEMBER_CLASH`); until then the fix is `hide shimmer` on the app's own `@forward` of the tokens",
+    sources: [
+      {
+        path: 'docs/plans/2026/12/18/101-final-sweep-framework-and-apps/08-ai-and-ui.md',
+        anchor: 'Park the `fx-` prefix rename on `next`',
+      },
+      { path: 'packages/ui/src/tokens/_effects.scss', anchor: '@mixin shimmer(' },
+    ],
+  },
+  {
+    ids: '101-05 guards',
+    title: 'six promoted guards go from `warning` to `error`',
+    change:
+      '`fixture-in-image`, `image-excluded-import`, `internal-href`, `dialog-light-dismiss`, `motion-reduced`, `state-colour` fail the gate; set a row to "warning" in guards/shipped.json to keep reporting only',
+    sources: [
+      {
+        path: 'packages/cli/src/templates/guard-fixture-in-image.ts',
+        anchor: "severity: 'warning',",
+      },
+      {
+        path: 'packages/cli/src/templates/guard-image-excluded-import.ts',
+        anchor: "severity: 'warning',",
+      },
+      { path: 'packages/cli/src/templates/guard-internal-href.ts', anchor: "severity: 'warning'," },
+      {
+        path: 'packages/cli/src/templates/guard-dialog-light-dismiss.ts',
+        anchor: "severity: 'warning',",
+      },
+      {
+        path: 'packages/cli/src/templates/guard-motion-reduced.ts',
+        anchor: "severity: 'warning',",
+      },
+      { path: 'packages/cli/src/templates/guard-state-colour.ts', anchor: "severity: 'warning'," },
+    ],
+  },
+  {
+    ids: '101-05 guard forks',
+    title: '`focus-visible` and `unzoned-date` each close a hole',
+    change:
+      '`outline: none !important` is reported as a removed focus ring (X_FOCUS_VISIBLE), and a formatter passed `timeZone: undefined` or `null` is reported as unzoned (X_UNZONED_DATE); both pass today, so a green app can turn red — paint the ring back, pass an IANA zone, or state the exception as an `allow` row in guards/shipped.json',
+    sources: [
+      {
+        path: 'packages/cli/src/templates/guard-focus-visible.ts',
+        anchor: "const value = (match[2] ?? '').trim();",
+      },
+      { path: 'packages/cli/src/templates/guard-unzoned-date.ts', anchor: 'const ZONED = ' },
+    ],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

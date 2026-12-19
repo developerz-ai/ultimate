@@ -1,10 +1,19 @@
 // Major 32's template rows: Solid 2 (CHANGELOG entry 27) — the pins and jsxImportSource, the
 // renderer's imports and the two functions ui's runtime seam gained, each its own codemod — and the
-// budgets the scaffold raised. Apart from `template-codemods-rows.ts`, under the file-size ceiling.
+// budgets the scaffold raised; then 32.1.0's (plan 101 sweep 1). Apart from
+// `template-codemods-rows.ts`, under the file-size ceiling.
 
 import type { TemplateCodemodRow } from './template-codemods-rows';
 
 export const TEMPLATE_CODEMOD_ROWS_32: readonly TemplateCodemodRow[] = [
+  ...['AGENTS.md', 'CLAUDE.md', 'packages/cli/src/templates/scaffold-docs.ts', 'x.verify.json'].map(
+    (template) => ({ template, since: '32.1.1', codemod: 'agents-md-budget-merged' }),
+  ),
+  {
+    template: 'packages/cli/src/templates/scaffold-guards.ts',
+    since: '32.1.1',
+    none: 'the built-in legacy JSX guard runs from the installed CLI; existing apps do not need a generated guard file rewritten',
+  },
   ...['package.json', 'tsconfig.json', 'packages/cli/src/templates/scaffold-repo.ts'].map(
     (template) => ({ template, since: '32.0.0', codemod: 'solid-2-pins' }),
   ),
@@ -72,4 +81,46 @@ export const TEMPLATE_CODEMOD_ROWS_32: readonly TemplateCodemodRow[] = [
   ...['docker/docker-compose.dev.yml', 'packages/cli/src/templates/scaffold-docs.ts'].map(
     (template) => ({ template, since: '32.0.1', codemod: 'compose-dev-name' }),
   ),
+  // 32.1.0, plan 101 sweep 1: six guards promoted into the framework, named in the brief.
+  ...['AGENTS.md', 'CLAUDE.md', 'packages/cli/src/templates/scaffold-docs.ts'].map((template) => ({
+    template,
+    since: '32.1.0',
+    codemod: 'docs-shipped-guards-promoted',
+  })),
+  // The brief's budget rises with those rows, and `roadmap` is never excused: it never applies.
+  ...['x.verify.json', 'packages/cli/src/templates/scaffold-verify-floor.ts'].flatMap((template) =>
+    ['agents-md-budget-promoted', 'verify-floor-roadmap'].map((codemod) => ({
+      template,
+      since: '32.1.0',
+      codemod,
+    })),
+  ),
+  // `@types/bun` pinned exactly in `x new` (`BUN_TYPES_VERSION`) after 1.5.0 reached every scaffold.
+  ...['package.json', 'packages/cli/src/templates/scaffold-repo.ts'].map((template) => ({
+    template,
+    since: '32.1.0',
+    none: "an existing app's ^1.4.0 is harmless: every @ultimat3/* source an app typechecks was fixed in the same release to compile under @types/bun 1.4.x AND 1.5.0 (the Bun plugin callbacks name OnLoadArgs/OnResolveArgs, a killed icacls run's exitCode is null), so the pin is x new's choice of a tested version, not a repair an app needs",
+  })),
+  {
+    template: 'packages/cli/src/templates/scaffold-guards.ts',
+    since: '32.1.0',
+    none: "x new writes the same guards/shipped.json: the six promoted guards run from the installed CLI (guards-built-in.ts), report-only, so an existing app has them on its next x verify with no file of its own to move; an app's own fork of one is guard-fork-converge's",
+  },
+  {
+    template: 'apps/web/runtime.ts',
+    since: '32.1.0',
+    none: "a comment beside the commented-out purge override now says a CDN token alone resolves to no purge and X_CACHE_PURGE_PARTIAL; the default is chosen in @ultimat3/cache, never in this file, so an existing runtime.ts gets the new behaviour unedited and x upgrade leaves the app's prose alone",
+  },
+  ...['packages/cli/src/templates/job.ts', 'packages/cli/src/templates/job-queue.ts'].map(
+    (template) => ({
+      template,
+      since: '32.1.0',
+      none: "x g job and x g task now write queue: when the app's worker serves no default queue; an existing job is the app's code, and one enqueued on a queue no worker of the build serves is already refused by x deploy verify (X_DEPLOY_QUEUE_UNSERVED) and named at worker boot (runtime-jobs-unserved.ts), so x upgrade leaves it alone",
+    }),
+  ),
+  {
+    template: 'packages/cli/src/templates/sign-in-oidc.ts',
+    since: '32.1.0',
+    none: "x g sign-in --oidc now writes wiring over oidcLogin, with an in-process development issuer; an existing app's oidc.ts and sign-in-routes.ts are its own code over oauthLogin, discoverOAuthProvider and registerOAuthProvider, which @ultimat3/auth still exports unchanged, so they keep signing in and x upgrade leaves them alone",
+  },
 ];

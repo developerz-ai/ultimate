@@ -63,12 +63,12 @@ below on `--workers` and batching describe 22.6 and earlier where they differ.
 |---|---|
 | `steps` | steps this repo may never report as skipped (`X_VERIFY_SUITE_VANISHED`) |
 | `coverage` | `{ "lines", "funcs", "why"?, "exclude"?: [{ "glob", "why" }] }` — the `unit` step's floor for the app's whole source tree (`X_COVERAGE_BELOW_FLOOR`, `X_COVERAGE_FLOOR_UNSTATED`, `X_COVERAGE_FLOOR_STALE`) → [Testing](Testing#coverage). `x doctor` prints every `exclude` |
-| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, written for pace 1 and multiplied by the measured runner pace like the defaults. Default 8 minutes for the six suites, 5 otherwise; every result is capped at 2^31 - 1 ms, so its timer remains finite. Past it, `X_VERIFY_STEP_TIMEOUT` kills its processes |
+| `stepTimeoutMs` | `{ "<step>": milliseconds }` — a step's own deadline, written for pace 1 and multiplied by the measured runner pace like the defaults; a number written here always wins. Default 5 minutes for a check. **A suite's default grows with the suite** (`As of 2026-12`, `verify-suite-deadline.ts`): when last run's timings (`.x/test-timings.json`) cover at least 80% of the step's files (`MEASURED_COVERAGE`), `max(files × p95, serial sum) × 1.5`, not paced again — a result at or under 8 minutes is the 8-minute floor, paced; with fewer, `8 min × ceil(files / 400)`, paced; either capped at 45 minutes. Before, a fixed 8 minutes killed a 22-minute all-green unit run. Every other result is capped at 2^31 - 1 ms, so its timer remains finite. Past it, `X_VERIFY_STEP_TIMEOUT` kills its processes |
 | `localOnly` | `{ "<step>": "<why>" }` — steps a `CI` run leaves out, each why in a line and `data.localOnly`; run locally and by `--only`. An unknown step or empty why is a `manifest`-step problem |
 | `exercise` | `{ "unprovenMax"?: <0–1>, "statementsMax"?: <whole ≥ 1> }` — what the `exercise` step's pass may leave unproven, and statements per call (`X_EXERCISE_UNPROVEN_ABOVE_FLOOR`, `X_STATEMENTS_OVER_BUDGET`); absent, a warning → [`x exercise`](#x-exercise), `As of 31.16.0` |
 | `isolate` · `typecheckBin` · `agentsMdMaxBytes` | a fresh global per test file · the `tsc`-compatible binary · the `AGENTS.md` byte budget |
 | `strict` | the default since 32.0.0, with or without the key (and with no `x.verify.json` at all): each step the run selects runs a check or has a `skip` why, else red (`X_VERIFY_STRICT_UNRUN`). `false` is the one written opt-out: a warning line and `data.unwaived` name the steps that ran none |
-| `skip` | `{ "<step>": "<why>" }` — why a step runs no check here: a gate step not in `steps`, a non-empty why. A why over a step that ran warns `drop its entry` |
+| `skip` | `{ "<step>": "<why>" }` — why a step runs no check here: a gate step not in `steps`, a non-empty why. A why over a step that ran warns `drop its entry`. `roadmap` in an app needs none (`As of 2026-12`): with no `docs/idea/14-roadmap.md` it does not apply, and a why still written for it only warns — unless `steps` names `roadmap`, which makes the missing file `X_VERIFY_SUITE_VANISHED` |
 | `guardBaseline` | `{ "<guard>": n }` — a `guards/<guard>.ts` may still report `n` findings: up to `n` notices on `boundaries`, above it red (`X_GUARD_OVER_BASELINE`), below it red naming the lower number (`X_GUARD_BASELINE_STALE`): it only falls. A baseline for a removed guard is stale; a report-only guard (`severity: 'warning'`) is never judged |
 
 Either render prints one line per finished step on **stderr** as each finishes — under `--json`
@@ -207,13 +207,18 @@ because it was slow ([#342](https://github.com/developerz-ai/ultimate/issues/342
 | `eval` | prompt scores vs. their recorded baselines, and a prompt with no eval at all |
 | `drift` | schema vs migrations |
 | `contract-diff` | the code vs the **committed** `x.manifest.json`: a breaking change without a major bump |
-| `budgets` | per-route JS bytes, the global style layer every document carries (`X_STYLES_GLOBAL_MISSING`), and every route that reads live rows with no island to receive them (`X_LIVE_ROUTE_NO_ISLAND`). **Builds first** when `.x/build-stats.json` is missing, of an earlier measurement rule, or older than the newest app source: `x build --target static --no-preflight --no-capture --out .x/verify-static`, under this step's deadline (`stepTimeoutMs.budgets`), never over a deployable `.x/static`. A failed build is the step's verdict, with the build's own findings. `As of 30.0` |
+| `budgets` | per-route JS bytes, the global style layer every document carries (`X_STYLES_GLOBAL_MISSING`), and every route that reads live rows with no island to receive them (`X_LIVE_ROUTE_NO_ISLAND`). **Builds first** when `.x/build-stats.json` is missing, of an earlier measurement rule, or older than the newest app source, `app.config.ts` or `bun.lock` (an upgrade moves bytes with no source touched): `x build --target static --no-preflight --no-capture --out .x/verify-static`, under this step's deadline (`stepTimeoutMs.budgets`), never over a deployable `.x/static`. A failed build is the step's verdict, with the build's own findings. `As of 30.0` |
 | `manifest` | the files an agent reads: `x.manifest.json` **and `openapi.json`** freshness — the one check `x manifest --check` runs (`X_MANIFEST_MISSING` / `X_MANIFEST_DRIFT` / `X_MANIFEST_STALE`) — `.env.example`, a hand-written `AGENTS.md` that exists and is under 12kB, and `x.verify.json` naming only steps the gate runs |
-| `roadmap` | framework repo only — every `docs/idea/14-roadmap.md` milestone carries a status marker, and a milestone marked shipped still has the artifacts its own row names |
+| `roadmap` | runs wherever `docs/idea/14-roadmap.md` exists — the framework repo, or an app that keeps one: every milestone carries a status marker, and a milestone marked shipped still has the artifacts its own row names. Absent in an app (an `app.config.ts` at the root): reported skipped, owed no `skip` why, never in `unrun` (`As of 2026-12`) — unless `x.verify.json`'s `steps` names `roadmap`, which makes the missing file `X_VERIFY_SUITE_VANISHED` |
 
 A test's type is its filename suffix — `*.contract.test.ts`, `*.live.test.ts`, `*.job.test.ts`,
 `*.e2e.test.ts` (or any test under `e2e/`), `*.eval.test.ts`. Everything else is a unit test, so no
 test can fall between two steps.
+
+**A file git ignores is not the suite** (`As of 2026-12`): discovery drops what `git check-ignore`
+reports — a scratch copy under `tmp/` once ran 20 minutes of one app's gate. Only an untracked file
+can be ignored, so a committed test under an ignored directory still runs; outside a work tree, or
+when git fails, nothing is dropped.
 
 `eval` is the one step that applies with no suite of its own: a prompt no `defineEval` names is
 `X_EVAL_MISSING`, and an eval whose baseline was never recorded is `X_EVAL_BASELINE_MISSING`,

@@ -103,6 +103,10 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   `__Host-x_mfa` (`mfa-handoff.ts`, the ONE challenge cookie: `mfaChallengeOf`, `mfaChallengeCookie`,
   `readMfaChallenge`, `clearMfaChallengeCookie`, `MFA_CHALLENGE_COOKIE` — all public). Never a URL, body or log
   line. No `mfaPath` → 401 with the `mfaPath` fix; a non-local path is `X_CONFIG_INVALID`.
+- **`oidcLogin(auth, { issuer, toActor })` composes `oauthLogin`, never a second flow** (`oidc-*.ts`):
+  discovery lazy + single-flight + forgotten on failure, key set = one `providerJwks` client,
+  `toActor` IS `resolveGrants`. Nothing fetched at import; empty issuer = `X_CONFIG_INVALID` on
+  `assertConfigured()` and each leg. `oidcDevIdp()` (`@ultimat3/auth/oidc-dev`, off the barrel) throws outside `isLocal({ fallback: 'production' })`.
 - Refresh is **not implemented**, so the framework **stores no provider token**: `accountFor`
   (`oauth-login.ts`) writes `accessToken: null, refreshToken: null`. The columns and `AuthAccount`
   fields stay; an app that stores tokens implements `linkAccount` itself.
@@ -218,6 +222,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `errors.ts` | the codes this package owns and borrows, their titles, the one `registerErrorCodes()` call, `AuthError`, and every non-OAuth factory |
 | `oauth-errors.ts` | the OAuth refusals more than one OAuth module raises, and `restartAt`. A refusal with one thrower lives beside it; declares no code and registers nothing |
 | `oauth-route.ts` | `oauthLogin(auth)`, the OAuth policy over the sign-in route core |
+| `oidc-discovery.ts` / `oidc-login.ts` / `oidc-dev-idp.ts` / `oidc-dev-store.ts` | one issuer discovered once on first use; `oidcLogin`, the wiring over `oauthLogin` (legs mountable before discovery; a pre-leg refusal is `oauthLoginRefusal`); the in-process dev/test issuer (ES256, PKCE-bound codes); its capped, expiring memory |
 | `kdf-gate.ts` | the one bound on concurrent argon2 work: core's `flightGate`, auth's `X_OVERLOADED` |
 | `email.ts` | `normaliseEmail` — the one normalisation an address gets before it is an identity key |
 | `json.ts` | reading untrusted JSON: `isRecord`, and a base64url JWT segment as an object or `null` |

@@ -103,7 +103,7 @@ class — stay on `.`.
 | tier 2 | `./server` | `LiveQueryRegistry`, its resume-cursor events `CursorDistrusted` / `CursorTrustOptions` (`onCursorRefused`), `memoryChangeFeed()`, `postgresChangeFeed()`, `selectChangeFeed`, `changeFeedReplicator`, `postgresAdvisoryLock()`, `matcherFor` |
 | replication | `./server` | `parsePgUrl`, `bunPgStream`, `entityRow`, `changeLsn`, `commitPositionOf` |
 | the in-process change source | `./server` | `startLiveReplicator` — a repository's own writes (core's `entity.row` / `entity.bulk` bus events, subscribed) as `ChangeEvent`s, for the embedded database `x dev` runs on (PGlite has no walsender). `ChangeEvent.table` is the entity's TABLE on it as on the WAL decoder and `recordPublisher`, so an `entity(name, { table })` reaches channels and live windows (25.0.0). Moved from `@ultimat3/testing`, which no longer re-exports it |
-| fanout | `./server` | `Transport`, `InProcessTransport`, `NatsTransport`, `selectTransport`, `subjectMatches` |
+| fanout | `./server` | `Transport`, `InProcessTransport`, `NatsTransport`, `selectTransport`, `subjectMatches`, `legacySubjectsFromEnv`; the bus namespace: `busNamespace`, `scopedSubject`, `unscopedSubject`, `APP_SUBJECT_ROOT`, `BUS_APP_HEADER` |
 | the bus, behind `NatsTransport` | `./server` | the port — `NatsClient`, `NatsMessage`, `NatsSubscription`, `NatsConnect`, `NatsTarget`, `parseNatsUrl` — plus `openNatsClient` (the `nats` adapter), `NatsKvSet`, `ensureKvBucket`, `kvGet`/`kvLast`/`kvWrite`, `assertBucket`, `encodeToken`/`decodeToken`, and `FakeNatsBroker`/`fakeNatsConnect` for tests |
 | reconnect | both | `LiveCursor`, `resumeFrom`, `shouldResnapshot`, `Scheduler` on `.`; `RingChangeBuffer`, `drainPlan`, `AcceptBudget`, `reconnectFrame` on `./server` — the node's half of the reconnect is the node's |
 | the page's record store | `.` | `RecordStore` — one record per `type:key`, synced truth plus the optimistic overlay — `recordKey`, `LocalTx`, `applyPatches`/`orderAfterPatches` |
@@ -942,8 +942,7 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `memoryAdvisoryLock()` remains the single-process default for `x dev` and tests.
 - **`selectTransport(env)` decides the default transport a boot fans out on** — since 31.0.0 the
   ENVIRONMENT decides it: `NATS_URL` set (not blank) → a `NatsTransport` on the KV bucket
-  `NATS_KV_BUCKET` names (default `x_presence`, so two apps on one cluster do not share one
-  presence namespace), validated here rather than on first connect; unset → `InProcessTransport`,
+  `NATS_KV_BUCKET` names (default `x_presence`), validated here rather than on first connect; unset → `InProcessTransport`,
   `mode: 'embedded'`. Any other bus is `transport` in `apps/<app>/runtime.ts`, which the boot takes
   instead. `app.config.ts`'s `realtime.transport`/`urlEnv` (22.0.0–30.x) are gone. It returns
   `{ transport, mode, detail, bucket, presenceTtlMs, connect }`.
@@ -956,6 +955,30 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `'feed'` (the replicator) awaits it and asks JetStream for nothing; `'publish'` (`web`, `worker`,
   `scheduler`) starts it in the background and resolves at once. `selection.state()` answers
   `'up' | 'connecting'`.
+- **Every subject and presence key on NATS names its app** (`bus-subject.ts`): `NatsTransport`
+  publishes `x.app.<app>.<subject>` and hands a handler back `<subject>`; a presence key is
+  `<app>.<room>.<member>`. `<app>` is `NatsTransportOptions.app` / `selectTransport(env, { app })`,
+  else the installed service name, fixed at first use, each byte outside `[A-Za-z0-9_-]` escaped as
+  `=XX` so distinct names stay distinct (`busNamespace`). `legacySubjects` (default on through 32.x;
+  `NATS_LEGACY_SUBJECTS=0` turns it off, `legacySubjectsFromEnv`) bridges a rolling deploy: each
+  publish also goes out bare, marked with the app twice — the `X-Ultimate-App` header and an
+  `x-ultimate-app` key in its JSON payload (`bus-subject.ts`), so a client that drops headers
+  delivers no duplicate; a payload that is neither JSON object nor array is not bridged — and each
+  subscription also hears the bare subject and keeps only an unmarked message outside `x.app.`
+  (`bus-subject.ts`). A bare copy the server refuses is reported (`onError`), never a rejected
+  publish: the scoped copy already went out. While the bridge is on, the boot warns once
+  (`ultimate bus bridges legacy subjects`). Table and rollout:
+  [`wiki/Realtime.md`](../../wiki/Realtime.md#two-apps-on-one-nats-account).
+- **Isolation: the namespace prevents accidental crosstalk only — it is not an authorization
+  boundary.** Any client holding the account's credentials may publish or subscribe to
+  `x.app.<other-app>.>` and read or write another app's presence keys. Against such a client, give
+  each app its own NATS account, or per-app subject permissions over a bucket per app
+  (`NATS_KV_BUCKET`; the shared default holds every app's keys): `publish` and `subscribe` allowed
+  on `x.app.<app>.>` only, plus that bucket's own subjects and JetStream calls (wiki). And while the
+  legacy bridge is on, the bare subjects cross apps sharing an account by design.
+- **A reader that dies on a byte it cannot frame reconnects at once** (`nats-reader-watch.ts`):
+  nats@2.29.3 ends its reader loop on a parser throw and leaves the socket open until the ping
+  gives up on it; the watch wraps the parser per dial and calls `reconnect()`.
 - **`NatsTransport` has two ways to open.** `connect({ withinMs, fix })` is for a node that cannot
   work without the bus. `connectInBackground()` is for a process that only publishes: retried on the
   transport's own backoff until it lands or `close()` runs, announced through `onReconnect`, and
@@ -966,7 +989,13 @@ made it — a key already queued collapses as always, and nothing queued is ever
   JetStream. The first dial is ONE attempt of the library's — `waitOnFirstConnect` is not set,
   because under it nats@2.29.3 retries a failed first dial forever and the promise never settles.
   `scheduler` (a `Scheduler`, default `timeoutScheduler`) arms the re-dial loop's backoff wait: a
-  test hands a manual one and fires each wait itself, so no test of the loop sleeps.
+  test hands a manual one and fires each wait itself, so no test of the loop sleeps. The drop
+  summary's window is armed on it too.
+- **`close()` leaves nothing open behind it.** A dial asserting the bucket has its client closed
+  at once — no bucket is created past the close — and is waited for, bounded by
+  `STOP_DEADLINE_MS` (5 s). A dial still connecting is not waited for: it has no client yet and may
+  hold the whole connect budget against a black-holed bus, so it closes its own client the moment
+  it lands, before any request. Nothing reported after the close is logged or arms a timer.
 - **`NatsTransport` runs on the official `nats` client** — `nats@2.29.3`, pinned exact, admitted at
   this transport seam and nowhere else
   ([`docs/idea/18-build-vs-wrap.md`](../../docs/idea/18-build-vs-wrap.md)). The package reaches it
@@ -989,6 +1018,24 @@ made it — a key already queued collapses as always, and nothing queued is ever
   during the drop never arrived. `InProcessTransport` has no connection to lose and never calls it. The bucket needs
   nats-server ≥ 2.11 (batch direct get, per-message TTL); an older one is `X_TRANSPORT_PROTOCOL` on
   the first dial, never a retry loop, because no amount of reconnecting makes a server newer.
+- **A NATS connection is named `ultimate/<app>/<role>/<host>/<pid>`** (`natsConnectionName()`, read at
+  each dial): the app is the installed service name (`serviceResource()`), the role `ROLE` (`web`
+  unset), the host the pod's. It is what `nats server report connections` and a server's "Slow
+  Consumer" line print; `new NatsTransport({ name })` overrides it. Until 2026-12 every connection
+  of every app was `ultimate`.
+- **A drop is a `warn`; repeats are one summary a minute; `error` is the budget spent.** A drop
+  the library is still reconnecting from writes `nats transport error` at `warn` once, then
+  nothing per drop: `nats transport outages` `{ outages, windowMs, longestMs, eventLoopLagMs }`
+  once per `OUTAGE_SUMMARY_WINDOW_MS` (60 s) while drops keep coming. Only an outage that outlived
+  the library's reconnect budget — the client given up on, the transport's own re-dials — is said
+  at `outageLevel` (`error` on `sync` and the replicator). A drop while the event loop's p99 lag
+  over the last 10 s (`loopLagWindow`: `@ultimat3/core`'s `process.event_loop_lag` events, heard
+  while the transport is open; a stall still in progress counts, so it can fire with a p99 of 0
+  when the socket callback beats an overdue sample) is over `DROP_LAG_WARN_MS` (1 s) also writes
+  `nats transport dropped under event-loop lag` `{ eventLoopLagMs, thresholdMs }`. A correlation,
+  not proof: a network drop during a stall writes it too. The server's `Slow Consumer` line for
+  the connection confirms the loop stopped reading its socket — the app's stall, not the bus's.
+  The port's `onDisconnect` carries the drop apart from `onError`.
 - **The lsn is `<commit position><row position in the transaction>`, 24 hex characters.** Neither
   half works alone: every row of one transaction shares a commit lsn, and logical decoding emits
   *transactions* in commit order, so per-record WAL positions are not monotonic across them. The

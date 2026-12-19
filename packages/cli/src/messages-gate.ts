@@ -128,6 +128,9 @@ export const GATE_MESSAGES = {
     'coverage: this shard measured its own slice — x verify merge folds every shard and judges the floor',
   'cli.verify.serial': 'serial',
   'cli.verify.workers': '{workers} workers',
+  // `boundaries`: the guard findings `guards/shipped.json`'s allow rows excused, 0 included — an
+  // exception count is reviewed as it moves, so the terminal says it as `--json` does.
+  'cli.verify.allowed': '{count} allowed by guards/shipped.json',
   // One shared budget sizes every parallel pool. Printed once at startup beside the limits line
   // (`verify-memory.ts`), so a peak can be read against the width that produced it.
   'cli.plan.sharedBudget':

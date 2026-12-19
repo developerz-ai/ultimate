@@ -220,6 +220,10 @@ export const HELPER_HOMES: readonly HelperHome[] = [
       'packages/create-ultimate/src/repro.ts',
       // lets an ARRAY through on purpose: a seal walk fails closed, never skipped.
       'packages/entity/src/sealed-repo.ts',
+      // SOURCE of a shipped guard, run from `.x/cache/guards/` in an app whose resolution root is
+      // not the CLI's: a generated guard imports types from `@ultimat3/cli` and no value at all.
+      'packages/cli/src/templates/guard-fixture-in-image-scan.ts',
+      'packages/cli/src/templates/guard-internal-href.ts',
     ],
   },
 ];

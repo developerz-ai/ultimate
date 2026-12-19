@@ -6,6 +6,7 @@
 import { posix } from 'node:path';
 import type { Declared, DtsModule } from './public-api-dts';
 import { parseDts } from './public-api-dts';
+import { bindsReader } from './public-api-origins';
 
 export interface DtsTree {
   /** Emitted `.d.ts` text by `/`-separated path. */
@@ -16,12 +17,19 @@ export interface DtsTree {
 
 /**
  * name → that name's normalised declaration, then a `local …` line per local type it names, then
- * an `inherits …` line per ancestor interface (shape only: `public-api-surface.ts` never hashes it).
+ * an `inherits …` line per ancestor interface and a `binds …` line per reviewed name it uses (shape
+ * only: `public-api-surface.ts` never hashes either).
  */
 export type SymbolTexts = Readonly<Record<string, string>>;
 
 export const digest = (text: string): string =>
   new Bun.CryptoHasher('sha256').update(text).digest('hex').slice(0, 16);
+
+const withoutBinds = (text: string): string =>
+  text
+    .split('\n')
+    .filter((line) => !line.startsWith('binds '))
+    .join('\n');
 
 const sortedRecord = (map: ReadonlyMap<string, string>): Record<string, string> =>
   Object.fromEntries([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -47,6 +55,7 @@ export function symbolReader(tree: DtsTree): (file: string) => SymbolTexts {
     const base = posix.join(posix.dirname(from), spec).replace(/\.(?:d\.ts|tsx?|m?js)$/, '');
     return [`${base}.d.ts`, `${base}/index.d.ts`].find((candidate) => tree.files.has(candidate));
   };
+  const bindsOf = bindsReader(moduleOf, resolve);
 
   const hiddenDecls = new WeakMap<DtsModule, ReadonlyMap<string, readonly Declared[]>>();
   const hiddenOf = (module: DtsModule): ReadonlyMap<string, readonly Declared[]> => {
@@ -92,7 +101,8 @@ export function symbolReader(tree: DtsTree): (file: string) => SymbolTexts {
 
   const namespaceText = (file: string): string =>
     Object.entries(sortedRecord(exportsOf(file)))
-      .map(([name, text]) => `${name}=${digest(text)}`)
+      // `binds` lines dropped, `inherits` kept: the digests a namespace recorded before binds.
+      .map(([name, text]) => `${name}=${digest(withoutBinds(text))}`)
       .join(',');
 
   /** What `local` names inside `file`: a declaration there, or an import followed out. */
@@ -149,11 +159,14 @@ export function symbolReader(tree: DtsTree): (file: string) => SymbolTexts {
     return out;
   };
 
-  /** `textOf`, with the `inherits` lines of an interface's ancestors after it. */
+  /** `textOf`, with the `inherits` lines of an interface's ancestors and its `binds` lines after it. */
   const withParents = (file: string, module: DtsModule, local: string): string => {
     const text = textOf(file, module, local);
     const lines = inheritsOf(file, module, text.split('\n')[0] ?? '', new Set([local]));
-    return lines.length === 0 ? text : [text, ...lines].join('\n');
+    // An imported text carries the binds its own module wrote; only a declaration here needs them.
+    const declared = module.declarations.some((one) => one.name === local);
+    const binds = declared ? bindsOf(file, text) : [];
+    return lines.length + binds.length === 0 ? text : [text, ...lines, ...binds].join('\n');
   };
 
   const exportsOf = (file: string): ReadonlyMap<string, string> => {

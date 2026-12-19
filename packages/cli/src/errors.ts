@@ -207,7 +207,7 @@ export class ScaffoldPathEscapeError extends UltimateError {
       cause: `generated path "${input.path}" resolves outside ${input.dir}`,
       fix:
         input.fix ??
-        `make the path relative to the app root with no ".." segment, then re-run: bun test ./packages/cli/src/scaffold-typecheck.contract.test.ts`,
+        `grep -rnF -- ${quoteArg(input.path)} packages/cli/src/templates   # in the template that writes it, make the path relative to the app root with no ".." segment; then: bun test ./packages/cli/src/scaffold-typecheck.contract.test.ts`,
     });
   }
 }
@@ -223,7 +223,7 @@ export class GenerateJsonInvalidError extends UltimateError {
     super({
       code: 'X_GENERATE_JSON_INVALID',
       cause: `${input.path} is declared merge: 'json' but the generator's own contents for it do not parse as a JSON object`,
-      fix: `fix the template that emits ${input.path}, then re-run: bun test ./packages/cli/src/cmd-generate.test.ts`,
+      fix: `grep -rln "merge: 'json'" packages/cli/src/templates   # in the one that writes ${input.path}, make its contents one JSON object; then: bun test ./packages/cli/src/cmd-generate.test.ts`,
     });
   }
 }

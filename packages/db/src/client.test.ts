@@ -90,7 +90,7 @@ describe('postgresClient', () => {
     await client.query(sql`select 1`);
 
     expect(client.profile).toEqual({
-      max: 8,
+      max: 11,
       statementTimeoutMs: 120_000,
       idleTimeoutMs: 30_000,
       lockTimeoutMs: 0,

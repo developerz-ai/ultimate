@@ -4,7 +4,7 @@
 // parent (#1328: main's moving tip put another PR's files in this run's diff), and any other event
 // keeps main's tip.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path'; // why: Bun ships no path API.
 import { type TempTree, tempTree } from '@ultimat3/testing';
 import { repoRoot } from './lib/run';
@@ -33,12 +33,21 @@ const commit = async (tree: TempTree, cwd: string, file: string): Promise<string
   return git(tree, cwd, ['rev-parse', 'HEAD']);
 };
 
+/** The pull-request origin both tests read: built once, never written after. */
+interface Origin {
+  readonly path: string;
+  readonly merge: string;
+  readonly base: string;
+  readonly moved: string;
+}
+
 /**
  * origin: main at `base`, a branch off it, the merge commit GitHub would build (first parent
- * `base`) on `refs/pull/1/merge`, then main moved on past `base`. The checkout is a depth-1 clone
- * of that merge commit, as actions/checkout makes one for a pull_request run.
+ * `base`) on `refs/pull/1/merge`, then main moved on past `base`. Built once for the file: it is
+ * ~20 serial git processes, and building it per test held each test near the 5 s default on a
+ * loaded runner (#1790's CI).
  */
-async function pullRequestCheckout(tree: TempTree) {
+async function pullRequestOrigin(tree: TempTree): Promise<Origin> {
   const origin = join(tree.path, 'origin');
   await git(tree, tree.path, ['init', '-q', '-b', 'main', origin]);
   await git(tree, origin, ['config', 'uploadpack.allowReachableSHA1InWant', 'true']);
@@ -51,12 +60,17 @@ async function pullRequestCheckout(tree: TempTree) {
   await git(tree, origin, ['update-ref', 'refs/pull/1/merge', merge]);
   await git(tree, origin, ['checkout', '-q', 'main']);
   const moved = await commit(tree, origin, 'another-pr.txt');
-  const work = join(tree.path, 'work');
+  return { path: origin, merge, base, moved };
+}
+
+/** A depth-1 clone of the merge commit, as actions/checkout makes one for a pull_request run. */
+async function pullRequestCheckout(tree: TempTree, origin: Origin, name: string): Promise<string> {
+  const work = join(tree.path, name);
   await git(tree, tree.path, ['init', '-q', work]);
-  await git(tree, work, ['remote', 'add', 'origin', `file://${origin}`]);
-  await git(tree, work, ['fetch', '-q', '--depth=1', 'origin', merge]);
-  await git(tree, work, ['checkout', '-q', '--detach', merge]);
-  return { work, base, moved };
+  await git(tree, work, ['remote', 'add', 'origin', `file://${origin.path}`]);
+  await git(tree, work, ['fetch', '-q', '--depth=1', 'origin', origin.merge]);
+  await git(tree, work, ['checkout', '-q', '--detach', origin.merge]);
+  return work;
 }
 
 const runAction = async (tree: TempTree, cwd: string, event: string): Promise<void> => {
@@ -69,19 +83,26 @@ const runAction = async (tree: TempTree, cwd: string, event: string): Promise<vo
 };
 
 describe('unit · fetch-base pins origin/main to the run base', () => {
+  const tree = tempTree('fetch-base-');
+  let origin: Origin;
+  beforeAll(async () => {
+    origin = await pullRequestOrigin(tree);
+  });
+  afterAll(async () => {
+    await tree[Symbol.asyncDispose]();
+  });
+
   test("a pull_request run reads its merge commit's first parent, not main's moved tip", async () => {
-    await using tree = tempTree('fetch-base-');
-    const { work, base, moved } = await pullRequestCheckout(tree);
+    const work = await pullRequestCheckout(tree, origin, 'work-pr');
     await runAction(tree, work, 'pull_request');
     const fetched = await git(tree, work, ['rev-parse', 'refs/remotes/origin/main']);
-    expect(fetched).toBe(base);
-    expect(fetched).not.toBe(moved);
+    expect(fetched).toBe(origin.base);
+    expect(fetched).not.toBe(origin.moved);
   });
 
   test("any other event reads main's tip", async () => {
-    await using tree = tempTree('fetch-base-');
-    const { work, moved } = await pullRequestCheckout(tree);
+    const work = await pullRequestCheckout(tree, origin, 'work-push');
     await runAction(tree, work, 'push');
-    expect(await git(tree, work, ['rev-parse', 'refs/remotes/origin/main'])).toBe(moved);
+    expect(await git(tree, work, ['rev-parse', 'refs/remotes/origin/main'])).toBe(origin.moved);
   });
 });

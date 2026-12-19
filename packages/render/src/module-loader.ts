@@ -5,6 +5,7 @@
  */
 
 import { renderThrowable } from '@ultimat3/core';
+import type { OnLoadArgs } from 'bun';
 import { compileStylesheet, isGlobalStylesheet, stripCharset } from './css-modules';
 import { PrerenderFailedError } from './errors';
 import { comparablePath, isPathBelow, pathBelow } from './stylesheet-path';
@@ -317,12 +318,12 @@ export function installRenderLoader(): void {
       // specifier QUERY INCLUDED. Anchored on `.tsx$` the filter let that import fall through to
       // Bun's own loader, which compiles JSX to `React.createElement`: every reloaded page then
       // died on its first render with `__xh is not defined`.
-      build.onLoad({ filter: /\.tsx(?:\?[^/]*)?$/ }, async ({ path }) => ({
+      build.onLoad({ filter: /\.tsx(?:\?[^/]*)?$/ }, async ({ path }: OnLoadArgs) => ({
         contents: transformTsx(await Bun.file(withoutQuery(path)).text()),
         loader: 'js',
       }));
 
-      build.onLoad({ filter: /\.(?:s?css)$/ }, async ({ path }) => {
+      build.onLoad({ filter: /\.(?:s?css)$/ }, async ({ path }: OnLoadArgs) => {
         const source = await Bun.file(path).text();
         try {
           return { contents: loadStylesheet(path, source), loader: 'js' };

@@ -7,6 +7,7 @@
 
 // A green run prints the reporter and nothing else: the process logger's lines go to a sink.
 import './quiet-logs';
+import { afterAll } from 'bun:test';
 import { captureDeterminism, installDeterminism, restoreCapturedDeterminism } from './determinism';
 import { registerFrameworkFixtures } from './framework-fixtures';
 import './matchers';
@@ -15,8 +16,10 @@ import { onFileBoundary } from './file-boundary';
 import { ISOLATED_ENV, releasePluginsAfterIsolatedFile } from './isolated-plugins';
 import { installModuleMockBoundary } from './module-mock-boundary';
 import { installPerTestReset } from './per-test-reset';
+import { installFileTimeouts } from './preload-timeout';
 import { installRegistryLeakGuard } from './registry-leak-guard';
 import { sealNetwork } from './sealed-network';
+import { claimTestStorageRoot, releaseTestStorageRoot } from './storage-test-root';
 import { installTestSealKey } from './test-seal-key';
 
 // `.secrets.key` is gitignored and CI names no `ULTIMATE_SECRETS_KEY`: without a key every test
@@ -38,6 +41,15 @@ registerFrameworkFixtures();
 // put it back handed every later file on the worker a moved clock (`clock-file-boundary.test.ts`).
 const installedClock = captureDeterminism();
 onFileBoundary(() => restoreCapturedDeterminism(installedClock));
+
+// The default deadline, per FILE: 20 s for one that reaches a database or boots the app, Bun's 5 s
+// for a pure unit. A preload-level `setDefaultTimeout` reaches only the first file (`preload-timeout.ts`).
+installFileTimeouts();
+
+// This run's storage folder: published as `ULTIMATE_TEST_STORAGE_ROOT`, removed after the last
+// file. `afterAll`, never `process.on('exit')`, which never fires under `bun test` (Bun 1.4.5).
+const testStorage = claimTestStorageRoot();
+afterAll(() => releaseTestStorageRoot(testStorage));
 
 // Inside a test process the machine's test slots are already accounted for — by the `x test` /
 // `x verify` that spawned it, or by nobody when `bun test` ran bare. An `x test` a test runs in

@@ -41,7 +41,8 @@ export interface NatsClient {
   readonly version: string;
   /** False while a reconnect is in flight, and forever once `close()` has run. */
   readonly connected: boolean;
-  publish(subject: string, payload: Uint8Array): void;
+  /** `headers`: what the message carries beside its payload (`HPUB`); absent is a plain `PUB`. */
+  publish(subject: string, payload: Uint8Array, headers?: NatsHeaders): void;
   subscribe(subject: string, handler: NatsMessageHandler): NatsSubscription;
   /**
    * Answers once the server has processed every line sent before it — a `SUB` included. `subscribe`
@@ -84,8 +85,16 @@ export interface NatsClientOptions {
    * 20 s, which a server that accepts the socket and says nothing spends in full.
    */
   readonly connectTimeoutMs?: number | undefined;
-  /** A background failure: a dropped connection, a server error, an exhausted reconnect. */
+  /**
+   * A background failure: a server error, an exhausted reconnect — and a dropped connection when
+   * `onDisconnect` is absent.
+   */
   readonly onError?: ((error: unknown) => void) | undefined;
+  /**
+   * The connection dropped and the library is reconnecting, inside its budget: a transient, told
+   * apart from `onError` so a caller can say it at `warn` and summarise the repeats.
+   */
+  readonly onDisconnect?: ((error: unknown) => void) | undefined;
   /** The library re-established the connection. The cluster behind it may be a different one. */
   readonly onReconnect?: (() => void) | undefined;
   /**

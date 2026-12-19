@@ -5,7 +5,7 @@
 
 import type { ClientSyncHead } from '@ultimat3/render';
 import { loadAppConfig } from './app-config-load';
-import type { MeasureOptions } from './budgets';
+import type { MeasureOptions } from './budgets-measure';
 import type { IslandBundle } from './island-bundle';
 import { isRuntimeChunk } from './island-runtime';
 import { pageSync } from './page-sync';

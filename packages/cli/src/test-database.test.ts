@@ -24,7 +24,7 @@ let root = '';
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'x-test-database-'));
-  writeFileSync(join(root, 'app.config.ts'), 'export default {};\n');
+  writeFileSync(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   mkdirSync(join(root, MIGRATIONS_DIR), { recursive: true });
 });
 

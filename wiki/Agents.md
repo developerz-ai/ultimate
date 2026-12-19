@@ -133,6 +133,7 @@ export const supportAgent = agent({
 | `limits` | no | the declaration | ceilings one run may **lower** → [Per-run picks](#per-run-picks-offertools-model-limits) |
 | `policy` | yes | — | the action's own policy, evaluated on every surface identically |
 | `model` | no | the prompt's `model`, else the gateway's `defaultModel`; none is `X_AI_MODEL_UNRESOLVED` | a model id the app registered — [Register your models](#register-your-models-pick-your-provider) — or a function of `{ input, ctx }` picking one per run → [Per-run picks](#per-run-picks-offertools-model-limits) |
+| `models` | no | any registered id | the ids a run may be on — the ceiling a per-run `model()` picks inside. The run's resolved model (its pick, or the prompt's or gateway's it fell through to) outside it is `X_AI_REQUEST_INVALID` before anything loads; an empty set, a fixed `model` it leaves out, or a `fallbackModels` id outside it fails the declaration → [Per-run picks](#per-run-picks-offertools-model-limits) |
 | `maxTurns` | no | **8** | reaching it is `X_AGENT_MAX_TURNS`, never a partial answer |
 | `maxTokens` | no | **4,096** | completion ceiling **per turn**. The model never sees it |
 | `maxToolResultChars` | no | **4,000** | one tool result's ceiling; truncation says so in the transcript |
@@ -647,7 +648,9 @@ export const writer = agent({
   policy: can('post:write'),
   // A subset of `tools`, by name: the model is offered only these.
   offerTools: ({ input }) => (input.tier === 'pro' ? ['readDoc', 'publishPost'] : ['readDoc']),
-  // An id the app registered — or undefined for the prompt's model, then the gateway's default.
+  // The ids any run may be on: a pick outside them is refused, never swapped.
+  models: ['house-small', 'house-large'],
+  // An id from `models` — or undefined for the prompt's model, then the gateway's default.
   model: ({ input }) => (input.tier === 'pro' ? 'house-large' : undefined),
   // Lower only: a value over the declaration is X_AI_REQUEST_INVALID.
   limits: ({ input }) =>
@@ -659,6 +662,7 @@ export const writer = agent({
 |---|---|---|
 | `offerTools({ input, ctx })` | tool **names**, a subset of `tools`; unset offers them all. Sent in the catalogue's own order whatever order the rule lists them in, so the same subset is the same request bytes. A call to a tool left out answers `unknown tool: <name>` and runs nothing. An empty list offers `respond` alone | a name `tools` does not list: `X_AGENT_TOOL_UNDECLARED` (500, `terminal` for a job); not an array of strings: `X_AI_REQUEST_INVALID` |
 | `model: ({ input, ctx }) => id \| undefined` | the first of the three places, asked per run; `undefined` falls through to the prompt's `model`, then `defaultModel`. `describeAgents()` reports `model: null, modelFrom: 'run'` | an unregistered id: `X_AI_MODEL_UNKNOWN`; not a non-empty string: `X_AI_REQUEST_INVALID` |
+| `models: [ids]` | the declared set every run's **resolved** model must be in — the pick, or the prompt's or gateway's it fell through to. Unset: any registered id | outside it: `X_AI_REQUEST_INVALID` naming the set, before anything loads; an empty set, a fixed `model` it omits, or a `fallbackModels` id outside it: at declaration |
 | `limits({ input, ctx })` | `{ maxTurns, maxTokens, maxToolResultChars, maxRepeatedToolCalls, deadlineMs, budget: { tokensIn, tokensPerRun, costPerCall, costPerRun } }`, each optional. Each is screened like the declared bound and held **at or under** it (after its default); one the declaration leaves unset (`deadlineMs`, a `budget` key) may be set — any value is tighter than none | a higher value: `X_AI_REQUEST_INVALID` naming the key and the declared ceiling; not a count: refused under `limits().<key>` |
 
 All three are called once per call (plain, `.run()` or `.continue()`), in the order `limits`, `offerTools`, `model`, **before** `vars()`, before the deadline is armed and before anything is reserved or sent — a refusal loads nothing. They run as the action's handler does, after its policy; keep them a read, not a model call.

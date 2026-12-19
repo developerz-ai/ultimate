@@ -16,6 +16,9 @@ import { exec } from './exec';
 import { parseArgs } from './parse';
 import { SPECS } from './registry';
 
+/** A loadable `app.config.ts` importing nothing: `x g job` reads its queues (`servedJobQueue`). */
+const APP_CONFIG = "export const config = { name: 'x-feature-required' };\n";
+
 let root = '';
 
 const contextFor = (argv: readonly string[]): CommandContext => ({
@@ -50,7 +53,7 @@ const withPostSlice = async (): Promise<void> => {
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'x-feature-required-'));
-  await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+  await Bun.write(join(root, 'app.config.ts'), APP_CONFIG);
 });
 
 afterEach(async () => {

@@ -195,12 +195,20 @@ export function classify(before: ApiSymbol, after: ApiSymbol, consumedOnly = fal
     return breaks('its heading changed — type parameters, `extends`, or a local type it names');
   }
   if (was.kind === 'members' && now.kind === 'members') {
-    return members(was.members, now.members, now.inherited, consumedOnly);
+    return members(
+      was.members,
+      now.members,
+      now.inherited,
+      consumedOnly,
+      now.shorter,
+      now.narrowed,
+    );
   }
   if (was.kind === 'function' && now.kind === 'function') {
     if (was.returns !== now.returns) return breaks('its return type changed');
     // Either side read from a `type … = (…) =>` alias: judged as something an app implements.
-    return params(was.params, now.params, was.implemented === true || now.implemented === true);
+    const implemented = was.implemented === true || now.implemented === true;
+    return params(was.params, now.params, implemented, now.narrowed);
   }
   if (was.kind === 'literals' && now.kind === 'literals') return literals(was.values, now.values);
   if (was.kind === 'value' && now.kind === 'value') return readOnly(was.members, now.members);

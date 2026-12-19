@@ -54,19 +54,24 @@ async function findingsWith(files: Readonly<Record<string, string>>): Promise<re
 
 const codes = (findings: readonly Finding[]): readonly string[] => findings.map((f) => f.code);
 
-/** Every guard the framework ships, spelled out: a thirty-fourth arriving unannounced fails here. */
-const THIRTY_THREE: readonly string[] = [
+/** Every guard the framework ships, spelled out: a fortieth arriving unannounced fails here. */
+const THIRTY_NINE: readonly string[] = [
   'animated-layout-property',
   'animated-layout-script',
   'bare-error',
+  'dialog-light-dismiss',
   'effect-without-fallback',
   'error-declared',
+  'fixture-in-image',
   'focus-visible',
   'image-dimensions',
+  'image-excluded-import',
+  'internal-href',
   'island-mount-clears',
   'island-without-states',
   'legacy-jsx-attribute',
   'motion-adapter',
+  'motion-reduced',
   'native-confirm',
   'raw-breakpoint',
   'raw-colour',
@@ -83,6 +88,7 @@ const THIRTY_THREE: readonly string[] = [
   'repo-unbounded',
   'runtime-pin',
   'semantic-interactive',
+  'state-colour',
   'unbounded-fanout',
   'undeclared-custom-property',
   'undeclared-env',
@@ -95,7 +101,7 @@ describe('unit · x new · the guards it ships', () => {
   // Built in, never copied: `x new` writes no guard, only the file that opts the app into them —
   // so a fix to a shipped guard reaches the app on its next install, with no hand edit.
   test('guards/ holds no copy of a shipped guard, only guards/shipped.json', () => {
-    expect(SHIPPED_GUARD_NAMES).toEqual([...THIRTY_THREE]);
+    expect(SHIPPED_GUARD_NAMES).toEqual([...THIRTY_NINE]);
     expect(scaffoldGuardFiles().map((file) => file.path)).toEqual(['guards/shipped.json']);
   });
 

@@ -40,7 +40,9 @@ unitTest('a drained run stops reading the feed', async () => {
   await expect(read(priceFeed(VENDOR_ACCOUNT, null, drain.signal))).rejects.toThrow();
 });
 
-unitTest('the catalog pages cover every price exactly once, then end', async () => {
+unitTest('the catalog pages cover every price exactly once, then end', async ({ runJobs }) => {
+  // `runJobs` installs the queue whose lease store `billingApi` is counted in.
+  void runJobs;
   const seen: number[] = [];
   let cursor: string | null = null;
   let pages = 0;

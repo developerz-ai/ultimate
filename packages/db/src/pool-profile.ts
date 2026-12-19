@@ -2,7 +2,7 @@
 // environment an operator may layer over them (a pool size), and the screen
 // every resolved profile passes. Split from `client.ts`, which now owns connecting and nothing about sizing.
 
-import { assert, type Role, resolveRole } from '@ultimat3/core';
+import { assert, JOBS_CONCURRENCY_DEFAULT, type Role, resolveRole } from '@ultimat3/core';
 import { poolMaxInvalid } from './errors';
 
 export interface PoolProfile {
@@ -54,6 +54,13 @@ export interface PoolProfile {
   readonly idleInTransactionMs: number;
 }
 
+/**
+ * Connections a worker process queries on beside its job slots: the registry announce, the lease
+ * heartbeat and the outbox claim. A worker pool of exactly its slots let every busy slot starve
+ * all three, and the registry logged `jobs.worker.announce-failed` (production, 2026-12).
+ */
+export const WORKER_POOL_RESERVE = 3;
+
 /** Sized per role because the failure modes differ: RPS bursts vs. queue depth vs. run-once. */
 export const POOL_PROFILES = Object.freeze<Record<Role, PoolProfile>>({
   web: {
@@ -74,8 +81,10 @@ export const POOL_PROFILES = Object.freeze<Record<Role, PoolProfile>>({
     drainTimeoutMs: 5_000,
     idleInTransactionMs: 30_000,
   },
+  // Derived, never set beside the slot count: core's default slots plus the worker's own reserve.
+  // An app whose `jobs.concurrency` differs sizes it with `workerPoolFor` (`pool-worker.ts`).
   worker: {
-    max: 8,
+    max: JOBS_CONCURRENCY_DEFAULT + WORKER_POOL_RESERVE,
     statementTimeoutMs: 120_000,
     idleTimeoutMs: 30_000,
     lockTimeoutMs: 0,

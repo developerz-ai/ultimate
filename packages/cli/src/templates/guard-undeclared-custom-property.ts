@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// undeclared-custom-property: a \`var(--x)\` this app reads is a property something in it declares.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Read from the COMPILED sheets, so \`tokens.space(7)\` — a step the scale does not have — is the
 // \`var(--space-7)\` it compiles to. Declared means: set by any stylesheet in the app (the global

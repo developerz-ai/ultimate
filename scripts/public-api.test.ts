@@ -196,7 +196,9 @@ describe('public API lock · what is a break', () => {
     ]);
   });
 
-  test('the same change declared under [Unreleased] is no finding, and --write records it', async () => {
+  // Declared is not shipped: --write keeps the release as the baseline, so the declaration is
+  // what excuses the break until the bump, and reverting the change before then breaks nothing.
+  test('the same change declared under [Unreleased] is no finding; reverting it is none either', async () => {
     const dir = await locked();
     await edit(dir, 'sub.ts', 'render(width: number', 'render(width: string');
     await unreleased(dir, '- **BREAKING —** (#1) `render` takes the width as a string.');
@@ -205,8 +207,13 @@ describe('public API lock · what is a break', () => {
     expect(result.diff.breaks).toHaveLength(1);
     if (result.next === undefined) expect.unreachable('a readable surface has a next lock');
     await Bun.write(`${dir}/${LOCK_PATH}`, renderLock(result.next));
+    expect((await scan(dir)).findings).toEqual([]);
+    await edit(dir, 'sub.ts', 'render(width: string', 'render(width: number');
+    const reverted = await scan(dir);
+    expect(reverted.findings).toEqual([]);
+    expect(reverted.diff.breaks).toEqual([]);
     await unreleased(dir, 'Nothing yet.');
-    expect((await scan(dir)).diff.breaks).toEqual([]);
+    expect((await scan(dir)).findings).toEqual([]);
   });
 
   test('a removed export is reported, and --write keeps reporting it until it is declared', async () => {
@@ -236,6 +243,20 @@ describe('public API lock · what is a break', () => {
     if (result.next === undefined) expect.unreachable('a readable surface has a next lock');
     await Bun.write(`${dir}/${LOCK_PATH}`, renderLock(result.next));
     expect((await scan(dir)).diff).toEqual(NO_CHANGE);
+  });
+
+  // `recentEventLoopLagMs` (sweep 101): added, recorded by --write, removed again, never released.
+  // Nothing anyone compiled against changed, so nothing breaks — and the export simply drops.
+  test('an export added, recorded and removed again before the release is no finding', async () => {
+    const dir = await locked();
+    await Bun.write(`${dir}/packages/alpha/src/sub.ts`, `${SUB}export const EXTRA = 1;\n`);
+    const added = await scan(dir);
+    if (added.next === undefined) expect.unreachable('a readable surface has a next lock');
+    await Bun.write(`${dir}/${LOCK_PATH}`, renderLock(added.next));
+    await Bun.write(`${dir}/packages/alpha/src/sub.ts`, SUB);
+    const removed = await scan(dir);
+    expect(removed.findings).toEqual([]);
+    expect(removed.diff).toEqual(NO_CHANGE);
   });
 
   test('reordered exports and imports, CRLF, comments and quote style are not reported', async () => {

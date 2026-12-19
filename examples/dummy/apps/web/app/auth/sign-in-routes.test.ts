@@ -7,6 +7,7 @@
 
 import { db, driver } from '@postly/db';
 import { defineAuth, memoryAuthAdapter, type OAuthFetch, oauthLogin } from '@ultimat3/auth';
+import { OIDC_DEV_IDP_PATH, oidcDevIdp } from '@ultimat3/auth/oidc-dev';
 import { actorFact, ctxOf, frozenClock, runWithContext } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { afterEach, describe, expect, fakeSamlIdentityProvider, test } from '@ultimat3/testing';
@@ -14,6 +15,8 @@ import { sessionAuthenticator } from './authenticator';
 import { postlyAuth } from './login';
 import { AFTER_SIGN_IN } from './sign-in-paths';
 import {
+  DEV_IDP_AUTHORIZE_META,
+  DEV_IDP_AUTHORIZE_PATH,
   OAUTH_CALLBACK_META,
   SIGN_IN_CALLBACK_PATH,
   SIGN_IN_START_PATH,
@@ -166,5 +169,33 @@ describe('beside a SAML directory', () => {
     // `APP_URL` — and never the OAuth start's 404 for a provider it does not know.
     expect(saml.status).not.toBe(404);
     expect(await saml.text()).not.toContain('X_OAUTH_PROVIDER_UNKNOWN');
+  });
+});
+
+// Restated, not imported: the mount must not evaluate `@ultimat3/auth/oidc-dev` in a production
+// role. So the restatement is pinned to the issuer's own leg, and the import kept out by source.
+describe('the development issuer, from a production role', () => {
+  test('the restated authorize path and meta are the issuer`s own', () => {
+    const { authorize } = oidcDevIdp({
+      origin: 'http://localhost:3000',
+      env: { ULTIMATE_ENV: 'test' },
+    });
+    expect(DEV_IDP_AUTHORIZE_PATH).toBe(`${OIDC_DEV_IDP_PATH}/authorize`);
+    expect(authorize.path).toBe(DEV_IDP_AUTHORIZE_PATH);
+    expect(authorize.meta).toEqual(DEV_IDP_AUTHORIZE_META);
+  });
+
+  test('no file runtime.ts reaches imports the issuer statically: only an import() loads it', async () => {
+    // Bun's own scan, not a pattern: it sees named, namespace, default, bare and re-export forms
+    // as `import-statement`, and drops a type-only import, which evaluates nothing.
+    const scanner = new Bun.Transpiler({ loader: 'ts' });
+    for (const file of ['./sign-in-routes.ts', './dev-sign-in.ts']) {
+      const source = await Bun.file(new URL(file, import.meta.url)).text();
+      const kinds = scanner
+        .scanImports(source)
+        .filter((found) => found.path === '@ultimat3/auth/oidc-dev')
+        .map((found) => found.kind);
+      expect(`${file} ${kinds.join(',')}`).not.toContain('import-statement');
+    }
   });
 });

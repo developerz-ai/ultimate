@@ -35,7 +35,7 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `openai-wire.ts` / `openai-wire-stream.ts` | its response half: one completion and the field readers; `ChatCompletionStream` (fragmented tool calls, trailing usage, `[DONE]`) |
 | `gateway.ts` / `gateway-settle.ts` | routing, cache, budget wiring; a failed settle, the cache key |
 | `model-fallback.ts` / `provider-options.ts` | `MODEL_FALLBACK_ON`, the chain walk; the `providerOptions` screen |
-| `gateway-providers.ts` | the retry loop across providers, `backoffMs`, `isRetryable`, the breakers |
+| `gateway-providers.ts`/`transport-codes.ts` | retry loop, `backoffMs`, `isRetryable`, breakers; socket codes |
 | `budget*.ts` | ledgers per request/actor/org, ALS carrier; `BudgetStore`, `memoryBudgetStore()`; the refusal's fix |
 | `prompt.ts` | `definePrompt`, `promptHash`, version registry |
 | `prompt-fence.ts` | a template's data fences: which tag pairs enclose each slot (`promptFences`), and the closer-breaking `render` applies inside one |
@@ -68,7 +68,7 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `agent-guards.ts` / `agent-errors.ts` | the repeated-turn detector and the run deadline; their two classes |
 | `prompt-cache.ts` / `-rows.ts` | PROVIDER prompt caching, `PROMPT_CACHE_RULES` (sources in its header); the provider-rows screen |
 | `prompt-cache-blocks.ts` | the Anthropic wire's marks (chat-completions': `openai-messages.ts`) |
-| `agent-per-run.ts` / `agent-run-limits.ts` | one run's `offerTools()`/`model()`/`limits()`, narrow only; `costPerRun` |
+| `agent-{per-run,run-limits,models}.ts` | one run's `offerTools()`/`model()`/`limits()`, narrow only; `costPerRun`; `models` |
 | `agent-compact{,-def,-measure,-request,-text}.ts` | trigger, cut; option, event; head; ratio; summary request, text if long |
 | `agent-send.ts` / `context-overflow.ts` / `agent-checkpoint.ts` | a turn sent, an overflow compacted once; `X_AI_CONTEXT_OVERFLOW`'s phrases; `onCheckpoint` |
 | `agent-continue.ts` / `agent-session.ts` / `agent-turn.ts` | the transcript handle and its screen; `.run()` / `.continue()` and their session; one turn's report and refusals |
@@ -239,8 +239,8 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
     `CODE: HIDDEN_TOOL_CAUSE` plus a branded `callerFix` (`failure-disclosure.ts`, never a second
     copy). Full rule: `docs/history/ai.md`.
 - **A run only NARROWS its declaration**: `offerTools()` ⊆ declared names (`X_AGENT_TOOL_UNDECLARED`),
-  `model()` via `modelSpec`, `limits()` screened and ≤ declared (`X_AI_REQUEST_INVALID`); all
-  before `vars()`. The handle binds the run's model and OFFERED subset; `costPerRun` is checked per turn.
+  `model()` via `modelSpec`, in `models`, `limits()` ≤ declared (`X_AI_REQUEST_INVALID`);
+  all before `vars()`. The handle binds the run's model and OFFERED subset; `costPerRun` is checked per turn.
 - **`.run()`/`.continue()` are the SAME action**, marked by an ambient session only the declaring
   agent may claim, once (a nested agent starts fresh). The handle is SIGNED (`sealTranscript`)
   and bound to agent, model, tool names and `orgId`. Full rule: `docs/history/ai.md`.

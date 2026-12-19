@@ -177,7 +177,7 @@ describe('unit · a container boots from the image build’s store', () => {
       'the web role built 3 island chunk(s) because no store and compiled 14 stylesheet(s) the image holds no result for, 3100 ms into its boot — work this image repeats on every start of every replica',
     );
     expect(error.fix).toBe(
-      `edit docker/Dockerfile: add RUN ${PREBUILT_COMMAND} after COPY . . in the runtime stage, then rebuild the image`,
+      `grep -n 'COPY \\. \\.' docker/Dockerfile   # add RUN ${PREBUILT_COMMAND} after that line in the runtime stage, then rebuild the image`,
     );
     // Stylesheets alone — a `sync` pod, which serves no island — reads as one clause.
     expect(

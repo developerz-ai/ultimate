@@ -21,7 +21,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// island-without-states: every island declares the states it can be photographed in.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 

@@ -50,6 +50,19 @@ describe('public-api-lock', () => {
     expect(parseLock(JSON.parse(renderLock(lock)))).toEqual(lock);
   });
 
+  test('a symbol changed since the release keeps what shipped, or null for one it did not', () => {
+    const fn: ApiSymbol = {
+      hash: 'h',
+      shape: { kind: 'function', head: 'a', params: ['?b'], returns: 'c' },
+    };
+    const lock: ApiLock = {
+      format: 2,
+      version: '1',
+      entries: { a: { f: { ...SHAPED, released: fn }, g: { ...fn, released: null } } },
+    };
+    expect(parseLock(JSON.parse(renderLock(lock)))).toEqual(lock);
+  });
+
   test('every shape kind survives the round trip, a declaration with its locals or exports', () => {
     const shapes: ApiSymbol[] = [
       { hash: 'l', shape: { kind: 'literals', head: 'a', values: ['1', '2'] } },

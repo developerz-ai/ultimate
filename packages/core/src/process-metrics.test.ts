@@ -7,6 +7,8 @@ import { rm } from 'node:fs/promises';
 // why: Bun ships no path API; the browser entry is written inside the package to resolve it.
 import { join } from 'node:path';
 import { frozenClock } from './clock';
+import { subscribe } from './instrument';
+import type { ProcessEventLoopLagEvent } from './instrument-events';
 import { collectMetrics, resetMetrics } from './metrics';
 import type { HistogramPoint } from './metrics-types';
 import type { ProcessReading } from './process-metrics';
@@ -123,6 +125,84 @@ describe('unit · process metrics', () => {
     expect(lag.bounds).toEqual(EVENT_LOOP_LAG_BOUNDS);
   });
 
+  // The fact a caller holds before blaming the network: a NATS drop under a stalled loop is the
+  // app's own stall (`@ultimat3/realtime` keeps the window). Same sampler as the histogram.
+  test('every sample is a process.event_loop_lag event: its lateness and when the next is due', () => {
+    const clock = frozenClock(new Date('2026-10-01T12:00:00Z'));
+    const timer = manualTimer();
+    const heard: ProcessEventLoopLagEvent[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => heard.push(event.payload));
+    try {
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      // Armed is said at once: a stall before the first tick is already overdue to a subscriber.
+      expect(heard).toEqual([{ lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS }]);
+      heard.length = 0;
+      clock.advance(EVENT_LOOP_SAMPLE_MS);
+      timer.fire();
+      clock.advance(EVENT_LOOP_SAMPLE_MS + 300);
+      timer.fire();
+      clock.advance(EVENT_LOOP_SAMPLE_MS - 200);
+      timer.fire();
+      expect(heard).toEqual([
+        { lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS },
+        { lagMs: 300, nextInMs: EVENT_LOOP_SAMPLE_MS },
+        { lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS },
+      ]);
+    } finally {
+      release();
+    }
+  });
+
+  // A subscriber computes a stall in progress from `nextInMs` past its last reading: a stopped
+  // sampler that said nothing would read, forever after, as a loop that never ran again.
+  test('a stop is a last reading with no next one: its lateness, and nextInMs null', () => {
+    const clock = frozenClock(new Date('2026-10-01T12:00:00Z'));
+    const timer = manualTimer();
+    const heard: ProcessEventLoopLagEvent[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => heard.push(event.payload));
+    try {
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      clock.advance(EVENT_LOOP_SAMPLE_MS + 2_500);
+      stop();
+      stop = undefined;
+      // A start that replaces a live one ends the old sampler the same way — its last word said
+      // BEFORE the new one's arming, so a subscriber's deadline is the live sampler's.
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), clock, every: timer.every });
+      const armed = { lagMs: 0, nextInMs: EVENT_LOOP_SAMPLE_MS };
+      expect(heard).toEqual([
+        armed,
+        { lagMs: 2_500, nextInMs: null },
+        armed,
+        { lagMs: 0, nextInMs: null },
+        armed,
+      ]);
+      stop();
+      stop = undefined;
+      // A stop already stopped says nothing more.
+      expect(heard).toHaveLength(6);
+    } finally {
+      release();
+    }
+  });
+
+  test('a busy loop that blocks the real timer reads as lag', async () => {
+    const heard: number[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => heard.push(event.payload.lagMs));
+    try {
+      stop = startProcessMetrics({ role: 'web', read: () => reading(), sampleMs: 20 });
+      const until = performance.now() + 200;
+      while (performance.now() < until) {
+        // Spin: the sampler's timer cannot fire until this turn returns.
+      }
+      // One turn: the sampler's interval, overdue since the spin, fires before a 0 ms timer armed now.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(Math.max(0, ...heard)).toBeGreaterThan(100);
+    } finally {
+      release();
+    }
+  });
+
   test('CPU is a counter: the boot is counted at start, a delta per sample, nothing twice', () => {
     let cpuSeconds = 2;
     const timer = manualTimer();
@@ -170,6 +250,80 @@ describe('unit · process metrics', () => {
     stopFirst();
     expect(second.stopped).toBe(false);
     expect(seriesValue('process_resident_memory_bytes')).toBeGreaterThan(0);
+  });
+
+  // A subscriber that restarts the sampler on its predecessor's last reading runs INSIDE the
+  // replacing start: the sampler it arms must be the one left owning the process, not orphaned.
+  test("a start made from the replaced sampler's last reading is the one left running", () => {
+    const timers = [manualTimer(), manualTimer(), manualTimer()];
+    let restarted: (() => void) | undefined;
+    const release = subscribe('process.event_loop_lag', (event) => {
+      if (event.payload.nextInMs !== null || restarted !== undefined) return;
+      restarted = startProcessMetrics({ role: 'web', every: timers[2]?.every });
+    });
+    try {
+      const stopFirst = startProcessMetrics({ role: 'web', every: timers[0]?.every });
+      stop = startProcessMetrics({ role: 'web', every: timers[1]?.every });
+      expect(timers.map((timer) => timer.stopped)).toEqual([true, true, false]);
+      stopFirst();
+      stop();
+      expect(timers[2]?.stopped).toBe(false);
+      restarted?.();
+      expect(timers[2]?.stopped).toBe(true);
+    } finally {
+      release();
+      stop = undefined;
+    }
+  });
+
+  // `instrument` drops a same-name event raised inside its own dispatch: the restart's arming
+  // event waits until that dispatch unwinds, so a listener still holds the new deadline.
+  test('a restart made inside a reading still arms its listeners before its first tick', async () => {
+    const timers = [manualTimer(), manualTimer()];
+    let restarted: (() => void) | undefined;
+    const heard: (number | null)[] = [];
+    const releaseRestart = subscribe('process.event_loop_lag', (event) => {
+      if (event.payload.nextInMs !== null || restarted !== undefined) return;
+      restarted = startProcessMetrics({ role: 'web', every: timers[1]?.every });
+    });
+    const releaseHeard = subscribe('process.event_loop_lag', (event) => {
+      heard.push(event.payload.nextInMs);
+    });
+    try {
+      stop = startProcessMetrics({ role: 'web', every: timers[0]?.every });
+      heard.length = 0;
+      stop();
+      await Promise.resolve();
+      expect(heard).toEqual([null, EVENT_LOOP_SAMPLE_MS]);
+    } finally {
+      releaseRestart();
+      releaseHeard();
+      restarted?.();
+      stop = undefined;
+    }
+  });
+
+  test("the arming event's deadline is what is left after the replaced sampler's last reading", () => {
+    const clock = frozenClock('2026-12-18T12:00:00.000Z');
+    const armed: (number | null)[] = [];
+    const release = subscribe('process.event_loop_lag', (event) => {
+      // A slow subscriber of the replaced sampler's final reading spends the new one's time.
+      if (event.payload.nextInMs === null) clock.advance(800);
+      else armed.push(event.payload.nextInMs);
+    });
+    try {
+      startProcessMetrics({ role: 'web', clock, sampleMs: 1000, every: manualTimer().every });
+      armed.length = 0;
+      stop = startProcessMetrics({
+        role: 'web',
+        clock,
+        sampleMs: 1000,
+        every: manualTimer().every,
+      });
+      expect(armed).toEqual([200]);
+    } finally {
+      release();
+    }
   });
 
   test('a new role retires the previous one: process_info is 1 for exactly one role', () => {

@@ -32,7 +32,8 @@ export interface KeyFileIo {
   readonly writeExclusive: (path: string, text: string, mode: number) => void;
   readonly rename: (from: string, to: string) => void;
   readonly remove: (path: string) => void;
-  readonly runAcl: (argv: readonly string[]) => { exitCode: number; output: string };
+  /** `exitCode` is `null` when the run was killed (its bound ran out): a failure like any non-zero. */
+  readonly runAcl: (argv: readonly string[]) => { exitCode: number | null; output: string };
   readonly username: () => string;
   readonly sleep: (ms: number) => void;
 }
@@ -104,7 +105,13 @@ export function restrictToOwner(path: string, io: KeyFileIo = systemIo()): void 
   const principal = aclPrincipal(io.env, io.username);
   const ran = io.runAcl(ownerOnlyAclArgv(path, principal));
   if (ran.exitCode !== 0) {
-    throw new SecretsKeyAclError({ path, principal, exitCode: ran.exitCode, output: ran.output });
+    // A killed run (its bound ran out) has no code: -1 says so in the cause, never `null`.
+    throw new SecretsKeyAclError({
+      path,
+      principal,
+      exitCode: ran.exitCode ?? -1,
+      output: ran.output,
+    });
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "b3ab78965e8f544c",
+  "buildId": "d2aa2bde71e57bb8",
   "app": {
     "name": "social-media-clone",
     "version": "1.0.0"
@@ -3001,6 +3001,10 @@
       "package": "@ultimat3/cli"
     },
     {
+      "code": "X_DIALOG_LIGHT_DISMISS",
+      "package": "@ultimat3/cli"
+    },
+    {
       "code": "X_EFFECT_WITHOUT_FALLBACK",
       "package": "@ultimat3/cli"
     },
@@ -3009,11 +3013,23 @@
       "package": "@ultimat3/cli"
     },
     {
+      "code": "X_FIXTURE_IN_IMAGE",
+      "package": "@ultimat3/cli"
+    },
+    {
       "code": "X_FOCUS_VISIBLE",
       "package": "@ultimat3/cli"
     },
     {
       "code": "X_IMAGE_DIMENSIONS",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_IMAGE_EXCLUDED_IMPORT",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_INTERNAL_HREF",
       "package": "@ultimat3/cli"
     },
     {
@@ -3030,6 +3046,10 @@
     },
     {
       "code": "X_MOTION_ADAPTER",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_MOTION_REDUCED",
       "package": "@ultimat3/cli"
     },
     {
@@ -3094,6 +3114,10 @@
     },
     {
       "code": "X_SEMANTIC_INTERACTIVE",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_STATE_COLOUR",
       "package": "@ultimat3/cli"
     },
     {

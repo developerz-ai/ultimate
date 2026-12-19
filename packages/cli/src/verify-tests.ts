@@ -22,7 +22,7 @@ import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
 import type { TestFile } from './test-select';
 import { discoverTests } from './test-select';
-import { TEST_TIMINGS_FILE } from './test-shards';
+import { anchored, TEST_TIMINGS_FILE } from './test-shards';
 import { machineLease, suiteWeight } from './test-slots';
 import type { WorkerPlan } from './test-workers';
 import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
@@ -101,10 +101,15 @@ const filesFor = async (root: string, type: TestType): Promise<readonly TestFile
   const key = `${root}\u0000${type}`;
   const cached = discovered.get(key);
   if (cached !== undefined) return cached;
+  // `discoverTests` already leaves out what git ignores (`verify-git-ignored.ts`).
   const files = await discoverTests(root, undefined, type);
   discovered.set(key, files);
   return files;
 };
+
+/** One suite's files as this run discovered them: what its deadline is sized by. */
+export const suiteFiles = (root: string, type: TestType): Promise<readonly TestFile[]> =>
+  filesFor(root, type);
 
 /** `runVerify` starts every run here; a test that calls a step outside `runVerify` does too. */
 export const resetTestDiscovery = (): void => discovered.clear();
@@ -125,8 +130,11 @@ const runSerial = async (
     files === undefined
       ? whole
       : // Its flags kept — the deadline and the ignore list — and its type filters replaced by
-        // the slice: `bun test` reads a positional as a path filter either way.
-        [...whole.filter((arg, at) => at < 2 || arg.startsWith('--')), ...[...files].sort()];
+        // the slice, each anchored: a bare positional is a substring filter (`anchored`).
+        [
+          ...whole.filter((arg, at) => at < 2 || arg.startsWith('--')),
+          ...[...files].sort().map(anchored),
+        ];
   const envOverrides = { ...testEnvOverrides(ctx.root, ctx.env ?? Bun.env), ...paceEnv(ctx.pace) };
   // One serial suite is one reservation for its whole length, the app it boots included.
   const execWith =
@@ -174,20 +182,44 @@ const runSerial = async (
  * graph never read is KEPT). Never for `eval` (its rules reach past its files) or a suite a doc
  * selected (`whole`): those run every test.
  */
-const selectionFor = (ctx: VerifyContext, type: TestType): ChangedTestSelection | undefined =>
+/** What of a run's context picks its files: the root, `--changed`'s selection, `--shard`. */
+export type FileSelecting = Pick<VerifyContext, 'root' | 'shard' | 'tests'>;
+
+const selectionFor = (ctx: FileSelecting, type: TestType): ChangedTestSelection | undefined =>
   ctx.tests === undefined || type === 'eval' || ctx.tests.whole.includes(type)
     ? undefined
     : ctx.tests;
 
+/** The type's files `--changed` keeps: every discovered file when it selects nothing. */
+const keptFiles = async (ctx: FileSelecting, type: TestType): Promise<readonly TestFile[]> => {
+  const selected = selectionFor(ctx, type);
+  const all = await filesFor(ctx.root, type);
+  return selected === undefined ? all : narrowToApp(all, ctx.root, selected.scope).kept;
+};
+
+/** `ctx.shard`'s slice of `paths`, or `undefined` when this run is not sharded. */
+const sliceOf = (ctx: FileSelecting, paths: readonly string[]) =>
+  ctx.shard === undefined ? undefined : shardFiles(paths, ctx.shard, ctx.shard.timings);
+
+/**
+ * The files this step RUNS: `--changed`'s selection, then `--shard`'s slice — the list the step's
+ * deadline is sized from, so a 1/4 shard of 2,000 files is never given the whole suite's 40 min.
+ */
+export async function stepTestFiles(
+  ctx: FileSelecting,
+  type: TestType,
+): Promise<readonly string[]> {
+  const paths = (await keptFiles(ctx, type)).map((file) => file.path);
+  return sliceOf(ctx, paths)?.files ?? paths;
+}
+
 const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome> => {
   const selected = selectionFor(ctx, type);
-  if (isSerial(type) && ctx.shard === undefined && selected === undefined) {
-    return runSerial(ctx, type);
-  }
-  const all = await filesFor(ctx.root, type);
-  const discoveredFiles =
-    selected === undefined ? all : narrowToApp(all, ctx.root, selected.scope).kept;
-  if (selected !== undefined) {
+  const discoveredFiles = await keptFiles(ctx, type);
+  // An unsharded serial suite runs the files discovery kept, never its type's whole glob: the glob
+  // reaches the git-ignored copies discovery left out (`verify-git-ignored.ts`). An empty list
+  // spawns nothing, since `bun test` with no path runs every test in the tree.
+  if (selected !== undefined || (isSerial(type) && ctx.shard === undefined)) {
     // No `tests` on the outcome: nothing was spawned, which is not a suite that ran zero tests.
     if (discoveredFiles.length === 0) return { ok: true, findings: [], workers: 0 };
     if (isSerial(type))
@@ -200,14 +232,10 @@ const runType = async (ctx: VerifyContext, type: TestType): Promise<StepOutcome>
   // Under `--shard`, this job runs its slice and says which — `x verify merge` checks the slices.
   // An EMPTY slice is a pass with zero tests, never the serial fallback below (which would run
   // the whole type): the zero-tests floor is `merge`'s to apply, on the summed counts.
-  const shard =
-    ctx.shard === undefined
-      ? undefined
-      : shardFiles(
-          discoveredFiles.map((file) => file.path),
-          ctx.shard,
-          ctx.shard.timings,
-        );
+  const shard = sliceOf(
+    ctx,
+    discoveredFiles.map((file) => file.path),
+  );
   if (shard !== undefined && shard.files.length === 0) {
     return { ok: true, findings: [], workers: 0, tests: { ran: 0, skipped: 0 }, shard };
   }

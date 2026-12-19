@@ -115,7 +115,10 @@ describe('unit · x doctor advisory floors', () => {
 
   test('x doctor reports it beside the verdict, as a warning, never a finding', async () => {
     const root = await app(lock({ 'source-map-js': 'source-map-js@1.2.1' }));
-    await Bun.write(join(root, 'app.config.ts'), 'export default {};\n');
+    await Bun.write(
+      join(root, 'app.config.ts'),
+      "export const config = { name: 'fixture-app' };\n",
+    );
     const result = await reportDoctor(probe({ root }));
     expect((result.findings ?? []).map((f) => f.code)).not.toContain(ADVISORY_FLOOR_UNMET);
     const data = result.data as { readonly warnings?: readonly { readonly code: string }[] };

@@ -63,3 +63,28 @@ describe('unit · budgetsFreshness', () => {
     );
   });
 });
+
+describe('unit · budgetsFreshness reads the framework the build ran on', () => {
+  const built: BuildStats = { ...current, frameworkVersions: '@ultimat3/ui@32.0.1' };
+
+  test('an upgraded @ultimat3/* package rebuilds, though no file the app owns moved', () => {
+    expect(
+      budgetsFreshness({
+        stats: built,
+        statsMtimeMs: 10,
+        newestSourceMtimeMs: 1,
+        frameworkVersions: '@ultimat3/ui@32.1.0',
+      }),
+    ).toBe('framework-changed');
+  });
+
+  test('the same versions, or a file that recorded none, keep the mtime verdict', () => {
+    const at = { statsMtimeMs: 10, newestSourceMtimeMs: 1 };
+    expect(
+      budgetsFreshness({ stats: built, ...at, frameworkVersions: '@ultimat3/ui@32.0.1' }),
+    ).toBe('fresh');
+    expect(
+      budgetsFreshness({ stats: current, ...at, frameworkVersions: '@ultimat3/ui@32.1.0' }),
+    ).toBe('fresh');
+  });
+});

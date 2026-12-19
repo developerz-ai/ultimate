@@ -13,7 +13,7 @@ import type { ExecOptions, ExecResult } from './exec';
 import { filesIn } from './test-shards';
 import { corpusHash } from './verify-shard';
 import type { VerifyContext, VerifyStep } from './verify-step';
-import { resetTestDiscovery, TEST_STEPS, testStepCommand } from './verify-tests';
+import { resetTestDiscovery, TEST_STEPS } from './verify-tests';
 
 let root = '';
 const calls: (readonly string[])[] = [];
@@ -84,11 +84,11 @@ describe('unit · a serial suite splits by file across runners', () => {
     expect(outcome.shard?.files).toEqual([]);
   });
 
-  test('without --shard, live still runs as one process over its own argv', async () => {
+  test('without --shard, live still runs as one process over its discovered files', async () => {
     calls.length = 0;
     const outcome = await live().run({ root, runner, workers: 8 });
     expect(calls.length).toBe(1);
     expect(outcome.shard).toBeUndefined();
-    expect(calls[0]).toEqual(testStepCommand('live'));
+    expect(filesIn(calls[0] ?? [])).toEqual(LIVE);
   });
 });

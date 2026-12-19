@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { CLIENT_VITALS_DEFAULTS } from '@ultimat3/core';
-import { FRAMEWORK_SCRIPTS, measureDocumentJs } from './budgets';
+import { FRAMEWORK_SCRIPTS, measureDocumentJs } from './budgets-measure';
 import { CLIENT_VITALS_SCRIPT_PATH, clientVitalsScript } from './client-vitals-script';
 import { clientVitalsStaticWarning, vitalsBuild } from './prerender-vitals';
 

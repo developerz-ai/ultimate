@@ -14,7 +14,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// repo-raw-sql: a repo.ts reads through the typed handle, so tenancy and the codecs ride on every statement.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Only a statement the handle can express is reported: \`select *\` or a plain column list (the fix
 // projects it with \`.select({ … })\`), \`insert\`, \`update\` or \`delete\` on ONE table, with plain

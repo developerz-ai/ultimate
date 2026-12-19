@@ -4,7 +4,8 @@
 
 import type { Role } from '@ultimat3/core';
 import { ROLES, resolveEnvironment } from '@ultimat3/core';
-import { POOL_PROFILES, poolMaxFromEnv, postgresClient, sql } from '@ultimat3/db';
+import { POOL_PROFILES, postgresClient, sql } from '@ultimat3/db';
+import { loadAppConfig } from './app-config-load';
 import { loadAppRuntime } from './app-runtime';
 import type { ProcessesFact, RoleProcesses } from './doctor-processes';
 import { findingFrom } from './output';
@@ -13,6 +14,7 @@ import type { ReadText } from './supervise-cgroup';
 import { readCgroup, readText } from './supervise-cgroup';
 import { resolveProcessCount } from './supervise-count';
 import { sharedStateFacts } from './supervise-facts';
+import { containerPool, heldPool } from './supervise-pool';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -44,7 +46,12 @@ export async function processesFact(sources: ProcessesSources): Promise<Processe
   // doctor and the boot cannot name different clamps.
   const options = { root: sources.root, env, ...(runtime === undefined ? {} : { runtime }) };
   const cgroup = await readCgroup(sources.read);
-  const poolOf = (role: Role): number => poolMaxFromEnv(env).max ?? POOL_PROFILES[role].max;
+  // The boot's own sizing (`supervise-boot.ts`, `supervise-run.ts`): a worker's pool is its job
+  // slots + a reserve per process. A config that does not load is the config check's finding; here
+  // it is the default slots, so the rest of the fact still answers.
+  const config = await loadAppConfig(sources.root).catch(() => undefined);
+  const container = { root: sources.root, env };
+  const clampOf = (role: Role): number => containerPool(container, role, { config, processes: 1 });
   const roles = await Promise.all(
     REPORTED.map(async (role): Promise<RoleProcesses> => {
       const listen = role === 'worker' ? 1 : 0;
@@ -56,15 +63,18 @@ export async function processesFact(sources: ProcessesSources): Promise<Processe
           environment: 'production',
           cgroup: async () => cgroup,
           parallelism: () => sources.cores,
-          pool: () => poolOf(role),
+          pool: () => clampOf(role),
           shared: () => sharedStateFacts(options, role),
           prebuilt: async () => true,
         });
-        return { role, resolved, pool: poolOf(role), listen };
+        // What `supervise-run.ts` hands its children, asked of the same functions.
+        const pool = heldPool(container, role, config, resolved.count);
+        return { role, resolved, pool, listen };
       } catch (error) {
         return {
           role,
           resolved: { refused: findingFrom(error) },
+          // Never `heldPool`: an unparseable DATABASE_POOL_MAX is likely what was refused.
           pool: POOL_PROFILES[role].max,
           listen,
         };

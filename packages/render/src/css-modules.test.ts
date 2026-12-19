@@ -152,6 +152,29 @@ describe('compileStylesheet', () => {
     expect(() => compileStylesheet(TOKENS, '.hero{gap: $nope}')).toThrow(/page\.module\.scss/);
   });
 
+  // Sass's first line names no member for this one ("This mixin is available from multiple global
+  // modules."), and the first line is all a build finding keeps — so the name rides along, or the
+  // CLI cannot fold every sheet that met it into one `X_SASS_MEMBER_CLASH`.
+  test.each([
+    ['@include shimmer(1)', 'mixin named shimmer'],
+    ['color: tone(red)', 'function named tone'],
+    ['gap: $gap', 'variable named gap'],
+  ])('a member two `@use … as *` both define is named: %s', (body, named) => {
+    const dir = mkdtempSync(join(tmpdir(), 'x-sass-globals-'));
+    try {
+      const partial =
+        '@mixin shimmer { color: red; }\n@function tone($x) { @return $x; }\n$gap: 1px;\n';
+      writeFileSync(join(dir, '_fa.scss'), partial);
+      writeFileSync(join(dir, '_fb.scss'), partial);
+      const source = `@use 'fa' as *;\n@use 'fb' as *;\n.a { ${body}; }\n`;
+      expect(() => compileStylesheet(join(dir, 'page.module.scss'), source)).toThrow(
+        `This ${named} is available from multiple global modules.`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('a bare specifier Bun cannot resolve falls back to Sass, so built-ins still load', () => {
     // `@ultimat3/ui/tokens` is the real bare `@use` an app writes, and it resolves through the
     // exports map — but only from a directory that depends on `@ultimat3/ui`, which tier 4 must

@@ -348,16 +348,18 @@ describe('startServices', () => {
     { timeout: 60_000 },
   );
 
-  test('a half-set CDN pair refuses before any service starts', async () => {
+  // The id is the claim (a lone token is another tool's until proven otherwise, X_CACHE_PURGE_PARTIAL);
+  // an id with no token is the half-finished deploy, refused before any service.
+  test('a CDN id without its token refuses before any service starts', async () => {
     // The state dir is never created — the refusal is ahead of every service.
     const natsRoot = rootWithRealtime('{ enabled: true }');
     const unusable = { root: natsRoot, stateDir: join(natsRoot, '.x-never-read') } as DevServices;
-    const failure = await startServices(unusable, { FASTLY_API_TOKEN: 'fastly-token' }).then(
+    const failure = await startServices(unusable, { FASTLY_SERVICE_ID: 'svc_1' }).then(
       () => undefined,
       (error: unknown) => error as { code?: string; cause?: string },
     );
 
     expect(failure?.code).toBe('X_CONFIG_INVALID');
-    expect(failure?.cause).toContain('FASTLY_SERVICE_ID');
+    expect(failure?.cause).toContain('FASTLY_API_TOKEN');
   });
 });

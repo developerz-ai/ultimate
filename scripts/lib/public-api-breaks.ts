@@ -2,6 +2,7 @@
 // classified compatible or breaking — which breaks a `BREAKING —` changelog entry declares, and the
 // lock `--write` produces: everything but an undeclared break, which keeps reporting until declared.
 
+import { timingSafeEqual } from '../../packages/core/src/timing-safe-equal';
 import { BREAKING_ENTRY } from './changelog-format';
 import type { Changelog } from './changelog-sections';
 import { UNRELEASED } from './changelog-sections';
@@ -97,18 +98,107 @@ export function declaredBreak(changelog: Changelog, version: string, name: strin
 }
 
 /**
+ * The lock as its version SHIPPED it: each entry's `released` symbol where the tree changed it
+ * since, none where that release did not export it. What `diffApi` judges the tree against, so a
+ * change undone before the release is no change at all.
+ */
+export function releasedView(entries: ApiSnapshot): ApiSnapshot {
+  const view: Record<string, Record<string, ApiSymbol>> = {};
+  for (const [specifier, names] of Object.entries(entries)) {
+    const kept: Record<string, ApiSymbol> = {};
+    for (const [name, symbol] of Object.entries(names)) {
+      const { released, ...current } = symbol;
+      if (released === null) continue;
+      kept[name] = released ?? current;
+    }
+    if (Object.keys(kept).length > 0) view[specifier] = kept;
+  }
+  return view;
+}
+
+/**
+ * The lock as the last `--write` recorded it: each entry's own symbol, `released` dropped. Where the
+ * lock holds no release history, `shipped` (the release view, shapes re-read from the tags) stands.
+ */
+export function recordedView(entries: ApiSnapshot, shipped: ApiSnapshot): ApiSnapshot {
+  const view: Record<string, Record<string, ApiSymbol>> = {};
+  for (const [specifier, names] of Object.entries(entries)) {
+    const kept: Record<string, ApiSymbol> = {};
+    for (const [name, symbol] of Object.entries(names)) {
+      const { released, ...current } = symbol;
+      kept[name] =
+        released === undefined ? (own(own(shipped, specifier), name) ?? current) : current;
+    }
+    view[specifier] = kept;
+  }
+  return view;
+}
+
+const keyOf = (one: { readonly specifier: string; readonly name: string }): string =>
+  `${one.specifier}\u0000${one.name}`;
+
+/**
+ * Breaks judged against the RELEASE — only what shipped can break a caller, so a change undone
+ * before it ships is none — and what was added or changed compatibly listed against what the lock
+ * RECORDED, so a `--write` leaves nothing still to record. A change compatible with the release
+ * that the record judges a break (`b?` recorded, swapped for `c?`) is listed by the release's why.
+ */
+export function diffSince(release: ApiSnapshot, recorded: ApiSnapshot, tree: ApiSnapshot): ApiDiff {
+  const shipped = diffApi(release, tree);
+  const now = diffApi(recorded, tree);
+  const broken = new Set(shipped.breaks.map(keyOf));
+  const listed = new Set(now.compatible.map(keyOf));
+  const unrecorded = shipped.compatible.filter((one) => {
+    const was = own(own(recorded, one.specifier), one.name);
+    const is = own(own(tree, one.specifier), one.name);
+    return (
+      !listed.has(keyOf(one)) &&
+      (was === undefined || is === undefined || !timingSafeEqual(was.hash, is.hash))
+    );
+  });
+  return {
+    breaks: shipped.breaks,
+    compatible: [...now.compatible, ...unrecorded]
+      .filter((one) => !broken.has(keyOf(one)))
+      .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0)),
+    added: now.added,
+  };
+}
+
+/** `symbol` as the tree has it, carrying what `shipped` was when it differs from it. */
+function since(symbol: ApiSymbol, shipped: ApiSymbol | undefined): ApiSymbol {
+  if (shipped === undefined) return { ...symbol, released: null };
+  return timingSafeEqual(shipped.hash, symbol.hash) ? symbol : { ...symbol, released: shipped };
+}
+
+/**
  * The lock `--write` writes: the tree — compatible changes and declared breaks recorded — except an
  * undeclared break, which keeps what the baseline held so it goes on reporting. Every symbol it
- * writes has a shape (`public-api-breaks.test.ts` holds it to that).
+ * writes has a shape (`public-api-breaks.test.ts` holds it to that). A declared break keeps what
+ * shipped like any other change: it is not released until the bump, so undoing it breaks nothing.
  */
 export function nextLock(
   baseline: ApiSnapshot | undefined,
   tree: ApiSnapshot,
   version: string,
   undeclared: readonly ApiBreak[],
+  releasedAt?: string,
 ): ApiLock {
+  // Between releases (the lock's version is still the tree's) each entry remembers what shipped;
+  // a bump records the tree as the release it now is.
+  const between = baseline !== undefined && releasedAt === version;
   const entries = new Map<string, Record<string, ApiSymbol>>();
-  for (const [specifier, names] of Object.entries(tree)) entries.set(specifier, { ...names });
+  for (const [specifier, names] of Object.entries(tree)) {
+    const shipped = own(baseline, specifier);
+    entries.set(
+      specifier,
+      between
+        ? Object.fromEntries(
+            Object.entries(names).map(([name, one]) => [name, since(one, own(shipped, name))]),
+          )
+        : { ...names },
+    );
+  }
   for (const one of undeclared) {
     const recorded = own(own(baseline, one.specifier), one.name);
     if (recorded === undefined) continue;

@@ -58,15 +58,25 @@ export const config = {
 };
 `;
 
-const failureOf = async (root: string): Promise<{ code: string; cause: string }> => {
+const failureOf = async (root: string): Promise<{ code: string; cause: string; fix: string }> => {
   const error: unknown = await loadAppConfig(root).then(
     () => undefined,
     (thrown: unknown) => thrown,
   );
   return isUltimateError(error)
-    ? { code: error.code, cause: error.cause ?? '' }
-    : { code: 'not coded', cause: '' };
+    ? { code: error.code, cause: error.cause ?? '', fix: error.fix ?? '' }
+    : { code: 'not coded', cause: '', fix: '' };
 };
+
+/** A root whose config imports what no install wrote. The empty `node_modules` stops auto-install. */
+async function unresolvedRoot(specifier: string, dependencies: object): Promise<string> {
+  const root = await appRoot(
+    `import { probe } from '${specifier}';\nexport const config = { name: probe };\n`,
+  );
+  await Bun.write(join(root, 'package.json'), JSON.stringify({ name: 'probe', dependencies }));
+  await Bun.write(join(root, 'node_modules', '.keep'), '');
+  return root;
+}
 
 describe('loadAppConfig', () => {
   test('every key a walk read is read back as declared, in one fixture', async () => {
@@ -182,6 +192,27 @@ describe('loadAppConfig', () => {
       expect(failure.code).toBe('X_CONFIG_INVALID');
       expect(failure.cause).toContain('exports no config object');
     }
+  });
+
+  // Before `bun install` the config's own imports do not resolve: a raw ResolveMessage reached
+  // `x g job` and every boot as X_CLI_UNEXPECTED, with `x doctor` as its fix.
+  test('a package it imports is the install, named at the config, as the scan names it', async () => {
+    // Declared or not: the same fix `x doctor`'s scan gives an app module (`unresolvedImport`).
+    for (const dependencies of [{ '@x-probe/never-installed': '1.0.0' }, {}]) {
+      const failure = await failureOf(
+        await unresolvedRoot('@x-probe/never-installed', dependencies),
+      );
+      expect(failure.code).toBe('X_APP_IMPORT_UNRESOLVED');
+      expect(failure.cause).toContain('app.config.ts');
+      expect(failure.cause).toContain('@x-probe/never-installed, which is not installed');
+      expect(failure.fix).toBe('bun add @x-probe/never-installed');
+    }
+  });
+
+  test('a relative import with no file is the line to edit, in app.config.ts', async () => {
+    const relative = await failureOf(await unresolvedRoot('./no-such-file', {}));
+    expect(relative.code).toBe('X_APP_IMPORT_UNRESOLVED');
+    expect(relative.fix).toStartWith('grep -nF -- ./no-such-file app.config.ts');
   });
 
   test('a hand-built config is held to core’s validator, not read around', async () => {

@@ -37,6 +37,7 @@ import {
 import { forgetPreloaded, tagSiblings } from './jit-preload';
 import { judgedRules, judgedWrite, judgesInApp, keyedPlan } from './judged-write';
 import { assertPageBytes } from './page-bytes';
+import type { RowUpdate } from './patch-increment';
 import { postgresAggregates } from './pg-aggregates';
 import { postgresBulkWrites } from './pg-bulk-repo';
 import { postgresLatestBy } from './pg-latest-by';
@@ -270,7 +271,7 @@ export const postgresRepo = <Row>(
   const filteredPatch = (
     op: 'updateWhere' | 'updateWhereReturning',
     filter: RowPatch<Row>,
-    given: RowPatch<Row>,
+    given: RowUpdate<Row>,
     options: FilteredWriteOptions | undefined,
   ) => {
     const patch = entity.$parsePatch(given);

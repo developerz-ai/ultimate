@@ -21,8 +21,9 @@ import { SCAFFOLD_AGENTS_MD_MAX_BYTES } from './scaffold-docs';
  * `x.manifest.json`, which is the first command the README gives.
  *
  * And `strict: true`: a step that ran nothing is red unless `skip` carries its why
- * (`X_VERIFY_STRICT_UNRUN`). Measured on a fresh `x new` / `--no-example`: `roadmap` everywhere,
- * `job` without the example slice, `e2e` in the `api` shape — exactly the `WHY` rows below.
+ * (`X_VERIFY_STRICT_UNRUN`). Measured on a fresh `x new` / `--no-example`: `job` without the
+ * example slice, `e2e` in the `api` shape — exactly the `WHY` rows below. `roadmap` needs none: it
+ * never applies to an app (`verify-framework-only.ts`), and a why for it only warns.
  */
 const SCAFFOLD_FLOOR: readonly VerifyStepName[] = [
   'typecheck',
@@ -54,8 +55,6 @@ const SCAFFOLD_FLOOR: readonly VerifyStepName[] = [
 
 /** Each step a scaffold may not run, with the why its `skip` carries. */
 const WHY = {
-  roadmap:
-    'a framework-repository step: it checks docs/idea/14-roadmap.md, which only the Ultimate monorepo ships',
   job: 'this app declares no job yet: x g job <name> writes one with its .job.test.ts, and then job moves from "skip" to "steps"',
   e2e: 'this app serves no page for a browser to load: x g route <name> --surface site writes one, and then e2e moves from "skip" to "steps"',
 } as const satisfies Partial<Record<VerifyStepName, string>>;
@@ -77,7 +76,6 @@ export function floorSteps(suites: FloorSuites): {
     skip: {
       ...(suites.jobs ? {} : { job: WHY.job }),
       ...(suites.pages ? {} : { e2e: WHY.e2e }),
-      roadmap: WHY.roadmap,
     },
   };
 }

@@ -3,7 +3,8 @@
 // reader into a refusal. The calls are read OUT of the rendered text and driven through the real
 // decision action's input schema and `mcpConfirmations`' option names.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { resetActions } from '@ultimat3/action';
 import type { UltimateError } from '@ultimat3/core';
 import {
   McpConfirmationArgumentsMismatchError,
@@ -54,6 +55,10 @@ const decision = mcpConfirmations({
   store: memoryConfirmationStore(),
   permission: 'mcp:confirm',
 });
+// The declaration registers a gate on `refundOrder` in `@ultimat3/action`'s process-global table,
+// which only `resetActions` empties: left there, every later file on the worker found that tool
+// gated (#1785, `scope-surfaces-isolation.test.ts`).
+afterAll(() => resetActions());
 
 /** `confirmations({ id, decision: 'view' })` → the keys it names and the decision literal. */
 const decisionCalls = (text: string) =>

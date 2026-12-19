@@ -10,6 +10,7 @@
 import { loadApp } from './app-load';
 import { msg } from './messages';
 import type { Finding } from './output';
+import { foldSassClashes } from './prerender-sass-clash';
 import type { VerifyContext, VerifyStep, VerifyStepName } from './verify-step';
 
 /** The step that reports the app's load failures. Every other step points at it. */
@@ -20,6 +21,13 @@ export const LOAD_BLOCKED = msg('cli.verify.loadBlocked', { owner: LOAD_OWNER })
 
 /** What the app load reports, as the step sees it. */
 export type LoadProbe = (root: string) => Promise<{ readonly findings: readonly Finding[] }>;
+
+/**
+ * The load's findings, each Sass member clash folded to one: every sheet loading a barrel that
+ * forwards a clashing member fails on it, and one edit read as dozens of `X_PRERENDER_FAILED`.
+ */
+const loadFindings = async (load: LoadProbe, root: string): Promise<readonly Finding[]> =>
+  foldSassClashes(root, (await load(root)).findings);
 
 const keyOf = (finding: Finding): string =>
   [finding.code, finding.at ?? '', finding.cause].join('\u0000');
@@ -40,7 +48,7 @@ export function blockedByLoad(step: VerifyStep, load: LoadProbe = loadApp): Veri
   return {
     ...step,
     async run(ctx) {
-      const { findings } = await load(ctx.root);
+      const findings = await loadFindings(load, ctx.root);
       if (findings.length === 0) return step.run(ctx);
       return ownerRuns(ctx)
         ? { ok: true, findings: [], output: LOAD_BLOCKED }
@@ -49,13 +57,18 @@ export function blockedByLoad(step: VerifyStep, load: LoadProbe = loadApp): Veri
   };
 }
 
-/** The owner's half: every load finding exactly once, beside what the step found itself. */
+/**
+ * The owner's half: every load finding exactly once, beside what the step found itself. Deduped
+ * RAW, then folded: a step repeating a sheet's raw clash would otherwise sit unfolded beside the
+ * load's `X_SASS_MEMBER_CLASH`, the same clash told twice.
+ */
 export async function withLoadFindings(
   root: string,
   findings: readonly Finding[],
   load: LoadProbe = loadApp,
 ): Promise<readonly Finding[]> {
-  const own = (await load(root)).findings;
-  const seen = new Set(own.map(keyOf));
-  return [...own, ...findings.filter((finding) => !seen.has(keyOf(finding)))];
+  const raw = (await load(root)).findings;
+  const seen = new Set(raw.map(keyOf));
+  const merged = [...raw, ...findings.filter((finding) => !seen.has(keyOf(finding)))];
+  return foldSassClashes(root, merged);
 }

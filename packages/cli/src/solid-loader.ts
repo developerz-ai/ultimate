@@ -7,7 +7,7 @@
 // `tsc` compiles this file inside ITS program, where a `.d.ts` sitting in this directory is
 // not included and its `declare module` never applies. `tsc -b` proves it in this repo.
 import { contentHash } from '@ultimat3/render/server';
-import type { BunPlugin } from 'bun';
+import type { BunPlugin, OnLoadArgs } from 'bun';
 import { IslandBuildFailedError } from './errors';
 
 /** The two packages whose code an island's bytes are: the compiler and the Babel that runs it. */
@@ -167,7 +167,7 @@ export async function transformIslandTsx(
 export const solidJsxPluginFor = (retainLines: boolean): BunPlugin => ({
   name: 'ultimate-island-solid',
   setup(build): void {
-    build.onLoad({ filter: /\.tsx$/ }, async ({ path }) => ({
+    build.onLoad({ filter: /\.tsx$/ }, async ({ path }: OnLoadArgs) => ({
       contents: await transformIslandTsx(await Bun.file(path).text(), path, { retainLines }),
       loader: 'ts',
     }));

@@ -285,7 +285,7 @@ const ADAPTER_PORT_ROWS = [
     pkg: '@ultimat3/cache',
     interface: 'PurgeDriver',
     envDefault:
-      'CLOUDFLARE_API_TOKEN + CLOUDFLARE_ZONE_ID: cloudflare; FASTLY_API_TOKEN + FASTLY_SERVICE_ID: fastly; neither: none',
+      'CLOUDFLARE_ZONE_ID (+ token): cloudflare; FASTLY_SERVICE_ID (+ token): fastly; a token alone: none + X_CACHE_PURGE_PARTIAL; neither: none',
     conformance: 'purgeDriverConformance',
   },
   {

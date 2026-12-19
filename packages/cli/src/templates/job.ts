@@ -6,6 +6,7 @@
 import { stripComments } from '@ultimat3/core';
 import type { FeatureTarget } from './entity';
 import { jobBodyTest, taskBodyTest } from './job-body-test';
+import { queueLine, queueLiteral } from './job-queue';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
 import { PLACEHOLDER_DB_MODULE } from './scaffold-db-client';
@@ -14,6 +15,7 @@ import { wrapList } from './wrap';
 
 const jobSource = (
   name: NameSet,
+  queue?: string,
 ): string => `// ${name.camel}: multi-step durable work. Each step is retried independently and its result is
 // stored under its name — step names are stable identifiers, not labels.
 // \`t\` comes from @ultimat3/jobs, not @ultimat3/schema: a job file imports one package.
@@ -32,7 +34,7 @@ export const ${name.camel} = job({
   tenant: (input) => input.orgId,
   idempotencyKey: ({ id }) => \`${name.kebab}:\${id}\`,
   retry: { attempts: 5, backoff: 'exponential' },
-  async run({ input, step }) {
+${queueLine(queue)}  async run({ input, step }) {
     const row = await step.run('load', () => repo.byId(input.id));
     if (row === null) return { skipped: true };
     await step.run('process', async () => {
@@ -53,6 +55,7 @@ export const ${name.camel} = job({
  */
 const neutralJobSource = (
   name: NameSet,
+  queue?: string,
 ): string => `// ${name.camel}: multi-step durable work with no tenant behind it. Each step is retried
 // independently and its result is stored under its name — step names are stable identifiers, not
 // labels. \`t\` comes from @ultimat3/jobs, not @ultimat3/schema: a job file imports one package.
@@ -70,7 +73,7 @@ export const ${name.camel} = job({
   tenant: 'none',
   idempotencyKey: ({ id }) => \`${name.kebab}:\${id}\`,
   retry: { attempts: 5, backoff: 'exponential' },
-  async run({ step }) {
+${queueLine(queue)}  async run({ step }) {
     await step.run('process', async () => {
       // This job's own work. No table is read here: this feature has no entity, and a generator
       // writing into a slice never invents one — \`x g entity\` declares it.
@@ -127,6 +130,7 @@ ${wrapList('  ', 'enqueue: () => [', [`[${jobName.camel}, { id: '00000000-0000-4
 
 const jobTest = (
   name: NameSet,
+  queue?: string,
 ): string => `// ${name.camel} against a real driver: enqueue, drain, assert. Retries and the dead-letter path
 // are the framework's, so what this pins is that THIS job's steps run and are idempotent.
 import { memoryJobDriver } from '@ultimat3/jobs';
@@ -164,7 +168,7 @@ jobTest('${name.camel} runs as the org its own input names', () => {
 
 jobTest('${name.camel} projects itself into the manifest', () => {
   const described = ${name.camel}.describe();
-  expect(described.queue).toBe('default');
+  expect(described.queue).toBe(${queueLiteral(queue ?? 'default')});
   expect(described.retry.attempts).toBe(5);
 });
 
@@ -181,6 +185,7 @@ jobTest('${name.camel} enqueues once, and dedupes the retry', async () => {
 /** The job test's other shape: no `orgId` anywhere, and a `tenantFor` that reads `undefined`. */
 const neutralJobTest = (
   name: NameSet,
+  queue?: string,
 ): string => `// ${name.camel} against a real driver: enqueue, drain, assert. Retries and the dead-letter path
 // are the framework's, so what this pins is that THIS job's steps run and are idempotent.
 import { memoryJobDriver } from '@ultimat3/jobs';
@@ -218,7 +223,7 @@ jobTest('${name.camel} declares no tenant', () => {
 
 jobTest('${name.camel} projects itself into the manifest', () => {
   const described = ${name.camel}.describe();
-  expect(described.queue).toBe('default');
+  expect(described.queue).toBe(${queueLiteral(queue ?? 'default')});
   expect(described.retry.attempts).toBe(5);
 });
 
@@ -283,6 +288,11 @@ export interface JobOptions extends FeatureTarget {
   readonly sliceEntity?: string;
   /** This feature's own `repo.ts` as it stands on disk, or absent alongside `sliceEntity`. */
   readonly sliceRepo?: string;
+  /**
+   * A queue the app's worker serves (`servedJobQueue` over `jobs.queues`), read off the app by
+   * `x g`; absent is the job's own `default`, written as no `queue:` at all.
+   */
+  readonly queue?: string;
 }
 
 /**
@@ -319,14 +329,14 @@ export function jobFiles(rawName: string, target: JobOptions): readonly Generate
     ...(scoped ? sliceFoundation(target, ['entity']) : []),
     {
       path: `${dir}/${name.kebab}.ts`,
-      contents: scoped ? jobSource(name) : neutralJobSource(name),
+      contents: scoped ? jobSource(name, target.queue) : neutralJobSource(name, target.queue),
     },
     // `.job.test.ts`, because the gate types a test by its FILENAME: a `jobTest` in a plain
     // `<name>.test.ts` runs under `unit`, and `x test job` answers X_TEST_NO_FILES in an app that
     // is full of them. Same lesson `x g route` already carries for `page.e2e.test.ts`.
     {
       path: `${dir}/${name.kebab}.job.test.ts`,
-      contents: scoped ? jobTest(name) : neutralJobTest(name),
+      contents: scoped ? jobTest(name, target.queue) : neutralJobTest(name, target.queue),
     },
     // And the plain `<name>.test.ts`: the BODY, on the `unit` step. The suite above pins what a
     // queue guarantees; an app's coverage floor counts the unit suite alone (`job-body-test.ts`).

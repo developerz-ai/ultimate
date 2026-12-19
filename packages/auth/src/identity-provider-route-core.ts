@@ -122,7 +122,15 @@ function withCookies(init: Record<string, string>, cookies: readonly string[]): 
   return headers;
 }
 
-function problem(policy: SignInRoutePolicy, error: unknown, cookies: readonly string[]): Response {
+/**
+ * The refusal body both legs answer with. Exported for a leg that refuses BEFORE these routes exist
+ * (`oidcLogin`, whose issuer is discovered on the first request): one body, one log line.
+ */
+export function signInRefusal(
+  policy: Pick<SignInRoutePolicy, 'event' | 'uncoded'>,
+  error: unknown,
+  cookies: readonly string[],
+): Response {
   const refusal = isUltimateError(error) ? error : policy.uncoded(error);
   const status = oauthRouteStatus(refusal.code);
   const fields = { code: refusal.code, status, cause: refusal.cause, fix: refusal.fix };
@@ -213,7 +221,7 @@ export function signInRoutes(
       ]);
       return new Response(null, { status: 302, headers });
     } catch (error) {
-      return problem(policy, error, []);
+      return signInRefusal(policy, error, []);
     }
   };
 
@@ -258,10 +266,11 @@ export function signInRoutes(
       return new Response(null, { status: 303, headers });
     } catch (error) {
       // Identity proven, second factor owed. The challenge goes to the app's page in a cookie
-      // only this origin's server reads — never the URL, a body or the log line `problem` writes.
+      // only this origin's server reads — never the URL, a body or the log line `signInRefusal` writes.
       const challenge = mfaChallengeOf(error);
-      if (challenge === null) return problem(policy, error, clear);
-      if (mfaPath === undefined) return problem(policy, mfaHandoffMissing(policy.factory), clear);
+      if (challenge === null) return signInRefusal(policy, error, clear);
+      if (mfaPath === undefined)
+        return signInRefusal(policy, mfaHandoffMissing(policy.factory), clear);
       const headers = withCookies({ location: mfaPath }, [mfaChallengeCookie(challenge), ...clear]);
       return new Response(null, { status: 303, headers });
     }

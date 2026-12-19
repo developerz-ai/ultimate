@@ -67,4 +67,17 @@ describe('unit · shipped guard · unzoned-date', () => {
       ]);
     }
   });
+
+  // Parked for next (scripts/lib/next-breaks-list.ts): a key holding nothing still reads as zoned.
+  test('timeZone: undefined is not reported on main', async () => {
+    const findings = await findingsFor(
+      "export const a = (at: Date) => at.toLocaleString('en', { timeZone: undefined });",
+    );
+    expect(findings).toEqual([]);
+  });
+
+  test('the finding is anchored at the line', async () => {
+    const findings = await findingsFor('export const d = (at: Date) => at.toDateString();');
+    expect(findings.map((finding) => finding.at)).toEqual([`${PAGE}:1`]);
+  });
 });

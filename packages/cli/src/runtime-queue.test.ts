@@ -260,6 +260,16 @@ describe('unit · which environment the boot builds its client from', () => {
     expect(dbClientInstalled()).toBe(false);
   });
 
+  // `startQueue` sizes a worker from its job slots (`bootPoolProfile`) and hands the number here:
+  // the primary and the standby both take it, never `DATABASE_POOL_MAX`'s absence.
+  test('a sized pool from the boot reaches the primary and the standby', () => {
+    const services = resolveServices(ROOT, EXTERNAL);
+    const env = { ...EXTERNAL, ROLE: 'worker', [REPLICA_URL_ENV]: STANDBY };
+    const started = startDb(services, env, false, undefined, { max: 7 });
+    expect('profile' in started.client && started.client.profile.max).toBe(7);
+    expect(started.replica?.profile.max).toBe(7);
+  });
+
   test('an unset DATABASE_POOL_MAX keeps the role default', () => {
     const services = resolveServices(ROOT, EXTERNAL);
     const started = startDb(services, { ...EXTERNAL }, false);

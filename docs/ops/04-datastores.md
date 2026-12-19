@@ -56,7 +56,7 @@ a CDN have different failure modes — [`packages/db/src/client.ts`](../../packa
 |---|---|---|---|
 | `web` | 20 | 10s | 30s |
 | `sync` | 10 | 10s | 30s |
-| `worker` | 8 | 120s | 120s |
+| `worker` | its job slots + 3 — 11 on the default 8 slots | 120s | 120s |
 | `scheduler` | 2 | 15s | 120s |
 | `migrate` | 1 | none — it takes as long as it takes | none |
 | `replicator` | 4 | none | none |
@@ -65,8 +65,32 @@ A transaction idle past its bound is closed by the server, `X_DB_STATEMENT_FAILE
 frees the slot and its row locks past a handler's hung `await`. Do slow outbound work before opening
 one.
 
-So a modest fleet — 3 `web`, 2 `sync`, 2 `worker`, 1 `scheduler` — reserves `60 + 20 + 16 + 2 = 98`
-connections at full saturation, from one app. At `max_connections: 450` that is four such apps
+**A worker's pool is its job slots + 3** (`As of 2026-12`, `workerPoolFor`,
+[`packages/db/src/pool-worker.ts`](../../packages/db/src/pool-worker.ts)). Slots are Σ
+`jobs.concurrency` over the queues it serves, capped by `jobs.maxInFlight`; the 3 are the worker's
+own registry announce, lease heartbeat and outbox claim, which need a connection while every slot is
+busy. A pool of exactly its slots — the old 8 against the default 8 slots — starved all three:
+`X_DB_POOL_EXHAUSTED`, then `jobs.worker.announce-failed` and a registry row that lapsed while the
+worker was working.
+
+| `DATABASE_POOL_MAX` on a `worker` | Pool | Log |
+|---|---|---|
+| unset | slots + 3 | nothing |
+| ≥ slots + 3 | the value | nothing |
+| < slots + 3 | the value, kept — a refusal would stop a fleet whose database may have no room | one `db.pool.below_concurrency` warning, `X_DB_POOL_BELOW_CONCURRENCY`, fix `export DATABASE_POOL_MAX=<slots + 3>` or a lower `jobs.concurrency` |
+
+A supervised worker container (`ULTIMATE_PROCESSES` > 1) runs one announce, heartbeat and outbox
+claim per process, so each child needs its own reserve
+([`supervise-pool.ts`](../../packages/cli/src/supervise-pool.ts)):
+
+| `DATABASE_POOL_MAX` on a supervised `worker` | Each child's pool |
+|---|---|
+| unset | its OWN slots + 3 (`childPools`) — uneven when a queue's concurrency is below N: `{ a: 1, b: 1 }` over 2 children is 5 and 3, never 4 and 4 |
+| set | the value split evenly (`childShare`), each child judged against its own share of the slots + 3 |
+
+So a modest fleet — 3 `web`, 2 `sync`, 2 `worker`, 1 `scheduler` — reserves `60 + 20 + 22 + 2 = 104`
+pooled connections at full saturation, from one app, plus one `LISTEN` session per worker process
+(2 here) when the wake is on — direct or `pool_mode = session` ([below](#pooling-and-the-trap-under-it)). At `max_connections: 450` that is four such apps
 before the shared server is the constraint. **Do the multiplication before you raise an HPA
 ceiling**, not after: an autoscaler that scales `web` to 30 asks for 600 connections on its own.
 
@@ -74,7 +98,7 @@ ceiling**, not after: an autoscaler that scales `web` to 30 asks for 600 connect
 
 | Bound | Past it | What happens next |
 |---|---|---|
-| `acquireTimeoutMs` (5 s `web`/`sync`, 10 s `worker`/`scheduler`) | no slot free | `X_DB_POOL_EXHAUSTED`, for a plain statement as for a transaction: raise `DATABASE_POOL_MAX` or fix the slow statement |
+| `acquireTimeoutMs` (5 s `web`/`sync`, 10 s `worker`/`scheduler`) | no slot free | `X_DB_POOL_EXHAUSTED`, for a plain statement as for a transaction: raise `DATABASE_POOL_MAX` (a worker: at least its job slots + 3) or fix the slow statement |
 | `statement_timeout` (the table above) | the server stops the statement | `X_DB_STATEMENT_TIMEOUT`; the pool is fine |
 | the statement timeout in force + 5 s, plain or pinned: the role's, or what `SET LOCAL statement_timeout` / `withStatementTimeout` set on that transaction | no answer at all: the server or the path is gone | `X_DB_UNAVAILABLE`, `db.pool.retired` at error; **the pool is replaced**, the next statement opens a new one and a `LISTEN` is dialled again. A transaction's dead pin sends nothing more, its `ROLLBACK` included. Recovery inside the bound + 7 s, no restart. An autocommit write may have landed |
 | the shared rate-limit store's own deadline, 250 ms (`postgresRateLimitStore({ deadlineMs })`) | one `take` or `peek` unanswered | that decision is taken from the pod's memory, `http.rate_limit.degraded` at warn (code `X_RATE_LIMIT_STORE_TIMEOUT`, once a minute): the limit holds per pod, and the request's budget goes to its own work rather than to the limiter waiting out the bound above. Measured by `x drill pg-blackhole` on `examples/dummy`: slowest request 21.0 s without it, 16.1 s with it |

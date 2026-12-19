@@ -33,14 +33,14 @@ describe('unit · shipped guard · untranslated-string', () => {
       'apps/web/shared/d.tsx': 'export const D = () => <abbr title="Coordinated time" />;\n',
       'packages/ui/src/e.tsx': 'export const E = () => <div aria-description="Opens a menu" />;\n',
     });
-    expect(findings.map((finding) => finding.at).sort()).toEqual([
+    expect(findings.map((finding) => finding.at?.split(':')[0]).sort()).toEqual([
       'apps/web/app/a.tsx',
       'apps/web/app/b.tsx',
       'apps/web/shared/d.tsx',
       'apps/web/site/c.tsx',
       'packages/ui/src/e.tsx',
     ]);
-    const label = findings.find((finding) => finding.at === 'apps/web/app/a.tsx');
+    const label = findings.find((finding) => finding.at === 'apps/web/app/a.tsx:1');
     expect(label?.cause).toContain('aria-label');
     expect(label?.cause).toContain('Download report');
     expect(label?.fix).toContain("aria-label={t('");
@@ -75,5 +75,28 @@ describe('unit · shipped guard · untranslated-string', () => {
         'export const E = () => <button aria-label="Download report" />;\n',
     });
     expect(findings).toEqual([]);
+  });
+
+  test('a code sample and a character reference are not prose; the words beside them are', async () => {
+    const findings = await shippedGuardFindings('untranslated-string', {
+      'apps/web/site/page.tsx': [
+        'export const A = () => <code>bun install</code>;',
+        'export const B = () => <kbd>Ctrl</kbd>;',
+        'export const C = () => <p>&nbsp;</p>;',
+        'export const D = () => <p>&#8212;&#x2014;</p>;',
+        'export const E = () => <p>Saved&nbsp;now</p>;',
+        'export const F = () => <p>Save &amp; close</p>;',
+        'export const G = () => <p>&amp; &lt;&gt; &hellip;</p>;',
+        '',
+      ].join('\n'),
+    });
+    expect(findings.map((finding) => finding.at)).toEqual([
+      'apps/web/site/page.tsx:5',
+      'apps/web/site/page.tsx:6',
+    ]);
+    // What the reader sees, decoded: the catalog entry an author copies holds the same characters.
+    expect(findings[0]?.cause).toContain('"Saved\u00a0now"');
+    expect(findings[1]?.cause).toContain('"Save & close"');
+    expect(findings[1]?.fix).toContain('"Save & close"');
   });
 });

@@ -25,7 +25,8 @@ describe('unit · shipped guard · error-declared', () => {
     expect(findings[0]?.fix).toContain(
       "export const PostNotFound = defineError({ code: 'X_POST_NOT_FOUND', title, status, cause, fix, problemMeta: [",
     );
-    expect(findings[0]?.at).toBe(ERRORS);
+    // Anchored at the line, so an allow row can match on it.
+    expect(findings[0]?.at).toBe(`${ERRORS}:3`);
   });
 
   test('a literal code handed to new UltimateError is refused, wherever the key sits', async () => {

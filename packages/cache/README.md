@@ -557,9 +557,14 @@ nothing loads that file's contents at runtime:
 
 | Set | Selects |
 |---|---|
-| `FASTLY_API_TOKEN` + `FASTLY_SERVICE_ID` | Fastly |
-| `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ZONE_ID` | Cloudflare |
+| `FASTLY_SERVICE_ID` + `FASTLY_API_TOKEN` | Fastly |
+| `CLOUDFLARE_ZONE_ID` + `CLOUDFLARE_API_TOKEN` | Cloudflare |
+| a token without its id | nothing through that provider — the other's complete pair still selects it — plus one `X_CACHE_PURGE_PARTIAL` warning at boot |
 | neither | nothing is purged, and `x dev` prints `cdn=none` |
+
+The **id** selects, never the token: `CLOUDFLARE_API_TOKEN` is also wrangler's and terraform's,
+so a lone token is not a claim on this module's purge. It is still logged once (`X_CACHE_PURGE_PARTIAL`,
+key names only), so a deploy that forgot the id is never silently un-purged.
 
 A `cdn` tier holding the noop driver answers an invalidation with
 `{ tier: 'cdn', keys: [], skipped: 'no purge driver configured' }` — never a list of keys. The noop
@@ -567,10 +572,11 @@ echoes what it is handed, so reporting its reply as accepted made every tag read
 `report.tiers` and in the `cache.invalidate` event's `busted`, with `errors: []`, in the default state of a
 deployment that has no CDN at all. `isNoopPurgeDriver(driver)` is the same probe, exported.
 
-Both pairs at once is `X_CONFIG_INVALID`: one process purges exactly one edge. Half a pair
-is refused the same way — treating it as "no CDN" is how a deployment ships believing it
-purges. Either refusal names the keys that are actually set, in `cause` and in
-`meta.configured`, so the diagnostic can never point at a variable nobody set. A refused
+Both ids at once is `X_CONFIG_INVALID`: one process purges exactly one edge. That refusal names
+the keys that are actually set, in `cause` and in `meta.configured`, so the diagnostic can never
+point at a variable nobody set. An id without its token is refused the same way — treating it as
+"no CDN" is how a deployment ships believing it purges — and names the pair instead:
+`meta.selectedBy` (the id that is set) and `meta.missing` (its unset token). A refused
 purge is `X_CACHE_PURGE_FAILED` carrying `meta.retryable`, and it lands in `report.errors`
 rather than failing the write that triggered it.
 

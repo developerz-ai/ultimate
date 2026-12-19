@@ -89,6 +89,8 @@ export const FRAMEWORK_SCHEMA: readonly FrameworkSchema[] = Object.freeze([
       'x_job_pauses',
       'x_job_workers',
       'x_job_counters',
+      'x_webhook_endpoints',
+      'x_webhook_attempts',
     ]),
     ddl: Object.freeze([SQL_JOBS_TABLE]),
     // x_jobs at fillfactor 80, the room a lease renewal's HOT update needs, and the small hot

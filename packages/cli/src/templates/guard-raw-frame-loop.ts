@@ -17,7 +17,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-frame-loop: a per-frame loop is frameLoop(), never a bare requestAnimationFrame(.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: a raw loop paints on in a hidden tab, offscreen and under reduced motion, and no user can
 // pause it. \`frameLoop(tick, { el })\` from \`@ultimat3/ui/motion\` stops for each of those. Read: a

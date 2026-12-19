@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // The one command a worker runs before reporting: for the units this checkout changed since it
-// left `origin/main`, the cheap ratchets, coverage per touched unit and the serve-graph test when
-// a source file moved — one verdict. Per-package coverage broken by a worker used to surface only
-// in CI's `packages (n/3)` (create-ultimate at 94.44%, sweep 6); this asks the same question first.
+// left `origin/main`, the cheap ratchets, coverage per touched unit, the touched test files run
+// twice in one process, and the serve-graph test when a source file moved — one verdict.
+// Per-package coverage broken by a worker used to surface only in CI's `packages (n/3)`
+// (create-ultimate at 94.44%, sweep 6); this asks the same question first.
 //
 //   bun run preflight [<path>…] [--json]
 //
@@ -22,8 +23,17 @@ import type { RunResult } from './lib/run';
 import { DEFAULT_RUN_TIMEOUT_MS, LONG_RUN_TIMEOUT_MS, repoRoot, run } from './lib/run';
 import { ScriptError } from './lib/script-error';
 import { stopTreeOnSignal } from './lib/stop-tree';
-import type { PreflightStep } from './preflight-plan';
-import { isOurs, movedSource, preflightSteps, touchedUnits } from './preflight-plan';
+import type { PreflightStep, RerunTargets } from './preflight-plan';
+import {
+  isOurs,
+  movedSource,
+  preflightSteps,
+  rerunCandidates,
+  rerunTargets,
+  TOOLCHAIN_BINS,
+  toolchainFinding,
+  touchedUnits,
+} from './preflight-plan';
 
 const SCRIPT = 'preflight';
 /** Cheap steps at once: each is one whole-tree scan, and more than this only queues on the cores. */
@@ -123,6 +133,8 @@ export interface Preflight {
   readonly ok: boolean;
   readonly base: string | undefined;
   readonly touched: readonly string[];
+  /** The touched test files run `PREFLIGHT_RERUN_EACH` times, and how many the cap left out. */
+  readonly rerun: RerunTargets;
   readonly steps: readonly StepResult[];
   /** The findings that decide the verdict: in a changed file or a touched unit. */
   readonly ours: readonly Finding[];
@@ -131,11 +143,30 @@ export interface Preflight {
   readonly notices: readonly Finding[];
 }
 
+/** A verdict reached before any step ran: one finding, counted. */
+const refused = (base: string | undefined, finding: Finding): Preflight => ({
+  ok: false,
+  base,
+  touched: [],
+  rerun: { paths: [], skipped: 0 },
+  steps: [],
+  ours: [finding],
+  elsewhere: [],
+  notices: [],
+});
+
 export async function preflight(
   root: string,
   runner: StepRunner = run,
   scope: readonly string[] = [],
 ): Promise<Preflight> {
+  // Before anything runs: without the toolchain, the step that notices points at a file no diff
+  // touched, so its finding is counted as a teammate's and the verdict reads green.
+  const missing: string[] = [];
+  for (const bin of TOOLCHAIN_BINS)
+    if (!(await Bun.file(`${root}/${bin}`).exists())) missing.push(bin);
+  const uninstalled = toolchainFinding(missing);
+  if (uninstalled !== undefined) return refused(undefined, uninstalled);
   const whole = await changedSinceBase(root);
   const inScope = (path: string): boolean =>
     scope.length === 0 ||
@@ -146,27 +177,21 @@ export async function preflight(
     added: whole.added.filter(inScope),
   };
   if (diff.base === undefined) {
-    const missing: Finding = {
+    return refused(undefined, {
       code: 'X_PREFLIGHT_BASE_MISSING',
       cause: 'this checkout has no origin/main, so preflight cannot tell which units it changed',
       fix: 'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main   # then: bun run preflight',
-    };
-    return {
-      ok: false,
-      base: undefined,
-      touched: [],
-      steps: [],
-      ours: [missing],
-      elsewhere: [],
-      notices: [],
-    };
+    });
   }
   const touched = touchedUnits(diff.changed, unitsToGate(root));
   const present = new Set<string>();
   for (const path of diff.changed)
     if (await Bun.file(`${root}/${path}`).exists()) present.add(path);
   const moved = movedSource(diff.changed, diff.added, (path) => present.has(path));
-  const steps = preflightSteps({ touched, moved });
+  for (const path of rerunCandidates(diff.changed))
+    if (await Bun.file(`${root}/${path}`).exists()) present.add(path);
+  const rerun = rerunTargets(diff.changed, touched, (path) => present.has(path));
+  const steps = preflightSteps({ touched, moved, rerun });
   const cheap = steps.filter((step) => !step.heavy);
   const results: StepResult[] = [];
   for (let at = 0; at < cheap.length; at += CHEAP_AT_ONCE) {
@@ -182,6 +207,7 @@ export async function preflight(
     ok: ours.length === 0,
     base: diff.base,
     touched,
+    rerun,
     steps: results,
     ours,
     elsewhere: all.filter((finding) => !ours.includes(finding)),

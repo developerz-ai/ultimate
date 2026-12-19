@@ -24,7 +24,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 function app(name: string): string {
   const root = join(scratch, name);
   mkdirSync(join(root, 'apps', 'web'), { recursive: true });
-  writeFileSync(join(root, 'app.config.ts'), 'export default {};\n');
+  writeFileSync(join(root, 'app.config.ts'), "export const config = { name: 'fixture-app' };\n");
   return root;
 }
 

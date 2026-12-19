@@ -547,7 +547,7 @@ Report to the human: which slices are complete, `x verify --json`'s result, `x d
 |---|---|
 | Ultimate holds exactly **one** database | a second is reachable only through your own client — outside `db()`, outside transactions, outside the observer seam, outside N+1 detection |
 | Inside `withTransaction`, `db()` **is** the transaction | which is what lets a repository written against `db()` join the caller's transaction without knowing it exists |
-| The pool is sized per role | `web: 20`, `sync: 10`, `worker: 8`, `scheduler: 2`, `migrate: 1`, `replicator: 4`. `DATABASE_POOL_MAX` is the one knob an operator turns without a rebuild — 400 `web` pods at 20 is 8,000 backends against a `max_connections` of 450 |
+| The pool is sized per role | `web: 20`, `sync: 10`, `worker:` its job slots + 3 (11 by default, `As of 2026-12`; below that `X_DB_POOL_BELOW_CONCURRENCY` warns), `scheduler: 2`, `migrate: 1`, `replicator: 4`. `DATABASE_POOL_MAX` is the one knob an operator turns without a rebuild — 400 `web` pods at 20 is 8,000 backends against a `max_connections` of 450 |
 
 ### What does not work yet
 

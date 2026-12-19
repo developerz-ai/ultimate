@@ -1,8 +1,9 @@
 // What `bun run preflight` runs for a diff, decided purely: the units it touched (each a package
-// directory or `scripts`), the cheap ratchets, coverage per touched unit, the serve-graph test when
-// a `packages/*/src` file moved — and which findings are this diff's, so a teammate's red in a
-// shared checkout is printed beside the verdict and never decides it.
+// directory or `scripts`), the cheap ratchets, coverage per touched unit, the touched test files
+// twice in one process, the serve-graph test when a `packages/*/src` file moved — and which findings
+// are this diff's, so a teammate's red in a shared checkout is printed beside the verdict.
 
+import { rerunPaths } from './lib/ci/rerun-changed';
 import type { Finding } from './lib/log';
 
 /** The ratchets cheap enough to run on every preflight: seconds each, whole tree. */
@@ -22,6 +23,66 @@ export const PREFLIGHT_RATCHETS = [
   // Not a ratchet: a test case gone from a directory whose code did not change (`X_TEST_VANISHED`).
   'vanished-tests',
 ] as const;
+
+/**
+ * The binaries every step reaches through `node_modules`: a checkout without them is a checkout
+ * nobody ran `bun install` in, and the step that notices points at a file the diff never touched.
+ */
+export const TOOLCHAIN_BINS = ['node_modules/.bin/tsc', 'node_modules/.bin/biome'] as const;
+
+/** The refusal for the binaries `exists` could not find, or none when the toolchain is whole. */
+export function toolchainFinding(missing: readonly string[]): Finding | undefined {
+  if (missing.length === 0) return undefined;
+  return {
+    code: 'X_PREFLIGHT_TOOLCHAIN_MISSING',
+    cause: `${missing.join(', ')} not found: this checkout was never installed, so every step would read a missing compiler as a teammate's red and preflight would answer green over nothing`,
+    fix: 'bun install   # then: bun run preflight',
+  };
+}
+
+/**
+ * Runs per touched test file, in one process. Two is the least that catches a process-wide memo:
+ * a `logged` Set in pool-worker.ts and a template memo in test-database.ts each passed one run and
+ * reached CI's `flaky` job (`--rerun-each 5`) red. Two runs, not five: this is a modest machine.
+ */
+export const PREFLIGHT_RERUN_EACH = 2;
+/** Files rerun at most; the rest are named in the step's name, never dropped silently. */
+export const PREFLIGHT_RERUN_CAP = 20;
+
+export interface RerunTargets {
+  /** `./`-anchored, sorted: what `bun test` is handed. */
+  readonly paths: readonly string[];
+  /** Past the cap, not rerun. */
+  readonly skipped: number;
+}
+
+const TEST_FILE = /\.test\.tsx?$/;
+const SOURCE_FILE = /\.tsx?$/;
+
+/** A changed test file, and the `.test.ts`/`.test.tsx` beside each changed source: sorted, once. */
+export function rerunCandidates(changed: readonly string[]): string[] {
+  const out = changed.flatMap((path) => {
+    if (TEST_FILE.test(path)) return [path];
+    if (!SOURCE_FILE.test(path) || path.endsWith('.d.ts')) return [];
+    const stem = path.replace(SOURCE_FILE, '');
+    return [`${stem}.test.ts`, `${stem}.test.tsx`];
+  });
+  return [...new Set(out)].sort();
+}
+
+/** The candidates in a touched unit that exist and a unit suite owns (CI's rule), capped. */
+export const rerunTargets = (
+  changed: readonly string[],
+  touched: readonly string[],
+  exists: (path: string) => boolean,
+): RerunTargets => {
+  const inUnit = rerunCandidates(changed).filter((path) => unitOfPath(path, touched) !== undefined);
+  const all = rerunPaths(inUnit, exists);
+  return {
+    paths: all.slice(0, PREFLIGHT_RERUN_CAP),
+    skipped: Math.max(0, all.length - PREFLIGHT_RERUN_CAP),
+  };
+};
 
 export const SERVE_GRAPH_TEST = './packages/cli/src/serve-graph.test.ts';
 
@@ -63,6 +124,7 @@ export const movedSource = (
 export function preflightSteps(input: {
   readonly touched: readonly string[];
   readonly moved: readonly string[];
+  readonly rerun?: RerunTargets;
 }): readonly PreflightStep[] {
   const ratchets = PREFLIGHT_RATCHETS.map(
     (name): PreflightStep => ({
@@ -91,7 +153,20 @@ export function preflightSteps(input: {
             heavy: true,
           },
         ];
-  return [...ratchets, ...coverage, ...graph];
+  const paths = input.rerun?.paths ?? [];
+  const past = input.rerun?.skipped ?? 0;
+  const rerun: readonly PreflightStep[] =
+    paths.length === 0
+      ? []
+      : [
+          {
+            name: `rerun-each ${String(PREFLIGHT_RERUN_EACH)}: ${String(paths.length)} file(s)${past === 0 ? '' : `, ${String(past)} past the cap of ${String(PREFLIGHT_RERUN_CAP)}`}`,
+            command: ['bun', 'test', '--rerun-each', String(PREFLIGHT_RERUN_EACH), ...paths],
+            kind: 'test',
+            heavy: true,
+          },
+        ];
+  return [...ratchets, ...coverage, ...rerun, ...graph];
 }
 
 /**

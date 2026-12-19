@@ -21,6 +21,7 @@ function harness(
     count?: number;
     role?: 'web' | 'worker';
     healthy?: (url: string) => Promise<boolean>;
+    childPools?: readonly number[];
   } = {},
 ) {
   let now = 0;
@@ -54,6 +55,7 @@ function harness(
     timers,
     signals,
     ...(options.healthy === undefined ? {} : { healthy: options.healthy }),
+    ...(options.childPools === undefined ? {} : { childPools: options.childPools }),
     spawn: ({ index, env, onMessage }) => {
       let exit!: (code: number | null) => void;
       const exited = new Promise<number | null>((resolve) => {
@@ -123,6 +125,13 @@ describe('unit · supervise — starting', () => {
       ['1/2', '2'],
     ]);
     expect(h.children[0]?.env['NODE_ENV']).toBe('production');
+  });
+
+  // A worker's children each run their own slots plus their own reserve: an uneven slot table
+  // (`{ a: 1, b: 1 }` over 2 is 2 and 0 slots) must not get an even split of the container's pool.
+  test('a pool per child, when the boot sized each, replaces the even share', () => {
+    const h = harness({ count: 2, role: 'worker', childPools: [5, 3] });
+    expect(h.children.map((child) => child.env['DATABASE_POOL_MAX'])).toEqual(['5', '3']);
   });
 });
 

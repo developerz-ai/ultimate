@@ -18,11 +18,18 @@ import { loadChangelog } from './lib/changelog-store';
 import type { Finding } from './lib/log';
 import { report } from './lib/log';
 import type { ApiBreak, ApiDiff } from './lib/public-api-breaks';
-import { declaredBreak, diffApi, nextLock } from './lib/public-api-breaks';
+import {
+  declaredBreak,
+  diffApi,
+  diffSince,
+  nextLock,
+  recordedView,
+  releasedView,
+} from './lib/public-api-breaks';
 import type { ApiPackage } from './lib/public-api-emit';
 import type { ApiLock, ApiSnapshot } from './lib/public-api-lock';
 import { LOCK_PATH, parseLock, renderLock } from './lib/public-api-lock';
-import { migrateLock } from './lib/public-api-migrate';
+import { migrateLock, staleDeclarations } from './lib/public-api-migrate';
 import { readSurface } from './lib/public-api-surface';
 import { repoRoot } from './lib/run';
 import { listWorkspaces, publishOrder } from './lib/workspaces';
@@ -134,12 +141,19 @@ export async function publicApiReport(
       'bun run scripts/public-api.ts --write --json',
     );
   }
+  // Judged against the release the lock's version shipped, never the last `--write`.
+  const shipped = lock === undefined ? undefined : { ...lock, entries: releasedView(lock.entries) };
+  const stale =
+    shipped === undefined ? new Set<string>() : staleDeclarations(shipped.entries, tree);
   const migrated =
-    lock !== undefined && (lock.format === 1 || shapeless(lock.entries))
-      ? await migrateLock(root, lock, packages, options.tags, options.tsc)
+    shipped !== undefined && (shipped.format === 1 || shapeless(shipped.entries) || stale.size > 0)
+      ? await migrateLock(root, shipped, packages, options.tags, options.tsc, stale)
       : undefined;
-  const baseline: ApiSnapshot = migrated?.entries ?? lock?.entries ?? tree;
-  const diff = diffApi(baseline, tree);
+  const baseline: ApiSnapshot = migrated?.entries ?? shipped?.entries ?? tree;
+  const diff =
+    lock === undefined
+      ? diffApi(baseline, tree)
+      : diffSince(baseline, recordedView(lock.entries, baseline), tree);
   const changelog = await loadChangelog(root);
   const undeclared = diff.breaks.filter((one) => !declaredBreak(changelog, version, one.name));
   const sourceOf = new Map(entries.map((entry) => [entry.specifier, entry.source]));
@@ -159,7 +173,13 @@ export async function publicApiReport(
   return {
     findings,
     diff,
-    next: nextLock(lock === undefined ? undefined : baseline, tree, version, undeclared),
+    next: nextLock(
+      lock === undefined ? undefined : baseline,
+      tree,
+      version,
+      undeclared,
+      lock?.version,
+    ),
     symbols,
     migratedFrom: migrated?.tags ?? [],
   };

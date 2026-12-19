@@ -204,6 +204,33 @@ A statement had no answer past its statement timeout + 5 s, so the client replac
 | 4 | the statement is a transaction's (`insert`, `update`, `commit` …): a pinned statement is bound the same way, against the `statement_timeout` in force on its connection. Its transaction answered `X_DB_UNAVAILABLE` (`X_DB_COMMIT_UNKNOWN` for a `COMMIT`) and rolled back with the pool. A transaction that raised its own bound to `0` has no client deadline: `net.ipv4.tcp_retries2` on the node bounds it ([connection arithmetic](04-datastores.md#connection-arithmetic)) |
 | 5 | a job retried after this code: `X_DB_UNAVAILABLE` is unclassified, so the worker re-runs the attempt, and an autocommit write that landed runs again. Make that write idempotent or put it in a transaction |
 
+## `db.pool.below_concurrency` in the logs
+
+A `worker` booted with `DATABASE_POOL_MAX` below its job slots + 3 (`X_DB_POOL_BELOW_CONCURRENCY`,
+`As of 2026-12`). The value is kept; the line is the warning that every busy slot can starve the
+worker's own registry announce, lease heartbeat and outbox claim.
+
+| # | Step |
+|---|---|
+| 1 | read `slots` and `max` on the line; the `fix` names the number: `export DATABASE_POOL_MAX=<slots + 3>` |
+| 2 | no room in `max_connections` for that, and `max` above 3: set `jobs.maxInFlight` to `max - 3` instead, as the `fix` names (at `max` 3 or below there is no job slot to keep — `0` is refused — so raise the pool) — it caps the process's runs across every queue; `jobs.concurrency` is per queue — [connection arithmetic](04-datastores.md#connection-arithmetic) |
+| 3 | unset `DATABASE_POOL_MAX` on the worker unless something needs it: the default is slots + 3 already, per process in a supervised container |
+| 4 | left as is, expect `X_DB_POOL_EXHAUSTED` and `jobs.worker.announce-failed` under a full queue |
+
+## Recurring NATS drops, or `Slow Consumer` on the server
+
+The app logs `nats transport outages` every minute, or the NATS server logs `Slow Consumer,
+WriteDeadline exceeded` for one app's connections while other apps on the same server are fine
+(`As of 2026-12`).
+
+| # | Step |
+|---|---|
+| 1 | name the process: the server prints `ultimate/<app>/<role>/<host>/<pid>` per connection (`nats server report connections`). Drops on one role or one pod are that process (the pid tells two processes in one pod apart), not the bus |
+| 2 | count outages, not failures: many `failures: 1` lines are many short outages — a connection that flaps — never one long one. Since 2026-12 the first drop of a quiet spell is one `nats transport error` at `warn`, at once; `nats transport outages` `{ outages, windowMs, longestMs }` follows only for a minute that held more drops. One drop, a recovery and a quiet minute: no summary |
+| 3 | read the lag: `eventLoopLagMs` on the summary, a `nats transport dropped under event-loop lag` line (the larger of the last 10 s p99 and how late the next sample already is, above 1 s — so possible with a p99 of 0), and `histogram_quantile(0.99, rate(process_event_loop_lag_seconds_bucket[5m]))` for the pod. Lag is a signal, not proof: a network drop during a stall reads the same. Confirm on the server — `Slow Consumer` against that connection name means the loop did not read its socket and the write deadline passed |
+| 4 | lag high: find the synchronous work — a large `JSON.parse`, a sync crypto or compression call, a tight loop over a big result — or a CPU limit throttling the pod (`process_cpu_seconds_total` against the limit; [UltimateEventLoopLag](#ultimateeventlooplag)). Move it to a job or a worker, or raise the CPU limit |
+| 5 | lag low, or no `Slow Consumer` on the server: the network or the server — the server's `max_pending` / `write_deadline`, packet loss between the pod and the server. Tell `error` lines apart by `subject` and `failures`: the transport's own name plus `failures` is a re-dial past the reconnect budget; a NATS subject with no `failures` is a fault — a subscriber that threw, a re-subscribe refused — said every time at `error` on any role, not an outage |
+
 ## Jobs are dead-lettered
 
 A job that exhausted its retries is **kept**, never dropped: `queue_dead_jobs` counts them per queue.

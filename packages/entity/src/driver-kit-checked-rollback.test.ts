@@ -1,7 +1,8 @@
 // `updateMany` on a custom store is one store write per row, so a refusal part way writes the rows
 // already moved BACK. Another writer may land on a moved row before the rollback reaches it: the
 // store's `failing` hook is that writer, run inside the write that refuses — deterministic, no
-// sleeps. A store with `updateChecked` restores only a row still holding what was written.
+// sleeps. Every store restores only a row still holding what was written: by compare-and-set with
+// `updateChecked`, else by an update whose filter names the written values.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
@@ -131,10 +132,17 @@ const run = async (
 };
 
 describe('updateMany’s rollback on a custom store', () => {
-  test('with no updateChecked it restores unconditionally, over a newer write (today’s)', async () => {
+  test('with no updateChecked, a newer write is kept too: the restore is conditioned on what was written', async () => {
     const { code, first } = await run(false, theirs);
+    expect(code).toBe('X_DB_SERIALIZATION_FAILURE');
+    expect(first).toMatchObject({ note: 'theirs' });
+  });
+
+  test('with no updateChecked and no other writer, the moved row is restored', async () => {
+    const { code, first, second } = await run(false, () => undefined);
     expect(code).toBe('X_DB_UNIQUE_VIOLATION');
     expect(first).toMatchObject({ note: null });
+    expect(second).toMatchObject({ note: null });
   });
 
   test('with updateChecked and no other writer, the moved row is restored', async () => {

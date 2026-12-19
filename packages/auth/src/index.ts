@@ -329,6 +329,18 @@ export {
 } from './oauth-registry';
 export type { AuthRouteDescriptor, OAuthLoginOptions, OAuthLoginRoutes } from './oauth-route';
 export { oauthLogin } from './oauth-route';
+// OIDC sign-in as wiring: `oauthLogin` over one lazily discovered issuer. The dev/test issuer is
+// `@ultimat3/auth/oidc-dev`, off this barrel: every production role imports this file.
+export type { DiscoveredIssuer, OidcDiscovery, OidcDiscoveryOptions } from './oidc-discovery';
+export { oidcDiscovery } from './oidc-discovery';
+export type {
+  OidcActorContext,
+  OidcAuthSource,
+  OidcLogin,
+  OidcLoginOptions,
+  OidcToActor,
+} from './oidc-login';
+export { oidcLogin } from './oidc-login';
 // Passkeys (WebAuthn): sign-in and digest-bound step-up. The browser half is `@ultimat3/auth/client`.
 export type {
   PasskeyPolicy,

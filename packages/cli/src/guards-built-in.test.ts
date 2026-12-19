@@ -173,6 +173,81 @@ describe('unit · guards/shipped.json — one row per shipped guard', () => {
     );
   });
 
+  test('an allow row drops the findings inside its glob, counted and never listed', async () => {
+    const other = {
+      'apps/web/api/other.ts': "export const pong = () => fetch('https://b.test');\n",
+    };
+    const allowing = (rows: unknown): string =>
+      JSON.stringify({ severity: {}, allow: { 'raw-fetch': rows } });
+    await withApp(
+      {
+        [SHIPPED_GUARD_CONFIG]: allowing([
+          { glob: 'apps/web/api/vendor.ts', why: 'the SDK owns it' },
+        ]),
+        ...FETCH,
+        ...other,
+      },
+      async (root) => {
+        const report = await guardReport(root);
+        expect(report.findings.map((finding) => finding.at)).toEqual(['apps/web/api/other.ts:1']);
+        expect(report.warnings).toEqual([]);
+        expect(report.allowed).toBe(1);
+      },
+    );
+    // `match` narrows a row to the line that holds it: the same glob, one finding excused.
+    await withApp(
+      {
+        [SHIPPED_GUARD_CONFIG]: allowing([
+          { glob: 'apps/web/api/*.ts', why: 'w', match: 'https://b.test' },
+        ]),
+        ...FETCH,
+        ...other,
+      },
+      async (root) => {
+        const report = await guardReport(root);
+        expect(report.findings.map((finding) => finding.at)).toEqual(['apps/web/api/vendor.ts:1']);
+        expect(report.allowed).toBe(1);
+      },
+    );
+  });
+
+  test('an allow row with no why, and one matching no file, are red — and excuse nothing', async () => {
+    const rows = [{ glob: 'apps/gone/**', why: 'moved' }, { glob: 'apps/web/api/vendor.ts' }];
+    await withApp(
+      { [SHIPPED_GUARD_CONFIG]: JSON.stringify({ allow: { 'raw-fetch': rows } }), ...FETCH },
+      async (root) => {
+        const report = await guardReport(root);
+        expect(codes(report.findings)).toEqual([
+          'X_RAW_FETCH',
+          'X_GUARD_ALLOW_INVALID',
+          'X_GUARD_ALLOW_STALE',
+        ]);
+        expect(report.allowed).toBe(0);
+      },
+    );
+  });
+
+  test("an allow row never reaches the app's own guard", async () => {
+    await withApp(
+      {
+        [SHIPPED_GUARD_CONFIG]: JSON.stringify({
+          severity: { 'raw-fetch': 'off' },
+          allow: { 'raw-fetch': [{ glob: 'apps/web/**', why: 'w' }] },
+        }),
+        'guards/app-raw-fetch.ts': OWN_GUARD.replace(
+          "fix: 'x g action a'",
+          "fix: 'x g action a', at: 'apps/web/api/vendor.ts:1'",
+        ),
+        ...FETCH,
+      },
+      async (root) => {
+        const report = await guardReport(root);
+        expect(codes(report.findings)).toEqual(['X_APP_RULE']);
+        expect(report.allowed).toBe(0);
+      },
+    );
+  });
+
   test('the parser: every problem named, every good row kept', () => {
     const parsed = parseShippedConfig(
       JSON.stringify({
@@ -183,7 +258,12 @@ describe('unit · guards/shipped.json — one row per shipped guard', () => {
     expect(parsed.severity).toEqual({ 'raw-fetch': 'off' });
     expect(parsed.problems).toHaveLength(3);
     expect(parseShippedConfig('{').problems).toEqual(['it does not parse as JSON']);
-    expect(parseShippedConfig('{}')).toEqual({ severity: {}, problems: [] });
+    expect(parseShippedConfig('{}')).toEqual({
+      severity: {},
+      allow: {},
+      problems: [],
+      allowProblems: [],
+    });
   });
 
   test('the plan: a copy is vendored, an absent config is legacy, a row is its mode', () => {

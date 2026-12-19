@@ -22,6 +22,7 @@ import {
 } from '@ultimat3/cache';
 import { InProcessTransport } from '@ultimat3/realtime/server';
 import { startCacheTiers } from './runtime-cache';
+import { selectCacheBus } from './runtime-cache-bus';
 
 const url = Bun.env['TEST_REDIS_URL'];
 const hasRedis = typeof url === 'string' && url.length > 0;
@@ -177,5 +178,52 @@ describe.skipIf(!hasRedis)('live · cache invalidation over Redis pub/sub, no NA
       `B's lru to drop the refilled ${KEY} on A's bust`,
       async () => (await b.lru.get(KEY)) === undefined,
     );
+  });
+});
+
+// Two apps sharing one Redis, as a shared cluster runs them: neither busts the other's cache.
+describe.skipIf(!hasRedis)('live · two apps on one Redis', () => {
+  test("a bust published by one app never reaches the other app's subscriber", async () => {
+    const run = crypto.randomUUID().slice(0, 8);
+    const busOf = (app: string) =>
+      selectCacheBus({
+        env: { REDIS_URL: url ?? '' },
+        transport: new InProcessTransport(),
+        app: `${app}-${run}`,
+      });
+    const one = busOf('one');
+    const two = busOf('two');
+    const heardByOne: string[] = [];
+    const heardByTwo: string[] = [];
+    try {
+      const subject = `x.cache.invalidate.${run}`;
+      // Refused until each bus's connection is up — the boot's subscribe loop retries the same way.
+      const subscribed = async (bus: typeof one.bus, into: string[]): Promise<boolean> =>
+        bus
+          .subscribe(subject, (payload) => into.push(payload))
+          .then(
+            () => true,
+            () => false,
+          );
+      await until('app one subscribed', () => subscribed(one.bus, heardByOne));
+      await until('app two subscribed', () => subscribed(two.bus, heardByTwo));
+      await until('both subscribers held by the server', async () => {
+        const counts = (await admin?.send('PUBSUB', ['NUMSUB', subject])) as unknown[];
+        // Each app holds the bare channel for the rollout bridge: two subscribers on it.
+        return counts?.[1] === 2;
+      });
+
+      await one.bus.publish(subject, '["post:1"]');
+      await until('app one hears its own bust', () => heardByOne.length === 1);
+      // A leak would land in the same round trip: give it one more, then judge.
+      await two.bus.publish(subject, '["post:2"]');
+      await until('app two hears its own bust', () => heardByTwo.length === 1);
+
+      expect(heardByOne).toEqual(['["post:1"]']);
+      expect(heardByTwo).toEqual(['["post:2"]']);
+    } finally {
+      await one.release();
+      await two.release();
+    }
   });
 });

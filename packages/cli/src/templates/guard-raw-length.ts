@@ -13,7 +13,7 @@ const CODE = guardCode(NAME);
 const source =
   (): string => `// raw-length: every length in this app comes off the scale, so a layout holds at 200% text zoom.
 // \`x verify\` discovers every file in \`guards/\` and runs its \`guard\` inside the \`boundaries\`
-// step — nothing registers this file, so nothing can forget to. Delete it to drop the rule.
+// step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // A DEFINITION is not a use: \`$gutter: 12px\`, a map entry and a parameter default name a value in
 // one place, which is what a token is, and are never reported. What is reported is a px literal
