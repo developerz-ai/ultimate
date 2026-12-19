@@ -207,7 +207,8 @@ describe('stylesFor', () => {
     });
 
     test('a claim made AFTER the sheet registered moves it, and moves the revision with it', () => {
-      const LATE_DIR = '/srv/demo/node_modules/@acme/back-office/src';
+      // Claims live for the process (`claimStylesheets`), so a rerun (`--rerun-each`) needs its own.
+      const LATE_DIR = `/srv/demo/node_modules/@acme/back-office-${crypto.randomUUID()}/src`;
       loadStylesheet(`${LATE_DIR}/board.module.scss`, '.board{color:teal}');
       expect(stylesFor('site')).toContain('color:teal');
       const before = stylesheetsRevision();

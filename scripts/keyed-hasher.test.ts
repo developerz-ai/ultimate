@@ -6,7 +6,6 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { collectGuardedFiles } from './async-context-guard';
 import {
   HMAC_SEAM,
-  KEYED_HASHER_EXEMPT,
   keyedHasherFinding,
   keyedHasherFindings,
   keyedHasherResult,
@@ -17,6 +16,9 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const AT = 'packages/auth/src/signing.ts';
+// A stand-in bug pin: the real table is empty since Bun 1.5 fixed the last one.
+const PIN = 'packages/core/src/pin.test.ts';
+const PINNED = { [PIN]: 'a stand-in Bun bug pin' };
 const calls = (source: string, path = AT): readonly string[] =>
   keyedHashers(path, source).map((site) => site.call);
 
@@ -59,24 +61,24 @@ describe('what it leaves alone', () => {
     expect(calls(["const t = `new Bun.CryptoHasher('sha256', $", '{k})`;'].join(''))).toEqual([]);
   });
 
-  test('the seam and the exempt bug pin, and nothing else', () => {
+  test('the seam and an exempt bug pin, and nothing else', () => {
     const keyed = "new Bun.CryptoHasher('sha256', key);";
     const files = [
       { path: HMAC_SEAM, source: keyed },
-      ...Object.keys(KEYED_HASHER_EXEMPT).map((path) => ({ path, source: keyed })),
+      { path: PIN, source: keyed },
     ];
-    expect(keyedHasherResult(files).findings).toEqual([]);
-    const other = keyedHasherResult([
-      ...files,
-      { path: 'packages/core/src/x.test.ts', source: keyed },
-    ]);
+    expect(keyedHasherResult(files, PINNED).findings).toEqual([]);
+    const other = keyedHasherResult(
+      [...files, { path: 'packages/core/src/x.test.ts', source: keyed }],
+      PINNED,
+    );
     expect(other.findings?.map((finding) => finding.code)).toEqual(['X_KEYED_HASHER']);
   });
 });
 
 describe('the exemption', () => {
   test('a row whose file was not scanned is its own finding', () => {
-    const result = keyedHasherResult([{ path: AT, source: 'export const a = 1;' }]);
+    const result = keyedHasherResult([{ path: AT, source: 'export const a = 1;' }], PINNED);
     expect(result.ok).toBe(false);
     expect(result.findings?.map((finding) => finding.code)).toEqual([
       'X_KEYED_HASHER_EXEMPT_STALE',
@@ -85,11 +87,7 @@ describe('the exemption', () => {
   });
 
   test('a row whose file holds no keyed hasher excuses nothing, and says so', () => {
-    const files = Object.keys(KEYED_HASHER_EXEMPT).map((path) => ({
-      path,
-      source: 'const a = 1;',
-    }));
-    const result = keyedHasherResult(files);
+    const result = keyedHasherResult([{ path: PIN, source: 'const a = 1;' }], PINNED);
     expect(result.findings?.map((finding) => finding.code)).toEqual([
       'X_KEYED_HASHER_EXEMPT_STALE',
     ]);
@@ -98,7 +96,7 @@ describe('the exemption', () => {
 });
 
 describe('the real tree', () => {
-  test('every HMAC goes through hmac(), and the bug pin really holds a raw keyed hasher', async () => {
+  test('every HMAC goes through hmac(), and every bug pin really holds a raw keyed hasher', async () => {
     const files = await collectGuardedFiles(repoRoot());
     expect(keyedHasherResult(files).findings).toEqual([]);
     // The same answer through the host check `scripts/verify.ts` puts on the `boundaries` step.

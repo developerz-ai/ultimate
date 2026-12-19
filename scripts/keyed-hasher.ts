@@ -16,8 +16,9 @@
 // WHAT IT CANNOT SEE, honestly: the constructor stored in a variable and `new`ed off that
 // (`const H = Bun.CryptoHasher; new H(alg, key)`), and any runtime resolution. A floor.
 //
-// `KEYED_HASHER_EXEMPT` is the Bun-bug pin, which must reach for the raw hasher to prove the bug
-// still exists; a row whose file was not scanned, or holds no keyed hasher, is its own finding.
+// `KEYED_HASHER_EXEMPT` names a Bun-bug pin that must reach for the raw hasher to prove a bug
+// still exists (empty since Bun 1.5 fixed the last one); a row whose file was not scanned, or
+// holds no keyed hasher, is its own finding.
 //
 //   bun run keyed-hasher  ·  bun run scripts/keyed-hasher.ts [--json]
 
@@ -37,10 +38,7 @@ const SCRIPT = 'keyed-hasher';
 export const HMAC_SEAM = 'packages/core/src/hmac.ts';
 
 /** Files that must hold a raw keyed hasher, each with the reason. Never a convenience row. */
-export const KEYED_HASHER_EXEMPT = Object.freeze<Record<string, string>>({
-  'packages/core/src/hmac.test.ts':
-    'the Bun 1.4.4 bug pin: asserts the raw keyed hasher still throws after a failed EC import',
-});
+export const KEYED_HASHER_EXEMPT = Object.freeze<Record<string, string>>({});
 
 export interface KeyedHasherSite {
   readonly file: string;
@@ -88,21 +86,24 @@ export function keyedHasherFinding(site: KeyedHasherSite): Finding {
   };
 }
 
-export function keyedHasherResult(files: readonly SourceFile[]): ScriptResult {
+export function keyedHasherResult(
+  files: readonly SourceFile[],
+  exempt: Readonly<Record<string, string>> = KEYED_HASHER_EXEMPT,
+): ScriptResult {
   const findings: Finding[] = [];
   const exemptHits = new Map<string, number>();
   let sites = 0;
   for (const file of files) {
     if (file.path === HMAC_SEAM) continue;
     const found = keyedHashers(file.path, file.source, file);
-    if (Object.hasOwn(KEYED_HASHER_EXEMPT, file.path)) {
+    if (Object.hasOwn(exempt, file.path)) {
       exemptHits.set(file.path, found.length);
       continue;
     }
     sites += found.length;
     findings.push(...found.map(keyedHasherFinding));
   }
-  for (const path of Object.keys(KEYED_HASHER_EXEMPT)) {
+  for (const path of Object.keys(exempt)) {
     const hits = exemptHits.get(path);
     if (hits !== undefined && hits > 0) continue;
     findings.unshift({

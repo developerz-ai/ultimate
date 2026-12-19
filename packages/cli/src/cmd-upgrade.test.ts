@@ -109,7 +109,8 @@ describe('unit · x upgrade, the walk', () => {
       `'${REQUIRED_BUN}'`,
     );
     const docker = await Bun.file(join(dir, 'docker/Dockerfile')).text();
-    expect(docker).toContain('oven/bun:1.4-alpine AS deps');
+    const series = REQUIRED_BUN.split('.').slice(0, 2).join('.');
+    expect(docker).toContain(`oven/bun:${series}-alpine AS deps`);
     expect(docker).toContain('@sha256:d888c0 AS runtime');
     expect(output.data?.bun.from).toBe('>=1.3.0');
     expect(output.data?.bun.to).toBe(`>=${REQUIRED_BUN}`);

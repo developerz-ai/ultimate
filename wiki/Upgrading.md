@@ -92,6 +92,20 @@ moves with CI's (`scripts/bun-pin.test.ts`). The framework drops three 1.4.x wor
 | 2 | pin every `@ultimat3/*` to the one new version, `bun install` | nothing yet — a mixed install is untested | — |
 | 3 | delete a `releasePluginsAfterIsolatedFile()` call from your test preload, if you copied one: it is a no-op now and leaves in a later major | nothing — it installs no hook | — |
 | 4 | `x verify` — a route or island over its budget by a few bytes moved with 1.5.0's bundler, not your code: re-measure and raise it by the measured amount, the reason in the same diff | green, or a finding whose `fix:` is the edit | — |
+| 5 | read what Bun 1.5.0 itself changed under your code, below: none is Ultimate's, each was met in an app moving to 1.5.0 | a red test or a different string, named below | — |
+
+### What Bun 1.5.0 changes under an app
+
+`As of 2026-12`, measured while moving apps to 1.5.0. Bun's, not Ultimate's: no codemod moves them.
+
+| Change | What you see | Fix |
+|---|---|---|
+| a process whose top-level `await` never settles EXITS (code 13, `Warning: Detected unsettled top-level await`) instead of idling | a child script that holds a lock or a port with `await new Promise(() => {})` dies at once | keep it alive with a handle: `setInterval(() => {}, 1 << 30)` before the await |
+| `spawnSync(...).exitCode` is typed `number \| null` (`@types/bun` 1.5.0) | a typecheck error where you compare it to a number | read `null` as a failure: `(exitCode ?? 1) === 0` |
+| `bun build` defaults to a production build | a dev bundle loses its dev-only checks | `--development` where you build for dev |
+| `bun test` sets `import.meta.env` (`DEV`, `MODE: 'test'`) | code that branches on it takes a different path under test | branch on your own env value |
+| fake timers: `advanceTimersByTime` no longer drains microtasks, and `Date.now` is faked | a test that awaited a timer's promise inside the advance hangs or reads a moved clock | `await` between advances; read time through your `Clock` |
+| ICU data: es-CO abbreviates September `sep` (was `sept`) | a snapshot of a formatted date changes | update the expected string |
 
 ### Entry by entry
 
