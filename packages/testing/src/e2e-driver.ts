@@ -98,7 +98,9 @@ export function e2eRunner(options: E2eDriverOptions): E2eRunner {
     async run(body, a11y) {
       // Through `withFailureContext`, as `fixtureTest` is: the failing test carries the app's log.
       try {
-        const current = startA11yRun(options.page, checkAllow(a11y), reported);
+        // The driver's call budget bounds the audit's settle wait too: `installE2eDriver({ timeoutMs })`
+        // is the one knob `X_CDP_TIMEOUT`'s fix names, so it must reach every wait it advises on.
+        const current = startA11yRun(options.page, checkAllow(a11y), reported, options.timeoutMs);
         audit = current;
         // The console a test reads begins with the test: a tab shared by the suite carries the last one's.
         await markConsoleStart(page);

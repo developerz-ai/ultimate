@@ -9,6 +9,8 @@ import { get } from 'node:http';
 // why: Bun exposes no path API — the CLI's bin is joined onto its package directory.
 import { dirname, join } from 'node:path';
 import { assert, DRAIN_DEADLINE_DEFAULT_MS, READINESS_GRACE_DEFAULT_MS } from '@ultimat3/core';
+import type { AppProcess } from './e2e-app-process';
+import { SUPERVISOR_REPLY_MS, startAppSupervisor } from './e2e-app-process';
 import { E2eAppFailedError } from './e2e-errors';
 import { bindFreePorts, isPortClash } from './free-port-bind';
 
@@ -60,11 +62,12 @@ const TERM_GRACE_MS = READINESS_GRACE_DEFAULT_MS + DRAIN_DEADLINE_DEFAULT_MS;
 const KILL_GRACE_MS = 5_000;
 
 /**
- * The longest `stop()` is DESIGNED to take: the drain, then the kill. THE deadline a hook that
+ * The longest `stop()` is DESIGNED to take: the drain, the kill, then the supervisor's two replies
+ * (the end's, and its own exit). THE deadline a hook that
  * stops an e2e app derives from — unbounded, a wedged app held the hook until Bun killed it, and
  * the browser close behind it in the same hook never ran.
  */
-export const E2E_APP_STOP_MS = TERM_GRACE_MS + KILL_GRACE_MS;
+export const E2E_APP_STOP_MS = TERM_GRACE_MS + KILL_GRACE_MS + 2 * SUPERVISOR_REPLY_MS;
 
 export interface SpawnedE2eApp {
   /** `http://localhost:<port>`, no trailing slash. */
@@ -118,6 +121,13 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
   // Whether the last refusal was the app meeting a port another process took after it was handed
   // out: read off the FULL tail, since the refusal's own cause carries a bounded copy of it.
   let clashed = false;
+  // Every app process — the first, a clash's retry, each deploy's — is the supervisor's child, never
+  // this process's: `bun test` kills its own children at any test's timeout, and a deploy's app
+  // spawned inside a test died there, refusing every later test's request (`e2e-app-supervisor.ts`).
+  const supervisor = startAppSupervisor();
+  // Drained from the start and kept bounded: an app's log is unbounded, and a pipe nobody reads
+  // fills its buffer and blocks the child on its next write — an app that "never got ready".
+  const tail = drainTail(...supervisor.output);
   // A PAIR: `x dev` binds its sync node on `port + 1`, and a held neighbour exited the app at boot.
   // Its own scrape port too: every role opens one, the default is a fixed 9090, and a second app —
   // or a developer's `x dev` — already holding it is an app that dies at boot with X_PORT_IN_USE.
@@ -125,66 +135,63 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
   // the bind is an app that exits at boot, and `bindFreePorts` boots it again on fresh ports.
   const booted = await bindFreePorts(
     async ([port = 0, metricsPort = 0]) => {
+      tail.reset();
       clashed = false;
       const base = `http://localhost:${String(port)}`;
       const command =
         bin === undefined
           ? ['bun', 'apps/web/server.ts']
           : ['bun', bin, 'dev', '--port', String(port)];
-      const spawnApp = (extra: Readonly<Record<string, string>>) =>
-        Bun.spawn(command, {
-          cwd: options.root,
-          env: {
-            ...inherited(),
-            ...options.env,
-            METRICS_PORT: String(metricsPort),
-            // The origin the app is actually reachable at. A page that renders a typed client builds
-            // its absolute URLs from it, and without it `/feed` answered 500 with X_ENV_MISSING APP_URL.
-            APP_URL: base,
-            ...(options.mode === 'serve' ? { ROLE: 'web', PORT: String(port) } : {}),
-            ...extra,
-          },
-          stdout: 'pipe',
-          stderr: 'pipe',
+      const spawnApp = (extra: Readonly<Record<string, string>>): AppProcess =>
+        supervisor.spawn(command, options.root, {
+          ...inherited(),
+          ...options.env,
+          METRICS_PORT: String(metricsPort),
+          // The origin the app is actually reachable at. A page that renders a typed client builds
+          // its absolute URLs from it, and without it `/feed` answered 500 with X_ENV_MISSING APP_URL.
+          APP_URL: base,
+          ...(options.mode === 'serve' ? { ROLE: 'web', PORT: String(port) } : {}),
+          ...extra,
         });
       // On the monotonic clock: counted in polls, every probe an app wedged mid-boot held for its
       // whole `READY_PROBE_MS` stretched a 90 s deadline to 450 s, past any hook derived from it.
-      const ready = async (
-        child: ReturnType<typeof spawnApp>,
-        tail: () => string,
-      ): Promise<void> => {
+      const ready = async (child: AppProcess): Promise<void> => {
         const until = performance.now() + deadline;
         while (performance.now() < until) {
           if (child.exitCode !== null) break;
           if (await answersOk(`${base}/readyz`)) return;
           await Bun.sleep(POLL_MS);
         }
-        await end(child, termGraceMs);
-        const output = tail();
+        await child.end(termGraceMs, KILL_GRACE_MS);
+        // A spawn the OS refused printed nothing: its reason is the supervisor's report.
+        const output = [tail.read(), child.failure()]
+          .filter((part) => part !== undefined)
+          .join('\n');
         clashed = isPortClash(output);
         throw refuse(`${command.join(' ')} never answered ${base}/readyz`, output);
       };
       const child = spawnApp({});
-      // Drained from the start and kept bounded: an app's log is unbounded, and a pipe nobody reads
-      // fills its buffer and blocks the child on its next write — an app that "never got ready".
-      const tail = drainTail(child.stdout, child.stderr);
-      await ready(child, tail);
-      return { base, spawnApp, ready, child, tail };
+      await ready(child);
+      return { base, spawnApp, ready, child };
     },
     { count: 2, pair: true, clashed: () => clashed },
-  );
+  ).catch(async (error: unknown) => {
+    await supervisor.close();
+    throw error;
+  });
 
   const { base, spawnApp, ready } = booted;
-  let { child, tail } = booted;
+  let { child } = booted;
   let stopped = false;
   const stop = async (): Promise<void> => {
     if (stopped) return;
     stopped = true;
-    await end(child, termGraceMs);
+    await child.end(termGraceMs, KILL_GRACE_MS);
+    await supervisor.close();
   };
   return {
     base,
-    log: () => tail(),
+    log: () => tail.read(),
     stop,
     async restart(next: Readonly<Record<string, string>> = {}): Promise<void> {
       // `stop()` is final. A child respawned here would be one no later `stop()` kills — the flag
@@ -197,34 +204,24 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
       // The same port and the same state directory — a deploy, not a second app: a tab already
       // open on `base` sees the new build on its next request, and the data it wrote is still there.
       // A deploy cannot move: the port is the one this app held a moment ago, never a fresh ask.
-      await end(child, termGraceMs);
+      await child.end(termGraceMs, KILL_GRACE_MS);
+      tail.reset();
       child = spawnApp(next);
-      tail = drainTail(child.stdout, child.stderr);
-      await ready(child, tail);
+      await ready(child);
     },
   };
 }
 
-const within = (ms: number, work: Promise<unknown>): Promise<unknown> =>
-  Promise.race([work, Bun.sleep(ms)]);
-
-/** SIGTERM, the grace, then SIGKILL: bounded at `termGraceMs + KILL_GRACE_MS`, never forever. */
-async function end(child: Bun.Subprocess, termGraceMs: number): Promise<void> {
-  child.kill();
-  const exited =
-    (await within(
-      termGraceMs,
-      child.exited.then(() => true),
-    )) === true;
-  if (exited) return;
-  child.kill('SIGKILL');
-  await within(KILL_GRACE_MS, child.exited);
-}
-
 const TAIL_CHARS = 16_000;
 
-/** Read both streams to their end in the background; answer the last `TAIL_CHARS` of either. */
-function drainTail(...streams: readonly ReadableStream<Uint8Array>[]): () => string {
+/**
+ * Read both streams to their end in the background; answer the last `TAIL_CHARS` of either since
+ * the last `reset()` — the streams outlive each app, and `log()` is the CURRENT one's.
+ */
+function drainTail(...streams: readonly ReadableStream<Uint8Array>[]): {
+  read(): string;
+  reset(): void;
+} {
   let text = '';
   for (const stream of streams) {
     void (async () => {
@@ -234,7 +231,12 @@ function drainTail(...streams: readonly ReadableStream<Uint8Array>[]): () => str
       }
     })().catch(() => undefined);
   }
-  return () => text;
+  return {
+    read: () => text,
+    reset: () => {
+      text = '';
+    },
+  };
 }
 
 /** One GET, answered as "2xx or not" — never a throw, and never through the sealed `fetch`. */

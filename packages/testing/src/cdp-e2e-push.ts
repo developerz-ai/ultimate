@@ -32,7 +32,7 @@ export interface DeliverPushOptions {
   /**
    * A tab of the profile the worker is registered in: a tab of `newBrowserContext(session)` reaches
    * that context's workers. A tab of another browser is `X_TEST_FIXTURE_UNAVAILABLE`. Default:
-   * the first open tab, the session's first profile.
+   * the first open tab of the session's default profile — the file's own in an e2e run.
    */
   readonly tab?: E2eTab | undefined;
   /**

@@ -1,118 +1,19 @@
 // One e2e run over doubles: the app and the browser are fakes, Bun's hooks are captured, and what
 // is asserted is the run's own contract — the page it installs follows the CURRENT browser, a
 // deploy or a hung browser is relaunched before the next test, and everything is released after.
+// Per-file contexts and deploys at a file boundary: `e2e-run-deploy.test.ts`.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { LAUNCHED_CLOSE_MS } from '@ultimat3/scraping/cdp';
-import type { E2eBrowser } from './cdp-browser';
 import { E2E_BROWSER_OPEN_MS } from './cdp-browser';
-import type { E2eApp } from './e2e-app';
-import { e2eApp, e2eBaseUrl, e2eBrowser } from './e2e-browser-handle';
-import type { E2eDriverOptions } from './e2e-driver';
+import { e2eApp, e2eBaseUrl } from './e2e-browser-handle';
 import { e2ePage } from './e2e-page';
 import { consoleMessages, markConsoleStart, pressKey, setViewport } from './e2e-page-input';
 import { startE2eRun } from './e2e-run';
+import { clearPublishedRun, fakeBrowser, harness, sessionOf } from './e2e-run-fixture';
 import { E2E_APP_STOP_MS } from './e2e-spawn';
 import { withFailureContext } from './failure-context';
 
-afterEach(() => {
-  Reflect.deleteProperty(globalThis, Symbol.for('ultimate.e2e.run'));
-});
-
-/** A browser whose page records every call and answers `evaluate` with `answer`. */
-function fakeBrowser(
-  name: string,
-  answer: () => Promise<unknown> = async () => 1,
-  extra: Record<string, unknown> = {},
-) {
-  const calls: string[] = [];
-  let closed = 0;
-  const page = {
-    url: () => `${name}:url`,
-    goto: async (url: string) => {
-      calls.push(`goto ${url}`);
-    },
-    evaluate: (expression: string) => {
-      calls.push(`evaluate ${expression}`);
-      return answer();
-    },
-    click: async (selector: string) => {
-      calls.push(`click ${selector}`);
-    },
-    offline: async (enabled: boolean) => {
-      calls.push(`offline ${String(enabled)}`);
-    },
-    ...extra,
-  };
-  const browser = {
-    page,
-    session: {},
-    // Counted only once the reap has FINISHED: a run that starts a close and moves on leaves a
-    // Chrome beside the next launch, and reads here as never closed.
-    close: async () => {
-      // A macrotask first: a run that started the close without awaiting it reads zero here.
-      await new Promise((reap) => setTimeout(reap, 0));
-      closed += 1;
-    },
-  } as unknown as E2eBrowser;
-  return { browser, calls, closedCount: () => closed };
-}
-
-function harness(browsers: ReturnType<typeof fakeBrowser>[]) {
-  const restarts: (Readonly<Record<string, string>> | undefined)[] = [];
-  let stopped = 0;
-  const app: E2eApp = {
-    base: 'http://localhost:4000',
-    stateDir: '/tmp/state',
-    log: () => 'GET /feed 500 X_LIVE_QUERY_UNKNOWN',
-    stop: async () => {
-      stopped += 1;
-    },
-    restart: async (env) => {
-      restarts.push(env);
-    },
-  };
-  const queue = [...browsers];
-  let installed: E2eDriverOptions | undefined;
-  let uninstalled = 0;
-  const hooks: {
-    before?: () => Promise<void>;
-    after?: () => Promise<void>;
-    beforeMs?: number | undefined;
-    afterMs?: number | undefined;
-  } = {};
-  return {
-    app,
-    restarts,
-    stoppedCount: () => stopped,
-    installedOptions: () => installed,
-    uninstalledCount: () => uninstalled,
-    hooks,
-    deps: {
-      app,
-      openBrowser: async () => {
-        const next = queue.shift();
-        if (next === undefined)
-          expect.unreachable('the run opened more browsers than the test gave it');
-        return next.browser;
-      },
-      install: (options: E2eDriverOptions) => {
-        installed = options;
-        return () => {
-          uninstalled += 1;
-        };
-      },
-      beforeEach: (hook: () => Promise<void>, timeoutMs?: number) => {
-        hooks.before = hook;
-        hooks.beforeMs = timeoutMs;
-      },
-      afterAll: (hook: () => Promise<void>, timeoutMs?: number) => {
-        hooks.after = hook;
-        hooks.afterMs = timeoutMs;
-      },
-      probeMs: 20,
-    },
-  };
-}
+afterEach(clearPublishedRun);
 
 describe('unit · one e2e run', () => {
   // Bun's 5 s hook default killed both mid-work: a relaunch's open in flight, later assigned over
@@ -131,8 +32,8 @@ describe('unit · one e2e run', () => {
     const run = harness([first]);
     await startE2eRun(run.deps);
     expect(e2eBaseUrl()).toBe('http://localhost:4000');
-    expect(e2eApp()).toBe(run.app);
-    expect(e2eBrowser()).toBe(first.browser);
+    expect(e2eApp().base).toBe(run.app.base);
+    expect(sessionOf()).toBe(first.browser.session.requests()[0]);
     expect(run.installedOptions()?.baseUrl).toBe('http://localhost:4000');
   });
 
@@ -225,7 +126,7 @@ describe('unit · one e2e run', () => {
     expect(run.restarts[0]?.['BUILD_ID']).toStartWith('e2e-build-1-');
     await run.hooks.before?.();
     expect(first.closedCount()).toBe(1);
-    expect(e2eBrowser()).toBe(second.browser);
+    expect(sessionOf()).toBe(second.browser.session.requests()[0]);
     expect(run.installedOptions()?.page.url()).toBe('second:url');
   });
 
@@ -242,7 +143,7 @@ describe('unit · one e2e run', () => {
     await startE2eRun(second.deps);
     await second.hooks.before?.();
     expect(hung.closedCount()).toBe(1);
-    expect(e2eBrowser()).toBe(fresh.browser);
+    expect(sessionOf()).toBe(fresh.browser.session.requests()[0]);
   });
 
   test('while the run lasts, a failing test carries the app’s log tail; after it, none', async () => {

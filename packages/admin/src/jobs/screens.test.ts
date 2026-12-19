@@ -3,10 +3,15 @@
 // redacted input and its steps, the tasks, the workers and the search. Zero script on any of them.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { ctxOf, runWithContext } from '@ultimat3/core';
 import { resetJobDriver } from '@ultimat3/jobs/adapter';
 import type { AdminApp } from '../admin';
-import { adminRouteMeta, JOBS_REFRESH_SECONDS } from '../route-config';
+import { adminRouteMeta } from '../route-config';
 import { ask, jobsAdmin, type Seeded, seedQueue } from './jobs-fixture';
+import { JobsOverview } from './overview';
+import { overviewData } from './overview-data';
+
+const { renderToHtml } = await import('@ultimat3/render/server');
 
 let admin: AdminApp;
 beforeAll(() => {
@@ -32,24 +37,53 @@ const html = async (path: string): Promise<string> => {
 };
 
 describe('the overview', () => {
-  test('tiles count every state from stats(), and the refresh is declared, not a socket', async () => {
+  test('tiles count every state from stats(), and nothing reloads the page on a timer', async () => {
     const page = await html('/ops/jobs');
     for (const stat of ['ready', 'running', 'delayed', 'suspended', 'dead', 'workers']) {
       expect(page).toContain(`data-stat="${stat}"`);
     }
     expect(page).toMatch(/data-stat="dead"[^>]*>1</);
     expect(page).toMatch(/data-stat="workers"[^>]*>1</);
-    // The refresh is the route's head metadata (#1627), never a tag in the screen's body.
+    // A timed reload the reader cannot stop is axe's `meta-refresh` (WCAG 2.2.1, critical): the
+    // overview offers a Refresh link instead, never a `meta.refresh` in its head.
     expect(page).not.toContain('http-equiv="refresh"');
     const overview = admin.routes.find((route) => route.view === 'jobs');
     if (overview === undefined) return expect.unreachable('the admin mounts a jobs overview');
-    expect(adminRouteMeta(overview)()).toMatchObject({
-      refresh: { seconds: JOBS_REFRESH_SECONDS },
-    });
+    expect(adminRouteMeta(overview)()).not.toHaveProperty('refresh');
     const list = admin.routes.find((route) => route.view === 'list');
     expect(list === undefined ? {} : adminRouteMeta(list)()).not.toHaveProperty('refresh');
     // Each tile is a link to the list it counts.
     expect(page).toContain('href="/ops/jobs/runs?scope=dead"');
+  });
+
+  test('a Refresh link re-reads the same range, beside when the page was read', async () => {
+    const page = await html('/ops/jobs?range=7d');
+    expect(page).toMatch(/<a [^>]*href="\/ops\/jobs\?range=7d"[^>]*>Refresh<\/a>/);
+    expect(page).toContain('Updated at ');
+  });
+
+  test('the "updated at" stamp is read in the zone it is given, not the host’s', async () => {
+    // 03:04:05 UTC is 12:04:05 in Tokyo: the stamp states the reader's zone, never an ambient one.
+    const nowMs = Date.UTC(2026, 0, 2, 3, 4, 5);
+    const data = await overviewData('24h', nowMs);
+    const page = await runWithContext(ctxOf({ locale: 'en', tz: 'Asia/Tokyo' }), () =>
+      renderToHtml(
+        JobsOverview({
+          data,
+          range: '24h',
+          nowMs,
+          locale: 'en',
+          timeZone: 'Asia/Tokyo',
+          hrefs: {
+            state: () => '#',
+            name: () => '#',
+            workers: '#',
+            range: (range) => `/ops/jobs?range=${range}`,
+          },
+        }),
+      ),
+    );
+    expect(page).toMatch(/Updated at 12:04:05\sPM/);
   });
 
   test('the chart stacks done under failed, and the per-name table reads the counters', async () => {

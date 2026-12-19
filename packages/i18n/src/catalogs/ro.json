@@ -258,6 +258,8 @@
       "scoped": "Cozile, workerii și debitul aparțin tuturor organizațiilor, deci sunt vizibile doar operatorului platformei. Joburile organizației tale:",
       "ms": "{ms} ms",
       "seconds": "{seconds} s",
+      "refresh": "Reîmprospătează",
+      "updatedAt": "Actualizat la {time}",
       "tile": {
         "ready": "Pregătite",
         "running": "În execuție",

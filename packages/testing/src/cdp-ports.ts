@@ -20,6 +20,21 @@ export interface SessionPort {
   openTab(browserContextId: string): Promise<E2eTab>;
   /** `deliverPush(session, options)`: one per session, so the registrations it watched are kept. */
   readonly deliverPush: PushDelivery;
+  /**
+   * The profile `newTab()`, `setCookie()`, `grantPermissions` and `deliverPush` default to from now
+   * on: a context id, `undefined` for the browser's first, or a switch still in flight — which
+   * every default waits for, and whose refusal every default answers with (`e2e-file-context.ts`).
+   */
+  useContext(context: string | undefined | Promise<string | undefined>): void;
+  /** The default profile, once a switch in flight has landed. */
+  context(): Promise<string | undefined>;
+  /** `setCookie` into `browserContextId`, past the wait: what a switch seeds its own context with. */
+  setCookieIn(
+    browserContextId: string | undefined,
+    url: string,
+    name: string,
+    value: string,
+  ): Promise<void>;
 }
 
 const tabs = new WeakMap<object, TabPort>();

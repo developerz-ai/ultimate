@@ -1,6 +1,7 @@
-// Every resolution path is sealed, NAMED IMPORT or not: these bindings are taken before
-// `sealNetwork()` patches anything, which is exactly how an app module holds them. `lookup`,
-// every `resolve*`, `reverse`, `lookupService`, `node:dns/promises`, `Bun.dns` and `prefetch`.
+// Every resolution path is sealed, NAMED IMPORT or not: `lookup`, every `resolve*`, `reverse`,
+// `lookupService`, `node:dns/promises`, `Bun.dns` and `prefetch`. In process, under the testing
+// preload, so these bindings are taken AFTER it patched: a binding captured before the patch, as
+// an app module's is, can only be tested in a fresh process — `sealed-dns-late.test.ts`.
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: the seal must cover Bun's node:dns, so the test drives that very module, by every spelling.

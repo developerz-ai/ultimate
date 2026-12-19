@@ -7,6 +7,10 @@
 
 // A green run prints the reporter and nothing else: the process logger's lines go to a sink.
 import './quiet-logs';
+// Second: every resolver wrapped at load. Bun 1.5 snapshots `node:dns`'s ESM exports at the first
+// import, and links a static graph's builtins before any of its modules runs, so no earlier preload
+// and nothing this file imports statically may name `node:dns` (`refuseLateDnsImport`, below).
+import './sealed-dns-patch';
 import { afterAll } from 'bun:test';
 import { captureDeterminism, installDeterminism, restoreCapturedDeterminism } from './determinism';
 import { registerFrameworkFixtures } from './framework-fixtures';
@@ -18,6 +22,7 @@ import { installModuleMockBoundary } from './module-mock-boundary';
 import { installPerTestReset } from './per-test-reset';
 import { installFileTimeouts } from './preload-timeout';
 import { installRegistryLeakGuard } from './registry-leak-guard';
+import { refuseLateDnsImport } from './sealed-dns-patch';
 import { sealNetwork } from './sealed-network';
 import { claimTestStorageRoot, releaseTestStorageRoot } from './storage-test-root';
 import { installTestSealKey } from './test-seal-key';
@@ -136,4 +141,10 @@ if (installAppAssets()) onFileBoundary(() => installAppAssets());
 
 // Opt-out exists for one case: a test that deliberately exercises a real integration in a job the
 // team runs on purpose. It is an env var, not an API, so it cannot be set from inside a test file.
-if (Bun.env['ULTIMATE_TEST_ALLOW_NET'] !== '1') sealNetwork();
+//
+// Sealing first asks whether the resolver patch came too late to reach every `node:dns` import
+// (`X_TEST_DNS_SEAL_LATE`): a seal those bindings bypass resolves real hosts and fails mocked ones.
+if (Bun.env['ULTIMATE_TEST_ALLOW_NET'] !== '1') {
+  await refuseLateDnsImport();
+  sealNetwork();
+}

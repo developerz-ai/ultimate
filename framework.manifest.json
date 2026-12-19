@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "bfb265a94c95b137bec7e7e56e12f97158e4ea0c386daf4266021d430e716bc7",
+  "buildId": "fdb04de1dcad017911e19bc376410d42bfb062c868e28eda39a44b5b88a985e9",
   "tiers": {
     "0": [
       "core",
@@ -6595,6 +6595,11 @@
       "code": "X_TEST_DISCOVERY_UNSEEN",
       "owner": "scripts",
       "at": "scripts/test-discovery.ts"
+    },
+    {
+      "code": "X_TEST_DNS_SEAL_LATE",
+      "owner": "testing",
+      "at": "packages/testing/src/errors.ts"
     },
     {
       "code": "X_TEST_DRIVER_CLIENT_CHANGED",

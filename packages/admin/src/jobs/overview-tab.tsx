@@ -31,13 +31,15 @@ export async function jobsTabHtml(tabPath: string, params: URLSearchParams): Pro
   const runs = admin?.resources.find((resource) => resource.name === JOB_ENTITY.jobs);
   const workers = admin?.resources.find((resource) => resource.name === JOB_ENTITY.workers);
   const json = `${tabPath}?json=1`;
-  const data = await overviewData(range, Date.now());
+  const nowMs = Date.now();
+  const data = await overviewData(range, nowMs);
   // The framework catalog's locale for every label, whatever the app's default is.
   return runWithContext(ctxOf({ locale: 'en', tz: 'UTC' }), () =>
     renderToHtml(
       <JobsOverview
         data={data}
         range={range}
+        nowMs={nowMs}
         locale="en"
         timeZone="UTC"
         hrefs={{
