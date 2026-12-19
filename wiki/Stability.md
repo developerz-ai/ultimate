@@ -60,7 +60,7 @@ window. The next 90-day window is counted from the 32.0.0 release date.
 <!-- generated: compat-table — bun run scripts/compat-table.ts --write -->
 | Runtime | Version | Run by | Status |
 |---|---|---|---|
-| Bun | `1.4.4`, the pin (`.bun-version`) | the gate, every push and pull request (`ci.yml`) | supported |
+| Bun | `1.5.0`, the pin (`.bun-version`) | the gate, every push and pull request (`ci.yml`) | supported |
 | Bun | newest stable | `compat.yml` cell `bun-latest`, weekly | supported |
 | Bun | canary | `compat.yml` cell `bun-canary`, weekly | watched: tested, never promised |
 | Postgres | `17`, the pin (`docker/docker-compose.test.yml`) | the gate, every push and pull request (`ci.yml`) | supported |

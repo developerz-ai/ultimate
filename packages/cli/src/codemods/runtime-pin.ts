@@ -90,10 +90,11 @@ async function migrateManifest(app: CodemodApp, path: string): Promise<CodemodRe
 
 export const codemod: Codemod = {
   id: 'runtime-pin',
-  // The release that ships this codemod. Its rewrite targets the pin 29.0.0's scaffold first wrote,
-  // but a codemod runs only for a hop whose span holds `since` (or a rerun at the target), so a
-  // `since` of 29.0.0 would never reach an app already past it — every app this codemod is for.
-  since: '31.28.0',
+  // The last release that moved the pins it writes: the major that raised the floor to Bun 1.5.0
+  // (first 31.28.0, onto 1.4.4). A codemod runs only for a hop whose span holds `since` (or a rerun
+  // at the target), so a `since` left at the earlier move would never reach an app already past it
+  // — and `x upgrade`'s own floor edit only LISTS a digest-pinned `FROM` (`upgrade-bun-floor.ts`).
+  since: '33.0.0',
   summary: `every Bun pin onto the one x new writes: ${SCAFFOLD_BUN_IMAGE.ref}, bun-version ${REQUIRED_BUN}`,
   async run(app) {
     const results: CodemodResult[] = [];

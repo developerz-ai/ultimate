@@ -80,7 +80,6 @@ export const CODEMODS: readonly Codemod[] = [
   docsShippedGuards,
   formatEditedHook,
   reproGitignore,
-  runtimePin,
   solidFloor,
   vendoredGuards,
   verifyFloorSteps,
@@ -115,4 +114,5 @@ export const CODEMODS: readonly Codemod[] = [
   docsShippedGuardsPromoted,
   guardForkConverge,
   verifyFloorRoadmap,
+  runtimePin,
 ];

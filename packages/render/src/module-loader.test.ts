@@ -9,8 +9,8 @@ import {
   claimStylesheets,
   clearStylesheets,
   installRenderLoader,
-  JSX_FACTORY_SPECIFIER,
   loadStylesheet,
+  RENDER_ENTRY,
   registeredStylesheets,
   setStylesheetRoot,
   stylesFor,
@@ -43,10 +43,11 @@ describe('installRenderLoader', () => {
 
 describe('the JSX prelude resolves from the loader, not from the compiled file', () => {
   /**
-   * The load-bearing case, and it only fails outside the repository: a bare `@ultimat3/render` in
-   * the prelude was resolved from the IMPORTING file, so every `.tsx` compiled anywhere the package
-   * is not installed above it died at link time with `Cannot find module '@ultimat3/render'`. A
-   * fixture under `packages/` cannot see this — the repo's own `node_modules` answers for it.
+   * The load-bearing case, and it only fails outside the repository: the prelude's bare
+   * `@ultimat3/render`, resolved from the IMPORTING file, dies at link time with `Cannot find
+   * module` anywhere the package is not installed above it — the loader's `onResolve` answers it
+   * (a no-op on Bun 1.4.x, oven-sh/bun#40579). A fixture under `packages/` cannot see this: the
+   * repo's own `node_modules` answers for it.
    */
   test('a .tsx OUTSIDE the repository compiles AND evaluates', async () => {
     installRenderLoader();
@@ -95,11 +96,19 @@ describe('the JSX prelude resolves from the loader, not from the compiled file',
     }
   });
 
-  test('the emitted specifier names the same module the package name does', async () => {
-    expect(transformTsx('export const A = () => <p />;')).toContain(JSX_FACTORY_SPECIFIER);
-    const viaSpecifier = (await import(JSX_FACTORY_SPECIFIER)) as { h: unknown };
+  test('the resolved entry names the same module the package name does', async () => {
+    installRenderLoader();
+    expect(RENDER_ENTRY).toBeDefined();
+    const viaEntry = (await import(RENDER_ENTRY ?? '')) as { h: unknown };
     const viaPackageName = (await import('@ultimat3/render')) as { h: unknown };
-    expect(viaSpecifier.h).toBe(viaPackageName.h);
+    expect(viaEntry.h).toBe(viaPackageName.h);
+  });
+
+  // The prelude names no machine's directory: two checkouts compile a `.tsx` to the same bytes.
+  test('the emitted prelude is the bare package name', () => {
+    const out = transformTsx('export const A = () => <p />;');
+    expect(out).toContain('from "@ultimat3/render";');
+    expect(out).not.toContain('file:');
   });
 });
 
@@ -112,7 +121,7 @@ describe('transformTsx', () => {
 
   test('imports the factory it emits, so the module has no free variable', () => {
     expect(transformTsx('export const A = () => <p />;')).toContain(
-      `import { h as __xh, Fragment as __xFragment } from ${JSON.stringify(JSX_FACTORY_SPECIFIER)};`,
+      'import { h as __xh, Fragment as __xFragment } from "@ultimat3/render";',
     );
   });
 

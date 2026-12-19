@@ -13,7 +13,7 @@ import { registerFrameworkFixtures } from './framework-fixtures';
 import './matchers';
 import { installTabA11yAudit } from './e2e-a11y-tabs';
 import { onFileBoundary } from './file-boundary';
-import { ISOLATED_ENV, releasePluginsAfterIsolatedFile } from './isolated-plugins';
+import { ISOLATED_ENV } from './isolated-plugins';
 import { installModuleMockBoundary } from './module-mock-boundary';
 import { installPerTestReset } from './per-test-reset';
 import { installFileTimeouts } from './preload-timeout';
@@ -106,17 +106,6 @@ if (Bun.env[ISOLATED_ENV] !== '1') {
   const { resetLifecycle } = await import('@ultimat3/core');
   onFileBoundary(resetLifecycle);
 }
-
-// Isolated runs only (`x test` says so): Bun keeps every finished file alive while a plugin is
-// registered. See `isolated-plugins.ts`.
-//
-// BEFORE the loader install below, and that order is the fix: registering the release first lets it
-// clear the loader's handler at the first file's boundary, where the module graph it retains is
-// released with it. Installed the other way round, the release still fires but the graph the loader
-// already built is what is held, and every finished file stays resident — measured on Bun 1.4.0,
-// 8 files, 1 -> 8 live global objects (this file's own leak fixture). On Bun 1.4.6+ the call is a
-// no-op: the runtime clears the plugins at the isolation swap itself.
-releasePluginsAfterIsolatedFile();
 
 // Every `.tsx` compiles with the framework's JSX factory from the first file on, in every test
 // process — an app root or any workspace below it. Bun's own compile of a `.tsx` is wrong on every

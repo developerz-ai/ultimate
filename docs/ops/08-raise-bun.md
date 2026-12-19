@@ -4,13 +4,13 @@
 a breaking change that lands on `next`, never on `main`.** `scripts/bun-pin.test.ts` ("every site
 that names a patch names the one CI runs") holds `.bun-version`, CI, the release job, both images,
 `@types/bun` and every `engines.bun` to one patch; [`wiki/Stability.md`](../../wiki/Stability.md)
-moves the floor only in a scheduled major or by the security exception. Precedent: 28.0.0 (1.4.3)
-and 29.0.0 (1.4.4), each `BREAKING — (#1) Bun <patch> is the floor.`
+moves the floor only in a scheduled major or by the security exception. Precedent: 28.0.0 (1.4.3),
+29.0.0 (1.4.4) and 33.0.0 (1.5.0), each `BREAKING — (#1) Bun <patch> is the floor.`
 
-**Rehearsal:** last run for real for 29.0.0 (`chore(toolchain)!: Bun 1.4.4 — every pin site, and
-the floor with them (#917)`). Not re-run in sweep 8a: `As of 2026-11-15` no newer stable exists —
-`npm view bun version` and `gh api repos/oven-sh/bun/releases/latest --jq .tag_name` both answer
-1.4.4 (`bun-v1.4.4`, 2026-10-22), equal to `.bun-version`.
+**Rehearsal:** last run for real for 33.0.0 (Bun 1.5.0, on `next`, `As of 2026-12-19`): every pin
+site, the scaffold's digests, `runtime-pin`'s `since` moved to the release, three 1.4.x
+workarounds retired each with its reverting test, and island bytes re-measured. Before it, 29.0.0
+(`chore(toolchain)!: Bun 1.4.4 — every pin site, and the floor with them (#917)`).
 
 ## 0. Is there one, and which lane
 

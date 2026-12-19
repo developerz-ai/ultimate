@@ -5,16 +5,14 @@
  */
 
 import type { BunPlugin, OnLoadArgs } from 'bun';
-import { JSX_FACTORY_SPECIFIER, transformTsx } from './module-loader';
+import { RENDER_ENTRY, RENDER_PACKAGE, transformTsx } from './module-loader';
 
 /**
- * The PATH the loader's resolved URL names. `Bun.build` does not resolve a `file:` specifier —
- * measured on 1.4.3, `Could not resolve: "file:///…/packages/render/src/index.ts"` — and resolves an
- * absolute path. The bare-name fallback (inside a compiled binary) passes through unchanged.
+ * The PATH the loader resolved. A `Bun.build` never runs the runtime loader's `onResolve`, so the
+ * bundle's prelude names the file itself. The bare name, inside a compiled binary (`RENDER_ENTRY`
+ * is `undefined` there), resolves from the file as it always did.
  */
-const BUILD_FACTORY_SPECIFIER = JSX_FACTORY_SPECIFIER.startsWith('file:')
-  ? Bun.fileURLToPath(JSX_FACTORY_SPECIFIER)
-  : JSX_FACTORY_SPECIFIER;
+const BUILD_FACTORY_SPECIFIER = RENDER_ENTRY ?? RENDER_PACKAGE;
 
 /**
  * Without it a bundle compiles each `.tsx` with Bun's own transform, which no Bun gets right

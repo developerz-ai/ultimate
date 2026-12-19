@@ -1,7 +1,8 @@
 // A realtime island builds whatever directory names its install has. Bun's isolated store spells a
 // `file:` dependency `node_modules/.bun/@ultimat3+realtime@file+..+..+<dir>/…` — the layout CI's
-// scaffold-smoke installs (`scripts/scaffold-smoke-overrides.ts`) — and `Bun.build` refused every
-// path the island plugins handed back from there (`island-plugin-path.ts`).
+// scaffold-smoke installs (`scripts/scaffold-smoke-overrides.ts`) — and Bun 1.4.4's `Bun.build`
+// refused every path the island plugins handed back from there (`must be absolute when the namespace
+// is "file"`). Bun 1.5.0, the floor, takes them as they are, and this build holds it to that.
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no recursive copy or delete, temp directory, realpath or symlink API.

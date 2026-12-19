@@ -34,9 +34,10 @@
 //
 // TWO THINGS THE OLD SPLIT OWNED AND BUN NOW OWNS. `--parallel` implies `--isolate`, so the
 // per-FILE module registry that made an arbitrary partition safe at all is unchanged. Isolation is
-// not per-file MEMORY, though: on Bun 1.4.0 a finished file's global object is never freed while
-// any `Bun.plugin` handler is registered, so every child gets `ULTIMATE_TEST_ISOLATED=1` and
-// `@ultimat3/testing`'s preload clears the plugins after each file (`isolated-plugins.ts`). And the
+// not per-file memory by itself: through Bun 1.4.5 a finished file's global object was never freed
+// while any `Bun.plugin` handler was registered (1.5.0, the floor, frees it). Every child gets
+// `ULTIMATE_TEST_ISOLATED=1`, so `@ultimat3/testing`'s preload skips the per-file resets a fresh
+// registry already gives (`isolated-plugins.ts`). And the
 // per-WORKER database survives untouched: `@ultimat3/testing`'s `workerId` already read
 // `BUN_TEST_WORKER_ID` as its second key, which is exactly what Bun sets, 1..N, one per real
 // process (probed on 1.4.0).

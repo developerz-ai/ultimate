@@ -26,38 +26,32 @@ import { surfaceUnder } from './surfaces';
 const JSX_FACTORY = '__xh';
 const JSX_FRAGMENT = '__xFragment';
 
-const RENDER_PACKAGE = '@ultimat3/render';
+export const RENDER_PACKAGE = '@ultimat3/render';
 
 /**
- * The specifier the prelude imports, resolved ONCE in the LOADER's frame — never the compiled
- * file's. It was the bare package name, resolved from the IMPORTING file, and the plugin is
- * process-wide the moment anything imports `@ultimat3/render/server`: so every `.tsx` compiled
- * somewhere the package is not installed above it — a `mkdtemp` fixture, a scaffolded app under
- * test, anything outside this repository — died at link time with `Cannot find module`.
+ * The file the prelude's `@ultimat3/render` names, resolved ONCE in the LOADER's frame — never the
+ * compiled file's. Resolved from the IMPORTING file, the bare name died at link time with `Cannot
+ * find module` in every `.tsx` compiled somewhere the package is not installed above it — a
+ * `mkdtemp` fixture, a scaffolded app under test, anything outside this repository — because the
+ * plugin is process-wide the moment anything imports `@ultimat3/render/server`.
  *
- * The loader's frame is also the only CORRECT one, which is what makes this a resolution and not a
- * workaround: the prelude names the factory whose nodes THIS package's renderer and brand checks
- * (`isJsxNode`, `isIslandNode`) read back, so it has to be this instance rather than whichever copy
- * happens to sit above the file being compiled. Measured: the resolved URL and the package name
- * answer the same module object in the workspace, so nothing that resolved before resolves twice.
+ * The loader's frame is also the only CORRECT one: the prelude names the factory whose nodes THIS
+ * package's renderer and brand checks (`isJsxNode`, `isIslandNode`) read back, so it has to be
+ * this instance rather than whichever copy happens to sit above the file being compiled. The
+ * loader's `onResolve` hands every bare `@ultimat3/render` this path, so the emitted text is the
+ * bare name and a compiled module's bytes name no machine's directory. Through Bun 1.4.x a
+ * runtime `Bun.plugin` ignored `onResolve`, and the prelude carried the resolved URL instead
+ * (https://github.com/oven-sh/bun/issues/40579, fixed in 1.5.0, the floor).
  *
- * Why the emitted TEXT changes rather than the plugin, measured on Bun 1.4.0: a runtime
- * `Bun.plugin` ignores `onResolve` outright — the callback never fires, from module scope or from
- * a `--preload`, and a virtual namespace never resolves — and ignores `resolveDir` on an `onLoad`
- * result. Neither seam can carry the resolution, so the specifier must. Revisit if Bun wires
- * either: an `onResolve` hook would leave every compiled module byte-identical. Upstream:
- * https://github.com/oven-sh/bun/issues/40579.
- *
- * The fallback is the status quo, for the one frame that cannot answer: inside a
- * `bun build --compile` binary `import.meta.url` is `file:///$bunfs/root/<name>` and
- * `import.meta.resolve` throws `Cannot find package`. There the prelude emits the bare name again
- * and resolves from the file — exactly what every build did before this constant existed.
+ * `undefined` in the one frame that cannot answer: inside a `bun build --compile` binary
+ * `import.meta.url` is `file:///$bunfs/root/<name>` and `import.meta.resolve` throws `Cannot find
+ * package`. There the hook declines and the bare name resolves from the file.
  */
-export const JSX_FACTORY_SPECIFIER = ((): string => {
+export const RENDER_ENTRY = ((): string | undefined => {
   try {
-    return import.meta.resolve(RENDER_PACKAGE);
+    return Bun.fileURLToPath(import.meta.resolve(RENDER_PACKAGE));
   } catch {
-    return RENDER_PACKAGE;
+    return undefined;
   }
 })();
 
@@ -251,10 +245,11 @@ export function stylesheetOrder(a: Stylesheet, b: Stylesheet): number {
  * `.tsx` source → JS calling the server factory. Exported so the transform is testable as a pure
  * function: the plugin below is the six lines of glue that hand it a file.
  *
- * `factory` is the specifier the prelude imports `h` from: the runtime loader's resolved URL by
- * default, and the PATH that URL names for a bundler (`tsx-build-plugin.ts` says why).
+ * `factory` is the specifier the prelude imports `h` from: the bare package name by default, which
+ * the runtime loader's `onResolve` answers with `RENDER_ENTRY`, and that PATH for a bundler, which
+ * never sees the runtime hook (`tsx-build-plugin.ts`).
  */
-export function transformTsx(source: string, factory: string = JSX_FACTORY_SPECIFIER): string {
+export function transformTsx(source: string, factory: string = RENDER_PACKAGE): string {
   // No newline between: the prelude shares line 1 with the file's own first line, so every stack
   // trace and every reported error still points at the line the author wrote.
   return jsxPrelude(factory) + transpiler.transformSync(source);
@@ -313,6 +308,12 @@ export function installRenderLoader(): void {
   Bun.plugin({
     name: 'ultimate-render',
     setup(build): void {
+      // Every bare `@ultimat3/render` in the process, the prelude's included, is THIS instance.
+      // Declined where the loader's frame cannot resolve (`RENDER_ENTRY`): Bun's own resolution.
+      build.onResolve({ filter: /^@ultimat3\/render$/ }, () =>
+        RENDER_ENTRY === undefined ? undefined : { path: RENDER_ENTRY },
+      );
+
       // The query is admitted and then stripped. `x dev` re-imports an edited route module as
       // `<path>?x-reload=<hash>` — the only cache key Bun honours — and Bun hands this hook the
       // specifier QUERY INCLUDED. Anchored on `.tsx$` the filter let that import fall through to

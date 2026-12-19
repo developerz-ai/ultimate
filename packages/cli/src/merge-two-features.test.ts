@@ -31,7 +31,7 @@ const run = (argv: readonly string[]): { code: number; out: string } => {
     stderr: 'pipe',
     timeout: 60_000,
   });
-  return { code: done.exitCode, out: `${done.stdout.toString()}${done.stderr.toString()}` };
+  return { code: done.exitCode ?? -1, out: `${done.stdout.toString()}${done.stderr.toString()}` };
 };
 const must = (argv: readonly string[]): string => {
   const { code, out } = run(argv);

@@ -455,10 +455,10 @@ describe('the image prebuilds what a web pod would otherwise build at every boot
 // process as a uid of its own: two numbers for one user, and the chart's was distroless'
 // `nonroot` (65532) on an alpine image that has no such user — a pod that cannot write the one
 // directory the image prepared for it. `BASE_IMAGE_UIDS` is what `docker run --rm --entrypoint id
-// <image> bun` printed for the series the scaffold pins (2026-10-06): a new base image is a new
-// row, measured, never a guess.
+// <image> bun` printed for the series the scaffold pins (2026-12-19; 1.4's was 1000 too): a new
+// base image is a new row, measured, never a guess.
 describe('unit · the image and the chart run the process as one uid', () => {
-  const BASE_IMAGE_UIDS: Readonly<Record<string, number>> = { 'oven/bun:1.4-alpine': 1000 };
+  const BASE_IMAGE_UIDS: Readonly<Record<string, number>> = { 'oven/bun:1.5-alpine': 1000 };
 
   const runtime = (): { readonly user: string; readonly chown: string; readonly base: string } => {
     const dockerfile = fileAt('docker/Dockerfile');

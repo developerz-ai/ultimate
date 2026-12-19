@@ -40,7 +40,7 @@ function runFix(
   });
   const out = shell.stdout.toString();
   const sql = out.split('\n').filter((line) => line.startsWith('alter role '));
-  return { stdout: out, stderr: shell.stderr.toString(), exitCode: shell.exitCode, sql };
+  return { stdout: out, stderr: shell.stderr.toString(), exitCode: shell.exitCode ?? -1, sql };
 }
 
 describe.skipIf(!hasPooler)('live · a transaction pooler in its stock config', () => {

@@ -361,5 +361,7 @@
  * raised 1836 → 1837, measured 1837 (2026-12-18): the one on `SERVING_ROLE_CEILING`.
  * raised 1837 → 1838, measured 1838 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts` — see
  * `MIGRATE_CEILING`'s raise of the same day.
+ * lowered 1838 → 1837, measured 1837 (2026-12-19, the Bun 1.5.0 floor):
+ * `cli/src/island-plugin-path.ts` is gone — 1.5.0's `Bun.build` takes a plugin path holding `..`.
  */
-export const WEB_ROLE_CEILING = 1838;
+export const WEB_ROLE_CEILING = 1837;
