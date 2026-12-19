@@ -92,3 +92,21 @@ test('laid for real: a migrated app on disk, its ledger full before any migrate 
     await client.close();
   }
 }, 60_000);
+
+test('a second app laid in the same process, from the template already in memory, lays too', async () => {
+  const lay = async (): Promise<boolean> => {
+    const root = await scratch();
+    await Bun.write(
+      join(root, 'app.config.ts'),
+      "export const config = { name: 'fixture-app' };\n",
+    );
+    await Bun.write(
+      join(root, 'packages/db/migrations/20260101000000_notes.sql'),
+      'create table notes (id text primary key);\n-- down\ndrop table notes;\n',
+    );
+    return layTemplate(root, join(root, '.x', 'pgdata'));
+  };
+  expect(await lay()).toBe(true);
+  // The memoised template skips the build that made `.x/` as a side effect.
+  expect(await lay()).toBe(true);
+});

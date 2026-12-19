@@ -52,6 +52,11 @@ describe('unit · a module name says where it runs', () => {
     for (const file of production) {
       const source = await Bun.file(join(DIR, file)).text();
       for (const match of source.matchAll(/from '\.\/([\w-]+)'/g)) typeNamed.add(`${match[1]}.ts`);
+      // And one a production module loads LAZILY (`await import('./runtime-queue-pool')`): still
+      // production's, kept off the boot graph only until the boot needs it.
+      for (const match of source.matchAll(/import\('\.\/([\w-]+)'\)/g)) {
+        typeNamed.add(`${match[1]}.ts`);
+      }
     }
     const stray = (await named(/^(role|runtime)-/)).filter(
       (file) => !production.has(file) && !typeNamed.has(file),

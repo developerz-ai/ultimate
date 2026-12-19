@@ -17,7 +17,7 @@ import {
   mountOpenApi,
   serializeOpenApi,
 } from '@ultimat3/action';
-import { errorDocsUrl, renderCauseValue, UltimateError } from '@ultimat3/core';
+import { errorDocsUrl, isJsonObject, renderCauseValue, UltimateError } from '@ultimat3/core';
 import { bearerMount } from '@ultimat3/http';
 import type { Manifest } from '@ultimat3/manifest';
 import { queryOpenApiPaths } from '@ultimat3/query';
@@ -77,7 +77,7 @@ export function mergeOpenApiPaths(
   const merged: Record<string, unknown> = { ...actions };
   for (const [path, item] of Object.entries(queries)) {
     const held = Object.hasOwn(merged, path) ? merged[path] : undefined;
-    if (!isItem(held) || !isItem(item)) {
+    if (!isJsonObject(held) || !isJsonObject(item)) {
       merged[path] = item;
       continue;
     }
@@ -87,9 +87,6 @@ export function mergeOpenApiPaths(
   }
   return merged;
 }
-
-const isItem = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * The exact bytes on disk — deterministic, so `x verify` can compare them literally. An app that

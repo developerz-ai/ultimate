@@ -33,7 +33,10 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['3drdb0cke61iw', 'error'],
     ['3kqd7d8pzpcnn', 'error'],
   ],
-  'fixture-in-image': [['20ynd8n93evh7', 'warning']],
+  'fixture-in-image': [
+    ['20ynd8n93evh7', 'warning'],
+    ['8wsv06h7qobr', 'warning'],
+  ],
   'focus-visible': [
     ['12p8xwoujf94f', 'error'],
     ['3i4t0gznxyytf', 'error'],
@@ -47,8 +50,14 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['33uv2ua4a9zcf', 'error'],
     ['3v3r7hgtdtjpo', 'error'],
   ],
-  'image-excluded-import': [['2117g6c5iurnp', 'warning']],
-  'internal-href': [['1es37xlbuzcq6', 'warning']],
+  'image-excluded-import': [
+    ['2117g6c5iurnp', 'warning'],
+    ['24b99jby0566v', 'warning'],
+  ],
+  'internal-href': [
+    ['1es37xlbuzcq6', 'warning'],
+    ['21v36udgxor10', 'warning'],
+  ],
   'island-mount-clears': [
     ['1v09h5ptzqvs2', 'error'],
     ['2buinh3zw0lqs', 'error'],
@@ -150,7 +159,10 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['2m280ivq01zs2', 'error'],
     ['d4ncwu39wtrk', 'error'],
   ],
-  'state-colour': [['tfab0ymn6v51', 'warning']],
+  'state-colour': [
+    ['1spxa5lacbuk3', 'warning'],
+    ['tfab0ymn6v51', 'warning'],
+  ],
   'unbounded-fanout': [
     ['27m870avd47et', 'error'],
     ['xk4dv9vsq8gg', 'error'],
@@ -165,12 +177,17 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['1f8kizielequo', 'error'],
     ['1fc7m95vm6k3g', 'error'],
     ['20rw6oj7g0bz3', 'error'],
+    ['2gjq5cmigq7a7', 'error'],
     ['2jb32jms80mge', 'error'],
     ['2t3qtexnpfnyq', 'error'],
     ['2x7h5rxf4hv0g', 'error'],
+    ['2zucki5qm21mp', 'error'],
+    ['3cihkdtlkp4qj', 'error'],
     ['3gsoj050vbe69', 'error'],
     ['3mtci6brks9i6', 'error'],
     ['3rmwdbc6jgv5q', 'error'],
+    ['zc3ghdp6xvo7', 'error'],
+    ['zstqrpfs5eb7', 'error'],
   ],
   'undefined-style-class': [
     ['3food9t4vrzv8', 'error'],

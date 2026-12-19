@@ -11,6 +11,8 @@
 // Per-test data hygiene is `reusableDatabase` (`@ultimat3/testing`): one database per test worker,
 // its data put back to this template's before every file. The wiki's Testing page is the recipe.
 
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { appDirOf, assert } from '@ultimat3/core';
 import {
   migrate,
@@ -120,6 +122,9 @@ export async function migratedTemplate(options: MigratedDatabaseOptions): Promis
 export async function migratedDatabase(options: MigratedDatabaseOptions): Promise<PgliteClient> {
   const PGlite = await importPglite();
   const template = await migratedTemplate(options);
+  // PGlite creates `dataDir` itself, but not its parent. A template BUILT now made `.x/` on the way
+  // (`writeTemplate`); one already in memory did not, so the second database in a process failed.
+  if (options.dataDir !== undefined) await mkdir(dirname(options.dataDir), { recursive: true });
   const FromTemplate = class extends (PGlite as unknown as new (...args: unknown[]) => object) {
     constructor(dataDir?: unknown, init?: Record<string, unknown>) {
       super(dataDir, { ...init, loadDataDir: template });
