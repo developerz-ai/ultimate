@@ -14,7 +14,13 @@ interface Running {
   readonly abort: AbortController;
 }
 
-const apps = new Map<number, Running>();
+/** The supervisor's state and its two operations, apart from the process it runs in. */
+export interface Supervisor {
+  /** One IPC message: `spawn` or `end`; anything else is ignored. */
+  readonly handle: (message: unknown) => Promise<void>;
+  /** Every app, SIGKILLed at once: the test process is gone. */
+  readonly killAll: () => void;
+}
 
 const field = (message: unknown, key: string): unknown =>
   typeof message === 'object' && message !== null ? Reflect.get(message, key) : undefined;
@@ -26,64 +32,73 @@ const strings = (value: unknown): Record<string, string> => {
   return out;
 };
 
-const send = (message: Record<string, unknown>): void => {
-  process.send?.(message);
-};
-
 const within = (ms: number, work: Promise<unknown>): Promise<boolean> =>
   Promise.race([work.then(() => true), Bun.sleep(ms).then(() => false)]);
 
-function spawn(message: unknown): void {
-  const id = Number(field(message, 'id'));
-  const command = field(message, 'command');
-  if (!Array.isArray(command) || !command.every((part) => typeof part === 'string')) return;
-  const abort = new AbortController();
-  // A server runs until it is told to end: its deadline is that abort, never a fixed timeout.
-  const app = Bun.spawn(command, {
-    cwd: String(field(message, 'cwd')),
-    env: strings(field(message, 'env')),
-    stdin: 'ignore',
-    stdout: 'inherit',
-    stderr: 'inherit',
-    signal: abort.signal,
-  });
-  apps.set(id, { app, abort });
-  void app.exited.then((code) => send({ op: 'exited', id, code }));
-}
+/** `send` is the IPC channel's: `process.send` in the supervisor process, a recorder in a test. */
+export function createSupervisor(send: (message: Record<string, unknown>) => void): Supervisor {
+  const apps = new Map<number, Running>();
 
-/** SIGTERM, the grace, then SIGKILL and its grace: bounded, then told either way. */
-async function end(message: unknown): Promise<void> {
-  const id = Number(field(message, 'id'));
-  const running = apps.get(id);
-  if (running !== undefined) {
-    running.app.kill('SIGTERM');
-    if (!(await within(Number(field(message, 'termGraceMs')), running.app.exited))) {
-      running.app.kill('SIGKILL');
-      await within(Number(field(message, 'killGraceMs')), running.app.exited);
+  function spawn(message: unknown): void {
+    const id = Number(field(message, 'id'));
+    const command = field(message, 'command');
+    if (!Array.isArray(command) || !command.every((part) => typeof part === 'string')) return;
+    const abort = new AbortController();
+    // A server runs until it is told to end: its deadline is that abort, never a fixed timeout.
+    const app = Bun.spawn(command, {
+      cwd: String(field(message, 'cwd')),
+      env: strings(field(message, 'env')),
+      stdin: 'ignore',
+      stdout: 'inherit',
+      stderr: 'inherit',
+      signal: abort.signal,
+    });
+    apps.set(id, { app, abort });
+    void app.exited.then((code) => send({ op: 'exited', id, code }));
+  }
+
+  /** SIGTERM, the grace, then SIGKILL and its grace: bounded, then told either way. */
+  async function end(message: unknown): Promise<void> {
+    const id = Number(field(message, 'id'));
+    const running = apps.get(id);
+    if (running !== undefined) {
+      running.app.kill('SIGTERM');
+      if (!(await within(Number(field(message, 'termGraceMs')), running.app.exited))) {
+        running.app.kill('SIGKILL');
+        await within(Number(field(message, 'killGraceMs')), running.app.exited);
+      }
+      apps.delete(id);
     }
-    apps.delete(id);
+    send({ op: 'ended', id });
   }
-  send({ op: 'ended', id });
+
+  return {
+    handle: async (message) => {
+      const op = field(message, 'op');
+      if (op === 'spawn') spawn(message);
+      else if (op === 'end') await end(message);
+    },
+    killAll: () => {
+      for (const { app, abort } of apps.values()) {
+        app.kill('SIGKILL');
+        abort.abort();
+      }
+    },
+  };
 }
 
-const killAll = (): void => {
-  for (const { app, abort } of apps.values()) {
-    app.kill('SIGKILL');
-    abort.abort();
-  }
-};
-
-process.on('message', (message: unknown) => {
-  const op = field(message, 'op');
-  if (op === 'spawn') spawn(message);
-  else if (op === 'end') void end(message);
-});
-// The test process is gone, or was told to end this one: its app goes with it, at once.
-process.on('disconnect', () => {
-  killAll();
-  process.exit(0);
-});
-process.on('SIGTERM', () => {
-  killAll();
-  process.exit(0);
-});
+if (import.meta.main) {
+  const supervisor = createSupervisor((message) => {
+    process.send?.(message);
+  });
+  process.on('message', (message: unknown) => {
+    void supervisor.handle(message);
+  });
+  // The test process is gone, or was told to end this one: its app goes with it, at once.
+  const exit = (): void => {
+    supervisor.killAll();
+    process.exit(0);
+  };
+  process.on('disconnect', exit);
+  process.on('SIGTERM', exit);
+}
