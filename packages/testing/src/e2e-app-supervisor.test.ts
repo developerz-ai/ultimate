@@ -47,12 +47,17 @@ async function untilSent(
   return expect.unreachable(`no ${op} for app ${id} within 10 s`);
 }
 
-const spawnMessage = (id: number, script: string): Record<string, unknown> => ({
+// A value the child needs rides its environment, never the script text: code stays a literal.
+const spawnMessage = (
+  id: number,
+  script: string,
+  env: Readonly<Record<string, string>> = {},
+): Record<string, unknown> => ({
   op: 'spawn',
   id,
   command: [BUN, '-e', script],
   cwd: import.meta.dir,
-  env: { PATH: process.env['PATH'] ?? '' },
+  env: { PATH: process.env['PATH'] ?? '', ...env },
 });
 
 describe('e2e app supervisor', () => {
@@ -79,7 +84,8 @@ describe('e2e app supervisor', () => {
     await supervisor.handle(
       spawnMessage(
         3,
-        `process.on('SIGTERM', () => {}); await Bun.write(${JSON.stringify(armed)}, '1'); setInterval(() => {}, 1 << 30);`,
+        "process.on('SIGTERM', () => {}); await Bun.write(process.env.ARMED, '1'); setInterval(() => {}, 1 << 30);",
+        { ARMED: armed },
       ),
     );
     // Signalled only once the child SAYS its handler is in: a SIGTERM before it would kill it, and

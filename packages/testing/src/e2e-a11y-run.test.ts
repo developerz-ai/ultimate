@@ -7,6 +7,7 @@ import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { AxTreeNode } from './ax-node';
 import type { A11yAllow } from './e2e-a11y-run';
 import { checkAllow, E2eA11yViolationError, startA11yRun } from './e2e-a11y-run';
+import { SETTLE_SLICE_MS } from './e2e-a11y-settle';
 import type { AxTreeRequest, E2eBrowserPage } from './e2e-page';
 
 const unnamed: AxTreeNode = {
@@ -303,6 +304,43 @@ describe('what the audit tells, and how long it waits', () => {
     await run.check();
     expect(String(verdictOf(run))).toContain('http://app.test/page');
   });
+
+  test('a page that is not http(s) is refused by its scheme alone: a data: url is its content', async () => {
+    const href = 'data:text/html,<title>x</title>token=SECRET';
+    const double = pageWith([], { url: href, states: [{ complete: false, origin: 1, href }] });
+    const refused = await startA11yRun(double.page, [], new Set(), 40)
+      .check()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect((refused as CdpTimeoutError).cause).toContain('data:');
+    expect((refused as CdpTimeoutError).cause).not.toContain('SECRET');
+    expect((refused as CdpTimeoutError).cause).not.toContain('<title>');
+  });
+
+  test(
+    'a slow renderer that answers inside the audit budget is read, not refused at the slice',
+    async () => {
+      const { page } = pageWith([titled]);
+      const slow: E2eBrowserPage = {
+        ...page,
+        evaluate: (expression) =>
+          new Promise<unknown>((resolve) => {
+            // real-clock: the renderer is another process; its answer arrives on its own clock.
+            setTimeout(() => resolve(page.evaluate(expression)), SETTLE_SLICE_MS + 400);
+          }),
+      };
+      const run = startA11yRun(slow, [], new Set(), SETTLE_SLICE_MS * 4);
+      const outcome = await run.check().then(
+        () => 'read',
+        (error: unknown) => String(error),
+      );
+      expect(outcome).toBe('read');
+      expect(verdictOf(run)).toBeUndefined();
+    },
+    SETTLE_SLICE_MS * 8,
+  );
 
   test('a renderer that never answers is refused inside the audit budget, naming the page', async () => {
     const { page } = pageWith([titled]);

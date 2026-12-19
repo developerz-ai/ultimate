@@ -76,12 +76,21 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
   let browser = await openOrStop(app, deps.openBrowser);
   // A relaunch in flight, started at a file boundary; its failure, or undefined. Never rejects.
   let relaunching: Promise<unknown> | undefined;
+  // What a call through `e2eBrowser()` waits for: the relaunch, then the file switch. A failure of
+  // either is THAT call's refusal — never a fall back to the browser's first tab, another profile,
+  // where a `beforeAll` would set up a file nobody runs. The next `beforeEach` relaunches.
+  const pendingWork = async (): Promise<void> => {
+    const relaunchFailed = await relaunching;
+    if (relaunchFailed !== undefined) throw relaunchFailed;
+    const switchFailed = await files.settled();
+    if (switchFailed !== undefined) throw switchFailed;
+  };
   // ONE session for the run, forwarding to the current browser after any relaunch in flight: a
   // file's `beforeAll` and an app's fixtures capture it once (`e2e-run-session.ts`).
   const session = followingSession({
     now: () => browser.session,
     settled: async () => {
-      await relaunching;
+      await pendingWork();
       return browser.session;
     },
   });
@@ -90,8 +99,7 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
   const page = followingTab({
     now: () => files.tab() ?? browser.page,
     settled: async () => {
-      await relaunching;
-      await files.settled();
+      await pendingWork();
       return files.tab() ?? browser.page;
     },
   });

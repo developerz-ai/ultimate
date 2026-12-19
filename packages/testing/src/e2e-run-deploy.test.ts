@@ -2,7 +2,7 @@
 // and disposed at the next; a deploy's relaunch paid at the boundary that follows it; what the next
 // file's `beforeAll` reaches; and a run's end with a relaunch still in flight.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { LAUNCHED_CLOSE_MS } from '@ultimat3/scraping/cdp';
+import { CdpCallFailedError, LAUNCHED_CLOSE_MS } from '@ultimat3/scraping/cdp';
 import { E2E_BROWSER_OPEN_MS } from './cdp-browser';
 import { e2eApp, e2eBrowser } from './e2e-browser-handle';
 import { startE2eRun } from './e2e-run';
@@ -214,5 +214,60 @@ describe('unit · what the next file’s setup reaches, and the run’s end', ()
     expect(run.hooks.afterMs).toBeGreaterThanOrEqual(
       2 * LAUNCHED_CLOSE_MS + E2E_BROWSER_OPEN_MS + E2E_APP_STOP_MS,
     );
+  });
+});
+
+// Review #1793, round 2: a switch or relaunch that failed left no file tab, and the following page
+// fell back to the browser's FIRST tab — another profile — so a `beforeAll` set up the wrong one.
+describe('unit · a failed switch or relaunch is the next call’s refusal, never another tab', () => {
+  test('a refused zone seed refuses e2eBrowser().page; the next test relaunches', async () => {
+    const first = fakeBrowser('first');
+    const second = fakeBrowser('second');
+    const run = harness([first, second]);
+    let seeds = 0;
+    const refused = new CdpCallFailedError({ method: 'Storage.setCookies', detail: 'refused' });
+    run.deps.prepareContext = async () => {
+      seeds += 1;
+      if (seeds === 2) throw refused;
+    };
+    await startE2eRun(run.deps);
+    run.hooks.boundary?.();
+
+    expect(
+      await e2eBrowser()
+        .page.goto('/setup')
+        .catch((error: unknown) => error),
+    ).toBe(refused);
+    expect(first.browserCalls.some((call) => call.startsWith('goto'))).toBe(false);
+    await run.hooks.before?.();
+    expect(pageContext()).toBe('second-ctx-1');
+  });
+
+  test('a relaunch that could not open a browser refuses the page and the session alike', async () => {
+    const first = fakeBrowser('first');
+    const run = harness([first]);
+    const missing = new CdpCallFailedError({ method: 'launch', detail: 'no chrome' });
+    let opens = 0;
+    const open = run.deps.openBrowser;
+    run.deps.openBrowser = async () => {
+      opens += 1;
+      if (opens > 1) throw missing;
+      return open();
+    };
+    await startE2eRun(run.deps);
+    await run.installedOptions()?.newBuild?.();
+    run.hooks.boundary?.();
+
+    expect(
+      await e2eBrowser()
+        .page.goto('/setup')
+        .catch((error: unknown) => error),
+    ).toBe(missing);
+    expect(
+      await e2eBrowser()
+        .session.setCookie('http://localhost:4000', 'n', 'v')
+        .catch((error: unknown) => error),
+    ).toBe(missing);
+    expect(first.browserCalls.some((call) => call.startsWith('goto'))).toBe(false);
   });
 });
