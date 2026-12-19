@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
 import { undeclaredEnvGuardFiles } from './guard-undeclared-env';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 /** What `x new` writes, abridged: an `envSchema` export handed to `defineEnv`. */
 const SCHEMA = [

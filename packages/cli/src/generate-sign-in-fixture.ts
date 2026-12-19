@@ -8,7 +8,7 @@ import { mkdirSync, readdirSync } from 'node:fs';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { isJsonObject } from '@ultimat3/core';
-import { linkOnce } from './link-fixture';
+import { linkOnce } from './link-support';
 import { workspaceRoot } from './scaffold-typecheck-fixture';
 
 /** Links the checkout's dependencies and packages under `<dir>/node_modules`. */

@@ -3,7 +3,7 @@
 // silent; a clickable inert element and a `role="button"` with no key handler are not.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const PAGE = 'apps/web/app/search/page.tsx';
 

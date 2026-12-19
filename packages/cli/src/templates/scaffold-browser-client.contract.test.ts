@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path joiner; `Bun.write` and `Bun.spawn` take a path already joined.
 import { join, resolve } from 'node:path';
-import { linkOnce } from '../link-fixture';
+import { linkOnce } from '../link-support';
 import { browserClientFiles } from './scaffold-browser-client';
 
 const ROOT = resolve(import.meta.dir, '../../../..');

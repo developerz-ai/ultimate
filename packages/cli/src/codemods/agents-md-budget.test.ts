@@ -32,7 +32,7 @@ describe('unit · agents-md-budget codemod', () => {
     const app = memoryCodemodApp({ [FLOOR]: '{"agentsMdMaxBytes":12000}\n' });
     expect((await codemod.run(app)).changed).toEqual([FLOOR]);
     expect(JSON.parse(app.files[FLOOR] ?? '').agentsMdMaxBytes).toBe(SCAFFOLD_AGENTS_MD_MAX_BYTES);
-    expect(SCAFFOLD_AGENTS_MD_MAX_BYTES).toBe(13_120);
+    expect(SCAFFOLD_AGENTS_MD_MAX_BYTES).toBe(13_400);
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 

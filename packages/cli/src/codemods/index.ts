@@ -41,7 +41,9 @@ import { codemod as repoUnboundedError } from './repo-unbounded-error';
 import { codemod as reproGitignore } from './repro-gitignore';
 import { codemod as runtimePin } from './runtime-pin';
 import { codemod as settingsKitAllow } from './settings-kit-allow';
+import { codemod as solid2AttributeCase } from './solid-2-attribute-case';
 import { codemod as solid2Budgets } from './solid-2-budgets';
+import { codemod as solid2EffectSplit } from './solid-2-effect-split';
 import { codemod as solid2Imports } from './solid-2-imports';
 import { codemod as solid2OfflineE2e } from './solid-2-offline-e2e';
 import { codemod as solid2Pins } from './solid-2-pins';
@@ -50,6 +52,7 @@ import { codemod as solidFloor } from './solid-floor';
 import { codemod as testPorts } from './test-ports';
 import { codemod as testServices } from './test-services';
 import { codemod as testSuites } from './test-suites';
+import { codemod as testingKitsOutOfApp } from './testing-kits-out-of-app';
 import { codemod as themeToggleMountOver } from './theme-toggle-mount-over';
 import { codemod as vendoredGuards } from './vendored-guards';
 import { codemod as verifyFloorSkips } from './verify-floor-skips';
@@ -101,10 +104,13 @@ export const CODEMODS: readonly Codemod[] = [
   filteredWriteChain,
   motionGuardsError,
   repoUnboundedError,
+  solid2AttributeCase,
   solid2Budgets,
+  solid2EffectSplit,
   solid2Imports,
   solid2OfflineE2e,
   solid2Pins,
   solid2RuntimeOwner,
+  testingKitsOutOfApp,
   composeDevName,
 ];

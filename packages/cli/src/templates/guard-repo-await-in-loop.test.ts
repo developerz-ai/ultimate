@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { repoAwaitInLoopGuardFiles } from './guard-repo-await-in-loop';
-import { shippedGuardFindings, shippedGuardReport } from './shipped-guard-fixture';
+import { shippedGuardFindings, shippedGuardReport } from './shipped-guard-support';
 
 const REPO = 'apps/web/app/posts/repo.ts';
 const HIT = 'for (const id of ids) await db.posts.delete(id);\n';

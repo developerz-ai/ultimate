@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { guardCode } from './guard';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const ERRORS = 'apps/web/app/post/errors.ts';
 const CODE = guardCode('error-declared');

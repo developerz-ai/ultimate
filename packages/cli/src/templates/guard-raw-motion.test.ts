@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { defineTheme } from '@ultimat3/ui';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const SHEET = 'apps/web/site/page.module.scss';
 

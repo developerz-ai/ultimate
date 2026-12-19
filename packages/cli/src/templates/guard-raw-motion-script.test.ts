@@ -3,7 +3,7 @@
 // report-only by the guard's own declaration; a token read and a test file are not.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardReport } from './shipped-guard-fixture';
+import { shippedGuardReport } from './shipped-guard-support';
 
 const FILE = 'apps/web/app/feed/card.island.tsx';
 

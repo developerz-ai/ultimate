@@ -2,7 +2,7 @@
 // no box is refused wherever an app renders it, `apps/*/shared` included.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const IMG = 'export const A = () => <img src="/a.png" alt="" />;\n';
 

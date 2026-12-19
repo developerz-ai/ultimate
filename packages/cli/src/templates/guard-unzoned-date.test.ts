@@ -3,7 +3,7 @@
 // the host's zone with no option to pass one. The rule's own cases ship beside it, in the app.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const PAGE = 'apps/web/app/dashboard/page.tsx';
 

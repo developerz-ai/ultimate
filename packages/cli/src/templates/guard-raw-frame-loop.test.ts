@@ -2,7 +2,7 @@
 // `requestAnimationFrame(` is refused at its line; a `// why:`, a method and a test are not.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardReport } from './shipped-guard-fixture';
+import { shippedGuardReport } from './shipped-guard-support';
 
 const FILE = 'apps/web/app/feed/orb.island.tsx';
 

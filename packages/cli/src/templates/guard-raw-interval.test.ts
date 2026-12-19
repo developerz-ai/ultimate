@@ -2,7 +2,7 @@
 // in an island is refused at its line; a `// why:`, `visibleInterval` and a server file are not.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const ISLAND = 'apps/web/app/feed/ticker.island.tsx';
 

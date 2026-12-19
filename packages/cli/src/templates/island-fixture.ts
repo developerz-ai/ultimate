@@ -7,7 +7,7 @@
 // teardown half has to be synchronous — and Bun ships no path API.
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { linkOnce } from '../link-fixture';
+import { linkOnce } from '../link-support';
 import { processRoot } from '../process-root-fixture';
 import type { GeneratedFile } from './naming';
 

@@ -3,7 +3,7 @@
 // write; an array literal, a call with no database in it, a `// why:` and a test are silent.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const SERVICE = 'apps/web/app/posts/service.ts';
 

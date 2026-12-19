@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { tempTree } from '@ultimat3/testing';
 import { planNewApp } from './cmd-new';
-import { linkOnce } from './link-fixture';
+import { linkOnce } from './link-support';
 import { FIXTURE_APP } from './scaffold-fixture';
 import { workspaceRoot, workspaceTsc } from './scaffold-typecheck-fixture';
 

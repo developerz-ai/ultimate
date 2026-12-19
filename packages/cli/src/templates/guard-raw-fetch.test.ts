@@ -2,7 +2,7 @@
 // with no signal in its own options is refused at its line; `{ signal }` and an island are not.
 
 import { describe, expect, test } from 'bun:test';
-import { shippedGuardFindings } from './shipped-guard-fixture';
+import { shippedGuardFindings } from './shipped-guard-support';
 
 const PAGE = 'apps/web/app/post/page.tsx';
 
