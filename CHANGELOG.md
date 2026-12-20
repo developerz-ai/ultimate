@@ -10,6 +10,8 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
+> **Owner release exception:** Ship Ultimate 33.0.0 for Bun 1.5.0 (2026-12-20).
+
 Pending notes are the files in `.changes/`, one per change.
 
 ## Releases

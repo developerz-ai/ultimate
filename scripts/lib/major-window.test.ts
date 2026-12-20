@@ -41,6 +41,26 @@ describe('unit · major-window · the 90-day rule', () => {
     expect(finding?.fix).toStartWith('bun run scripts/release.ts --bump major --security ');
   });
 
+  test('the 33.0.0 ruling excuses 33.0.0 alone, and only while its line is recorded', () => {
+    const ruling =
+      '> **Owner release exception:** Ship Ultimate 33.0.0 for Bun 1.5.0 (2026-12-20).';
+    const v32 = changelog('## 32.0.0 - 2026-12-09', V31);
+    const codes = (version: string, log: ReturnType<typeof parseChangelog>) =>
+      majorWindowFindings({ version, changelog: log, today: '2026-12-20' }).map((one) => one.code);
+    expect(codes('33.0.0', v32)).toEqual(['X_RELEASE_MAJOR_WINDOW']);
+    const pending = parseChangelog(
+      text('## 32.0.0 - 2026-12-09', V31).replace('Nothing yet.', ruling),
+    );
+    expect(codes('33.0.0', pending)).toEqual([]);
+    const shipped = changelog(`## 33.0.0 - 2026-12-20\n\n${ruling}\n\n## 32.0.0 - 2026-12-09`, V31);
+    expect(codes('33.0.0', shipped)).toEqual([]);
+    const other = changelog(
+      `## 34.0.0 - 2026-12-21\n\n${ruling}\n\n## 33.0.0 - 2026-12-20\n\n${ruling}\n\n## 32.0.0 - 2026-12-09`,
+      V31,
+    );
+    expect(codes('34.0.0', other)).toEqual(['X_RELEASE_MAJOR_WINDOW']);
+  });
+
   test('the owner ruling applies only to 32.0.0 before and after promotion', () => {
     const ruling = '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).';
     const pending = parseChangelog(text(V31).replace('Nothing yet.', ruling));
