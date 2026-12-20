@@ -37,6 +37,11 @@ const runVerify = (selected: readonly VerifyStep[], ctx: VerifyContext) =>
   });
 
 const yieldTurn = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
+const turns = async (count: number): Promise<void> => {
+  for (let turn = 0; turn < count; turn += 1) await yieldTurn();
+};
+const LIVE_BACKSTOP_TURNS = 10_000;
+let e2eStarted = Promise.withResolvers<void>();
 
 const childEnvs = new Map<string, Readonly<Record<string, string | undefined>> | undefined>();
 
@@ -52,13 +57,17 @@ function steps(log: string[]): readonly VerifyStep[] {
     summary: name,
     run: async (ctx) => {
       log.push(`start ${name}`);
+      if (name === 'e2e') e2eStarted.resolve();
       await ctx.runner(['bun', 'test'], {
         cwd: ctx.root,
         env: { OWN: '1' },
         onSpawn: () => undefined,
       });
-      // Turns of the event loop, never the wall clock: `live` simply yields longest.
-      for (let turn = 0; turn < (name === 'live' ? 50 : 5); turn += 1) await yieldTurn();
+      // `live` holds until `e2e` has started, so the overlap never hangs on how many turns the
+      // scheduler's own I/O takes on a loaded host. A lane that runs `e2e` after `live` still ends
+      // `live` first: the bounded turns are the backstop, never the clock.
+      if (name === 'live') await Promise.race([e2eStarted.promise, turns(LIVE_BACKSTOP_TURNS)]);
+      await turns(5);
       log.push(`end ${name}`);
       return { ok: true, findings: [] };
     },
@@ -86,6 +95,7 @@ afterAll(async () => {
 describe('unit · e2e runs beside live in a package monorepo', () => {
   test('e2e starts before live ends, and the table still reads in declared order', async () => {
     const log: string[] = [];
+    e2eStarted = Promise.withResolvers<void>();
     const result = await runVerify(steps(log), {
       root: '/nonexistent',
       runner: recording,
