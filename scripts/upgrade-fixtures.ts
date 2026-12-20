@@ -35,7 +35,7 @@ const SCRIPT = 'upgrade-fixtures';
 /**
  * The previous major's scaffolds: one hop crosses one major (`X_UPGRADE_HOP_TOO_WIDE`), so each
  * major moves this list (and `upgrade-fixtures.yml`'s matrix) to the one before it. 32.0 is the
- * Solid 2 scaffold, 32.1 the latest minor — each the first patch of its minor.
+ * Solid 2 scaffold, 32.1 the minor fixture after it — each the first patch of its minor.
  */
 export const FIXTURE_VERSIONS: readonly string[] = ['32.0.0', '32.1.0'];
 

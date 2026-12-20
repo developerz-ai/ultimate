@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/entity",
-  "version": "32.1.1",
+  "version": "33.0.0",
   "description": "A table + its domain type + invariants the database also enforces",
   "keywords": [
     "ultimate",
@@ -45,9 +45,9 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "32.1.1",
-    "@ultimat3/db": "32.1.1",
-    "@ultimat3/schema": "32.1.1",
-    "@ultimat3/time": "32.1.1"
+    "@ultimat3/core": "33.0.0",
+    "@ultimat3/db": "33.0.0",
+    "@ultimat3/schema": "33.0.0",
+    "@ultimat3/time": "33.0.0"
   }
 }

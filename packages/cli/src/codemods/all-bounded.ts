@@ -204,7 +204,7 @@ async function migrate(app: CodemodApp, path: string, width: number): Promise<Co
 export const codemod: Codemod = {
   id: 'all-bounded',
   since: '32.0.0',
-  shippedIn: '32.1.2',
+  shippedIn: '32.2.0',
   summary:
     'a returned, ordered db.<table>…all() with no bound gains .limit(50), the page it answered; every other unbounded .all() is listed with .inBatches / .limit',
   async run(app) {

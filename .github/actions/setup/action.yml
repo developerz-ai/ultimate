@@ -131,9 +131,9 @@ runs:
         # (revision 9749a871a); images `oven/bun:1.5.0-slim` (Debian 13, glibc 2.41: the
         # `cc-debian13` runtime stays valid) and `oven/bun:1.5.0-alpine` (`bun` is uid 1000).
         # Three 1.4.x workarounds retired, each with the test that fails on 1.4.4: the render
-        # loader's runtime `onResolve` (oven-sh/bun#40579; `module-loader.test.ts`), a plugin path
-        # holding `..` (`island-runtime-install-path.test.ts`) and the per-file plugin release
-        # (`isolated-plugins.test.ts`: 1.4.4 reads 2 live globals per file, 1.5.0 reads 1).
+        # loader's runtime `onResolve` (oven-sh/bun#40579; `module-loader-prelude.test.ts`), a
+        # plugin path holding `..` (`island-runtime-install-path.test.ts`) and the per-file plugin
+        # release (`isolated-plugins.test.ts`: 1.4.4 reads 2 live globals per file, 1.5.0 reads 1).
         # Unaffected, checked: `reusePort` (set explicitly), the `Bun.serve`/`Bun.build`
         # production defaults (both set explicitly), `keepNames` (never passed), `sql.array`
         # (unused), Redis resubscribe (one delivery after `CLIENT KILL`, both Buns). What 1.5.0

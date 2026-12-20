@@ -48,6 +48,14 @@ describe('settledManual', () => {
     expect((await settledManual(dir, listed, floor)).map((site) => site.line)).toEqual([3]);
   });
 
+  // A codemod that inserts a line above a stale FROM moves it: matched by its listed line alone,
+  // the moved pin vanished from the report while still below the floor.
+  test('a stale site a codemod moved down a line is still owed, at its new line', async () => {
+    const dir = await app(`# pinned by hand\n${dockerfile(SCAFFOLD_BUN_IMAGE.ref, OLD)}`);
+    const moved = listed.slice(1).map((site) => ({ ...site, line: 4 }));
+    expect(await settledManual(dir, listed, floor)).toEqual(moved);
+  });
+
   test('no floor moved, or nothing listed, answers the list as it is', async () => {
     const dir = await app(dockerfile(OLD, OLD));
     expect(await settledManual(dir, listed, undefined)).toBe(listed);

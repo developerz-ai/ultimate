@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/scraping",
-  "version": "32.1.1",
+  "version": "33.0.0",
   "description": "Browser automation as a job: scrape() returns a JobHandle",
   "keywords": [
     "ultimate",
@@ -43,10 +43,10 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/action": "32.1.1",
-    "@ultimat3/core": "32.1.1",
-    "@ultimat3/jobs": "32.1.1",
-    "@ultimat3/schema": "32.1.1",
-    "@ultimat3/storage": "32.1.1"
+    "@ultimat3/action": "33.0.0",
+    "@ultimat3/core": "33.0.0",
+    "@ultimat3/jobs": "33.0.0",
+    "@ultimat3/schema": "33.0.0",
+    "@ultimat3/storage": "33.0.0"
   }
 }

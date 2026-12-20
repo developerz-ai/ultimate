@@ -19,11 +19,39 @@ import {
 } from './module-loader';
 
 describe('installRenderLoader', () => {
-  test('is idempotent, so importing the package twice installs one plugin', () => {
-    expect(() => {
-      installRenderLoader();
-      installRenderLoader();
-    }).not.toThrow();
+  /**
+   * Counted in a FRESH `bun`: this process' test preload already installed the loader, so a second
+   * call here returns early whatever the guard does, and "did not throw" cannot see a second
+   * `Bun.plugin` either — Bun accepts a duplicate registration silently. `bun -e` loads no preload.
+   * `Bun.plugin` is non-writable and non-configurable, so it cannot be wrapped; but Bun reads the
+   * options' `target` through the prototype chain, once per registration, and a getter there
+   * answering the default (`'bun'`) counts each one that names this loader.
+   */
+  test('is idempotent: two calls in one process register exactly one plugin', async () => {
+    const loader = join(import.meta.dir, 'module-loader.ts');
+    const script = [
+      'let registered = 0;',
+      "Object.defineProperty(Object.prototype, 'target', { configurable: true, get() {",
+      "  if (this.name === 'ultimate-render') registered += 1;",
+      "  return 'bun';",
+      '} });',
+      `const { installRenderLoader } = await import(${JSON.stringify(loader)});`,
+      'installRenderLoader();',
+      'installRenderLoader();',
+      'delete Object.prototype.target;',
+      'process.stdout.write(String(registered));',
+    ].join('\n');
+    const child = Bun.spawn([process.execPath, '-e', script], {
+      cwd: import.meta.dir,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [count, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect({ code, stderr, count }).toEqual({ code: 0, stderr: '', count: '1' });
   });
 });
 

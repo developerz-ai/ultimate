@@ -102,6 +102,41 @@ function allowAsWritten(configText: string | undefined): unknown {
   }
 }
 
+/** `from './name'`, `import('./name')`, an extension or none, either quote: one guard module. */
+const importOf = (name: string): RegExp =>
+  new RegExp(`((?:\\bfrom|\\bimport)\\s*\\(?\\s*)(['"])\\./${name}(\\.tsx?)?\\2`, 'g');
+
+/**
+ * Every guard file still naming a moved copy follows it; one naming a copy this run deleted (the
+ * shipped form, now built in) is listed, since no file of the app holds that module any more.
+ */
+const rewireImports = async (
+  app: CodemodApp,
+  renamed: ReadonlyMap<string, string>,
+  deleted: ReadonlySet<string>,
+): Promise<CodemodResult> => {
+  const changed: string[] = [];
+  const skipped: CodemodResult['skipped'] = [];
+  if (renamed.size === 0 && deleted.size === 0) return { changed, skipped };
+  for (const path of await app.glob('guards/*.{ts,tsx}')) {
+    const text = (await app.read(path)) ?? '';
+    let next = text;
+    for (const [from, to] of renamed) next = next.replace(importOf(from), `$1$2./${to}$3$2`);
+    if (next !== text) {
+      await app.write(path, next);
+      changed.push(path);
+    }
+    for (const name of deleted) {
+      if (!importOf(name).test(next)) continue;
+      skipped.push({
+        path,
+        reason: `imports ./${name}, the shipped guard this run deleted as unedited (it runs built in now): move what ${path} uses into a module of your own under guards/`,
+      });
+    }
+  }
+  return { changed, skipped };
+};
+
 async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResult> {
   const changed: string[] = [];
   const skipped: CodemodResult['skipped'] = [];
@@ -116,6 +151,7 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
     (path) => !/\.(?:test|d)\.tsx?$/.test(path),
   );
   const renamed = new Map<string, string>();
+  const deleted = new Set<string>();
   for (const name of SHIPPED_GUARD_NAMES) {
     const path = vendoredPath(held, name);
     const own = shippedGuardForms(name)[0]?.severity ?? 'error';
@@ -133,6 +169,7 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
     if (verdict.kind === 'delete') {
       await app.remove(path);
       changed.push(path);
+      deleted.add(name);
       if (verdict.severity !== own && !Object.hasOwn(rows, name)) rows[name] = verdict.severity;
       if (test !== undefined) {
         await app.remove(testPath);
@@ -158,7 +195,7 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
     changed.push(path, nextPath);
     if (test !== undefined) {
       const nextTest = `guards/${next}.test.ts`;
-      await app.write(nextTest, test.replaceAll(`from './${name}'`, `from './${next}'`));
+      await app.write(nextTest, test);
       await app.remove(testPath);
       changed.push(testPath, nextTest);
     }
@@ -170,6 +207,9 @@ async function run(app: CodemodApp, tables: ReleasedTables): Promise<CodemodResu
       diff: unifiedDiff(path, shippedGuardForms(name)[0]?.source ?? '', copy),
     });
   }
+  const rewired = await rewireImports(app, renamed, deleted);
+  for (const path of rewired.changed) if (!changed.includes(path)) changed.push(path);
+  skipped.push(...rewired.skipped);
   if (await moveBaselines(app, renamed)) changed.push(VERIFY_FLOOR_FILE);
   // Written when absent — its presence is the opt-in — or when a row moved; never reformatted.
   const sorted = Object.entries(rows).sort(([a], [b]) => (a < b ? -1 : 1));

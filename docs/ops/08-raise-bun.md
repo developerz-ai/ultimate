@@ -4,8 +4,10 @@
 a breaking change that lands on `next`, never on `main`.** `scripts/bun-pin.test.ts` ("every site
 that names a patch names the one CI runs") holds `.bun-version`, CI, the release job, both images,
 `@types/bun` and every `engines.bun` to one patch; [`wiki/Stability.md`](../../wiki/Stability.md)
-moves the floor only in a scheduled major or by the security exception. Precedent: 28.0.0 (1.4.3),
-29.0.0 (1.4.4) and 33.0.0 (1.5.0), each `BREAKING — (#1) Bun <patch> is the floor.`
+moves the floor only in a scheduled major or by the security exception. Precedent: 28.0.0 (1.4.3)
+and 29.0.0 (1.4.4), each `BREAKING — (#1) Bun <patch> is the floor.`; 33.0.0 (1.5.0) carried the
+same entry but shipped inside the window by the owner's ruling of 2026-12-20 (one row of
+`OWNER_RELEASE_RULINGS`, `scripts/lib/major-window.ts`), not by either ordinary path.
 
 **Rehearsal:** last run for real for 33.0.0 (Bun 1.5.0, on `next`, `As of 2026-12-19`): every pin
 site, the scaffold's digests, `runtime-pin`'s `since` moved to the release, three 1.4.x

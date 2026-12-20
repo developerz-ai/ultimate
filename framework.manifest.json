@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "0fae38a1fea39ffc2707b05421d6ccb976f0c53a0acd3cde943c4e438e0e3102",
+  "buildId": "93d3f09ac5774435abc7195c1e3b032ea7b9c5017494dc05d08da3bcc827d95f",
   "tiers": {
     "0": [
       "core",
@@ -49,193 +49,193 @@
   "packages": [
     {
       "name": "@ultimat3/core",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 0,
       "private": false
     },
     {
       "name": "@ultimat3/schema",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 0,
       "private": false
     },
     {
       "name": "@ultimat3/cache",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/db",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/flags",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/i18n",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/money",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/seo",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/storage",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/time",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 1,
       "private": false
     },
     {
       "name": "@ultimat3/auth",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/entity",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/http",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/policy",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 2,
       "private": false
     },
     {
       "name": "@ultimat3/action",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/jobs",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/query",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/realtime",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 3,
       "private": false
     },
     {
       "name": "@ultimat3/ai",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/mail",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/manifest",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/mcp",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/notify",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/pwa",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/render",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/scraping",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/ui",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 4,
       "private": false
     },
     {
       "name": "@ultimat3/admin",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 5,
       "private": false
     },
     {
       "name": "@ultimat3/cli",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 5,
       "private": false
     },
     {
       "name": "@ultimat3/effects",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 5,
       "private": false
     },
     {
       "name": "@ultimat3/testing",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 5,
       "private": false
     },
     {
       "name": "create-ultimate",
-      "version": "32.1.1",
+      "version": "33.0.0",
       "tier": 6,
       "private": false
     }

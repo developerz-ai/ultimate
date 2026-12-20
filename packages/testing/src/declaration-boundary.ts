@@ -22,6 +22,11 @@ export interface DeclarationTable {
   capture(): unknown;
   /** Called with a defined snapshot only. */
   restore(snapshot: unknown): void;
+  /**
+   * Restored in an app's suite too. Required, so a new table decides: in an app most hold what
+   * `loadApp()` registered once for the worker's life, which a cached module cannot put back.
+   */
+  readonly inApps: boolean;
 }
 
 interface ChannelModule {
@@ -137,6 +142,7 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
     // One file's `site/` route was a later fixture app's `budgets` red (`X_STYLES_GLOBAL_MISSING`
     // in `mcp-host-tools.test.ts`): `documentSurfaces()` reads the whole route table.
     owner: '@ultimat3/render/registry.ts',
+    inApps: false,
     capture: () => routeModule()?.routeSnapshot(),
     restore: (snapshot) => routeModule()?.restoreRoutes(snapshot as RouteSnapshot),
   },
@@ -144,13 +150,16 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
     // Not a table but a queue: `island()` declarations wait for the next `defineRoute` to drain
     // them. One left by a file's last test was the next file's first route's island
     // (`registry-mounted.test.ts` read `islands: ['card']`, from `island.test.ts`). None outlives
-    // its file, whatever the body inherited.
+    // its file, whatever the body inherited — in an app too: boot drains its own, so an undrained
+    // one is always a test's.
     owner: '@ultimat3/render/island.ts',
+    inApps: true,
     capture: () => (islandModule() === undefined ? undefined : true),
     restore: () => islandModule()?.clearDeclaredIslands(),
   },
   {
     owner: '@ultimat3/ai/models.ts',
+    inApps: false,
     capture: () => modelModule()?.registeredModels(),
     restore: (snapshot) => modelModule()?.restoreModels(snapshot as readonly unknown[]),
   },
@@ -158,6 +167,7 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
     // A slot, not a table: one file's `configureAuthenticator` answered every later file's socket
     // upgrade with its resolver — `role-sync-dev-origin.test.ts` read 401 where it wanted 101.
     owner: '@ultimat3/http/hooks.ts',
+    inApps: false,
     capture: (): AuthenticatorSlot | undefined => {
       const module = hooksModule();
       return module === undefined
@@ -181,6 +191,7 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
     // that replaced an inherited registry cannot be put back and is left (no exact writer exists).
     // One file's `defineStorage({ disks: { assets } })` was every later boot's `appDeclared()`.
     owner: '@ultimat3/storage/storage.ts',
+    inApps: false,
     capture: () => {
       const module = storageModule();
       return module === undefined ? undefined : { storage: module.definedStorage() };
@@ -193,6 +204,7 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
   },
   {
     owner: '@ultimat3/realtime/channel-registry.ts',
+    inApps: false,
     capture: () => channelModule()?.registeredChannels(),
     restore: (snapshot) => {
       const module = channelModule();
@@ -201,6 +213,7 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
   },
   {
     owner: '@ultimat3/mcp/recipe-links.ts',
+    inApps: false,
     capture: () => {
       const served = recipeModule()?.servedRecipes();
       return served === undefined ? undefined : [...served];
@@ -214,6 +227,7 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
   },
   {
     owner: '@ultimat3/mcp/remote-tools.ts',
+    inApps: false,
     capture: () => {
       const declared = remoteModule()?.declaredMcpServers();
       return declared === undefined ? undefined : new Map(declared);
@@ -232,13 +246,14 @@ export function captureDeclarationTables(): readonly unknown[] {
 }
 
 /**
- * Exactly `snapshots` again. A table whose owner was not loaded at the capture is left alone: what
- * it holds was declared by a module this file loaded lazily, at module scope — a cached module
- * never declares again, so taking it away would cost every later file that imports it.
+ * Exactly `snapshots` again — in an app's suite, the `inApps` tables only. A table whose owner was
+ * not loaded at the capture is left alone: what it holds was declared by a module this file loaded
+ * lazily, at module scope — a cached module never declares again, so taking it away would cost
+ * every later file that imports it.
  */
-export function restoreDeclarationTables(snapshots: readonly unknown[]): void {
+export function restoreDeclarationTables(snapshots: readonly unknown[], inApp: boolean): void {
   DECLARATION_TABLES.forEach((table, index) => {
     const snapshot = snapshots[index];
-    if (snapshot !== undefined) table.restore(snapshot);
+    if (snapshot !== undefined && (table.inApps || !inApp)) table.restore(snapshot);
   });
 }

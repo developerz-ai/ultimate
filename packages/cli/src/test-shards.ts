@@ -36,8 +36,10 @@
 // per-FILE module registry that made an arbitrary partition safe at all is unchanged. Isolation is
 // not per-file memory by itself: through Bun 1.4.5 a finished file's global object was never freed
 // while any `Bun.plugin` handler was registered (1.5.0, the floor, frees it). Only an isolated
-// run's children get `ULTIMATE_TEST_ISOLATED=1` (`isolatedRun`); `@ultimat3/testing`'s preload no
-// longer acts on it, since the runtime frees each file's global itself (`isolated-plugins.ts`). And the
+// run's children get `ULTIMATE_TEST_ISOLATED=1` (`isolatedRun`), and it is still a LIVE input:
+// `@ultimat3/testing`'s preload skips the shared-worker resets (action paths, meter, rate limit,
+// refusal log, lifecycle) when it is set. Only the per-file plugin clearing stopped reading it,
+// since the runtime frees each file's global itself (`isolated-plugins.ts`). And the
 // per-WORKER database survives untouched: `@ultimat3/testing`'s `workerId` already read
 // `BUN_TEST_WORKER_ID` as its second key, which is exactly what Bun sets, 1..N, one per real
 // process (probed on 1.4.0).

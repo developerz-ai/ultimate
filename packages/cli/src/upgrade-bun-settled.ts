@@ -1,28 +1,29 @@
-// Single responsibility: which Bun sites a hop still owes a human AFTER its codemods ran. The floor
-// edit lists a digest-pinned `FROM` before the gate, and `runtime-pin` may move it onto the
-// scaffold's digest during the gate: a site re-read on disk that is no longer below the floor is
-// settled, so the report never names a hand step the hop already did.
+// Single responsibility: which Bun sites a hop still owes a human AFTER its codemods ran. Each
+// listed file is re-read on disk: a site `runtime-pin` moved onto the scaffold's digest is settled,
+// and one still below the floor is named at the line it holds now, never at the line listed
+// before the gate.
 
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import type { BunManual } from './upgrade-bun-floor';
 import { editBunSites } from './upgrade-bun-floor';
 
-/** The sites in `manual` the files under `root` still hold below `floor`, in their order. */
+/**
+ * The sites the files `manual` names still hold below `floor`, re-scanned in `manual`'s file order.
+ * Each file's sites come from its FINAL text, never matched against the listed lines: a codemod
+ * that inserts a line above a stale pin moves it, and a match by line would drop it unreported.
+ */
 export async function settledManual(
   root: string,
   manual: readonly BunManual[],
   floor: string | undefined,
 ): Promise<readonly BunManual[]> {
   if (floor === undefined || manual.length === 0) return manual;
-  const owed = new Map<string, ReadonlySet<number>>();
+  const owed: BunManual[] = [];
   for (const path of new Set(manual.map((site) => site.path))) {
     const file = Bun.file(join(root, path));
     // A file the gate removed holds no site.
-    const lines = (await file.exists())
-      ? editBunSites(path, await file.text(), floor).manual.map((site) => site.line)
-      : [];
-    owed.set(path, new Set(lines));
+    if (await file.exists()) owed.push(...editBunSites(path, await file.text(), floor).manual);
   }
-  return manual.filter((site) => owed.get(site.path)?.has(site.line) === true);
+  return owed;
 }
