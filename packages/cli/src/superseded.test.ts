@@ -12,19 +12,22 @@ describe('unit · the superseded-workaround table', () => {
     for (const row of SUPERSEDED_WORKAROUNDS) expect(row.shippedIn).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  test('every row matches on comment text: at least one pattern, never a global flag', () => {
+  test('every row matches on comment text or on code: at least one pattern, never a global flag', () => {
     for (const row of SUPERSEDED_WORKAROUNDS) {
-      expect(row.pattern.comment.length).toBeGreaterThan(0);
+      const { pattern } = row;
+      const patterns = 'code' in pattern ? [pattern.code] : [...pattern.comment, pattern.near];
+      if (!('code' in pattern)) expect(pattern.comment.length).toBeGreaterThan(0);
       // `g` keeps `lastIndex` between `test` calls: the second file would miss the first's hit.
-      for (const pattern of [...row.pattern.comment, row.pattern.near]) {
-        expect(pattern?.global ?? false).toBe(false);
-      }
+      for (const each of [...patterns, pattern.files]) expect(each?.global ?? false).toBe(false);
     }
   });
 
   test('every fix opens with a command or code to paste', () => {
     for (const row of SUPERSEDED_WORKAROUNDS) {
-      expect(row.fix).toMatch(/^(?:x [a-z]|[a-z]+: '|<[A-Z])/);
+      // A command, a field, a JSX element, an env line, a TOML line or a call: each pastes as is.
+      expect(row.fix).toMatch(
+        /^(?:x [a-z]|[a-z]+: '|<[A-Z]|export [A-Z_]+=|\[[a-z]+\] |[a-z][\w.<>]*\()/,
+      );
     }
   });
 });

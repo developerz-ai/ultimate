@@ -152,6 +152,18 @@ describe('unit · what x deploy --method helm refuses before spawning anything',
     }
   });
 
+  test('--emit outside --method kustomize is refused: nothing on compose or helm writes it', async () => {
+    for (const method of ['compose', 'helm']) {
+      const { runner, ran } = helmRunner();
+      const refused = run(['--method', method, '--emit', 'out'], appRoot(), runner);
+      expect({ method, code: await refusalCode(refused) }).toEqual({
+        method,
+        code: 'X_CLI_BAD_FLAG',
+      });
+      expect(ran).toEqual([]);
+    }
+  });
+
   test('a timeout helm would reject is refused', () => {
     for (const bad of ['15', '0s', '15 m', 'm', '-5m', '']) {
       expect(() => readHelmTimeout(bad)).toThrow(/positive helm duration/);

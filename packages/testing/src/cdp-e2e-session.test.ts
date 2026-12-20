@@ -7,7 +7,7 @@ import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import { grantPermissions } from './cdp-e2e-permissions';
 import { deliverPush } from './cdp-e2e-push';
 import { cdpE2eSession } from './cdp-e2e-session';
-import { type Call, confirming, fake } from './cdp-e2e-session-fake-fixture';
+import { type Call, confirming, contexts, fake } from './cdp-e2e-session-fake-fixture';
 import { NETWORK_PROBE } from './cdp-network-probe';
 import { OFFLINE_FIRST_SCRIPT, RESTORE_ONLINE } from './cdp-offline-script';
 import { sessionPortOf } from './cdp-ports';
@@ -327,36 +327,6 @@ describe('cdpE2eSession', () => {
 // context the run points it at, so a file's `newTab()`, cookie, permission and push land in its own
 // profile — never in the first one, where the last file's sign-in still lives.
 describe('the session’s default context', () => {
-  /** A fake whose tabs are announced with the context they were created in, as Chrome does. */
-  const contexts = () => {
-    const base = fake({
-      serviceWorkers: {
-        registrations: [{ registrationId: '1', scopeURL: 'http://app.test/', isDeleted: false }],
-        versions: [{ versionId: '11', registrationId: '1', status: 'activated' }],
-      },
-    });
-    let tabs = 0;
-    const connection: CdpConnection = {
-      ...base.connection,
-      send(method, params = {}, sessionId, deadlineMs) {
-        if (method !== 'Target.createTarget') {
-          return base.connection.send(method, params, sessionId, deadlineMs);
-        }
-        base.calls.push({ method, params, sessionId });
-        tabs += 1;
-        const targetId = `ctx-tab-${String(tabs)}`;
-        const browserContextId = params['browserContextId'] ?? 'default';
-        queueMicrotask(() =>
-          base.emit('Target.attachedToTarget', {
-            sessionId: `${targetId}-session`,
-            targetInfo: { type: 'page', targetId, browserContextId },
-          }),
-        );
-        return Promise.resolve({ result: { targetId } });
-      },
-    };
-    return { ...base, connection };
-  };
   const sent = (calls: readonly Call[], method: string) =>
     calls.filter((call) => call.method === method).map((call) => call.params);
 

@@ -1,7 +1,10 @@
 // `x deploy verify`: does production serve this build, does it hold, and does a worker of this build
 // claim every queue. HTTP and Postgres only (axiom 7): pods are SAMPLED through the load balancer,
 // never enumerated, and a GitOps roll that never ran `x deploy` is checked the same way.
+// `--manifests` adds the static half: rendered probes vs what a boot serves (deploy-probes.ts).
 
+// why: Bun exposes no path-join primitive; `--manifests` is resolved against the app root.
+import { isAbsolute, join } from 'node:path';
 import type { Clock } from '@ultimat3/core';
 import { renderCauseValue, renderThrowable, systemClock, UltimateError } from '@ultimat3/core';
 import { deadlineSignal } from '@ultimat3/core/outbound';
@@ -32,7 +35,9 @@ import { workerContainers } from './deploy-verify-processes';
 import { BadFlagError } from './errors';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
+import { flagString } from './parse';
 import { withAppTls } from './runtime-database-ssl';
+import { quoteArg } from './shell-quote';
 
 /** One sample's own limit: a pod that hangs is a bad sample, never the whole wait gone. */
 const SAMPLE_TIMEOUT_MS = 10_000;
@@ -272,10 +277,51 @@ async function readExpected(
   return expected;
 }
 
+/** What only a live sample reads: refused beside `--manifests` with no `--url`. */
+const LIVE_FLAGS = ['build', 'window', 'interval', 'timeout', 'idle-ok'] as const;
+
+/**
+ * `--manifests` alone checks the rendered manifests' probes and samples nothing; beside `--url` its
+ * warnings ride on the live verdict. Warnings, never findings: the verdict is the live one's.
+ */
 export async function runDeployVerify(
   ctx: CommandContext,
   deps: DeployVerifyDeps = realDeps,
 ): Promise<CommandResult> {
+  const manifests = flagString(ctx.args, 'manifests');
+  if (manifests === undefined) return verifyLive(ctx, deps);
+  const live = flagString(ctx.args, 'url') !== undefined;
+  // Without --url nothing is sampled: a --build it never checked would read as a green rollout.
+  const stray = live
+    ? undefined
+    : LIVE_FLAGS.find((flag) => flagString(ctx.args, flag) !== undefined);
+  if (stray !== undefined) {
+    throw new BadFlagError({
+      flag: stray,
+      command: VERIFY_COMMAND,
+      reason: '--manifests alone samples nothing, so this live check would never run',
+      // The cause names the flag; the fix is the live form it belongs to, `--url` beside it.
+      fix: `x deploy verify --url https://<host> --manifests ${quoteArg(manifests)} --json`,
+    });
+  }
+  const root = requireAppRoot('deploy', ctx.cwd).dir;
+  const { checkProbes, withProbeWarnings } = await import('./deploy-probes');
+  const report = await checkProbes(isAbsolute(manifests) ? manifests : join(root, manifests), root);
+  const result = !live
+    ? ok(
+        'deploy',
+        msg('cli.deploy.probesChecked', {
+          probes: report.probes,
+          files: report.files,
+          count: report.findings.length,
+        }),
+        { data: { manifests, files: report.files, probes: report.probes } },
+      )
+    : await verifyLive(ctx, deps);
+  return withProbeWarnings(result, report.findings);
+}
+
+async function verifyLive(ctx: CommandContext, deps: DeployVerifyDeps): Promise<CommandResult> {
   const root = requireAppRoot('deploy', ctx.cwd).dir;
   const options = readOptions(ctx);
   const build = await readBuild(ctx, root);

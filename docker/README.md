@@ -127,6 +127,11 @@ helm upgrade --install app docker/helm \
   --set image.repository=ghcr.io/you/app --set image.tag=1.2.3
 ```
 
+The same chart as plain manifests, for kubectl, Argo CD or Flux: `x deploy --method kustomize --image
+ghcr.io/you/app:1.2.3 --json` writes `docker/kustomize/` and applies nothing
+([`docs/ops/01-kubernetes.md`](../docs/ops/01-kubernetes.md#the-emitted-kustomize-tree)). What each
+role's environment must hold: `x env --contract --role <role> --json`.
+
 What a compromised pod can reach, bounded by the chart's defaults (`helm/values.yaml`):
 
 | Value | Default | Holds |
@@ -139,6 +144,27 @@ Compose has no egress policy: on a cloud VM every container reaches the metadata
 host blocks it. On AWS require IMDSv2 with a hop limit of 1 —
 `aws ec2 modify-instance-metadata-options --instance-id <id> --http-tokens required --http-put-response-hop-limit 1` —
 so a container's extra network hop cannot fetch the instance's credentials.
+
+## Memory per role
+
+**These are the chart's default requests and limits: a request is a measured idle plus headroom
+where the table says it was measured (web, worker, scheduler) and an unmeasured default elsewhere; a
+limit is the ceiling an OOMKill reads.** Source:
+`roles.<role>.resources` and `migrate.resources` in `helm/values.yaml` — the same numbers in the
+chart `x new` writes (`packages/cli/src/templates/scaffold-helm.ts`). `As of 2026-12`.
+
+| Role | Request | Limit | Measured, per the comment beside it |
+|---|---|---|---|
+| `web` | 128Mi, 200m CPU | 512Mi | idled at 73 Mi, the demo app, 2026-11-11 |
+| `sync` | 512Mi, 200m CPU | 1Gi | not measured |
+| `worker` | 160Mi, 200m CPU | 1Gi | idled at 138 MiB, `ROLE=worker` of the reference app, Bun 1.4.4, 45 s, 2026-11-13 |
+| `scheduler` | 160Mi, 50m CPU | 512Mi | idled at 137 MiB, same run; the limit stays 512Mi because ~325 MiB at boot (2026-09-23, when every role built islands) has not been re-measured |
+| `replicator` | 256Mi, 100m CPU | 512Mi | not measured |
+| `migrate` (Job) | 128Mi, 100m CPU | 512Mi | not measured |
+
+Idle is a floor, not a working set: size a role up from what `container_memory_working_set_bytes`
+shows under your own load. Compose sets one `mem_limit: 1g` on every service
+(`docker-compose.prod.yml`), the chart's largest per-role limit; lower it per service once measured.
 
 ## Why per-role autoscaling
 

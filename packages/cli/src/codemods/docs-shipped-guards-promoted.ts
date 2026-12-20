@@ -3,7 +3,7 @@
 // in CLAUDE.md or AGENTS.md, within the byte budget; otherwise skipped with the rows to add by hand.
 
 import { editAgentsDocRow } from './agents-doc-row';
-import { placeRows } from './agents-doc-table';
+import { hasConventionsRows, hasConventionsTable, placeRows, tableRows } from './agents-doc-table';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { readText } from './engine-edits';
 
@@ -24,11 +24,11 @@ const guardsOf = (row: string): readonly string[] =>
   [...(row.split('|').at(-2) ?? '').matchAll(/`([\w-]+)`/g)].map((found) => found[1] ?? '');
 
 /**
- * A guard is in the brief when a table line names it — in the app's words or the template's, its
- * own row or a shared one. A note elsewhere mentioning `internal-href` is no row.
+ * A guard is in the brief when a table row names it — in the app's words or the template's, its
+ * own row or a shared one, read as `placeRows` reads tables. A note or an example is no row.
  */
 const namedInTable = (text: string, name: string): boolean =>
-  text.split('\n').some((line) => line.trimStart().startsWith('|') && line.includes(`\`${name}\``));
+  tableRows(text).some((row) => row.includes(`\`${name}\``));
 
 /** The row naming only the guards no brief names yet; `undefined` when every one is named. */
 function rowFor(row: string, briefs: readonly string[]): string | undefined {
@@ -61,8 +61,11 @@ async function run(app: CodemodApp): Promise<CodemodResult> {
     to: placed?.to ?? rows,
     row: rows,
     said: () => missing.length === 0,
-    missing:
-      'no 3-column `| … | Refused by |` conventions table to place them in, in CLAUDE.md or AGENTS.md',
+    missing: briefs.some(hasConventionsRows)
+      ? 'the conventions table has no row standing once in the brief to place them by: its `X_FILE_TOO_LONG` row, else its last row, appears more than once'
+      : briefs.some(hasConventionsTable)
+        ? 'the conventions table has no body rows (a header and its delimiter only), so there is no row to place them by: add them below its delimiter row'
+        : 'no 3-column `| … | Refused by |` conventions table to place them in, in CLAUDE.md or AGENTS.md',
   });
 }
 

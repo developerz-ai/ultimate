@@ -1,7 +1,7 @@
 // major 32: Solid 2 moved its DOM renderer into `@solidjs/web`. In an app's own `.ts`/`.tsx`, every
 // `solid-js/web` import and the `JSX` type move there — the two renames that are the same edit in
-// every file. A `JSX` riding in a value import is reported; the rest of Solid's 2.0 migration
-// (`onMount`, two-function `createEffect`, `Suspense`) changes behaviour and stays the author's.
+// every file. A `JSX` in a value import is reported; the rest of Solid's 2.0 migration (`onMount`:
+// `on-mount.ts`; two-function `createEffect`, `Suspense`) changes behaviour and stays the author's.
 
 import type { BabelNode } from '@babel/core';
 import { maskLiterals, stripComments } from '@ultimat3/core';

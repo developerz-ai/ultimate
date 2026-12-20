@@ -142,6 +142,35 @@ the epoch: `ExchangeRate.at` is the audit trail.
 | `convertWith(provider, amount, to, { at?, clock?, rounding? })` | asks a `RateProvider`, then `convert`s; a pair it does not answer is `X_RATE_MISSING`, never parity |
 | `rateUnusable(from, to, field)` | the `X_RATE_MISSING` a rate earns when its `rate`, `at` or `ratio` cannot be used — the cause names the field |
 
+## Reading what a person typed
+
+`parseAmount(text, { currency, locale })` reads an amount in the person's own notation — their
+decimal mark, their grouping, their digits — and returns a `Money` through `fromDecimal`. Anything
+it cannot read exactly is `X_MONEY_INPUT_INVALID`: a group separator out of the locale's grouping
+(`1.5` in `de-DE` is neither 1.5 nor 15), a second decimal mark, more fraction digits than the
+currency has. `parseAmount('1.299,50', { currency: 'EUR', locale: 'de-DE' })` is 129950 EUR.
+`formatMoneyDecimal(amount, locale)` is the inverse for an input's value: digits and the locale's
+decimal mark, no symbol, no grouping (`1299,00`). It writes the amount's own scale, so the round
+trip holds for an amount at the currency's default scale or coarser: `fromMinor(2, 'USD', 6)` writes
+`0.000002`, six places, and `parseAmount` refuses more fraction digits than USD's two.
+
+## Every export
+
+`src/index.ts`, explicit. As of 2026-12; `CURRENCIES` holds 53 ISO-4217 rows.
+
+| Module | Exports |
+|---|---|
+| build and read (`money.ts`) | `Money` · `fromMinor(minor, currency, scale?)` · `fromDecimal(text, currency, { scale?, rounding? })` · `zero(currency)` · `toDecimalString` · `toDecimalNumber` (approximate: a chart axis or a sort key) · `isMoney` · `equals` · `currencyOf` · `formatMoneyDebug` (`EUR 1299`, `USD 2e-6`: logs and JSON columns) · `FromDecimalOptions` |
+| arithmetic (`arithmetic.ts`) | `add` · `subtract` · `sum(amounts, currency?)` · `multiply(m, factor, mode?)` · `divide(m, divisor, mode?)` · `negate` · `absolute` · `compare` (`-1 \| 0 \| 1`) · `isZero` · `isNegative` · `isPositive` · `greaterThan` · `lessThan` · `min` · `max` · `assertSameCurrency` |
+| split (`allocate.ts`) | `allocate(m, parts)` · `allocateByRatios(m, ratios)` · `allocateByPercentages(m, percentages)` · `MAX_ALLOCATION_PARTS` (1,000,000) |
+| format (`format.ts`) | `formatMoney(m, locale, options?)` · `formatMoneyParts` (`Intl.NumberFormatPart[]`, for styling the symbol apart) · `formatMoneyDecimal` · `FormatMoneyOptions` (`display`, `accounting`, `trimZeroFraction`, `fractionDigits`, `grouping`) · `MAX_FRACTION_DIGITS` (100) |
+| input (`parse-input.ts`) | `parseAmount` · `ParseAmountOptions` |
+| currencies (`currency.ts`) | `CURRENCIES` · `currencyCodes()` · `currencyInfo(code)` · `CurrencyInfo` (`code`, `exponent`, `name`) · `CurrencyCode` · `registerCurrency` · `isValidCurrency` · `assertCurrency` · `exponentOf` (digits) · `scaleOf` (multiplier: 100 for EUR) |
+| scale (`scale.ts`, `rescale.ts`) | `moneyScale(m)` (digits, the amount's own) · `commonScale(a, b)` (the finer) · `minorAt(m, scale)` (widening only, a `bigint`) · `rescale(m, scale, mode?)` |
+| rounding (`rounding.ts`) | `RoundingMode` · `ROUNDING_MODES` (`half-up`, `half-even`, `down`, `up`) · `DEFAULT_ROUNDING` (`half-up`) · `roundToInteger(value, mode?)` · `roundToDigits(value, digits, mode?)` — exact on the decimal the number names: `roundToDigits(1.005, 2)` is `1.01` |
+| conversion (`convert.ts`, `factor.ts`) | `convert` · `convertWith` · `fixedRateProvider` · `RateProvider` · `ExchangeRate` · `ConvertedMoney` · `ConvertOptions` · `Fraction` |
+| errors (`errors.ts`) | `MoneyError` · `MoneyErrorCode` · five refusal builders, each returning the `MoneyError` this package throws for that case (code, cause, `fix:`): `moneyNotInteger`, `decimalTooPrecise`, `decimalNotNumeric`, `currencyUnknown`, `rateUnusable` |
+
 ## Errors
 
 | Code | When |
@@ -153,6 +182,9 @@ the epoch: `ExchangeRate.at` is the audit trail.
 | `X_ALLOCATION_INVALID` | bad part count, empty/negative/all-zero ratios, percentages ≠ 100 |
 | `X_MONEY_NOT_DECIMAL` | `fromDecimal` handed a non-string or a string that is not a plain decimal |
 | `X_RATE_MISSING` | no rate for the pair — never assumes parity — or one whose `rate`, `at` or `ratio` is unusable (`rateUnusable`) |
+| `X_CURRENCY_INVALID` | a `registerCurrency` declaration that cannot become a currency (the rules above) |
+| `X_CURRENCY_REDEFINED` | one code registered twice with different meanings, or a shipped ISO row redefined |
+| `X_MONEY_INPUT_INVALID` | `parseAmount` could not read the typed text in that locale — nothing rounded or guessed |
 
 ### Error classes
 

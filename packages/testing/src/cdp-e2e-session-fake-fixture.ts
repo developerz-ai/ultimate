@@ -227,3 +227,34 @@ export function fake(options: FakeOptions = {}): {
     reported: (session) => signal(`reported:${session}`).promise,
   };
 }
+
+/** A fake whose tabs are announced with the context they were created in, as Chrome does. */
+export const contexts = () => {
+  const base = fake({
+    serviceWorkers: {
+      registrations: [{ registrationId: '1', scopeURL: 'http://app.test/', isDeleted: false }],
+      versions: [{ versionId: '11', registrationId: '1', status: 'activated' }],
+    },
+  });
+  let tabs = 0;
+  const connection: CdpConnection = {
+    ...base.connection,
+    send(method, params = {}, sessionId, deadlineMs) {
+      if (method !== 'Target.createTarget') {
+        return base.connection.send(method, params, sessionId, deadlineMs);
+      }
+      base.calls.push({ method, params, sessionId });
+      tabs += 1;
+      const targetId = `ctx-tab-${String(tabs)}`;
+      const browserContextId = params['browserContextId'] ?? 'default';
+      queueMicrotask(() =>
+        base.emit('Target.attachedToTarget', {
+          sessionId: `${targetId}-session`,
+          targetInfo: { type: 'page', targetId, browserContextId },
+        }),
+      );
+      return Promise.resolve({ result: { targetId } });
+    },
+  };
+  return { ...base, connection };
+};

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "dae5e16383cab1c9153ffe86d4a80be1396a63edcd97e00412ead9c7abe20172",
+  "buildId": "0fae38a1fea39ffc2707b05421d6ccb976f0c53a0acd3cde943c4e438e0e3102",
   "tiers": {
     "0": [
       "core",
@@ -1703,6 +1703,11 @@
     },
     {
       "code": "X_DEPLOY_FAILED",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
+    },
+    {
+      "code": "X_DEPLOY_PROBE_PATH",
       "owner": "cli",
       "at": "packages/cli/src/error-codes.ts"
     },
@@ -5337,6 +5342,16 @@
       "at": "packages/cli/src/error-codes-tooling.ts"
     },
     {
+      "code": "X_RETIRE_SIGNAL_REFUSED",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes-processes.ts"
+    },
+    {
+      "code": "X_RETIRE_TIMEOUT",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes-processes.ts"
+    },
+    {
       "code": "X_REUSEPORT_OUTSIDE_SEAM",
       "owner": "scripts",
       "at": "scripts/reuse-port-seam.ts"
@@ -7182,6 +7197,11 @@
       "at": "packages/cli/src/error-codes-doctor.ts"
     },
     {
+      "code": "X_UPGRADE_DEV_VOLUMES_ORPHANED",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
+    },
+    {
       "code": "X_UPGRADE_DIRTY_TREE",
       "owner": "cli",
       "at": "packages/cli/src/error-codes.ts"
@@ -7308,6 +7328,11 @@
     },
     {
       "code": "X_VERIFY_SKIPS_OVER_CEILING",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes-verify.ts"
+    },
+    {
+      "code": "X_VERIFY_STEP_STALLED",
       "owner": "cli",
       "at": "packages/cli/src/error-codes-verify.ts"
     },

@@ -17,6 +17,9 @@ redeploy of the older image.** Each row below names the code or the chart line t
 | app release N-1 runs on release N's schema | `X_MIGRATION_ROLLING_UNSAFE` at `x db gen` | shipped |
 | a rollback over a destroyed column refuses before anything serves | `X_MIGRATION_ROLLBACK_DESTRUCTIVE` in the older image's migrate | shipped, from the release after the one that recorded the bit |
 | in-flight work drains on SIGTERM; abandoned work exits 70 | `@ultimat3/core`'s drain, `DRAIN_TIMEOUT_EXIT_CODE` | shipped |
+| a worker stops claiming before SIGTERM and finishes every held job that ends within the retire bound, on any orchestrator; one still running at the bound gets the SIGTERM and its drain budget | the chart's worker preStop (`roles.worker.retireSeconds`); elsewhere `x retire --wait --timeout` ([below](#retiring-a-worker-from-any-orchestrator)) | shipped `As of 2026-12` |
+| every probe a manifest declares is one the boot answers | `x deploy verify --manifests` — warnings only (`X_DEPLOY_PROBE_PATH`): [`01-kubernetes.md`](./01-kubernetes.md#check-the-probes-before-you-apply) | shipped `As of 2026-12`, report-only |
+| each role's environment holds every key the boot refuses without | `x env --contract` lists them ([below](#what-each-role-reads)); the boot's own refusal (`X_ENV_MISSING`, `X_CURSOR_SECRET_DEV`) is what enforces it | shipped `As of 2026-12` |
 | every failure the running fleet can show raises an alert that links its runbook | `docker/helm/templates/alert-rules.yaml`, `runbook_url` per rule; `scripts/chart-alerts.test.ts` refuses a rule whose anchor is not a heading in [`06-runbooks.md`](./06-runbooks.md) | shipped; a failure that fails the deploy command itself raises none — [the failure table](#failures-their-alert-and-their-runbook) |
 
 ## Order: migrate before roles
@@ -84,6 +87,66 @@ Compose derives none of this: `stop_grace_period: 40s` in `docker/docker-compose
 sized for the defaults; raise it with `drain.deadlineMs`. Compose rolls `web` and `sync`
 stop-first while they publish a host port ([README](./README.md#the-ladder)).
 
+### Retiring a worker from any orchestrator
+
+**Before a worker's SIGTERM, run `x retire --wait` inside its container: the worker stops claiming
+and exits once its held jobs finish — within `--timeout`, the SIGTERM then finds nothing to cut.**
+A bounded attempt, not a promise: exit 0 says the pid is gone, and a job still running at
+`--timeout` is `X_RETIRE_TIMEOUT`, then the SIGTERM's drain budget, then cut. `As of 2026-12`
+(`packages/cli/src/cmd-retire.ts`; the worker's side is `packages/cli/src/serve-retire.ts`).
+
+`x retire [--wait] [--pid 1] [--timeout 3600s] --json` needs no app root: the pid is the whole
+authority. In the scaffolded image the CLI is `bun node_modules/@ultimat3/cli/src/bin.ts` (no bin
+symlink), so a worker's hook is:
+
+```bash
+bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --timeout 3600s --json
+```
+
+| Flag | Default | Does |
+|---|---|---|
+| `--wait` | off | after the signal, poll every 1 s until the pid is gone, re-sending SIGUSR2 every 5 s (a signal landing before the boot armed its listener is dropped; a repeat joins the retire in flight) |
+| `--pid <n>` | `1`, the container's ENTRYPOINT | the process to retire |
+| `--timeout <duration>` | `3600s` (`WORKER_RETIRE_DEFAULT_MS`) | how long `--wait` waits: `3600s`, `2h`, `PT1H`. Match it to `drain.workerRetireMs`, and give the orchestrator's stop timeout at least this plus the drain budget |
+
+| Outcome | Exit | Means |
+|---|---|---|
+| retired | `0` | with `--wait`, the pid is gone; `data.retired: true`, `data.sent` counts the signals |
+| nothing to retire | `0` | the pid was already gone (`data.signalled: false`) |
+| signalled | `0` | without `--wait`: sent once, never looked at again (`data.retired: false`) |
+| `X_RETIRE_TIMEOUT` | `1` | still running at `--timeout`: the SIGTERM that follows cuts its held jobs at the drain budget |
+| `X_RETIRE_SIGNAL_REFUSED` | `1` | the OS refused the signal: another user's pid (EPERM), or Windows, which has no SIGUSR2. Run the hook as the image's user |
+
+| Orchestrator | Where it goes |
+|---|---|
+| Kubernetes, the shipped chart or the emitted kustomize tree | already there: the worker's `preStop` is an inline `bun -e` loop doing the same (SIGUSR2 to PID 1, re-sent every 5 s, ended at `roles.worker.retireSeconds`), which ends silently at the bound rather than exiting 1. The chart moves to `x retire` in a later major, not before |
+| Kubernetes, hand-written manifests | `lifecycle.preStop.exec.command` on the worker container, `--timeout` = the retire seconds added to `terminationGracePeriodSeconds` |
+| Compose, or any runtime with no hook | run it yourself before the stop: `docker compose exec worker bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --json`, then `docker compose stop worker` |
+
+## What each role reads
+
+**`x env --contract [--role <role>] --json` is the list of every variable a deploy owes the app —
+the app's `envSchema` and every name the framework reads — and it never reads a value, so it is
+safe to print in CI.** `As of 2026-12` (`packages/cli/src/cmd-env-contract.ts`).
+
+| Field (`data.variables[]`) | Is |
+|---|---|
+| `key`, `type`, `description` | the variable |
+| `source` | `app` (`envSchema` in `app.config.ts`) or `framework` |
+| `need` | `required` (every process), `deployed` (required in `requiredIn`, e.g. `staging`/`production`), or `optional` |
+| `roles` | `all`, or the roles an app declaration names |
+| `secret` | `true` for an app key declared `secret`, a framework secret, or a name core redacts in logs |
+| `owner` | the framework package that reads it (`db` is `@ultimat3/db`), on the optional framework names |
+| `condition` | when a framework key is read at all (object storage off, push on) |
+
+Use it as the manifest for each role's environment: the `secret: true` rows go in that role's
+Secret (`roles.<role>.existingSecret` in the chart — [`02-secrets.md`](./02-secrets.md#one-secret-per-role)),
+the rest in a ConfigMap or `env`. `--role` narrows to the rows whose `roles` are `all` or name that
+role; it is coarse for the framework's rows, which are all `all` — `FRAMEWORK_ENV` records which
+package reads a name, not which role — so a per-role Secret can be narrower than the list. `--role`
+outside `ROLES` is `X_CLI_BAD_FLAG`; without `--contract` it is refused too. The values themselves
+are checked by `ULTIMATE_ENV=production x env check` against the real environment.
+
 ## The skew window
 
 Which versions may serve at the same time during a rolling deploy:
@@ -104,6 +167,17 @@ Which versions may serve at the same time during a rolling deploy:
 Helm runs the TARGET revision's hooks, and only from 31.29 is the Job a `pre-rollback` hook
 ([`01-kubernetes.md`](./01-kubernetes.md#migrations)). To an older revision, `helm rollback` skips
 the ledger check (`X_MIGRATION_ROLLBACK_DESTRUCTIVE`, `X_MIGRATION_CONFLICT`): use `x deploy --image`.
+The emitted kustomize tree: re-emit with `--image <previous>` and run its `data.apply`. It renders
+the overlay once, deletes the older image's Job only if its `Complete` condition is `True` (never one
+running), applies that Job ALONE from the snapshot, `kubectl wait`s for it to complete (`--timeout`,
+default 15m), and only then applies the roles from the same snapshot — so a refused ledger stops the
+line before an older pod is submitted. A bare `kubectl apply -k` of the tree does not gate: it
+submits the roles beside the Job, and an older build whose hash the stamp still lists boots at once.
+Argo CD gates through the Job's `sync-wave: "-1"` only when the older Job is NOT already in the
+cluster: with `prune: true` the newer release's sync removed it; with pruning off it is still there,
+complete, and the rollback sync reuses it without rerunning the ledger check — delete it
+(`kubectl delete job <data.migrateJob of the older emit>`) before the rollback sync. Flux's
+kustomize-controller does not gate ([`01-kubernetes.md`](./01-kubernetes.md#the-emitted-kustomize-tree)).
 
 | The schema ahead of the older build | Its migrate | Its serving roles |
 |---|---|---|

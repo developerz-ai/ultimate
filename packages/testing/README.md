@@ -1335,9 +1335,9 @@ network switch of an earlier file reaches it (`e2e-file-context.ts`).
 
 | What | Where it lands |
 |---|---|
-| `page`, `e2eBrowser().page` | the file's tab, in the file's context — from the file's `beforeAll` on, which waits for the switch |
+| `page`, `e2eBrowser().page` | the file's tab, in the file's context — from the file's `beforeAll` on: every async call (`goto`, `evaluate`, …) waits for the switch; the synchronous reads (`url()`, `targetId`, `consoleMessages()`) answer the tab current NOW, the last file's until the switch lands — await a call before reading them |
 | `session.newTab()` · `session.setCookie()` · `grantPermissions` · `deliverPush` (no `context`/`tab`) | the file's context — from the file's `beforeAll` on, once the context is seeded |
-| `session.addInitScript()` · `session.sockets()` · `session.requests()` | SESSION-wide, not per file: a script added by one file runs in every later file's tabs, and the logs span the run — add a script in a file's own setup only if every later file may run it |
+| `session.addInitScript()` · `session.sockets()` · `session.requests()` | per BROWSER session, not per file: a script added by one file runs in every later file's tabs, and the logs span every file — until the browser is relaunched (a deploy, a hung browser), which starts with no script and empty logs. Add a script in a file's own setup only if every later file may run it |
 | `newBrowserContext(session)` | a context beside the file's, owned by the test: not disposed at the switch |
 | the detected-zone cookie | seeded into every context, before any default above is released |
 | between two tests of one file | the context is shared (sign in once, at the top); from the file's SECOND test on, the network switch and the tab's `viewport` / `scripting(false)` / touch are put back (`tab.restoreEmulation()`, free when untouched) — what the `beforeAll` set up reaches the first |

@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
-import { deliverPush, RETIRED_KEPT } from './cdp-e2e-push';
+import { deliverPush, pushDelivery, RETIRED_KEPT } from './cdp-e2e-push';
 import {
   drained,
   enables,
@@ -214,6 +214,20 @@ describe('deliverPush', () => {
     await deliverPush(session, { origin: ORIGIN, data: 'x' });
 
     expect(enables(calls).map((call) => call.sessionId)).toEqual(['tab-session-2']);
+  });
+
+  test('a detached tab given by name is forgotten: its session is watched afresh, never reused', async () => {
+    const { connection, calls, emit } = fake({ serviceWorkers: MIXED });
+    const deliver = pushDelivery({ connection, pageSessions: () => [], timeoutMs: 500 });
+
+    await deliver({ origin: ORIGIN, data: 'x' }, 'tab-session');
+    emit('Target.detachedFromTarget', { sessionId: 'tab-session' });
+    await deliver({ origin: ORIGIN, data: 'y' }, 'tab-session');
+
+    // A watcher kept past its tab is the leak (one per disposed tab in a suite that names its tab)
+    // and its stale registrations would answer a later push: the second push enables again.
+    expect(enables(calls).map((call) => call.sessionId)).toEqual(['tab-session', 'tab-session']);
+    expect(pushes(calls)).toHaveLength(2);
   });
 
   test('deleted registrations and redundant versions leave the lookup; history is bounded', async () => {

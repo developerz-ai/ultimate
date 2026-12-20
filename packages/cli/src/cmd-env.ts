@@ -1,6 +1,7 @@
 // `x env` — the things a typed environment owes an agent: the committed `.env.example` that says
-// which variables exist, the answer to "does this process have them?", and (`init`,
-// `cmd-env-init.ts`) the deploy's `.env.production`. All read the one `defineEnv` declaration.
+// which variables exist, the answer to "does this process have them?", the deploy's contract
+// (`--contract`, `cmd-env-contract.ts`) and (`init`, `cmd-env-init.ts`) the deploy's
+// `.env.production`. All read the one `defineEnv` declaration.
 
 // why: Bun ships no path-join primitive, and `.env.example` is written app-root-relative.
 import { join } from 'node:path';
@@ -22,6 +23,7 @@ import { frameworkSecretFindings, namesNoEnvironment } from './framework-env';
 import { isCi } from './heavy-env';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
+import { flagBool } from './parse';
 
 /**
  * `x env` was run in an app whose `app.config.ts` exports no `envSchema`. Not a silent success:
@@ -154,6 +156,12 @@ export const envCommand: CliCommand = {
     // silently ran the default.
     const subcommand = ctx.args.subcommand ?? 'check';
     if (subcommand === 'init') return (await import('./cmd-env-init')).initProductionEnv(ctx);
+    if (subcommand === 'check' && (flagBool(ctx.args, 'contract') || ctx.args.flags.has('role'))) {
+      const contract = await import('./cmd-env-contract');
+      // A `--role` with no `--contract` is refused here; past it, the contract was asked for.
+      contract.assertRoleNeedsContract(ctx);
+      return contract.printEnvContract(ctx);
+    }
     return subcommand === 'example' ? writeExample(ctx) : checkProcessEnv(ctx);
   },
 };

@@ -71,11 +71,68 @@ describe('e2e app supervisor', () => {
   test('end stops an app that honours SIGTERM, within the term grace', async () => {
     const { sent, send } = recorder();
     const supervisor = createSupervisor(send);
-    await supervisor.handle(spawnMessage(2, 'setInterval(() => {}, 1 << 30);'));
+    const armed = join(scratch, 'term-armed');
+    await supervisor.handle(
+      spawnMessage(
+        2,
+        "process.on('SIGTERM', () => process.exit(7)); await Bun.write(process.env.ARMED, '1'); setInterval(() => {}, 1 << 30);",
+        { ARMED: armed },
+      ),
+    );
+    // Signalled once its handler is in, and judged by the code THAT handler chose: an end that
+    // skipped the grace and SIGKILLed at once reads 137, which "any nonzero" let through.
+    await untilWritten(armed);
     await supervisor.handle({ op: 'end', id: 2, termGraceMs: 5_000, killGraceMs: 5_000 });
     expect(sent).toContainEqual({ op: 'ended', id: 2 });
-    expect((await untilSent(sent, 'exited', 2))['code']).not.toBe(0);
+    expect(await untilSent(sent, 'exited', 2)).toEqual({ op: 'exited', id: 2, code: 7 });
   });
+
+  // Review #1796: the exit report rides IPC, the output a pipe; the marker goes down the pipes FIRST.
+  test('an exit is marked in the output before it is reported', async () => {
+    const { sent, send } = recorder();
+    const supervisor = createSupervisor(send, (id) => sent.push({ op: 'mark', id }));
+    await supervisor.handle(spawnMessage(14, 'process.exit(5)'));
+    await untilSent(sent, 'exited', 14);
+    await supervisor.handle({ ...spawnMessage(15, '1'), cwd: join(scratch, 'no-such-root') });
+    await untilSent(sent, 'exited', 15);
+    expect(sent.map((message) => `${String(message['op'])} ${String(message['id'])}`)).toEqual([
+      'mark 14',
+      'exited 14',
+      'mark 15',
+      'exited 15',
+    ]);
+  });
+
+  // Review #1796: each wait raced a `Bun.sleep` it never cancelled, so every end left its whole
+  // grace pending — a process with nothing else to do stayed alive until the last one fired.
+  test('an end leaves no timer behind: a process that only ended an app exits at once', async () => {
+    const script = `
+      const { createSupervisor } = await import(process.env.SUPERVISOR);
+      const { startAppSupervisor } = await import(process.env.PARENT);
+      const supervisor = createSupervisor(() => undefined);
+      await supervisor.handle({ op: 'spawn', id: 1, command: [process.execPath, '-e', 'setInterval(() => {}, 1 << 30)'], cwd: process.cwd(), env: { PATH: process.env.PATH } });
+      await supervisor.handle({ op: 'end', id: 1, termGraceMs: 30000, killGraceMs: 30000 });
+      const parent = startAppSupervisor();
+      const app = parent.spawn([process.execPath, '-e', 'setInterval(() => {}, 1 << 30)'], process.cwd(), { PATH: process.env.PATH });
+      await Bun.sleep(200);
+      await app.end(30000, 30000);
+      await parent.close();
+    `;
+    const began = performance.now();
+    const child = Bun.spawn([BUN, '-e', script], {
+      cwd: import.meta.dir,
+      env: {
+        PATH: process.env['PATH'] ?? '',
+        SUPERVISOR: join(import.meta.dir, 'e2e-app-supervisor.ts'),
+        PARENT: join(import.meta.dir, 'e2e-app-process.ts'),
+      },
+      stdout: 'ignore',
+      stderr: 'inherit',
+    });
+    expect(await child.exited).toBe(0);
+    // real-clock: the child is another process, on the OS's clock.
+    expect(performance.now() - began).toBeLessThan(15_000);
+  }, 120_000);
 
   test('end SIGKILLs an app that ignores SIGTERM, once the term grace is spent', async () => {
     const { sent, send } = recorder();
