@@ -50,7 +50,7 @@ function hook(root: string, file: string): { readonly code: number; readonly std
       JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: file } }),
     ),
   });
-  return { code: proc.exitCode, stderr: proc.stderr.toString() };
+  return { code: proc.exitCode ?? -1, stderr: proc.stderr.toString() };
 }
 
 afterEach(() => trees.dispose());

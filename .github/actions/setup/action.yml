@@ -126,7 +126,23 @@ runs:
         # linker; `Bun.SQL` binds an
         # array parameter itself; peers resolve pnpm-style (`bun.lock` drops the
         # `@babel/helper-module-transforms` subtree).
-        bun-version: '1.4.4'
+        #
+        # **1.5.0, measured (2026-12-19).** Downloaded and checked against `SHASUMS256.txt`
+        # (revision 9749a871a); images `oven/bun:1.5.0-slim` (Debian 13, glibc 2.41: the
+        # `cc-debian13` runtime stays valid) and `oven/bun:1.5.0-alpine` (`bun` is uid 1000).
+        # Three 1.4.x workarounds retired, each with the test that fails on 1.4.4: the render
+        # loader's runtime `onResolve` (oven-sh/bun#40579; `module-loader-prelude.test.ts`), a
+        # plugin path holding `..` (`island-runtime-install-path.test.ts`) and the per-file plugin
+        # release (`isolated-plugins.test.ts`: 1.4.4 reads 2 live globals per file, 1.5.0 reads 1).
+        # Unaffected, checked: `reusePort` (set explicitly), the `Bun.serve`/`Bun.build`
+        # production defaults (both set explicitly), `keepNames` (never passed), `sql.array`
+        # (unused), Redis resubscribe (one delivery after `CLIENT KILL`, both Buns). What 1.5.0
+        # moved: the bundler shakes more (the solid-dedupe island chunk -73 B, Solid's
+        # `NoHydrateContext` gone from a chunk that hydrates nothing); `@types/bun` 1.5.0 types a
+        # `spawnSync` exit code `number | null`. Unit suites ran at parity with 1.4.4 serially and
+        # 30-36% faster in parallel (12 cores). `bun.lock` nests the
+        # `@babel/helper-module-transforms` subtree again.
+        bun-version: '1.5.0'
     # The install cache holds the packages bun.lock RESOLVES — its `"packages"` section — and
     # nothing in the `"workspaces"` section above it, which is where a release rewrites every
     # workspace's version. Keyed on the whole file, each release (7 in two days, 2026-11-10/11)

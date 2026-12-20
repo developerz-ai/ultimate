@@ -154,9 +154,9 @@ let installed = false;
  *
  * Under `--isolate` each file gets its own module registry, so the guard judges that one file and
  * no REGISTRY state carries across — which is correct, not a hole: a file that leaks is still
- * reported against itself. MEMORY does carry across: on Bun 1.4.0 the plugin this registers keeps
- * every finished file's global object alive for the life of the worker (~57 MB per file measured).
- * `isolated-plugins.ts` clears the plugins after each isolated file.
+ * reported against itself. MEMORY did carry across through Bun 1.4.5: the plugin this registers
+ * kept every finished file's global object alive for the life of the worker (~57 MB per file
+ * measured). Bun 1.5.0, the floor, frees it at the swap (`isolated-plugins.test.ts` measures it).
  */
 export function installRegistryLeakGuard(): void {
   if (installed) return;
@@ -239,10 +239,10 @@ export function installRegistryLeakGuard(): void {
     // whose drift step then read its fixture app as "a store that owns its own schema".
     restoreDriverStores(preloadStores);
     restoreAdminMounts(current.admins);
-    // The framework repository's own suites only: in an app these tables hold what `loadApp()`
+    // In an app, only the tables marked `inApps` (the island queue): the rest hold what `loadApp()`
     // registered once for the worker's life (routes, the authenticator, storage, channels), and a
     // module the cache will not evaluate again cannot put them back for the next file.
-    if (!inApp) restoreDeclarationTables(current.tables);
+    restoreDeclarationTables(current.tables, inApp);
     // A preload's `usePersister` is in every body's start; a file's own `factoryWorld()` is not.
     swapPersister(current.persister);
     accumulated = mergeSnapshots(accumulated, restored);

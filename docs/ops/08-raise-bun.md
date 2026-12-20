@@ -5,12 +5,14 @@ a breaking change that lands on `next`, never on `main`.** `scripts/bun-pin.test
 that names a patch names the one CI runs") holds `.bun-version`, CI, the release job, both images,
 `@types/bun` and every `engines.bun` to one patch; [`wiki/Stability.md`](../../wiki/Stability.md)
 moves the floor only in a scheduled major or by the security exception. Precedent: 28.0.0 (1.4.3)
-and 29.0.0 (1.4.4), each `BREAKING — (#1) Bun <patch> is the floor.`
+and 29.0.0 (1.4.4), each `BREAKING — (#1) Bun <patch> is the floor.`; 33.0.0 (1.5.0) carried the
+same entry but shipped inside the window by the owner's ruling of 2026-12-20 (one row of
+`OWNER_RELEASE_RULINGS`, `scripts/lib/major-window.ts`), not by either ordinary path.
 
-**Rehearsal:** last run for real for 29.0.0 (`chore(toolchain)!: Bun 1.4.4 — every pin site, and
-the floor with them (#917)`). Not re-run in sweep 8a: `As of 2026-11-15` no newer stable exists —
-`npm view bun version` and `gh api repos/oven-sh/bun/releases/latest --jq .tag_name` both answer
-1.4.4 (`bun-v1.4.4`, 2026-10-22), equal to `.bun-version`.
+**Rehearsal:** last run for real for 33.0.0 (Bun 1.5.0, on `next`, `As of 2026-12-19`): every pin
+site, the scaffold's digests, `runtime-pin`'s `since` moved to the release, three 1.4.x
+workarounds retired each with its reverting test, and island bytes re-measured. Before it, 29.0.0
+(`chore(toolchain)!: Bun 1.4.4 — every pin site, and the floor with them (#917)`).
 
 ## 0. Is there one, and which lane
 
@@ -29,8 +31,8 @@ say so; never put the floor on `main` (`X_BREAKING_ON_MAIN`).
 | Site | What to write |
 |---|---|
 | `.bun-version` | `<new>` |
-| `.github/actions/setup/action.yml`, `.github/workflows/release.yml` (both jobs) | `bun-version: '<new>'` |
-| `scripts/setup.ts` | `REQUIRED_BUN = [<major>, <minor>, <patch>] as const` |
+| `.github/actions/setup/action.yml`, `.github/workflows/release.yml` (both jobs), `.github/workflows/deploy-social-demo.yml` (its bare `setup-bun`, no composite) | `bun-version: '<new>'` |
+| `scripts/setup.ts` | `REQUIRED_BUN = '<new>'` |
 | `packages/cli/src/app-root.ts` | `REQUIRED_BUN = '<new>'` — the floor `x` and `x doctor` enforce (`X_BUN_VERSION`), and what `x new` writes into a scaffold's `engines.bun` |
 | `engines.bun` in the root `package.json` and every `packages/`, `examples/`, `dummy/` manifest | `>=<new>` |
 | `@types/bun` in the root `package.json` | `<new>` |

@@ -95,7 +95,7 @@ const runScript = (
   });
   const log = join(root, 'x.log');
   const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
-  return { code: run.exitCode, calls };
+  return { code: run.exitCode ?? -1, calls };
 };
 
 describe('unit · the bin scripts are TypeScript, never shell', () => {

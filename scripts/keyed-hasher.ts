@@ -8,7 +8,9 @@
 // once. Nine shipped sites — a webhook signature, a cursor, an OAuth cookie, a TOTP code, a keyed
 // fingerprint — each threw for one request after the bad key, and `jobs`' webhook suite failed
 // only when `pwa`'s VAPID suite ran first in the same process. One helper is one place to route
-// around it, and this guard is what keeps a tenth site from being written the old way.
+// around it, and this guard is what keeps a tenth site from being written the old way. Bun 1.5
+// fixed that defect, and `hmac()` now calls the keyed hasher itself: the rule stays, because the
+// next defect in the primitive is again one file to fix.
 //
 // WHAT IT READS: `CryptoHasher(` in code (strings and comments masked, so a fixture string and a
 // scaffold template are not calls), its arguments split on top-level commas. An UNKEYED hasher
@@ -16,8 +18,9 @@
 // WHAT IT CANNOT SEE, honestly: the constructor stored in a variable and `new`ed off that
 // (`const H = Bun.CryptoHasher; new H(alg, key)`), and any runtime resolution. A floor.
 //
-// `KEYED_HASHER_EXEMPT` is the Bun-bug pin, which must reach for the raw hasher to prove the bug
-// still exists; a row whose file was not scanned, or holds no keyed hasher, is its own finding.
+// `KEYED_HASHER_EXEMPT` names a Bun-bug pin that must reach for the raw hasher to prove a bug
+// still exists (empty since Bun 1.5 fixed the last one); a row whose file was not scanned, or
+// holds no keyed hasher, is its own finding.
 //
 //   bun run keyed-hasher  ·  bun run scripts/keyed-hasher.ts [--json]
 
@@ -37,10 +40,7 @@ const SCRIPT = 'keyed-hasher';
 export const HMAC_SEAM = 'packages/core/src/hmac.ts';
 
 /** Files that must hold a raw keyed hasher, each with the reason. Never a convenience row. */
-export const KEYED_HASHER_EXEMPT = Object.freeze<Record<string, string>>({
-  'packages/core/src/hmac.test.ts':
-    'the Bun 1.4.4 bug pin: asserts the raw keyed hasher still throws after a failed EC import',
-});
+export const KEYED_HASHER_EXEMPT = Object.freeze<Record<string, string>>({});
 
 export interface KeyedHasherSite {
   readonly file: string;
@@ -83,26 +83,29 @@ export function keyedHasherFinding(site: KeyedHasherSite): Finding {
   return {
     code: 'X_KEYED_HASHER',
     at: `${site.file}:${site.line}`,
-    cause: `${site.file}:${site.line} takes an HMAC with ${site.call}; under Bun 1.4.4 a keyed Bun.CryptoHasher throws a stale OpenSSL error once after any failed WebCrypto EC import in the process, and ${HMAC_SEAM} is the one keyed hash that routes around it`,
+    cause: `${site.file}:${site.line} takes an HMAC with ${site.call}; ${HMAC_SEAM} is the one keyed hash, so a defect in the primitive under it (Bun 1.4.4's stale OpenSSL error after a failed WebCrypto EC import was one) is fixed in one file`,
     fix: `import { hmac } from '@ultimat3/core' — then at ${site.file}:${site.line} write hmac('sha256', key, data, 'hex') (no encoding for bytes; a list of parts for several update() calls); re-read the tree with: bun run keyed-hasher --json`,
   };
 }
 
-export function keyedHasherResult(files: readonly SourceFile[]): ScriptResult {
+export function keyedHasherResult(
+  files: readonly SourceFile[],
+  exempt: Readonly<Record<string, string>> = KEYED_HASHER_EXEMPT,
+): ScriptResult {
   const findings: Finding[] = [];
   const exemptHits = new Map<string, number>();
   let sites = 0;
   for (const file of files) {
     if (file.path === HMAC_SEAM) continue;
     const found = keyedHashers(file.path, file.source, file);
-    if (Object.hasOwn(KEYED_HASHER_EXEMPT, file.path)) {
+    if (Object.hasOwn(exempt, file.path)) {
       exemptHits.set(file.path, found.length);
       continue;
     }
     sites += found.length;
     findings.push(...found.map(keyedHasherFinding));
   }
-  for (const path of Object.keys(KEYED_HASHER_EXEMPT)) {
+  for (const path of Object.keys(exempt)) {
     const hits = exemptHits.get(path);
     if (hits !== undefined && hits > 0) continue;
     findings.unshift({

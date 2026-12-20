@@ -79,7 +79,7 @@ function reserver(plan: ChildPlan) {
       pollMs: 5, ...cpu, onWait: (w) => console.log(w.cpu === undefined ? 'waiting' : 'waiting cpu') });
     log('+ ${plan.mb} ${plan.label}');
     console.log('held');
-    ${plan.body ?? 'await new Promise(() => {});'}
+    ${plan.body ?? 'setInterval(() => {}, 1 << 30); await new Promise(() => {});'}
     log('- ${plan.mb} ${plan.label}');
     held.release();
     process.exit(0);`;

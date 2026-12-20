@@ -10,7 +10,7 @@ Series: **1** · [2 — first feature](Tutorial-02-First-Feature) · [3 — auth
 
 | Need | Version | Check |
 |---|---|---|
-| Bun | ≥ 1.4.4 | `bun --version` |
+| Bun | ≥ 1.5.0 (from 33.0.0); ≥ 1.4.4 for an app still on 32.x | `bun --version` |
 | Docker | only for [tutorial 5](Tutorial-05-Deploy-Free) | `docker --version` |
 | Postgres | never, locally | — |
 

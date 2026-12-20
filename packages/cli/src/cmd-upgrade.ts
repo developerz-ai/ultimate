@@ -26,6 +26,7 @@ import { applyAgentsLink, planAgentsLink } from './upgrade-agents-link';
 import { readBreakingPlan, withPlan } from './upgrade-breaking-plan-read';
 import type { BunEdit, BunManual } from './upgrade-bun-floor';
 import { editBunSites, floorOf, isBunSite } from './upgrade-bun-floor';
+import { settledManual } from './upgrade-bun-settled';
 import { requireCleanTree } from './upgrade-clean-tree';
 import { repoScripts, runHopGate, runRepoScripts } from './upgrade-gate';
 import { EVERY_RELEASE, previewCodemods } from './upgrade-gate-codemods';
@@ -352,9 +353,11 @@ export const createUpgradeCommand = (
         ? gate.verify.ok && gate.codemods?.failure === undefined
         : scripts.length > 0 && redScripts.length === 0;
     const then = thenLine({ hop, dryRun: false, app, gate, scripts });
+    // The gate's codemods may have moved a site the floor edit listed: report what is still owed.
+    const owed = { ...writes, manual: await settledManual(root, writes.manual, floor) };
     const extra = {
-      data: report({ ...shared, done, dryRun: false, gate, scripts, then }),
-      lines: humanLines({ hop, writes, gate, scripts, then, agentsMd, typescript }),
+      data: report({ ...shared, writes: owed, done, dryRun: false, gate, scripts, then }),
+      lines: humanLines({ hop, writes: owed, gate, scripts, then, agentsMd, typescript }),
     };
     const span = { from: hop.from, to: hop.to };
     if (gate !== undefined) {

@@ -9,14 +9,14 @@
     ".": "./src/index.ts"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ../../tsconfig.json",
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "32.2.1",
-    "@ultimat3/money": "32.2.1"
+    "@ultimat3/core": "33.0.0",
+    "@ultimat3/money": "33.0.0"
   }
 }

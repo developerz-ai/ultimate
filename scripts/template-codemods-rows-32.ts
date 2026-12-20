@@ -96,4 +96,17 @@ export const TEMPLATE_CODEMOD_ROWS_32: readonly TemplateCodemodRow[] = [
     since: '32.1.0',
     none: "x g sign-in --oidc now writes wiring over oidcLogin, with an in-process development issuer; an existing app's oidc.ts and sign-in-routes.ts are its own code over oauthLogin, discoverOAuthProvider and registerOAuthProvider, which @ultimat3/auth still exports unchanged, so they keep signing in and x upgrade leaves them alone",
   },
+  // The Bun 1.5.0 floor: every pin `x new` writes moved, and `runtime-pin` moves an app's with it.
+  ...[
+    '.github/workflows/ci.yml',
+    'docker/Dockerfile',
+    'package.json',
+    'packages/cli/src/templates/bun-image.ts',
+    'packages/cli/src/templates/scaffold-container.ts',
+  ].map((template) => ({ template, since: '33.0.0', codemod: 'runtime-pin' })),
+  {
+    template: 'packages/cli/src/templates/scaffold-repo.ts',
+    since: '33.0.0',
+    none: "x new pins @types/bun at 1.5.0 now; an existing app's @types/bun is a dev dependency it typechecks with, and every @ultimat3/* source it typechecks compiles under @types/bun 1.4.x and 1.5.0 alike, so the pin is x new's choice of a tested version and x upgrade leaves the app's alone; its engines.bun is runtime-pin's",
+  },
 ];

@@ -1,6 +1,6 @@
 {
   "name": "create-ultimate",
-  "version": "32.2.1",
+  "version": "33.0.0",
   "description": "bunx create-ultimate myapp — scaffold an Ultimate monorepo",
   "keywords": [
     "ultimate",
@@ -38,13 +38,13 @@
     "LICENSE"
   ],
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/cli": "32.2.1"
+    "@ultimat3/cli": "33.0.0"
   }
 }

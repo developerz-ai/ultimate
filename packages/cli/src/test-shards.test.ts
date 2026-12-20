@@ -112,8 +112,8 @@ describe('unit · the argv one bun test receives', () => {
 });
 
 describe('unit · x test execution', () => {
-  // Bun 1.4.0 keeps every finished file alive under --isolate while a plugin is registered; the
-  // testing preload frees them only when it is told the run is isolated (`isolated-plugins.ts`).
+  // The testing preload skips its per-file resets only when it is told the run is isolated
+  // (`isolated-plugins.ts`): in a shared process they are what keeps one file from the next.
   test('only an isolated child is told so — the default shared-global run is not', async () => {
     const shared = recorder();
     await runShards({ root: '/repo', runner: shared.runner, files: corpus(6), workers: 2 });

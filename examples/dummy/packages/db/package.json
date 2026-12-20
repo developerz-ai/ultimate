@@ -10,7 +10,7 @@
     "./seeds/dev": "./seeds/dev.ts"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ../../tsconfig.json",
@@ -20,9 +20,9 @@
   },
   "dependencies": {
     "@postly/domain": "0.0.1",
-    "@ultimat3/cache": "32.2.1",
-    "@ultimat3/core": "32.2.1",
-    "@ultimat3/db": "32.2.1",
-    "@ultimat3/entity": "32.2.1"
+    "@ultimat3/cache": "33.0.0",
+    "@ultimat3/core": "33.0.0",
+    "@ultimat3/db": "33.0.0",
+    "@ultimat3/entity": "33.0.0"
   }
 }

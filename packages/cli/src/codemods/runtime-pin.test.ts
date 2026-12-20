@@ -65,6 +65,9 @@ describe('codemod · runtime-pin', () => {
     expect((await guardOver(raised)).findings.map((finding) => finding.at)).toEqual([
       '.github/workflows/ci.yml:7',
       'docker/Dockerfile:2',
+      // The two FROM lines' `1.4` series no longer reaches a floor in another series.
+      'docker/Dockerfile:4',
+      'docker/Dockerfile:6',
     ]);
     const before = olderApp();
     const app = memoryCodemodApp({ ...before });
@@ -157,7 +160,8 @@ describe('codemod · runtime-pin', () => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub expression, written as text.
       '.github/workflows/ci.yml': workflow('${{ matrix.bun }}'),
       '.github/workflows/next.yml': workflow("'9.9.9'"),
-      'docker/Dockerfile': `FROM oven/bun:1.4-alpine@${moved} AS deps\nFROM ${SCAFFOLD_BUN_IMAGE.ref}\n`,
+      // In the floor's own series: a moved digest is the app's choice, not a stale pin.
+      'docker/Dockerfile': `FROM oven/bun:${SCAFFOLD_BUN_IMAGE.series}-alpine@${moved} AS deps\nFROM ${SCAFFOLD_BUN_IMAGE.ref}\n`,
     };
     const app = memoryCodemodApp({ ...files });
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });

@@ -8,6 +8,7 @@
 
 | From → to | Breaking entries | Read |
 |---|---|---|
+| 32.x → 33.0.0 | **1** — **Bun 1.5.0 as the floor** | [the `33.0.0` section](#32x--3300-entry-by-entry), in order |
 | 31.x → 32.0.0 | **27** — Solid 2 support, stricter verification, signed live cursors, and removals of deprecated entity, realtime and CLI paths | [the `32.0.0` section](#31x--3200-entry-by-entry), in order |
 | 30.x → 31.0.0 | **74** — plan 101 final hardening: an `AuthServerStore` with a required `getCode` and a `pollDevice` that takes the client; a drain that abandoned work exits 70; validation issues capped at 100 and causes at 4 KiB; storage keys, header values and revision-pinned reads; one policy gate for action and query; a paged read capped at 500 rows over the wire; a `PreferenceStore` asked once per 500 recipients; remote MCP tools not re-exposed unless opted in; **a `(tenant, pk)` index on every tenant table that needs one `x db gen`**; an `IsrStore` that may answer with a promise; `localhost` no longer admitted by a wildcard `allowHosts`; span exporters installed by subscribing to `span.end` on the one instrumentation bus; an app's own Sentry transport replacing the `SENTRY_DSN` one, local sinks marked; `jobs.queues` defaulting to `['default']`; OpenTelemetry's stable http, messaging and gen_ai span attributes; a `defineStorage` disk that reports on the bus; OTLP logs and the semconv histograms on every boot; db, entity, policy and cache observer slots replaced by bus events; a database span for every statement in production; a bus installed from `runtime.ts`, never a realtime setter; one `ADAPTER_PORTS` table and core installers on `@ultimat3/core/adapter`; a `SecretSource` port for the master key; `realtime.transport`/`urlEnv` removed from `app.config.ts`; job, event-bus, mail, idempotency, meter and notify installers on each package's `./adapter`, swapped from `runtime.ts`; the rate-limit store, auth limiters, TOTP guard and scrape driver installed the same way, `httpServer` taking no store; one core clock for scraping and flags; admin audit sinks typed by core's `AuditSink`; the AI gateway installed only as `aiGateway`, never through `configureAi`; factories with `belongsTo`/`hasMany`, `buildList`/`createList` and a `create()` that answers the stored row; `runtime.syncAuthenticate` removed, every port a `runtime.ts` field and `<app>/packages/db/factories.ts` linted on `unit`; the audit sink, error reporter and KDF gate installed on `./adapter`, `runtime.storage` a `StorageDriver` and the last four ports `runtime.ts` fields; port suites on `@ultimat3/testing/conformance` only; a malformed uuid refused before the statement; a push subscription that always names its person; no memory delivery ledger outside development; the embedder and semantic cache as `runtime.ts` ports, `configureAi` keeping `redact` only; metric exporters subscribing to `metric.export` on the bus; sign-in routes at `/auth/sso/:provider` for OAuth and SAML alike; the raw-CDP launcher imported from `@ultimat3/scraping/cdp` only; no framework mails — an app declares its own; `noopMetricExporter` deleted; `AuditPrimitive` gaining `'job'` for GDPR erases; the storage quarantine flow replaced by the scanner's `hold` verdict; one retry shape, core's `RetryPolicy`, for the AI gateway, realtime redials and job `jitter`; `setLogSink` replaced by `installLogSink`, which answers its release; realtime's `Row` renamed `LiveRow`; `Surface` and `SURFACES` imported from `@ultimat3/core` only; a `SearchIndex` with a required `list` and a `reindex()` that sweeps what the table lost; `defineApi` the one way to register actions and queries; `x g app`/`package` refusing slice flags; a searchable row's version strictly increasing, advanced by a custom store in its own write; a targeted upload grant refused while a scanner is installed; a write-path search document replacing a tombstone; an instant in a key spelled ISO 8601; every package's `.` barrel cut to the app API, ports on `./adapter` | [the `31.0.0` section](#30x--3100-entry-by-entry), in order |
 | 29.x → 30.0.0 | **143** — plan 101 (ten waves), issues #990–#999 and two find-and-fix sweeps: a write past its deadline that rolls back, a closed-transaction refusal, a two-release column drop, **same-tenant composite keys that need one `x db gen`**, `upsertAll` overwriting only what it names, every agent and MCP call held by `mcpConfirmations`, `'null'` refused in `cors.origins`, `isr` and `static` that render as nobody, a query-free `isr` key by default, a pool that refuses past `acquireTimeoutMs`, an upload grant bound to its declared size, mail that refuses an unresolved key, a problem document with `retry`, a worker retire on by default, required `StorageDriver`, `JobDriver` and `PoolProfile` members, a `budgets` step that builds before it weighs, no `bin/check` in a new app, `ui`'s Standard Schema copies removed, no vendor link on the default error page, the render brands at `@ultimat3/core/render-node` only, a required `enqueueMany` on every `JobHandle`, `JobsFacade` and `JobDriver`, an outbox relay that claims 500 rows a pass, `'browser'` in `ERROR_SOURCES`, `assets` and `clientErrors` on `AppConfig`, `pwa`'s `retentionPlan` and `retainBuildIds` removed, a `DefineEvalInput` union, `MCP_PROTOCOL_VERSION` deleted, an MCP revision decided per request with `2026-07-28` the newest, a cross-origin `POST /mcp` refused with `'origin-refused'` in `McpAuthRefusal`, `x mcp serve` answering only a loopback Host, a raw `WorkloadToken` payload, a role that refuses a half-loaded app, a query's own MCP tool wording, no `QueryPoll.ms`, an exercise refused outside `bun test`, an accessibility audit on every `e2eTest`, factory values read off each column's declaration, a memory transaction that holds every write inside it, a 21st gate step that runs every primitive with no test written, a finding for an untenanted child of a tenant-owned table, a memory transaction that refuses a write after it ended and runs nested effects at the root's commit, required `failureCapture` and `time` on `AppConfig`, an `x_failures` table in the schema dump, a description on every page `/llms.txt` lists, a required `TimeZoneConfig.detectedCookie`, an MCP resource read handed its caller, a required `DevCapabilities.queryGraph` and `DevSources.mailTemplates`, an exercise step that plans every statement and reds an unindexed read or a loop over rows, an `OpenGraph` that is a hosted `image` or a captured page and never both, a `postgresAuthAdapter()` that reads the ambient client per call, a `refetch()` that returns a promise, 48 more `UI_KEYS` in a module namespace, charts that draw `null` and negative values and refuse a series that does not match its keys, a two-mode `TabsProps`, a command palette that ranks, two more contrast pairs on `bg-soft`, every `mock.module` put back at its file boundary, a static export that writes image variants as files, `/assets` answering only the variants it declares, an island `mount` that must return its disposer, passkey storage on every `AuthAdapter`, a per-call rate limit split from the fixed one, a signed vote in `McpConfirmationStore.decide`, a meter in the manifest and its contract diff, a hand-rolled websocket refused, bad-token counting on every `PushDeviceStore`, exact history images on Postgres, a policy on every multipart part and completion, `LiveHandle.retry`, a Bearer-only CSRF exemption, no `enqueueInTx`, and an event id from `EventLookup.find` | [the `30.0.0` section](#29x--3000-entry-by-entry), in order |
@@ -45,7 +46,7 @@ An entry is a line a release file in `docs/changelog/` marks `BREAKING —`. The
 
 ```sh
 cat docs/changelog/*.md | grep -cE '^(- \*\*|### )BREAKING —'
-# 661 As of 2026-12-09 — every RELEASED section ([Unreleased] stays in CHANGELOG.md), which is the
+# 662 As of 2026-12-20 — every RELEASED section ([Unreleased] stays in CHANGELOG.md), which is the
 # sum of every row above whose section docs/changelog/ still carries.
 ```
 
@@ -70,6 +71,48 @@ x upgrade --only typecheck,lint --json   # here: two steps, and the hop
 ```
 
 To leave only `unit`, `live` and `e2e` to CI, name every other step: `x help verify` lists them in the gate's order.
+
+## 32.x → 33.0.0, entry by entry
+
+**One entry** — `docs/changelog/33.0.0.md`'s breaking entries in their order, grouped by
+package, lowest tier first. No legacy path, no shim; one codemod, `runtime-pin`, for the Bun pins.
+**Entry 1 is the whole upgrade for almost every app**: Bun 1.5.0 everywhere your app runs — laptop, CI, image. Each row's line in
+`docs/changelog/33.0.0.md` names it as `(#N)` after the dash.
+
+Why 1.5.0 is a floor: the floor names the one patch the release was tested on, and every pin site
+moves with CI's (`scripts/bun-pin.test.ts`). The framework drops three 1.4.x workarounds that
+1.5.0 makes moot, so it no longer runs on 1.4.x.
+
+### The upgrade, top to bottom
+
+| # | Do | What you see until you do | Entries |
+|---|---|---|---|
+| 1 | install Bun 1.5.0 (`bun upgrade`, or `curl -fsSL https://bun.sh/install \| bash -s bun-v1.5.0`) and pin it where your app pins Bun: `.bun-version`, `packageManager`, `engines.bun` (`>=1.5.0`), `@types/bun` (`1.5.0`), CI's `setup-bun` `bun-version`, every `oven/bun:` base image (`1.5-alpine` / `1.5-slim`, by digest). `x upgrade` (codemod `runtime-pin`) moves the pins `x new` wrote — every Dockerfile `FROM oven/bun:` onto the scaffold's digest, every workflow `setup-bun` `bun-version:`, `engines.bun`, `.bun-version` and `packageManager` — and reports a pin you chose that is still below 1.5.0, with its diff; one you chose that is already in the 1.5 series or newer is left as you set it. It leaves `@types/bun` alone: every `@ultimat3/*` source typechecks under 1.4.x and 1.5.0 types alike, so moving it is optional and by hand | `X_BUN_VERSION` from `x` and `x doctor` on 1.4.x | 1 |
+| 2 | pin every `@ultimat3/*` to the one new version, `bun install` | nothing yet — a mixed install is untested | — |
+| 3 | delete a `releasePluginsAfterIsolatedFile()` call from your test preload, if you copied one: it is a no-op now and leaves in a later major | nothing — it installs no hook | — |
+| 4 | `x verify` — a route or island over its budget by a few bytes moved with 1.5.0's bundler, not your code: re-measure and raise it by the measured amount, the reason in the same diff | green, or a finding whose `fix:` is the edit | — |
+| 5 | read what Bun 1.5.0 itself changed under your code, below: none is Ultimate's, each was met in an app moving to 1.5.0 | a red test or a different string, named below | — |
+
+### What Bun 1.5.0 changes under an app
+
+`As of 2026-12`, measured while moving apps to 1.5.0. Bun's, not Ultimate's: no codemod moves them.
+
+| Change | What you see | Fix |
+|---|---|---|
+| a process with no live handle whose top-level `await` never settles EXITS (code 13, `Warning: Detected unsettled top-level await`) instead of idling | a child script that holds a lock with `await new Promise(() => {})`, and has no open server, socket or timer, dies at once; a script with a listening server keeps running | keep it alive with a handle: `setInterval(() => {}, 1 << 30)` before the await, only where nothing else holds the loop |
+| `spawnSync(...).exitCode` is typed `number \| null` (`@types/bun` 1.5.0) | a typecheck error where it is passed, returned or computed with as a `number`; `exitCode === 0` still typechecks and already reads `null` as a failure | where a `number` is needed, read `null` as a failure: `exitCode ?? 1` |
+| `bun build` defaults to a production build | a dev bundle loses its dev-only checks | `--development` where you build for dev |
+| `bun test` sets `import.meta.env` (`DEV`, `MODE: 'test'`) | code that branches on it takes a different path under test | branch on your own env value |
+| fake timers: `advanceTimersByTime` no longer drains microtasks, and `Date.now` is faked | a test that awaited a timer's promise inside the advance hangs or reads a moved clock | `await` between advances; read time through your `Clock` |
+| ICU data: es-CO abbreviates September `sep` (was `sept`) | a snapshot of a formatted date changes | update the expected string |
+
+### Entry by entry
+
+Every package (1).
+
+| # | Surface | Costs you an edit if |
+|---|---|---|
+| 1 | `engines.bun` `>=1.5.0`, `REQUIRED_BUN`, the scaffold's images | you run any Bun below 1.5.0 anywhere: `x` and `x doctor` refuse it with `X_BUN_VERSION`. Step 1 |
 
 ## 31.x → 32.0.0, entry by entry
 

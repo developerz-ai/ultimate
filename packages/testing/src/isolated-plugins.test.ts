@@ -1,20 +1,17 @@
-// The per-file memory of an isolated `bun test` run. Bun 1.4.0 never frees a finished file's global
-// object under `--isolate` (implied by `--parallel`, which `x test` uses) once ANY `Bun.plugin`
-// load/resolve handler is registered — and the framework registers two in every file: the registry
-// leak guard (preload) and render's `.tsx`/`.scss` loader. Measured on one adopter: 18 workers
-// climbing ~100 MB → 2.1–2.3 GB each, about 57 MB per file. Both runs below are real `bun test`
-// processes over a fixture corpus, because the leak is a property of the runner, not of a function.
+// The per-file memory of an isolated `bun test` run. Bun 1.4.0 through 1.4.5 never freed a finished
+// file's global object under `--isolate` (implied by `--parallel`, which `x test` uses) once ANY
+// `Bun.plugin` load/resolve handler was registered — and the framework registers two in every file:
+// the registry leak guard (preload) and render's `.tsx`/`.scss` loader. Measured on one adopter: 18
+// workers climbing ~100 MB → 2.1–2.3 GB each, about 57 MB per file. The preload cleared the plugins
+// after each file until Bun 1.5.0, the floor, which frees them at the isolation swap itself: the run
+// below holds the RUNTIME to that, with no clearing of ours. Both runs are real `bun test` processes
+// over a fixture corpus, because the leak is a property of the runner, not of a function.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no recursive delete; `rm(…, { force: true })` removes a root that may not exist.
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path'; // why: Bun exposes no path API — nothing native joins a path.
-import {
-  clearPlugins,
-  ISOLATED_ENV,
-  needsPluginRelease,
-  releasePluginsAfterIsolatedFile,
-} from './isolated-plugins';
+import { ISOLATED_ENV, releasePluginsAfterIsolatedFile } from './isolated-plugins';
 
 // One root per PROCESS: two runs of this file share a checkout, and on one fixed root a peer's
 // `rm` deleted this run's corpus mid-`bun test`.
@@ -105,7 +102,9 @@ describe('an isolated run frees each finished file', () => {
     expect(result.code).toBe(0);
     const counts = [...result.text.matchAll(/GLOBALS=(\d+)/g)].map((m) => Number(m[1]));
     expect(counts).toHaveLength(FILES);
-    expect(Math.max(...counts)).toBeLessThanOrEqual(2);
+    // One: the running file's own. Bun 1.4.4 with no release of ours read 1, then 2 for every
+    // later file (2026-12-19); 1.5.0 frees the finished file at the swap and reads 1 throughout.
+    expect(Math.max(...counts)).toBe(1);
   }, 120_000);
 });
 
@@ -121,49 +120,19 @@ describe('a shared run keeps its plugins', () => {
   }, 120_000);
 });
 
+// Kept for the deprecation window only: an app's preload that still calls it installs nothing.
 describe('releasePluginsAfterIsolatedFile', () => {
-  test('hooks the clear only when the run says it is isolated', () => {
+  test('installs no hook, even in an isolated run', () => {
     const hooked: (() => void)[] = [];
+    const plugin = { clearAll: (): void => expect.unreachable('no plugin is cleared') };
     const after = (hook: () => void): void => void hooked.push(hook);
-    let cleared = 0;
-    // Never Bun's own registry here: this file may share its process with later ones.
-    const plugin = {
-      clearAll: (): void => {
-        cleared += 1;
-      },
-    };
-    expect(releasePluginsAfterIsolatedFile({}, after, plugin)).toBe(false);
-    expect(releasePluginsAfterIsolatedFile({ [ISOLATED_ENV]: '0' }, after, plugin)).toBe(false);
+    expect(releasePluginsAfterIsolatedFile({ [ISOLATED_ENV]: '1' }, after, plugin)).toBe(false);
     expect(hooked).toEqual([]);
-    // The runtime clears plugins itself from 1.4.6, so the hook belongs only on older Bun.
-    const expected = needsPluginRelease();
-    expect(releasePluginsAfterIsolatedFile({ [ISOLATED_ENV]: '1' }, after, plugin)).toBe(expected);
-    expect(hooked).toHaveLength(expected ? 1 : 0);
-    hooked[0]?.();
-    expect(cleared).toBe(expected ? 1 : 0);
-  });
-
-  test('the release is needed below Bun 1.4.6 and gone from 1.4.6 on', () => {
-    for (const version of ['1.4.0', '1.4.4', '1.4.5', '1.4.5-canary'])
-      expect(needsPluginRelease(version)).toBe(true);
-    for (const version of ['1.4.6', '1.5.0', '1.4.6-canary', '1.4.6-canary.1', '1.4.7-canary'])
-      expect(needsPluginRelease(version)).toBe(false);
-  });
-
-  // Never Bun's own here: this file may share its process with later ones in a serial run.
-  test('clearPlugins empties the plugin registry it is handed', () => {
-    let cleared = 0;
-    clearPlugins({
-      clearAll: () => {
-        cleared += 1;
-      },
-    });
-    expect(cleared).toBe(1);
   });
 });
 
 // `x test` sets the variable and this package's preload reads it: a second spelling on either side
-// is a rename that compiles and silently turns the per-file release off.
+// is a rename that compiles and silently turns every isolated-only branch of the preload off.
 describe('ISOLATED_ENV is spelled once', () => {
   test('no framework source outside isolated-plugins.ts writes the name as a literal', async () => {
     const packages = join(import.meta.dir, '..', '..');

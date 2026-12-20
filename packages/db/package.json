@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/db",
-  "version": "32.2.1",
+  "version": "33.0.0",
   "description": "Postgres access, transactions, migrations and drift detection",
   "keywords": [
     "ultimate",
@@ -38,14 +38,14 @@
     "LICENSE"
   ],
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "32.2.1"
+    "@ultimat3/core": "33.0.0"
   },
   "peerDependencies": {
     "@electric-sql/pglite": ">=0.5.0"

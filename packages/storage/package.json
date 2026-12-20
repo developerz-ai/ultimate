@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/storage",
-  "version": "32.2.1",
+  "version": "33.0.0",
   "description": "Named disks over Bun.file and Bun.s3: safe keys, signed URLs, sniffed uploads",
   "keywords": [
     "ultimate",
@@ -36,13 +36,13 @@
     "LICENSE"
   ],
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "32.2.1"
+    "@ultimat3/core": "33.0.0"
   }
 }

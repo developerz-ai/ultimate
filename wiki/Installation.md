@@ -4,7 +4,7 @@
 
 | Requirement | Version | Needed for | Notes |
 |---|---|---|---|
-| Bun | **>= 1.4.4** (`engines.bun`; target 2.0) | everything | the only runtime. No Node, Deno, or workerd support — ever |
+| Bun | **>= 1.5.0** (`engines.bun`; target 2.0) | everything | the only runtime. No Node, Deno, or workerd support — ever |
 | Postgres | 16+ | prod, parity checks | **optional in dev** — `x dev` embeds one in `.x/pg` |
 | Docker | any | parity checks, prod images | never required for `x dev`; `x build --target docker` needs it |
 | Redis | 7+ | cache tier 3 in prod | dev uses an in-process map behind the same interface |
@@ -15,7 +15,7 @@ Bun below the floor fails before anything else runs:
 
 ```
 X_BUN_VERSION: bun version is below the framework floor
-  cause: Bun 1.4.3 is older than the required 1.4.4
+  cause: Bun 1.4.4 is older than the required 1.5.0
   fix:   bun upgrade
 ```
 
