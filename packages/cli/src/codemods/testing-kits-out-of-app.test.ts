@@ -36,6 +36,7 @@ const tree = (): Record<string, string> => ({
   ].join('\n'),
   'apps/web/e2e/board.e2e.test.ts':
     "import { board } from '@demo/web/app/board/testing/board.fixture';\n",
+  'tsconfig.json': '{ "compilerOptions": { "paths": { "@demo/web/*": ["apps/web/*"] } } }\n',
 });
 
 describe('codemod · testing-kits-out-of-app', () => {
@@ -129,9 +130,11 @@ describe('codemod · testing-kits-out-of-app', () => {
       [quoteKit]: 'export {};\n',
       'apps/web/app/board/testing/sample.json': '{}\n',
       'apps/web/app/board/board.test.ts': [
+        "import { mock as stub } from 'bun:test';",
         'await import(`./testing/board.fixture`);',
         "import './testing/it\\'s';",
         "labels.module('./testing/board.fixture');",
+        "stub.module('./testing/board.fixture', () => ({}));",
         '',
       ].join('\n'),
     });
@@ -141,9 +144,11 @@ describe('codemod · testing-kits-out-of-app', () => {
     );
     expect(app.files['apps/web/app/board/board.test.ts']).toBe(
       [
+        "import { mock as stub } from 'bun:test';",
         'await import(`../../testing/board/board.fixture`);',
         "import '../../testing/board/it\\'s';",
         "labels.module('./testing/board.fixture');",
+        "stub.module('../../testing/board/board.fixture', () => ({}));",
         '',
       ].join('\n'),
     );
@@ -153,6 +158,10 @@ describe('codemod · testing-kits-out-of-app', () => {
     const cases: readonly Record<string, string>[] = [
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the input is source text
       { 'apps/web/app/board/b.test.ts': 'await import(`./testing/${name}`);\n' },
+      {
+        'apps/web/app/board/c.test.ts':
+          "const kit = './testing/board.fixture';\nawait import(kit);\n",
+      },
       {
         'tsconfig.json':
           '{ "compilerOptions": { "paths": { "@kit": ["apps/web/app/board/testing/board.fixture.ts"] } } }\n',
@@ -170,6 +179,20 @@ describe('codemod · testing-kits-out-of-app', () => {
       expect(result.skipped.map((skip) => skip.path)).toContain(KIT);
       expect(app.files).toEqual(files);
     }
+  });
+
+  test("an alias resolves through its importer's own tsconfig, or the kit stays", async () => {
+    const files = {
+      [KIT]: 'export {};\n',
+      'packages/web/app/board/testing/board.fixture.ts': 'export {};\n',
+      'tsconfig.json': '{ "compilerOptions": { "paths": { "@demo/*": ["packages/*"] } } }\n',
+      'apps/web/tsconfig.json': '{ "extends": "../../tsconfig.json" }\n',
+      'apps/web/e2e/b.test.ts': "import '@demo/web/app/board/testing/board.fixture';\n",
+    };
+    const app = memoryCodemodApp({ ...files });
+    expect((await codemod.run(app)).skipped).toEqual([]);
+    expect(app.files[MOVED]).toBe('export {};\n');
+    expect(app.files['apps/web/e2e/b.test.ts']).toBe(files['apps/web/e2e/b.test.ts']);
   });
 
   test('a root importer outside apps/ and packages/ still loads the kit after the move', async () => {

@@ -135,6 +135,38 @@ describe('unit · declining, a codemod that changes several files', () => {
 });
 
 describe('unit · offerOf, order', () => {
+  test('an unchanged line the app put between two declined edits leaves the offer as it was', () => {
+    expect(offerOf('a\nx\nb\n', 'A\nx\nB\n')).toBe(offerOf('a\nb\n', 'A\nB\n'));
+  });
+
+  test('a declined change the app split with a line of its own stays declined, unwritten', async () => {
+    const upper: Codemod = {
+      id: 'upper',
+      since: '1.0.0',
+      summary: 'a and b upper-cased',
+      async run(app) {
+        const text = (await app.read('c.txt')) ?? '';
+        await app.write('c.txt', text.replace('a', 'A').replace('b', 'B'));
+        return { changed: ['c.txt'], skipped: [] };
+      },
+    };
+    const row = {
+      codemod: 'upper',
+      path: 'c.txt',
+      offer: offerOf('a\nb\n', 'A\nB\n'),
+      why: 'ours',
+    };
+    const files = { 'c.txt': 'a\nx\nb\n' };
+    await runCodemods({
+      app: memoryCodemodApp(files),
+      codemods: declining([upper], [row]),
+      from: '0.0.0',
+      to: '1.0.0',
+      dryRun: false,
+    });
+    expect(files['c.txt']).toBe('a\nx\nb\n');
+  });
+
   test('two different reorderings of the same lines are two offers', () => {
     const before = 'a\nb\nc\n';
     expect(offerOf(before, 'b\na\nc\n')).not.toBe(offerOf(before, 'a\nc\nb\n'));

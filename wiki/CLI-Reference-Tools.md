@@ -301,7 +301,7 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 
 | Field | Meaning |
 |---|---|
-| `data.declined[]` | each row as written (or, under `--dry-run`, as it would be): `{ codemod, path, offer, why }` — `offer` the hash of the change's ordered edit hunks |
+| `data.declined[]` | each row as written (or, under `--dry-run`, as it would be): `{ codemod, path, offer, why }` — `offer` the hash of the lines the change removes and adds, each in order |
 | `data.dryRun` | `true` when nothing was written |
 
 `null` for `guards`, `manifest`, `exercise` and `verify` means no gate ran: a dry run, already there, or no app.

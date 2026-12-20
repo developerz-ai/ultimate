@@ -3,12 +3,11 @@
 // `apps/<app>/testing/<domain>/`, outside the scan; a kit that cannot move whole stays, reported.
 
 // Every specifier naming one, anywhere in the repository, follows: relative ones recomputed, alias
-// ones (`@app/web/app/…`) made relative, the kit's own too. A computed load or a config mapping a
-// path into one is nothing it can follow, so that kit stays.
+// ones its importer's tsconfig `paths` resolve made relative, the kit's own too. A computed load, an
+// alias no `paths` resolve, or a config mapping a path into one: that kit stays.
 
-// why: Bun exposes no posix extname; app paths are posix whatever the host.
-import { posix } from 'node:path';
 import { TESTING_KIT as KIT, testingKitHome } from '../testing-kit-home';
+import { resolveAlias } from './alias-resolve';
 import type { Codemod, CodemodApp, CodemodSkip } from './codemod';
 import { type AstNode, applyEdits, parseSource, type TextEdit } from './filtered-write-chain-ast';
 import {
@@ -73,11 +72,13 @@ async function scan(app: CodemodApp, kits: ReadonlyMap<string, string>): Promise
     const named: Named[] = [];
     const specifiers = specifiersOf(ast);
     for (const spec of specifiers.named) {
-      const relative = isRelative(spec.value);
-      named.push({
-        spec,
-        resolved: relative ? await resolveRelative(app, path, spec.value) : undefined,
-      });
+      let resolved: Resolved | undefined;
+      if (isRelative(spec.value)) resolved = await resolveRelative(app, path, spec.value);
+      // An alias is resolved as the importing file's own tsconfig resolves it, or not at all.
+      else if (tailKits(spec.value, kits).length > 0) {
+        resolved = await resolveAlias(app, path, spec.value);
+      }
+      named.push({ spec, resolved });
     }
     files.push({ path, source, named, computed: specifiers.computed });
   }
@@ -115,27 +116,21 @@ async function blockers(app: CodemodApp, kits: ReadonlyMap<string, string>, file
       if (kits.has(file.path) && isRelative(spec.value) && resolved === undefined) {
         blocked.set(file.path, `its import '${spec.value}' names no file to repoint`);
       }
-      // An alias tail two apps' kits share names one of them; which, only the config knows.
-      const mates = tailKits(spec.value, kits);
-      if (mates.length < 2) continue;
-      for (const kit of mates)
-        blocked.set(kit, `'${spec.value}' in ${file.path} names a kit in two apps`);
+      if (isRelative(spec.value) || resolved !== undefined) continue;
+      // An alias its tsconfig `paths` do not resolve (a workspace package, a config outside the
+      // app) lands somewhere unknown, so no kit it may name moves.
+      for (const kit of tailKits(spec.value, kits)) {
+        blocked.set(kit, `'${spec.value}' in ${file.path} resolves through no tsconfig paths here`);
+      }
     }
-    for (const load of file.computed) {
-      if (!file.source.slice(load.start, load.end).includes('testing')) continue;
-      const at = `${file.path}:${lineOf(file.source, load.start)}`;
-      for (const kit of kits.keys())
-        blocked.set(kit, `${at} loads a path it computes, which may be it`);
-    }
+    // Every scanned file is a kit or names `testing`: a path it computes may be a kit, however built.
+    const [load] = file.computed;
+    if (load === undefined) continue;
+    const at = `${file.path}:${lineOf(file.source, load.start)}`;
+    for (const kit of kits.keys())
+      blocked.set(kit, `${at} loads a path it computes, which may be it`);
   }
   return blocked;
-}
-
-/** How an alias spelled the kit's file: with its extension, none, or `.js` for its `.ts`. */
-function aliasSpelling(value: string, target: string): Resolved['spelling'] {
-  const ext = posix.extname(value);
-  if (ext === posix.extname(target)) return 'exact';
-  return ext === '.js' || ext === '.jsx' ? 'swapped' : 'added';
 }
 
 /** The edits one file needs once `moves` land. */
@@ -148,13 +143,6 @@ function repoint(file: Scanned, moves: ReadonlyMap<string, string>): readonly Te
       const target = moves.get(resolved.path) ?? resolved.path;
       if (at !== file.path || target !== resolved.path) {
         value = respell(at, target, spec.value, resolved.spelling);
-      }
-    } else {
-      // An alias resolves through a config the move cannot check: name the kit relatively.
-      const [kit, ...more] = tailKits(spec.value, moves);
-      const target = kit === undefined ? undefined : moves.get(kit);
-      if (target !== undefined && more.length === 0) {
-        value = respell(at, target, spec.value, aliasSpelling(spec.value, target));
       }
     }
     if (value === undefined || value === spec.value) continue;

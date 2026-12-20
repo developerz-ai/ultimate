@@ -198,26 +198,26 @@ export class FakeElement extends FakeNode {
    * `style.setProperty`. Two stores would let one element answer `getAttribute('style')` and
    * `style.getPropertyValue` differently.
    */
-  setAttribute(qualified: string, value: string): void {
-    const name = this.#attributeName(qualified);
-    if (name === 'style') this.style.cssText = String(value);
-    else this.attributes.set(name, String(value));
-    formAttributeChanged(this, name, true);
+  setAttribute(name: string, value: string): void {
+    const attribute = this.#attributeName(name);
+    if (attribute === 'style') this.style.cssText = String(value);
+    else this.attributes.set(attribute, String(value));
+    formAttributeChanged(this, attribute, true);
   }
-  getAttribute(qualified: string): string | null {
-    const name = this.#attributeName(qualified);
-    if (name === 'style') return this.style.properties.size === 0 ? null : this.style.cssText;
-    return this.attributes.get(name) ?? null;
+  getAttribute(name: string): string | null {
+    const attribute = this.#attributeName(name);
+    if (attribute === 'style') return this.style.properties.size === 0 ? null : this.style.cssText;
+    return this.attributes.get(attribute) ?? null;
   }
-  hasAttribute(qualified: string): boolean {
-    const name = this.#attributeName(qualified);
-    return name === 'style' ? this.style.properties.size > 0 : this.attributes.has(name);
+  hasAttribute(name: string): boolean {
+    const attribute = this.#attributeName(name);
+    return attribute === 'style' ? this.style.properties.size > 0 : this.attributes.has(attribute);
   }
-  removeAttribute(qualified: string): void {
-    const name = this.#attributeName(qualified);
-    if (name === 'style') this.style.properties.clear();
-    else this.attributes.delete(name);
-    formAttributeChanged(this, name, false);
+  removeAttribute(name: string): void {
+    const attribute = this.#attributeName(name);
+    if (attribute === 'style') this.style.properties.clear();
+    else this.attributes.delete(attribute);
+    formAttributeChanged(this, attribute, false);
   }
   addEventListener(name: string, fn: (event: unknown) => void): void {
     let held = this.#listeners.get(name);

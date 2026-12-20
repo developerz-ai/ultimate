@@ -32,6 +32,13 @@ export interface EffectScope {
   readonly isCleanup: (callee: AstNode | undefined) => boolean;
   /** A name the file assigns again after binding it: its value may differ after the read. */
   readonly reassigned: (node: AstNode) => boolean;
+  /** A name the file binds to a function it declares, or a const it never reassigns. */
+  readonly holdsFunction: (node: AstNode) => boolean;
+}
+
+/** The identifier a plain callee starts from: `paint`, `localStorage` in `localStorage.setItem`. */
+function calleeRoot(node: AstNode | undefined): AstNode | undefined {
+  return node?.type === 'MemberExpression' ? calleeRoot(child(node, 'object')) : node;
 }
 
 export type EffectShape =
@@ -83,6 +90,13 @@ function sinkSplit(source: string, call: AstNode, scope: EffectScope): EffectSha
   }
   const read = reads[0] as AstNode;
   // Split, the read runs first: a reassignable name evaluated before it would see what it changed.
+  const callee = calleeRoot(child(call, 'callee'));
+  if (callee !== undefined && scope.reassigned(callee)) {
+    return {
+      kind: 'skip',
+      why: 'its sink is a name the file reassigns, and split it would be looked up after the read',
+    };
+  }
   if (args.slice(0, args.indexOf(read)).some((arg) => scope.reassigned(arg))) {
     return {
       kind: 'skip',
@@ -144,22 +158,19 @@ function debounceSplit(source: string, body: AstNode, scope: EffectScope) {
   return { kind: 'split', split } as const;
 }
 
-/** A second argument that can be Solid 2's apply: a function, or a name or member holding one. */
-function isApply(node: AstNode): boolean {
-  if (FUNCTION.has(node.type) || node.type === 'MemberExpression' || isCall(node)) return true;
-  const name = identifier(node);
-  return name !== undefined && name !== 'undefined';
-}
+/** A second argument that is provably Solid 2's apply: inline, or a name the file binds to one. */
+const isApply = (node: AstNode, scope: EffectScope): boolean =>
+  FUNCTION.has(node.type) || (identifier(node) !== undefined && scope.holdsFunction(node));
 
 /** The shape of one `createEffect(…)` call, read against the file's `scope`. */
 export function effectShape(source: string, call: AstNode, scope: EffectScope): EffectShape {
   const args = children(call, 'arguments');
   if (args.length >= 2) {
-    return isApply(args[1] as AstNode)
+    return isApply(args[1] as AstNode, scope)
       ? { kind: 'solid-2' }
       : {
           kind: 'skip',
-          why: "its second argument is Solid 1's initial value, which Solid 2 drops",
+          why: "its second argument is no function this file declares, so it may be Solid 1's initial value, which Solid 2 drops",
         };
   }
   const fn = args[0];

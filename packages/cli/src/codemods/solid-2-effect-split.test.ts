@@ -120,6 +120,10 @@ describe('codemod · solid-2-effect-split', () => {
       'const stop = createEffect(() => paint(view()));\n',
       // Review #1811: each shape below would change what runs, or not parse, once split.
       'let n = 0;\ncreateEffect(() => paint(n, read()));\nn = 1;\n',
+      // Round 2: the sink a read can reassign, and a named value that may be an initial value.
+      'let paint = first;\ncreateEffect(() => paint(read()));\npaint = second;\n',
+      'const initial = 0;\ncreateEffect((prev) => prev + 1, initial);\n',
+      'createEffect(() => v(), imported);\n',
       'createEffect(() => {\n  const q = query();\n  setTimeout(() => search(q), 1);\n  onCleanup(...([stop] as const));\n});\n',
       'createEffect(() => paint(view()), undefined);\n',
       'createEffect(() => paint(view()), 0);\n',
@@ -148,7 +152,12 @@ describe('codemod · solid-2-effect-split', () => {
     expect((await run('createEffect(() => paint(read(), n));\n')).app.files[PAGE]).toContain(
       '(value) => paint(value, n),',
     );
-    expect((await run('createEffect(() => v(), apply);\n')).result).toEqual({
+    const named = 'const apply = (v) => paint(v);\nfunction twice(v) {}\n';
+    expect((await run(`${named}createEffect(() => v(), apply);\n`)).result).toEqual({
+      changed: [],
+      skipped: [],
+    });
+    expect((await run(`${named}createEffect(() => v(), twice);\n`)).result).toEqual({
       changed: [],
       skipped: [],
     });

@@ -55,6 +55,40 @@ const squash = (text: string): string => text.replace(/[ \t]+/g, ' ');
 const inserts = (edit: SnippetEdit): boolean =>
   !edit.from.includes(edit.to) && edit.to.includes(edit.from);
 
+/** A `key:` line's indentation and key, quotes and the gap before the colon dropped. */
+const KEY_LINE = /^([ \t]*)(?:"([^"]+)"|'([^']+)'|([^\s:#"'][^:#]*?))[ \t]*:(?:\s|$)/;
+
+const keyOf = (line: string): { readonly indent: string; readonly key: string } | undefined => {
+  const match = KEY_LINE.exec(line);
+  const key = match?.[2] ?? match?.[3] ?? match?.[4];
+  return match === null || key === undefined ? undefined : { indent: match[1] ?? '', key };
+};
+
+/**
+ * An insert after `from` whose key the mapping it lands in already holds, in any spelling
+ * (`ttl : 600`, `"ttl": 30`): the lines below `from` at the inserted line's indentation, until the
+ * mapping ends. A second key there is a duplicate, so it is reported, never written.
+ */
+function keyAlreadyHeld(source: string, edit: SnippetEdit): boolean {
+  if (!edit.to.startsWith(edit.from)) return false;
+  const at = source.indexOf(edit.from);
+  if (at === -1) return false;
+  const rest = source.slice(at + edit.from.length);
+  // The lines after `from`'s own: the rest of its last line goes, unless `from` ended it.
+  const below = (edit.from.endsWith('\n') ? rest : rest.replace(/^[^\n]*\n?/, '')).split('\n');
+  for (const inserted of edit.to.slice(edit.from.length).split('\n')) {
+    const wanted = keyOf(inserted);
+    if (wanted === undefined || wanted.indent === '') continue;
+    for (const line of below) {
+      if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
+      const indent = /^[ \t]*/.exec(line)?.[0] ?? '';
+      if (indent.length < wanted.indent.length) break;
+      if (indent === wanted.indent && keyOf(line)?.key === wanted.key) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Carried across. A removal (`to` inside `from`): `from` is gone. An insert (`from` inside `to`):
  * `to` is there, however a formatter respaced it since (#1767: an exact match re-inserted a line
@@ -93,11 +127,15 @@ export async function editSnippets(
     skipped: [{ path, reason, diff: unifiedDiff(path, wanted('from'), wanted('to')) }],
   });
   // Only its spacing differs, inside the line or before it: a sibling for a child, a quoted value
-  // respaced. Neither done nor safe to insert beside — a second key — so the author decides.
-  const near = pending.find((edit) => inserts(edit) && squash(source).includes(squash(edit.to)));
+  // respaced; or the key it inserts is already in its mapping, spelled or valued otherwise.
+  // Neither done nor safe to insert beside — a second key — so the author decides.
+  const near = pending.find(
+    (edit) =>
+      inserts(edit) && (squash(source).includes(squash(edit.to)) || keyAlreadyHeld(source, edit)),
+  );
   if (near !== undefined) {
     return skip(
-      `the app's copy holds a line like the one this change inserts (${JSON.stringify(near.to.split('\n').at(-1) ?? '')}) that differs in its indentation or inside a value, so it was neither inserted again nor taken as done: the diff below is the change, to check by hand`,
+      `the app's copy holds a line like the one this change inserts (${JSON.stringify(near.to.split('\n').at(-1) ?? '')}) that differs in its indentation or inside a value, or already sets the key it inserts, so it was neither inserted again nor taken as done: the diff below is the change, to check by hand`,
     );
   }
   const missing = pending.filter((edit) => edit.optional !== true && !source.includes(edit.from));

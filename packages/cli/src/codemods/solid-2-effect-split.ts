@@ -92,11 +92,12 @@ async function migrate(app: CodemodApp, path: string, format: AppFormat): Promis
   const solid = solidImport(ast);
   if (solid === undefined) return NOTHING;
   const names = [solid.effect, solid.cleanup].filter((name) => name !== undefined);
-  const { imported, reassigned } = await fileBindings(ast, names);
+  const { imported, reassigned, functions } = await fileBindings(ast, names);
   const scope: EffectScope = {
     isCleanup: (callee) =>
       callee !== undefined && identifier(callee) === solid.cleanup && imported.has(callee.start),
     reassigned: (node) => reassigned.has(node.start),
+    holdsFunction: (node) => functions.has(node.start),
   };
   // A declaration a comment sits in is never reprinted: its debounces are listed instead.
   const importReprintable = plainImport(source, solid.statement);

@@ -29,7 +29,7 @@ function servesDiscovery(code: string): boolean {
     'g',
   );
   return [...code.matchAll(named)].some(([, name]) => {
-    const id = (name ?? '').replace(/\$/g, '\\$');
+    const id = (name ?? '').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
     return new RegExp(
       `(?:===?|\\bcase)\\s*${id}\\b|\\b${id}\\s*===?|\\[\\s*${id}\\s*\\]\\s*:`,
     ).test(code);

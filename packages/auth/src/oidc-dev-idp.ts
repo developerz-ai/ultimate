@@ -122,16 +122,24 @@ export function oidcDevIdp(options: OidcDevIdpOptions): OidcDevIdp {
       meta: { factory: 'oidcDevIdp' },
     });
   }
-  const origin = trimTrailingSlashes(options.origin);
-  // Every redirect and the caller's Host are judged against it: a relative one is no origin.
-  const parsed = URL.parse(origin);
-  if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+  // Every redirect, the issuer and the caller's Host are judged against it: absolute http(s), a
+  // path allowed (a mounted app, as before), no query, hash or credentials — those swallowed
+  // `/_dev/idp` (#1811).
+  const parsed = URL.parse(options.origin);
+  const bare =
+    parsed !== null &&
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    !/[?#]/.test(options.origin);
+  if (!bare) {
     throw new ConfigInvalidError({
-      cause: `oidcDevIdp() was given the origin ${renderCauseValue(options.origin)}, which is not an absolute http(s) URL, so its issuer, its redirects and the Host it answers have nothing to stand on`,
-      fix: "oidcDevIdp({ origin: 'http://localhost:3000' })   // the app's own absolute origin, as APP_URL names it",
+      cause: `oidcDevIdp() was given the origin ${renderCauseValue(options.origin)}, which is not an absolute http(s) URL free of a query, a hash and credentials, so its issuer, its redirects and the Host it answers have nothing to stand on`,
+      fix: "oidcDevIdp({ origin: 'http://localhost:3000' })   // the app's own absolute URL, as APP_URL names it, with no query or hash",
       meta: { factory: 'oidcDevIdp' },
     });
   }
+  const origin = `${parsed.origin}${trimTrailingSlashes(parsed.pathname)}`;
   const issuer = `${origin}${OIDC_DEV_IDP_PATH}`;
   const clientId = options.clientId ?? 'dev-client';
   const clock = options.clock ?? liveClock;

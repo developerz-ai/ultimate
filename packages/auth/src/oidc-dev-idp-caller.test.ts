@@ -79,10 +79,45 @@ describe('unit · oidcDevIdp authorize answers this machine alone', () => {
   // A relative or unparsable origin is no issuer: refused where it is configured, as a coded
   // X_CONFIG_INVALID, never a raw TypeError out of the first authorize request.
   test('an origin that is not an absolute http(s) URL is refused at the call', () => {
-    for (const origin of ['/dev', 'localhost:3000', 'ftp://files.test']) {
-      expect(() => oidcDevIdp({ origin, env: { ULTIMATE_ENV: 'test' } })).toThrow(
-        expect.objectContaining({ code: 'X_CONFIG_INVALID' }),
-      );
+    for (const origin of [
+      '/dev',
+      'localhost:3000',
+      'ftp://files.test',
+      // The issuer is `<origin>/_dev/idp`, which a query or hash would swallow.
+      'http://localhost:3000?mode=dev',
+      'http://localhost:3000/#top',
+      'http://dev:secret@localhost:3000',
+    ]) {
+      expect([
+        origin,
+        (() => {
+          try {
+            oidcDevIdp({ origin, env: { ULTIMATE_ENV: 'test' } });
+            return 'accepted';
+          } catch (error) {
+            return (error as { code?: string }).code;
+          }
+        })(),
+      ]).toEqual([origin, 'X_CONFIG_INVALID']);
+    }
+  });
+
+  test('a bare origin, with or without its trailing slash, is the issuer’s base', () => {
+    for (const origin of [
+      'http://localhost:3000',
+      'http://localhost:3000/',
+      'HTTP://LocalHost:3000',
+    ]) {
+      const idp = oidcDevIdp({ origin, env: { ULTIMATE_ENV: 'test' } });
+      expect([origin, idp.issuer]).toEqual([origin, 'http://localhost:3000/_dev/idp']);
+    }
+  });
+
+  // An app mounted under a path keeps it, as it did before origins were screened.
+  test('a path in the origin stays the issuer’s base', () => {
+    for (const origin of ['http://localhost:3000/app', 'http://localhost:3000/app/']) {
+      const idp = oidcDevIdp({ origin, env: { ULTIMATE_ENV: 'test' } });
+      expect([origin, idp.issuer]).toEqual([origin, 'http://localhost:3000/app/_dev/idp']);
     }
   });
 });

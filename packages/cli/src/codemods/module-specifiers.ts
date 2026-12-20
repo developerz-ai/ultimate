@@ -46,11 +46,42 @@ const literal = (node: AstNode | undefined): Specifier | undefined => {
 const onImportMeta = (node: AstNode | undefined, name: string): boolean =>
   memberName(node) === name && child(node, 'object')?.type === 'MetaProperty';
 
+/** What the file binds Bun's `mock` to: `mock`, `stub` from `{ mock as stub }`, `bt` from `* as bt`. */
+interface MockNames {
+  readonly locals: ReadonlySet<string>;
+  readonly namespaces: ReadonlySet<string>;
+}
+
+function mockNames(ast: AstNode): MockNames {
+  const locals = new Set(['mock']);
+  const namespaces = new Set<string>();
+  for (const statement of children(child(ast, 'program'), 'body')) {
+    if (statement.type !== 'ImportDeclaration') continue;
+    if (field(child(statement, 'source') as AstNode, 'value') !== 'bun:test') continue;
+    for (const specifier of children(statement, 'specifiers')) {
+      const local = identifier(child(specifier, 'local'));
+      if (local === undefined) continue;
+      if (specifier.type === 'ImportNamespaceSpecifier') namespaces.add(local);
+      else if (identifier(child(specifier, 'imported')) === 'mock') locals.add(local);
+    }
+  }
+  return { locals, namespaces };
+}
+
+/** `mock` (or its alias) and `bt.mock`: the object whose `.module(…)` replaces a module. */
+function isMock(node: AstNode | undefined, names: MockNames): boolean {
+  const name = identifier(node);
+  if (name !== undefined) return names.locals.has(name);
+  return (
+    memberName(node) === 'mock' && names.namespaces.has(identifier(child(node, 'object')) ?? '')
+  );
+}
+
 /**
  * The node a loader is handed its module in: `import(…)`, `require(…)`, Bun's `mock.module(…)`,
  * `import.meta.resolve(…)` and `new URL(…, import.meta.url)`. `labels.module(…)` is no loader.
  */
-function loaded(node: AstNode): AstNode | undefined {
+function loaded(node: AstNode, mocks: MockNames): AstNode | undefined {
   if (node.type === 'ImportExpression') return child(node, 'source');
   const [first, second] = children(node, 'arguments');
   if (node.type === 'NewExpression') {
@@ -59,7 +90,7 @@ function loaded(node: AstNode): AstNode | undefined {
   }
   if (!isCall(node)) return undefined;
   const callee = child(node, 'callee');
-  const mock = memberName(callee) === 'module' && identifier(child(callee, 'object')) === 'mock';
+  const mock = memberName(callee) === 'module' && isMock(child(callee, 'object'), mocks);
   const loads =
     callee?.type === 'Import' ||
     identifier(callee) === 'require' ||
@@ -77,13 +108,14 @@ export interface Specifiers {
 export function specifiersOf(ast: AstNode): Specifiers {
   const named: Specifier[] = [];
   const computed: AstNode[] = [];
+  const mocks = mockNames(ast);
   walk(ast, ({ node }) => {
     let argument: AstNode | undefined;
     if (DECLARATIONS.has(node.type)) argument = child(node, 'source');
     else if (node.type === 'TSImportType') {
       argument = child(node, 'argument');
       if (argument?.type === 'TSLiteralType') argument = child(argument, 'literal');
-    } else argument = loaded(node);
+    } else argument = loaded(node, mocks);
     if (argument === undefined) return;
     const fixed = literal(argument);
     if (fixed !== undefined) named.push(fixed);
@@ -114,12 +146,14 @@ export const isRelative = (value: string): boolean =>
   value === '.' || value === '..' || value.startsWith('./') || value.startsWith('../');
 
 /** The app file a relative specifier in `from` names, or undefined when it names none. */
-export async function resolveRelative(
+export const resolveRelative = (
   app: CodemodApp,
   from: string,
   value: string,
-): Promise<Resolved | undefined> {
-  const base = posix.join(posix.dirname(from), value);
+): Promise<Resolved | undefined> => resolveAt(app, posix.join(posix.dirname(from), value));
+
+/** The app file at `base`, as a module loader finds it: exact, an extension added or swapped, index. */
+export async function resolveAt(app: CodemodApp, base: string): Promise<Resolved | undefined> {
   const ext = posix.extname(base);
   if (ext !== '' && (await app.exists(base))) return { path: base, spelling: 'exact' };
   for (const added of SOURCE_EXTENSIONS) {
