@@ -88,6 +88,30 @@ describe('unit · refreshHopSchemaDump', () => {
   });
 });
 
+describe('unit · the schema dump script, owed a dump', () => {
+  // #1807 itself: a dump written before a release added framework tables gains them in this hop.
+  test('writes the framework tables the release adds, through the real refresh', async () => {
+    const root = await temp();
+    await mkdir(join(root, 'packages/db/schema'), { recursive: true });
+    const script = schemaDumpScript(join(import.meta.dir, 'index.ts'));
+    const ran = await exec([process.execPath, '--eval', script], { cwd: root });
+    const document = JSON.parse(ran.stdout) as { schemaDump: HopSchemaDump };
+    expect(document.schemaDump.status).toBe('written');
+    const table = 'packages/db/schema/framework/04_tables/x_webhook_endpoints.sql';
+    expect(document.schemaDump.written).toContain(table);
+    expect(await Bun.file(join(root, table)).exists()).toBe(true);
+  }, 60_000);
+
+  test('an unread refresh points at the dump-only refresh, never at x db gen', async () => {
+    const root = await withMigrations();
+    const runner: Runner = async (command) => answer(command, '', 1);
+    const fix = (await refreshHopSchemaDump(runner, root))?.finding?.fix ?? '';
+    expect(fix).toStartWith('bun --eval ');
+    expect(fix).toContain('refreshSchemaDump');
+    expect(fix).not.toContain('x db gen');
+  });
+});
+
 describe('unit · runHopGate, the schema dump', () => {
   test('is refreshed before verify, so drift judges the dump the hop leaves', async () => {
     const root = await withMigrations();

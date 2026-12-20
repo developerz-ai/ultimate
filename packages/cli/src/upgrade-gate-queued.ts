@@ -4,6 +4,8 @@
 
 import type { CliErrorCode } from './error-codes';
 import type { ExecResult, OutputStream } from './exec';
+import { LOCAL_CLI_BIN } from './local-cli';
+import { quoteArg } from './shell-quote';
 import type { GateFinding } from './upgrade-gate';
 
 /** Registered in `error-codes.ts`; checked against it, so a rename there is a type error here. */
@@ -30,16 +32,19 @@ const lines = (text: string): readonly string[] => text.split('\n').map((line) =
  */
 export function queuedGate(result: ExecResult): GateFinding | undefined {
   const said = lines(result.stderr);
-  const waits = said.filter((line) => WAIT_LINE.test(line));
-  const last = waits.at(-1);
+  const at = said.findLastIndex((line) => WAIT_LINE.test(line));
+  const last = said[at];
   if (last === undefined) return undefined;
+  // A step that finished after the last wait means the gate was admitted: killed later, not queued.
+  if (said.slice(at + 1).some((line) => STEP_LINE.test(line))) return undefined;
   const expired = `${result.stdout}\n${result.stderr}`.includes(WAIT_EXPIRED);
   if (result.code < KILLED_FROM && !expired) return undefined;
   const finished = said.filter((line) => STEP_LINE.test(line)).length;
   return {
     code: GATE_QUEUED_CODE,
     cause: `${result.command.slice(2).join(' ')} exited ${String(result.code)} while it waited in the machine queue (${expired ? 'its wait expired' : 'killed before it was admitted'}), so the gate gave no verdict: ${String(finished)} step(s) had finished; its last queue line: ${last}`,
-    fix: 'x heavy status --json   # what holds the queue; once it drains, re-run the gate: bun node_modules/@ultimat3/cli/src/bin.ts verify --json — or x upgrade --only <steps> and leave the rest to CI',
+    // The gate as it was asked, `--only` included: never `x upgrade`, which may take the next hop.
+    fix: `x heavy status --json   # what holds the queue; once it drains, re-run this gate as it was: bun ${LOCAL_CLI_BIN.replaceAll('\\', '/')} ${quoteArg(result.command.slice(2))}`,
   };
 }
 

@@ -16,9 +16,10 @@ import {
   type TextEdit,
   walk,
 } from './filtered-write-chain-ast';
-import { type EffectSplit, effectShape } from './solid-2-effect-shapes';
+import { fileBindings } from './solid-2-bindings';
+import { type EffectScope, type EffectSplit, effectShape } from './solid-2-effect-shapes';
 import { type AppFormat, appFormat, fitsWidth, reindent } from './solid-2-format';
-import { importWithout } from './solid-2-import-edit';
+import { importWithout, plainImport } from './solid-2-import-edit';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 const lineOf = (source: string, index: number): number => source.slice(0, index).split('\n').length;
@@ -43,8 +44,16 @@ function solidImport(ast: AstNode) {
   return undefined;
 }
 
-/** The split call as Biome prints it, its first line at `indent`; undefined past the width. */
-function render(source: string, split: EffectSplit, indent: string, format: AppFormat) {
+const MOVES_LITERAL =
+  'a string spanning lines would move with it, and reindenting changes its bytes';
+
+/** The split call as Biome prints it, its first line at `indent`; or why it cannot be. */
+function render(
+  source: string,
+  split: EffectSplit,
+  indent: string,
+  format: AppFormat,
+): { readonly text: string } | { readonly why: string } {
   const inner = `${indent}${format.unit}`;
   const lines = [`${inner}() => ${split.compute},`];
   if (split.block === undefined) {
@@ -54,19 +63,21 @@ function render(source: string, split: EffectSplit, indent: string, format: AppF
     lines.push(`${inner}(${split.param}) => {`);
     for (const statement of split.block.statements) {
       const moved = reindent(source, statement, body);
-      if (moved === undefined) return undefined;
+      if (moved === undefined) return { why: MOVES_LITERAL };
       lines.push(moved);
     }
     const { cleanup } = split.block;
     if (cleanup !== undefined) {
-      const moved = reindent(source, cleanup, body);
-      if (moved === undefined) return undefined;
+      const moved = reindent(source, cleanup.fn, body);
+      if (moved === undefined) return { why: MOVES_LITERAL };
       lines.push(`${body}return ${moved.slice(body.length)};`);
     }
     lines.push(`${inner}},`);
   }
   const text = `(\n${lines.join('\n')}\n${indent})`;
-  return fitsWidth(`${indent}${text}`, format) ? text : undefined;
+  return fitsWidth(`${indent}${text}`, format)
+    ? { text }
+    : { why: `split, it would pass the formatter's ${format.width} columns` };
 }
 
 async function migrate(app: CodemodApp, path: string, format: AppFormat): Promise<CodemodResult> {
@@ -80,15 +91,26 @@ async function migrate(app: CodemodApp, path: string, format: AppFormat): Promis
   }
   const solid = solidImport(ast);
   if (solid === undefined) return NOTHING;
+  const names = [solid.effect, solid.cleanup].filter((name) => name !== undefined);
+  const { imported, reassigned } = await fileBindings(ast, names);
+  const scope: EffectScope = {
+    isCleanup: (callee) =>
+      callee !== undefined && identifier(callee) === solid.cleanup && imported.has(callee.start),
+    reassigned: (node) => reassigned.has(node.start),
+  };
+  // A declaration a comment sits in is never reprinted: its debounces are listed instead.
+  const importReprintable = plainImport(source, solid.statement);
   const edits: TextEdit[] = [];
   const skipped: CodemodSkip[] = [];
-  const cleanups: AstNode[] = [];
+  /** Where each `onCleanup` callee the splits remove starts. */
+  const removed: number[] = [];
   walk(ast, ({ node, parent }) => {
     if (node.type !== 'CallExpression') return;
-    if (identifier(child(node, 'callee')) !== solid.effect) return;
+    const effect = child(node, 'callee');
+    if (identifier(effect) !== solid.effect || !imported.has(effect?.start ?? -1)) return;
     // An effect inside one already being moved travels with its text, untouched.
     if (edits.some((edit) => edit.start <= node.start && node.end <= edit.end)) return;
-    const shape = effectShape(source, node, solid.cleanup);
+    const shape = effectShape(source, node, scope);
     if (shape.kind === 'solid-2') return;
     const at = `createEffect(…) at line ${lineOf(source, node.start)}, not split`;
     const hint = 'write createEffect(() => read(), (value) => { … }) by hand';
@@ -99,37 +121,40 @@ async function migrate(app: CodemodApp, path: string, format: AppFormat): Promis
     const lineStart = source.lastIndexOf('\n', node.start - 1) + 1;
     const indent = source.slice(lineStart, node.start);
     const ownLine = parent?.type === 'ExpressionStatement' && /^[ \t]*$/.test(indent);
-    const callee = child(node, 'callee') as AstNode;
-    const printed = ownLine ? render(source, shape.split, indent, format) : undefined;
-    if (printed === undefined) {
-      const why = ownLine
-        ? `split, it would pass the formatter's ${format.width} columns`
-        : 'it is not a statement of its own';
-      skipped.push({ path, reason: `${at}: ${why}; ${hint}` });
+    const cleanup = shape.split.block?.cleanup;
+    const printed = !ownLine
+      ? { why: 'it is not a statement of its own' }
+      : cleanup !== undefined && !importReprintable
+        ? { why: 'its onCleanup import holds a comment or a default, so it is not reprinted' }
+        : render(source, shape.split, indent, format);
+    if ('why' in printed) {
+      skipped.push({ path, reason: `${at}: ${printed.why}; ${hint}` });
       return;
     }
-    edits.push({ start: callee.end, end: node.end, text: printed });
-    const cleanup = shape.split.block?.cleanup;
-    if (cleanup !== undefined) cleanups.push(cleanup);
+    edits.push({ start: (effect as AstNode).end, end: node.end, text: printed.text });
+    if (cleanup !== undefined) removed.push(cleanup.callee.start);
   });
   if (edits.length === 0) return { changed: [], skipped };
-  const importEdit = cleanups.length > 0 ? unusedCleanup(source, ast, solid, edits, format) : [];
+  const importEdit = removed.length > 0 ? unusedCleanup(source, ast, solid, removed, format) : [];
   await app.write(path, applyEdits(source, [...edits, ...importEdit]));
   return { changed: [path], skipped };
 }
 
-/** The `onCleanup` import, dropped when every call to it was moved into a return. */
+/**
+ * The `onCleanup` import, dropped when no reference survives: every one that is not a callee a
+ * split removed — a timer's own `onCleanup` moves with its text, and still needs the import.
+ */
 function unusedCleanup(
   source: string,
   ast: AstNode,
   solid: NonNullable<ReturnType<typeof solidImport>>,
-  edits: readonly TextEdit[],
+  removed: readonly number[],
   format: AppFormat,
 ): readonly TextEdit[] {
   let left = 0;
   walk(ast, ({ node, key }) => {
     if (identifier(node) !== solid.cleanup || key === 'local' || key === 'imported') return;
-    if (!edits.some((edit) => edit.start <= node.start && node.end <= edit.end)) left += 1;
+    if (!removed.includes(node.start)) left += 1;
   });
   if (left > 0 || solid.cleanup === undefined) return [];
   return importWithout(source, solid.statement, solid.cleanup, format);

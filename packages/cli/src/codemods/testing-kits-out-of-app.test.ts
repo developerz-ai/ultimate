@@ -3,7 +3,14 @@
 // ones re-tailed — and so do the kit's own relative imports; a kit that cannot move whole stays.
 
 import { describe, expect, test } from 'bun:test';
+// why: Bun ships no temp-directory or recursive-remove API, and the move is checked on disk.
+import { mkdtemp, rm } from 'node:fs/promises';
+// why: Bun exposes no temp-directory root of its own.
+import { tmpdir } from 'node:os';
+// why: Bun exposes no path-join primitive.
+import { join } from 'node:path';
 import { memoryCodemodApp } from './codemod';
+import { fsCodemodApp } from './engine-fs';
 import { codemod } from './testing-kits-out-of-app';
 
 const KIT = 'apps/web/app/board/testing/board.fixture.ts';
@@ -57,7 +64,7 @@ describe('codemod · testing-kits-out-of-app', () => {
       ].join('\n'),
     );
     expect(app.files['apps/web/e2e/board.e2e.test.ts']).toBe(
-      "import { board } from '@demo/web/testing/board/board.fixture';\n",
+      "import { board } from '../testing/board/board.fixture';\n",
     );
     expect([...result.changed].sort()).toEqual(
       [
@@ -112,6 +119,75 @@ describe('codemod · testing-kits-out-of-app', () => {
     expect(result.skipped.map((skip) => skip.path)).toEqual([KIT]);
     expect(result.skipped[0]?.reason).toContain('apps/web/app/board/board.test.ts');
     expect(app.files).toEqual(files);
+  });
+
+  // Review #1811: every way a file names a kit — or might, past what a codemod can follow.
+  test('a constant template, a module URL and an escaped quote follow; a label does not', async () => {
+    const quoteKit = "apps/web/app/board/testing/it's.ts";
+    const app = memoryCodemodApp({
+      [KIT]: "export const sample = new URL('./sample.json', import.meta.url);\n",
+      [quoteKit]: 'export {};\n',
+      'apps/web/app/board/testing/sample.json': '{}\n',
+      'apps/web/app/board/board.test.ts': [
+        'await import(`./testing/board.fixture`);',
+        "import './testing/it\\'s';",
+        "labels.module('./testing/board.fixture');",
+        '',
+      ].join('\n'),
+    });
+    expect((await codemod.run(app)).skipped).toEqual([]);
+    expect(app.files[MOVED]).toBe(
+      "export const sample = new URL('../../app/board/testing/sample.json', import.meta.url);\n",
+    );
+    expect(app.files['apps/web/app/board/board.test.ts']).toBe(
+      [
+        'await import(`../../testing/board/board.fixture`);',
+        "import '../../testing/board/it\\'s';",
+        "labels.module('./testing/board.fixture');",
+        '',
+      ].join('\n'),
+    );
+  });
+
+  test('a computed load, a config path or a tail two apps share keeps every kit it may name', async () => {
+    const cases: readonly Record<string, string>[] = [
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the input is source text
+      { 'apps/web/app/board/b.test.ts': 'await import(`./testing/${name}`);\n' },
+      {
+        'tsconfig.json':
+          '{ "compilerOptions": { "paths": { "@kit": ["apps/web/app/board/testing/board.fixture.ts"] } } }\n',
+      },
+      {
+        'apps/admin/app/board/testing/board.fixture.ts': 'export {};\n',
+        'e2e/b.test.ts': "import '@demo/app/board/testing/board.fixture';\n",
+      },
+    ];
+    for (const extra of cases) {
+      const files = { [KIT]: 'export {};\n', ...extra };
+      const app = memoryCodemodApp({ ...files });
+      const result = await codemod.run(app);
+      expect([Object.keys(extra), result.changed]).toEqual([Object.keys(extra), []]);
+      expect(result.skipped.map((skip) => skip.path)).toContain(KIT);
+      expect(app.files).toEqual(files);
+    }
+  });
+
+  test('a root importer outside apps/ and packages/ still loads the kit after the move', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kits-'));
+    try {
+      await Bun.write(join(root, KIT), 'export const board = 42;\n');
+      await Bun.write(
+        join(root, 'test/setup.ts'),
+        "export { board } from '../apps/web/app/board/testing/board.fixture';\n",
+      );
+      const result = await codemod.run(fsCodemodApp(root));
+      expect(result.skipped).toEqual([]);
+      expect(await Bun.file(join(root, KIT)).exists()).toBe(false);
+      const setup: unknown = await import(join(root, 'test/setup.ts'));
+      expect(setup).toMatchObject({ board: 42 });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test('no kit means no change', async () => {

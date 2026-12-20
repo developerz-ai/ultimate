@@ -8,7 +8,13 @@
 // `@ultimat3/auth/oidc-dev`, never on the barrel: no production role loads it.
 
 import type { Clock } from '@ultimat3/core';
-import { ConfigInvalidError, isLocal, liveClock, trimTrailingSlashes } from '@ultimat3/core';
+import {
+  ConfigInvalidError,
+  isLocal,
+  liveClock,
+  renderCauseValue,
+  trimTrailingSlashes,
+} from '@ultimat3/core';
 import { pkceChallenge } from './oauth';
 import type { OAuthFetch } from './oauth-exchange';
 import type { AuthRouteCaller, AuthRouteDescriptor } from './oauth-route';
@@ -117,6 +123,15 @@ export function oidcDevIdp(options: OidcDevIdpOptions): OidcDevIdp {
     });
   }
   const origin = trimTrailingSlashes(options.origin);
+  // Every redirect and the caller's Host are judged against it: a relative one is no origin.
+  const parsed = URL.parse(origin);
+  if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+    throw new ConfigInvalidError({
+      cause: `oidcDevIdp() was given the origin ${renderCauseValue(options.origin)}, which is not an absolute http(s) URL, so its issuer, its redirects and the Host it answers have nothing to stand on`,
+      fix: "oidcDevIdp({ origin: 'http://localhost:3000' })   // the app's own absolute origin, as APP_URL names it",
+      meta: { factory: 'oidcDevIdp' },
+    });
+  }
   const issuer = `${origin}${OIDC_DEV_IDP_PATH}`;
   const clientId = options.clientId ?? 'dev-client';
   const clock = options.clock ?? liveClock;

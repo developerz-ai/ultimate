@@ -9,6 +9,7 @@
 //   TEST_NATS_URL=nats://127.0.0.1:14222 bun test ./packages/testing/src/nats-reconnect-real-clock.live.test.ts
 
 import { expect } from 'bun:test';
+import { isUltimateError } from '@ultimat3/core';
 import { NatsTransport } from '@ultimat3/realtime/server';
 import { faultProxy, faultTarget, throughFaultProxy } from './fault-proxy';
 import { realClock } from './real-clock';
@@ -24,19 +25,39 @@ const waitFor = async (done: () => boolean, polls = 400): Promise<void> => {
   for (let poll = 0; poll < polls && !done(); poll += 1) await Bun.sleep(25);
 };
 
-/** Publish until heard: a SUB the reconnect re-sent may land after the first publish. */
-const heard = async (
+/** Marks a readiness probe, which the test's own record never holds. */
+const PROBE = '\u0000probe:';
+
+/**
+ * Resolves once the server HOLDS `subject`'s subscription — after a reconnect too, whose re-sent
+ * SUB a publish could beat: a probe from `publisher` is repeated until the subscriber hears one.
+ * Only the probe repeats; the payload the test asserts on is then published ONCE, so a lost one
+ * is a red test, never a retried pass. (`subscribed()` is `@ultimat3/realtime`'s fixture, which
+ * is off that package's exports.)
+ */
+const subscribedOn = async (
   publisher: NatsTransport,
   subject: string,
-  seen: readonly string[],
-  payload: string,
+  probes: ReadonlySet<string>,
 ): Promise<void> => {
-  for (let poll = 0; poll < 400 && !seen.includes(payload); poll += 1) {
-    // bus-order: published until heard — a publish that beats the (re-sent) SUB is repeated, never lost
-    await publisher.publish(subject, payload);
+  const probe = `${PROBE}${crypto.randomUUID()}`;
+  for (let poll = 0; poll < 400 && !probes.has(probe); poll += 1) {
+    // A publisher still coming back refuses, coded: an unheard probe, asked again. Anything else
+    // is the test's failure, as thrown.
+    // bus-order: a readiness probe, repeated until heard — never the payload a test asserts on
+    await publisher.publish(subject, probe).catch((error: unknown) => {
+      if (!isUltimateError(error) || error.code !== 'X_TRANSPORT_UNAVAILABLE') throw error;
+    });
     // real-clock: the server delivers on its own time, not this process's
     await Bun.sleep(25);
   }
+  expect(probes.has(probe)).toBe(true);
+};
+
+/** The subscriber's handler: probes to `probes`, everything else to `seen`, in arrival order. */
+const recorder = (seen: string[], probes: Set<string>) => (payload: string) => {
+  if (payload.startsWith(PROBE)) probes.add(payload);
+  else seen.push(payload);
 };
 
 const urlOf = (): string => Bun.env['TEST_NATS_URL'] ?? '';
@@ -60,19 +81,24 @@ liveTest(
       reconnects += 1;
     });
     const seen: string[] = [];
+    const probes = new Set<string>();
     const subject = `x.change.clock.${Bun.randomUUIDv7()}`;
     try {
-      await bus.subscribe(subject, (payload) => seen.push(payload));
-      await heard(publisher, subject, seen, 'before');
-      expect(seen).toContain('before');
+      await bus.subscribe(subject, recorder(seen, probes));
+      await subscribedOn(publisher, subject, probes);
+      await publisher.publish(subject, 'before');
+      await waitFor(() => seen.length === 1);
+      expect(seen).toEqual(['before']);
 
       await proxy.set({ kind: 'reset' });
       await proxy.set({ kind: 'pass' });
       await waitFor(() => reconnects > 0 && bus.connected);
       expect(reconnects).toBeGreaterThanOrEqual(1);
 
-      await heard(publisher, subject, seen, 'after');
-      expect(seen).toContain('after');
+      await subscribedOn(publisher, subject, probes);
+      await publisher.publish(subject, 'after');
+      await waitFor(() => seen.length === 2);
+      expect(seen).toEqual(['before', 'after']);
     } finally {
       await bus.close();
       await publisher.close();
@@ -100,12 +126,17 @@ liveTest(
     });
     const publisher = new NatsTransport({ url, bucket: BUCKET, app: APP });
     const seen: string[] = [];
+    const probes = new Set<string>();
     const subject = `x.change.clock-redial.${Bun.randomUUIDv7()}`;
     const spent = (): boolean =>
       reported.some((line) => line.includes('reconnect budget was spent'));
     try {
-      await bus.subscribe(subject, (payload) => seen.push(payload));
-      await heard(publisher, subject, seen, 'before');
+      await bus.subscribe(subject, recorder(seen, probes));
+      await subscribedOn(publisher, subject, probes);
+      await publisher.publish(subject, 'before');
+      await waitFor(() => seen.length === 1);
+      // Heard BEFORE the fault, or `after` alone would prove delivery only once it was over.
+      expect(seen).toEqual(['before']);
 
       await proxy.set({ kind: 'refuse' });
       await waitFor(spent);
@@ -115,8 +146,10 @@ liveTest(
       await proxy.set({ kind: 'pass' });
       await waitFor(() => bus.connected);
       expect(bus.connected).toBe(true);
-      await heard(publisher, subject, seen, 'after');
-      expect(seen).toContain('after');
+      await subscribedOn(publisher, subject, probes);
+      await publisher.publish(subject, 'after');
+      await waitFor(() => seen.length === 2);
+      expect(seen).toEqual(['before', 'after']);
     } finally {
       await bus.close();
       await publisher.close();

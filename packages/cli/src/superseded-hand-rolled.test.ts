@@ -149,6 +149,15 @@ describe('unit · advisory-lock-by-hand', () => {
     expect(ids('docs/locks.md', 'We used `pg_advisory_xact_lock` before lockKey.')).toEqual([]);
   });
 
+  // #1813: a test taking the lock by hand is a test of the lock, not the workaround.
+  test('a test file taking the advisory lock is a test, not the workaround', () => {
+    const text = 'await sql`select pg_advisory_xact_lock(1)`;';
+    for (const path of ['apps/web/api/payouts.test.ts', 'apps/web/api/lock.live.test.tsx']) {
+      expect([path, ids(path, text)]).toEqual([path, []]);
+    }
+    expect(ids('apps/web/api/payouts.ts', text)).toEqual(['advisory-lock-by-hand']);
+  });
+
   // lockKey is one blocking, exclusive, transaction-scoped lock: a session lock outlives the
   // transaction, a try-lock never waits, a shared one admits other holders. Telling those to move
   // to lockKey would change what they protect, so only the equivalent lock is the workaround.
@@ -237,6 +246,40 @@ describe('unit · oidc-by-hand', () => {
       ['emitted', emitted],
     ] as const) {
       expect([name, ids('apps/web/app/auth/fake-idp.ts', text)]).toEqual([name, []]);
+    }
+  });
+
+  test('a provider naming the discovery path once and answering it by that name', () => {
+    const text = [
+      "import { document } from './fake-idp-document';",
+      "const discoveryPath = '/.well-known/openid-configuration';",
+      'export function handle(request: Request): Response {',
+      '  const { pathname } = new URL(request.url);',
+      '  if (pathname === discoveryPath) return Response.json(document);',
+      "  return new Response('no', { status: 404 });",
+      '}',
+    ].join('\n');
+    expect(ids('apps/web/app/auth/fake-idp.ts', text)).toEqual([]);
+    const routed = [
+      "const DISCOVERY = '/.well-known/openid-configuration';",
+      'Bun.serve({ routes: { [DISCOVERY]: () => Response.json(document) } });',
+    ].join('\n');
+    expect(ids('apps/web/app/auth/fake-idp.ts', routed)).toEqual([]);
+  });
+
+  test('a client naming the path, or renaming jwks_uri as it reads it, is still one', () => {
+    const named = [
+      "const DISCOVERY = '/.well-known/openid-configuration';",
+      'const res = await fetch(issuer + DISCOVERY);',
+    ].join('\n');
+    expect(ids('apps/web/api/sso.ts', named)).toEqual(['oidc-by-hand']);
+    for (const read of [
+      'const { jwks_uri: jwksUrl } = await res.json();',
+      'const { issuer: iss, jwks_uri: jwksUrl } = (await res.json()) as Discovery;',
+      'const keys = await res.json().then(({ jwks_uri: jwksUrl }) => fetch(jwksUrl));',
+    ]) {
+      const text = `const res = await fetch(issuer + '/.well-known/openid-configuration');\n${read}`;
+      expect([read, ids('apps/web/api/sso.ts', text)]).toEqual([read, ['oidc-by-hand']]);
     }
   });
 

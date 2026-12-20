@@ -129,7 +129,7 @@ export function matchSuperseded(
   for (const row of applies) {
     if (!('code' in row.pattern)) continue;
     const unless = row.pattern.unless;
-    if (unless !== undefined && parts.some((part) => unless.test(part.code))) continue;
+    if (unless?.(parts.map((part) => part.code).join('\n')) === true) continue;
     const at = codeHit(path, parts, row.pattern.code);
     if (at !== undefined) hits.push({ id: row.id, at });
   }

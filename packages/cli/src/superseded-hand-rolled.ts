@@ -4,6 +4,38 @@
 
 import type { SupersededWorkaround } from './superseded';
 
+/** Any test file: what it does by hand is the test's subject, never a workaround in the app. */
+const NOT_A_TEST = /^(?!.*\.test\.[cm]?[jt]sx?$)/;
+
+const DISCOVERY = String.raw`\.well-known\/openid-configuration`;
+
+/** `{ jwks_uri: jwksUrl } =` and `({ jwks_uri: jwksUrl }) =>`: a client READING the field. */
+const DESTRUCTURED = /\{[^{}]*\}\s*(?:=(?![=>])|\)\s*=>)/g;
+
+/**
+ * Code that SERVES discovery (#1805): the path answered — compared, a `case`, a route key — as a
+ * literal or by a constant naming it, or a key set address emitted as a value (`jwks_uri: …`,
+ * never a destructured read or a `string` type member). A test identity provider does this.
+ */
+function servesDiscovery(code: string): boolean {
+  const answered = new RegExp(
+    `(?:===?|\\bcase)\\s*(['"\`])[^'"\`]*${DISCOVERY}\\1|(['"\`])[^'"\`]*${DISCOVERY}\\2\\s*(?:===?|:)`,
+  );
+  if (answered.test(code)) return true;
+  const read = code.replace(DESTRUCTURED, '');
+  if (/\bjwks_uri['"]?\s*:\s*(?!string\b)[^\s;,}]/.test(read)) return true;
+  const named = new RegExp(
+    `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*(['"\`])[^'"\`]*${DISCOVERY}\\2`,
+    'g',
+  );
+  return [...code.matchAll(named)].some(([, name]) => {
+    const id = (name ?? '').replace(/\$/g, '\\$');
+    return new RegExp(
+      `(?:===?|\\bcase)\\s*${id}\\b|\\b${id}\\s*===?|\\[\\s*${id}\\s*\\]\\s*:`,
+    ).test(code);
+  });
+}
+
 export const HAND_ROLLED: readonly SupersededWorkaround[] = [
   {
     // A patch on a framework release below 31.52.0, the fix this row knows (first measured on
@@ -65,9 +97,9 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     // A blocking, exclusive, transaction-scoped advisory lock by hand is the workaround whatever its
     // note says: `lockKey` is that lock, scoped to the tenant. Only that one: a session lock outlives
     // the transaction, a try-lock never waits and a shared one admits other holders, so moving any
-    // of them to `lockKey` would change what it protects.
+    // of them to `lockKey` would change what it protects. Never a test (#1813): it tests the lock.
     id: 'advisory-lock-by-hand',
-    pattern: { code: /\bpg_advisory_xact_lock\s*\(/ },
+    pattern: { code: /\bpg_advisory_xact_lock\s*\(/, files: NOT_A_TEST },
     shippedIn: '30.0.0',
     replacement: 'db.<table>.lockKey(key, (tx) => …) and lockKeys() for several',
     fix: 'db.payouts.lockKey(key, async (tx) => { … }) — on the table the lock guards: the same pg_advisory_xact_lock over <table>:<tenant>:<key>, released at COMMIT; delete the hand-written statement',
@@ -85,14 +117,12 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
   },
   {
     // A copied sign-in slice fetching an issuer's discovery document itself. Never a test, and
-    // never a test identity provider (#1805): one that answers the well-known route — compared,
-    // a `case` or a route key — or emits the document's `jwks_uri` plays the issuer's side.
+    // never a test identity provider (#1805): `servesDiscovery` plays the issuer's side.
     id: 'oidc-by-hand',
     pattern: {
       code: /\.well-known\/openid-configuration/,
-      files: /^(?!.*\.test\.[cm]?[jt]sx?$)/,
-      unless:
-        /(?:===?|\bcase)\s*(['"`])[^'"`]*\.well-known\/openid-configuration\1|(['"`])[^'"`]*\.well-known\/openid-configuration\2\s*(?:===?|:)|\bjwks_uri['"]?\s*:\s*(?!string\b)[^\s;,}]/,
+      files: NOT_A_TEST,
+      unless: servesDiscovery,
     },
     shippedIn: '32.1.0',
     replacement: "oidcLogin(auth, { issuer, clientId, toActor }) from '@ultimat3/auth'",

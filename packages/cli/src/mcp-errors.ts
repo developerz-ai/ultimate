@@ -396,7 +396,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_KIT_SHADOWED: 'bunx x kit',
   X_TYPECHECK_REFERENCE_INCOMPLETE: 'x verify --only typecheck --json',
   X_OPENAPI_METHOD_CLASH:
-    "query({ http: { path: '/orders/:id/summary' } })   // pin the read off the path the cause names, or give the action another method: action({ http: { path, method: 'PUT' } })",
+    "query({ http: { path: '/orders/:id/summary' } })   // one method twice: pin the read off the path the cause names, or give the action another method: action({ http: { path, method: 'PUT' } }); one template, two parameter names: spell it with one parameter name on every pin at that template, query({ http: { path: '/orders/:id' } }), or move one off the template when both answer one method",
   X_SASS_MEMBER_CLASH:
     'x build --target static --json   # after adding hide <member> to the app @forward of @ultimat3/ui/tokens the cause names, or renaming the app member; `@use` takes no hide',
   X_UPGRADE_DEV_VOLUMES_ORPHANED:

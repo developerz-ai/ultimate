@@ -7,7 +7,12 @@
 // and `all` read, `island-observers.ts` the `ResizeObserver` an island measures with,
 // `island-dom-style.ts` `style`/`classList`, `island-dom-forms.ts` the form-control properties.
 
-import { cloneFormState, formAttributeChanged, reflectFormProperties } from './island-dom-forms';
+import {
+  cloneFormState,
+  formAttributeChanged,
+  formPrototypes,
+  markDocumentRoot,
+} from './island-dom-forms';
 import { FakeClassList, FakeStyle } from './island-dom-style';
 import { decodeEntities } from './island-html-entities';
 import type { FakeResizeObserver } from './island-observers';
@@ -120,6 +125,10 @@ export class FakeText extends FakeNode {
   }
 }
 
+const XHTML = 'http://www.w3.org/1999/xhtml';
+const SVG = 'http://www.w3.org/2000/svg';
+const MATHML = 'http://www.w3.org/1998/Math/MathML';
+
 /** One `addEventListener` call, alive until its own `removeEventListener`. */
 interface Registration {
   readonly fn: (event: unknown) => void;
@@ -142,8 +151,8 @@ export class FakeElement extends FakeNode {
   readonly dataset: Record<string, string> = {};
   readonly classList: FakeClassList = new FakeClassList(this);
   readonly style = new FakeStyle();
-  // Accessors on the prototype, as the HTML spec defines each (`island-dom-forms.ts`, #1777): never
-  // a field, which would shadow them. On an element they do not belong to, an expando.
+  // Accessors on the control's own prototype, as the HTML spec defines each (`island-dom-forms.ts`,
+  // #1777): never a field, which would shadow them. Any other element has none: an expando.
   declare value: string;
   declare checked: boolean;
   declare selected: boolean;
@@ -157,8 +166,19 @@ export class FakeElement extends FakeNode {
   setCustomValidity(message: string): void {
     this.validationMessage = String(message);
   }
-  constructor(readonly tagName: string) {
+  constructor(
+    readonly tagName: string,
+    readonly namespaceURI: string = XHTML,
+  ) {
     super();
+    // `FakeTemplate` and the rest keep their class; a control takes its tag's prototype.
+    const control = namespaceURI === XHTML ? FORM_PROTOTYPES.get(tagName.toLowerCase()) : undefined;
+    if (control !== undefined && new.target === FakeElement) Object.setPrototypeOf(this, control);
+  }
+  /** An HTML element's attribute names are ASCII-case-insensitive (stored lowercase); SVG's are
+   *  not — `viewBox` stays `viewBox`. Every read, write and removal goes through this. */
+  #attributeName(name: string): string {
+    return this.namespaceURI === XHTML ? name.toLowerCase() : name;
   }
   get nodeName(): string {
     return this.tagName.toUpperCase();
@@ -178,19 +198,23 @@ export class FakeElement extends FakeNode {
    * `style.setProperty`. Two stores would let one element answer `getAttribute('style')` and
    * `style.getPropertyValue` differently.
    */
-  setAttribute(name: string, value: string): void {
+  setAttribute(qualified: string, value: string): void {
+    const name = this.#attributeName(qualified);
     if (name === 'style') this.style.cssText = String(value);
     else this.attributes.set(name, String(value));
     formAttributeChanged(this, name, true);
   }
-  getAttribute(name: string): string | null {
+  getAttribute(qualified: string): string | null {
+    const name = this.#attributeName(qualified);
     if (name === 'style') return this.style.properties.size === 0 ? null : this.style.cssText;
     return this.attributes.get(name) ?? null;
   }
-  hasAttribute(name: string): boolean {
+  hasAttribute(qualified: string): boolean {
+    const name = this.#attributeName(qualified);
     return name === 'style' ? this.style.properties.size > 0 : this.attributes.has(name);
   }
-  removeAttribute(name: string): void {
+  removeAttribute(qualified: string): void {
+    const name = this.#attributeName(qualified);
     if (name === 'style') this.style.properties.clear();
     else this.attributes.delete(name);
     formAttributeChanged(this, name, false);
@@ -226,7 +250,7 @@ export class FakeElement extends FakeNode {
     };
   }
   override cloneNode(deep?: boolean): FakeElement {
-    const copy = new FakeElement(this.tagName);
+    const copy = new FakeElement(this.tagName, this.namespaceURI);
     for (const [name, value] of this.attributes) copy.attributes.set(name, value);
     // The declarations too, or a template's static `style=` survives the parse and dies at the
     // `importNode` every compiled island mounts through.
@@ -298,7 +322,8 @@ export class FakeElement extends FakeNode {
   }
 }
 
-reflectFormProperties(FakeElement.prototype);
+/** Read by the constructor, so every element built after module load — all of them — has it. */
+const FORM_PROTOTYPES = formPrototypes(FakeElement.prototype);
 
 export class FakeTemplate extends FakeElement {
   content: FakeNode = new FakeNode();
@@ -334,6 +359,16 @@ const TOKEN =
   /<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=/>]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<!(?:--[\s\S]*?--|[^>]*)>)/g;
 const ATTRIBUTE = /([^\s=/>]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
+/** The parser's namespace: `<svg>` and `<math>` open foreign content, which their children keep —
+ *  out of it again inside `<foreignObject>`. */
+const namespaceFor = (tag: string, parent: FakeNode): string => {
+  const lower = tag.toLowerCase();
+  if (lower === 'svg') return SVG;
+  if (lower === 'math') return MATHML;
+  if (!(parent instanceof FakeElement) || parent.tagName === 'foreignObject') return XHTML;
+  return parent.namespaceURI;
+};
+
 /** Only what `@solidjs/babel-plugin` emits into a template: tags, static attributes and text. */
 export function parseHtml(html: string): FakeNode {
   const root = new FakeNode();
@@ -348,7 +383,7 @@ export function parseHtml(html: string): FakeNode {
       if (open.length > 1) open.pop();
       continue;
     }
-    const element = new FakeElement(match[2] as string);
+    const element = new FakeElement(match[2] as string, namespaceFor(match[2] as string, parent));
     for (const attr of (match[3] ?? '').matchAll(ATTRIBUTE)) {
       if (attr[1] !== undefined)
         element.setAttribute(attr[1], decodeEntities(attr[2] ?? attr[3] ?? attr[4] ?? ''));
@@ -373,6 +408,7 @@ export interface IslandDocument {
  */
 export function createIslandDocument(): IslandDocument {
   const documentElement = new FakeElement('html');
+  markDocumentRoot(documentElement);
   // Per document, for the reason the document itself is: an observer the last mount's island
   // never disconnected must not hear the next mount's `resize`.
   const { registry: resizeObservers, ResizeObserver } = createResizeObservers<FakeElement>();
@@ -380,7 +416,7 @@ export function createIslandDocument(): IslandDocument {
     documentElement,
     createElement: (tag: string): FakeElement =>
       tag === 'template' ? new FakeTemplate() : new FakeElement(tag),
-    createElementNS: (_ns: string, tag: string): FakeElement => new FakeElement(tag),
+    createElementNS: (ns: string, tag: string): FakeElement => new FakeElement(tag, ns),
     createTextNode: (text: string): FakeText => new FakeText(text),
     createComment: (): FakeText => new FakeText(''),
     importNode: (node: FakeNode, deep?: boolean): FakeNode => node.cloneNode(deep),

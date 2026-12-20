@@ -8,12 +8,14 @@ import { join } from 'node:path';
 import { runFixtures } from './registry-guard-run-fixture';
 
 const ACTION = join(import.meta.dir, '..', '..', 'action', 'src', 'index.ts');
+const JSX = join(import.meta.dir, '..', '..', 'render', 'src', 'jsx.ts');
 
 const gater = (name: string, jsx: boolean): string => `import { expect, test } from 'bun:test';
-import { gatedToolNames, registerToolGate } from '${ACTION}';
+import { gatedToolNames, registerToolGate } from ${JSON.stringify(ACTION)};
+${jsx ? `import { isJsxNode } from ${JSON.stringify(JSX)};` : ''}
 
 test('${name} starts with no tool gated, and leaves one gate behind', () => {
-  ${jsx ? "expect((<p class='x'>hi</p>) as unknown).toBeDefined();" : ''}
+  ${jsx ? "expect(isJsxNode(<p class='x'>hi</p>)).toBe(true);" : ''}
   expect(gatedToolNames()).toEqual([]);
   registerToolGate(['refund-${name}'], async (_call, run) => run());
 });
@@ -21,11 +23,12 @@ test('${name} starts with no tool gated, and leaves one gate behind', () => {
 
 /** Names `liveTest`, a database signal, and outlasts Bun's 5 s default but not the 20 s one. */
 const SLOW_DB_TSX = `import { expect, test } from 'bun:test';
+import { isJsxNode } from ${JSON.stringify(JSX)};
 // reaches the database the way a liveTest file does
 
 test('a database file outlasting the unit deadline', async () => {
   await Bun.sleep(5_300);
-  expect(<b>done</b>).toBeDefined();
+  expect(isJsxNode(<b>done</b>)).toBe(true);
 });
 `;
 

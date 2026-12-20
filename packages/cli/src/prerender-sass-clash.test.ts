@@ -129,7 +129,8 @@ describe('splitSassClashes', () => {
         sheets: ['/abs/a.module.scss', '/abs/b.module.scss'],
         via: 'forward',
       },
-      { kind: 'variable', name: 'gap', sheets: ['/abs/c.module.scss'], via: 'forward' },
+      // Sass's own-definition spelling is kept: the cause tells it apart from two forwards.
+      { kind: 'variable', name: 'gap', sheets: ['/abs/c.module.scss'], via: 'forward', own: true },
     ]);
     expect(rest).toEqual([other]);
   });
@@ -295,6 +296,72 @@ describe('prerenderLoadFailure', () => {
     expect(error).toBeUltimateError('X_SASS_MEMBER_CLASH');
     expect(error.cause).toContain('apps/web/styles/_y.scss:2');
     expect(error.fix).toContain("edit apps/web/styles/_y.scss:2 — @forward 'a' hide $zz-clash;");
+  });
+
+  test('a partial whose path holds parentheses keeps its location', async () => {
+    await Bun.write(join(ROOT, 'shop (copy)/_a.scss'), '$zz-clash: 1;\n');
+    await Bun.write(join(ROOT, 'shop (copy)/_b.scss'), '$zz-clash: 2;\n');
+    await Bun.write(join(ROOT, 'shop (copy)/_barrel.scss'), "@forward 'b';\n@forward 'a';\n");
+    await Bun.write(join(ROOT, 'shop (copy)/_aa.scss'), "@forward 'a';\n@forward 'b';\n");
+    const said = `Two forwarded modules both define a variable named $zz-clash. (in ${join(ROOT, 'shop (copy)/_barrel.scss')}:2)`;
+    const error = await prerenderLoadFailure(ROOT, [failed('page.module.scss', said)]);
+    expect(error.fix).toContain("edit shop (copy)/_barrel.scss:2 — @forward 'a' hide $zz-clash;");
+  });
+
+  // One member, two partials: each is its own edit. Folded by member alone, the second page kept
+  // failing after the one fix the report named.
+  test('one member clashing in two partials is two edits; one partial met twice is one', async () => {
+    await Bun.write(join(ROOT, 'apps/web/styles/_a.scss'), '$gap: 1;\n');
+    await Bun.write(join(ROOT, 'apps/web/styles/_b.scss'), '$gap: 2;\n');
+    await Bun.write(join(ROOT, 'apps/web/styles/_x.scss'), "@forward 'a';\n@forward 'b';\n");
+    await Bun.write(join(ROOT, 'apps/web/styles/_y.scss'), "@forward 'b';\n@forward 'a';\n");
+    const at = (file: string): string =>
+      `Two forwarded modules both define a variable named gap. (in ${join(ROOT, 'apps/web/styles', file)}:2)`;
+    const error = await prerenderLoadFailure(ROOT, [
+      failed('one.module.scss', at('_x.scss')),
+      failed('two.module.scss', at('_y.scss')),
+      failed('three.module.scss', at('_y.scss')),
+    ]);
+    expect(error.fix).toContain("edit apps/web/styles/_x.scss:2 — @forward 'b' hide $gap;");
+    expect(error.fix).toContain("edit apps/web/styles/_y.scss:2 — @forward 'a' hide $gap;");
+    expect(error.fix.split('_y.scss:2').length).toBe(2);
+  });
+
+  // A ui token of the same name is not what clashed when the barrel Sass named never loads them.
+  test('the forward Sass named wins over a same-named ui token its barrel never loads', async () => {
+    await Bun.write(join(ROOT, 'apps/web/styles/_one.scss'), '@mixin shimmer { a: 1; }\n');
+    await Bun.write(join(ROOT, 'apps/web/styles/_two.scss'), '@mixin shimmer { a: 2; }\n');
+    await Bun.write(join(ROOT, 'apps/web/styles/_fx.scss'), "@forward 'one';\n@forward 'two';\n");
+    const said = `Two forwarded modules both define a mixin named shimmer. (in ${join(ROOT, 'apps/web/styles/_fx.scss')}:2)`;
+    const error = await prerenderLoadFailure(ROOT, [failed('page.module.scss', said)]);
+    expect(error.fix).toContain("edit apps/web/styles/_fx.scss:2 — @forward 'two' hide shimmer;");
+    expect(error.cause).toContain('apps/web/styles/_fx.scss forwards both');
+  });
+
+  test("Sass's own-definition clash is told as one, never as two forwards", async () => {
+    await Bun.write(join(ROOT, 'apps/web/styles/_a.scss'), '$zz-clash: 1;\n');
+    await Bun.write(join(ROOT, 'apps/web/styles/_own.scss'), "$zz-clash: 0;\n@forward 'a';\n");
+    const said = `This module and the new module both define a variable named $zz-clash. (in ${join(ROOT, 'apps/web/styles/_own.scss')}:2)`;
+    const error = await prerenderLoadFailure(ROOT, [failed('page.module.scss', said)]);
+    expect(error.cause).not.toContain('forwards both');
+    expect(error.cause).toContain(
+      'apps/web/styles/_own.scss defines it beside the module it forwards',
+    );
+    expect(error.fix).toContain("edit apps/web/styles/_own.scss:2 — @forward 'a' hide $zz-clash;");
+  });
+
+  test('a forward that hides the member reaches nothing: that barrel is not the clash', async () => {
+    await Bun.write(join(ROOT, 'apps/web/styles/_a.scss'), '$gap: 1;\n');
+    await Bun.write(join(ROOT, 'apps/web/styles/_b.scss'), '$gap: 2;\n');
+    await Bun.write(
+      join(ROOT, 'apps/web/styles/_early.scss'),
+      "@forward 'a' hide $gap;\n@forward 'b';\n",
+    );
+    await Bun.write(join(ROOT, 'apps/web/styles/_late.scss'), "@forward 'a';\n@forward 'b';\n");
+    const error = await prerenderLoadFailure(ROOT, [
+      failed('a.scss', 'Two forwarded modules both define a variable named gap.'),
+    ]);
+    expect(error.fix).toContain("edit apps/web/styles/_late.scss:2 — @forward 'b' hide $gap;");
   });
 
   test('a `@use … as *` clash in a partial names the partial to namespace in', async () => {

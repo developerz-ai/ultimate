@@ -33,13 +33,16 @@ const release = (ctx: CommandContext, flag: 'from' | 'to'): string | undefined =
   });
 };
 
-/** `--decline <id> --why <reason>`: the rows written, and nothing else run. */
+/** `--decline <id> --why <reason>`: the rows written (previewed under `--dry-run`), nothing else run. */
 async function decline(ctx: CommandContext, root: string, id: string): Promise<CommandResult> {
   const to = release(ctx, 'to') ?? cliVersion();
   const why = flagString(ctx.args, 'why') ?? '';
-  const rows = await declineCodemod({ root, codemods: CODEMODS, id, why, to });
-  return ok('upgrade', msg('cli.upgrade.codemods.declined', { id, count: rows.length }), {
-    data: { declined: rows as unknown as JsonValue },
+  // `--dry-run` previews the rows and writes nothing, as it does for the codemods themselves.
+  const dryRun = flagBool(ctx.args, 'dry-run');
+  const rows = await declineCodemod({ root, codemods: CODEMODS, id, why, to, dryRun });
+  const summary = dryRun ? 'cli.upgrade.codemods.declinedPreview' : 'cli.upgrade.codemods.declined';
+  return ok('upgrade', msg(summary, { id, count: rows.length }), {
+    data: { declined: rows as unknown as JsonValue, dryRun },
     lines: rows.map((row) =>
       msg('cli.upgrade.codemod.skipped', { path: row.path, reason: row.why }),
     ),

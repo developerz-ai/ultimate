@@ -1,12 +1,13 @@
-// `codemodsDeclined` in `x.verify.json`: a codemod's change to one file the app decided not to take,
-// with the reason, settled (#1771). The row holds the OFFER it declined — the lines the change adds
-// and removes — so the same change is never written or owed again, and a moved template is.
+// `codemodsDeclined` in `x.verify.json`: a codemod's change the app decided not to take, with the
+// reason, settled (#1771). One row per file, each holding the OFFER it declined
+// (`upgrade-codemods-offer.ts`): the same change is never written or owed again, a moved one is.
 
 import { isJsonObject } from '@ultimat3/core';
 import { CODEMODS } from './codemods';
 import type { Codemod, CodemodApp, CodemodSkip } from './codemods/codemod';
-import { runCodemods } from './codemods/engine';
+import { pendingCodemods, runCodemods } from './codemods/engine';
 import { fsCodemodApp } from './codemods/engine-fs';
+import { offerOf } from './upgrade-codemods-offer';
 import { parseJson } from './upgrade-registry';
 import { VERIFY_FLOOR_FILE } from './verify-floor';
 
@@ -22,36 +23,12 @@ export interface DeclinedRow {
   readonly why: string;
 }
 
-const OFFER_LENGTH = 16;
-
-/** A line as a formatter may leave it: runs of whitespace are one space, the ends trimmed. */
-const settled = (line: string): string => line.replace(/\s+/g, ' ').trim();
-
-/** Each line's count: removed lines minus added ones cancel, so moving text is no change. */
-const counted = (text: string | undefined): Map<string, number> => {
-  const counts = new Map<string, number>();
-  for (const line of (text ?? '').split('\n').map(settled)) {
-    if (line !== '') counts.set(line, (counts.get(line) ?? 0) + 1);
-  }
-  return counts;
-};
-
-const beyond = (a: Map<string, number>, b: Map<string, number>): readonly string[] =>
-  [...a]
-    .flatMap(([line, n]) => Array<string>(Math.max(0, n - (b.get(line) ?? 0))).fill(line))
-    .sort();
-
 /**
- * The change as the lines it adds and removes, whitespace-settled, hashed. An edit elsewhere in
- * the file, or a formatter, leaves it as it was; a template that moved does not.
+ * App-root-relative and posix: no leading `/`, no `..` segment, no NUL. A dotfile (`.bun-version`)
+ * is a path like any other.
  */
-export function offerOf(before: string | undefined, after: string | undefined): string {
-  const [was, now] = [counted(before), counted(after)];
-  const change = JSON.stringify({ added: beyond(now, was), removed: beyond(was, now) });
-  return new Bun.CryptoHasher('sha256').update(change).digest('hex').slice(0, OFFER_LENGTH);
-}
-
-const PATH = /^[^/.][^\0]*$/;
+const isAppPath = (path: string): boolean =>
+  !path.startsWith('/') && !path.includes('\0') && !path.split('/').includes('..');
 
 /** The rows of an `x.verify.json`'s text, and what is wrong with the ones it refused. */
 export function readDeclined(text: string | undefined): {
@@ -70,7 +47,7 @@ export function readDeclined(text: string | undefined): {
     const field = (name: string): string =>
       isJsonObject(row) && typeof row[name] === 'string' ? row[name].trim() : '';
     const read = { codemod: field('codemod'), path: field('path'), offer: field('offer') };
-    if (Object.values(read).includes('') || field('why') === '' || !PATH.test(read.path)) {
+    if (Object.values(read).includes('') || field('why') === '' || !isAppPath(read.path)) {
       problems.push(
         `"${CODEMODS_DECLINED_FIELD}"[${String(index)}] is not { "codemod", "path", "offer", "why" }, each a non-empty string and path app-root-relative`,
       );
@@ -118,33 +95,39 @@ function holding(app: CodemodApp, held: (path: string) => boolean) {
 const release = (app: CodemodApp, path: string, text: string | null): Promise<void> =>
   text === null ? app.remove(path) : app.write(path, text);
 
-/** `codemod`, with every change a row declines held back and said as skipped instead. */
+/**
+ * `codemod`, held back whole when a row declines every file it would change, at the offer it would
+ * make: one codemod's files are one change (a move and its importers), so a file the decline never
+ * saw, or an offer that moved, puts the whole codemod back — never half of it.
+ */
 function declinedBy(codemod: Codemod, rows: readonly DeclinedRow[]): Codemod {
   const mine = rows.filter((row) => row.codemod === codemod.id);
   if (mine.length === 0) return codemod;
-  const paths = new Set(mine.map((row) => row.path));
   return {
     ...codemod,
     async run(app) {
-      const { view, kept } = holding(app, (path) => paths.has(path));
+      const { view, kept } = holding(app, () => true);
       const result = await codemod.run(view);
-      const skipped: CodemodSkip[] = [...result.skipped];
-      const declined = new Set<string>();
+      const changes: { path: string; text: string | null; row: DeclinedRow | undefined }[] = [];
       for (const [path, text] of kept) {
         const before = await app.read(path);
+        if ((text ?? undefined) === before) continue;
         const offer = offerOf(before, text ?? undefined);
-        const row = mine.find((one) => one.path === path && one.offer === offer);
-        if (row === undefined || (text ?? undefined) === before) {
-          await release(app, path, text);
-          continue;
-        }
-        declined.add(path);
-        skipped.push({
+        changes.push({
           path,
-          reason: `declined in ${VERIFY_FLOOR_FILE} "${CODEMODS_DECLINED_FIELD}": ${row.why}`,
+          text,
+          row: mine.find((one) => one.path === path && one.offer === offer),
         });
       }
-      return { changed: result.changed.filter((path) => !declined.has(path)), skipped };
+      if (changes.length === 0 || changes.some((change) => change.row === undefined)) {
+        for (const { path, text } of changes) await release(app, path, text);
+        return result;
+      }
+      const skipped: CodemodSkip[] = changes.map(({ path, row }) => ({
+        path,
+        reason: `declined in ${VERIFY_FLOOR_FILE} "${CODEMODS_DECLINED_FIELD}": ${row?.why ?? ''}`,
+      }));
+      return { changed: [], skipped: [...result.skipped, ...skipped] };
     },
   };
 }
@@ -160,7 +143,7 @@ export const declinedCodemods = async (root: string): Promise<readonly Codemod[]
   declining(CODEMODS, await declinedIn(fsCodemodApp(root)));
 
 /**
- * The files codemod `id` would change in a dry run of the whole list up to `to` (the others first,
+ * The files codemod `id` would change in a dry run of the list up to it (the earlier ones first,
  * as a hop runs them), each with the offer a row declines. Writes nothing.
  */
 export async function offersOf(
@@ -187,6 +170,9 @@ export async function offersOf(
       },
     };
   });
-  await runCodemods({ app, codemods: recorded, from: '0.0.0', to, dryRun: true });
+  // The ones a hop runs before it, then it: nothing after it can move what it offers.
+  const order = pendingCodemods(recorded, '0.0.0', to);
+  const through = order.slice(0, order.findIndex((codemod) => codemod.id === id) + 1);
+  await runCodemods({ app, codemods: through, from: '0.0.0', to, dryRun: true });
   return offers.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

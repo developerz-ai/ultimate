@@ -55,6 +55,43 @@ describe('unit · shipped guard · legacy-jsx-attribute', () => {
     expect(findings.map((finding) => finding.at)).toEqual([`${PAGE}:8`]);
   });
 
+  // Review #1811: a `prop:` binding is Solid's own, and a TS generic in a .tsx is no tag.
+  test('a prop: binding and a generic are silent; a tag after return still reads', async () => {
+    const findings = await shippedGuardFindings(GUARD, {
+      [PAGE]: [
+        'export const a = () => <input prop:readOnly={true} />;',
+        'export const f = <t extends readOnly>(x: t) => x;',
+        'type Box<t extends readOnly> = t;',
+        'export const g = <t,>(x: t) => x;',
+        'type U = Array<string | readOnly>;',
+        'export function H() {',
+        '  return <input readOnly />;',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    expect(findings.map((finding) => finding.at)).toEqual([`${PAGE}:7`]);
+  });
+
+  test('a .jsx file is read, and its tests are not', async () => {
+    const findings = await shippedGuardFindings(GUARD, {
+      'apps/web/app/form/view.jsx': 'export const V = () => <input tabIndex={0} />;\n',
+      'apps/web/app/form/view.test.jsx': 'export const V = () => <input tabIndex={0} />;\n',
+    });
+    expect(findings.map((finding) => finding.at)).toEqual(['apps/web/app/form/view.jsx:1']);
+  });
+
+  test('deep nesting and many findings stay linear', async () => {
+    const deep = `${'<Panel fallback={'.repeat(4000)}<input readOnly />${'} />'.repeat(4000)}`;
+    const flat = Array.from({ length: 20_000 }, () => '<input tabIndex={0} />').join('\n');
+    const started = performance.now();
+    const findings = await shippedGuardFindings(GUARD, {
+      [PAGE]: `export const D = () => ${deep};\nexport const F = () => <>\n${flat}\n</>;\n`,
+    });
+    expect(findings).toHaveLength(20_001);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
   test('an unterminated tag ends the scan instead of hanging it', async () => {
     const findings = await shippedGuardFindings(GUARD, {
       [PAGE]: 'export const F = () => <input readOnly onInput={(e) => {',

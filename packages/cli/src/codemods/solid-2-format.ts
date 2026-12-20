@@ -4,7 +4,7 @@
 
 import type { CodemodApp } from './codemod';
 import type { AstNode } from './filtered-write-chain-ast';
-import { appLineWidth } from './filtered-write-chain-ast';
+import { appLineWidth, walk } from './filtered-write-chain-ast';
 
 export interface AppFormat {
   /** One level of indent: a tab, or `indentWidth` spaces. */
@@ -46,12 +46,23 @@ export const fitsWidth = (text: string, format: AppFormat): boolean =>
     .split('\n')
     .every((line) => line.replaceAll('\t', ' '.repeat(format.tabWidth)).length <= format.width);
 
+/** A string or template literal spanning lines: its line starts are its bytes, never indent. */
+function holdsMultilineLiteral(source: string, node: AstNode): boolean {
+  let found = false;
+  walk(node, ({ node: inner }) => {
+    if (inner.type !== 'TemplateLiteral' && inner.type !== 'StringLiteral') return;
+    if (source.slice(inner.start, inner.end).includes('\n')) found = true;
+  });
+  return found;
+}
+
 /**
  * A node's text moved to `indent`: its first line at `indent`, every later line shifted by the
  * step its own line's indentation takes. Undefined when a later line does not start with that
- * indentation.
+ * indentation, or a literal spans lines (shifting it would change the string).
  */
 export function reindent(source: string, node: AstNode, indent: string): string | undefined {
+  if (holdsMultilineLiteral(source, node)) return undefined;
   const lineStart = source.lastIndexOf('\n', node.start - 1) + 1;
   // The indentation of the line it starts on: a call's argument shifts with its statement.
   const own = /^[ \t]*/.exec(source.slice(lineStart, node.start))?.[0] ?? '';

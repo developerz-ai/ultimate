@@ -29,6 +29,14 @@ const xCommands = (fix: string): readonly string[] =>
     .filter((part) => part.startsWith('x '));
 
 describe('unit · errors.explain', () => {
+  // Both causes the title names get their repair: a method clash moves a pin or a method, a
+  // template clash spells the parameter one way — changing the method leaves that one standing.
+  test('X_OPENAPI_METHOD_CLASH answers both of its causes', () => {
+    const fix = explainErrorCode('X_OPENAPI_METHOD_CLASH')?.fix ?? '';
+    expect(fix).toContain("method: 'PUT'");
+    expect(fix).toContain('one parameter name');
+  });
+
   test('every CLI code answers with a non-empty command', () => {
     for (const code of CLI_ERROR_CODES) {
       expect(explainErrorCode(code)?.fix ?? '').not.toBe('');

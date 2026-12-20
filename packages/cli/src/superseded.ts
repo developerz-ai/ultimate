@@ -27,10 +27,10 @@ export interface CodePattern {
   readonly code: RegExp;
   readonly files?: RegExp;
   /**
-   * Code that makes the file the real thing's other side, wherever it stands in the file: an
-   * identity provider answering the discovery route is not a client by hand (#1805).
+   * Whether the file's code (every line's code, joined; comments gone) makes it the real thing's
+   * other side: an identity provider answering the discovery route is not a client by hand (#1805).
    */
-  readonly unless?: RegExp;
+  readonly unless?: (code: string) => boolean;
 }
 
 export type WorkaroundPattern = CommentPattern | CodePattern;

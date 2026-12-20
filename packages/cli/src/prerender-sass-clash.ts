@@ -21,11 +21,12 @@ const SHEET = String.raw`(?:^|:\s)((?:(?!:\s).)+?\.s[ac]ss) did not compile: (?:
 // The compiler's first line, as `compileStylesheet` keeps it behind the sheet's path. Both
 // spellings Dart Sass uses for one member reached by two forwards (`@forward` beside `@forward`,
 // or a module's own beside a forwarded one)...
-// Where Sass located it, when that is a partial (`@ultimat3/render`'s `compileStylesheet`).
-const SOURCE = String.raw`(?: \(in ((?:(?!\)).)+?\.s[ac]ss):(\d+)\))?`;
+// Where Sass located it, when that is a partial (`@ultimat3/render`'s `compileStylesheet`): up to
+// the `:<line>)` that closes it, so a path holding `(copy)` keeps its location.
+const SOURCE = String.raw`(?: \(in (.+?\.s[ac]ss):(\d+)\))?`;
 
 const FORWARD_CLASH = new RegExp(
-  `${SHEET}(?:Two forwarded modules|This module and the new module) both define an? (mixin|function|variable) named \\$?([\\w-]+)\\.${SOURCE}`,
+  `${SHEET}(Two forwarded modules|This module and the new module) both define an? (mixin|function|variable) named \\$?([\\w-]+)\\.${SOURCE}`,
 );
 
 // ...and one member two `@use … as *` both load, named by `@ultimat3/render`'s `compileStylesheet`
@@ -45,24 +46,28 @@ export interface SassClash {
   readonly via: 'forward' | 'use';
   /** The partial Sass located it in (absolute) and the 1-based line, when one sheet said so. */
   readonly source?: { readonly file: string; readonly line: number };
+  /** Sass's "This module and the new module": the module's own member beside a forwarded one. */
+  readonly own?: true;
 }
 
 type Met = Omit<SassClash, 'sheets'> & { readonly sheet: string };
 
 const clashOf = (cause: string): Met | undefined => {
-  for (const [pattern, via] of [
-    [FORWARD_CLASH, 'forward'],
-    [USE_CLASH, 'use'],
-  ] as const) {
-    const [, sheet, kind, name, file, line] = pattern.exec(cause) ?? [];
-    if (sheet === undefined || name === undefined || !isKind(kind)) continue;
-    const source = file === undefined ? {} : { source: { file, line: Number(line) } };
-    return { sheet, kind, name, via, ...source };
-  }
-  return undefined;
+  const forward = FORWARD_CLASH.exec(cause);
+  const [, sheet, kind, name, file, line] =
+    forward === null
+      ? (USE_CLASH.exec(cause) ?? [])
+      : [forward[0], forward[1], forward[3], forward[4], forward[5], forward[6]];
+  if (sheet === undefined || name === undefined || !isKind(kind)) return undefined;
+  const source = file === undefined ? {} : { source: { file, line: Number(line) } };
+  const own = forward?.[2] === 'This module and the new module' ? { own: true as const } : {};
+  return { sheet, kind, name, via: forward === null ? 'use' : 'forward', ...source, ...own };
 };
 
-/** The clashes in a load's findings, one per member however many sheets met it; the rest as-is. */
+/**
+ * The clashes in a load's findings, one per member AND compiler location however many sheets met
+ * it — two partials clashing on one member are two edits; the rest as-is.
+ */
 export function splitSassClashes(findings: readonly Finding[]): {
   readonly clashes: readonly SassClash[];
   readonly rest: readonly Finding[];
@@ -75,11 +80,10 @@ export function splitSassClashes(findings: readonly Finding[]): {
       rest.push(finding);
       continue;
     }
-    const { sheet, kind, name, via, source } = clash;
-    const key = `${via} ${kind} ${name}`;
-    const held = byMember.get(key) ?? { kind, name, sheets: [], via };
-    // The first sheet that located it speaks for all: one barrel fails every sheet the same way.
-    const entry = held.source === undefined && source !== undefined ? { ...held, source } : held;
+    const { sheet, ...met } = clash;
+    const where = met.source === undefined ? '' : `${met.source.file}:${met.source.line}`;
+    const key = `${met.via} ${met.kind} ${met.name} ${where} ${met.own === true ? 'own' : ''}`;
+    const entry = byMember.get(key) ?? { ...met, sheets: [] };
     entry.sheets.push(sheet);
     byMember.set(key, entry);
   }
@@ -228,7 +232,7 @@ export async function sassMemberClashError(
   const causes: string[] = [];
   const fixes: string[] = [];
   for (const clash of clashes) {
-    const { kind, name, sheets: failed, via, source } = clash;
+    const { kind, name, sheets: failed, via, source, own } = clash;
     const pattern = declaration(kind, name);
     const app = matching(lines, pattern);
     const framework = matching(tokens, pattern);
@@ -241,13 +245,25 @@ export async function sassMemberClashError(
     const rename = `rename the app's ${kind} ${member}${app[0] === undefined ? '' : ` at ${app[0].at}`}`;
     const refused = `so Sass refuses each of the ${failed.length} stylesheet(s) that load it`;
     // Two of the app's own modules: the barrel forwarding both, as Sass named it or as resolved.
+    // The forward Sass named wins unless that partial loads the tokens: a same-named token in a
+    // package the barrel never forwards is not what clashed.
+    const loadsTokens = forwards.some((line) => line.file === located?.file);
+    const definers = new Set(app.map((line) => line.file));
     const barrel =
-      via === 'forward' && framework.length === 0
-        ? (located?.forward ?? clashingBarrelForward(lines, new Set(app.map((line) => line.file))))
-        : undefined;
+      via !== 'forward'
+        ? undefined
+        : located?.forward !== undefined && (!loadsTokens || framework.length === 0)
+          ? located.forward
+          : framework.length === 0
+            ? clashingBarrelForward(lines, definers, member)
+            : undefined;
     if (barrel !== undefined) {
+      const both =
+        own === true
+          ? `${barrel.file} defines it beside the module it forwards (${barrel.at})`
+          : `${barrel.file} forwards both (${barrel.at})`;
       causes.push(
-        `the ${kind} \`${name}\` is defined by two of the app's modules (${where(app)}), and ${barrel.file} forwards both (${barrel.at}), ${refused}`,
+        `the ${kind} \`${name}\` is defined by the app's own modules (${where(app)}), and ${both}, ${refused}`,
       );
       fixes.push(forwardFix(barrel, member, rename));
       continue;

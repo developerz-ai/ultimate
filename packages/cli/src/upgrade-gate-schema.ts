@@ -12,6 +12,7 @@ import { SCHEMA_DUMP_DIR } from './db-schema-dump';
 import type { Runner } from './exec';
 import { execOutput } from './exec';
 import { MIGRATIONS_DIR } from './migrations';
+import { quoteArg } from './shell-quote';
 import { documentIn } from './upgrade-document';
 import type { GateFinding } from './upgrade-gate';
 
@@ -28,14 +29,17 @@ export interface HopSchemaDump {
 /** The package the script asks: the app's installed CLI. A test passes a path to this source. */
 const INSTALLED = '@ultimat3/cli';
 
-/** One JSON line on stdout, the shape `DOCUMENT` reads; run with the app root as its cwd. */
+/**
+ * One JSON line on stdout, the shape `DOCUMENT` reads; run with the app root as its cwd. One line
+ * of statements, so the same text pastes into a `fix:` as the dump-only refresh.
+ */
 export const schemaDumpScript = (from: string = INSTALLED): string =>
   [
     `const { refreshSchemaDump } = await import(${JSON.stringify(from)});`,
     'const r = await refreshSchemaDump(process.cwd());',
     'const finding = r.finding === undefined ? {} : { finding: { code: r.finding.code, cause: r.finding.cause, fix: r.finding.fix } };',
     'console.log(JSON.stringify({ schemaDump: { status: r.status, written: r.written, removed: r.removed, ...finding } }));',
-  ].join('\n');
+  ].join(' ');
 
 const FINDING = t.object({ code: t.string, cause: t.string, fix: t.string });
 const DOCUMENT = t.object({
@@ -71,7 +75,8 @@ export async function refreshHopSchemaDump(
     finding: {
       code: 'X_SCHEMA_DUMP_DRIFT',
       cause: `the installed CLI's schema dump refresh exited ${String(result.code)} with no report, so ${SCHEMA_DUMP_DIR} may still lack a table this release added: ${execOutput(result).slice(-800) || 'no output'}`,
-      fix: 'x db gen   # writes the dump the migrations and this release produce; commit it with the hop',
+      // Dump only, as the hop does: `x db gen` would also write a migration for any entity edit.
+      fix: `bun --eval ${quoteArg(schemaDumpScript())}   # in the app root: rewrites ${SCHEMA_DUMP_DIR} from the migrations and this release alone, no migration generated; commit it with the hop`,
     },
   };
 }

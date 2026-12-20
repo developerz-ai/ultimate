@@ -8,6 +8,7 @@ import { realPath } from './app-load-unresolved';
 import { commentSafe } from './comment-safe';
 import type { ChainStep } from './evaluated-walk';
 import { quoteArg } from './shell-quote';
+import { testingKitHome } from './testing-kit-home';
 
 /**
  * `@ultimat3/cli`'s barrel is every command, template and the test harness, and it imports
@@ -26,15 +27,6 @@ export const scannedModules = async (base: string): Promise<ReadonlySet<string>>
 const testHome = (at: string): string => {
   const workspace = /^(?:apps|packages)\/[^/]+(?=\/)/.exec(at)?.[0];
   return workspace === undefined ? 'a test/ directory' : `${workspace}/test/`;
-};
-
-/**
- * `apps/web/app/board/testing/x.ts` → `apps/web/testing/board/x.ts`: where a per-domain kit lives
- * outside the scan, as the `testing-kits-out-of-app` codemod moves it. Undefined for any other file.
- */
-const kitHome = (at: string): string | undefined => {
-  const kit = /^(apps\/[^/]+\/)app\/([^/]+)\/testing\/(.+)$/.exec(at);
-  return kit === null ? undefined : `${kit[1]}testing/${kit[2]}/${kit[3]}`;
 };
 
 /** Where the cut is, and the import to look for there. */
@@ -65,8 +57,8 @@ export function devOnlyFix(at: string, cut: DevOnlyCut, specifier: string): stri
   if (cut.into !== undefined) {
     return `${line}   # it brings test support into a module a role loads: only a test imports that`;
   }
-  const kit = kitHome(at);
+  const kit = testingKitHome(at);
   return kit !== undefined
-    ? `${line}   # this per-domain kit moves to ${commentSafe(kit)}, outside the scan, with every importer repointed: x upgrade's testing-kits-out-of-app codemod does it on the hop across 32.0.0, by hand after it`
+    ? `${line}   # this per-domain kit moves to ${commentSafe(kit)}, outside the scan, and only a test may import it: x upgrade's testing-kits-out-of-app (from 33.1.0, on a hop across 32.0.0) moves it and repoints its importers; by hand otherwise, dropping every import of it from a module a role loads`
     : `${line}   # test support moves to ${commentSafe(testHome(at))}, which no role loads; a module a role needs drops this import`;
 }

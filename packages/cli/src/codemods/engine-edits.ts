@@ -38,8 +38,22 @@ export async function readText(app: CodemodApp, path: string): Promise<FileText 
   return source === undefined ? undefined : fileText(source);
 }
 
-/** Runs of spaces and tabs as one space: how a formatter's respacing of a line is not an edit. */
+/**
+ * A line as a formatter may respace it and leave its meaning: trailing blanks gone, and the gap
+ * around a trailing comment one space each side. Indentation (structure) and every other gap (a
+ * quoted value's) are kept, so `ttl` under `nested:` never equals `ttl` beside it.
+ */
+const formatted = (text: string): string =>
+  text
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/, '').replace(/(\S)[ \t]+#[ \t]*(?=[^"'`]*$)/, '$1 # '))
+    .join('\n');
+
+/** Every run of spaces and tabs as one: a near match, which is reported and never written over. */
 const squash = (text: string): string => text.replace(/[ \t]+/g, ' ');
+
+const inserts = (edit: SnippetEdit): boolean =>
+  !edit.from.includes(edit.to) && edit.to.includes(edit.from);
 
 /**
  * Carried across. A removal (`to` inside `from`): `from` is gone. An insert (`from` inside `to`):
@@ -48,7 +62,7 @@ const squash = (text: string): string => text.replace(/[ \t]+/g, ' ');
  */
 const done = (source: string, edit: SnippetEdit): boolean => {
   if (edit.from.includes(edit.to)) return !source.includes(edit.from);
-  if (edit.to.includes(edit.from)) return squash(source).includes(squash(edit.to));
+  if (edit.to.includes(edit.from)) return formatted(source).includes(formatted(edit.to));
   return source.includes(edit.to) && !source.includes(edit.from);
 };
 
@@ -78,6 +92,14 @@ export async function editSnippets(
     changed: [],
     skipped: [{ path, reason, diff: unifiedDiff(path, wanted('from'), wanted('to')) }],
   });
+  // Only its spacing differs, inside the line or before it: a sibling for a child, a quoted value
+  // respaced. Neither done nor safe to insert beside — a second key — so the author decides.
+  const near = pending.find((edit) => inserts(edit) && squash(source).includes(squash(edit.to)));
+  if (near !== undefined) {
+    return skip(
+      `the app's copy holds a line like the one this change inserts (${JSON.stringify(near.to.split('\n').at(-1) ?? '')}) that differs in its indentation or inside a value, so it was neither inserted again nor taken as done: the diff below is the change, to check by hand`,
+    );
+  }
   const missing = pending.filter((edit) => edit.optional !== true && !source.includes(edit.from));
   if (missing.length > 0) {
     return skip(

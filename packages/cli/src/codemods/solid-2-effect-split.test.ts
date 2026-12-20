@@ -118,6 +118,15 @@ describe('codemod · solid-2-effect-split', () => {
       'createEffect(() => paint(value, view()));\n',
       'createEffect(() => {\n  const q = query();\n  search(q);\n});\n',
       'const stop = createEffect(() => paint(view()));\n',
+      // Review #1811: each shape below would change what runs, or not parse, once split.
+      'let n = 0;\ncreateEffect(() => paint(n, read()));\nn = 1;\n',
+      'createEffect(() => {\n  const q = query();\n  setTimeout(() => search(q), 1);\n  onCleanup(...([stop] as const));\n});\n',
+      'createEffect(() => paint(view()), undefined);\n',
+      'createEffect(() => paint(view()), 0);\n',
+      'createEffect(function run() {\n  paint(run.name);\n});\n',
+      'createEffect(function () {\n  paint(this.view());\n});\n',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the input is source text
+      'createEffect(() => {\n  const q = query();\n  setTimeout(() => log(`a\n  b${q}`), 1);\n});\n',
       `createEffect(() => paint(${'x'.repeat(100)}()));\n`,
     ];
     for (const body of cases) {
@@ -133,6 +142,42 @@ describe('codemod · solid-2-effect-split', () => {
     expect((await run(twoArg)).result).toEqual({ changed: [], skipped: [] });
     const local = 'const createEffect = (f) => f();\ncreateEffect(() => paint(view()));\n';
     expect((await run(local, '')).result).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('a read before the plain values still splits; a named apply is Solid 2 already', async () => {
+    expect((await run('createEffect(() => paint(read(), n));\n')).app.files[PAGE]).toContain(
+      '(value) => paint(value, n),',
+    );
+    expect((await run('createEffect(() => v(), apply);\n')).result).toEqual({
+      changed: [],
+      skipped: [],
+    });
+  });
+
+  test('a parameter that shadows the import is left byte-identical', async () => {
+    const shadowed = 'export function f(createEffect) {\n  createEffect(() => paint(view()));\n}\n';
+    const { app, result } = await run(`${shadowed}createEffect(() => paint(view()));\n`);
+    expect(result).toEqual({ changed: [PAGE], skipped: [] });
+    expect(app.files[PAGE]).toStartWith(`${IMPORT}${shadowed}createEffect(\n`);
+  });
+
+  test('onCleanup still read by a moved timer keeps its import', async () => {
+    const { app, result } = await run(
+      'createEffect(() => {\n  const q = query();\n  setTimeout(() => use(onCleanup, q), 1);\n  onCleanup(stop);\n});\n',
+    );
+    expect(result.changed).toEqual([PAGE]);
+    expect(app.files[PAGE]).toStartWith(IMPORT);
+    expect(app.files[PAGE]).toContain('    return stop;\n');
+  });
+
+  test('an import a comment splits is never reprinted: the debounce is listed instead', async () => {
+    const head = "import { createEffect, onCleanup } /* } */ from 'solid-js';\n\n";
+    const body =
+      'createEffect(() => {\n  const q = query();\n  setTimeout(() => go(q), 1);\n  onCleanup(stop);\n});\n';
+    const { app, result } = await run(body, head);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain('onCleanup');
+    expect(app.files[PAGE]).toBe(`${head}${body}`);
   });
 
   test('an unparseable file is reported, never guessed', async () => {

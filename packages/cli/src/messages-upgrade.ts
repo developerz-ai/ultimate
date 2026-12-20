@@ -95,6 +95,8 @@ export const UPGRADE_MESSAGES = {
   // `upgrade-report.ts` / `cmd-upgrade-codemods.ts`: the codemods a hop applied, and what they left.
   'cli.upgrade.codemods.declined':
     'codemod {id}: {count} file(s) declined in x.verify.json "codemodsDeclined" — offered again only when its change moves',
+  'cli.upgrade.codemods.declinedPreview':
+    'codemod {id}: {count} file(s) would be declined in x.verify.json "codemodsDeclined" — --dry-run wrote nothing',
   'cli.upgrade.codemods.done':
     '{count} codemod(s) after {from} up to {to}: {changed} file(s) changed, {skipped} left for you',
   'cli.upgrade.codemods.dryRun':

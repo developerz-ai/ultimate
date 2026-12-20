@@ -159,11 +159,12 @@ async (an `Auth` built by a lazy import). A fresh clone signs in with no network
 PKCE-bound, development and test only
 (`X_CONFIG_INVALID` anywhere else, an unnamed environment included): spread `idp.loginOptions` into
 `oidcLogin` and mount `idp.authorize` (`/_dev/idp/authorize`) beside the two legs. The scaffold does
-both when no issuer is set, and mounts the authorize leg behind `thisMachineOnly`
-(`auth/this-machine.ts`): a localhost `Host` (`localhost`, `*.localhost`, a loopback literal) AND a
-direct loopback caller (`callerLocality` `'local'`), else `X_FORBIDDEN` (403) — the issuer signs in
-whoever asks, so a DNS-rebound name, `x dev --host` reached from the LAN and a relay are refused.
-Mounted by hand: wrap it the same way. Full contract:
+both when no issuer is set, and mounts the authorize leg with the caller
+(`leg.handle(request.raw, { ip: request.ctx.ip })`). `oidcDevIdp().authorize` refuses
+`X_FORBIDDEN` (403) for a relay header, a non-loopback caller, or a `Host` that is neither loopback
+nor the issuer's own origin — the issuer signs in whoever asks, so a DNS-rebound name and
+`x dev --host` reached from the LAN are refused. Mounted by hand: pass the caller the same way
+(`As of 2026-12`). Full contract:
 [`packages/auth/README.md` § OIDC sign-in as wiring](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#oidc-sign-in-as-wiring--oidclogin).
 
 ## SSO: OIDC and SAML behind one `IdentityProvider` port

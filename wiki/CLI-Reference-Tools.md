@@ -292,10 +292,17 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 | `--from` | string | required | the release the app came from (its old `@ultimat3/cli` pin); `X_CLI_BAD_FLAG` when absent or not `major.minor.patch` |
 | `--to` | string | this CLI's version | the last release whose codemods run |
 | `--dry-run` | boolean | off | report what would change; write nothing |
-| `--decline` | string | — | a codemod id whose change the app keeps out on purpose: writes one `codemodsDeclined` row per file into `x.verify.json` (`{ codemod, path, offer, why }`); the hop and `x doctor` stop owing it until the change it would make moves. `X_CLI_BAD_FLAG` for an unknown id or one that would change nothing |
+| `--decline` | string | — | a codemod id whose change the app keeps out on purpose: writes one `codemodsDeclined` row per file into `x.verify.json` (`{ codemod, path, offer, why }`), under the app's `.x/upgrade.lock`; the hop and `x doctor` stop owing it until the change it would make moves, or it would change a file no row names — then the whole codemod is offered again. With `--dry-run`: the rows, written nowhere. `X_CLI_BAD_FLAG` for an unknown id, one that would change nothing, or an `x.verify.json` holding a malformed row; `X_UPGRADE_LOCKED` beside a running hop |
 | `--why` | string | required with `--decline` | the reason, recorded in the row |
 
 `data.codemods` is the same shape as the hop's, without `source`. A second run changes nothing.
+
+`--decline` answers a different document (`As of 2026-12`): no `data.codemods`, no codemod runs past the one declined, and the summary names the codemod and its row count.
+
+| Field | Meaning |
+|---|---|
+| `data.declined[]` | each row as written (or, under `--dry-run`, as it would be): `{ codemod, path, offer, why }` — `offer` the hash of the change's ordered edit hunks |
+| `data.dryRun` | `true` when nothing was written |
 
 `null` for `guards`, `manifest`, `exercise` and `verify` means no gate ran: a dry run, already there, or no app.
 

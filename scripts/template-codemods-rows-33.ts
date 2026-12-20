@@ -24,6 +24,6 @@ export const TEMPLATE_CODEMOD_ROWS_33: readonly TemplateCodemodRow[] = [
   {
     template: 'packages/cli/src/templates/sign-in-oidc.ts',
     since: '33.1.0',
-    none: "the generated mount passes `{ ip: request.ctx.ip }` so the package refuses a LAN caller itself; an existing app keeps its `this-machine.ts` guard, and the package's Host and relay checks reach its mount anyway.",
+    none: 'the generated routes mount `devIdp.authorize` directly with `{ ip: request.ctx.ip }` and no longer write `this-machine.ts`; the package refuses a LAN caller itself. An existing app keeps its `this-machine.ts` and its wrapped mount, which work as before, so x upgrade leaves them alone.',
   },
 ];

@@ -2,13 +2,18 @@
 // brings `@ultimat3/testing` into it (`X_BOUNDARY_DEV_IMPORT`). Each moves to
 // `apps/<app>/testing/<domain>/`, outside the scan; a kit that cannot move whole stays, reported.
 
-// Every specifier naming one follows: relative ones recomputed, alias ones (`@app/web/app/…`)
-// re-tailed, the kit's own relative imports too.
+// Every specifier naming one, anywhere in the repository, follows: relative ones recomputed, alias
+// ones (`@app/web/app/…`) made relative, the kit's own too. A computed load or a config mapping a
+// path into one is nothing it can follow, so that kit stays.
 
+// why: Bun exposes no posix extname; app paths are posix whatever the host.
+import { posix } from 'node:path';
+import { TESTING_KIT as KIT, testingKitHome } from '../testing-kit-home';
 import type { Codemod, CodemodApp, CodemodSkip } from './codemod';
-import { applyEdits, parseSource, type TextEdit } from './filtered-write-chain-ast';
+import { type AstNode, applyEdits, parseSource, type TextEdit } from './filtered-write-chain-ast';
 import {
   isRelative,
+  quoted,
   type Resolved,
   resolveRelative,
   respell,
@@ -16,10 +21,14 @@ import {
   specifiersOf,
 } from './module-specifiers';
 
-const KIT = /^(apps\/[^/]+\/)app\/([^/]+)\/testing\/(.+\.tsx?)$/;
 /** An alias or base-url specifier into a kit: `@demo/web/app/board/testing/board.fixture`. */
-const KIT_TAIL = /^(.*?)app\/([^/]+)\/testing\/(.+)$/;
-const SOURCES = '{apps,packages}/**/*.{ts,tsx,mts,mjs,js,jsx}';
+const KIT_TAIL = /^(.*?)app\/([^/]+)\/testing\/(.+)$/s;
+/** Every source in the repository — a root `test/setup.ts` imports a kit as well as an app's. */
+const SOURCES = '**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}';
+/** Where a path alias can point into a kit without a source file spelling `testing`. */
+const CONFIGS = '**/{tsconfig*,jsconfig*,package}.json';
+/** A dependency, or a dot directory (`.git`, `.x` build output): never the app's own source. */
+const outside = (path: string): boolean => /(?:^|\/)(?:node_modules|\.[^/]*)\//.test(path);
 
 interface Named {
   readonly spec: Specifier;
@@ -32,6 +41,8 @@ interface Scanned {
   readonly source: string;
   /** Undefined when Babel refused the file. */
   readonly named: readonly Named[] | undefined;
+  /** Each loader handed a module it computes, by its source text. */
+  readonly computed: readonly AstNode[];
 }
 
 const dropExt = (path: string): string => path.replace(/\.[cm]?[jt]sx?$/, '');
@@ -50,33 +61,45 @@ const tailKits = (value: string, kits: ReadonlyMap<string, string>): readonly st
 async function scan(app: CodemodApp, kits: ReadonlyMap<string, string>): Promise<Scanned[]> {
   const files: Scanned[] = [];
   for (const path of await app.glob(SOURCES)) {
-    if (path.includes('/node_modules/')) continue;
+    if (outside(path)) continue;
     const source = await app.read(path);
     // Only a kit, or a file whose text says `testing`, can name one.
     if (source === undefined || (!kits.has(path) && !source.includes('testing'))) continue;
     const ast = await parseSource(source, path);
     if (ast === undefined) {
-      files.push({ path, source, named: undefined });
+      files.push({ path, source, named: undefined, computed: [] });
       continue;
     }
     const named: Named[] = [];
-    for (const spec of specifiersOf(ast)) {
+    const specifiers = specifiersOf(ast);
+    for (const spec of specifiers.named) {
       const relative = isRelative(spec.value);
       named.push({
         spec,
         resolved: relative ? await resolveRelative(app, path, spec.value) : undefined,
       });
     }
-    files.push({ path, source, named });
+    files.push({ path, source, named, computed: specifiers.computed });
   }
   return files;
 }
+
+const lineOf = (source: string, index: number): number => source.slice(0, index).split('\n').length;
 
 /** Why each kit cannot move, by kit path: what an author must settle before moving it by hand. */
 async function blockers(app: CodemodApp, kits: ReadonlyMap<string, string>, files: Scanned[]) {
   const blocked = new Map<string, string>();
   for (const [kit, to] of kits) {
     if (await app.exists(to)) blocked.set(kit, `${to} already exists`);
+  }
+  for (const config of await app.glob(CONFIGS)) {
+    const text = outside(config) ? undefined : await app.read(config);
+    for (const kit of kits.keys()) {
+      const [, , domain] = KIT.exec(kit) ?? [];
+      if (text?.includes(`app/${domain}/testing`)) {
+        blocked.set(kit, `${config} maps a module path into its directory`);
+      }
+    }
   }
   for (const file of files) {
     if (file.named === undefined) {
@@ -92,23 +115,27 @@ async function blockers(app: CodemodApp, kits: ReadonlyMap<string, string>, file
       if (kits.has(file.path) && isRelative(spec.value) && resolved === undefined) {
         blocked.set(file.path, `its import '${spec.value}' names no file to repoint`);
       }
+      // An alias tail two apps' kits share names one of them; which, only the config knows.
+      const mates = tailKits(spec.value, kits);
+      if (mates.length < 2) continue;
+      for (const kit of mates)
+        blocked.set(kit, `'${spec.value}' in ${file.path} names a kit in two apps`);
     }
-  }
-  // An alias tail shared by kits in two apps is rewritten once for all: all move, or none.
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const file of files) {
-      for (const { spec } of file.named ?? []) {
-        const mates = tailKits(spec.value, kits);
-        if (!mates.some((kit) => blocked.has(kit))) continue;
-        for (const kit of mates.filter((one) => !blocked.has(one))) {
-          blocked.set(kit, `'${spec.value}' in ${file.path} also names a kit that stays`);
-          grew = true;
-        }
-      }
+    for (const load of file.computed) {
+      if (!file.source.slice(load.start, load.end).includes('testing')) continue;
+      const at = `${file.path}:${lineOf(file.source, load.start)}`;
+      for (const kit of kits.keys())
+        blocked.set(kit, `${at} loads a path it computes, which may be it`);
     }
   }
   return blocked;
+}
+
+/** How an alias spelled the kit's file: with its extension, none, or `.js` for its `.ts`. */
+function aliasSpelling(value: string, target: string): Resolved['spelling'] {
+  const ext = posix.extname(value);
+  if (ext === posix.extname(target)) return 'exact';
+  return ext === '.js' || ext === '.jsx' ? 'swapped' : 'added';
 }
 
 /** The edits one file needs once `moves` land. */
@@ -122,12 +149,17 @@ function repoint(file: Scanned, moves: ReadonlyMap<string, string>): readonly Te
       if (at !== file.path || target !== resolved.path) {
         value = respell(at, target, spec.value, resolved.spelling);
       }
-    } else if (tailKits(spec.value, moves).length > 0) {
-      value = spec.value.replace(KIT_TAIL, '$1testing/$2/$3');
+    } else {
+      // An alias resolves through a config the move cannot check: name the kit relatively.
+      const [kit, ...more] = tailKits(spec.value, moves);
+      const target = kit === undefined ? undefined : moves.get(kit);
+      if (target !== undefined && more.length === 0) {
+        value = respell(at, target, spec.value, aliasSpelling(spec.value, target));
+      }
     }
     if (value === undefined || value === spec.value) continue;
     const quote = file.source[spec.start] ?? "'";
-    edits.push({ start: spec.start, end: spec.end, text: `${quote}${value}${quote}` });
+    edits.push({ start: spec.start, end: spec.end, text: quoted(value, quote) });
   }
   return edits;
 }
@@ -141,8 +173,8 @@ export const codemod: Codemod = {
   async run(app) {
     const kits = new Map<string, string>();
     for (const path of await app.glob('apps/*/app/*/testing/**/*.{ts,tsx}')) {
-      const [, workspace, domain, rest] = KIT.exec(path) ?? [];
-      if (workspace !== undefined) kits.set(path, `${workspace}testing/${domain}/${rest}`);
+      const home = testingKitHome(path);
+      if (home !== undefined) kits.set(path, home);
     }
     if (kits.size === 0) return { changed: [], skipped: [] };
     const files = await scan(app, kits);

@@ -1,6 +1,6 @@
-// The module specifiers a source file names — import/export `from`, `import()`, `require()`,
-// `mock.module()`, `import('…')` types — read off Babel's tree, and where a relative one lands in
-// the app: the file it names and how it was spelled, so a moved file can be named the same way.
+// The module specifiers a source file names — import/export `from`, `import()`, `require()`, Bun's
+// `mock.module()`, `import.meta.resolve()`, `new URL(…, import.meta.url)`, `import('…')` types —
+// read off Babel's tree, and where a relative one lands: the file and how it was spelled.
 
 // why: Bun exposes no posix path join/relative; app paths are posix whatever the host.
 import { posix } from 'node:path';
@@ -17,7 +17,7 @@ import {
 } from './filtered-write-chain-ast';
 
 export interface Specifier {
-  /** The string literal's span, quotes included. */
+  /** The literal's span, quotes (or backticks) included. */
   readonly start: number;
   readonly end: number;
   readonly value: string;
@@ -29,35 +29,75 @@ const DECLARATIONS = new Set([
   'ExportAllDeclaration',
 ]);
 
+/** A string literal, or a template literal with no `${…}`: a specifier fixed in the source. */
 const literal = (node: AstNode | undefined): Specifier | undefined => {
-  const value = node?.type === 'StringLiteral' ? field(node, 'value') : undefined;
-  return node !== undefined && typeof value === 'string'
-    ? { start: node.start, end: node.end, value }
-    : undefined;
+  if (node === undefined) return undefined;
+  let value: unknown;
+  if (node.type === 'StringLiteral') value = field(node, 'value');
+  else if (node.type === 'TemplateLiteral' && children(node, 'expressions').length === 0) {
+    const quasi = children(node, 'quasis')[0];
+    const parts = quasi === undefined ? undefined : field(quasi, 'value');
+    value = typeof parts === 'object' && parts !== null ? Reflect.get(parts, 'cooked') : undefined;
+  }
+  return typeof value === 'string' ? { start: node.start, end: node.end, value } : undefined;
 };
 
-/** A call whose first argument is a module: `import(…)`, `require(…)`, `mock.module(…)`. */
-const loadsModule = (call: AstNode): boolean => {
-  const callee = child(call, 'callee');
-  return (
-    callee?.type === 'Import' || identifier(callee) === 'require' || memberName(callee) === 'module'
-  );
-};
+/** `import.meta.url`, `import.meta.resolve`: a member of the module's own `import.meta`. */
+const onImportMeta = (node: AstNode | undefined, name: string): boolean =>
+  memberName(node) === name && child(node, 'object')?.type === 'MetaProperty';
 
-export function specifiersOf(ast: AstNode): readonly Specifier[] {
-  const found: Specifier[] = [];
+/**
+ * The node a loader is handed its module in: `import(…)`, `require(…)`, Bun's `mock.module(…)`,
+ * `import.meta.resolve(…)` and `new URL(…, import.meta.url)`. `labels.module(…)` is no loader.
+ */
+function loaded(node: AstNode): AstNode | undefined {
+  if (node.type === 'ImportExpression') return child(node, 'source');
+  const [first, second] = children(node, 'arguments');
+  if (node.type === 'NewExpression') {
+    const url = identifier(child(node, 'callee')) === 'URL' && onImportMeta(second, 'url');
+    return url ? first : undefined;
+  }
+  if (!isCall(node)) return undefined;
+  const callee = child(node, 'callee');
+  const mock = memberName(callee) === 'module' && identifier(child(callee, 'object')) === 'mock';
+  const loads =
+    callee?.type === 'Import' ||
+    identifier(callee) === 'require' ||
+    mock ||
+    onImportMeta(callee, 'resolve');
+  return loads ? first : undefined;
+}
+
+export interface Specifiers {
+  readonly named: readonly Specifier[];
+  /** A loader handed a module it computes (`import(`./${name}`)`): no codemod can follow it. */
+  readonly computed: readonly AstNode[];
+}
+
+export function specifiersOf(ast: AstNode): Specifiers {
+  const named: Specifier[] = [];
+  const computed: AstNode[] = [];
   walk(ast, ({ node }) => {
-    let named: Specifier | undefined;
-    if (DECLARATIONS.has(node.type)) named = literal(child(node, 'source'));
-    else if (node.type === 'ImportExpression') named = literal(child(node, 'source'));
-    else if (isCall(node) && loadsModule(node)) named = literal(children(node, 'arguments')[0]);
+    let argument: AstNode | undefined;
+    if (DECLARATIONS.has(node.type)) argument = child(node, 'source');
     else if (node.type === 'TSImportType') {
-      const argument = child(node, 'argument');
-      named = literal(argument?.type === 'TSLiteralType' ? child(argument, 'literal') : argument);
-    }
-    if (named !== undefined) found.push(named);
+      argument = child(node, 'argument');
+      if (argument?.type === 'TSLiteralType') argument = child(argument, 'literal');
+    } else argument = loaded(node);
+    if (argument === undefined) return;
+    const fixed = literal(argument);
+    if (fixed !== undefined) named.push(fixed);
+    else computed.push(argument);
   });
-  return found;
+  return { named, computed };
+}
+
+/** `value` as a literal in `quote` (`'`, `"` or a backtick), escaped so it reads back as `value`. */
+export function quoted(value: string, quote: string): string {
+  let body = value.replaceAll('\\', '\\\\').replaceAll(quote, `\\${quote}`);
+  body = body.replaceAll('\n', '\\n').replaceAll('\r', '\\r');
+  if (quote === '`') body = body.replaceAll('${', '\\${');
+  return `${quote}${body}${quote}`;
 }
 
 /** How a relative specifier reached its file: as written, an extension added, swapped, or index. */

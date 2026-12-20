@@ -10,10 +10,10 @@ import {
   CODEMODS_DECLINED_FIELD,
   type DeclinedRow,
   declining,
-  offerOf,
   offersOf,
   readDeclined,
 } from './upgrade-codemods-declined';
+import { offerOf } from './upgrade-codemods-offer';
 
 /** A template codemod: replaces `old` with `to` in `README.md`. */
 const swap = (to: string): Codemod => ({
@@ -82,6 +82,65 @@ describe('unit · declining', () => {
   });
 });
 
+/** Like `testing-kits-out-of-app`: moves `kit.ts` to `kits/kit.ts` and repoints every importer. */
+const move: Codemod = {
+  id: 'kit-move',
+  since: '1.0.0',
+  summary: 'the kit moves',
+  async run(app) {
+    const kit = await app.read('kit.ts');
+    if (kit === undefined) return { changed: [], skipped: [] };
+    await app.write('kits/kit.ts', kit);
+    await app.remove('kit.ts');
+    const changed = ['kits/kit.ts', 'kit.ts'];
+    for (const path of await app.glob('use-*.ts')) {
+      const text = (await app.read(path)) ?? '';
+      await app.write(path, text.replace("'./kit'", "'./kits/kit'"));
+      changed.push(path);
+    }
+    return { changed, skipped: [] };
+  },
+};
+
+describe('unit · declining, a codemod that changes several files', () => {
+  const declineAll = async (files: Record<string, string>): Promise<readonly DeclinedRow[]> =>
+    (await offersOf(memoryCodemodApp({ ...files }), [move], 'kit-move', '1.0.0')).map((one) => ({
+      codemod: 'kit-move',
+      ...one,
+      why: 'the kit stays',
+    }));
+
+  test('declined whole: no file of it is written', async () => {
+    const files = { 'kit.ts': 'export {};\n', 'use-a.ts': "import './kit';\n" };
+    const rows = await declineAll(files);
+    const report = await dryRun({ ...files }, declining([move], rows));
+    expect(report.applied[0]?.changed).toEqual([]);
+  });
+
+  test('a file the decline never saw offers the whole codemod again, so no import dangles', async () => {
+    const files = { 'kit.ts': 'export {};\n', 'use-a.ts': "import './kit';\n" };
+    const rows = await declineAll(files);
+    const grown = { ...files, 'use-b.ts': "import './kit';\n" };
+    const app = memoryCodemodApp(grown);
+    await runCodemods({
+      app,
+      codemods: declining([move], rows),
+      from: '0.0.0',
+      to: '1.0.0',
+      dryRun: false,
+    });
+    expect(app.files['use-b.ts']).toBe("import './kits/kit';\n");
+    expect(app.files['kits/kit.ts']).toBe('export {};\n');
+  });
+});
+
+describe('unit · offerOf, order', () => {
+  test('two different reorderings of the same lines are two offers', () => {
+    const before = 'a\nb\nc\n';
+    expect(offerOf(before, 'b\na\nc\n')).not.toBe(offerOf(before, 'a\nc\nb\n'));
+  });
+});
+
 describe('unit · offersOf', () => {
   test('names each file a codemod would change, with the offer a row declines', async () => {
     const files = { 'README.md': README };
@@ -99,6 +158,17 @@ describe('unit · readDeclined', () => {
     );
     expect(rows).toEqual([good]);
     expect(problems).toHaveLength(2);
+  });
+
+  test('a dotfile is a path; an absolute path or a .. segment is not', () => {
+    const row = (path: string) => ({ ...rowFor('new'), path });
+    const { rows, problems } = readDeclined(
+      JSON.stringify({
+        [CODEMODS_DECLINED_FIELD]: [row('.bun-version'), row('/etc/x'), row('a/../b'), row('..')],
+      }),
+    );
+    expect(rows.map((one) => one.path)).toEqual(['.bun-version']);
+    expect(problems).toHaveLength(3);
   });
 
   test('no file, no field, or a file that does not parse: no rows', () => {

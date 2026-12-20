@@ -1,7 +1,7 @@
-// The `legacy-jsx-attribute` guard `x new` ships, REPORT ONLY: a native JSX tag takes Solid 2's
-// lowercase DOM attribute spelling (`tabindex`), never Solid 1's camelCase alias (`tabIndex`), which
-// Solid 2 no longer maps and its JSX types no longer declare. A component's prop is its own API.
-// The `solid-2-attribute-case` codemod renames them on the 32.0.0 hop; this holds every later edit.
+// The `legacy-jsx-attribute` shipped guard, report-only by default, an error in a new app: a native
+// JSX tag takes Solid 2's lowercase DOM spelling (`tabindex`), never Solid 1's camelCase alias,
+// which Solid 2 no longer maps. A component's prop is its own API. `solid-2-attribute-case` renames
+// them on the hop across 32.0.0 (from 33.1.0); this holds every later edit.
 
 import { guardCode } from './guard';
 import { legacyJsxAttributeTest } from './guard-legacy-jsx-attribute-test';
@@ -38,8 +38,9 @@ const source =
 //
 // Solid 2 maps no attribute alias: \`<input minLength={2}>\` is passed through as written, and its
 // JSX types declare only \`minlength\`. A capitalised, member or namespaced tag is a component (or
-// \`svg:\`), whose props are its own API, and is never read. Tests are not read; islands are.
-// REPORT ONLY (\`severity: 'warning'\`): listed, never red.
+// \`svg:\`), whose props are its own API, and is never read; so is a \`prop:\` binding. Tests
+// are not read; islands are. REPORT ONLY by default (\`severity: 'warning'\`): a \`"error"\` row in
+// \`guards/shipped.json\` gates it, and \`x new\` writes that row into every new app.
 
 import type { Finding, Guard } from '@ultimat3/cli';
 
@@ -58,38 +59,101 @@ ${legacyTable()}
 };
 
 ${TS_BLANK_SOURCE}
-const lineOf = (text: string, index: number): number => text.slice(0, index).split('\\n').length;
+/** Where each line starts, once per file: a finding's line is a binary search, never a re-split. */
+const lineStarts = (text: string): readonly number[] => {
+  const starts = [0];
+  for (let i = text.indexOf('\\n'); i !== -1; i = text.indexOf('\\n', i + 1)) starts.push(i + 1);
+  return starts;
+};
+
+const lineAt = (starts: readonly number[], index: number): number => {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if ((starts[mid] ?? 0) <= index) low = mid;
+    else high = mid - 1;
+  }
+  return low + 1;
+};
+
+/** The \`}\` closing each \`{\`, in one pass: a tag's scan jumps a brace group whole. */
+function closers(text: string): Int32Array {
+  const close = new Int32Array(text.length).fill(-1);
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '{') open.push(i);
+    else if (text[i] === '}') {
+      const at = open.pop();
+      if (at !== undefined) close[at] = i;
+    }
+  }
+  return close;
+}
+
+/** Words an element may follow: after any other word, \`<\` is a type argument or a comparison. */
+const BEFORE_JSX = /^(?:return|yield|await|case|default|else|in|of|typeof|void|do|throw|delete)$/;
+
+/** Whether the \`<\` at \`at\` can open an element: \`Box<T>\` and \`a < b\` cannot. */
+function jsxPosition(text: string, at: number): boolean {
+  let i = at - 1;
+  while (i >= 0 && /\\s/.test(text[i] ?? '')) i -= 1;
+  const before = text[i] ?? '';
+  if (before === ')' || before === ']') return false;
+  if (!/[\\w$]/.test(before)) return true;
+  let start = i;
+  while (start > 0 && /[\\w$]/.test(text[start - 1] ?? '')) start -= 1;
+  return BEFORE_JSX.test(text.slice(start, i + 1));
+}
+
+interface Attribute {
+  /** The whole name as written: \`prop:readOnly\` is never \`readOnly\`. */
+  readonly name: string;
+  readonly at: number;
+}
 
 interface Tag {
   readonly name: string;
-  /** Where the attributes start, and their text with every brace expression blanked. */
-  readonly from: number;
-  readonly attrs: string;
+  readonly attributes: readonly Attribute[];
 }
 
+const NAME_AT = /[A-Za-z][\\w.:-]*/y;
+
 /**
- * Every opening tag. It ends at the first \`>\` OUTSIDE braces — \`onClick={() => go()}\` holds a
- * \`>\` that closes nothing — and the scan continues after the NAME, so a tag nested in a brace
- * expression is read too. Brace contents are blanked, so \`style={{ tabIndex }}\` is no attribute.
+ * Every opening tag and its own attribute names. It ends at the first \`>\` OUTSIDE braces —
+ * \`onClick={() => go()}\` holds a \`>\` that closes nothing — and a brace group is jumped whole, so
+ * \`style={{ tabIndex }}\` is no attribute. The scan resumes after the NAME, so a tag nested in a
+ * brace is read too, once. A generic (\`<T extends X>\`, \`<T,>\`) is no tag.
  */
 export function openingTags(text: string): readonly Tag[] {
+  const close = closers(text);
   const tags: Tag[] = [];
   for (let i = 0; i < text.length; i += 1) {
-    if (text[i] !== '<') continue;
-    const name = /^([A-Za-z][\\w.:-]*)/.exec(text.slice(i + 1, i + 64))?.[1];
+    if (text[i] !== '<' || !jsxPosition(text, i)) continue;
+    NAME_AT.lastIndex = i + 1;
+    const name = NAME_AT.exec(text)?.[0];
     if (name === undefined) continue;
     const from = i + 1 + name.length;
-    let depth = 0;
-    let end = from;
-    let attrs = '';
-    for (; end < text.length; end += 1) {
+    const attributes: Attribute[] = [];
+    let generic = false;
+    for (let end = from; end < text.length; ) {
       const ch = text[end] ?? '';
-      if (ch === '{') depth += 1;
-      else if (ch === '}') depth = Math.max(0, depth - 1);
-      else if (depth === 0 && (ch === '>' || ch === '<')) break;
-      attrs += depth > 0 || ch === '}' ? (ch === '\\n' ? '\\n' : ' ') : ch;
+      if (ch === '{') {
+        const stop = close[end] ?? -1;
+        end = stop === -1 ? text.length : stop + 1;
+      } else if (ch === '>' || ch === '<') break;
+      else if (/[A-Za-z]/.test(ch) && /[\\s}]/.test(text[end - 1] ?? '')) {
+        NAME_AT.lastIndex = end;
+        const attribute = NAME_AT.exec(text)?.[0] ?? ch;
+        if (attributes.length === 0 && attribute === 'extends') generic = true;
+        attributes.push({ name: attribute, at: end });
+        end += attribute.length;
+      } else {
+        if (ch === ',' && attributes.length === 0) generic = true;
+        end += 1;
+      }
     }
-    tags.push({ name, from, attrs });
+    if (!generic) tags.push({ name, attributes });
     i = from - 1;
   }
   return tags;
@@ -97,20 +161,19 @@ export function openingTags(text: string): readonly Tag[] {
 
 /** A native tag: a lowercase letter first, no member dot, no namespace colon. */
 const NATIVE = /^[a-z][\\w-]*$/;
-const ATTRIBUTE = /(?<![\\w-])([A-Za-z][\\w-]*)(?=\\s*=|\\s|\\/|$)/g;
 
 /** Pure — the caller does the I/O — so the rule is testable without a filesystem. */
 export function legacyAttributes(files: readonly MarkupFile[]): readonly Finding[] {
   const findings: Finding[] = [];
   for (const file of files) {
     const text = blankScript(file.source, true);
+    const starts = lineStarts(text);
     for (const tag of openingTags(text)) {
       if (!NATIVE.test(tag.name)) continue;
-      for (const match of tag.attrs.matchAll(ATTRIBUTE)) {
-        const spelling = match[1] ?? '';
+      for (const { name: spelling, at: index } of tag.attributes) {
         if (!Object.hasOwn(LEGACY, spelling)) continue;
         const lower = LEGACY[spelling];
-        const at = \`\${file.path}:\${lineOf(text, tag.from + match.index)}\`;
+        const at = \`\${file.path}:\${lineAt(starts, index)}\`;
         findings.push({
           code: CODE,
           cause: \`\${at} writes \${spelling} on <\${tag.name}>: Solid 2 maps no attribute alias, so it passes the Solid 1 spelling through as written, and its JSX types declare only \${lower}\`,
@@ -130,9 +193,12 @@ export const guard: Guard = {
   async check(_root, sources) {
     const files: MarkupFile[] = [];
     // ONE glob per root: a brace alternative holding a \`/\` matches nothing on Bun 1.4.
-    for (const pattern of ['apps/*/{site,app,shared}/**/*.tsx', 'packages/*/src/**/*.tsx']) {
+    for (const pattern of [
+      'apps/*/{site,app,shared}/**/*.{tsx,jsx}',
+      'packages/*/src/**/*.{tsx,jsx}',
+    ]) {
       for (const file of await sources.files(pattern)) {
-        if (/\\.(?:test|spec)\\.tsx$/.test(file.path)) continue;
+        if (/\\.(?:test|spec)\\.[jt]sx$/.test(file.path)) continue;
         files.push({ path: file.path, source: file.text });
       }
     }

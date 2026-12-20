@@ -1,5 +1,6 @@
-// The test `x new` writes beside the `legacy-jsx-attribute` guard: the rule's own cases, run in the
-// app. Split from `guard-legacy-jsx-attribute.ts` at the file target; the code is handed in.
+// The companion test of the shipped `legacy-jsx-attribute` rule, as a template: what a vendored
+// `guards/` copy carries beside it (`x new` writes neither; the rule runs built in). Split from
+// `guard-legacy-jsx-attribute.ts` at the file target; the code is handed in.
 
 export const legacyJsxAttributeTest = (
   code: string,
@@ -27,6 +28,7 @@ unitTest('component props, lowercase spellings, strings and comments are silent'
   expect(check('const F = () => <Field minLength={2} tabIndex={0} />;')).toEqual([]);
   expect(check('const F = () => <ui.Input readOnly />;')).toEqual([]);
   expect(check('const F = () => <input minlength={2} style={{ tabIndex }} />;')).toEqual([]);
+  expect(check('const F = () => <input prop:readOnly={true} />;')).toEqual([]);
   expect(check("const s = '<input readOnly />'; // <input tabIndex={0} />")).toEqual([]);
 });
 `;

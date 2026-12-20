@@ -93,10 +93,46 @@ describe('unit · declineCodemod', () => {
     ]);
   });
 
+  test('a dry run returns the rows and writes nothing', async () => {
+    const text = '{"agentsMdMaxBytes":13120}';
+    const root = await app({ 'x.verify.json': text });
+    const input = { root, codemods: [budget], id: 'budget', why: 'kept', to: '1.0.0' };
+    const rows = await declineCodemod({ ...input, dryRun: true });
+    expect(rows.map((row) => row.path)).toEqual(['x.verify.json']);
+    expect(await Bun.file(join(root, 'x.verify.json')).text()).toBe(text);
+  });
+
+  test('runs no codemod after the one declined', async () => {
+    const root = await app({ 'x.verify.json': '{"agentsMdMaxBytes":13120}' });
+    let later = 0;
+    const after: Codemod = {
+      id: 'zz-later',
+      since: '1.0.0',
+      summary: 'later',
+      async run() {
+        later += 1;
+        return { changed: [], skipped: [] };
+      },
+    };
+    await declineCodemod({
+      root,
+      codemods: [budget, after],
+      id: 'budget',
+      why: 'kept',
+      to: '1.0.0',
+    });
+    expect(later).toBe(0);
+  });
+
   const refusals: Record<string, { id: string; why: string; floor: string }> = {
     'an unknown codemod': { id: 'nope', why: 'kept', floor: '{"agentsMdMaxBytes":13120}' },
     'no reason': { id: 'budget', why: '  ', floor: '{"agentsMdMaxBytes":13120}' },
     'a codemod that owes nothing': { id: 'budget', why: 'kept', floor: '{"agentsMdMaxBytes":1}' },
+    'a malformed row of another codemod, which a rewrite would drop': {
+      id: 'budget',
+      why: 'kept',
+      floor: `{"agentsMdMaxBytes":13120,"${CODEMODS_DECLINED_FIELD}":[{"codemod":"other"}]}`,
+    },
   };
   for (const [name, input] of Object.entries(refusals)) {
     test(`refuses ${name}, writing nothing`, async () => {
@@ -116,4 +152,19 @@ describe('unit · declineCodemod', () => {
       expect(await Bun.file(join(root, 'x.verify.json')).text()).toBe(input.floor);
     });
   }
+
+  test('waits for no hop: a live x upgrade holding the app lock refuses, writing nothing', async () => {
+    const text = '{"agentsMdMaxBytes":13120}';
+    const root = await app({
+      'x.verify.json': text,
+      '.x/upgrade.lock': JSON.stringify({ pid: process.pid, startedAt: '' }),
+    });
+    try {
+      await declineCodemod({ root, codemods: [budget], id: 'budget', why: 'kept', to: '1.0.0' });
+      expect.unreachable('declineCodemod wrote beside a live hop');
+    } catch (error) {
+      expect(isUltimateError(error) && error.code).toBe('X_UPGRADE_LOCKED');
+    }
+    expect(await Bun.file(join(root, 'x.verify.json')).text()).toBe(text);
+  });
 });

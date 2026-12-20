@@ -18,16 +18,21 @@ import {
 import type { E2eBrowserLease } from './cdp-browser-lease';
 import { leaseE2eBrowser } from './cdp-browser-lease';
 import type { E2eTab } from './cdp-e2e-page';
+import type { DomConformanceCase } from './island-dom-conformance-fixture';
 import { DOM_CONFORMANCE_CASES } from './island-dom-conformance-fixture';
 
 const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
 const noBrowser = (await findChrome(process.env)) === undefined && !required;
 
-/** One case as an expression: `html` through a `<template>` into a detached `<div>`, then `run`. */
-const expressionOf = (html: string, run: (host: HTMLElement) => unknown): string =>
-  `(() => { const template = document.createElement('template'); template.innerHTML = ${JSON.stringify(html)};
+/**
+ * One case as an expression: `html` through a `<template>` into a `<div>` — detached, or in the
+ * page's `body` for a `connected` case and taken out again — then `run`.
+ */
+const expressionOf = (each: DomConformanceCase): string =>
+  `(() => { const template = document.createElement('template'); template.innerHTML = ${JSON.stringify(each.html)};
 const host = document.createElement('div'); host.appendChild(document.importNode(template.content, true));
-return JSON.stringify((${run.toString()})(host)); })()`;
+${each.connected === true ? 'document.body.appendChild(host);' : ''}
+try { return JSON.stringify((${each.run.toString()})(host)); } finally { host.remove(); } })()`;
 
 describe.skipIf(noBrowser)('Chrome · DOM conformance', () => {
   let lease: E2eBrowserLease | undefined;
@@ -51,7 +56,7 @@ describe.skipIf(noBrowser)('Chrome · DOM conformance', () => {
   for (const each of DOM_CONFORMANCE_CASES) {
     test(each.name, async () => {
       if (tab === undefined) expect.unreachable('no tab');
-      const answer = await tab.evaluate(expressionOf(each.html, each.run));
+      const answer = await tab.evaluate(expressionOf(each));
       if (typeof answer !== 'string') expect.unreachable('the case answers JSON');
       expect(JSON.parse(answer) as unknown).toEqual(each.expected);
     });

@@ -19,7 +19,19 @@ export interface EffectSplit {
   readonly compute: string;
   readonly param: string;
   readonly apply: string;
-  readonly block?: { readonly statements: readonly AstNode[]; readonly cleanup?: AstNode };
+  readonly block?: {
+    readonly statements: readonly AstNode[];
+    /** The function `onCleanup` was handed, and that call's callee, which the split removes. */
+    readonly cleanup?: { readonly fn: AstNode; readonly callee: AstNode };
+  };
+}
+
+/** What the file's scope says, by node: the split's evaluation order depends on both. */
+export interface EffectScope {
+  /** A callee that is the file's own `onCleanup` import, never a local that shadows it. */
+  readonly isCleanup: (callee: AstNode | undefined) => boolean;
+  /** A name the file assigns again after binding it: its value may differ after the read. */
+  readonly reassigned: (node: AstNode) => boolean;
 }
 
 export type EffectShape =
@@ -56,7 +68,7 @@ function soleExpression(fn: AstNode): AstNode | undefined {
   return only?.type === 'ExpressionStatement' ? child(only, 'expression') : undefined;
 }
 
-function sinkSplit(source: string, call: AstNode): EffectShape {
+function sinkSplit(source: string, call: AstNode, scope: EffectScope): EffectShape {
   if (!plainCallee(child(call, 'callee'))) {
     return { kind: 'skip', why: 'its callee is computed, so what it reads cannot be shown' };
   }
@@ -70,6 +82,13 @@ function sinkSplit(source: string, call: AstNode): EffectShape {
     };
   }
   const read = reads[0] as AstNode;
+  // Split, the read runs first: a reassignable name evaluated before it would see what it changed.
+  if (args.slice(0, args.indexOf(read)).some((arg) => scope.reassigned(arg))) {
+    return {
+      kind: 'skip',
+      why: 'a name is passed before its read, and split it would be evaluated after the read instead',
+    };
+  }
   const sink = text(source, call);
   if (/\bvalue\b/.test(sink)) {
     return {
@@ -99,7 +118,7 @@ function isTimer(statement: AstNode): boolean {
 }
 
 /** The debounce block, or undefined when the block is some other shape. */
-function debounceSplit(source: string, body: AstNode, cleanupName: string | undefined) {
+function debounceSplit(source: string, body: AstNode, scope: EffectScope) {
   const [first, ...after] = children(body, 'body');
   const declarations = first?.type === 'VariableDeclaration' ? children(first, 'declarations') : [];
   const declared = declarations.length === 1 ? declarations[0] : undefined;
@@ -108,42 +127,51 @@ function debounceSplit(source: string, body: AstNode, cleanupName: string | unde
   if (field(first as AstNode, 'kind') !== 'const' || param === undefined || !isRead(read)) return;
   const last = after.at(-1);
   const cleanupCall = last?.type === 'ExpressionStatement' ? child(last, 'expression') : undefined;
-  const cleanupFn =
-    isCall(cleanupCall) &&
-    cleanupName !== undefined &&
-    identifier(child(cleanupCall, 'callee')) === cleanupName &&
-    children(cleanupCall, 'arguments').length === 1
-      ? children(cleanupCall, 'arguments')[0]
-      : undefined;
-  const statements = cleanupFn === undefined ? after : after.slice(0, -1);
+  const callee = isCall(cleanupCall) ? child(cleanupCall, 'callee') : undefined;
+  const [fn, ...extra] = children(cleanupCall, 'arguments');
+  // `return` takes an expression: a spread (`onCleanup(...fns)`) is no single one.
+  const single = fn !== undefined && fn.type !== 'SpreadElement' && extra.length === 0;
+  const cleanup =
+    single && callee !== undefined && scope.isCleanup(callee) ? { fn, callee } : undefined;
+  const statements = cleanup === undefined ? after : after.slice(0, -1);
   if (statements.length === 0 || !statements.every(isTimer)) return;
   const split: EffectSplit = {
     compute: text(source, read as AstNode),
     param,
     apply: '',
-    block: { statements, ...(cleanupFn === undefined ? {} : { cleanup: cleanupFn }) },
+    block: { statements, ...(cleanup === undefined ? {} : { cleanup }) },
   };
   return { kind: 'split', split } as const;
 }
 
-/** The shape of one `createEffect(…)` call; `cleanupName` is the file's local `onCleanup`. */
-export function effectShape(
-  source: string,
-  call: AstNode,
-  cleanupName: string | undefined,
-): EffectShape {
+/** A second argument that can be Solid 2's apply: a function, or a name or member holding one. */
+function isApply(node: AstNode): boolean {
+  if (FUNCTION.has(node.type) || node.type === 'MemberExpression' || isCall(node)) return true;
+  const name = identifier(node);
+  return name !== undefined && name !== 'undefined';
+}
+
+/** The shape of one `createEffect(…)` call, read against the file's `scope`. */
+export function effectShape(source: string, call: AstNode, scope: EffectScope): EffectShape {
   const args = children(call, 'arguments');
-  if (args.length >= 2) return { kind: 'solid-2' };
+  if (args.length >= 2) {
+    return isApply(args[1] as AstNode)
+      ? { kind: 'solid-2' }
+      : {
+          kind: 'skip',
+          why: "its second argument is Solid 1's initial value, which Solid 2 drops",
+        };
+  }
   const fn = args[0];
-  if (fn === undefined || !FUNCTION.has(fn.type) || children(fn, 'params').length > 0) {
-    return { kind: 'skip', why: 'its argument is not an inline function of no parameters' };
+  // An arrow only: a `function` may read its own name, `this` or `arguments`, which an arrow loses.
+  if (fn?.type !== 'ArrowFunctionExpression' || children(fn, 'params').length > 0) {
+    return { kind: 'skip', why: 'its argument is not an inline arrow function of no parameters' };
   }
   if (field(fn, 'async') === true || field(fn, 'generator') === true) {
     return { kind: 'skip', why: 'its function is async or a generator' };
   }
   const body = child(fn, 'body');
-  const debounce =
-    body?.type === 'BlockStatement' ? debounceSplit(source, body, cleanupName) : undefined;
+  const debounce = body?.type === 'BlockStatement' ? debounceSplit(source, body, scope) : undefined;
   if (debounce !== undefined) return debounce;
   const sole = soleExpression(fn);
   if (!isCall(sole)) {
@@ -152,5 +180,5 @@ export function effectShape(
       why: 'its body is neither one sink call nor the debounce (a const read, setTimeout, onCleanup)',
     };
   }
-  return sinkSplit(source, sole);
+  return sinkSplit(source, sole, scope);
 }

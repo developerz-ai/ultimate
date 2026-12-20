@@ -75,4 +75,14 @@ describe('unit · oidcDevIdp authorize answers this machine alone', () => {
     const response = await named.authorize.handle(new Request(url), { ip: '127.0.0.1' });
     expect(response.status).toBe(302);
   });
+
+  // A relative or unparsable origin is no issuer: refused where it is configured, as a coded
+  // X_CONFIG_INVALID, never a raw TypeError out of the first authorize request.
+  test('an origin that is not an absolute http(s) URL is refused at the call', () => {
+    for (const origin of ['/dev', 'localhost:3000', 'ftp://files.test']) {
+      expect(() => oidcDevIdp({ origin, env: { ULTIMATE_ENV: 'test' } })).toThrow(
+        expect.objectContaining({ code: 'X_CONFIG_INVALID' }),
+      );
+    }
+  });
 });

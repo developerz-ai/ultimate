@@ -54,6 +54,30 @@ describe('unit · queuedGate', () => {
     expect(queuedGate(ran(`${steps}${waiting}\n`, 143))?.cause).toContain('1 step(s) had finished');
   });
 
+  test('a wait followed by a finished step was admitted: a later kill is not the queued outcome', () => {
+    const step = JSON.stringify({ step: 'typecheck', ok: true, ms: 9 });
+    expect(queuedGate(ran(`${waiting}\n${step}\n`, 143))).toBeUndefined();
+  });
+
+  test('the fix re-runs the very gate that was queued, its own arguments included', () => {
+    const only = {
+      ...ran(`${waiting}\n`, 143),
+      command: [
+        '/bin/bun',
+        '/app/node_modules/@ultimat3/cli/src/bin.ts',
+        'verify',
+        '--only',
+        'unit,lint',
+        '--json',
+      ],
+    };
+    const fix = queuedGate(only)?.fix ?? '';
+    expect(fix).toContain(
+      'bun node_modules/@ultimat3/cli/src/bin.ts verify --only unit,lint --json',
+    );
+    expect(fix).not.toContain('x upgrade --only');
+  });
+
   test('output with no queue wait in it is not the queued outcome: it stays unreadable', () => {
     expect(queuedGate(ran('TypeError: boom\n', 143))).toBeUndefined();
   });

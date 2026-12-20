@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { BOUNDARY_CODES } from './app-boundaries';
 import { devImportFindings } from './app-dev-imports';
 import { VERIFY_STEPS } from './cmd-verify';
+import { devOnlyFix } from './dev-only-imports';
 import { exec } from './exec';
 
 let root = '';
@@ -23,6 +24,10 @@ beforeEach(async () => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const write = (path: string, text: string): Promise<number> => Bun.write(join(root, path), text);
+
+/** The kit hint, as `devOnlyFix` writes it for a kit that moves to `home`. */
+const KIT_HINT = (home: string): string =>
+  `this per-domain kit moves to ${home}, outside the scan, and only a test may import it: x upgrade's testing-kits-out-of-app (from 33.1.0, on a hop across 32.0.0) moves it and repoints its importers; by hand otherwise, dropping every import of it from a module a role loads`;
 
 describe('a module the boot scan imports', () => {
   test.each([
@@ -56,7 +61,7 @@ describe('a module the boot scan imports', () => {
   test('a kit under app/<domain>/testing/ is told where it moves, and what moves it', async () => {
     await write('apps/web/app/board/testing/board.fixture.ts', "import '@ultimat3/testing';\n");
     expect((await devImportFindings(root)).map((one) => one.fix)).toEqual([
-      "grep -nF -- @ultimat3/testing apps/web/app/board/testing/board.fixture.ts   # this per-domain kit moves to apps/web/testing/board/board.fixture.ts, outside the scan, with every importer repointed: x upgrade's testing-kits-out-of-app codemod does it on the hop across 32.0.0, by hand after it",
+      `grep -nF -- @ultimat3/testing apps/web/app/board/testing/board.fixture.ts   # ${KIT_HINT('apps/web/testing/board/board.fixture.ts')}`,
     ]);
   });
 
@@ -215,5 +220,19 @@ describe('the gate', () => {
 
   test('is one of the boundary codes', () => {
     expect(BOUNDARY_CODES).toContain('X_BOUNDARY_DEV_IMPORT');
+  });
+});
+
+// Review #1811: the hint names exactly what the codemod moves — a `.ts`/`.tsx` kit, whatever its
+// name holds — through the matcher the codemod itself uses.
+describe('the kit hint', () => {
+  const holder = { index: 0, into: undefined };
+  test('a newline in the file name still finds its domain home', () => {
+    const at = 'apps/web/app/board/testing/a\nb.ts';
+    expect(devOnlyFix(at, holder, 'bun:test')).toContain('moves to apps/web/testing/board/a');
+  });
+  test('a .js kit, which the codemod does not move, gets the general hint', () => {
+    const fix = devOnlyFix('apps/web/app/board/testing/kit.js', holder, 'bun:test');
+    expect(fix).toContain('test support moves to apps/web/test/');
   });
 });

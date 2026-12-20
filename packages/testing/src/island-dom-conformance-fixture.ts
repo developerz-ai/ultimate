@@ -6,15 +6,19 @@
 // `run` is shipped to Chrome as its SOURCE, so it closes over nothing: it reads `host` (a detached
 // `<div>` holding `html`, parsed through a `<template>`) and returns plain JSON.
 
+import { DOM_CONFORMANCE_EDGE_CASES } from './island-dom-conformance-edges-fixture';
+
 export interface DomConformanceCase {
   readonly name: string;
   /** Static markup, no whitespace between tags: a text node there is a fact neither side needs. */
   readonly html: string;
   readonly run: (host: HTMLElement) => unknown;
   readonly expected: unknown;
+  /** The host in a document (Chrome's `body`, the island document's root) while `run` runs. */
+  readonly connected?: boolean;
 }
 
-export const DOM_CONFORMANCE_CASES: readonly DomConformanceCase[] = [
+const CORE_CASES: readonly DomConformanceCase[] = [
   {
     name: 'an input’s value starts as its value attribute',
     html: '<input value="a">',
@@ -267,16 +271,10 @@ export const DOM_CONFORMANCE_CASES: readonly DomConformanceCase[] = [
     },
     expected: ['k', 'k'],
   },
-  {
-    name: 'a non-form element has none of these properties',
-    html: '<div></div>',
-    run: (host) => {
-      const div = host.querySelector('div') as unknown as Record<string, unknown>;
-      const names = ['value', 'checked', 'disabled', 'readOnly', 'selected'];
-      const before = names.map((name) => typeof div[name]);
-      div['value'] = 'expando';
-      return [...before, div['value']];
-    },
-    expected: ['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'expando'],
-  },
+];
+
+/** Every case: these and `DOM_CONFORMANCE_EDGE_CASES`, one list for both suites. */
+export const DOM_CONFORMANCE_CASES: readonly DomConformanceCase[] = [
+  ...CORE_CASES,
+  ...DOM_CONFORMANCE_EDGE_CASES,
 ];

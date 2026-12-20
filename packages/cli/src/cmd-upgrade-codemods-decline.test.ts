@@ -56,6 +56,17 @@ describe('unit · x upgrade codemods --decline', () => {
     );
   });
 
+  test('--dry-run with --decline previews the rows and writes nothing', async () => {
+    const dir = await fixture({ 'x.verify.json': floor });
+    const args = ['codemods', '--dry-run', '--decline', ID, '--why', 'ours'];
+    const { code, output } = await run(dir, never, args);
+    expect(code).toBe(0);
+    expect(await Bun.file(join(dir, 'x.verify.json')).text()).toBe(floor);
+    const data = output.data as unknown as { readonly dryRun: boolean; readonly declined: unknown };
+    expect(data.dryRun).toBe(true);
+    expect(data.declined).toMatchObject([{ codemod: ID, path: 'x.verify.json', why: 'ours' }]);
+  });
+
   test('--why is required', async () => {
     const dir = await fixture({ 'x.verify.json': floor });
     const { code, output } = await run(dir, never, ['codemods', '--decline', ID]);

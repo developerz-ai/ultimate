@@ -14,8 +14,8 @@ interface FormState {
 }
 
 const states = new WeakMap<FakeElement, FormState>();
-/** A property on an element it does not belong to is an expando, as on any JS object. */
-const expandos = new WeakMap<FakeElement, Map<string, unknown>>();
+/** The roots that ARE a document (`markDocumentRoot`): a node under one is connected. */
+const documentRoots = new WeakSet<FakeNode>();
 /** A single select whose `value` was set to no option's: nothing shows until an option is picked. */
 const emptied = new WeakSet<FakeElement>();
 
@@ -53,6 +53,24 @@ const rootOf = (el: FakeNode): FakeNode => {
   return node;
 };
 
+/** `createIslandDocument` names its root: the spec's "connected" is being under one. */
+export function markDocumentRoot(root: FakeNode): void {
+  documentRoots.add(root);
+}
+
+const isConnected = (el: FakeElement): boolean => documentRoots.has(rootOf(el));
+
+/**
+ * The spec's form owner: a `form` attribute names it by id — only once connected, which is why a
+ * detached island's radios ignore it (Chrome's answer too) — else the nearest ancestor form.
+ */
+const formOwner = (el: FakeElement): FakeElement | undefined => {
+  const id = el.getAttribute('form');
+  if (id === null || !isConnected(el)) return ancestor(el, 'form');
+  const named = [...descendants(rootOf(el))].find((other) => other.getAttribute('id') === id);
+  return named !== undefined && tag(named) === 'form' ? named : undefined;
+};
+
 // --- input `checked` and radio groups -----------------------------------------------------------
 
 const checkedness = (el: FakeElement): boolean =>
@@ -62,13 +80,13 @@ const checkedness = (el: FakeElement): boolean =>
 const groupOf = (radio: FakeElement): FakeElement[] => {
   const name = radio.getAttribute('name') ?? '';
   if (inputType(radio) !== 'radio' || name === '') return [radio];
-  const form = ancestor(radio, 'form');
+  const form = formOwner(radio);
   return [...descendants(rootOf(radio))].filter(
     (other) =>
       tag(other) === 'input' &&
       inputType(other) === 'radio' &&
       other.getAttribute('name') === name &&
-      ancestor(other, 'form') === form,
+      formOwner(other) === form,
   );
 };
 
@@ -89,9 +107,12 @@ const selectedness = (option: FakeElement): boolean =>
 const optionsOf = (select: FakeElement): FakeElement[] =>
   [...descendants(select)].filter((el) => tag(el) === 'option');
 
-/** Multiple or sized: every option answers for itself, and nothing is picked for it. */
-const isListBox = (select: FakeElement): boolean =>
-  select.hasAttribute('multiple') || Number(select.getAttribute('size') ?? '0') > 1;
+/** Two rules, two attributes: `multiple` lets several stay selected (exclusivity is its)... */
+const isMultiple = (select: FakeElement): boolean => select.hasAttribute('multiple');
+
+/** ...and a display size over 1 (`size`, or `multiple`'s default 4) picks nothing for itself. */
+const picksForItself = (select: FakeElement): boolean =>
+  !isMultiple(select) && !(Number.parseInt(select.getAttribute('size') ?? '', 10) > 1);
 
 const optionDisabled = (option: FakeElement): boolean =>
   option.hasAttribute('disabled') ||
@@ -102,13 +123,13 @@ const shownOption = (select: FakeElement): FakeElement | undefined => {
   const options = optionsOf(select);
   const marked = options.filter(selectedness);
   if (marked.length > 0) return marked[marked.length - 1];
-  if (emptied.has(select)) return undefined;
+  if (emptied.has(select) || !picksForItself(select)) return undefined;
   return options.find((option) => !optionDisabled(option));
 };
 
 const isSelected = (option: FakeElement): boolean => {
   const select = ancestor(option, 'select');
-  if (select === undefined || isListBox(select)) return selectedness(option);
+  if (select === undefined || isMultiple(select)) return selectedness(option);
   return shownOption(select) === option;
 };
 
@@ -117,13 +138,14 @@ const setSelectedness = (option: FakeElement, selected: boolean): void => {
   const select = ancestor(option, 'select');
   if (select === undefined || !selected) return;
   emptied.delete(select);
-  if (isListBox(select)) return;
+  if (isMultiple(select)) return;
   for (const other of optionsOf(select)) if (other !== option) stateOf(other).selected = false;
 };
 
-/** ASCII whitespace stripped and collapsed: the spec's `option.text`, and its value fallback. */
+/** ASCII whitespace stripped and collapsed — never `trim()`, which takes a no-break space too:
+ *  the spec's `option.text`, and its value fallback. */
 const optionText = (option: FakeElement): string =>
-  option.textContent.replace(/[\t\n\f\r ]+/g, ' ').trim();
+  option.textContent.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '');
 
 const optionValue = (option: FakeElement): string =>
   option.getAttribute('value') ?? optionText(option);
@@ -142,11 +164,23 @@ const selectByValue = (select: FakeElement, value: string): void => {
 
 // --- value --------------------------------------------------------------------------------------
 
-/** The spec's value modes: a checkbox reads `on` with no attribute; a button-like input writes it. */
-const valueMode = (el: FakeElement): 'value' | 'default' | 'default/on' => {
+/** The spec's value modes: a checkbox reads `on` with no attribute; a button-like input writes it;
+ *  a file input holds no files here, so it reads empty and refuses a filename. */
+const valueMode = (el: FakeElement): 'value' | 'default' | 'default/on' | 'filename' => {
   const type = inputType(el);
   if (type === 'checkbox' || type === 'radio') return 'default/on';
+  if (type === 'file') return 'filename';
   return ['hidden', 'submit', 'image', 'reset', 'button'].includes(type) ? 'default' : 'value';
+};
+
+/** The value sanitization algorithm for the types that take text: newlines out, and a URL or an
+ *  email trimmed of ASCII whitespace. Idempotent, so it runs on every read. */
+const sanitized = (type: string, value: string): string => {
+  if (!['text', 'search', 'tel', 'password', 'url', 'email'].includes(type)) return value;
+  const flat = value.replace(/[\r\n]/g, '');
+  return type === 'url' || type === 'email'
+    ? flat.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
+    : flat;
 };
 
 const readValue = (el: FakeElement): string => {
@@ -154,13 +188,16 @@ const readValue = (el: FakeElement): string => {
   switch (tag(el)) {
     case 'input': {
       const mode = valueMode(el);
-      if (mode === 'value') return dirty ?? el.getAttribute('value') ?? '';
+      if (mode === 'filename') return '';
+      if (mode === 'value')
+        return sanitized(inputType(el), dirty ?? el.getAttribute('value') ?? '');
       return el.getAttribute('value') ?? (mode === 'default/on' ? 'on' : '');
     }
     case 'textarea':
-      return dirty ?? el.textContent;
+      // The API value: the raw value with every CRLF and lone CR a LF.
+      return (dirty ?? el.textContent).replace(/\r\n?/g, '\n');
     case 'select': {
-      const shown = isListBox(el) ? optionsOf(el).find(selectedness) : shownOption(el);
+      const shown = isMultiple(el) ? optionsOf(el).find(selectedness) : shownOption(el);
       return shown === undefined ? '' : optionValue(shown);
     }
     case 'option':
@@ -172,6 +209,11 @@ const readValue = (el: FakeElement): string => {
 
 const writeValue = (el: FakeElement, value: string): void => {
   const kind = tag(el);
+  if (kind === 'input' && valueMode(el) === 'filename') {
+    // The browser's own refusal, as the browser throws it: a script cannot pick a file.
+    if (value !== '') throw new DOMException('a file input takes only ""', 'InvalidStateError');
+    return;
+  }
   if ((kind === 'input' && valueMode(el) === 'value') || kind === 'textarea') {
     stateOf(el).value = value;
   } else if (kind === 'select') selectByValue(el, value);
@@ -195,21 +237,23 @@ const flag = (on: readonly string[], attribute: string): Reflected => ({
   },
 });
 
-/** `null` is the empty string on these (`[LegacyNullToEmptyString]`); anything else is stringified. */
-const domString = (value: unknown): string => (value === null ? '' : String(value));
+/** `null` is the empty string only where the IDL says `[LegacyNullToEmptyString]` — an input's
+ *  and a textarea's `value`. Everywhere else it is stringified, `"null"`, as anything is. */
+const legacyNullToEmpty = (el: FakeElement, value: unknown): string =>
+  value === null && (tag(el) === 'input' || tag(el) === 'textarea') ? '' : String(value);
 
 const REFLECTED: Readonly<Record<string, Reflected>> = {
   value: {
     on: ['input', 'textarea', 'select', 'option', 'button'],
     get: readValue,
-    set: (el, value) => writeValue(el, domString(value)),
+    set: (el, value) => writeValue(el, legacyNullToEmpty(el, value)),
   },
   defaultValue: {
     on: ['input', 'textarea'],
     get: (el) => (tag(el) === 'input' ? (el.getAttribute('value') ?? '') : el.textContent),
     set: (el, value) => {
-      if (tag(el) === 'input') el.setAttribute('value', domString(value));
-      else el.textContent = domString(value);
+      if (tag(el) === 'input') el.setAttribute('value', String(value));
+      else el.textContent = String(value);
     },
   },
   checked: {
@@ -237,31 +281,38 @@ const REFLECTED: Readonly<Record<string, Reflected>> = {
   readOnly: flag(['input', 'textarea'], 'readonly'),
 };
 
-/** Called once, on `FakeElement.prototype`: an accessor per property, an expando where it has none. */
-export function reflectFormProperties(prototype: object): void {
+/**
+ * One prototype per control tag, over `base` (`FakeElement.prototype`), holding exactly that
+ * control's accessors — as `HTMLInputElement.prototype` does. Any other element has none of them,
+ * so `'value' in div` is false and `div.value = …` is an ordinary own property, as in a browser.
+ */
+export function formPrototypes(base: object): ReadonlyMap<string, object> {
+  const prototypes = new Map<string, object>();
   for (const [name, reflected] of Object.entries(REFLECTED)) {
-    Object.defineProperty(prototype, name, {
-      configurable: true,
-      enumerable: true,
-      get(this: FakeElement): unknown {
-        if (reflected.on.includes(tag(this))) return reflected.get(this);
-        return expandos.get(this)?.get(name);
-      },
-      set(this: FakeElement, value: unknown): void {
-        if (reflected.on.includes(tag(this))) {
+    for (const on of reflected.on) {
+      let prototype = prototypes.get(on);
+      if (prototype === undefined) {
+        prototype = Object.create(base) as object;
+        prototypes.set(on, prototype);
+      }
+      Object.defineProperty(prototype, name, {
+        configurable: true,
+        enumerable: true,
+        get(this: FakeElement): unknown {
+          return reflected.get(this);
+        },
+        set(this: FakeElement, value: unknown): void {
           reflected.set(this, value);
-          return;
-        }
-        let held = expandos.get(this);
-        if (held === undefined) {
-          held = new Map();
-          expandos.set(this, held);
-        }
-        held.set(name, value);
-      },
-    });
+        },
+      });
+    }
   }
+  return prototypes;
 }
+
+/** A checked radio that joins a group by `name`, `type` or `form` unchecks the rest of it — in a
+ *  document or a form only: detached and formless, Chrome leaves both checked. */
+const GROUPING = ['name', 'type', 'form'];
 
 /**
  * `setAttribute` / `removeAttribute` tell this module: adding `checked` checks an input, and
@@ -269,7 +320,10 @@ export function reflectFormProperties(prototype: object): void {
  * radio or selecting in a single select unchecks or deselects the rest, as the spec's state does.
  */
 export function formAttributeChanged(el: FakeElement, name: string, present: boolean): void {
-  if (name === 'checked' && tag(el) === 'input' && states.get(el)?.dirtyChecked !== true) {
+  if (GROUPING.includes(name) && tag(el) === 'input' && inputType(el) === 'radio') {
+    const scoped = isConnected(el) || formOwner(el) !== undefined;
+    if (scoped && checkedness(el)) uncheckGroup(el);
+  } else if (name === 'checked' && tag(el) === 'input' && states.get(el)?.dirtyChecked !== true) {
     setCheckedness(el, present);
   } else if (
     name === 'selected' &&
