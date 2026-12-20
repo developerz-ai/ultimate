@@ -17,7 +17,7 @@ export interface CodemodRef {
   readonly since: string;
   /**
    * The release that first carried the codemod, when later than `since` (`all-bounded` crosses
-   * 32.0.0 but first shipped in 32.1.2). A hop runs its TARGET CLI's list, so a target before this
+   * 32.0.0 but first shipped in 32.2.0). A hop runs its TARGET CLI's list, so a target before this
    * release has no such codemod. Unset: `since`.
    */
   readonly shippedIn?: string;
