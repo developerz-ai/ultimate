@@ -1283,12 +1283,13 @@ jobs:
       # the root context; nothing else here builds it, so this step does, once. The size is its
       # FILE SYSTEM — `docker export` of a created container, counted in bytes — which no storage
       # driver or layer compression changes. The ceiling is a MEASUREMENT, not a budget to game:
-      # 202,533,376 B measured 2026-11-13 (plan 101, sweep 16 G8), plus 10% headroom. Raise it
-      # only with the newly measured number and the reason, in the same diff.
+      # 257,714,688 B measured 2026-12-19 on oven/bun:1.5-alpine, plus 10% headroom: the Bun 1.5.0
+      # binary alone is +44.4 MB (100.9 → 145.3 MB); 202,533,376 B measured 2026-11-13 before it.
+      # Raise it only with the newly measured number and the reason, in the same diff.
       - name: the demo image builds, and its file system fits its measured ceiling
         run: |
           set -euo pipefail
-          ceiling=223000000
+          ceiling=283500000
           docker build -f dummy/social-media-clone/docker/Dockerfile.monorepo -t social-demo:ci .
           bytes="$(docker export "$(docker create social-demo:ci)" | wc -c)"
           echo "social-demo:ci file system: ${bytes} B (ceiling ${ceiling} B)"

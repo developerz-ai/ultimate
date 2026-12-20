@@ -4,7 +4,7 @@
 // and served as if published — and judged by the gate that hop runs. Every file the hop left to a
 // human is a finding.
 //
-//   bun run scripts/upgrade-fixtures.ts [--versions 31.4.0,31.15.0] [--root <checkout>] [--before]
+//   bun run scripts/upgrade-fixtures.ts [--versions 32.0.0,32.1.0] [--root <checkout>] [--before]
 //     [--verify] [--keep] [--stamped] [--json]
 
 // why: Bun has no mkdtemp or recursive remove; a fixture tree is removed once judged unless --keep.
@@ -33,10 +33,11 @@ import { runFixture, scaffoldHead } from './upgrade-fixtures-run';
 const SCRIPT = 'upgrade-fixtures';
 
 /**
- * The releases the plan names: 31.4 (vendored guards), 31.15, 31.20 (the hand-ported scaffold
- * files) and 31.22 — each the first patch of its minor, the scaffold its adopters started from.
+ * The previous major's scaffolds: one hop crosses one major (`X_UPGRADE_HOP_TOO_WIDE`), so each
+ * major moves this list (and `upgrade-fixtures.yml`'s matrix) to the one before it. 32.0 is the
+ * Solid 2 scaffold, 32.1 the latest minor — each the first patch of its minor.
  */
-export const FIXTURE_VERSIONS: readonly string[] = ['31.4.0', '31.15.0', '31.20.0', '31.22.0'];
+export const FIXTURE_VERSIONS: readonly string[] = ['32.0.0', '32.1.0'];
 
 const FLAGS = ['versions', 'root', 'before', 'verify', 'keep', 'stamped'];
 

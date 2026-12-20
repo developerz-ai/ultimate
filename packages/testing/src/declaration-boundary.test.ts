@@ -1,6 +1,6 @@
 // What the guard restores of the tables `declaration-boundary.ts` lists, across files in one
-// process: a channel, a served recipe and a declared remote server a file's body added are gone
-// before the next file evaluates. Each pair is identical but for a name, so either order.
+// process: a channel, a served recipe, a declared remote server or an undrained island a file's
+// body added is gone before the next file evaluates. Each pair is identical but for a name.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
@@ -104,7 +104,29 @@ test('${name} holds its own route and model, and no other file’s', () => {
 });
 `;
 
+/** Defines a route first, then leaves an island declared with no route after it to drain it. */
+const islandLeaver = (name: string): string => `import { expect, test } from 'bun:test';
+import { defineRoute, island } from '${RENDER}';
+
+const route = defineRoute({ render: 'static', offline: 'precache', hydrate: 'never',
+  meta: () => ({ title: 'T', description: 'd'.repeat(60) }) });
+
+test('${name} starts with no island declared, and leaves one waiting for a route', () => {
+  expect(route.islands).toEqual([]);
+  island({ src: './left-${name}.island.tsx' });
+});
+`;
+
 describe('module-scope declaration tables, in one process', () => {
+  test("an island a file's last test left undrained is not the next file's route's", async () => {
+    const { output, exitCode } = await runFixtures({
+      'one.test.ts': islandLeaver('one'),
+      'two.test.ts': islandLeaver('two'),
+    });
+    expect(output).toContain('2 pass');
+    expect(exitCode).toBe(0);
+  }, 30_000);
+
   test('a route and a model one file declared are gone before the next file declares its own', async () => {
     const { output, exitCode } = await runFixtures({
       'one.test.ts': routeDeclarer('one'),

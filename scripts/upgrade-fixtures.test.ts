@@ -5,8 +5,8 @@ import { describe, expect, test } from 'bun:test';
 import { FIXTURE_VERSIONS, fixtureTarget, headVersionOf, readVersions } from './upgrade-fixtures';
 
 describe('upgrade-fixtures', () => {
-  test('the default set is the plan`s four scaffolds, oldest first', () => {
-    expect(FIXTURE_VERSIONS).toEqual(['31.4.0', '31.15.0', '31.20.0', '31.22.0']);
+  test('the default set is the previous major`s scaffolds, oldest first', () => {
+    expect(FIXTURE_VERSIONS).toEqual(['32.0.0', '32.1.0']);
     expect(readVersions([])).toBe(FIXTURE_VERSIONS);
   });
 

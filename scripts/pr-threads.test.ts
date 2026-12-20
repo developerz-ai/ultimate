@@ -142,7 +142,8 @@ async function runRepair(fix: string, cwd: string): Promise<{ code: number; outp
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  return { code: run.exitCode, output: `${run.stdout.toString()}${run.stderr.toString()}` };
+  // `null` when the timeout killed it (`@types/bun` 1.5.0 says so): a failed run, never a pass.
+  return { code: run.exitCode ?? -1, output: `${run.stdout.toString()}${run.stderr.toString()}` };
 }
 
 describe('the header repair, run as printed', () => {

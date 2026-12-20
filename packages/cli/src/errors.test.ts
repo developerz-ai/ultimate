@@ -68,10 +68,18 @@ describe('BunVersionError, through the check that raises it', () => {
     expect(() => {
       requireBunVersion('1.4.0', '1.3.0');
     }).not.toThrow();
-    // A prerelease suffix is dropped before the comparison, not read as a fourth component.
+    // A canary built after the floor carries the next patch, and passes.
     expect(() => {
-      requireBunVersion('1.3.0-canary.1', '1.3.0');
+      requireBunVersion('1.3.1-canary.4', '1.3.0');
     }).not.toThrow();
+  });
+
+  test("a prerelease of the floor is older than the floor: it predates the release's fixes", () => {
+    const thrown = thrownBy(() => {
+      requireBunVersion('1.3.0-canary.1', '1.3.0');
+    });
+    expect(thrown.code).toBe('X_BUN_VERSION');
+    expect(thrown.cause).toBe('Bun 1.3.0-canary.1 is older than the required 1.3.0');
   });
 
   test('the error carries the found and required strings verbatim', () => {

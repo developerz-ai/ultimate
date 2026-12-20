@@ -1,13 +1,9 @@
-// `hmac()` against the published vectors, and against the Bun bug it exists to route around: a
-// failed WebCrypto EC import leaves an OpenSSL error behind that the NEXT keyed `Bun.CryptoHasher`
-// in the process throws. The helper must survive it; on the Bun the gate pins the raw hasher must
-// still fail, so moving `.bun-version` to a fixed Bun turns this red — then delete the pin and the
-// `why:` in `hmac.ts`. Other Buns (`compat.yml`) may have the fix already: canary 1.4.5 does.
+// `hmac()` against the published vectors, and after a failed WebCrypto EC import: Bun before 1.5
+// left that OpenSSL error queued for the NEXT keyed `Bun.CryptoHasher` in the process, so a bad
+// JWKS or VAPID key broke the following HMAC. The regression test below keeps it fixed.
 
 import { describe, expect, test } from 'bun:test';
 import { hmac } from './hmac';
-
-const GATE_BUN = (await Bun.file(`${import.meta.dir}/../../../.bun-version`).text()).trim();
 
 /** A JWK whose point is not on P-256: `importKey` rejects it, and leaves the error queued. */
 const BAD_EC = { kty: 'EC', crv: 'P-256', d: 'AAAA', x: 'AAAA', y: 'AAAA' };
@@ -20,16 +16,6 @@ async function failEcImport(): Promise<void> {
       () => false,
     );
   expect(imported).toBe(false);
-}
-
-/** The raw hasher, once: whether the stale error was still queued for it. Consumes it if it was. */
-function rawKeyedHasherThrows(): boolean {
-  try {
-    new Bun.CryptoHasher('sha256', 'key').update('data').digest('hex');
-    return false;
-  } catch {
-    return true;
-  }
 }
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
@@ -82,18 +68,5 @@ describe('after a failed WebCrypto EC import', () => {
     expect(hmac('sha256', 'Jefe', 'what do ya want for nothing?', 'hex')).toBe(
       '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843',
     );
-    // Drain whatever is still queued, so no later suite in this process inherits it.
-    rawKeyedHasherThrows();
   });
-
-  // BUN BUG PIN (Bun 1.4.4). Red means the pinned Bun FIXED it: delete this test and the `why:` in
-  // `hmac.ts` — the helper can stay, it is still the one keyed hash (`bun run keyed-hasher`).
-  test.if(Bun.version === GATE_BUN)(
-    'the raw keyed Bun.CryptoHasher still throws the stale error, once',
-    async () => {
-      await failEcImport();
-      expect(rawKeyedHasherThrows()).toBe(true);
-      expect(rawKeyedHasherThrows()).toBe(false);
-    },
-  );
 });

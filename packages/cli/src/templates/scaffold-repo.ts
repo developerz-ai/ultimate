@@ -37,7 +37,7 @@ const BIOME_VERSION = '2.6.10';
  * code against ITS Bun types. A caret let `@types/bun` 1.5.0 (2026-12-19, `exitCode: number | null`)
  * reach every `x new` the hour it was published, and the scaffold's first `bun run verify` was red.
  */
-export const BUN_TYPES_VERSION = '1.4.4';
+export const BUN_TYPES_VERSION = '1.5.0';
 
 /**
  * The checker a scaffolded app typechecks with, and it must not lag the one the FRAMEWORK is built

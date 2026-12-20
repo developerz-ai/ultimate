@@ -45,11 +45,16 @@ describe('SCAFFOLD_BUN_IMAGE', () => {
   });
 
   // The FROM line 31.4.0, 31.15.0, 31.20.0 and 31.22.0 each wrote, byte for byte: a floor hop that
-  // cannot read its patch asks a human to confirm the framework's own image.
-  test("the 31.x scaffolds' FROM digest reads as the patch the CLI requires", () => {
+  // cannot read its patch asks a human to confirm the framework's own image. 1.4.4 since the floor
+  // moved to 1.5.0: a known earlier row, never unreadable.
+  test("the 31.x scaffolds' FROM digest reads as 1.4.4, the patch they were built on", () => {
     const shipped =
       'FROM oven/bun:1.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a AS deps';
     const digest = /@(sha256:[0-9a-f]{64})/.exec(shipped)?.[1] ?? '';
-    expect(scaffoldDigestPatch(digest)).toBe(REQUIRED_BUN);
+    expect(scaffoldDigestPatch(digest)).toBe('1.4.4');
+  });
+
+  test('the digest x new writes now reads as the patch the CLI requires', () => {
+    expect(scaffoldDigestPatch(SCAFFOLD_BUN_IMAGE.digest)).toBe(REQUIRED_BUN);
   });
 });
