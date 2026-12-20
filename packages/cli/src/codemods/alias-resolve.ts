@@ -1,6 +1,6 @@
 // Where a non-relative specifier lands through the importing file's own tsconfig: the nearest
 // `tsconfig.json` above it, its relative `extends` chain, `paths` by the longest matching pattern,
-// then `baseUrl` alone. Anything else is unresolved, never guessed.
+// then `baseUrl` alone. A chain through a package `extends` is unresolved, as is anything else.
 
 // why: Bun exposes no posix path join/dirname; app paths are posix whatever the host.
 import { posix } from 'node:path';
@@ -11,6 +11,8 @@ import { type Resolved, resolveAt } from './module-specifiers';
 interface Mapping {
   readonly paths?: { readonly map: Readonly<Record<string, unknown>>; readonly dir: string };
   readonly baseUrl?: string;
+  /** Some config in the chain extends a package: its `paths`/`baseUrl` are unknown here. */
+  readonly opaque?: true;
 }
 
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
@@ -51,14 +53,19 @@ async function mapping(
     : Array.isArray(extended)
       ? extended
       : []) {
-    // A package `extends` names a config outside the app: its options are not read here.
-    if (typeof entry !== 'string' || !entry.startsWith('.')) continue;
+    if (typeof entry !== 'string') continue;
+    // A package `extends` names a config outside the app: its options are not read here, so the
+    // chain is opaque and nothing resolved through it can be trusted.
+    if (!entry.startsWith('.')) {
+      folded = { ...folded, opaque: true };
+      continue;
+    }
     const parent = await mapping(
       app,
       at(dir, entry.endsWith('.json') ? entry : `${entry}.json`),
       chain,
     );
-    folded = { ...folded, ...parent };
+    folded = { ...folded, ...parent, ...(folded.opaque === true ? { opaque: true } : {}) };
   }
   const map = record(options?.['paths']);
   const baseUrl = options?.['baseUrl'];
@@ -89,6 +96,8 @@ export async function resolveAlias(
 ): Promise<Resolved | undefined> {
   const config = await nearestConfig(app, file);
   const found = config === undefined ? undefined : await mapping(app, config);
+  // An unread package base may map or root the specifier elsewhere: unresolved, so the kit stays.
+  if (found?.opaque === true) return undefined;
   const mapped = found?.paths === undefined ? undefined : await throughPaths(app, found, value);
   if (mapped !== undefined || found?.baseUrl === undefined) return mapped;
   return resolveAt(app, at(found.baseUrl, value));

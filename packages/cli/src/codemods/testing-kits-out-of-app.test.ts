@@ -248,6 +248,17 @@ describe('codemod · testing-kits-out-of-app', () => {
     const stays = memoryCodemodApp({ ...unread });
     expect((await codemod.run(stays)).skipped.map((skip) => skip.path)).toEqual([KIT]);
     expect(stays.files).toEqual(unread);
+    // A local baseUrl beside a package base: the base may map `testing/*` elsewhere, so the
+    // import is not followed through the local baseUrl and the kit stays.
+    const shadowed = {
+      [KIT]: 'export {};\n',
+      'apps/admin/tsconfig.json':
+        '{ "extends": "@cfg/tsconfig", "compilerOptions": { "baseUrl": "../web/app/board" } }\n',
+      'apps/admin/e2e/b.test.ts': "import 'testing/board.fixture';\n",
+    };
+    const kept = memoryCodemodApp({ ...shadowed });
+    expect((await codemod.run(kept)).skipped.map((skip) => skip.path)).toEqual([KIT]);
+    expect(kept.files).toEqual(shadowed);
   });
 
   test('a root importer outside apps/ and packages/ still loads the kit after the move', async () => {
