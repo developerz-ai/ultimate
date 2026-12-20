@@ -297,7 +297,15 @@ export function useStreamHole(): () => StreamHoleRun {
     async () => {
       registerPages();
       const pipeline = await pipelineFor();
-      server = Bun.serve({ port: 0, fetch: (request) => serve(pipeline, request) });
+      // `?hold` parks a request until the test releases it; the release can come after several
+      // bounded waits. Bun's default 10 s idle timeout closes that socket underneath the test, so
+      // the held visit never settles and the wait reports a timeout instead. Keep the socket past
+      // the suite's own deadline, which is the bound on how long a hold can legitimately be kept.
+      server = Bun.serve({
+        port: 0,
+        idleTimeout: Math.ceil(TIMEOUT_MS / 1_000) + 5,
+        fetch: (request) => serve(pipeline, request),
+      });
       lease = leaseE2eBrowser('cli:stream-hole', () =>
         required ? openE2eBrowser() : openE2eBrowserIfAvailable(),
       );
