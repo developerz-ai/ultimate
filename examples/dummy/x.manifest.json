@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "ccca9f1a00e38c3c",
+  "buildId": "02d544f80c87714d",
   "app": {
     "name": "@postly/root",
     "version": "0.0.1"
@@ -9716,10 +9716,6 @@
     },
     {
       "code": "X_CONNECTION_NOT_FOUND",
-      "package": "apps/web"
-    },
-    {
-      "code": "X_FORBIDDEN",
       "package": "apps/web"
     },
     {

@@ -6,7 +6,7 @@
 
 // why: Sass's `FileImporter` is synchronous and `Bun.file().exists()` is async (and files-only);
 // Bun ships no path API.
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 // why: `node:url` and not `Bun.fileURLToPath` ON PURPOSE — its browser polyfill exports neither
 // name, so `bun build --target=browser` cannot link this file: `scripts/browser-barrel.test.ts`
@@ -389,6 +389,22 @@ function namedGlobalClash(error: unknown): string | undefined {
 }
 
 /**
+ * One file, however spelt: Windows hands a temp dir out as an 8.3 short name and a sheet's path may
+ * mix separators, while Sass reports the long, normalised one. A path not on disk is compared
+ * resolved.
+ */
+function samePath(a: string, b: string): boolean {
+  const canonical = (path: string): string => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return canonical(a) === canonical(b);
+}
+
+/**
  * ` (in <partial>:<line>)` when Sass located the failure in a file other than `file`: a clash two
  * `@forward`s make in a barrel is reported at the barrel's second forward, and a finding keeps
  * only the first line — without this the CLI cannot name the partial to edit (#1786). Empty for a
@@ -405,7 +421,7 @@ function partialAt(error: unknown, file: string): string {
       typeof start === 'object' && start !== null ? Reflect.get(start, 'line') : null;
     if (!(url instanceof URL) || url.protocol !== 'file:' || typeof line !== 'number') return '';
     const partial = fileURLToPath(url);
-    return partial === file ? '' : ` (in ${partial}:${String(line + 1)})`;
+    return samePath(partial, file) ? '' : ` (in ${partial}:${String(line + 1)})`;
   } catch {
     return '';
   }

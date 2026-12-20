@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun has no mkdtemp and no recursive remove, and `compileStylesheet` reads partials synchronously.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun has no API naming the system temporary directory.
 import { tmpdir } from 'node:os';
 // why: Bun has no path-joining API.
@@ -188,7 +188,7 @@ describe('compileStylesheet', () => {
       const page = join(dir, 'page.module.scss');
       const compile = (): unknown => compileStylesheet(page, "@use 'styles/barrel';\n.x{a:1}\n");
       expect(compile).toThrow(
-        `${page} did not compile: Error: Two forwarded modules both define a variable named $zz-clash. (in ${join(dir, 'styles', '_barrel.scss')}:2)`,
+        `${page} did not compile: Error: Two forwarded modules both define a variable named $zz-clash. (in ${realpathSync.native(join(dir, 'styles', '_barrel.scss'))}:2)`,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
