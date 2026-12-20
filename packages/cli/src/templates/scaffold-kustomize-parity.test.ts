@@ -201,6 +201,8 @@ const OVERRIDES = [
 describe.skipIf(HELM === null)(
   'unit · helm template and the kustomize base, object for object',
   () => {
+    // Each case spawns a real `helm template`: a cold runner takes past bun's 5 s default, so the
+    // test gets the spawn's own bound.
     for (const [label, ...sets] of OVERRIDES) {
       test(label, async () => {
         const helm = await helmRender([...IMAGE, ...sets]);
@@ -220,7 +222,7 @@ describe.skipIf(HELM === null)(
         expect([...kustomize.keys()].sort()).toEqual([...helm.keys()].sort());
         for (const [key, object] of helm)
           expect({ [key]: kustomize.get(key) }).toEqual({ [key]: object });
-      });
+      }, 60_000);
     }
   },
 );
