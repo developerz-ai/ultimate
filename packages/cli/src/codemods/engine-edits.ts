@@ -61,30 +61,56 @@ const KEY_LINE = /^([ \t]*)(?:"([^"]+)"|'([^']+)'|([^\s:#"'][^:#]*?))[ \t]*:(?:\
 const keyOf = (line: string): { readonly indent: string; readonly key: string } | undefined => {
   const match = KEY_LINE.exec(line);
   const key = match?.[2] ?? match?.[3] ?? match?.[4];
-  return match === null || key === undefined ? undefined : { indent: match[1] ?? '', key };
+  // A list item (`- name: x`) opens a mapping of its own: its key is no sibling of another item's.
+  if (match === null || key === undefined || key.startsWith('-')) return undefined;
+  return { indent: match[1] ?? '', key };
+};
+
+const indentOf = (line: string): number => (/^[ \t]*/.exec(line)?.[0] ?? '').length;
+
+/** Whether a line is a key of the mapping at `indent`, spelled `key`; blanks and comments skipped. */
+const holds = (line: string, indent: string, key: string): boolean =>
+  line.trim() !== '' && keyOf(line)?.indent === indent && keyOf(line)?.key === key;
+
+/** Lines of the mapping at `width` from `lines`, read in order until one sits left of it. */
+const mappingLines = (lines: readonly string[], width: number): readonly string[] => {
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
+    if (indentOf(line) < width) break;
+    kept.push(line);
+  }
+  return kept;
 };
 
 /**
  * An insert after `from` whose key the mapping it lands in already holds, in any spelling
- * (`ttl : 600`, `"ttl": 30`): the lines below `from` at the inserted line's indentation, until the
- * mapping ends. A second key there is a duplicate, so it is reported, never written.
+ * (`ttl : 600`, `"ttl": 30`): every line of that mapping at the inserted line's indentation, above
+ * the insertion point and below it, until the mapping ends either way. A second key there is a
+ * duplicate, so it is reported, never written.
  */
 function keyAlreadyHeld(source: string, edit: SnippetEdit): boolean {
   if (!edit.to.startsWith(edit.from)) return false;
   const at = source.indexOf(edit.from);
   if (at === -1) return false;
-  const rest = source.slice(at + edit.from.length);
-  // The lines after `from`'s own: the rest of its last line goes, unless `from` ended it.
-  const below = (edit.from.endsWith('\n') ? rest : rest.replace(/^[^\n]*\n?/, '')).split('\n');
-  for (const inserted of edit.to.slice(edit.from.length).split('\n')) {
-    const wanted = keyOf(inserted);
-    if (wanted === undefined || wanted.indent === '') continue;
-    for (const line of below) {
-      if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
-      const indent = /^[ \t]*/.exec(line)?.[0] ?? '';
-      if (indent.length < wanted.indent.length) break;
-      if (indent === wanted.indent && keyOf(line)?.key === wanted.key) return true;
-    }
+  const lines = source.split('\n');
+  // The insertion point, as a line index: after `from`'s last line, which it may have ended.
+  const head = source.slice(0, at + edit.from.length);
+  const split = head.split('\n').length - (edit.from.endsWith('\n') ? 1 : 0);
+  const above = lines.slice(0, split).reverse();
+  const below = lines.slice(split);
+  const inserted = edit.to
+    .slice(edit.from.length)
+    .split('\n')
+    .filter((line) => line.trim() !== '' && !line.trimStart().startsWith('#'));
+  // Only the block's outermost lines land in the destination mapping; deeper ones are their children.
+  const outer = Math.min(...inserted.map(indentOf));
+  for (const line of inserted) {
+    const wanted = keyOf(line);
+    if (wanted === undefined || wanted.indent === '' || wanted.indent.length !== outer) continue;
+    const width = wanted.indent.length;
+    const mapping = [...mappingLines(above, width), ...mappingLines(below, width)];
+    if (mapping.some((line) => holds(line, wanted.indent, wanted.key))) return true;
   }
   return false;
 }

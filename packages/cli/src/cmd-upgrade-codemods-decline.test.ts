@@ -27,7 +27,10 @@ const changedBy = (output: { readonly data?: unknown }): readonly string[] => {
 describe('unit · x upgrade codemods --decline', () => {
   test('a declined budget stays the author’s: never written, never changed again', async () => {
     const dir = await fixture({ 'x.verify.json': floor });
-    const span = ['codemods', '--from', '32.0.0', '--to', '32.1.0', '--dry-run'];
+    // From 0.0.0, as `x doctor` reads it: this fixture still owes older codemods that edit
+    // x.verify.json beside the budget, and an offer is anchored on the lines beside it — so the
+    // decline holds in the context it was made in (a context that differs re-offers: a notice).
+    const span = ['codemods', '--from', '0.0.0', '--to', '32.1.0', '--dry-run'];
     expect(changedBy((await run(dir, never, span)).output)).toEqual(['x.verify.json']);
 
     const declined = await run(dir, never, [

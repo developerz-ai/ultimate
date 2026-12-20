@@ -4,6 +4,7 @@
 
 // why: Bun exposes no posix path join/relative; app paths are posix whatever the host.
 import { posix } from 'node:path';
+import { type MockBindings, mockBindings } from './bun-mock-bindings';
 import type { CodemodApp } from './codemod';
 import {
   type AstNode,
@@ -46,34 +47,14 @@ const literal = (node: AstNode | undefined): Specifier | undefined => {
 const onImportMeta = (node: AstNode | undefined, name: string): boolean =>
   memberName(node) === name && child(node, 'object')?.type === 'MetaProperty';
 
-/** What the file binds Bun's `mock` to: `mock`, `stub` from `{ mock as stub }`, `bt` from `* as bt`. */
-interface MockNames {
-  readonly locals: ReadonlySet<string>;
-  readonly namespaces: ReadonlySet<string>;
-}
-
-function mockNames(ast: AstNode): MockNames {
-  const locals = new Set(['mock']);
-  const namespaces = new Set<string>();
-  for (const statement of children(child(ast, 'program'), 'body')) {
-    if (statement.type !== 'ImportDeclaration') continue;
-    if (field(child(statement, 'source') as AstNode, 'value') !== 'bun:test') continue;
-    for (const specifier of children(statement, 'specifiers')) {
-      const local = identifier(child(specifier, 'local'));
-      if (local === undefined) continue;
-      if (specifier.type === 'ImportNamespaceSpecifier') namespaces.add(local);
-      else if (identifier(child(specifier, 'imported')) === 'mock') locals.add(local);
-    }
-  }
-  return { locals, namespaces };
-}
-
-/** `mock` (or its alias) and `bt.mock`: the object whose `.module(…)` replaces a module. */
-function isMock(node: AstNode | undefined, names: MockNames): boolean {
-  const name = identifier(node);
-  if (name !== undefined) return names.locals.has(name);
+/** `stub` bound to `bun:test`'s mock, or `bt.mock` with `bt` its namespace: by scope, never spelling. */
+function isMock(node: AstNode | undefined, bound: MockBindings): boolean {
+  if (node?.type === 'Identifier') return bound.mocks.has(node.start);
+  const object = child(node, 'object');
   return (
-    memberName(node) === 'mock' && names.namespaces.has(identifier(child(node, 'object')) ?? '')
+    memberName(node) === 'mock' &&
+    object?.type === 'Identifier' &&
+    bound.namespaces.has(object.start)
   );
 }
 
@@ -81,7 +62,7 @@ function isMock(node: AstNode | undefined, names: MockNames): boolean {
  * The node a loader is handed its module in: `import(…)`, `require(…)`, Bun's `mock.module(…)`,
  * `import.meta.resolve(…)` and `new URL(…, import.meta.url)`. `labels.module(…)` is no loader.
  */
-function loaded(node: AstNode, mocks: MockNames): AstNode | undefined {
+function loaded(node: AstNode, mocks: MockBindings, uncertain: AstNode[]): AstNode | undefined {
   if (node.type === 'ImportExpression') return child(node, 'source');
   const [first, second] = children(node, 'arguments');
   if (node.type === 'NewExpression') {
@@ -91,6 +72,8 @@ function loaded(node: AstNode, mocks: MockNames): AstNode | undefined {
   if (!isCall(node)) return undefined;
   const callee = child(node, 'callee');
   const mock = memberName(callee) === 'module' && isMock(child(callee, 'object'), mocks);
+  // Some other `.module(…)`: it may replace a module or may not, so nothing follows it blindly.
+  if (memberName(callee) === 'module' && !mock && first !== undefined) uncertain.push(first);
   const loads =
     callee?.type === 'Import' ||
     identifier(callee) === 'require' ||
@@ -103,25 +86,28 @@ export interface Specifiers {
   readonly named: readonly Specifier[];
   /** A loader handed a module it computes (`import(`./${name}`)`): no codemod can follow it. */
   readonly computed: readonly AstNode[];
+  /** The argument of a `.module(…)` no `bun:test` import binds: maybe a module, maybe not. */
+  readonly uncertain: readonly AstNode[];
 }
 
-export function specifiersOf(ast: AstNode): Specifiers {
+export async function specifiersOf(ast: AstNode): Promise<Specifiers> {
   const named: Specifier[] = [];
   const computed: AstNode[] = [];
-  const mocks = mockNames(ast);
+  const uncertain: AstNode[] = [];
+  const mocks = await mockBindings(ast);
   walk(ast, ({ node }) => {
     let argument: AstNode | undefined;
     if (DECLARATIONS.has(node.type)) argument = child(node, 'source');
     else if (node.type === 'TSImportType') {
       argument = child(node, 'argument');
       if (argument?.type === 'TSLiteralType') argument = child(argument, 'literal');
-    } else argument = loaded(node, mocks);
+    } else argument = loaded(node, mocks, uncertain);
     if (argument === undefined) return;
     const fixed = literal(argument);
     if (fixed !== undefined) named.push(fixed);
     else computed.push(argument);
   });
-  return { named, computed };
+  return { named, computed, uncertain };
 }
 
 /** `value` as a literal in `quote` (`'`, `"` or a backtick), escaped so it reads back as `value`. */

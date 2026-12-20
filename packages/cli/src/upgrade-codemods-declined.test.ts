@@ -28,7 +28,7 @@ const swap = (to: string): Codemod => ({
   },
 });
 
-const README = '# app\n\n| a | old |\n';
+const README = '# app\n\n| a | old |\n\nUsage.\n\nLicense.\n';
 
 const dryRun = (files: Record<string, string>, codemods: readonly Codemod[]) =>
   runCodemods({ app: memoryCodemodApp(files), codemods, from: '0.0.0', to: '1.0.0', dryRun: true });
@@ -67,6 +67,14 @@ describe('unit · declining', () => {
     const edited = `${README}\nmore prose the app wrote\n`;
     const report = await dryRun({ 'README.md': edited }, declining([swap('new')], [rowFor('new')]));
     expect(report.applied[0]?.changed).toEqual([]);
+  });
+
+  // The anchors are the unchanged lines beside each hunk: an edit right beside the declined change
+  // re-offers it. A spurious re-offer is a notice again; a wrong suppression would hide a change.
+  test('an edit right beside the declined change offers it again', async () => {
+    const edited = README.replace('| a | old |', '| a | old |\nbeside it');
+    const report = await dryRun({ 'README.md': edited }, declining([swap('new')], [rowFor('new')]));
+    expect(report.applied[0]?.changed).toEqual(['README.md']);
   });
 
   test('a formatter that only moved whitespace keeps the decline', async () => {
@@ -135,11 +143,21 @@ describe('unit · declining, a codemod that changes several files', () => {
 });
 
 describe('unit · offerOf, order', () => {
-  test('an unchanged line the app put between two declined edits leaves the offer as it was', () => {
-    expect(offerOf('a\nx\nb\n', 'A\nx\nB\n')).toBe(offerOf('a\nb\n', 'A\nB\n'));
+  // The trade-off of anchored hunks: an unchanged line put between two declined edits re-offers
+  // them — a notice again, never a hidden change.
+  test('an unchanged line the app put between two declined edits offers them again', () => {
+    expect(offerOf('a\nx\nb\n', 'A\nx\nB\n')).not.toBe(offerOf('a\nb\n', 'A\nB\n'));
   });
 
-  test('a declined change the app split with a line of its own stays declined, unwritten', async () => {
+  test('a change placed differently around an unchanged line is a different offer', () => {
+    expect(offerOf('a\nx\nb\n', 'A\nx\nB\n')).not.toBe(offerOf('a\nx\nb\n', 'A\nB\nx\n'));
+    const before = 'old();\nflush();\n';
+    expect(offerOf(before, 'newer();\nflush();\n')).not.toBe(
+      offerOf(before, 'flush();\nnewer();\n'),
+    );
+  });
+
+  test('the same declined change, the file otherwise as it was, stays declined, unwritten', async () => {
     const upper: Codemod = {
       id: 'upper',
       since: '1.0.0',
@@ -150,13 +168,14 @@ describe('unit · offerOf, order', () => {
         return { changed: ['c.txt'], skipped: [] };
       },
     };
+    const before = 'a\nx\nb\n';
     const row = {
       codemod: 'upper',
       path: 'c.txt',
-      offer: offerOf('a\nb\n', 'A\nB\n'),
+      offer: offerOf(before, 'A\nx\nB\n'),
       why: 'ours',
     };
-    const files = { 'c.txt': 'a\nx\nb\n' };
+    const files = { 'c.txt': before };
     await runCodemods({
       app: memoryCodemodApp(files),
       codemods: declining([upper], [row]),
@@ -164,7 +183,7 @@ describe('unit · offerOf, order', () => {
       to: '1.0.0',
       dryRun: false,
     });
-    expect(files['c.txt']).toBe('a\nx\nb\n');
+    expect(files['c.txt']).toBe(before);
   });
 
   test('two different reorderings of the same lines are two offers', () => {

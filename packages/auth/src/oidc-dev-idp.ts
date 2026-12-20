@@ -8,13 +8,7 @@
 // `@ultimat3/auth/oidc-dev`, never on the barrel: no production role loads it.
 
 import type { Clock } from '@ultimat3/core';
-import {
-  ConfigInvalidError,
-  isLocal,
-  liveClock,
-  renderCauseValue,
-  trimTrailingSlashes,
-} from '@ultimat3/core';
+import { ConfigInvalidError, isLocal, liveClock, trimTrailingSlashes } from '@ultimat3/core';
 import { pkceChallenge } from './oauth';
 import type { OAuthFetch } from './oauth-exchange';
 import type { AuthRouteCaller, AuthRouteDescriptor } from './oauth-route';
@@ -134,7 +128,8 @@ export function oidcDevIdp(options: OidcDevIdpOptions): OidcDevIdp {
     !/[?#]/.test(options.origin);
   if (!bare) {
     throw new ConfigInvalidError({
-      cause: `oidcDevIdp() was given the origin ${renderCauseValue(options.origin)}, which is not an absolute http(s) URL free of a query, a hash and credentials, so its issuer, its redirects and the Host it answers have nothing to stand on`,
+      // The value is never echoed: a URL refused for carrying credentials would print them.
+      cause: `oidcDevIdp() was given an origin that is not an absolute http(s) URL free of a query, a hash and credentials, so its issuer, its redirects and the Host it answers have nothing to stand on`,
       fix: "oidcDevIdp({ origin: 'http://localhost:3000' })   // the app's own absolute URL, as APP_URL names it, with no query or hash",
       meta: { factory: 'oidcDevIdp' },
     });

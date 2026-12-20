@@ -1,5 +1,5 @@
-// A codemod's offer to one file, as a stable fingerprint: the lines its edit hunks remove and add,
-// in order, whitespace-settled and hashed. What a `codemodsDeclined` row holds,
+// A codemod's offer to one file, as a stable fingerprint: its ordered edit hunks, each anchored by
+// the unchanged line on either side, whitespace-settled and hashed. What a `codemodsDeclined` row holds,
 // so an edit elsewhere in the file or a formatter keeps a decline and a moved template does not.
 
 const OFFER_LENGTH = 16;
@@ -17,14 +17,27 @@ const linesOf = (text: string | undefined): readonly string[] =>
     .map(settled)
     .filter((line) => line !== '');
 
+/** One edit and its anchors: the unchanged line just before it and just after it (null at an end). */
 interface Hunk {
+  readonly before: string | null;
   readonly removed: readonly string[];
   readonly added: readonly string[];
+  readonly after: string | null;
 }
 
-/** The ordered hunks turning `a` into `b`: a longest-common-subsequence walk, ties to removal. */
-function middleHunks(a: readonly string[], b: readonly string[]): readonly Hunk[] {
-  if (a.length * b.length > LCS_CELLS) return [{ removed: a, added: b }];
+/**
+ * The ordered hunks turning `a` into `b`: a longest-common-subsequence walk, ties to removal.
+ * `lead` and `trail` are the unchanged lines around this middle, the first and last anchors.
+ */
+function middleHunks(
+  a: readonly string[],
+  b: readonly string[],
+  lead: string | null,
+  trail: string | null,
+): readonly Hunk[] {
+  if (a.length * b.length > LCS_CELLS) {
+    return [{ before: lead, removed: a, added: b, after: trail }];
+  }
   const width = b.length + 1;
   const table = new Uint32Array((a.length + 1) * width);
   for (let i = a.length - 1; i >= 0; i -= 1) {
@@ -37,14 +50,17 @@ function middleHunks(a: readonly string[], b: readonly string[]): readonly Hunk[
   }
   const hunks: Hunk[] = [];
   let open: { removed: string[]; added: string[] } | undefined;
-  const close = (): void => {
-    if (open !== undefined) hunks.push(open);
+  let previous = lead;
+  const close = (after: string | null): void => {
+    if (open !== undefined) hunks.push({ before: previous, ...open, after });
     open = undefined;
   };
   let [i, j] = [0, 0];
   while (i < a.length || j < b.length) {
     if (i < a.length && j < b.length && a[i] === b[j]) {
-      close();
+      const same = a[i] ?? '';
+      close(same);
+      previous = same;
       i += 1;
       j += 1;
       continue;
@@ -60,7 +76,7 @@ function middleHunks(a: readonly string[], b: readonly string[]): readonly Hunk[
       j += 1;
     }
   }
-  close();
+  close(trail);
   return hunks;
 }
 
@@ -77,20 +93,22 @@ export function hunksOf(before: string | undefined, after: string | undefined): 
   ) {
     tail += 1;
   }
-  return middleHunks(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
+  return middleHunks(
+    a.slice(head, a.length - tail),
+    b.slice(head, b.length - tail),
+    a[head - 1] ?? null,
+    a[a.length - tail] ?? null,
+  );
 }
 
 /**
- * The fingerprint a row stores and a later run compares: every hunk's removed lines, then every
- * hunk's added lines, each in order, joined. Where the hunks split is not part of it, so an
- * unchanged line the app put between two declined edits leaves the offer as it was; the order is,
- * so two different reorderings of the same lines are two offers.
+ * The fingerprint a row stores and a later run compares: the ordered hunks, each with its removed
+ * and added lines and the unchanged line on either side. Placement is part of it — the same lines
+ * on the other side of an unchanged one are another offer. The trade-off, chosen: an edit right
+ * beside a hunk, or an unchanged line put between two, offers the change again. A spurious re-offer
+ * is a notice again; a wrong suppression would hide a change.
  */
 export function offerOf(before: string | undefined, after: string | undefined): string {
-  const hunks = hunksOf(before, after);
-  const change = JSON.stringify({
-    removed: hunks.flatMap((hunk) => hunk.removed),
-    added: hunks.flatMap((hunk) => hunk.added),
-  });
+  const change = JSON.stringify(hunksOf(before, after));
   return new Bun.CryptoHasher('sha256').update(change).digest('hex').slice(0, OFFER_LENGTH);
 }

@@ -7,10 +7,10 @@ import { posix } from 'node:path';
 import type { CodemodApp } from './codemod';
 import { type Resolved, resolveAt } from './module-specifiers';
 
+/** A config's effective `paths` and `baseUrl`: each inherited on its own, the nearer one winning. */
 interface Mapping {
-  readonly paths: Readonly<Record<string, unknown>>;
-  /** The directory a target is joined to: `baseUrl`, else the config that declared `paths`. */
-  readonly base: string;
+  readonly paths?: { readonly map: Readonly<Record<string, unknown>>; readonly dir: string };
+  readonly baseUrl?: string;
 }
 
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
@@ -29,33 +29,40 @@ async function readConfig(app: CodemodApp, path: string) {
   }
 }
 
-/** The mapping `config` resolves with; undefined when none, or its chain leaves this app. */
-async function mapping(app: CodemodApp, config: string, seen = new Set<string>()) {
-  if (seen.has(config)) return undefined;
+/** The mapping `config` resolves with, its relative `extends` folded in; a cycle adds nothing. */
+async function mapping(
+  app: CodemodApp,
+  config: string,
+  seen = new Set<string>(),
+): Promise<Mapping> {
+  if (seen.has(config)) return {};
   seen.add(config);
   const json = await readConfig(app, config);
   const options = record(json?.['compilerOptions']);
   const dir = posix.dirname(config);
-  const baseUrl =
-    typeof options?.['baseUrl'] === 'string' ? at(dir, options['baseUrl']) : undefined;
-  const paths = record(options?.['paths']);
-  if (paths !== undefined) return { paths, base: baseUrl ?? dir } satisfies Mapping;
   const extended = json?.['extends'];
-  let inherited: Mapping | undefined;
+  let folded: Mapping = {};
   for (const entry of typeof extended === 'string'
     ? [extended]
     : Array.isArray(extended)
       ? extended
       : []) {
-    // A package `extends` names a config outside the app: its paths are not read here.
+    // A package `extends` names a config outside the app: its options are not read here.
     if (typeof entry !== 'string' || !entry.startsWith('.')) continue;
-    const parent = at(dir, entry.endsWith('.json') ? entry : `${entry}.json`);
-    const found = await mapping(app, parent, seen);
-    if (found !== undefined) inherited = found;
+    const parent = await mapping(
+      app,
+      at(dir, entry.endsWith('.json') ? entry : `${entry}.json`),
+      seen,
+    );
+    folded = { ...folded, ...parent };
   }
-  return inherited === undefined || baseUrl === undefined
-    ? inherited
-    : { ...inherited, base: baseUrl };
+  const map = record(options?.['paths']);
+  const baseUrl = options?.['baseUrl'];
+  return {
+    ...folded,
+    ...(map === undefined ? {} : { paths: { map, dir } }),
+    ...(typeof baseUrl === 'string' ? { baseUrl: at(dir, baseUrl) } : {}),
+  };
 }
 
 /** The `tsconfig.json` nearest above `file`, as TypeScript and Bun pick it. */
@@ -75,10 +82,13 @@ export async function resolveAlias(
 ): Promise<Resolved | undefined> {
   const config = await nearestConfig(app, file);
   const found = config === undefined ? undefined : await mapping(app, config);
-  if (found === undefined) return undefined;
+  const map = found?.paths?.map;
+  if (found?.paths === undefined || map === undefined) return undefined;
+  // Targets join `baseUrl` wherever in the chain it is set, else the config declaring `paths`.
+  const base = found.baseUrl ?? found.paths.dir;
   // TypeScript's pick: an exact key first, else the pattern with the longest prefix.
   let best: { readonly key: string; readonly star: string; readonly rank: number } | undefined;
-  for (const key of Object.keys(found.paths)) {
+  for (const key of Object.keys(map)) {
     const [prefix = '', suffix = '', ...more] = key.split('*');
     if (more.length > 0) continue;
     const star = !key.includes('*')
@@ -91,10 +101,14 @@ export async function resolveAlias(
     const rank = key.includes('*') ? prefix.length : Number.POSITIVE_INFINITY;
     if (star !== undefined && (best === undefined || rank > best.rank)) best = { key, star, rank };
   }
-  const targets = best === undefined ? [] : found.paths[best.key];
+  const targets = best === undefined ? [] : map[best.key];
   for (const target of Array.isArray(targets) ? targets : []) {
     if (typeof target !== 'string' || best === undefined) continue;
-    const resolved = await resolveAt(app, at(found.base, target.replace('*', best.star)));
+    // TypeScript allows one `*` in a target (TS5062 refuses more): the match goes around it.
+    const [head = '', tail, ...more] = target.split('*');
+    if (more.length > 0) continue;
+    const path = tail === undefined ? head : `${head}${best.star}${tail}`;
+    const resolved = await resolveAt(app, at(base, path));
     if (resolved !== undefined) return resolved;
   }
   return undefined;

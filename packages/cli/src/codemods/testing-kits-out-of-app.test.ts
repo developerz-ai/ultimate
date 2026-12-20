@@ -29,6 +29,7 @@ const tree = (): Record<string, string> => ({
   'apps/web/app/board/board.ts': 'export type Board = number;\n',
   'apps/web/app/board/board.test.ts': "import { board } from './testing/board.fixture';\n",
   'apps/web/app/other/other.test.ts': [
+    "import { mock } from 'bun:test';",
     "import { board } from '../board/testing/board.fixture.ts';",
     "mock.module('../board/testing/cell', () => ({ cell: () => 2 }));",
     "const label = './testing/board.fixture';",
@@ -58,6 +59,7 @@ describe('codemod · testing-kits-out-of-app', () => {
     );
     expect(app.files['apps/web/app/other/other.test.ts']).toBe(
       [
+        "import { mock } from 'bun:test';",
         "import { board } from '../../testing/board/board.fixture.ts';",
         "mock.module('../../testing/board/cell', () => ({ cell: () => 2 }));",
         "const label = './testing/board.fixture';",
@@ -123,7 +125,7 @@ describe('codemod · testing-kits-out-of-app', () => {
   });
 
   // Review #1811: every way a file names a kit — or might, past what a codemod can follow.
-  test('a constant template, a module URL and an escaped quote follow; a label does not', async () => {
+  test('a constant template, a module URL, an escaped quote and an aliased mock follow', async () => {
     const quoteKit = "apps/web/app/board/testing/it's.ts";
     const app = memoryCodemodApp({
       [KIT]: "export const sample = new URL('./sample.json', import.meta.url);\n",
@@ -133,7 +135,6 @@ describe('codemod · testing-kits-out-of-app', () => {
         "import { mock as stub } from 'bun:test';",
         'await import(`./testing/board.fixture`);',
         "import './testing/it\\'s';",
-        "labels.module('./testing/board.fixture');",
         "stub.module('./testing/board.fixture', () => ({}));",
         '',
       ].join('\n'),
@@ -147,7 +148,6 @@ describe('codemod · testing-kits-out-of-app', () => {
         "import { mock as stub } from 'bun:test';",
         'await import(`../../testing/board/board.fixture`);',
         "import '../../testing/board/it\\'s';",
-        "labels.module('./testing/board.fixture');",
         "stub.module('../../testing/board/board.fixture', () => ({}));",
         '',
       ].join('\n'),
@@ -162,6 +162,13 @@ describe('codemod · testing-kits-out-of-app', () => {
         'apps/web/app/board/c.test.ts':
           "const kit = './testing/board.fixture';\nawait import(kit);\n",
       },
+      // Round 3: a `.module(…)` no `bun:test` import binds may load it or may not: it stays.
+      { 'apps/web/app/board/d.test.ts': "labels.module('./testing/board.fixture');\n" },
+      {
+        'apps/web/app/board/e.test.ts':
+          "import { mock as stub } from 'bun:test';\nexport function f(stub) {\n  stub.module('./testing/board.fixture', () => ({}));\n}\n",
+      },
+      { 'e2e/f.test.ts': "import '@other/web/app/board/testing/fixtures';\n" },
       {
         'tsconfig.json':
           '{ "compilerOptions": { "paths": { "@kit": ["apps/web/app/board/testing/board.fixture.ts"] } } }\n',
@@ -193,6 +200,24 @@ describe('codemod · testing-kits-out-of-app', () => {
     expect((await codemod.run(app)).skipped).toEqual([]);
     expect(app.files[MOVED]).toBe('export {};\n');
     expect(app.files['apps/web/e2e/b.test.ts']).toBe(files['apps/web/e2e/b.test.ts']);
+  });
+
+  test('an inherited baseUrl places the paths; an index import resolves before any tail', async () => {
+    const files = {
+      [KIT]: 'export {};\n',
+      'apps/web/app/board/testing/fixtures/index.ts': 'export {};\n',
+      'packages/app/board/testing/board.fixture.ts': 'export {};\n',
+      'tsconfig.json': '{ "compilerOptions": { "baseUrl": "packages" } }\n',
+      'apps/web/tsconfig.json':
+        '{ "extends": "../../tsconfig.json", "compilerOptions": { "paths": { "@demo/*": ["*"], "@web/*": ["../apps/web/*"] } } }\n',
+      'apps/web/e2e/b.test.ts': "import '@demo/app/board/testing/board.fixture';\n",
+      'apps/web/e2e/c.test.ts': "import '@web/app/board/testing/fixtures';\n",
+    };
+    const app = memoryCodemodApp({ ...files });
+    expect((await codemod.run(app)).skipped).toEqual([]);
+    expect(app.files[MOVED]).toBe('export {};\n');
+    expect(app.files['apps/web/e2e/b.test.ts']).toBe(files['apps/web/e2e/b.test.ts']);
+    expect(app.files['apps/web/e2e/c.test.ts']).toBe("import '../testing/board/fixtures';\n");
   });
 
   test('a root importer outside apps/ and packages/ still loads the kit after the move', async () => {

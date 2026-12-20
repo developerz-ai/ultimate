@@ -96,6 +96,10 @@ describe('unit · codemod edits, a removal and an insert', () => {
       { from: 'spec:\n', to: 'spec:\n  ttl: 600\n' },
       'spec:\n  ttl : 600\n',
     ],
+    'the key already there, above the line the insert follows': [
+      { from: '  name: a', to: '  name: a\n  ttl: 600' },
+      'spec:\n  ttl: 30\n  name: a\n',
+    ],
     'the key already there, further down its mapping': [
       { from: 'spec:', to: 'spec:\n  ttl: 600' },
       'spec:\n  name: a\n  ttl: 30\n',

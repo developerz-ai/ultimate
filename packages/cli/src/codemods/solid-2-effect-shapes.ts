@@ -36,11 +36,6 @@ export interface EffectScope {
   readonly holdsFunction: (node: AstNode) => boolean;
 }
 
-/** The identifier a plain callee starts from: `paint`, `localStorage` in `localStorage.setItem`. */
-function calleeRoot(node: AstNode | undefined): AstNode | undefined {
-  return node?.type === 'MemberExpression' ? calleeRoot(child(node, 'object')) : node;
-}
-
 export type EffectShape =
   | { readonly kind: 'split'; readonly split: EffectSplit }
   | { readonly kind: 'skip'; readonly why: string }
@@ -59,13 +54,6 @@ function isRead(node: AstNode | undefined): boolean {
 
 const noArgs = (call: AstNode): boolean => children(call, 'arguments').length === 0;
 
-/** `paint`, `localStorage.setItem` — a callee whose evaluation reads nothing reactive. */
-function plainCallee(node: AstNode | undefined): boolean {
-  if (identifier(node) !== undefined) return true;
-  if (node?.type !== 'MemberExpression' || field(node, 'computed') === true) return false;
-  return plainCallee(child(node, 'object'));
-}
-
 /** The one statement or expression a function body holds, or undefined. */
 function soleExpression(fn: AstNode): AstNode | undefined {
   const body = child(fn, 'body');
@@ -76,8 +64,13 @@ function soleExpression(fn: AstNode): AstNode | undefined {
 }
 
 function sinkSplit(source: string, call: AstNode, scope: EffectScope): EffectShape {
-  if (!plainCallee(child(call, 'callee'))) {
-    return { kind: 'skip', why: 'its callee is computed, so what it reads cannot be shown' };
+  // A name only: split, a method (`sink.paint`) is looked up after the read, which may replace it.
+  const callee = child(call, 'callee');
+  if (identifier(callee) === undefined) {
+    return {
+      kind: 'skip',
+      why: 'its sink is not a plain name, and split it would be looked up after the read',
+    };
   }
   const args = children(call, 'arguments');
   const reads = args.filter(isRead);
@@ -90,8 +83,7 @@ function sinkSplit(source: string, call: AstNode, scope: EffectScope): EffectSha
   }
   const read = reads[0] as AstNode;
   // Split, the read runs first: a reassignable name evaluated before it would see what it changed.
-  const callee = calleeRoot(child(call, 'callee'));
-  if (callee !== undefined && scope.reassigned(callee)) {
+  if (scope.reassigned(callee as AstNode)) {
     return {
       kind: 'skip',
       why: 'its sink is a name the file reassigns, and split it would be looked up after the read',
@@ -166,11 +158,18 @@ const isApply = (node: AstNode, scope: EffectScope): boolean =>
 export function effectShape(source: string, call: AstNode, scope: EffectScope): EffectShape {
   const args = children(call, 'arguments');
   if (args.length >= 2) {
-    return isApply(args[1] as AstNode, scope)
+    // Solid 1 hands its initial value to the function's parameter: with none, the call is Solid 2.
+    const [compute, apply] = args as [AstNode, AstNode];
+    const unambiguous =
+      args.length === 2 &&
+      FUNCTION.has(compute.type) &&
+      children(compute, 'params').length === 0 &&
+      isApply(apply, scope);
+    return unambiguous
       ? { kind: 'solid-2' }
       : {
           kind: 'skip',
-          why: "its second argument is no function this file declares, so it may be Solid 1's initial value, which Solid 2 drops",
+          why: 'its first function takes a parameter or its second argument is no function this file declares, so Solid 1 may read the second as an initial value, which Solid 2 drops',
         };
   }
   const fn = args[0];

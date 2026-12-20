@@ -24,11 +24,11 @@ describe('codemod · solid-2-effect-split', () => {
 
   test('one sink around one read splits into compute and apply, once', async () => {
     const { app, result } = await run(
-      'export function Search() {\n  createEffect(() => localStorage.setItem(KEY, query()));\n}\n',
+      'export function Search() {\n  createEffect(() => save(KEY, query()));\n}\n',
     );
     expect(result).toEqual({ changed: [PAGE], skipped: [] });
     expect(app.files[PAGE]).toBe(
-      `${IMPORT}export function Search() {\n  createEffect(\n    () => query(),\n    (value) => localStorage.setItem(KEY, value),\n  );\n}\n`,
+      `${IMPORT}export function Search() {\n  createEffect(\n    () => query(),\n    (value) => save(KEY, value),\n  );\n}\n`,
     );
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
@@ -124,6 +124,11 @@ describe('codemod · solid-2-effect-split', () => {
       'let paint = first;\ncreateEffect(() => paint(read()));\npaint = second;\n',
       'const initial = 0;\ncreateEffect((prev) => prev + 1, initial);\n',
       'createEffect(() => v(), imported);\n',
+      // Round 3: a method looked up after the read, and a two-argument call Solid 1 also reads.
+      'createEffect(() => sink.paint(read()));\n',
+      'createEffect(() => localStorage.setItem(KEY, query()));\n',
+      'createEffect((prev) => prev(), () => 1);\n',
+      'const compute = () => v();\ncreateEffect(compute, (v) => paint(v));\n',
       'createEffect(() => {\n  const q = query();\n  setTimeout(() => search(q), 1);\n  onCleanup(...([stop] as const));\n});\n',
       'createEffect(() => paint(view()), undefined);\n',
       'createEffect(() => paint(view()), 0);\n',

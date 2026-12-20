@@ -114,6 +114,16 @@ describe('unit · oidcDevIdp authorize answers this machine alone', () => {
   });
 
   // An app mounted under a path keeps it, as it did before origins were screened.
+  test('a refused origin never reaches the cause, so its credentials are not printed', () => {
+    try {
+      oidcDevIdp({ origin: 'http://dev:hunter2@localhost:3000', env: { ULTIMATE_ENV: 'test' } });
+      expect.unreachable('a credential-bearing origin was accepted');
+    } catch (error) {
+      expect(JSON.stringify(error)).not.toContain('hunter2');
+      expect(String((error as { cause?: unknown }).cause)).not.toContain('hunter2');
+    }
+  });
+
   test('a path in the origin stays the issuer’s base', () => {
     for (const origin of ['http://localhost:3000/app', 'http://localhost:3000/app/']) {
       const idp = oidcDevIdp({ origin, env: { ULTIMATE_ENV: 'test' } });
