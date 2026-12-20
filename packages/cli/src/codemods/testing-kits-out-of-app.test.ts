@@ -220,6 +220,36 @@ describe('codemod · testing-kits-out-of-app', () => {
     expect(app.files['apps/web/e2e/c.test.ts']).toBe("import '../testing/board/fixtures';\n");
   });
 
+  // Round 4: each branch of an array `extends` keeps its own chain, and `baseUrl` alone resolves.
+  test('a bare import through baseUrl follows; one no config here resolves keeps the kit', async () => {
+    const files = {
+      [KIT]: 'export {};\n',
+      'base.json': '{ "compilerOptions": { "baseUrl": "." } }\n',
+      'apps/web/b.json':
+        '{ "extends": "../../base.json", "compilerOptions": { "baseUrl": "../../packages" } }\n',
+      'apps/web/c.json':
+        '{ "extends": "../../base.json", "compilerOptions": { "paths": { "@k/*": ["*"] } } }\n',
+      'apps/web/tsconfig.json': '{ "extends": ["./b.json", "./c.json"] }\n',
+      'apps/web/e2e/a.test.ts': "import '@k/apps/web/app/board/testing/board.fixture';\n",
+      'apps/admin/tsconfig.json': '{ "compilerOptions": { "baseUrl": "../web/app/board" } }\n',
+      'apps/admin/e2e/b.test.ts': "import 'testing/board.fixture';\n",
+    };
+    const app = memoryCodemodApp({ ...files });
+    expect((await codemod.run(app)).skipped).toEqual([]);
+    expect(app.files['apps/web/e2e/a.test.ts']).toBe("import '../testing/board/board.fixture';\n");
+    expect(app.files['apps/admin/e2e/b.test.ts']).toBe(
+      "import '../../web/testing/board/board.fixture';\n",
+    );
+    const unread = {
+      [KIT]: 'export {};\n',
+      'apps/web/tsconfig.json': '{ "extends": "@cfg/tsconfig" }\n',
+      'apps/web/e2e/b.test.ts': "import 'testing/board.fixture';\n",
+    };
+    const stays = memoryCodemodApp({ ...unread });
+    expect((await codemod.run(stays)).skipped.map((skip) => skip.path)).toEqual([KIT]);
+    expect(stays.files).toEqual(unread);
+  });
+
   test('a root importer outside apps/ and packages/ still loads the kit after the move', async () => {
     const root = await mkdtemp(join(tmpdir(), 'kits-'));
     try {

@@ -23,6 +23,8 @@ interface Hunk {
   readonly removed: readonly string[];
   readonly added: readonly string[];
   readonly after: string | null;
+  /** Where in `a` (the middle's own index) the hunk's removed lines, or its insertion, begin. */
+  readonly at: number;
 }
 
 /**
@@ -36,7 +38,7 @@ function middleHunks(
   trail: string | null,
 ): readonly Hunk[] {
   if (a.length * b.length > LCS_CELLS) {
-    return [{ before: lead, removed: a, added: b, after: trail }];
+    return [{ before: lead, removed: a, added: b, after: trail, at: 0 }];
   }
   const width = b.length + 1;
   const table = new Uint32Array((a.length + 1) * width);
@@ -49,7 +51,7 @@ function middleHunks(
     }
   }
   const hunks: Hunk[] = [];
-  let open: { removed: string[]; added: string[] } | undefined;
+  let open: { removed: string[]; added: string[]; at: number } | undefined;
   let previous = lead;
   const close = (after: string | null): void => {
     if (open !== undefined) hunks.push({ before: previous, ...open, after });
@@ -65,7 +67,7 @@ function middleHunks(
       j += 1;
       continue;
     }
-    open ??= { removed: [], added: [] };
+    open ??= { removed: [], added: [], at: i };
     const down = table[(i + 1) * width + j] ?? 0;
     const right = table[i * width + j + 1] ?? 0;
     if (j >= b.length || (i < a.length && down >= right)) {
@@ -80,8 +82,34 @@ function middleHunks(
   return hunks;
 }
 
-/** `before` → `after` as ordered hunks; the common head and tail never enter the table. */
-export function hunksOf(before: string | undefined, after: string | undefined): readonly Hunk[] {
+/** Whether the hunk's anchored text — `before`, the removed lines, `after` — stands at `p` in `a`. */
+const standsAt = (a: readonly string[], hunk: Hunk, p: number): boolean => {
+  const end = p + hunk.removed.length;
+  if (end > a.length) return false;
+  if (hunk.before === null ? p !== 0 : a[p - 1] !== hunk.before) return false;
+  if (hunk.after === null ? end !== a.length : a[end] !== hunk.after) return false;
+  return hunk.removed.every((line, k) => a[p + k] === line);
+};
+
+/** An anchored hunk as fingerprinted: the text, and which of its places in the file it edits. */
+interface PlacedHunk {
+  readonly before: string | null;
+  readonly removed: readonly string[];
+  readonly added: readonly string[];
+  readonly after: string | null;
+  /** 0 for the first place this anchored text stands in the file, 1 for the next. */
+  readonly occurrence: number;
+}
+
+/**
+ * `before` → `after` as ordered hunks; the common head and tail never enter the table. Each hunk
+ * carries its occurrence among the places its anchored text stands, so the same edit to two
+ * identical blocks is two offers.
+ */
+export function hunksOf(
+  before: string | undefined,
+  after: string | undefined,
+): readonly PlacedHunk[] {
   const [a, b] = [linesOf(before), linesOf(after)];
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
@@ -93,18 +121,30 @@ export function hunksOf(before: string | undefined, after: string | undefined): 
   ) {
     tail += 1;
   }
-  return middleHunks(
+  const hunks = middleHunks(
     a.slice(head, a.length - tail),
     b.slice(head, b.length - tail),
     a[head - 1] ?? null,
     a[a.length - tail] ?? null,
   );
+  return hunks.map((hunk) => {
+    let occurrence = 0;
+    for (let p = 0; p < head + hunk.at; p += 1) if (standsAt(a, hunk, p)) occurrence += 1;
+    return {
+      before: hunk.before,
+      removed: hunk.removed,
+      added: hunk.added,
+      after: hunk.after,
+      occurrence,
+    };
+  });
 }
 
 /**
  * The fingerprint a row stores and a later run compares: the ordered hunks, each with its removed
- * and added lines and the unchanged line on either side. Placement is part of it — the same lines
- * on the other side of an unchanged one are another offer. The trade-off, chosen: an edit right
+ * and added lines, the unchanged line on either side, and which place of that anchored text it
+ * edits. Placement is part of it — the same lines on the other side of an unchanged one, or in a
+ * second identical block, are another offer; blocks that move re-offer. The trade-off, chosen: an edit right
  * beside a hunk, or an unchanged line put between two, offers the change again. A spurious re-offer
  * is a notice again; a wrong suppression would hide a change.
  */

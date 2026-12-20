@@ -1,6 +1,6 @@
-// Where a non-relative specifier lands through the importing file's own tsconfig `paths`: the
-// nearest `tsconfig.json` above it, its relative `extends` chain (TypeScript replaces `paths`
-// wholesale), `baseUrl`, the longest matching pattern. Anything else is unresolved, never guessed.
+// Where a non-relative specifier lands through the importing file's own tsconfig: the nearest
+// `tsconfig.json` above it, its relative `extends` chain, `paths` by the longest matching pattern,
+// then `baseUrl` alone. Anything else is unresolved, never guessed.
 
 // why: Bun exposes no posix path join/dirname; app paths are posix whatever the host.
 import { posix } from 'node:path';
@@ -29,14 +29,18 @@ async function readConfig(app: CodemodApp, path: string) {
   }
 }
 
-/** The mapping `config` resolves with, its relative `extends` folded in; a cycle adds nothing. */
+/**
+ * The mapping `config` resolves with, its relative `extends` folded in. `active` is the chain
+ * being read: a config on it again is a cycle and adds nothing, while a base two branches share is
+ * read in each, so the later branch still carries it.
+ */
 async function mapping(
   app: CodemodApp,
   config: string,
-  seen = new Set<string>(),
+  active: ReadonlySet<string> = new Set(),
 ): Promise<Mapping> {
-  if (seen.has(config)) return {};
-  seen.add(config);
+  if (active.has(config)) return {};
+  const chain = new Set([...active, config]);
   const json = await readConfig(app, config);
   const options = record(json?.['compilerOptions']);
   const dir = posix.dirname(config);
@@ -52,7 +56,7 @@ async function mapping(
     const parent = await mapping(
       app,
       at(dir, entry.endsWith('.json') ? entry : `${entry}.json`),
-      seen,
+      chain,
     );
     folded = { ...folded, ...parent };
   }
@@ -74,7 +78,10 @@ async function nearestConfig(app: CodemodApp, file: string): Promise<string | un
   }
 }
 
-/** The file `value` names from `file` through its config's `paths`; undefined when none does. */
+/**
+ * The file `value` names from `file` through its config: `paths` first, then `baseUrl` alone, as
+ * TypeScript tries them. Undefined when neither does.
+ */
 export async function resolveAlias(
   app: CodemodApp,
   file: string,
@@ -82,8 +89,18 @@ export async function resolveAlias(
 ): Promise<Resolved | undefined> {
   const config = await nearestConfig(app, file);
   const found = config === undefined ? undefined : await mapping(app, config);
-  const map = found?.paths?.map;
-  if (found?.paths === undefined || map === undefined) return undefined;
+  const mapped = found?.paths === undefined ? undefined : await throughPaths(app, found, value);
+  if (mapped !== undefined || found?.baseUrl === undefined) return mapped;
+  return resolveAt(app, at(found.baseUrl, value));
+}
+
+async function throughPaths(
+  app: CodemodApp,
+  found: Mapping,
+  value: string,
+): Promise<Resolved | undefined> {
+  if (found.paths === undefined) return undefined;
+  const { map } = found.paths;
   // Targets join `baseUrl` wherever in the chain it is set, else the config declaring `paths`.
   const base = found.baseUrl ?? found.paths.dir;
   // TypeScript's pick: an exact key first, else the pattern with the longest prefix.

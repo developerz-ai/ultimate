@@ -186,6 +186,15 @@ describe('unit · offerOf, order', () => {
     expect(files['c.txt']).toBe(before);
   });
 
+  // Each hunk carries its occurrence among the places its anchored text stands in the file, so a
+  // decline stays tied to its block; blocks that move re-offer, the harmless way round.
+  test('the same edit in two identical blocks is two offers', () => {
+    const before = 'a\nold\nz\na\nold\nz\n';
+    expect(offerOf(before, 'a\nnew\nz\na\nold\nz\n')).not.toBe(
+      offerOf(before, 'a\nold\nz\na\nnew\nz\n'),
+    );
+  });
+
   test('two different reorderings of the same lines are two offers', () => {
     const before = 'a\nb\nc\n';
     expect(offerOf(before, 'b\na\nc\n')).not.toBe(offerOf(before, 'a\nc\nb\n'));

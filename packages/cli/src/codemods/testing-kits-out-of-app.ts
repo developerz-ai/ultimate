@@ -3,7 +3,7 @@
 // `apps/<app>/testing/<domain>/`, outside the scan; a kit that cannot move whole stays, reported.
 
 // Every specifier naming one, anywhere in the repository, follows: relative ones recomputed, alias
-// ones its importer's tsconfig `paths` resolve made relative, the kit's own too. A load it cannot
+// ones its importer's tsconfig resolves made relative, the kit's own too. A load it cannot
 // follow (computed, an unresolved alias, a `.module(…)` not Bun's mock) or a config path: it stays.
 
 import { TESTING_KIT as KIT, testingKitHome } from '../testing-kit-home';
@@ -46,10 +46,19 @@ interface Scanned {
 
 const dropExt = (path: string): string => path.replace(/\.[cm]?[jt]sx?$/, '');
 
-/** The kits an unresolved alias may name: every kit of the domain its `app/<domain>/testing` names. */
-const domainKits = (value: string, kits: ReadonlyMap<string, string>): readonly string[] => {
-  const domain = isRelative(value) ? undefined : KIT_TAIL.exec(value)?.[2];
-  return [...kits.keys()].filter((kit) => domain !== undefined && KIT.exec(kit)?.[2] === domain);
+/**
+ * The kits an unresolved bare specifier may name: every kit of the domain its `app/<domain>/testing`
+ * names, and every kit its path ends with (`testing/board.fixture` through a `baseUrl` unread here).
+ */
+const unresolvedKits = (value: string, kits: ReadonlyMap<string, string>): readonly string[] => {
+  if (isRelative(value)) return [];
+  const domain = KIT_TAIL.exec(value)?.[2];
+  const stem = `/${dropExt(value)}`;
+  return [...kits.keys()].filter((kit) => {
+    const bare = dropExt(kit);
+    if (bare.endsWith(stem) || bare.endsWith(`${stem}/index`)) return true;
+    return domain !== undefined && KIT.exec(kit)?.[2] === domain;
+  });
 };
 
 async function scan(app: CodemodApp, kits: ReadonlyMap<string, string>): Promise<Scanned[]> {
@@ -117,10 +126,10 @@ async function blockers(app: CodemodApp, kits: ReadonlyMap<string, string>, file
         blocked.set(file.path, `its import '${spec.value}' names no file to repoint`);
       }
       if (isRelative(spec.value) || resolved !== undefined) continue;
-      // An alias its tsconfig `paths` do not resolve (a workspace package, a config outside the
+      // A bare specifier no tsconfig here resolves (a workspace package, a config outside the
       // app) lands somewhere unknown, so no kit it may name moves.
-      for (const kit of domainKits(spec.value, kits)) {
-        blocked.set(kit, `'${spec.value}' in ${file.path} resolves through no tsconfig paths here`);
+      for (const kit of unresolvedKits(spec.value, kits)) {
+        blocked.set(kit, `'${spec.value}' in ${file.path} resolves through no tsconfig here`);
       }
     }
     // Every scanned file is a kit or names `testing`: a load it cannot follow may be a kit.
