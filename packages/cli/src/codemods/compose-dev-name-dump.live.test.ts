@@ -5,7 +5,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { DUMP_CHECK } from './compose-dev-name-refusal';
 
-const IMAGE = 'postgres:18-alpine';
+// The plain Postgres the test services already pull (docker/docker-compose.test.yml), digest and
+// all: a runner that started them holds it, so the live step runs this rather than skipping it.
+const COMPOSE = await Bun.file(
+  new URL('../../../../docker/docker-compose.test.yml', import.meta.url),
+).text();
+const IMAGE = /image: (postgres:\S+)/.exec(COMPOSE)?.[1] ?? '';
+
 const TIMEOUT = 60_000;
 
 const docker = (args: readonly string[], stdin?: Uint8Array) =>
@@ -26,6 +32,10 @@ let started = false;
 
 afterAll(() => {
   if (started) docker(['rm', '--force', name]);
+});
+
+test('the test services pin a plain postgres image this test can run', () => {
+  expect(IMAGE).toStartWith('postgres:');
 });
 
 describe('live · compose-dev-name, the dump is proven before down', () => {
