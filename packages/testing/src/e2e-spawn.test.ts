@@ -226,6 +226,26 @@ describe('spawnE2eApp', () => {
     );
   }, 30_000);
 
+  // Review #1797: two overlapping restarts resumed from the one shared end() and both spawned on
+  // the same port — one lost the bind and refused, the other's child was overwritten untracked.
+  test('overlapping restarts are deploys in order: both resolve, the last one is what answers', async () => {
+    const app = await spawnE2eApp({ root, mode: 'serve', env: {}, readyTimeoutMs: 20_000 });
+    try {
+      const deploys = await Promise.allSettled([
+        app.restart({ BUILD_ID: 'b2' }),
+        app.restart({ BUILD_ID: 'b3' }),
+      ]);
+
+      expect(deploys.map((deploy) => deploy.status)).toEqual(['fulfilled', 'fulfilled']);
+      expect((await readJson(`${app.base}/env`))['build']).toBe('b3');
+    } finally {
+      await app.stop();
+    }
+    expect(await readJson(`${app.base}/env`).catch(() => 'nothing listening')).toBe(
+      'nothing listening',
+    );
+  }, 30_000);
+
   test("the stop budget covers the app's own drain at its defaults, then the kill", () => {
     expect(E2E_APP_STOP_MS).toBeGreaterThan(25_000);
   });

@@ -144,6 +144,47 @@ describe('unit · x env --contract', () => {
     ]);
   });
 
+  test('an app row never loosens a framework key: its secrecy, its need and its roles survive', () => {
+    const rows = envContract(
+      {
+        // Undeclared `secret`: the framework's storage credential, and a name core redacts.
+        S3_SECRET_ACCESS_KEY: { type: 'string', required: false },
+        // Optional and worker-only, though every role refuses to boot deployed without it.
+        [CURSOR_SECRET_KEY]: { type: 'string', required: false, role: 'worker' },
+        // An app-only key whose name core masks in every log line.
+        PAYMENTS_API_TOKEN: { type: 'string' },
+      },
+      { push: false },
+    );
+    expect(byKey(rows, 'S3_SECRET_ACCESS_KEY')).toMatchObject({
+      source: 'app',
+      secret: true,
+      owner: 'storage',
+    });
+    expect(byKey(rows, 'PAYMENTS_API_TOKEN')).toMatchObject({ source: 'app', secret: true });
+    expect(byKey(rows, CURSOR_SECRET_KEY)).toMatchObject({
+      source: 'app',
+      need: 'deployed',
+      requiredIn: ['staging', 'production'],
+      roles: 'all',
+      secret: true,
+    });
+    expect(contractForRole(rows, 'web').map((row) => row.key)).toContain(CURSOR_SECRET_KEY);
+    // A stronger app need stays: required everywhere is more than required when deployed.
+    const strict = envContract({ [CURSOR_SECRET_KEY]: { type: 'string' } }, { push: false });
+    expect(byKey(strict, CURSOR_SECRET_KEY)).toMatchObject({ need: 'required' });
+    // An app `requiredIn` joins the framework's environments rather than replacing them.
+    const dev = envContract(
+      { [CURSOR_SECRET_KEY]: { type: 'string', required: false, requiredIn: ['development'] } },
+      { push: false },
+    );
+    expect(byKey(dev, CURSOR_SECRET_KEY)?.requiredIn).toEqual([
+      'development',
+      'staging',
+      'production',
+    ]);
+  });
+
   test('contractForRole keeps the all-role rows and the named role’s', () => {
     const rows = envContract({ A: { type: 'string', role: ['sync', 'web'] } }, { push: false });
     expect(contractForRole(rows, 'sync').map((row) => row.key)).toContain('A');

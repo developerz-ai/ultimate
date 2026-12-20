@@ -68,7 +68,7 @@ const NOTED: readonly SupersededWorkaround[] = [
     },
     shippedIn: '31.17.0',
     replacement: 'x token create | list | revoke',
-    fix: 'x token create --scopes posts:read --json — mints the key with exact scopes; delete the note, and the script it stood in for',
+    fix: 'x token create --scopes posts:read --json   # mints the key with exact scopes; delete the note, and the script it stood in for',
   },
   {
     // A gaps note saying the gate cannot run one step: `--only` shipped with the gate in 22.0.0.
@@ -81,7 +81,7 @@ const NOTED: readonly SupersededWorkaround[] = [
     },
     shippedIn: '22.0.0',
     replacement: 'x verify --only <step>',
-    fix: 'x verify --only lint --json — runs one step; delete the note that says the gate cannot',
+    fix: 'x verify --only lint --json   # runs one step; delete the note that says the gate cannot',
   },
   {
     // A hand-written TLS terminator or relay in front of `x dev` for a LAN or a secure origin.
@@ -95,7 +95,7 @@ const NOTED: readonly SupersededWorkaround[] = [
     },
     shippedIn: '31.27.0',
     replacement: 'x dev --host <address> --tls',
-    fix: 'x dev --host 0.0.0.0 --tls — serves https on the LAN with a cached local certificate; delete the terminator or relay the note describes',
+    fix: 'x dev --host 0.0.0.0 --tls   # serves https on the LAN with a cached local certificate; delete the terminator or relay the note describes',
   },
 ];
 

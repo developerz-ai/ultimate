@@ -21,7 +21,32 @@ describe('unit · comment blocks', () => {
     const blocks = commentBlocks('a.ts', '// one\n// two\nconst x = 1;\n/** three\n * four */');
     expect(blocks.map((block) => [block.start, block.end, block.text])).toEqual([
       [1, 2, 'one two'],
-      [4, 5, 'three four */'],
+      [4, 5, 'three four'],
+    ]);
+  });
+
+  // A block comment's unstarred lines are comment, not code: an example inside it is never the
+  // construct, and its lines join the note they belong to.
+  test('an unstarred line inside a /* */ block is comment, up to the line that closes it', () => {
+    const text = '/*\n Example:\n   lock(1);\n done */ f();\nconst x = 1;';
+    expect(
+      commentBlocks('a.ts', text).map((block) => [block.start, block.end, block.text]),
+    ).toEqual([[1, 4, 'Example: lock(1); done']]);
+    const lock = '/** How not to lock:\n\n  await sql`select pg_advisory_xact_lock(1)`;\n*/\nf();';
+    expect(ids('apps/web/api/pay.ts', lock)).toEqual([]);
+  });
+
+  test('code after the block closes is code again; a /* inside a string opens nothing', () => {
+    expect(ids('a.ts', '/* note\n*/ await sql`select pg_advisory_xact_lock(1)`;')).toEqual([
+      'advisory-lock-by-hand',
+    ]);
+    const glob = "const files = 'src/**/*.ts';\nawait sql`select pg_advisory_xact_lock(1)`;";
+    expect(ids('a.ts', glob)).toEqual(['advisory-lock-by-hand']);
+  });
+
+  test('an unterminated block runs to the end of the file, and the scan still ends', () => {
+    expect(commentBlocks('a.ts', '/* open\nstill open\n').map((block) => block.text)).toEqual([
+      'open still open',
     ]);
   });
 

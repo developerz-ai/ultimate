@@ -1,12 +1,12 @@
-// `x new`'s dependabot.yml moves every `@ultimat3/*` package as ONE group: released in lockstep, a
-// PR that bumps one alone is an install no release shipped. An app whose bun (or npm) update lacks
-// a group holding `@ultimat3/*` gets the scaffold's, FIRST in `groups:` (Dependabot puts a
-// dependency in the first group it matches). The edit is re-read as YAML: anything else moved, skip.
+// `x new`'s dependabot.yml moves every `@ultimat3/*` package as ONE group (a lone bump is an
+// install no release shipped). An update lacking one gets the scaffold's FIRST in `groups:`
+// (Dependabot takes the first match); a narrowed or shadowed one is reported. The edit is re-read
+// as YAML: anything else moved, the group is printed to merge by hand.
 
 import { isJsonObject } from '@ultimat3/core';
 import { DEPENDABOT_PATH, dependabot } from '../templates/github/dependabot.yml';
 import type { Codemod, CodemodResult } from './codemod';
-import { unifiedDiff } from './engine-diff';
+import { coverage } from './dependabot-group-coverage';
 import { readText } from './engine-edits';
 import { yamlMapping } from './yaml-mapping';
 
@@ -21,9 +21,6 @@ type Mapping = Readonly<Record<string, unknown>>;
 
 const groupsOf = (entry: Mapping): Mapping =>
   isJsonObject(entry['groups']) ? entry['groups'] : {};
-
-const holdsPattern = (group: unknown): boolean =>
-  isJsonObject(group) && Array.isArray(group['patterns']) && group['patterns'].includes(PATTERN);
 
 const watched = (updates: readonly unknown[]): readonly Mapping[] =>
   updates.filter(
@@ -100,25 +97,24 @@ export const codemod: Codemod = {
     if (file === undefined) return NOTHING;
     const document = yamlMapping(file.text);
     const group = templateGroup();
-    const skip = (reason: string, after?: string): CodemodResult => ({
+    const skip = (reason: string): CodemodResult => ({
       changed: [],
-      skipped: [
-        {
-          path: DEPENDABOT_PATH,
-          reason,
-          diff:
-            after === undefined
-              ? groupBlock(6, group).join('\n')
-              : unifiedDiff(DEPENDABOT_PATH, file.text, after),
-        },
-      ],
+      skipped: [{ path: DEPENDABOT_PATH, reason, diff: groupBlock(6, group).join('\n') }],
     });
     if (document === undefined) {
       return skip('it does not parse as a YAML mapping, so no group was added: add the one below');
     }
     const updates = Array.isArray(document['updates']) ? document['updates'] : [];
     const targets = watched(updates);
-    const pending = targets.filter((entry) => !Object.values(groupsOf(entry)).some(holdsPattern));
+    const verdicts = targets.map((entry) => coverage(groupsOf(entry), PATTERN));
+    for (const verdict of verdicts) {
+      if (verdict.kind === 'restricted') {
+        return skip(
+          `its ${verdict.group} group holds ${PATTERN} but ${verdict.why}, so Dependabot can still bump one @ultimat3/* package alone and nothing was changed: make it the first group an @ultimat3/ name matches, with no exclude-patterns, update-types, dependency-type or applies-to narrowing it, as below`,
+        );
+      }
+    }
+    const pending = targets.filter((_, index) => verdicts[index]?.kind === 'ungrouped');
     if (pending.length === 0) return NOTHING;
     if (pending.some((entry) => Object.hasOwn(groupsOf(entry), GROUP))) {
       return skip(
@@ -149,8 +145,7 @@ export const codemod: Codemod = {
       pendingAt.some((entry) => firstGroup(parsed, entry) !== GROUP)
     ) {
       return skip(
-        'the group could not be placed without changing anything else in the file, so it was left alone: apply the diff below by hand',
-        after,
+        "the group could not be placed without changing anything else in the file (its groups: is flow-style, or laid out another way), so it was left alone: merge the group below into the bun update's groups: mapping by hand, as its first entry (in a flow-style mapping: ultimate: { patterns: [...] } first)",
       );
     }
     await app.write(DEPENDABOT_PATH, file.restore(after));

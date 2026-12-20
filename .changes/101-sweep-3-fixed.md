@@ -11,3 +11,31 @@
   - `stop()` during `restart()` ends the app once, and the restart is refused with `X_INVARIANT` rather than waiting out its budget; stopping an app no longer leaves its grace timers pending.
 - `x upgrade`'s `docs-shipped-guards-promoted` codemod reads the brief as Markdown. It no longer puts rows into an example inside a tilde or ```` ```md ```` fence, into a 4-space-indented code block, or below a `>` quote under the table. It recognises a guard row written without outer pipes, and when the insertion point appears twice, the skip says so instead of saying there is no table.
 - The admin jobs overview's "Updated at" stamp shows the date as well as the time, in the reader's time zone.
+- `@ultimat3/testing` e2e driver, from the review of this release:
+  - Two overlapping `restart()` calls on an e2e app deploy in order instead of both spawning on the same port.
+  - An a11y audit that gives up on an accessibility-tree read stops the tab issuing node-description calls (new optional `AxTreeRequest.signal`).
+  - An a11y read whose answer arrives after the audit's deadline is refused (`X_CDP_TIMEOUT`) instead of passing.
+- Superseded-workaround reports, from the review of this release:
+  - The `advisory-lock-by-hand` row names only `pg_advisory_xact_lock`: session, try and shared locks are no longer told to move to `lockKey`.
+  - A patch on an `@ultimat3/*` package at 31.52.0 or later is no longer called fixed.
+  - A JSX note above the framework preload alone is not a hit.
+  - Examples inside `/* */` blocks are not read as code.
+  - Compiled binaries under `bin/` are skipped.
+  - Fixes that open with a shell command paste and run as written.
+- `x upgrade --plan` runs one `git grep` for every entry, and paths are no longer C-quoted. An entry with no searchable name says "not searched", and a failed search says "files unknown". `x kit` keeps a CRLF formatter's output.
+- Codemods, from the review of this release:
+  - `compose-dev-name` prints the data move only for a dev stack this checkout started. The dump must read back before `down`, and a volume copy refuses a destination already holding data.
+  - `all-bounded` and `filtered-write-chain` rewrite only a `db`/`tx` resolved to the app's db package or a transaction callback. Parenthesised and optional calls are reported, and `biome.jsonc` is read as JSONC.
+  - `dependabot-group` reports a narrowed or shadowed `@ultimat3/*` group.
+  - `on-mount` refuses namespace and optional Solid calls, and a doubly imported `onMount`.
+- `x deploy --method kustomize`, from the review of this release:
+  - It refuses a symlink under `--emit` before writing anything (`X_SCAFFOLD_PATH_ESCAPE`).
+  - Its `data.apply` deletes the release's migrate Job first, so a rollback reruns migrate.
+  - The emitted migrate Job has no TTL, so a GitOps self-heal no longer reruns migrate.
+  - `app.kubernetes.io/version` is cut to a valid 63-character label.
+  - `--emit` on `--method compose` or `helm` is `X_CLI_BAD_FLAG`.
+- `x deploy verify --manifests` without `--url` refuses `--build`, `--window`, `--interval`, `--timeout` and `--idle-ok`. Its probe check reads a missing `ROLE` as `web`, walks `kind: List`, checks a manifest with a quoted `{{`, and leaves values from Secrets ungraded.
+- From the review of this release:
+  - `x env --contract`: an app declaration of a framework key no longer drops its secret flag, its deployed requirement or its every-role scope.
+  - `x retire`: signals only a process that has armed its retire, so it no longer kills a booting worker; never a recycled pid; never re-sends at the deadline.
+  - `x verify`'s idle limit counts reaped children's CPU and judges a stall on the activity seen after the CPU read. It stops polling once the deadline wins, and it cuts credentials from `X_VERIFY_STEP_STALLED`/`X_VERIFY_STEP_TIMEOUT` causes and metadata.

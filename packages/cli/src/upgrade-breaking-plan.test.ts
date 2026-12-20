@@ -71,7 +71,12 @@ describe('markEntries', () => {
   ];
 
   test('a row naming a codemod the span runs is carried by it; any other row is a hand step', () => {
-    const entries = markEntries(breakingRows(SECTION), codemods, span('31.49.0', '32.1.1'));
+    const entries = markEntries(
+      breakingRows(SECTION),
+      codemods,
+      span('31.49.0', '32.1.1'),
+      '32.1.1',
+    );
     expect(entries.map(({ entry, carriedBy, codemods: ids }) => [entry, carriedBy, ids])).toEqual([
       [1, 'manual', []],
       [2, 'manual', []],
@@ -79,8 +84,23 @@ describe('markEntries', () => {
     ]);
   });
 
+  // A hop's codemods are the TARGET CLI's list (`upgrade-gate-codemods.ts`): one first released
+  // after the target is not in it, whatever migration boundary its `since` names.
+  test('a codemod first released after the hop target carries nothing on that hop', () => {
+    const late = [{ id: 'solid-2-pins', since: '32.0.0', shippedIn: '32.1.2' }];
+    const to = (target: string) =>
+      markEntries(breakingRows(SECTION), late, span('31.49.0', target), target).at(-1)?.carriedBy;
+    expect(to('32.1.1')).toBe('manual');
+    expect(to('32.1.2')).toBe('codemod');
+  });
+
   test('a named codemod outside the span carries nothing', () => {
-    const entries = markEntries(breakingRows(SECTION), codemods, span('32.0.0', '32.1.1'));
+    const entries = markEntries(
+      breakingRows(SECTION),
+      codemods,
+      span('32.0.0', '32.1.1'),
+      '32.1.1',
+    );
     expect(entries.at(-1)?.carriedBy).toBe('manual');
   });
 });

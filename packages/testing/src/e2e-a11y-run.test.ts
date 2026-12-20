@@ -360,39 +360,92 @@ describe('what the audit tells, and how long it waits', () => {
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 
-  // Review #1796: the settle was bounded, the two reads after it were not.
+  // Review #1796: the settle was bounded, the two reads after it were not. Review #1797: with the
+  // settle answering at once, a fresh budget per read passed too, so the settle here spends most
+  // of it, and the stalled read is refused at the audit's deadline, never a whole budget later.
+  const BUDGET_MS = 600;
+  const SETTLE_SPENDS_MS = 450;
   const stalledAt = async (stall: 'tree' | 'final state') => {
     const { page } = pageWith([titled]);
     const never = new Promise<never>(() => undefined);
+    const asked: AxTreeRequest[] = [];
     const stalled: E2eBrowserPage = {
       ...page,
-      accessibilityTree: (request) =>
-        stall === 'tree' || page.accessibilityTree === undefined
+      accessibilityTree: (request) => {
+        asked.push(request);
+        return stall === 'tree' || page.accessibilityTree === undefined
           ? never
-          : page.accessibilityTree(request),
+          : page.accessibilityTree(request);
+      },
       // The settle read waits on `load`; the final one is the synchronous state read.
-      evaluate: (expression) =>
-        stall === 'final state' && !expression.includes('addEventListener')
-          ? never
-          : page.evaluate(expression),
+      evaluate: (expression) => {
+        if (expression.includes('addEventListener')) {
+          // real-clock: the renderer is another process; its slow answer spends the audit's budget.
+          return Bun.sleep(SETTLE_SPENDS_MS).then(() => page.evaluate(expression));
+        }
+        return stall === 'final state' ? never : page.evaluate(expression);
+      },
     };
     const started = performance.now();
-    const refused = await startA11yRun(stalled, [], new Set(), 40)
+    const refused = await startA11yRun(stalled, [], new Set(), BUDGET_MS)
       .check()
       .then(
         () => undefined,
         (error: unknown) => error,
       );
-    return { refused, ms: performance.now() - started };
+    return { refused, ms: performance.now() - started, asked };
   };
 
   for (const stall of ['tree', 'final state'] as const) {
-    test(`a renderer that settles and never answers the ${stall} read is refused inside the budget`, async () => {
+    test(`a renderer that settles late and never answers the ${stall} read gets only the budget left`, async () => {
       const { refused, ms } = await stalledAt(stall);
       expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
       expect((refused as CdpTimeoutError).cause).toContain('http://app.test/feed');
-      expect(ms).toBeLessThan(2_000);
+      expect(ms).toBeGreaterThanOrEqual(SETTLE_SPENDS_MS);
+      // A fresh budget for the stalled read would end near SETTLE_SPENDS_MS + BUDGET_MS.
+      expect(ms).toBeLessThan(BUDGET_MS + 250);
     }, 4_000);
+  }
+
+  // Review #1797: the audit stopped waiting on a stalled tree, and the tab went on describing
+  // node after node of a page whose audit had already failed.
+  test('a tree read the audit gave up on is told to stop: its request signal is aborted', async () => {
+    const { refused, asked } = await stalledAt('tree');
+    expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
+    expect(asked.map((request) => request.signal?.aborted)).toEqual([true]);
+  }, 4_000);
+
+  // Review #1797: an answer already in hand won the zero-delay timer once the deadline had
+  // passed, so a read made after the audit's budget was spent still passed.
+  for (const burnedIn of ['settle', 'tree'] as const) {
+    test(`an answer in hand once the deadline has passed is refused (budget spent in the ${burnedIn} read)`, async () => {
+      const { page } = pageWith([titled]);
+      const burn = <T>(answer: T): T => {
+        // real-clock: a renderer whose answer is in hand only after the budget is spent.
+        Bun.sleepSync(60);
+        return answer;
+      };
+      const late: E2eBrowserPage = {
+        ...page,
+        // Not an HTML document, on a port with no state to compare: no read follows the settle,
+        // so its own clock is all that refuses a late answer there.
+        evaluate: (expression) =>
+          burnedIn === 'settle'
+            ? burn(Promise.resolve(JSON.stringify({ html: false })))
+            : page.evaluate(expression),
+        accessibilityTree: (request) => {
+          const answer = page.accessibilityTree?.(request) ?? Promise.resolve([]);
+          return burnedIn === 'tree' ? burn(answer) : answer;
+        },
+      };
+      const refused = await startA11yRun(late, [], new Set(), 40)
+        .check()
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
+    });
   }
 });
 

@@ -22,6 +22,31 @@ const facts = (sets: readonly string[]) =>
   });
 const json = (sets: readonly string[]) => JSON.stringify(kustomizeObjects(facts(sets)));
 
+/** The Deployment named `name`, asserted present: a missing one fails here, never passes later. */
+function deploymentNamed(
+  objects: ReturnType<typeof kustomizeObjects>,
+  name: string,
+): Record<string, unknown> {
+  const found = objects['deployments.yaml']?.find(
+    (object) =>
+      isJsonObject(object) &&
+      isJsonObject(object['metadata']) &&
+      object['metadata']['name'] === name,
+  );
+  if (!isJsonObject(found)) return expect.unreachable(`no Deployment ${name} was rendered`);
+  return found;
+}
+
+/** Its one container. */
+function containerOf(deployment: Record<string, unknown>): Record<string, unknown> | undefined {
+  const spec = deployment['spec'];
+  const template = isJsonObject(spec) ? spec['template'] : undefined;
+  const pod = isJsonObject(template) ? template['spec'] : undefined;
+  const containers = isJsonObject(pod) ? pod['containers'] : undefined;
+  const first: unknown = Array.isArray(containers) ? containers[0] : undefined;
+  return isJsonObject(first) ? first : undefined;
+}
+
 describe('unit · the kustomize renderer, switches on', () => {
   const ON = [
     '--set',
@@ -35,27 +60,59 @@ describe('unit · the kustomize renderer, switches on', () => {
   test('ingress routes /_x/sync to the sync Service, and sync is told its page origin', () => {
     const objects = kustomizeObjects(facts(ON));
     expect(JSON.stringify(objects['ingress.yaml'])).toContain('"path":"/_x/sync"');
-    const rendered = json(ON);
-    expect(rendered).toContain('{"name":"APP_URL","value":"https://shop.example.com"}');
+    const env = containerOf(deploymentNamed(objects, 'shop-sync'))?.['env'];
+    expect(env).toContainEqual({ name: 'APP_URL', value: 'https://shop.example.com' });
     // sync binds PORT + 1, so PORT is one below the port the chart says it listens on.
-    expect(rendered).toContain('{"name":"PORT","value":"3000"},{"name":"METRICS_PORT"');
+    expect(env).toContainEqual({ name: 'PORT', value: '3000' });
+    expect(containerOf(deploymentNamed(objects, 'shop-sync'))?.['ports']).toContainEqual({
+      name: 'http',
+      containerPort: 3001,
+    });
   });
 
   test('an autoscaled worker has an External HPA and no fixed replica count', () => {
     const objects = kustomizeObjects(facts(ON));
     expect(JSON.stringify(objects['hpa.yaml'])).toContain('"type":"External"');
-    const worker = objects['deployments.yaml']?.find((object) =>
-      JSON.stringify(object).includes('"name":"shop-worker"'),
-    );
+    const spec = deploymentNamed(objects, 'shop-worker')['spec'];
+    // The Deployment and its spec exist, so an absent `replicas` is the HPA's, not a lost object.
+    expect(isJsonObject(spec) && isJsonObject(spec['template'])).toBe(true);
+    expect(isJsonObject(spec) && 'replicas' in spec).toBe(false);
+  });
+
+  test('a 64-character tag stays whole in the image; the version label is cut to 63', () => {
+    const tag = `${'a'.repeat(62)}.b`;
+    const objects = kustomizeObjects(facts(['--set-string', `image.tag=${tag}`]));
+    const web = deploymentNamed(objects, 'shop-web');
+    expect(containerOf(web)?.['image']).toBe(`ghcr.io/o/shop:${tag}`);
+    for (const object of Object.values(objects).flat()) {
+      const labels =
+        isJsonObject(object) && isJsonObject(object['metadata'])
+          ? object['metadata']['labels']
+          : undefined;
+      const version = isJsonObject(labels) ? String(labels['app.kubernetes.io/version']) : '';
+      // A label value: at most 63 characters, alphanumeric at both ends.
+      expect(version).toMatch(/^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/);
+    }
     expect(
-      isJsonObject(worker) && isJsonObject(worker['spec']) && 'replicas' in worker['spec'],
-    ).toBe(false);
+      String(
+        isJsonObject(web['metadata']) &&
+          isJsonObject(web['metadata']['labels']) &&
+          web['metadata']['labels']['app.kubernetes.io/version'],
+      ),
+    ).toBe('a'.repeat(62));
   });
 
   test('an APP_URL in env wins over the ingress host, as in the chart', () => {
     expect(json([...ON, '--set', 'env.APP_URL=https://cdn.example.com'])).not.toContain(
       'https://shop.example.com"}',
     );
+  });
+
+  test('the migrate Job has no TTL: a GitOps self-heal would recreate it and migrate again', () => {
+    const [job] = kustomizeObjects(facts([]))['migrate-job.yaml'] ?? [];
+    const spec = isJsonObject(job) ? job['spec'] : undefined;
+    expect(isJsonObject(spec) && isJsonObject(spec['template'])).toBe(true);
+    expect(isJsonObject(spec) && 'ttlSecondsAfterFinished' in spec).toBe(false);
   });
 
   test('egress: [] turns filtering off — Ingress only, no egress block', () => {

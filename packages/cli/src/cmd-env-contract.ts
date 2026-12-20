@@ -48,32 +48,45 @@ function appNeed(decl: EnvVarDecl): Pick<EnvContractRow, 'need' | 'requiredIn'> 
 const rolesOf = (role: EnvVarDecl['role']): readonly Role[] | 'all' =>
   role === undefined ? 'all' : typeof role === 'string' ? [role] : role;
 
+/** How much a need demands of a deploy: the stronger of two is the one a merged row keeps. */
+const rank = (need: ContractNeed): number =>
+  need === 'required' ? 2 : need === 'deployed' ? 1 : 0;
+
+/**
+ * An app row over the framework's row for the same key: one row, the app's, never looser than the
+ * framework's. A framework secret stays secret (else its credential lands in a ConfigMap), an owed
+ * key stays required where the boot refuses without it, and a key every role reads stays `all`
+ * (else `--role web` drops what web refuses to boot without).
+ */
+function overFramework(app: EnvContractRow, framework: EnvContractRow): EnvContractRow {
+  const { requiredIn: _appIn, ...rest } = app;
+  const need = rank(app.need) >= rank(framework.need) ? app.need : framework.need;
+  const requiredIn = [...new Set([...(app.requiredIn ?? []), ...(framework.requiredIn ?? [])])];
+  return {
+    ...rest,
+    need,
+    ...(need === 'deployed' ? { requiredIn } : {}),
+    roles: 'all',
+    secret: app.secret || framework.secret,
+    ...(framework.condition === undefined ? {} : { condition: framework.condition }),
+    ...(framework.owner === undefined ? {} : { owner: framework.owner }),
+  };
+}
+
 /**
  * The app's declaration, then each framework key this config owes — the order and the filter
  * `.env.example` renders (`framework-env.ts`'s `frameworkSection`) — then the rest of the
- * framework's deploy contract. One key, one row: a key the app's schema declares is the app's row.
+ * framework's deploy contract. One key, one row: a key the app's schema declares is the app's row,
+ * folded over the framework's (`overFramework`) so a declaration never loosens it.
  *
  * A framework row's roles are `all`: an owed key because every role refuses to boot without it
  * (`FRAMEWORK_SECRETS[].why`), a contract name because `FRAMEWORK_ENV` records which PACKAGE reads
  * it, not which role, and one image boots every role. Those names are optional — unset, the boot
  * takes its embedded default or leaves the adapter off — and secret by core's one name rule
- * (`isRedactedKey`), the rule that masks them in every log line.
+ * (`isRedactedKey`), the rule that masks them in every log line; an app key is secret by it too.
  */
 export function envContract(schema: EnvSchema, app: AppSecretFacts): readonly EnvContractRow[] {
-  const own = Object.entries(schema).map(
-    ([key, decl]): EnvContractRow => ({
-      key,
-      source: 'app',
-      ...appNeed(decl),
-      roles: rolesOf(decl.role),
-      secret: decl.secret === true,
-      type: decl.type,
-      ...(decl.description === undefined ? {} : { description: decl.description }),
-    }),
-  );
-  const framework = FRAMEWORK_SECRETS.filter(
-    (secret) => !Object.hasOwn(schema, secret.key) && configOwes(secret, app),
-  ).map(
+  const owed = FRAMEWORK_SECRETS.filter((secret) => configOwes(secret, app)).map(
     (secret): EnvContractRow => ({
       key: secret.key,
       source: 'framework',
@@ -86,9 +99,9 @@ export function envContract(schema: EnvSchema, app: AppSecretFacts): readonly En
       ...(secret.condition === undefined ? {} : { condition: secret.condition }),
     }),
   );
-  const listed = new Set([...own, ...framework].map((row) => row.key));
+  const owedKeys = new Set(owed.map((row) => row.key));
   const contract = FRAMEWORK_ENV.filter(
-    (entry) => entry.use === 'contract' && entry.prefix !== true && !listed.has(entry.name),
+    (entry) => entry.use === 'contract' && entry.prefix !== true && !owedKeys.has(entry.name),
   ).map(
     (entry): EnvContractRow => ({
       key: entry.name,
@@ -100,7 +113,22 @@ export function envContract(schema: EnvSchema, app: AppSecretFacts): readonly En
       owner: entry.owner,
     }),
   );
-  return [...own, ...framework, ...contract];
+  const frameworkRow = new Map([...owed, ...contract].map((row) => [row.key, row]));
+  const own = Object.entries(schema).map(([key, decl]): EnvContractRow => {
+    const row: EnvContractRow = {
+      key,
+      source: 'app',
+      ...appNeed(decl),
+      roles: rolesOf(decl.role),
+      secret: decl.secret === true || isRedactedKey(key),
+      type: decl.type,
+      ...(decl.description === undefined ? {} : { description: decl.description }),
+    };
+    const framework = frameworkRow.get(key);
+    return framework === undefined ? row : overFramework(row, framework);
+  });
+  const declared = (row: EnvContractRow): boolean => !Object.hasOwn(schema, row.key);
+  return [...own, ...owed.filter(declared), ...contract.filter(declared)];
 }
 
 /** The rows `role` reads: an `all` row, or one whose roles name it. */

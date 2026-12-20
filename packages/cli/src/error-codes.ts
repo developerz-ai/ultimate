@@ -471,7 +471,8 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_OPENAPI_METHOD_CLASH: 'an action and a query claim the same method on one path',
   X_SASS_MEMBER_CLASH: 'two Sass members share one name',
   X_UPGRADE_DEV_VOLUMES_ORPHANED: 'renaming the compose project would strand the dev data volumes',
-  X_DEPLOY_PROBE_PATH: 'a deploy probe points at a path the app does not serve',
+  X_DEPLOY_PROBE_PATH:
+    'a deploy probe points at a path or port the app does not serve, or at /metrics for a health verdict',
 };
 
 // One unconditional call, so a second package claiming one of the CLI's codes throws

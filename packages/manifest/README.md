@@ -223,7 +223,7 @@ never writes, and it never synthesises a sentence.
 | `X_MANIFEST_BREAKING` | contract broke with no major bump | bump the version, or restore |
 | `X_AGENTS_MD_MISSING` | no `AGENTS.md` | write one by hand |
 | `X_AGENTS_MD_TOO_LARGE` | over the byte budget | move facts to `x.manifest.json` |
-| `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match its own `buildId` | set the declaration that publishes it to a finite number, then `x manifest` |
+| `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match its own `buildId` | set the declaration that publishes it to a finite number other than `-0` (`0` for zero), then `x manifest` |
 
 ### Error classes
 

@@ -4,6 +4,10 @@
 // project `docker` refuses the rename, asked through a Runner that answers like docker does.
 
 import { describe, expect, test } from 'bun:test';
+// why: `node:fs`/`node:os` — Bun has no temp-directory or readdir API; `node:path` — no Bun joiner.
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import type { ExecResult, Runner } from '../exec';
 import { names } from '../templates/naming';
@@ -11,6 +15,7 @@ import { docsFiles } from '../templates/scaffold-docs';
 import { memoryCodemodApp } from './codemod';
 import { composeDevName, DEV_COMPOSE_PATH } from './compose-dev-name';
 import { FROZEN_DEV_COMPOSE_SHOP } from './compose-dev-name-frozen-fixture';
+import { COPY_INTO_EMPTY } from './compose-dev-name-refusal';
 
 const answer = (command: readonly string[], stdout: string, code = 0): ExecResult => ({
   command,
@@ -111,10 +116,23 @@ describe('unit · codemod compose-dev-name', () => {
   });
 });
 
+/** `docker ps` lines: name, compose service, the project directory that started it. */
+const ps = (dir: string, ...services: readonly string[]): string =>
+  services.map((service) => `docker-${service}-1\t${service}\t${dir}\n`).join('');
+
+/** memoryCodemodApp's root is /app, so its dev compose project directory is /app/docker. */
+const OWN = '/app/docker';
+
 describe('unit · codemod compose-dev-name, the old project docker still holds', () => {
   const HELD = {
     volumes: 'docker_s3bucket\ts3bucket\n',
-    containers: 'docker-db-1\ndocker-nats-1\ndocker-s3-1\n',
+    containers: ps(OWN, 'db', 'nats', 's3'),
+  };
+  const stepsFor = async (held: { volumes?: string; containers?: string }) => {
+    const result = await composeDevName(docker(held).runner).run(upgrade(FROZEN_DEV_COMPOSE_SHOP));
+    expect(result.changed).toEqual([]);
+    const [skip] = result.skipped;
+    return { reason: String(skip?.reason), steps: String(skip?.diff).split('\n') };
   };
 
   test('volumes under docker refuse the rename with the code and the commands, the file untouched', async () => {
@@ -125,28 +143,95 @@ describe('unit · codemod compose-dev-name, the old project docker still holds',
     expect(app.files[DEV_COMPOSE_PATH]).toBe(FROZEN_DEV_COMPOSE_SHOP);
     expect(asked).toEqual([
       'docker volume ls --filter label=com.docker.compose.project=docker --format {{.Name}}\t{{.Label "com.docker.compose.volume"}}',
-      'docker ps --all --filter label=com.docker.compose.project=docker --format {{.Names}}',
+      'docker ps --all --filter label=com.docker.compose.project=docker --format {{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "com.docker.compose.project.working_dir"}}',
     ]);
     const [skip] = result.skipped;
     expect(skip?.reason).toStartWith('X_UPGRADE_DEV_VOLUMES_ORPHANED: ');
     expect(skip?.reason).toContain('docker_s3bucket');
     expect(skip?.reason).toContain('docker-db-1');
     const steps = String(skip?.diff).split('\n');
-    const at = (needle: string) => steps.findIndex((line) => line.includes(needle));
+    const at = (needle: string) =>
+      steps.findIndex((line) => (line.split('#')[0] ?? '').includes(needle));
     // Dump before down, down before the name, the bucket copied into the NEW project's volume.
     expect(at('pg_dump')).toBeGreaterThan(-1);
-    expect(at('pg_dump')).toBeLessThan(at(' down '));
+    expect(at('pg_dump')).toBeLessThanOrEqual(at(' down '));
     expect(steps).toContain('name: shop-dev');
-    expect(at('name: shop-dev')).toBeLessThan(at('pg_restore'));
-    expect(steps).toContain(
-      'docker run --rm -v docker_s3bucket:/from -v shop-dev_s3bucket:/to alpine cp -a /from/. /to/',
+    expect(at('name: shop-dev')).toBeLessThan(at('pg_restore -U'));
+    expect(steps.find((line) => line.startsWith('docker run'))).toStartWith(
+      'docker run --rm -v docker_s3bucket:/from -v shop-dev_s3bucket:/to alpine sh -c ',
     );
     const commands = steps.map((line) => line.split('#')[0] ?? '');
     expect(commands.some((line) => / down\b.*\s-v\b/.test(line))).toBe(false);
   });
 
+  test('down is the tail of the dump chain: a failed, unreadable or pre-existing dump stops it', async () => {
+    const { steps } = await stepsFor(HELD);
+    const downs = steps.filter((line) => / down\b/.test(line.split('#')[0] ?? ''));
+    expect(downs).toHaveLength(1);
+    const [chain = ''] = downs;
+    const order = ['mkdir dev-dump-private &&', 'pg_dump', 'pg_restore --list', 'mv ', ') && '];
+    const at = order.map((needle) => chain.indexOf(needle));
+    expect(at.every((index) => index > -1)).toBe(true);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(chain.slice(chain.indexOf(') && '))).toStartWith(
+      ') && docker compose -p docker -f docker/docker-compose.dev.yml down',
+    );
+  });
+
+  test('the copy refuses a destination already holding data, and fills an empty one', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'x-cdn-copy-'));
+    try {
+      const [from, to] = [join(root, 'from'), join(root, 'to')];
+      await Bun.write(join(from, 'shop', 'a.txt'), 'old');
+      await Bun.write(join(to, 'keep.txt'), 'mine');
+      const run = () =>
+        Bun.spawnSync(['sh', '-c', COPY_INTO_EMPTY, 'sh', from, to, 'vol'], { timeout: 10_000 });
+      const refused = run();
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain('vol already holds data');
+      expect(await readdir(to)).toEqual(['keep.txt']);
+      await rm(join(to, 'keep.txt'));
+      expect(run().exitCode).toBe(0);
+      expect(await Bun.file(join(to, 'shop', 'a.txt')).text()).toBe('old');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('no db container held: no dump, no restore, still the copy', async () => {
+    const { steps } = await stepsFor({ ...HELD, containers: ps(OWN, 'nats') });
+    expect(steps.some((line) => /pg_dump|pg_restore| start db| db$/.test(line))).toBe(false);
+    expect(steps.some((line) => line.startsWith('docker run'))).toBe(true);
+  });
+
+  test("another checkout's stack: no stop or copy is printed, only where to run it", async () => {
+    const { reason, steps } = await stepsFor({ ...HELD, containers: ps('/srv/blog/docker', 'db') });
+    expect(reason).toStartWith('X_UPGRADE_DEV_VOLUMES_ORPHANED: ');
+    expect(reason).toContain('/srv/blog/docker');
+    expect(steps.some((line) => /\b(down|start|exec|run)\b/.test(line.split('#')[0] ?? ''))).toBe(
+      false,
+    );
+    expect(steps).toContain('name: shop-dev');
+  });
+
+  test('a mixed stack, one container from elsewhere, is withheld too', async () => {
+    const containers = ps(OWN, 'db') + ps('/srv/blog/docker', 'nats');
+    const { reason, steps } = await stepsFor({ ...HELD, containers });
+    expect(reason).toContain('/srv/blog/docker');
+    expect(steps.some((line) => / down\b/.test(line))).toBe(false);
+  });
+
+  test('volumes no container places: claimed only by an explicit create, never moved', async () => {
+    const { reason, steps } = await stepsFor({ volumes: HELD.volumes });
+    expect(reason).toContain('No container says which checkout made it');
+    expect(steps).toContain('docker compose -p docker -f docker/docker-compose.dev.yml create');
+    expect(steps.some((line) => /\b(down|run|pg_dump)\b/.test(line.split('#')[0] ?? ''))).toBe(
+      false,
+    );
+  });
+
   test('a db container alone (its data an anonymous volume) refuses too', async () => {
-    const { runner } = docker({ containers: 'docker-db-1\n' });
+    const { runner } = docker({ containers: ps(OWN, 'db') });
     const result = await composeDevName(runner).run(upgrade(FROZEN_DEV_COMPOSE_SHOP));
     expect(result.changed).toEqual([]);
     expect(result.skipped[0]?.reason).toMatch(/^X_UPGRADE_DEV_VOLUMES_ORPHANED: .*volumes: none/);

@@ -6,7 +6,7 @@ import type { CliErrorCode } from './error-codes';
 
 export const PROCESSES_FIXES = {
   X_RETIRE_TIMEOUT:
-    'x jobs list --json   # the job still running names the bound it needs: raise drain.workerRetireMs in app.config.ts, then x deploy --method helm --json',
+    'x jobs list --json   # the job still running names the bound it needs: raise drain.workerRetireMs in app.config.ts, then x deploy --method helm --json; a hand-written preStop raises its own x retire --wait --timeout to the same bound',
   X_RETIRE_SIGNAL_REFUSED:
     'ps -o user= -p 1   # then run the preStop as that user: x retire --wait --pid 1 --json',
   X_PROCESSES_INVALID:

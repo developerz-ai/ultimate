@@ -156,4 +156,15 @@ describe('docs-shipped-guards-promoted', () => {
     expect(reason).toContain(PROMOTED_GUARD_ROWS[0] ?? '');
     expect(app.files['CLAUDE.md']).toBe(brief);
   });
+
+  test('a conventions table with no body rows is named as empty, not as an ambiguous anchor', async () => {
+    const app = memoryCodemodApp({ 'CLAUDE.md': HEADER });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    const reason = result.skipped[0]?.reason ?? '';
+    expect(reason).toContain('has no body rows');
+    expect(reason).not.toContain('more than once');
+    expect(reason).toContain(PROMOTED_GUARD_ROWS[0] ?? '');
+    expect(app.files['CLAUDE.md']).toBe(HEADER);
+  });
 });

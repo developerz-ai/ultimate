@@ -17,7 +17,7 @@ redeploy of the older image.** Each row below names the code or the chart line t
 | app release N-1 runs on release N's schema | `X_MIGRATION_ROLLING_UNSAFE` at `x db gen` | shipped |
 | a rollback over a destroyed column refuses before anything serves | `X_MIGRATION_ROLLBACK_DESTRUCTIVE` in the older image's migrate | shipped, from the release after the one that recorded the bit |
 | in-flight work drains on SIGTERM; abandoned work exits 70 | `@ultimat3/core`'s drain, `DRAIN_TIMEOUT_EXIT_CODE` | shipped |
-| a worker finishes every job it holds before SIGTERM, on any orchestrator | the chart's worker preStop; elsewhere `x retire --wait` ([below](#retiring-a-worker-from-any-orchestrator)) | shipped `As of 2026-12` |
+| a worker stops claiming before SIGTERM and finishes every held job that ends within the retire bound, on any orchestrator; one still running at the bound gets the SIGTERM and its drain budget | the chart's worker preStop (`roles.worker.retireSeconds`); elsewhere `x retire --wait --timeout` ([below](#retiring-a-worker-from-any-orchestrator)) | shipped `As of 2026-12` |
 | every probe a manifest declares is one the boot answers | `x deploy verify --manifests` — warnings only (`X_DEPLOY_PROBE_PATH`): [`01-kubernetes.md`](./01-kubernetes.md#check-the-probes-before-you-apply) | shipped `As of 2026-12`, report-only |
 | each role's environment holds every key the boot refuses without | `x env --contract` lists them ([below](#what-each-role-reads)); the boot's own refusal (`X_ENV_MISSING`, `X_CURSOR_SECRET_DEV`) is what enforces it | shipped `As of 2026-12` |
 | every failure the running fleet can show raises an alert that links its runbook | `docker/helm/templates/alert-rules.yaml`, `runbook_url` per rule; `scripts/chart-alerts.test.ts` refuses a rule whose anchor is not a heading in [`06-runbooks.md`](./06-runbooks.md) | shipped; a failure that fails the deploy command itself raises none — [the failure table](#failures-their-alert-and-their-runbook) |
@@ -89,8 +89,10 @@ stop-first while they publish a host port ([README](./README.md#the-ladder)).
 
 ### Retiring a worker from any orchestrator
 
-**Before a worker's SIGTERM, run `x retire --wait` inside its container: the worker stops claiming,
-finishes every held job, and exits 0 — then the SIGTERM finds nothing to cut.** `As of 2026-12`
+**Before a worker's SIGTERM, run `x retire --wait` inside its container: the worker stops claiming
+and exits once its held jobs finish — within `--timeout`, the SIGTERM then finds nothing to cut.**
+A bounded attempt, not a promise: exit 0 says the pid is gone, and a job still running at
+`--timeout` is `X_RETIRE_TIMEOUT`, then the SIGTERM's drain budget, then cut. `As of 2026-12`
 (`packages/cli/src/cmd-retire.ts`; the worker's side is `packages/cli/src/serve-retire.ts`).
 
 `x retire [--wait] [--pid 1] [--timeout 3600s] --json` needs no app root: the pid is the whole
@@ -165,6 +167,9 @@ Which versions may serve at the same time during a rolling deploy:
 Helm runs the TARGET revision's hooks, and only from 31.29 is the Job a `pre-rollback` hook
 ([`01-kubernetes.md`](./01-kubernetes.md#migrations)). To an older revision, `helm rollback` skips
 the ledger check (`X_MIGRATION_ROLLBACK_DESTRUCTIVE`, `X_MIGRATION_CONFLICT`): use `x deploy --image`.
+The emitted kustomize tree: re-emit with `--image <previous>` and run its `data.apply`, which deletes
+the release's migrate Job before applying, so the older image's Job is created and runs
+([`01-kubernetes.md`](./01-kubernetes.md#the-emitted-kustomize-tree)).
 
 | The schema ahead of the older build | Its migrate | Its serving roles |
 |---|---|---|

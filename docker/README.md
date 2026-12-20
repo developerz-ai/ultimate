@@ -147,8 +147,9 @@ so a container's extra network hop cannot fetch the instance's credentials.
 
 ## Memory per role
 
-**The chart's requests and limits are the only memory figures the framework ships; a request is a
-measured idle plus headroom, a limit is the ceiling an OOMKill reads.** Source:
+**These are the chart's default requests and limits: a request is a measured idle plus headroom
+where the table says it was measured (web, worker, scheduler) and an unmeasured default elsewhere; a
+limit is the ceiling an OOMKill reads.** Source:
 `roles.<role>.resources` and `migrate.resources` in `helm/values.yaml` — the same numbers in the
 chart `x new` writes (`packages/cli/src/templates/scaffold-helm.ts`). `As of 2026-12`.
 

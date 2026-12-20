@@ -207,6 +207,12 @@ describe.skipIf(HELM === null)(
         // The two charts the chart renders only where a CRD is served: never a kustomize object.
         for (const key of [...helm.keys()]) {
           if (/^(ServiceMonitor|PrometheusRule|ConfigMap)\//.test(key)) helm.delete(key);
+          // The one field the two differ on, by design: the chart's hook Job is collected after a
+          // day; the tree's has no TTL, since a GitOps self-heal would recreate it and migrate again.
+          const job = helm.get(key);
+          if (key.startsWith('Job/') && isJsonObject(job) && isJsonObject(job['spec'])) {
+            delete job['spec']['ttlSecondsAfterFinished'];
+          }
         }
         const kustomize = keyed(
           Object.values(kustomizeObjects(factsFor([...IMAGE, ...sets]))).flat(),

@@ -107,6 +107,59 @@ describe('unit · codemod on-mount', () => {
     ]);
   });
 
+  test('a Solid primitive through the namespace or an optional call refuses the move', async () => {
+    const source = [
+      "import * as Solid from 'solid-js';",
+      "import { onCleanup, onMount } from 'solid-js';",
+      'onMount(() => {',
+      '  Solid.onCleanup(stop);',
+      '});',
+      'onMount(() => {',
+      '  onCleanup?.(stop);',
+      '});',
+      'Solid.onMount(() => {',
+      '  go();',
+      '});',
+      '',
+    ].join('\n');
+    const path = 'apps/web/app/n.tsx';
+    const { app, result } = await run({ [path]: source });
+    expect(app.files[path]).toBe(source);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      notice(
+        3,
+        'it calls Solid.onCleanup from solid-js, which has no owner to run under in onSettled',
+      ),
+      notice(6, 'it calls onCleanup from solid-js, which has no owner to run under in onSettled'),
+      `onMount at line 9, not moved (it is reached through the solid-js namespace Solid, which this rename does not follow): ${HINT}`,
+    ]);
+  });
+
+  test('onMount imported under two names is reported whole, never half-migrated', async () => {
+    const source = [
+      "import { onMount as a, onMount as b } from 'solid-js';",
+      'a(() => {',
+      '  go();',
+      '});',
+      'b(() => {',
+      '  go();',
+      '});',
+      '',
+    ].join('\n');
+    const path = 'apps/web/app/m.tsx';
+    const { app, result } = await run({ [path]: source });
+    expect(app.files[path]).toBe(source);
+    expect(result).toEqual({
+      changed: [],
+      skipped: [
+        {
+          path,
+          reason: `onMount at line 1, not moved (onMount is imported more than once, as a, b): ${HINT}`,
+        },
+      ],
+    });
+  });
+
   test('a file that already names onSettled, or whose import order the rename breaks, is reported', async () => {
     const named = "import { onMount, onSettled } from 'solid-js';\nonMount(() => {\n  go();\n});\n";
     const sorted = "import { onMount, onPaint } from 'solid-js';\nonMount(() => {\n  go();\n});\n";

@@ -1,8 +1,9 @@
-// major 32: a bare `.all()` refuses `X_ENTITY_ALL_TRUNCATED` past its first 50 rows. A list read for
-// a page — a `db.`/`tx.` chain with an `.orderBy()`, answered as read by a named function — gains
-// `.limit(50)`, the page 31.x already answered. Any other unbounded read may have meant every row
-// (`.inBatches`), which only its author knows: reported with the fix, never edited.
+// major 32: a bare `.all()` refuses `X_ENTITY_ALL_TRUNCATED` past 50 rows. A page read — a `db.`/
+// `tx.` chain on a framework handle (`table-handle.ts`) with `.orderBy()`, returned by a named
+// function — gains `.limit(50)`, the page 31.x answered. Any other unbounded read may mean every
+// row (`.inBatches`), which only its author knows: reported with the fix, never edited.
 
+import { lineIndex } from '../ts-scan';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
 import {
   type AstNode,
@@ -20,6 +21,7 @@ import {
   type TextEdit,
   walk,
 } from './filtered-write-chain-ast';
+import { isFrameworkHandle } from './table-handle';
 
 /** 32.0.0's `DEFAULT_PAGE_SIZE`: what a bare `.all()` answered, and the bound its refusal names. */
 const PAGE = 50;
@@ -34,6 +36,8 @@ const WHY = {
   unreturned: 'its rows are not what a named function answers',
   argument: 'a function argument in it is laid out by the formatter, not this edit',
   comment: 'a comment sits inside it',
+  receiver:
+    'its db/tx is not one this file imports from its db package or takes from a .transaction() callback, so it may be a client of the app’s own',
   width: (width: number): string => `bounded, it would pass the formatter’s ${width} columns`,
 } as const;
 
@@ -118,6 +122,7 @@ function readsOf(source: string, ast: AstNode, width: number): readonly Read[] {
     return Array.isArray(list) ? list.filter(isNode) : [];
   })();
   const lines = source.split('\n');
+  const lineOf = lineIndex(source);
   const reads: Read[] = [];
   for (const call of terminals) {
     const object = child(child(call, 'callee'), 'object');
@@ -128,7 +133,7 @@ function readsOf(source: string, ast: AstNode, width: number): readonly Read[] {
     if (object === undefined || root === undefined || table === undefined || table.call) continue;
     if (links.some((link) => link.call !== undefined && BOUNDS.has(link.name))) continue;
     const first = links.at(-1)?.node.start ?? root.node.start;
-    const line = lineOf(source, first);
+    const line = lineOf(first);
     if (WHY_EXEMPT.test(lines[line - 1] ?? '') || WHY_EXEMPT.test(lines[line - 2] ?? '')) continue;
     const handle = `${root.name}.${table.name}`;
     const said = (why: string): Read => ({ handle, at: first, verdict: { why } });
@@ -138,7 +143,8 @@ function readsOf(source: string, ast: AstNode, width: number): readonly Read[] {
     else if (hasFunctionArgument(links)) reads.push(said(WHY.argument));
     else if (comments.some((c) => c.start >= first && c.end <= call.end)) {
       reads.push(said(WHY.comment));
-    } else {
+    } else if (!isFrameworkHandle(root.node, parents)) reads.push(said(WHY.receiver));
+    else {
       // `.all` on its own line: the bound is a line of its own above it, at the same indent.
       const dotLine = lineAround(source, object.end);
       const allAt = source.indexOf('all', object.end);
@@ -159,7 +165,6 @@ function readsOf(source: string, ast: AstNode, width: number): readonly Read[] {
 }
 
 const edit = (at: number, text: string): TextEdit => ({ start: at, end: at, text });
-const lineOf = (source: string, at: number): number => source.slice(0, at).split('\n').length;
 
 const notice = (read: Read, line: number, why: string): string =>
   `${read.handle}….all() at line ${line}, not bounded (${why}): from 32.0.0 a bare .all() refuses X_ENTITY_ALL_TRUNCATED once more than its first ${PAGE} rows match — write .inBatches(1000) to visit every row, or .limit(n) before .all() for the one page meant; a // why: naming the bound on the chain's first line exempts it from the repo-unbounded guard`;
@@ -178,13 +183,19 @@ async function migrate(app: CodemodApp, path: string, width: number): Promise<Co
   const reads = readsOf(source, ast, width);
   const edits = reads.flatMap((read) => ('edit' in read.verdict ? [read.verdict.edit] : []));
   // A line the edits insert above a read moves it down: the notice names the file as written back.
-  const moved = (at: number): number =>
-    edits.filter((one) => one.start < at && one.text.startsWith('\n')).length;
-  const skipped = reads.flatMap((read): CodemodSkip[] =>
-    'why' in read.verdict
-      ? [{ path, reason: notice(read, lineOf(source, read.at) + moved(read.at), read.verdict.why) }]
-      : [],
-  );
+  // Reads and inserted lines are both in source order, so one pass counts the lines above each.
+  const breaks = edits
+    .flatMap((one) => (one.text.startsWith('\n') ? [one.start] : []))
+    .sort((a, b) => a - b);
+  const lineOf = lineIndex(source);
+  const skipped: CodemodSkip[] = [];
+  let above = 0;
+  for (const read of reads) {
+    while (above < breaks.length && (breaks[above] ?? 0) < read.at) above += 1;
+    if ('why' in read.verdict) {
+      skipped.push({ path, reason: notice(read, lineOf(read.at) + above, read.verdict.why) });
+    }
+  }
   if (edits.length === 0) return { changed: [], skipped };
   await app.write(path, applyEdits(source, edits));
   return { changed: [path], skipped };
@@ -193,6 +204,7 @@ async function migrate(app: CodemodApp, path: string, width: number): Promise<Co
 export const codemod: Codemod = {
   id: 'all-bounded',
   since: '32.0.0',
+  shippedIn: '32.1.2',
   summary:
     'a returned, ordered db.<table>…all() with no bound gains .limit(50), the page it answered; every other unbounded .all() is listed with .inBatches / .limit',
   async run(app) {

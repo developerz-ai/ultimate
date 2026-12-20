@@ -50,7 +50,7 @@ slices:
   - file: 09-quality-ratchets.md
     tier: 0
     sweep: "4"
-    status: not_started
+    status: in_progress
     percent: 10
   - file: 10-docs.md
     tier: 0
@@ -82,6 +82,6 @@ slices:
     sweep: "6"
     status: not_started
     percent: 0
-evidence: ["#1765", "#1766", "#1782", "#1790", "#1791 (32.1.0)", "#1793", "#1794 (32.1.1)", "#1795", "#1792 (next: Bun 1.5 floor)", "#1796 (next sync)"]
-notes: "Owner ruling 2026-12-18: up to 10 agents per sweep (Opus + Fable mix), ~250 files per PR with the feature.md replacement review above 150. 2026-12-20: every downstream app on 32.1.x; the last three (two on the e2e fixes, one on the vendored provider) moved to 32.1.1 and deployed. Audited against the tree 2026-12-20: 06 and 07 mostly unbuilt in code, 09 barely started; the six promoted guards and the fx- rename are parked next rows. NATS_LEGACY_SUBJECTS=0 waits on the owner. No-fakes issues #1777-#1781 open."
+evidence: ["#1765", "#1766", "#1782", "#1790", "#1791 (32.1.0)", "#1793", "#1794 (32.1.1)", "#1795", "#1792 (next: Bun 1.5 floor)", "#1796 (next sync)", "#1797 (sweep 3)"]
+notes: "Owner ruling 2026-12-18: up to 10 agents per sweep (Opus + Fable mix), ~250 files per PR with the feature.md replacement review above 150. 2026-12-20: every downstream app on 32.1.x; the last three (two on the e2e fixes, one on the vendored provider) moved to 32.1.1 and deployed — each verified by its own deploy workflow succeeding on the merged commit (roll and prune, or verify-settled: every unit's roll tag exists) and its public URL answering 200; the merged commits are in each app's own PR, not named here. Audited against the tree 2026-12-20: 06 and 07 mostly unbuilt in code, 09 barely started; the six promoted guards and the fx- rename are parked next rows. NATS_LEGACY_SUBJECTS=0 waits on the owner. No-fakes issues #1777-#1781 open."
 last_updated: 2026-12-20

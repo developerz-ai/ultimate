@@ -119,6 +119,18 @@ describe('unit · x doctor superseded workarounds', () => {
     expect(await supersededFindings(root)).toEqual([]);
   });
 
+  // `bin/**/*` holds compiled helpers too: one with a NUL in its first bytes is a binary, skipped
+  // on that prefix, never loaded whole and handed to every matcher. The wrapper text inside it
+  // would otherwise be a hit, so a scan that read the file would say so here.
+  test('a compiled binary under bin/ is never scanned; a script beside it still is', async () => {
+    const wrapper = WORKAROUNDS['build-before-verify']?.text ?? '';
+    const root = await app({
+      'bin/server': `\u007fELF\u0002\u0001\u0001\u0000\u0000${'\u0000'.repeat(64)}\n${wrapper}`,
+      'bin/check': wrapper,
+    });
+    expect((await supersededFindings(root)).map((finding) => finding.at)).toEqual(['bin/check']);
+  });
+
   test('x doctor reports them beside the verdict, never in it', async () => {
     const token = WORKAROUNDS['token-unimplemented'];
     const root = await app({ [token?.path ?? '']: token?.text ?? '' });

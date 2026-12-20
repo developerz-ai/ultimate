@@ -1,8 +1,9 @@
-// major 32: Solid 2 has no `onMount`; `onSettled` runs once the first render settles, and keeps
-// a function its callback returns as the teardown. Renamed only where that is the same program:
-// every call an inline, synchronous block that returns nothing and calls no Solid primitive (one
-// would run unowned). Any other file is reported call by call and left whole, import included.
+// major 32: Solid 2 has no `onMount`; `onSettled` runs once the first render settles. Renamed only
+// where that is the same program: every call an inline, synchronous block that returns nothing and
+// calls no Solid primitive (by name, through the namespace or as `?.()`). Any other file, or one
+// importing onMount twice, is reported call by call and left whole.
 
+import { lineIndex } from '../ts-scan';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
 import { mergeResults } from './engine-edits';
 import {
@@ -12,6 +13,8 @@ import {
   children,
   field,
   identifier,
+  isCall,
+  memberName,
   parseSource,
   type TextEdit,
   walk,
@@ -55,10 +58,27 @@ interface Found {
   readonly callee?: AstNode;
 }
 
+/** The solid-js names a file binds: named imports, and `* as Solid` / default namespaces. */
+interface SolidNames {
+  readonly named: Set<string>;
+  readonly namespaces: Set<string>;
+}
+
+/** `onCleanup` or `Solid.onCleanup` when `call` (`?.()` too) calls a solid-js export. */
+function solidCallee(call: AstNode, solid: SolidNames): string | undefined {
+  const callee = child(call, 'callee');
+  const name = identifier(callee);
+  if (name !== undefined) return solid.named.has(name) ? name : undefined;
+  const space = identifier(child(callee, 'object'));
+  const member = memberName(callee);
+  if (space === undefined || member === undefined || !solid.namespaces.has(space)) return undefined;
+  return `${space}.${member}`;
+}
+
 /** Why one `onMount(cb)` cannot become `onSettled(cb)`, or undefined when it can. */
 function whyNot(
   call: AstNode,
-  solid: ReadonlySet<string>,
+  solid: SolidNames,
   parents: ReadonlyMap<AstNode, AstNode>,
 ): string | undefined {
   const args = children(call, 'arguments');
@@ -72,10 +92,7 @@ function whyNot(
   let primitive: string | undefined;
   let answers = false;
   walk(callback, ({ node }) => {
-    const name = identifier(child(node, 'callee'));
-    if (primitive === undefined && node.type === 'CallExpression' && solid.has(name ?? '')) {
-      primitive = name;
-    }
+    if (primitive === undefined && isCall(node)) primitive = solidCallee(node, solid);
     if (node.type !== 'ReturnStatement' || child(node, 'argument') === undefined) return;
     let fn = parents.get(node);
     while (fn !== undefined && !FUNCTIONS.has(fn.type)) fn = parents.get(fn);
@@ -106,8 +123,6 @@ function misorder(specifiers: readonly AstNode[], index: number): string | undef
   return undefined;
 }
 
-const lineOf = (source: string, at: number): number => source.slice(0, at).split('\n').length;
-
 async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   const source = await app.read(path);
   if (source === undefined || !source.includes(FROM)) return NOTHING;
@@ -118,25 +133,31 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
       skipped: [{ path, reason: `the file does not parse, so its onMount was not moved: ${HINT}` }],
     };
   }
+  const lineOf = lineIndex(source);
   const parents = new Map<AstNode, AstNode>();
-  const solid = new Set<string>();
-  let spec: { node: AstNode; specifiers: readonly AstNode[]; index: number } | undefined;
+  const solid: SolidNames = { named: new Set(), namespaces: new Set() };
+  const specs: { node: AstNode; specifiers: readonly AstNode[]; index: number }[] = [];
   walk(ast, ({ node, parent }) => {
     if (parent !== undefined) parents.set(node, parent);
     if (!valueImport(node)) return;
     const specifiers = children(node, 'specifiers');
     specifiers.forEach((one, index) => {
-      if (one.type !== 'ImportSpecifier' || field(one, 'importKind') === 'type') return;
       const local = identifier(child(one, 'local'));
-      if (local !== undefined) solid.add(local);
-      if (importedName(one) === FROM) spec = { node: one, specifiers, index };
+      if (one.type !== 'ImportSpecifier') {
+        if (local !== undefined) solid.namespaces.add(local);
+        return;
+      }
+      if (field(one, 'importKind') === 'type') return;
+      if (local !== undefined) solid.named.add(local);
+      if (importedName(one) === FROM) specs.push({ node: one, specifiers, index });
     });
   });
+  const [spec, ...again] = specs;
   if (spec === undefined) return NOTHING;
   const imported = child(spec.node, 'imported') as AstNode;
   const local = identifier(child(spec.node, 'local')) ?? FROM;
   const aliased = local !== FROM;
-  solid.delete(local);
+  solid.named.delete(local);
 
   const found: Found[] = [];
   let taken = false;
@@ -144,6 +165,13 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
     const name = identifier(node);
     const bound = key === 'local' && (parent?.type.startsWith('Import') ?? false);
     if (name === TO && !aliased && (bound || isReference(parent, key))) taken = true;
+    const space = identifier(child(node, 'object'));
+    if (memberName(node) === FROM && space !== undefined && solid.namespaces.has(space)) {
+      found.push({
+        at: node.start,
+        why: `it is reached through the solid-js namespace ${space}, which this rename does not follow`,
+      });
+    }
     if (name !== local || !isReference(parent, key)) return;
     if (parent?.type === 'CallExpression' && key === 'callee') {
       found.push({ at: parent.start, why: whyNot(parent, solid, parents), callee: node });
@@ -151,11 +179,15 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
   });
   const named = (at: number, why: string): CodemodSkip => ({
     path,
-    reason: `onMount at line ${lineOf(source, at)}, not moved (${why}): ${HINT}`,
+    reason: `onMount at line ${lineOf(at)}, not moved (${why}): ${HINT}`,
   });
-  const fileWhy = taken
-    ? `${TO} is already a name in this file`
-    : misorder(spec.specifiers, spec.index);
+  const locals = specs.map((one) => identifier(child(one.node, 'local')) ?? FROM);
+  const fileWhy =
+    again.length > 0
+      ? `${FROM} is imported more than once, as ${locals.join(', ')}`
+      : taken
+        ? `${TO} is already a name in this file`
+        : misorder(spec.specifiers, spec.index);
   if (fileWhy !== undefined) return { changed: [], skipped: [named(spec.node.start, fileWhy)] };
   const refused = found.filter((one) => one.why !== undefined);
   if (refused.length > 0) {
@@ -166,7 +198,7 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
           ? named(one.at, one.why ?? '')
           : {
               path,
-              reason: `onMount(…) at line ${lineOf(source, one.at)}, not moved (${one.why}): ${HINT}`,
+              reason: `onMount(…) at line ${lineOf(one.at)}, not moved (${one.why}): ${HINT}`,
             },
       );
     return { changed: [], skipped };
@@ -184,6 +216,7 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
 export const codemod: Codemod = {
   id: 'on-mount',
   since: '32.0.0',
+  shippedIn: '32.1.2',
   summary:
     "solid-js onMount becomes Solid 2's onSettled where every call is an inline block that returns nothing; the rest is listed",
   async run(app) {

@@ -29,15 +29,18 @@ the chart's own inputs, and applies nothing.** `As of 2026-12`
 
 ```bash
 x deploy --method kustomize --image ghcr.io/you/app:1.2.3 --emit docker/kustomize --namespace shop --json
-kubectl apply -k docker/kustomize/overlays/production
+kubectl delete job -n shop -l "app.kubernetes.io/instance=$RELEASE,app.kubernetes.io/component=migrate" --ignore-not-found \
+  && kubectl apply -k docker/kustomize/overlays/production
 ```
+
+`$RELEASE` is `--release` (default `app.config.ts`'s `name`); the command prints the exact line as `data.apply`.
 
 | Flag | Default | Does |
 |---|---|---|
 | `--image <ref>` | `ultimate-app:dev` | the image every role and the migrate Job run, checked as the helm path checks it |
-| `--emit <dir>` | `docker/kustomize` | where `base/` and `overlays/production/` are written, relative to the app root |
+| `--emit <dir>` | `docker/kustomize` | where `base/` and `overlays/production/` are written, relative to the app root. A symlink under it — a directory or a generated file linked elsewhere — is `X_SCAFFOLD_PATH_ESCAPE`, refused before any file is written. `--emit` on `compose` or `helm` is `X_CLI_BAD_FLAG` |
 | `--namespace <ns>` | none: the applier's context | set as `namespace:` in the overlay, and nowhere else |
-| `--release <name>` | `app.config.ts`'s `name` | the release name the objects are named and labelled by, as helm's |
+| `--release <name>` | `app.config.ts`'s `name` | the release name the objects are named and labelled by, as helm's. `app.kubernetes.io/version` is the tag cut to a label's 63 characters; the image keeps it whole |
 | `--dry-run` | off | lists the files, writes none |
 | `--timeout` | — | refused (`X_CLI_BAD_FLAG`): this method waits on nothing; the applier owns the wait |
 
@@ -57,12 +60,12 @@ What it writes. A file whose object list is empty is not written:
 | Rule | Detail |
 |---|---|
 | One set of facts | `docker/helm/values.yaml`, plus the exact `--set` pairs `x deploy --method helm` would pass: `app.config.ts`'s `drain` (grace periods, the worker retire) and `jobs.maxInFlight` (the worker HPA's target). An app with no `docker/helm` renders from the values `x new` would write. `scaffold-kustomize-parity.test.ts` holds the base equal to `helm template` object for object — and skips when no `helm` binary is on the PATH |
-| Re-emit, never edit | every file's header says `Re-run it rather than editing`: the next emit overwrites it. To move the image, re-emit with the new `--image`. **Never edit the tag in place, and never a kustomize `images:` override**: the migrate Job's name hashes the image (`<release>-migrate-<8 hex>`), so a tag moved under an unchanged name is an immutable-field refusal from the API server |
+| Re-emit, never edit | every file's header says `Re-run it rather than editing`: the next emit overwrites it. To move the image, re-emit with the new `--image`. **Never edit the tag in place, and never a kustomize `images:` override**: the migrate Job's name hashes the image (`<release>-migrate-<8 hex>`), so a tag moved under an unchanged name is an immutable-field refusal from the API server. The name never hashes `env` (a value there is not guessable from it), so an `env`-only change re-emits the same name over a changed pod: the apply line deletes the Job first; a GitOps controller needs `kubectl delete job <release>-migrate-<hash>` once, then a sync |
 | Your own overlay | anything the chart does not express (a sync-wave annotation, a patch) goes in an overlay you own beside `overlays/production`: an emit writes only the files above |
 | Kubernetes 1.30+ | web and sync carry `lifecycle.preStop.sleep` unconditionally, a field older API servers lack; the chart keeps a `semverCompare` the tree cannot |
 | Helm-only | `ServiceMonitor`, `PrometheusRule` and the Grafana dashboard `ConfigMap`. Add scrape config and alerts yourself: [`03-observability.md`](./03-observability.md). A template you add to your own chart is not projected either: the objects are the scaffolded chart's |
 | Not written | the Secret each role reads (`existingSecret`): its keys are `x env --contract --role <role> --json` ([`07-deploy-contract.md`](./07-deploy-contract.md#what-each-role-reads)) |
-| Migrations | the Job carries no helm or Argo CD hook: it is an ordinary object, and the roles wait unready on the schema stamp it leaves ([below](#migrations)) |
+| Migrations | the Job carries no helm or Argo CD hook: it is an ordinary object, and the roles wait unready on the schema stamp it leaves ([below](#migrations)). **Every apply runs it afresh**, a rollback included: the name hashes the image, so re-emitting an older image names that release's Job again, and a completed one still in the cluster would be left as it is — the older build's ledger check (`X_MIGRATION_ROLLBACK_DESTRUCTIVE`) never run. So `data.apply` deletes the release's migrate Job (`-l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=migrate`) before `kubectl apply -k`, as every `helm upgrade` reruns its hook. A GitOps controller gets the same from `prune: true`: the older Job left the tree a release ago, so it was pruned and the rollback creates it |
 
 Check the probes before applying: `x deploy verify --manifests docker/kustomize --json`
 ([below](#check-the-probes-before-you-apply)).
@@ -99,12 +102,16 @@ a warning rather than an error so a deploy already carrying one stays green unti
 | A probe that | Is reported because |
 |---|---|
 | names a port no `ports[].name` declares | it never answers |
-| targets a port the container's `ROLE` does not listen on | web and sync listen on `PORT` (`http`; sync is `PORT + 1`) and `METRICS_PORT` (`metrics`, default 9090); every other role on `metrics` only |
+| targets a port the container's `ROLE` does not listen on | web and sync listen on `PORT` (`http`, default 3000; sync is `PORT + 1`) and `METRICS_PORT` (`metrics`, default 9090); every other role on `metrics` only. No `ROLE` is `web`, and a blank value is unset, as the boot reads them |
 | reads a path that port does not serve | `http` serves `/healthz` and `/readyz`; `metrics` serves those and `/metrics` |
-| uses `/metrics` for liveness or readiness | it answers 200 while a loop is wedged and while the role drains. A startup probe on it is fine |
+| uses `/metrics` for liveness or readiness | it answers 200 while a loop is wedged and while the role drains, so it measures neither: reported though the listener is there. A startup probe on it is fine |
 
-A directory is walked for `*.yaml` / `*.yml`. A file holding `{{` is a chart template and is
-skipped unread: render the chart first, `helm template <release> docker/helm > rendered.yaml`, then
+A `ROLE`, `PORT` or `METRICS_PORT` the manifest does not state — a `valueFrom`, or no `env` entry
+beside an `envFrom` that may carry it — leaves the port and path rows ungraded rather than judged
+against a guess; the named-port and `/metrics` rows still apply. A `kind: List` (or `<Kind>List`) is
+opened and its items checked. A directory is walked for `*.yaml` / `*.yml`. A file whose `{{` the
+YAML parse does not keep as quoted data — template syntax — is a chart template and is skipped (a
+rendered manifest with `{{` in an annotation is checked): render the chart first, `helm template <release> docker/helm > rendered.yaml`, then
 `x deploy verify --manifests rendered.yaml --json`. With `--url` beside it, the warnings ride on the
 live verdict ([Did the roll land](#did-the-roll-land)); alone, nothing is sampled. The relative path
 resolves against the app root.
@@ -248,13 +255,20 @@ applier, `As of 31.29.0`:
 **`helm rollback` runs the OLDER build's migrate first** (`pre-rollback`): it applies nothing, and
 refuses a ledger a newer build left destructive rows in (`X_MIGRATION_ROLLBACK_DESTRUCTIVE`), so
 the rollback fails before any role is rolled back onto a schema it cannot read. Only for a
-revision rendered by a 31.29+ chart: the hooks that run are the target revision's own. Argo CD and a
-hook-blind applier get the same check from the Sync hook / the new Job the older render names.
+revision rendered by a 31.29+ chart: the hooks that run are the target revision's own. Argo CD gets
+the same check from the Sync hook, which runs on every sync. A hook-blind applier gets it only from a
+Job that is created: the older render names the older release's Job again, and one still in the
+cluster is left as it is, its migrate never rerun. So delete the release's migrate Job before the
+apply — `kubectl delete job -l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=migrate --ignore-not-found`,
+the first half of `x deploy --method kustomize`'s `data.apply` — or let a GitOps `prune: true`
+remove it a release earlier.
 
 A successful Job is deleted (`hook-succeeded`, which Argo honours too); a failed one stays for
 `kubectl logs job/<name>` until `migrate.ttlSecondsAfterFinished` (default `86400`, a day) collects
 it — the one cleanup an applier that ignores hooks gets. A retry of the same image replaces it
-sooner; a new image's Job has another name and never does. The name hashes the image, the
+sooner; a new image's Job has another name and never does. The emitted kustomize tree's Job has no
+TTL: a GitOps self-heal recreates a collected Job and migrates again on every cycle, so a finished
+one stays until the next release prunes it or the apply line deletes it. The name hashes the image, the
 `migrate` block and the chart version, never `env` (a value there is not guessable from the name):
 under an applier that ignores hooks an `env` change alone is refused as an immutable-field change
 until the Job is deleted. An app upgraded from a chart before
@@ -397,7 +411,7 @@ This repo's `docker/helm/` sets all of this. The chart `x new` writes sets the s
 | `seccompProfile` | `RuntimeDefault` | — |
 | `terminationGracePeriodSeconds` | derived per role: `45` web/sync, `35` scheduler/replicator, `3635` worker: its `35` plus `roles.worker.retireSeconds` | preStop (5s, web/sync on 1.30+) + the readiness grace (`drain.readinessGraceSeconds`, web/sync only) + the worker's retire (`roles.worker.retireSeconds`, worker only) + the drain budget (`drain.deadlineSeconds` for every role but the worker; the worker's is `drain.workerDeadlineSeconds` when > 0, else `drain.deadlineSeconds`) + `drain.teardownMarginSeconds` (10s). Never set it by hand: `x deploy --method helm` passes those chart values from the app's own `drain` config (`deadlineMs` — every role's drain budget, web included, since 25.0.0 deleted `configureHttp`'s `drainTimeoutMs`; `workerDeadlineMs` — `ROLE=worker`'s in its place, up to a day, since 26.0.0; and `readinessGraceMs`, in seconds), so a raised budget raises its roles' grace with it. The `container` CI job refuses a value below 35 |
 | `minReadySeconds` | `10` | a new pod must stay Ready this long before the rollout counts it and terminates an old one, so a role that passes its first probe and crashes seconds later never replaces a working pod. `maxUnavailable: 0`, `maxSurge: 1` on every rolling role |
-| `roles.worker.retireSeconds` | `3600` — on (`As of 30.0.0`), `0` off | the worker's retire, set by `x deploy --method helm` from `drain.workerRetireMs`. Above 0, the worker gets a `preStop` that sends PID 1 SIGUSR2 and waits for it to exit, for at most those seconds: it claims nothing more, finishes every held job however long it runs, aborts nothing, logs `jobs.worker.retiring` / `jobs.worker.retired`, drains and exits 0 (`packages/cli/src/serve-retire.ts`). The value is the longest a held job may run before the SIGTERM and its drain; the seconds are added to the worker's grace period, which the kubelet counts the `preStop` against. Both charts, this repo's and the one `x new` writes, and the emitted kustomize tree, as an inline `bun -e` loop ([Deployment](../../wiki/Deployment.md#retiring-a-worker-before-sigterm)). For a hand-written manifest or another orchestrator the same preStop is `x retire --wait` ([`07-deploy-contract.md`](./07-deploy-contract.md#retiring-a-worker-from-any-orchestrator)) |
+| `roles.worker.retireSeconds` | `3600` — on (`As of 30.0.0`), `0` off | the worker's retire, set by `x deploy --method helm` from `drain.workerRetireMs`. Above 0, the worker gets a `preStop` that sends PID 1 SIGUSR2 and waits for it to exit, for at most those seconds: it claims nothing more, aborts nothing, logs `jobs.worker.retiring` / `jobs.worker.retired`, and exits 0 once its held jobs finish (`packages/cli/src/serve-retire.ts`). Bounded, not unconditional: a job still running when `retireSeconds` end gets the SIGTERM, and what outlasts the drain budget after it is cut (exit 70) — so a held job finishes only if it ends within `retireSeconds` plus the drain budget. The value is the longest a held job may run before the SIGTERM and its drain; the seconds are added to the worker's grace period, which the kubelet counts the `preStop` against. Both charts, this repo's and the one `x new` writes, and the emitted kustomize tree, as an inline `bun -e` loop ([Deployment](../../wiki/Deployment.md#retiring-a-worker-before-sigterm)). For a hand-written manifest or another orchestrator the same preStop is `x retire --wait` ([`07-deploy-contract.md`](./07-deploy-contract.md#retiring-a-worker-from-any-orchestrator)) |
 | `lifecycle.preStop.sleep` | `5`s, on Kubernetes 1.30+ only | holds SIGTERM while endpoints converge. The chart's floor is 1.27 and the field does not exist below 1.30, so it renders only where the API server knows it; below that the framework's readiness grace covers the same race |
 | `startupProbe` | 30 × 5s | sized for an image with **no prebuilt store**, where a `web` pod runs Babel over every island and Sass over every stylesheet before its HTTP listener opens (4.2–4.8 s and 8–9 CPU-seconds on the demo app, `As of 2026-10-01`) — a liveness probe counting from container start restarts a pod that is merely booting. An image built from the scaffolded Dockerfile carries the store (`RUN … build --target prebuilt`) and is ready in 1.6–1.7 s; one that does not logs `X_IMAGE_NOT_PREBUILT` on every boot. The metrics listener opens first on every role, and the background roles build nothing either way |
 | `ULTIMATE_CURSOR_SECRET` | in the release's Secret | a boot outside `development`/`test` on the development cursor key the framework ships is refused (`X_CURSOR_SECRET_DEV`) |

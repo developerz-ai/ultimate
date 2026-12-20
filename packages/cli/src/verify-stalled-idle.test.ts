@@ -8,11 +8,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { realPerformanceNow } from '@ultimat3/testing';
 import { exec } from './exec';
+import type { StepActivity } from './verify-deadline';
 import { guardStep } from './verify-deadline';
 import { VERIFY_FLOOR_FILE } from './verify-floor';
 import { runVerify } from './verify-run';
-import { cpuSince, parseProcStat, parsePsTime, treeCpu } from './verify-stalled-cpu';
 import { raceIdle, stalledOutcome } from './verify-stalled-idle';
 import type { StepOutcome, VerifyStep } from './verify-step';
 import { DEFAULT_IDLE_TIMEOUT_MS, stepIdleMs } from './verify-step-deadline';
@@ -36,28 +37,38 @@ const BUSY = 'const end = Date.now() + 1_500; while (Date.now() < end) {}';
 
 const IDLE_MS = 600;
 
+/** A real stall is reported only where the platform reads a child's CPU: never on Windows. */
+const cpuRead = test.skipIf(process.platform === 'win32');
+
 describe('raceIdle, on real children', () => {
-  test('a child that goes quiet is stopped as stalled, its last line named, nothing left', async () => {
-    const guard = guardStep(exec, `idle-quiet-${crypto.randomUUID().slice(0, 8)}`);
-    const started = performance.now();
-    const raced = await raceIdle(guard.runner(bun(QUIET), { cwd: process.cwd() }), guard, IDLE_MS);
-    expect(raced.stalled).toBe(true);
-    // Within the limit and a few ticks, never the child's 20 s.
-    expect(performance.now() - started).toBeLessThan(10_000);
-    if (!raced.stalled) return;
-    expect(raced.stall.lastLine).toBe('waiting on the socket');
-    const pids = guard.activity().pids;
-    const outcome = await stalledOutcome('unit', raced.stall, guard, 'x verify');
-    expect(outcome.ok).toBe(false);
-    const [finding] = outcome.findings;
-    expect(finding?.code).toBe('X_VERIFY_STEP_STALLED');
-    expect(finding?.cause).toContain('step "unit"');
-    expect(finding?.cause).toContain('"waiting on the socket"');
-    expect(finding?.fix).toContain('x verify --only unit --json');
-    expect(finding?.fix).toContain('"idleTimeoutMs": { "unit": <milliseconds> }');
-    expect(pids.length).toBe(1);
-    for (const pid of pids) expect(alive(pid)).toBe(false);
-  });
+  cpuRead(
+    'a child that goes quiet is stopped as stalled, its last line named, nothing left',
+    async () => {
+      const guard = guardStep(exec, `idle-quiet-${crypto.randomUUID().slice(0, 8)}`);
+      const started = performance.now();
+      const raced = await raceIdle(
+        guard.runner(bun(QUIET), { cwd: process.cwd() }),
+        guard,
+        IDLE_MS,
+      );
+      expect(raced.stalled).toBe(true);
+      // Within the limit and a few ticks, never the child's 20 s.
+      expect(performance.now() - started).toBeLessThan(10_000);
+      if (!raced.stalled) return;
+      expect(raced.stall.lastLine).toBe('waiting on the socket');
+      const pids = guard.activity().pids;
+      const outcome = await stalledOutcome('unit', raced.stall, guard, 'x verify');
+      expect(outcome.ok).toBe(false);
+      const [finding] = outcome.findings;
+      expect(finding?.code).toBe('X_VERIFY_STEP_STALLED');
+      expect(finding?.cause).toContain('step "unit"');
+      expect(finding?.cause).toContain('"waiting on the socket"');
+      expect(finding?.fix).toContain('x verify --only unit --json');
+      expect(finding?.fix).toContain('"idleTimeoutMs": { "unit": <milliseconds> }');
+      expect(pids.length).toBe(1);
+      for (const pid of pids) expect(alive(pid)).toBe(false);
+    },
+  );
 
   test('a child that keeps printing past the limit is not stopped', async () => {
     const guard = guardStep(exec, `idle-chatty-${crypto.randomUUID().slice(0, 8)}`);
@@ -84,65 +95,97 @@ describe('raceIdle, on real children', () => {
   });
 });
 
-describe('the gate, end to end', () => {
-  test('x.verify.json’s idleTimeoutMs stops a quiet step by name, under its deadline', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'x-idle-'));
-    try {
-      await Bun.write(
-        join(root, VERIFY_FLOOR_FILE),
-        JSON.stringify({ steps: [], idleTimeoutMs: { unit: IDLE_MS } }),
-      );
-      const quiet: VerifyStep = {
-        name: 'unit',
-        summary: 'waits on a child that went quiet',
-        run: async (ctx): Promise<StepOutcome> => {
-          const ran = await ctx.runner(bun(QUIET), { cwd: root });
-          return { ok: ran.ok, findings: [] };
+describe('raceIdle, judged on what is true after the CPU read', () => {
+  test('a child that prints while the CPU is being read is not stalled on the older snapshot', async () => {
+    // real-clock: the same clock raceIdle reads.
+    const start = realPerformanceNow();
+    let lastAt = start;
+    const guard = {
+      activity: (): StepActivity => ({ lastAt, pids: [], inFlight: 1, tail: 'tick' }),
+    };
+    const raced = await raceIdle(
+      // real-clock: raceIdle measures silence on realPerformanceNow, which no fake timer moves.
+      Bun.sleep(600).then(() => 'done'),
+      guard,
+      100,
+      {
+        waited: () => 0,
+        // Silent until the limit has passed, then it prints DURING every read: the read that would
+        // stop it is the one a line landed in.
+        readCpu: async () => {
+          if (realPerformanceNow() - start >= 100) lastAt = realPerformanceNow();
+          return new Map();
         },
-      };
-      const result = await runVerify([quiet], { root, runner: exec });
-      const step = result.steps?.[0];
-      expect(step?.ok).toBe(false);
-      expect(step?.findings.map((finding) => finding.code)).toEqual(['X_VERIFY_STEP_STALLED']);
-      expect(step?.durationMs ?? Infinity).toBeLessThan(10_000);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }, 20_000);
+      },
+    );
+    expect(raced).toEqual({ stalled: false, value: 'done' });
+  });
+
+  test('an aborted watch stops reading the process table, though its work never settles', async () => {
+    let reads = 0;
+    const controller = new AbortController();
+    const guard = {
+      activity: (): StepActivity => ({
+        lastAt: realPerformanceNow(),
+        pids: [],
+        inFlight: 1,
+        tail: '',
+      }),
+    };
+    void raceIdle(new Promise<never>(() => undefined), guard, 100, {
+      waited: () => 0,
+      signal: controller.signal,
+      readCpu: async () => {
+        reads += 1;
+        return new Map();
+      },
+    });
+    // real-clock: the watch ticks on real timers against realPerformanceNow; it must have read.
+    await Bun.sleep(120);
+    expect(reads).toBeGreaterThan(0);
+    controller.abort();
+    const at = reads;
+    // real-clock: two of its ticks, on the clock it reads, with nothing read in them.
+    await Bun.sleep(200);
+    expect(reads).toBe(at);
+  });
 });
 
-describe('the idle limit as a number, and the CPU it reads', () => {
+describe('the gate, end to end', () => {
+  cpuRead(
+    'x.verify.json’s idleTimeoutMs stops a quiet step by name, under its deadline',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'x-idle-'));
+      try {
+        await Bun.write(
+          join(root, VERIFY_FLOOR_FILE),
+          JSON.stringify({ steps: [], idleTimeoutMs: { unit: IDLE_MS } }),
+        );
+        const quiet: VerifyStep = {
+          name: 'unit',
+          summary: 'waits on a child that went quiet',
+          run: async (ctx): Promise<StepOutcome> => {
+            const ran = await ctx.runner(bun(QUIET), { cwd: root });
+            return { ok: ran.ok, findings: [] };
+          },
+        };
+        const result = await runVerify([quiet], { root, runner: exec });
+        const step = result.steps?.[0];
+        expect(step?.ok).toBe(false);
+        expect(step?.findings.map((finding) => finding.code)).toEqual(['X_VERIFY_STEP_STALLED']);
+        expect(step?.durationMs ?? Infinity).toBeLessThan(10_000);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    20_000,
+  );
+});
+
+describe('the idle limit as a number', () => {
   test('x.verify.json names a step’s limit; every other step keeps the default', () => {
     expect(stepIdleMs('unit', { unit: 5_000 })).toBe(5_000);
     expect(stepIdleMs('live', { unit: 5_000 })).toBe(DEFAULT_IDLE_TIMEOUT_MS);
     expect(stepIdleMs('unit', undefined)).toBe(120_000);
-  });
-
-  test('procfs stat is read past the last parenthesis of comm', () => {
-    const stat = '42 (a) b) c) S 7 42 42 0 -1 4194560 100 0 0 0 250 30 0 0 20 0 1 0 1 1 1';
-    expect(parseProcStat(stat)).toEqual({ parent: 7, cpuMs: 2_800 });
-    expect(parseProcStat('garbage')).toBeUndefined();
-  });
-
-  test('ps time is read in every shape GNU and BSD print', () => {
-    expect(parsePsTime('00:00:03')).toBe(3_000);
-    expect(parsePsTime('1:01.50')).toBe(61_500);
-    expect(parsePsTime('1-00:00:00')).toBe(86_400_000);
-    expect(parsePsTime('x')).toBeUndefined();
-  });
-
-  test('a tree is its roots and every descendant; a new process counts whole', () => {
-    const table = new Map([
-      [1, { parent: 0, cpuMs: 900 }],
-      [10, { parent: 1, cpuMs: 5 }],
-      [11, { parent: 10, cpuMs: 7 }],
-      [12, { parent: 1, cpuMs: 100 }],
-    ]);
-    const tree = treeCpu([10], table);
-    expect([...tree]).toEqual([
-      [10, 5],
-      [11, 7],
-    ]);
-    expect(cpuSince(new Map([[10, 2]]), tree)).toBe(10);
   });
 });

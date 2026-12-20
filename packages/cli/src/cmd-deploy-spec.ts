@@ -7,7 +7,7 @@ export const deploySpec: CommandSpec = {
   name: 'deploy',
   summary: 'run the container deploy plan: migrate first, then the serving roles',
   usage:
-    'x deploy --image repo/app:tag [--method compose|helm|kustomize] [--emit dir] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json] | x deploy verify --url <origin> [--manifests <path>] [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json]',
+    'x deploy --image repo/app:tag [--method compose|helm|kustomize] [--emit dir] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json] | x deploy verify --url <origin> [--manifests <path>] [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json] | x deploy verify --manifests <path> [--json]',
   requiresApp: true,
   // `up` is the parser's name for the bare form, so `x deploy --image …` stays the deploy. The usage
   // and every doc keep that one spelling.

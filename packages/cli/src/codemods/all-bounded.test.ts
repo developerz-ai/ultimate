@@ -19,6 +19,9 @@ const notice = (read: string, line: number, why: string): string =>
 const UNORDERED = 'it names no .orderBy(), so it reads as every row rather than one page';
 const UNRETURNED = 'its rows are not what a named function answers';
 
+/** The import every framework read hangs off: the app's db package. */
+const IMPORT = "import { db } from '@shop/db';\n";
+
 const run = async (files: Record<string, string>) => {
   const app = memoryCodemodApp({ 'biome.json': BIOME, ...files });
   return { app, result: await codemod.run(app) };
@@ -32,13 +35,17 @@ describe('unit · codemod all-bounded', () => {
 
   test('the frozen 31.x reads: the returned ordered list gains .limit(50), the rest are reported', async () => {
     const { app, result } = await run({
-      [REPO]: FROZEN_UNBOUNDED_LIST,
+      [REPO]: IMPORT + FROZEN_UNBOUNDED_LIST,
       'apps/web/app/posts/slugs.ts': FROZEN_WALKED_READS,
       'apps/web/app/friends/repo.ts': FROZEN_BOUNDED_READS,
     });
     expect(result.changed).toEqual([REPO]);
     expect(app.files[REPO]).toBe(
-      FROZEN_UNBOUNDED_LIST.replace("    .orderBy('id')\n", "    .orderBy('id')\n    .limit(50)\n"),
+      IMPORT +
+        FROZEN_UNBOUNDED_LIST.replace(
+          "    .orderBy('id')\n",
+          "    .orderBy('id')\n    .limit(50)\n",
+        ),
     );
     expect(app.files['apps/web/app/posts/slugs.ts']).toBe(FROZEN_WALKED_READS);
     expect(app.files['apps/web/app/friends/repo.ts']).toBe(FROZEN_BOUNDED_READS);
@@ -56,12 +63,12 @@ describe('unit · codemod all-bounded', () => {
 
   test('a read reported below an inserted bound names its line in the file as written back', async () => {
     const { app, result } = await run({
-      [REPO]: `${FROZEN_UNBOUNDED_LIST}\n${FROZEN_WALKED_READS}`,
+      [REPO]: `${IMPORT}${FROZEN_UNBOUNDED_LIST}\n${FROZEN_WALKED_READS}`,
     });
     expect(result.changed).toEqual([REPO]);
     const lines = (app.files[REPO] ?? '').split('\n');
     const reported = result.skipped.map((skip) => Number(/at line (\d+)/.exec(skip.reason)?.[1]));
-    expect(reported).toEqual([10, 15, 18]);
+    expect(reported).toEqual([11, 16, 19]);
     expect(reported.map((line) => lines[line - 1]?.includes('db.posts'))).toEqual([
       true,
       true,
@@ -70,35 +77,50 @@ describe('unit · codemod all-bounded', () => {
     expect((await codemod.run(app)).skipped).toEqual(result.skipped);
   });
 
-  test('a one-line page read, a tx and a ctx.db read are bounded in place', async () => {
+  test('a one-line page read and a transaction tx read are bounded in place', async () => {
     const source = [
+      IMPORT.trimEnd(),
       "export const list = () => db.posts.orderBy('id').all();",
-      'export async function thread(postId: PostId) {',
-      "  return await tx.comments.where({ postId }).orderBy('createdAt')?.all();",
-      '}',
+      'export const thread = (postId: PostId) =>',
+      '  db.transaction(async (tx) => {',
+      "    const page = () => tx.comments.where({ postId }).orderBy('createdAt')?.all();",
+      '    return page();',
+      '  });',
+      '',
+    ].join('\n');
+    const { app, result } = await run({ [REPO]: source });
+    expect(result).toEqual({ changed: [REPO], skipped: [] });
+    expect(app.files[REPO]).toBe(
+      source
+        .replace(".orderBy('id').all()", ".orderBy('id').limit(50).all()")
+        .replace(".orderBy('createdAt')?.all()", ".orderBy('createdAt').limit(50)?.all()"),
+    );
+  });
+
+  test('a receiver not resolved to the framework handle is reported, never bounded', async () => {
+    const RECEIVER =
+      'its db/tx is not one this file imports from its db package or takes from a .transaction() callback, so it may be a client of the app’s own';
+    const source = [
+      IMPORT.trimEnd(),
+      "export const search = (db: SearchDb) => db.posts.orderBy('id').all();",
+      "export const loose = () => tx.posts.orderBy('id').all();",
       'export function tags() {',
       "  return ctx.db.tags.orderBy('name').all();",
       '}',
       '',
     ].join('\n');
     const { app, result } = await run({ [REPO]: source });
-    expect(result).toEqual({ changed: [REPO], skipped: [] });
-    expect(app.files[REPO]).toBe(
-      [
-        "export const list = () => db.posts.orderBy('id').limit(50).all();",
-        'export async function thread(postId: PostId) {',
-        "  return await tx.comments.where({ postId }).orderBy('createdAt').limit(50)?.all();",
-        '}',
-        'export function tags() {',
-        "  return ctx.db.tags.orderBy('name').limit(50).all();",
-        '}',
-        '',
-      ].join('\n'),
-    );
+    expect(app.files[REPO]).toBe(source);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      notice('db.posts', 2, RECEIVER),
+      notice('tx.posts', 3, RECEIVER),
+      notice('db.tags', 5, RECEIVER),
+    ]);
   });
 
   test('each page read it cannot bound safely is reported with why, and left as written', async () => {
     const source = [
+      IMPORT.trimEnd(),
       `export const wide = () => db.posts.where({ title: '${'x'.repeat(20)}' }).orderBy('id').all();`,
       "export const ranked = () => db.posts.orderBy('id').preload('author', { where: (r) => r }).all();",
       "export const noted = () => db.posts.orderBy('id') /* newest */.all();",
@@ -107,13 +129,13 @@ describe('unit · codemod all-bounded', () => {
     const { app, result } = await run({ [REPO]: source });
     expect(app.files[REPO]).toBe(source);
     expect(result.skipped.map((skip) => skip.reason)).toEqual([
-      notice('db.posts', 1, 'bounded, it would pass the formatter’s 100 columns'),
+      notice('db.posts', 2, 'bounded, it would pass the formatter’s 100 columns'),
       notice(
         'db.posts',
-        2,
+        3,
         'a function argument in it is laid out by the formatter, not this edit',
       ),
-      notice('db.posts', 3, 'a comment sits inside it'),
+      notice('db.posts', 4, 'a comment sits inside it'),
     ]);
   });
 

@@ -367,7 +367,13 @@ async function runStep(
     }),
   );
   const idleMs = stepIdleMs(step.name, floor?.idleTimeoutMs);
-  const raced = await raceDeadline(raceIdle(work, guard, idleMs), deadline.ms);
+  // The deadline can win over work that never settles, and then nothing awaits the idle watch:
+  // ended here, or it reads the process table every tick for the rest of a long-lived verifier.
+  const idle = new AbortController();
+  const raced = await raceDeadline(
+    raceIdle(work, guard, idleMs, { signal: idle.signal }),
+    deadline.ms,
+  ).finally(() => idle.abort());
   const outcome: StepOutcome = raced.timedOut
     ? await expired(step.name, deadline, guard, command)
     : raced.value.stalled

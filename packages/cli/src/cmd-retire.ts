@@ -4,6 +4,7 @@
 
 import {
   assert,
+  renderFixShellArg,
   renderThrowable,
   stringField,
   UltimateError,
@@ -11,6 +12,8 @@ import {
 } from '@ultimat3/core';
 import { realPerformanceNow } from '@ultimat3/testing';
 import { parseDuration } from '@ultimat3/time';
+import type { ProcFacts } from './cmd-retire-proc';
+import { readProcFacts } from './cmd-retire-proc';
 import { retireSpec } from './cmd-retire-spec';
 import type { CliCommand, CommandContext } from './command';
 import { isProcessAlive } from './dev-lock';
@@ -30,13 +33,18 @@ const POLL_MS = 1_000;
  */
 const RESEND_MS = 5_000;
 
-/** The OS refused the signal: another user's pid (EPERM), or a platform with no SIGUSR2. */
+/**
+ * The signal was not sent: the OS refused it (another user's pid, EPERM; a platform with no
+ * SIGUSR2), or the pid has not armed its retire, where the signal would kill it — `fix` says which.
+ */
 export class RetireSignalRefusedError extends UltimateError {
-  constructor(input: { readonly pid: number; readonly reason: string }) {
+  constructor(input: { readonly pid: number; readonly reason: string; readonly fix?: string }) {
     super({
       code: 'X_RETIRE_SIGNAL_REFUSED',
       cause: `x retire could not send ${RETIRE_SIGNAL} to pid ${String(input.pid)}: ${input.reason}, so nothing was retired and the SIGTERM that follows cuts held jobs off at the drain budget`,
-      fix: `ps -o user= -p ${String(input.pid)}   # then run the preStop as that user: x retire --wait --pid ${String(input.pid)} --json`,
+      fix:
+        input.fix ??
+        `ps -o user= -p ${String(input.pid)}   # then run the preStop as that user: x retire --wait --pid ${String(input.pid)} --json`,
       meta: { pid: input.pid },
     });
   }
@@ -48,7 +56,7 @@ export class RetireTimeoutError extends UltimateError {
     super({
       code: 'X_RETIRE_TIMEOUT',
       cause: `x retire sent ${RETIRE_SIGNAL} to pid ${String(input.pid)} ${String(input.sent)} time(s) and it was still running ${String(input.waitedMs)}ms later, so the SIGTERM that follows cuts its held jobs off at the drain budget — a job longer than the retire bound, or a process that never armed the retire`,
-      fix: 'x jobs list --json   # the job still running names the bound it needs: raise drain.workerRetireMs in app.config.ts, then x deploy --method helm --json',
+      fix: 'x jobs list --json   # the job still running names the bound it needs: raise drain.workerRetireMs in app.config.ts, then x deploy --method helm --json; a hand-written preStop raises its own x retire --wait --timeout to the same bound',
       meta: { pid: input.pid, waitedMs: input.waitedMs, sent: input.sent },
     });
   }
@@ -64,6 +72,8 @@ export interface RetireInput {
   readonly resendMs?: number;
   readonly kill?: (pid: number) => void;
   readonly alive?: (pid: number) => boolean;
+  /** Who the pid is and whether it has armed the retire; `undefined` (no procfs) trusts the pid. */
+  readonly identity?: (pid: number) => Promise<ProcFacts | undefined>;
 }
 
 export interface RetireResult {
@@ -95,6 +105,12 @@ function send(pid: number, kill: (pid: number) => void): boolean {
  * Send the retire, then — with `wait` — poll until the pid is gone, re-sending every `resendMs`.
  * "Retired" is observable only as "the pid is gone": the serving process exits once its retire
  * drains (`serve-retire.ts`), and a preStop has no other channel back.
+ *
+ * Where procfs answers (`cmd-retire-proc.ts`), two facts bind every signal. The process must have
+ * ARMED the retire: unarmed, a non-init pid's default action for SIGUSR2 is to die, which a wait
+ * would report as a retire — so the signal waits for the listener, and without `--wait` is refused.
+ * And it must be the SAME process: a pid whose start time changed was recycled, so the original is
+ * gone (retired) and the newcomer is never signalled. With no procfs the pid alone is the identity.
  */
 export async function retireProcess(input: RetireInput): Promise<RetireResult> {
   if ((input.platform ?? process.platform) === 'win32') {
@@ -105,6 +121,7 @@ export async function retireProcess(input: RetireInput): Promise<RetireResult> {
   }
   const kill = input.kill ?? ((pid: number) => process.kill(pid, RETIRE_SIGNAL));
   const alive = input.alive ?? isProcessAlive;
+  const identity = input.identity ?? readProcFacts;
   const pollMs = input.pollMs ?? POLL_MS;
   const resendMs = input.resendMs ?? RESEND_MS;
   // A NaN interval is a timer that fires at once, forever: a busy loop, not a wait.
@@ -113,25 +130,45 @@ export async function retireProcess(input: RetireInput): Promise<RetireResult> {
     `x retire polls every ${String(pollMs)} ms and re-sends every ${String(resendMs)} ms, which bounds no wait`,
     'pass finite pollMs and resendMs to retireProcess(...), or omit them for the defaults',
   );
+  const { pid } = input;
   const started = realPerformanceNow();
   const waited = (): number => Math.round(realPerformanceNow() - started);
-  if (!send(input.pid, kill)) {
-    return { pid: input.pid, signalled: false, retired: true, waitedMs: 0, sent: 0 };
-  }
-  let sent = 1;
-  if (!input.wait) return { pid: input.pid, signalled: true, retired: false, waitedMs: 0, sent };
+  const origin = await identity(pid);
+  /** The original process, still running, and whether it has armed the retire yet. */
+  const state = async (): Promise<'gone' | 'unarmed' | 'armed'> => {
+    if (!alive(pid)) return 'gone';
+    if (origin === undefined) return 'armed';
+    const now = await identity(pid);
+    if (now === undefined || now.start !== origin.start) return 'gone';
+    return now.armed ? 'armed' : 'unarmed';
+  };
+  let sent = 0;
   let lastSend = 0;
-  while (alive(input.pid)) {
-    if (waited() >= input.timeoutMs) {
-      throw new RetireTimeoutError({ pid: input.pid, waitedMs: waited(), sent });
-    }
+  if (origin === undefined || origin.armed) {
+    if (!send(pid, kill)) return { pid, signalled: false, retired: true, waitedMs: 0, sent: 0 };
+    sent = 1;
+  } else if (!input.wait) {
+    throw new RetireSignalRefusedError({
+      pid,
+      reason: `it has not armed its ${RETIRE_SIGNAL} listener (still booting, or no Ultimate serving process), and the signal would kill it`,
+      fix: `x retire --wait --pid ${renderFixShellArg(String(pid), '<pid>')} --json   # signals once the listener is armed`,
+    });
+  }
+  if (!input.wait) return { pid, signalled: true, retired: false, waitedMs: 0, sent };
+  let current = await state();
+  while (current !== 'gone') {
+    if (waited() >= input.timeoutMs)
+      throw new RetireTimeoutError({ pid, waitedMs: waited(), sent });
     await Bun.sleep(Math.min(pollMs, Math.max(1, input.timeoutMs - waited())));
-    if (waited() - lastSend >= resendMs && alive(input.pid)) {
+    current = await state();
+    // Past the bound the loop's head reports it: a send now would land after the verdict.
+    if (current !== 'armed' || waited() >= input.timeoutMs) continue;
+    if (sent === 0 || waited() - lastSend >= resendMs) {
       lastSend = waited();
-      if (send(input.pid, kill)) sent += 1;
+      if (send(pid, kill)) sent += 1;
     }
   }
-  return { pid: input.pid, signalled: true, retired: true, waitedMs: waited(), sent };
+  return { pid, signalled: sent > 0, retired: true, waitedMs: waited(), sent };
 }
 
 const readPid = (raw: string | undefined): number =>

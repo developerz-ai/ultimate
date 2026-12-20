@@ -183,7 +183,9 @@ export function service(facts: DeployFacts, role: RoleFacts): Json {
 /**
  * The release phase as an ordinary object — kubectl and a rendered tree apply it beside the roles,
  * which wait, unready, for the stamp it leaves. Its name hashes the image and the migrate block, so
- * a new image is a new Job rather than an immutable-field refusal of the whole apply.
+ * a new image is a new Job rather than an immutable-field refusal of the whole apply. No TTL, unlike
+ * the chart's hook: a GitOps self-heal recreates a collected Job, migrating again on every cycle,
+ * so a finished one stays until the next release prunes it (or the apply line deletes it).
  */
 export function migrateJob(facts: DeployFacts): Json | undefined {
   const migrate = facts.migrate;
@@ -197,7 +199,6 @@ export function migrateJob(facts: DeployFacts): Json | undefined {
     metadata: meta(facts, `${base}-migrate-${hash}`, 'migrate'),
     spec: {
       backoffLimit: migrate.backoffLimit,
-      ttlSecondsAfterFinished: migrate.ttlSecondsAfterFinished,
       template: {
         metadata: { labels: labels(facts, 'migrate') },
         spec: {

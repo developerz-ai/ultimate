@@ -23,6 +23,9 @@ const notice = (call: string, line: number, why: string): string => {
   return `${call}(…) at line ${line}, not rewritten (${why}): a database() table handle has no ${verb} from 32.0.0 — write ${call.slice(0, -verb.length - 1)}${chain}, options only where the call passed them, and guard a filter value that can be undefined (X_WRITE_UNFILTERED); a Repo of your own keeps its ${verb}. A call this list misses is TS2339 in x verify's typecheck`;
 };
 
+/** The import every framework write hangs off: the app's db package. */
+const IMPORT = "import { db } from '@shop/db';";
+
 const run = async (files: Record<string, string>) => {
   const app = memoryCodemodApp({ 'biome.json': BIOME, ...files });
   return { app, result: await codemod.run(app) };
@@ -32,7 +35,7 @@ describe('unit · codemod filtered-write-chain', () => {
   test('the frozen 31.x calls: one-line literal filters rewritten, the rest reported', async () => {
     const files = {
       'dummy/apps/web/app/friends/repo.ts': FROZEN_FRIENDS_REPO,
-      'apps/web/app/posts/repo.ts': FROZEN_POSTS_REPO,
+      'apps/web/app/posts/repo.ts': `${IMPORT}\n${FROZEN_POSTS_REPO}`,
       'apps/web/app/posts/repo.test.ts': FROZEN_POSTS_REPO_TEST,
       'packages/db/src/postgres.test.ts': FROZEN_POSTGRES_TEST,
       'apps/web/app/friends/repo.ts': FROZEN_FRIENDS_REPO,
@@ -46,7 +49,7 @@ describe('unit · codemod filtered-write-chain', () => {
       ),
     );
     expect(app.files['apps/web/app/posts/repo.ts']).toBe(
-      FROZEN_POSTS_REPO.replace(
+      `${IMPORT}\n${FROZEN_POSTS_REPO}`.replace(
         'db.likes.deleteWhere({ orgId, postId, memberId })',
         'db.likes.where({ orgId, postId, memberId }).deleteAll()',
       ),
@@ -77,18 +80,20 @@ describe('unit · codemod filtered-write-chain', () => {
 
   test('an update keeps its patch and options, and a delete its options', async () => {
     const source = [
+      IMPORT,
       'await db.posts.updateWhere({ id }, { title }, { actor });',
-      'await tx.likes.deleteWhere({ postId: id }, { actor });',
-      'await ctx.db.tags.updateWhere({ orgId, name: "x" }, patch);',
+      'await db.transaction((tx) => tx.likes.deleteWhere({ postId: id }, { actor }));',
+      'await db.tags.updateWhere({ orgId, name: "x" }, (patch), options,);',
       '',
     ].join('\n');
     const { app, result } = await run({ [REPO]: source });
     expect(result).toEqual({ changed: [REPO], skipped: [] });
     expect(app.files[REPO]).toBe(
       [
+        IMPORT,
         'await db.posts.where({ id }).updateAll({ title }, { actor });',
-        'await tx.likes.where({ postId: id }).deleteAll({ actor });',
-        'await ctx.db.tags.where({ orgId, name: "x" }).updateAll(patch);',
+        'await db.transaction((tx) => tx.likes.where({ postId: id }).deleteAll({ actor }));',
+        'await db.tags.where({ orgId, name: "x" }).updateAll((patch), options);',
         '',
       ].join('\n'),
     );
@@ -97,6 +102,7 @@ describe('unit · codemod filtered-write-chain', () => {
   test('each shape it cannot rewrite safely is reported with why, and left as written', async () => {
     const long = `await db.posts.updateWhere({ id }, { title: '${'x'.repeat(70)}' });`;
     const source = [
+      IMPORT,
       'export const wipe = () => ctx?.db.runs?.deleteWhere({ id });',
       'await db.posts.updateWhere({ id }, { n: await db.likes.deleteWhere({ postId }) });',
       'await db.posts.deleteWhere({ ...filter });',
@@ -111,26 +117,71 @@ describe('unit · codemod filtered-write-chain', () => {
     expect(app.files[REPO]).toBe(source);
     expect(result.changed).toEqual([]);
     expect(result.skipped.map((skip) => skip.reason)).toEqual([
-      notice('ctx?.db.runs?.deleteWhere', 1, 'the receiver is no db.<table> or tx.<table>'),
-      notice('db.posts.updateWhere', 2, 'another filtered write sits inside it'),
-      notice('db.likes.deleteWhere', 2, 'it sits inside another filtered write'),
-      notice('db.posts.deleteWhere', 3, 'the filter is no object literal naming its columns'),
+      notice('ctx?.db.runs?.deleteWhere', 2, 'the receiver is no db.<table> or tx.<table>'),
+      notice('db.posts.updateWhere', 3, 'another filtered write sits inside it'),
+      notice('db.likes.deleteWhere', 3, 'it sits inside another filtered write'),
       notice('db.posts.deleteWhere', 4, 'the filter is no object literal naming its columns'),
-      notice('db.posts.updateWhere', 5, 'it is not called as (filter, patch[, options])'),
-      notice('db.posts.deleteWhere', 6, 'a comment sits inside it'),
-      notice('store.posts.deleteWhere', 7, 'the receiver is no db.<table> or tx.<table>'),
-      notice('db.posts.updateWhere', 8, 'its chain form would pass the formatter’s 100 columns'),
+      notice('db.posts.deleteWhere', 5, 'the filter is no object literal naming its columns'),
+      notice('db.posts.updateWhere', 6, 'it is not called as (filter, patch[, options])'),
+      notice('db.posts.deleteWhere', 7, 'a comment sits inside it'),
+      notice('store.posts.deleteWhere', 8, 'the receiver is no db.<table> or tx.<table>'),
+      notice('db.posts.updateWhere', 9, 'its chain form would pass the formatter’s 100 columns'),
     ]);
+  });
+
+  test('a db/tx not resolved to the framework handle is reported, never rewritten', async () => {
+    const UNVERIFIED =
+      'its db/tx is not one this file imports from its db package or takes from a .transaction() callback';
+    const source = [
+      'export const drop = (db: SearchDb, id: string) => db.posts.deleteWhere({ id });',
+      'export const loose = () => tx.posts.deleteWhere({ id });',
+      'export const deep = () => ctx.db.posts.deleteWhere({ id });',
+      '',
+    ].join('\n');
+    const { app, result } = await run({ [REPO]: source });
+    expect(app.files[REPO]).toBe(source);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      notice('db.posts.deleteWhere', 1, UNVERIFIED),
+      notice('tx.posts.deleteWhere', 2, UNVERIFIED),
+      notice('ctx.db.posts.deleteWhere', 3, 'the receiver is no db.<table> or tx.<table>'),
+    ]);
+  });
+
+  test('a parenthesised callee or filter, type arguments and an optional call are reported', async () => {
+    const PARTS = 'a parenthesis or type argument sits between its parts';
+    const source = [
+      IMPORT,
+      'await (db.posts.deleteWhere)({ id });',
+      'await db.posts.deleteWhere(({ id }));',
+      'await db.posts.deleteWhere<Post>({ id });',
+      'await db.posts.deleteWhere?.({ id });',
+      '',
+    ].join('\n');
+    const { app, result } = await run({ [REPO]: source });
+    expect(app.files[REPO]).toBe(source);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      notice('db.posts.deleteWhere', 2, PARTS),
+      notice('db.posts.deleteWhere', 3, PARTS),
+      notice('db.posts.deleteWhere', 4, PARTS),
+      notice('db.posts.deleteWhere', 5, 'it is an optional call'),
+    ]);
+  });
+
+  test('a biome.jsonc with comments and trailing commas still sets the width', async () => {
+    const call = `await db.posts.deleteWhere({ id, title: '${'x'.repeat(60)}' });`;
+    const jsonc = '{\n  // the app is wide\n  "formatter": { "lineWidth": 120, },\n}\n';
+    const app = memoryCodemodApp({ 'biome.jsonc': jsonc, [REPO]: `${IMPORT}\n${call}\n` });
+    expect(await codemod.run(app)).toEqual({ changed: [REPO], skipped: [] });
   });
 
   test("the formatter's width is the app's own: Biome's 80 when biome.json names none", async () => {
     const call = `await db.posts.deleteWhere({ id, title: '${'x'.repeat(30)}' });`;
-    const app = memoryCodemodApp({ [REPO]: `${call}\n` });
+    const app = memoryCodemodApp({ [REPO]: `${IMPORT}\n${call}\n` });
     expect(call.length + 6).toBeGreaterThan(80);
     const result = await codemod.run(app);
     expect(result.changed).toEqual([]);
     expect(result.skipped.map((skip) => skip.reason)).toEqual([
-      notice('db.posts.deleteWhere', 1, 'its chain form would pass the formatter’s 80 columns'),
+      notice('db.posts.deleteWhere', 2, 'its chain form would pass the formatter’s 80 columns'),
     ]);
   });
 
@@ -142,15 +193,17 @@ describe('unit · codemod filtered-write-chain', () => {
       { formatter: { lineWidth: 120 } },
       { formatter: { lineWidth: 80 }, javascript: { formatter: { lineWidth: 120 } } },
     ]) {
-      const app = memoryCodemodApp({ 'biome.json': JSON.stringify(config), [REPO]: `${call}\n` });
+      const app = memoryCodemodApp({
+        'biome.json': JSON.stringify(config),
+        [REPO]: `${IMPORT}\n${call}\n`,
+      });
       expect(await codemod.run(app)).toEqual({ changed: [REPO], skipped: [] });
-      expect(app.files[REPO]).toBe(`${chain}\n`);
+      expect(app.files[REPO]).toBe(`${IMPORT}\n${chain}\n`);
     }
   });
 
   test('a .ts generic arrow parses as TypeScript, never as a JSX element', async () => {
-    const source =
-      'const first = <T>(rows: readonly T[]) => rows[0];\nawait db.posts.deleteWhere({ id });\n';
+    const source = `${IMPORT}\nconst first = <T>(rows: readonly T[]) => rows[0];\nawait db.posts.deleteWhere({ id });\n`;
     const { app, result } = await run({ [REPO]: source });
     expect(result).toEqual({ changed: [REPO], skipped: [] });
     expect(app.files[REPO]).toBe(
@@ -192,7 +245,7 @@ describe('unit · codemod filtered-write-chain', () => {
   });
 
   test('only app sources are read, and node_modules never', async () => {
-    const call = 'db.posts.deleteWhere({ id });\n';
+    const call = `${IMPORT}\ndb.posts.deleteWhere({ id });\n`;
     const { app, result } = await run({
       'scripts/seed.ts': call,
       'packages/db/node_modules/x/index.ts': call,

@@ -113,8 +113,10 @@ import { describeApp, testApp } from ${JSON.stringify(join(import.meta.dir, 'har
 setDefaultTimeout(1);
 const RealDate = Date;
 const boot = async () => ({ fetch: () => new Response('ok') });
+// The body's own bound: only the boot is held to the 1 ms default — a body timed by it fails a
+// loaded runner (3 ms measured on CI), which is no proof of the boot.
 describeApp('slow block', { boot, now: '2030-01-01T00:00:00.000Z' }, (app) => {
-  test('runs once booted', () => { app(); });
+  test('runs once booted', () => { app(); }, 10_000);
 });
 testApp('slow single', { boot, now: '2030-01-01T00:00:00.000Z' }, async () => {});
 afterAll(() => { console.log('RESTORED ' + String(Date === RealDate)); }, 10_000);

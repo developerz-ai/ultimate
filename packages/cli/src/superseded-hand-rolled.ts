@@ -6,17 +6,18 @@ import type { SupersededWorkaround } from './superseded';
 
 export const HAND_ROLLED: readonly SupersededWorkaround[] = [
   {
-    // A patch on a framework package is the workaround by itself: the bug it carries is fixed in a
-    // later release, and a key naming `<pkg>@<old>` silently stops applying once the pins move.
-    // First measured on `@ultimat3/jobs@31.51.0`, fixed in 31.52.0.
+    // A patch on a framework release below 31.52.0, the fix this row knows (first measured on
+    // `@ultimat3/jobs@31.51.0`): a key naming `<pkg>@<old>` silently stops applying once the pins
+    // move. A patch on 31.52.0 or later carries a bug no shipped release is known to fix, so it is
+    // never matched; and the fix has the operator confirm the release carries the patch's change.
     id: 'patched-ultimat3-dependency',
     pattern: {
-      code: /"@ultimat3\/[a-z0-9-]+@[^"]+"\s*:\s*"[^"]*\.patch"/,
+      code: /"@ultimat3\/[a-z0-9-]+@(?:(?:[12]?\d|30)\.\d+\.\d+|31\.(?:[1-4]?\d|5[01])\.\d+)[^"]*"\s*:\s*"[^"]*\.patch"/,
       files: /(?:^|\/)package\.json$/,
     },
     shippedIn: '31.52.0',
     replacement: 'the released fix, which x upgrade pins in lockstep',
-    fix: 'x upgrade --json — moves every @ultimat3/* to a release carrying the fix; then delete the patchedDependencies entry and its patches/ file, and run bun install',
+    fix: 'x upgrade --json   # moves every @ultimat3/* in lockstep, past 31.52.0; then diff the patches/ file against the upgraded package and, once its change is in the release, delete the patchedDependencies entry and the file, and run bun install',
   },
   {
     // A workspace package's own preload installing the render loader: from 28.0.0 the framework
@@ -24,7 +25,8 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     id: 'bunfig-jsx-preload',
     pattern: {
       comment: [/\b(?:jsx|tsx)\b/i, /\bpreload/i],
-      near: /\binstallRenderLoader\s*\(|^\s*preload\s*=/,
+      // A preload line naming anything beside the framework's own: that alone is the extra preload.
+      near: /\binstallRenderLoader\s*\(|^\s*preload\s*=(?!\s*\[?\s*["']@ultimat3\/testing\/preload["']\s*\]?\s*$)/,
     },
     shippedIn: '28.0.0',
     replacement:
@@ -41,7 +43,7 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     },
     shippedIn: '11.0.0',
     replacement: 'CHROME_PATH, or the built-in Chrome, Chromium and Edge probe',
-    fix: 'export CHROME_PATH=/usr/bin/chromium — x verify’s e2e step and x shot launch that binary directly; delete the symlink step',
+    fix: "export CHROME_PATH=/usr/bin/chromium   # x verify's e2e step and x shot launch that binary directly; delete the symlink step",
   },
   {
     // A gate wrapper building first so `budgets` has stats: the step builds itself from 30.0.0.
@@ -57,13 +59,15 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     shippedIn: '30.0.0',
     replacement:
       'x verify, whose budgets step runs x build --target static when the stats are missing or stale',
-    fix: 'x verify --json — the budgets step builds first whenever .x/build-stats.json is missing or older than the source; delete the build step from the wrapper, and the wrapper if that was its job',
+    fix: 'x verify --json   # the budgets step builds first whenever .x/build-stats.json is missing or older than the source; delete the build step from the wrapper, and the wrapper if that was its job',
   },
   {
-    // An advisory lock by hand is the workaround whatever its note says: `lockKey` is that lock,
-    // scoped to the tenant and released with the transaction.
+    // A blocking, exclusive, transaction-scoped advisory lock by hand is the workaround whatever its
+    // note says: `lockKey` is that lock, scoped to the tenant. Only that one: a session lock outlives
+    // the transaction, a try-lock never waits and a shared one admits other holders, so moving any
+    // of them to `lockKey` would change what it protects.
     id: 'advisory-lock-by-hand',
-    pattern: { code: /\bpg_(?:try_)?advisory_(?:xact_)?lock(?:_shared)?\s*\(/ },
+    pattern: { code: /\bpg_advisory_xact_lock\s*\(/ },
     shippedIn: '30.0.0',
     replacement: 'db.<table>.lockKey(key, (tx) => …) and lockKeys() for several',
     fix: 'db.payouts.lockKey(key, async (tx) => { … }) — on the table the lock guards: the same pg_advisory_xact_lock over <table>:<tenant>:<key>, released at COMMIT; delete the hand-written statement',

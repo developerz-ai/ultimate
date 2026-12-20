@@ -1,4 +1,4 @@
-// A step's idle limit: its children printed nothing and used no CPU for that long while its
+// A step's idle limit: its children printed nothing and barely used a CPU for that long while its
 // deadline had not passed, so it is stopped by the deadline's own kill (`guard.expire()`) and
 // reported `X_VERIFY_STEP_STALLED` with its last line. A hung suite never holds the whole deadline.
 
@@ -6,12 +6,12 @@ import { errorDocsUrl, renderCauseValue } from '@ultimat3/core';
 import { realPerformanceNow } from '@ultimat3/testing';
 import { heavyWaitClock } from './heavy';
 import type { Finding } from './output';
-import { quoteArg } from './shell-quote';
-import type { StepExpiry, StepGuard } from './verify-deadline';
+import type { StepActivity, StepExpiry, StepGuard } from './verify-deadline';
 import type { StalledRun } from './verify-stalled';
-import { failedBeforeDeadline, stalledOutput, stalledRun } from './verify-stalled';
-import type { CpuReader } from './verify-stalled-cpu';
+import { failedBeforeDeadline, stalledOutput, stalledRun, testFileArg } from './verify-stalled';
+import type { CpuEntry, CpuReader } from './verify-stalled-cpu';
 import { cpuSince, readCpuTable, treeCpu } from './verify-stalled-cpu';
+import { redactedArgv, redactedText } from './verify-stalled-redact';
 import type { StepOutcome, VerifyStepName } from './verify-step';
 import { IDLE_TIMEOUT_FIELD } from './verify-step-deadline';
 
@@ -43,6 +43,8 @@ export interface IdleOptions {
   readonly readCpu?: CpuReader;
   /** Time queued for the machine (`heavy.ts`): a step waiting its turn is not a quiet one. */
   readonly waited?: () => number;
+  /** Ends the watch: the deadline won the race, so nothing awaits this one any more. */
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -64,20 +66,24 @@ export async function raceIdle<T>(
   const waited = options.waited ?? heavyWaitClock;
   const tick = tickFor(idleMs);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let done = false;
+  let done = options.signal?.aborted === true;
   const stalled = new Promise<IdleStall>((resolve) => {
     // real-clock: silence is measured on the clock a test that pins performance.now cannot freeze.
     let busyAt = realPerformanceNow();
     let sampledAt = busyAt;
     let lastWaited = waited();
-    let before = new Map<number, number>();
-    const check = async (): Promise<void> => {
-      const now = realPerformanceNow();
-      const activity = guard.activity();
+    let before: ReadonlyMap<number, CpuEntry> = new Map();
+    /** Anything a child did, or a turn the step waited, up to now moves the quiet stretch's start. */
+    const observe = (now: number, activity: StepActivity): void => {
       const queued = waited();
       if (activity.inFlight === 0 || queued !== lastWaited) busyAt = now;
       lastWaited = queued;
       busyAt = Math.max(busyAt, activity.lastAt);
+    };
+    const check = async (): Promise<void> => {
+      const now = realPerformanceNow();
+      const activity = guard.activity();
+      observe(now, activity);
       const table = await readCpu().catch(() => undefined);
       const cpu = table === undefined ? undefined : treeCpu(activity.pids, table);
       if (cpu !== undefined && cpuSince(before, cpu) >= (now - sampledAt) * IDLE_CPU_SHARE) {
@@ -86,6 +92,9 @@ export async function raceIdle<T>(
       before = cpu ?? new Map();
       sampledAt = now;
       if (done) return;
+      // The read is awaited: a line printed, a child started or settled, or a turn queued while it
+      // ran is newer than the snapshot above, and a stall is judged on what is true now.
+      observe(realPerformanceNow(), guard.activity());
       if (cpu !== undefined && now - busyAt >= idleMs) {
         const line = lastLineOf(guard.activity().tail);
         resolve({
@@ -98,10 +107,15 @@ export async function raceIdle<T>(
       arm();
     };
     const arm = (): void => {
+      if (done) return;
       timer = setTimeout(() => void check(), tick);
       // Never what keeps the gate's process alive: the step's own promise is.
       timer.unref?.();
     };
+    options.signal?.addEventListener('abort', () => {
+      done = true;
+      clearTimeout(timer);
+    });
     arm();
   });
   try {
@@ -125,8 +139,6 @@ export type StepStalledMeta = {
   readonly inFlight: readonly StalledRun[];
 };
 
-const ROOTED = /^(?:\.{1,2}\/|\/|[A-Za-z]:[\\/])/;
-
 /** The step that went quiet, on its own line: what it last printed, and what it waited on. */
 export function stepStalledFinding(
   step: VerifyStepName,
@@ -137,34 +149,32 @@ export function stepStalledFinding(
   const runs = expiry.inFlight.flatMap((run) => stalledRun(run) ?? []);
   const stuck = runs.flatMap((run) => run.stuck);
   const waiting = expiry.inFlight[0];
+  // A child's text, cut of credentials before the cause or the meta repeats it.
+  const lastLine = stall.lastLine === undefined ? undefined : redactedText(stall.lastLine);
   const said =
-    stall.lastLine === undefined
+    lastLine === undefined
       ? '; its children had printed nothing at all'
-      : `; the last line printed was ${renderCauseValue(stall.lastLine)}`;
+      : `; the last line printed was ${renderCauseValue(lastLine)}`;
   const on =
     stuck.length > 0
       ? `; still running: ${stuck.slice(0, 5).join(', ')}`
       : waiting === undefined
         ? ''
-        : `; it was waiting on: ${waiting.command.slice(0, 4).join(' ')}`;
+        : `; it was waiting on: ${redactedArgv(waiting.command.slice(0, 4))}`;
   const rerun = `${command} --only ${step} --json`;
   const longer = `if a quiet stretch that long is real work, edit x.verify.json — add "${IDLE_TIMEOUT_FIELD}": { "${step}": <milliseconds> }`;
-  const alone = [
-    'bun',
-    'test',
-    ...stuck.map((path) => quoteArg(ROOTED.test(path) ? path : `./${path}`)),
-  ].join(' ');
+  const alone = ['bun', 'test', ...stuck.map(testFileArg)].join(' ');
   const meta: StepStalledMeta = {
     step,
     idleMs: stall.idleMs,
     quietMs: stall.quietMs,
-    ...(stall.lastLine === undefined ? {} : { lastLine: stall.lastLine }),
-    killed: expiry.killed.map((one) => ({ pid: one.pid, command: one.command })),
+    ...(lastLine === undefined ? {} : { lastLine }),
+    killed: expiry.killed.map((one) => ({ pid: one.pid, command: redactedText(one.command) })),
     inFlight: runs,
   };
   return {
     code: 'X_VERIFY_STEP_STALLED',
-    cause: `step "${step}" printed nothing and used no CPU for ${String(Math.round(stall.quietMs / 1000))} s (its idle limit is ${String(stall.idleMs)} ms) while its deadline had not passed, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${said}${on}`,
+    cause: `step "${step}" printed nothing and used under ${String(IDLE_CPU_SHARE * 100)}% of a CPU for ${String(Math.round(stall.quietMs / 1000))} s (its idle limit is ${String(stall.idleMs)} ms) while its deadline had not passed, so it was stopped and ${String(expiry.killed.length)} process(es) it had started were killed${said}${on}`,
     fix:
       stuck.length > 0
         ? `${alone}   # what had not finished, alone; the whole step: ${rerun}; ${longer}`

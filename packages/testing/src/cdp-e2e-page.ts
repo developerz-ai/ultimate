@@ -402,6 +402,8 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       const nodes = toAxTreeNodes((await send(FULL_AX_TREE, {}, sessionId)).result);
       const out: AxTreeNode[] = [];
       for (const node of nodes) {
+        // The audit gave up on this read: describing the rest is calls on a page nobody reads.
+        if (request.signal?.aborted === true) break;
         const described =
           node.backendNodeId !== undefined && request.describe(node)
             ? await describeNode(node.backendNodeId, request.selectors)

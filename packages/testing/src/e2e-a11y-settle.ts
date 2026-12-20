@@ -102,7 +102,9 @@ export const readWithin = async <T>(
   href: string,
 ): Promise<T> => {
   const raw = await answerWithin(answer, Math.max(0, deadline - performance.now()));
-  if (raw === SILENT) {
+  // On the clock, not the race: an answer already in hand beats a zero-delay timer, and a read
+  // made once the budget was spent would pass.
+  if (raw === SILENT || performance.now() > deadline) {
     throw new CdpTimeoutError({
       method: `the a11y audit's ${what} of ${shownUrl(href)}`,
       timeoutMs: budgetMs,
@@ -176,7 +178,7 @@ export const settledDocument = async (
       await Bun.sleep(COMMIT_PAUSE_MS);
       continue;
     }
-    if (raw === SILENT) throw refused();
+    if (raw === SILENT || performance.now() > deadline) throw refused();
     const state = documentState(raw);
     if (state === undefined) return { state, probe: raw };
     if (state.complete) return { state, probe: (decode(raw) as Record<string, unknown>)['probe'] };

@@ -9,6 +9,8 @@ import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { kitVerdict } from '../app-kit-disk';
+import { refreshKit } from '../cmd-kit';
 import type { ExecResult, Runner } from '../exec';
 import { exec } from '../exec';
 import { names } from '../templates/naming';
@@ -21,6 +23,10 @@ const STRICT = JSON.stringify({
   formatter: { indentStyle: 'tab', lineWidth: 60 },
   markdown: { formatter: { enabled: true } },
   json: { formatter: { expand: 'always', bracketSpacing: false } },
+});
+const STRICT_CRLF = JSON.stringify({
+  ...(JSON.parse(STRICT) as Record<string, unknown>),
+  formatter: { indentStyle: 'tab', lineWidth: 60, lineEnding: 'crlf' },
 });
 const STRICT_NO_MARKDOWN = JSON.stringify({
   ...(JSON.parse(STRICT) as Record<string, unknown>),
@@ -54,7 +60,7 @@ const check = (dir: string, paths: readonly string[] = ['.claude']): Promise<Exe
   exec([REPO_BIOME, 'check', ...paths], { cwd: dir });
 
 const fence = (text: string): unknown => {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
   return match === null ? undefined : Bun.YAML.parse(match[1] ?? '');
 };
 
@@ -99,6 +105,24 @@ describe('formatAsApp', () => {
     }
   });
 
+  // A CRLF config prints the front matter with `\r\n`: the same YAML, so the formatted bytes are
+  // the app's, as printed — never the LF render its own `biome check` refuses.
+  test('Biome set to CRLF: every file takes CRLF as printed, and passes', async () => {
+    const dir = await strictApp(STRICT_CRLF);
+    const raw = kit();
+    const formatted = await formatAsApp(dir, raw);
+    await writeAll(dir, formatted);
+    const lf = formatted.filter((file) => /(?<!\r)\n/.test(file.contents)).map((file) => file.path);
+    expect(lf).toEqual([]);
+    expect((await check(dir)).ok).toBe(true);
+    for (const [index, file] of formatted.entries()) {
+      expect([file.path, fence(file.contents)]).toEqual([
+        file.path,
+        fence(raw[index]?.contents ?? ''),
+      ]);
+    }
+  });
+
   test('no biome config: the render is returned as it is, and nothing is spawned', async () => {
     const dir = await strictApp(null);
     const raw = kit();
@@ -121,5 +145,20 @@ describe('formatAsApp', () => {
       durationMs: 1,
     });
     expect(await formatAsApp(dir, [skill], runner)).toEqual([skill]);
+  });
+});
+
+// The writer and the judge, not the formatter alone: `x kit` writes through `managedKit`, and the
+// gate judges against the same bytes. A writer back on the raw render fails the strict app's
+// `biome check` (the first test above); a judge on another render reports drift on a fresh kit.
+describe('refreshKit on a strict app', () => {
+  test('the written kit passes the app check, and kitVerdict finds no drift in it', async () => {
+    const dir = await strictApp(STRICT_NO_MARKDOWN);
+    const refresh = await refreshKit(dir);
+    expect(refresh.findings).toEqual([]);
+    expect(refresh.written.length).toBeGreaterThan(0);
+    const result = await check(dir);
+    expect([result.code, result.stdout + result.stderr]).toEqual([0, expect.any(String)]);
+    expect((await kitVerdict(dir)).findings).toEqual([]);
   });
 });

@@ -56,6 +56,10 @@ export const UPGRADE_MESSAGES = {
   'cli.upgrade.plan.manual': 'entry {entry}, by hand: {surface} — in {files}',
   'cli.upgrade.plan.codemod': 'entry {entry}, codemod {codemods}: {surface} — in {files}',
   'cli.upgrade.plan.noFiles': 'no tracked file spelling its names',
+  'cli.upgrade.plan.notSearched':
+    'not searched: its surface names nothing an app spells alone — find each call by hand',
+  'cli.upgrade.plan.searchFailed':
+    'files unknown: git grep could not search the tree — run git grep -n -w <name> -- . yourself',
   'cli.upgrade.guard': 'guard, yours to take or leave: {fix}',
   'cli.upgrade.doctorWarning': 'doctor warning: {code}, red on the next major — fix: {fix}',
   'cli.upgrade.guardInstalled':

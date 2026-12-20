@@ -133,7 +133,8 @@ export async function appLineWidth(app: CodemodApp): Promise<number> {
     if (text === undefined) continue;
     let config: unknown;
     try {
-      config = JSON.parse(text);
+      // JSONC, as Biome reads it: comments and trailing commas are valid in either file.
+      config = Bun.JSONC.parse(text);
     } catch {
       return BIOME_DEFAULT_WIDTH;
     }

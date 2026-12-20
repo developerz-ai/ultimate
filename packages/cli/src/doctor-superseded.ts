@@ -51,6 +51,21 @@ export async function supersededPaths(root: string): Promise<readonly string[]> 
   return paths;
 }
 
+/** How much of a file is read to tell a compiled binary from a script before reading the rest. */
+const SNIFF_BYTES = 8192;
+
+/**
+ * The file's text, or undefined for a binary: a NUL in its first `SNIFF_BYTES` is one, and no
+ * source, note or script carries one. `bin/**` holds compiled helpers beside the scripts, and one
+ * read whole is megabytes of text handed to every matcher for nothing.
+ */
+async function textOf(path: string): Promise<string | undefined> {
+  const file = Bun.file(path);
+  const head = await file.slice(0, SNIFF_BYTES).bytes();
+  if (head.includes(0)) return undefined;
+  return head.byteLength < SNIFF_BYTES ? new TextDecoder().decode(head) : file.text();
+}
+
 /** One hit as a warning: the cause names the replacement and the version that shipped it. */
 export function supersededFinding(hit: SupersededHit, row: SupersededWorkaround): Finding {
   return {
@@ -73,7 +88,8 @@ export async function supersededFindings(
   const byId = new Map(rows.map((row) => [row.id, row]));
   const findings: Finding[] = [];
   for (const path of await supersededPaths(root)) {
-    const text = await Bun.file(join(root, path)).text();
+    const text = await textOf(join(root, path));
+    if (text === undefined) continue;
     for (const hit of matchSuperseded(path, text, rows)) {
       const row = byId.get(hit.id);
       if (row !== undefined) findings.push(supersededFinding(hit, row));

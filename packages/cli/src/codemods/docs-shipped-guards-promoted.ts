@@ -3,7 +3,7 @@
 // in CLAUDE.md or AGENTS.md, within the byte budget; otherwise skipped with the rows to add by hand.
 
 import { editAgentsDocRow } from './agents-doc-row';
-import { hasConventionsTable, placeRows, tableRows } from './agents-doc-table';
+import { hasConventionsRows, hasConventionsTable, placeRows, tableRows } from './agents-doc-table';
 import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { readText } from './engine-edits';
 
@@ -61,9 +61,11 @@ async function run(app: CodemodApp): Promise<CodemodResult> {
     to: placed?.to ?? rows,
     row: rows,
     said: () => missing.length === 0,
-    missing: briefs.some(hasConventionsTable)
+    missing: briefs.some(hasConventionsRows)
       ? 'the conventions table has no row standing once in the brief to place them by: its `X_FILE_TOO_LONG` row, else its last row, appears more than once'
-      : 'no 3-column `| … | Refused by |` conventions table to place them in, in CLAUDE.md or AGENTS.md',
+      : briefs.some(hasConventionsTable)
+        ? 'the conventions table has no body rows (a header and its delimiter only), so there is no row to place them by: add them below its delimiter row'
+        : 'no 3-column `| … | Refused by |` conventions table to place them in, in CLAUDE.md or AGENTS.md',
   });
 }
 

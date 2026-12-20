@@ -10,6 +10,7 @@ import type { Runner } from './exec';
 import { msg } from './messages';
 import type { CommandResult, JsonValue } from './output';
 import { quoteArg } from './shell-quote';
+import { sortedPosix } from './source-files';
 import type { BreakingEntry, CodemodRef } from './upgrade-breaking-plan';
 import { breakingRows, markEntries, searchTerms } from './upgrade-breaking-plan';
 import type { UpgradeHop, UpgradeSection } from './upgrade-plan';
@@ -19,7 +20,12 @@ import { compareVersions } from './upgrade-plan';
 const FILES_LISTED = 20;
 
 export interface PlannedEntry extends BreakingEntry {
-  /** Tracked files spelling one of the surface's names; null when `git grep` could not answer. */
+  /** The names searched for (`searchTerms`): none, and the entry is not searched at all. */
+  readonly terms: readonly string[];
+  /**
+   * Tracked files spelling one of `terms`; null when unknown — `terms` is empty (nothing to search
+   * for) or `git grep` could not answer — never an empty list standing in for "none".
+   */
   readonly files: readonly string[] | null;
   readonly filesMore: number;
 }
@@ -33,21 +39,51 @@ export interface BreakingPlan {
   readonly unread: { readonly reason: string; readonly fix: string } | null;
 }
 
-/** The tracked files under `root` that spell any of `terms` as a whole word. */
-async function filesSpelling(
+/**
+ * Each of `terms` to the tracked files under `root` spelling it as a whole word, in path order: ONE
+ * `git grep` for every entry, so the tree is walked once. `-z` keeps a path verbatim (a tab or a
+ * quote would come back C-quoted), and `-o` names the term: each record is `<path>\0<term>\n`, and
+ * a term never holds either byte. Null when the search could not answer.
+ */
+async function filesByTerm(
   runner: Runner,
   root: string,
   terms: readonly string[],
-): Promise<readonly string[] | null> {
-  if (terms.length === 0) return [];
+): Promise<ReadonlyMap<string, readonly string[]> | null> {
+  const found = new Map<string, string[]>();
+  if (terms.length === 0) return found;
   const patterns = terms.flatMap((term) => ['-e', term]);
-  const result = await runner(['git', 'grep', '-l', '-w', '-F', ...patterns, '--', '.'], {
+  const result = await runner(['git', 'grep', '-o', '-z', '-w', '-F', ...patterns, '--', '.'], {
     cwd: root,
   });
   // Exit 1 is git grep's "no match"; any other failure leaves the files unknown, never "none".
-  if (result.code === 1) return [];
+  if (result.code === 1) return found;
   if (!result.ok) return null;
-  return result.stdout.split('\n').filter((line) => line !== '');
+  const out = result.stdout;
+  let at = 0;
+  while (at < out.length) {
+    const nul = out.indexOf('\0', at);
+    if (nul === -1) break;
+    const end = out.indexOf('\n', nul + 1);
+    const path = out.slice(at, nul);
+    const term = out.slice(nul + 1, end === -1 ? out.length : end);
+    const paths = found.get(term) ?? [];
+    if (paths.at(-1) !== path) paths.push(path);
+    found.set(term, paths);
+    // Forward only: an unterminated last record ends the scan rather than rereading it.
+    at = end === -1 ? out.length : end + 1;
+  }
+  return found;
+}
+
+/** The files spelling any of an entry's terms, each once, in path order; null when unknown. */
+function filesOf(
+  terms: readonly string[],
+  byTerm: ReadonlyMap<string, readonly string[]> | null,
+): readonly string[] | null {
+  if (terms.length === 0 || byTerm === null) return null;
+  const paths = new Set(terms.flatMap((term) => byTerm.get(term) ?? []));
+  return sortedPosix([...paths]);
 }
 
 const unreadPlan = (section: UpgradeSection, reason: string, fix: string): BreakingPlan => ({
@@ -94,19 +130,30 @@ export async function readBreakingPlan(input: {
   }
   const inSpan = (version: string): boolean =>
     compareVersions(version, hop.from) > 0 && compareVersions(version, hop.to) <= 0;
-  const marked = markEntries(rows, input.codemods ?? CODEMODS, inSpan);
-  const entries = await Promise.all(
-    marked.map(async (entry): Promise<PlannedEntry> => {
-      const files = await filesSpelling(runner, root, searchTerms(entry.surface));
-      return {
-        ...entry,
-        files: files === null ? null : files.slice(0, FILES_LISTED),
-        filesMore: files === null ? 0 : Math.max(0, files.length - FILES_LISTED),
-      };
-    }),
-  );
+  const marked = markEntries(rows, input.codemods ?? CODEMODS, inSpan, hop.to);
+  const termsOf = marked.map((entry) => searchTerms(entry.surface));
+  const byTerm = await filesByTerm(runner, root, [...new Set(termsOf.flat())]);
+  const entries = marked.map((entry, index): PlannedEntry => {
+    const terms = termsOf[index] ?? [];
+    const files = filesOf(terms, byTerm);
+    return {
+      ...entry,
+      terms,
+      files: files === null ? null : files.slice(0, FILES_LISTED),
+      filesMore: files === null ? 0 : Math.max(0, files.length - FILES_LISTED),
+    };
+  });
   const manual = entries.filter((entry) => entry.carriedBy === 'manual').length;
   return { section, entries, manual, codemod: entries.length - manual, unread: null };
+}
+
+/** Where an entry's names stand: the files, none found, nothing to search for, or no answer. */
+function filesText(entry: PlannedEntry): string {
+  if (entry.terms.length === 0) return msg('cli.upgrade.plan.notSearched');
+  if (entry.files === null) return msg('cli.upgrade.plan.searchFailed');
+  if (entry.files.length === 0) return msg('cli.upgrade.plan.noFiles');
+  const more = entry.filesMore > 0 ? [`+${String(entry.filesMore)}`] : [];
+  return [...entry.files, ...more].join(', ');
 }
 
 const entryLine = (entry: PlannedEntry): string =>
@@ -114,12 +161,7 @@ const entryLine = (entry: PlannedEntry): string =>
     entry: entry.entry,
     surface: entry.surface,
     codemods: entry.codemods.join(', '),
-    files:
-      entry.files === null || entry.files.length === 0
-        ? msg('cli.upgrade.plan.noFiles')
-        : [...entry.files, ...(entry.filesMore > 0 ? [`+${String(entry.filesMore)}`] : [])].join(
-            ', ',
-          ),
+    files: filesText(entry),
   });
 
 /** The dry run's result with the plan folded in: `data.plan`, its summary and a line per entry. */

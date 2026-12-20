@@ -29,6 +29,10 @@ describe('deliverPush beside a file’s context switch', () => {
   test('a push waiting on the switch is refused at its own budget, counted from the call', async () => {
     const { connection, calls } = contexts();
     const session = await cdpE2eSession({ connection, loadTimeoutMs: 2_000 });
+    // Open BEFORE the switch is held: had the refused push kept going once the switch landed, this
+    // tab is where it would enable and push. Opened after, a continuation that ran first found no
+    // tab, sent nothing, and the assertion below passed on a push that had never stopped (#1797).
+    await session.newTab();
     const landing = Promise.withResolvers<string | undefined>();
     sessionPortOf(session, 'test').useContext(landing.promise);
 
@@ -43,9 +47,9 @@ describe('deliverPush beside a file’s context switch', () => {
 
     // The switch lands only now, long past the push's budget: the refused push sends nothing.
     landing.resolve(undefined);
-    // A tab a push could have landed on, had the refused one still been waiting.
-    await session.newTab();
     for (let turn = 0; turn < 20; turn += 1) await new Promise((tick) => setImmediate(tick));
-    expect(calls.some((call) => call.method === 'ServiceWorker.deliverPushMessage')).toBe(false);
+    const sent = calls.map((call) => call.method);
+    expect(sent).not.toContain('ServiceWorker.enable');
+    expect(sent).not.toContain('ServiceWorker.deliverPushMessage');
   });
 });

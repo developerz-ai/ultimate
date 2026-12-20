@@ -122,6 +122,10 @@ export const tableRows = (text: string): readonly string[] =>
 export const hasConventionsTable = (text: string): boolean =>
   tables(text).some((table) => isConventions(table.header));
 
+/** Whether one of those tables has a body row: with none, there is no row to place new ones by. */
+export const hasConventionsRows = (text: string): boolean =>
+  tables(text).some((table) => isConventions(table.header) && table.rows.length > 0);
+
 const once = (text: string, part: string): boolean => text.split(part).length === 2;
 
 /** `rows` (newline-joined, no trailing newline) placed in `text`, or `undefined` when nowhere fits. */

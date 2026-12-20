@@ -1,6 +1,7 @@
 // oldDevStack against the real docker, when this machine has one answering: a volume labelled as
 // a compose project's is found under that project, with its compose key, and nothing else is.
-// A project of the test's own, never `docker`: an unnamed dev stack of the user's may be there.
+// A project of the test's own, never `docker`: an unnamed dev stack of the user's may be there —
+// named by a fresh UUID, and removed only once this test has created it.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { exec } from '../exec';
@@ -13,11 +14,12 @@ const hasDocker = async (): Promise<boolean> => {
 
 // Skipped, and why: no docker binary on PATH, or its daemon does not answer `docker info`.
 const ready = await hasDocker();
-const project = `xtest-cdn-${process.pid}`;
+const project = `xtest-cdn-${crypto.randomUUID()}`;
 const volume = `${project}_s3bucket`;
+let created = false;
 
 afterAll(async () => {
-  if (ready) await exec(['docker', 'volume', 'rm', '--force', volume], { cwd: import.meta.dir });
+  if (created) await exec(['docker', 'volume', 'rm', volume], { cwd: import.meta.dir });
 });
 
 describe('unit · compose-dev-name, what the real docker holds under a project', () => {
@@ -36,11 +38,13 @@ describe('unit · compose-dev-name, what the real docker holds under a project',
       ],
       { cwd: import.meta.dir },
     );
+    created = made.ok;
     expect(made.ok).toBe(true);
     expect(await oldDevStack(exec, import.meta.dir, project)).toEqual({
       kind: 'held',
       volumes: [{ name: volume, key: 's3bucket' }],
       containers: [],
+      owner: { kind: 'unknown' },
     });
   });
 });

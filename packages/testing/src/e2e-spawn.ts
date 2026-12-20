@@ -188,31 +188,40 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
     await child.end(termGraceMs, KILL_GRACE_MS);
     await supervisor.close();
   };
+  const deploy = async (next: Readonly<Record<string, string>>): Promise<void> => {
+    // `stop()` is final. A child respawned here would be one no later `stop()` kills — the flag
+    // already says done — and `startE2eApp` has deleted the state directory it would boot on.
+    assert(
+      !stopped,
+      'restart() was called on an e2e app that was already stopped, so there is no app to deploy over',
+      'startE2eApp({ root }) again for a fresh app — restart() is for an app that is still running',
+    );
+    // The same port and the same state directory — a deploy, not a second app: a tab already
+    // open on `base` sees the new build on its next request, and the data it wrote is still there.
+    // A deploy cannot move: the port is the one this app held a moment ago, never a fresh ask.
+    await child.end(termGraceMs, KILL_GRACE_MS);
+    // A `stop()` while that end ran has closed the supervisor: nothing may be spawned through it.
+    assert(
+      !stopped,
+      'restart() was overtaken by stop(): the app was stopped while its old build was ending, so there is no app to deploy over',
+      'startE2eApp({ root }) again for a fresh app — await a restart() before stop()ping its app',
+    );
+    tail.reset();
+    child = spawnApp(next);
+    await ready(child);
+  };
+  // One deploy at a time. Overlapping, both resumed from the one shared `end()` and both spawned on
+  // the same port: one lost the bind and refused, the other's child replaced the tracked one. Each
+  // waits for the one before it, whatever that one answered — a refused deploy is the caller's.
+  let deploying: Promise<void> = Promise.resolve();
   return {
     base,
     log: () => tail.read(),
     stop,
-    async restart(next: Readonly<Record<string, string>> = {}): Promise<void> {
-      // `stop()` is final. A child respawned here would be one no later `stop()` kills — the flag
-      // already says done — and `startE2eApp` has deleted the state directory it would boot on.
-      assert(
-        !stopped,
-        'restart() was called on an e2e app that was already stopped, so there is no app to deploy over',
-        'startE2eApp({ root }) again for a fresh app — restart() is for an app that is still running',
-      );
-      // The same port and the same state directory — a deploy, not a second app: a tab already
-      // open on `base` sees the new build on its next request, and the data it wrote is still there.
-      // A deploy cannot move: the port is the one this app held a moment ago, never a fresh ask.
-      await child.end(termGraceMs, KILL_GRACE_MS);
-      // A `stop()` while that end ran has closed the supervisor: nothing may be spawned through it.
-      assert(
-        !stopped,
-        'restart() was overtaken by stop(): the app was stopped while its old build was ending, so there is no app to deploy over',
-        'startE2eApp({ root }) again for a fresh app — await a restart() before stop()ping its app',
-      );
-      tail.reset();
-      child = spawnApp(next);
-      await ready(child);
+    restart(next: Readonly<Record<string, string>> = {}): Promise<void> {
+      const run = deploying.then(() => deploy(next));
+      deploying = run.catch(() => undefined);
+      return run;
     },
   };
 }

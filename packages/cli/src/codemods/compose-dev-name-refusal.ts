@@ -1,12 +1,12 @@
 // What compose-dev-name says instead of renaming a dev project docker still holds data under: the
 // code, why the rename would strand it, and the exact commands (docs/changelog/32.0.1.md's steps,
-// with this app's names) that move the data and add the name by hand — the codemod's escape hatch,
-// since a valid `name:` of the app's own is never touched again.
+// with this app's names) that move the data and add the name by hand — printed only for a stack
+// this checkout started; a valid `name:` of the app's own is never touched again.
 
 import { UltimateError } from '@ultimat3/core';
 import { quoteArg } from '../shell-quote';
 import type { CodemodSkip } from './codemod';
-import type { OldDevStack } from './compose-dev-name-stack';
+import type { HeldVolume, OldDevStack, StackOwner } from './compose-dev-name-stack';
 import { DEV_COMPOSE_PATH, OLD_DEV_PROJECT } from './compose-dev-name-stack';
 
 type Held = Extract<OldDevStack, { kind: 'held' }>;
@@ -18,24 +18,42 @@ const DUMP = 'dev-dump-private';
 const listed = (items: readonly string[]): string =>
   items.length === 0 ? 'none' : items.join(', ');
 
+/**
+ * Run in alpine as `sh -c <this> sh <from> <to> <volume>`: copies only into an empty volume, so a
+ * destination that already holds data is never merged into or overwritten.
+ */
+export const COPY_INTO_EMPTY =
+  'if [ -n "$(ls -A "$2")" ]; then echo "$3 already holds data: back it up and empty it, or keep it and skip this copy" >&2; exit 1; fi; cp -a "$1"/. "$2"/';
+
+const copyStep = (volume: HeldVolume, project: string): string => {
+  const to = `${project}_${volume.key}`;
+  return `docker run --rm -v ${quoteArg(`${volume.name}:/from`)} -v ${quoteArg(`${to}:/to`)} alpine sh -c ${quoteArg(COPY_INTO_EMPTY)} sh /from /to ${quoteArg(to)}`;
+};
+
+/**
+ * The dump, verified by pg_restore reading it back, then `down` — one `&&` chain, so a failed dump,
+ * an unreadable one, or a dump directory already there stops it before the container holding the
+ * anonymous Postgres volume is removed.
+ */
+const dumpThenDown = (): string =>
+  `(umask 077; mkdir ${DUMP} && ${OLD} exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_dump -U postgres -Fc --dbname="$POSTGRES_DB"' > ${DUMP}/dev.dump.tmp && ${OLD} exec -T db pg_restore --list < ${DUMP}/dev.dump.tmp > /dev/null && mv ${DUMP}/dev.dump.tmp ${DUMP}/dev.dump) && ${OLD} down   # never -v: the volumes are the data`;
+
 /** The 32.0.1 move, in order, with this app's project and volume names. */
 export function migrationSteps(held: Held, project: string): string {
-  const db = held.containers.length > 0;
+  const db = held.containers.some((container) => container.service === 'db');
   return [
     '# 1. stop the app and every database writer; keep them stopped until the restore succeeds',
     ...(db
       ? [
+          `# ${DUMP}/ must not exist yet; down runs only once the dump is written and reads back`,
           `${OLD} start db`,
-          `(umask 077; mkdir ${DUMP} && ${OLD} exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_dump -U postgres -Fc --dbname="$POSTGRES_DB"' > ${DUMP}/dev.dump.tmp && mv ${DUMP}/dev.dump.tmp ${DUMP}/dev.dump)`,
+          dumpThenDown(),
         ]
-      : []),
-    `${OLD} down   # never -v: the volumes are the data`,
+      : [`${OLD} down   # never -v: the volumes are the data`]),
     `# 2. add the name by hand, above services: — x upgrade leaves a valid name of the app's own alone`,
     `name: ${project}`,
-    ...held.volumes.map(
-      (volume) =>
-        `docker run --rm -v ${quoteArg(`${volume.name}:/from`)} -v ${quoteArg(`${project}_${volume.key}:/to`)} alpine cp -a /from/. /to/`,
-    ),
+    '# 3. copy each volume into the new project; a destination already holding data is refused',
+    ...held.volumes.map((volume) => copyStep(volume, project)),
     ...(db
       ? [
           `${NEW} up -d --wait --no-deps db`,
@@ -45,6 +63,27 @@ export function migrationSteps(held: Held, project: string): string {
     `${NEW} up -d --wait`,
   ].join('\n');
 }
+
+/** A stack another checkout started, or one no container places: whose to ask, never the move. */
+function withheldSteps(owner: Exclude<StackOwner, { kind: 'this' }>, project: string): string {
+  return [
+    ...(owner.kind === 'other'
+      ? [`# in ${owner.dirs.join(', ')}: x upgrade codemods prints the move there`]
+      : [
+          "# the data is this app's: create the old containers from here (nothing starts), then rerun x upgrade codemods",
+          `${OLD} create`,
+        ]),
+    "# none of it is this app's: add the name by hand, above services:",
+    `name: ${project}`,
+  ].join('\n');
+}
+
+const ownership = (owner: StackOwner): string =>
+  owner.kind === 'this'
+    ? 'Run the commands below to move it and add the name'
+    : owner.kind === 'other'
+      ? `Its containers were started from ${owner.dirs.join(', ')}, not this checkout, so no command that stops or copies them is printed here: run x upgrade codemods there first, then rerun it here`
+      : `No container says which checkout made it (every unnamed dev stack on this machine was ${OLD_DEV_PROJECT}), so no command that stops or copies it is printed: the commands below claim it for this app, or name this app without it`;
 
 /** The refusal itself: the skip below carries its code and cause, so the code is thrown where read. */
 export class DevVolumesOrphanedError extends UltimateError {
@@ -59,12 +98,15 @@ export class DevVolumesOrphanedError extends UltimateError {
 
 export function orphanedSkip(held: Held, project: string): CodemodSkip {
   const refused = new DevVolumesOrphanedError({
-    cause: `docker still holds the dev stack under the old project ${OLD_DEV_PROJECT} (volumes: ${listed(held.volumes.map((volume) => volume.name))}; containers: ${listed(held.containers)} — Postgres keeps its data in the db container's anonymous volume). Named ${project}, the next up would start on empty volumes and leave that data unreferenced, so no name was inserted. Run the commands below to move it and add the name (they may be another app's: every unnamed dev stack on this machine was ${OLD_DEV_PROJECT}); data nobody needs: ${OLD} down -v, then rerun x upgrade codemods`,
+    cause: `docker still holds the dev stack under the old project ${OLD_DEV_PROJECT} (volumes: ${listed(held.volumes.map((volume) => volume.name))}; containers: ${listed(held.containers.map((container) => container.name))} — Postgres keeps its data in the db container's anonymous volume). Named ${project}, the next up would start on empty volumes and leave that data unreferenced, so no name was inserted. ${ownership(held.owner)}; data nobody needs: ${OLD} down -v, then rerun x upgrade codemods`,
   });
   return {
     path: DEV_COMPOSE_PATH,
     reason: `${refused.code}: ${refused.cause}`,
-    diff: migrationSteps(held, project),
+    diff:
+      held.owner.kind === 'this'
+        ? migrationSteps(held, project)
+        : withheldSteps(held.owner, project),
   };
 }
 

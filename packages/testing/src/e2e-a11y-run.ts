@@ -5,6 +5,7 @@
 
 import { renderCauseValue, renderFixLiteral, UltimateError } from '@ultimat3/core';
 import { CdpTimeoutError } from '@ultimat3/scraping/cdp';
+import type { AxTreeNode } from './ax-node';
 import { navigatedAway } from './cdp-e2e-page';
 import type { A11yFinding } from './e2e-a11y';
 import { findingKey, probeExpression, probeFindings, ruleFor, treeFinding } from './e2e-a11y';
@@ -119,8 +120,19 @@ const readDocument = async (
 ): Promise<readonly A11yFinding[]> => {
   const probed = probeFindings(probe, url);
   if (probed === undefined) return [];
-  const asked = accessibilityTree({ describe: (node) => ruleFor(node) !== undefined, selectors });
-  const nodes = await readWithin(asked, deadline, budgetMs, 'accessibility tree read', url);
+  // Aborted however the read ends: one the deadline refused must stop issuing its node calls.
+  const reading = new AbortController();
+  const asked = accessibilityTree({
+    describe: (node) => ruleFor(node) !== undefined,
+    selectors,
+    signal: reading.signal,
+  });
+  let nodes: readonly AxTreeNode[];
+  try {
+    nodes = await readWithin(asked, deadline, budgetMs, 'accessibility tree read', url);
+  } finally {
+    reading.abort();
+  }
   const fromTree = nodes.filter((node) => ruleFor(node) !== undefined);
   return [...fromTree.map((node) => treeFinding(node, url)), ...probed];
 };

@@ -38,6 +38,23 @@ describe('unit · patched-ultimat3-dependency', () => {
     ]);
   });
 
+  // The row knows one fix, shipped in 31.52.0: a patch on a release at or past it carries a bug
+  // that release did not fix, and deleting it would bring the bug back.
+  test('a patch on a release at or past the fix is not one: no shipped release retires it', () => {
+    expect(ids('package.json', manifest('@ultimat3/jobs@31.51.9'))).toEqual([
+      'patched-ultimat3-dependency',
+    ]);
+    expect(ids('package.json', manifest('@ultimat3/core@30.4.1'))).toEqual([
+      'patched-ultimat3-dependency',
+    ]);
+    for (const version of ['31.52.0', '31.60.2', '32.1.1', '100.0.0']) {
+      expect([version, ids('package.json', manifest(`@ultimat3/jobs@${version}`))]).toEqual([
+        version,
+        [],
+      ]);
+    }
+  });
+
   test('a patch on any other package is not one, nor the same text outside a manifest', () => {
     expect(ids('package.json', manifest('left-pad@1.3.0'))).toEqual([]);
     expect(ids('a.ts', `const m = '"@ultimat3/jobs@31.51.0": "patches/fix.patch"';`)).toEqual([]);
@@ -57,6 +74,23 @@ describe('unit · bunfig-jsx-preload', () => {
   test('a bunfig.toml line naming the extra JSX preload', () => {
     const text =
       '[test]\n# the extra preload compiles .tsx with the framework JSX\npreload = ["@ultimat3/testing/preload", "./jsx.ts"]\n';
+    expect(ids('packages/ui/bunfig.toml', text)).toEqual(['bunfig-jsx-preload']);
+  });
+
+  // A note may say why the framework preload is there: only a preload beside it is the extra one.
+  test('a JSX note above the framework preload alone is not one', () => {
+    for (const line of [
+      'preload = ["@ultimat3/testing/preload"]',
+      "preload = [ '@ultimat3/testing/preload' ]  # the one preload",
+      'preload = "@ultimat3/testing/preload"',
+    ]) {
+      const text = `[test]\n# preload for JSX tests\n${line}\n`;
+      expect([line, ids('packages/ui/bunfig.toml', text)]).toEqual([line, []]);
+    }
+  });
+
+  test('a JSX note above a preload naming a file of its own, as a string, is one', () => {
+    const text = '[test]\n# preload for JSX tests\npreload = "./jsx.ts"\n';
     expect(ids('packages/ui/bunfig.toml', text)).toEqual(['bunfig-jsx-preload']);
   });
 
@@ -109,10 +143,38 @@ describe('unit · advisory-lock-by-hand', () => {
   });
 
   test('once per file, however many calls; a comment naming it is not the call', () => {
-    const text = 'lock(`pg_advisory_lock(1)`);\nlock(`pg_try_advisory_xact_lock(2)`);';
+    const text = 'lock(`pg_advisory_xact_lock(1)`);\nlock(`pg_advisory_xact_lock(2)`);';
     expect(ids('a.ts', text)).toEqual(['advisory-lock-by-hand']);
     expect(ids('a.ts', '// lockKey replaced pg_advisory_xact_lock here\nf();')).toEqual([]);
     expect(ids('docs/locks.md', 'We used `pg_advisory_xact_lock` before lockKey.')).toEqual([]);
+  });
+
+  // lockKey is one blocking, exclusive, transaction-scoped lock: a session lock outlives the
+  // transaction, a try-lock never waits, a shared one admits other holders. Telling those to move
+  // to lockKey would change what they protect, so only the equivalent lock is the workaround.
+  test('a session, try or shared advisory lock is not lockKey, so it is not one', () => {
+    for (const call of [
+      'pg_advisory_lock(1)',
+      'pg_try_advisory_lock(1)',
+      'pg_try_advisory_xact_lock(1)',
+      'pg_advisory_xact_lock_shared(1)',
+      'pg_advisory_lock_shared(1)',
+    ]) {
+      expect([call, ids('a.ts', `await sql\`select ${call}\`;`)]).toEqual([call, []]);
+    }
+  });
+});
+
+// A fix that opens with a shell command is pasted into a shell: its explanation follows a `#`, so
+// `export X=1 — why` never hands `—` and the prose to the command as operands.
+describe('unit · a shell fix pastes as it is', () => {
+  test('every row whose fix opens with a command keeps its prose behind a # comment', () => {
+    const shell = SUPERSEDED_WORKAROUNDS.filter((row) => /^(?:x|bunx|export) /.test(row.fix));
+    expect(shell.length).toBeGreaterThan(0);
+    for (const row of shell) {
+      const command = row.fix.split(/\s+#\s/)[0] ?? '';
+      expect([row.id, /[—’]/.test(command)]).toEqual([row.id, false]);
+    }
   });
 });
 

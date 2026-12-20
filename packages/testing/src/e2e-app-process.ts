@@ -66,7 +66,11 @@ interface Exit {
  * The supervisor, and every app's output handed to `heard` as it is read. An app reads as exited
  * only once what it printed has been handed over: a port clash's last line is in the tail by then.
  */
-export function startAppSupervisor(heard: (text: string) => void = () => undefined): AppSupervisor {
+export function startAppSupervisor(
+  heard: (text: string) => void = () => undefined,
+  /** The supervisor to run: a test's own drives the IPC reply and each pipe's mark apart. */
+  script: string = SCRIPT,
+): AppSupervisor {
   const exits = new Map<number, Exit>();
   const ended = new Map<number, () => void>();
   const stopped = new AbortController();
@@ -77,7 +81,7 @@ export function startAppSupervisor(heard: (text: string) => void = () => undefin
     exits.delete(id);
     exit.final(exit.code, exit.error);
   };
-  const supervisor = Bun.spawn([process.execPath, SCRIPT], {
+  const supervisor = Bun.spawn([process.execPath, script], {
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

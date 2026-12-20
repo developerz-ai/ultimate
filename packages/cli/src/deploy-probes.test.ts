@@ -130,6 +130,60 @@ describe('unit · X_DEPLOY_PROBE_PATH, per probe', () => {
     ).toEqual(['readinessProbe']);
   });
 
+  test('no ROLE is web, as the boot reads it, and a blank PORT is the default 3000', () => {
+    const web = (env: object[]) => ({
+      kind: 'Deployment',
+      metadata: { name: 'shop-web' },
+      spec: {
+        template: {
+          spec: {
+            containers: [
+              {
+                name: 'web',
+                env,
+                ports: [{ name: 'http', containerPort: 3000 }],
+                readinessProbe: get('/readyz', 'http'),
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(codesOf([web([])])).toEqual([]);
+    expect(
+      codesOf([
+        web([
+          { name: 'ROLE', value: ' ' },
+          { name: 'PORT', value: '' },
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  test('a ROLE or port the manifest does not state is ungraded, never guessed', () => {
+    const fromSecret = { valueFrom: { secretKeyRef: { name: 's', key: 'ROLE' } } };
+    // ROLE from a Secret: the port check would grade a role it cannot see.
+    const hidden = workload('worker', { readinessProbe: get('/readyz', 3000) });
+    const env = hidden.spec.template.spec.containers[0]?.env ?? [];
+    env.splice(0, 1, { name: 'ROLE', ...fromSecret } as never);
+    expect(codesOf([hidden])).toEqual([]);
+    // ROLE absent, envFrom present: the Secret may set it.
+    const borrowed = workload('worker', { readinessProbe: get('/readyz', 3000) });
+    const container = borrowed.spec.template.spec.containers[0] as Record<string, unknown>;
+    container['env'] = [];
+    container['envFrom'] = [{ secretRef: { name: 's' } }];
+    expect(codesOf([borrowed])).toEqual([]);
+    // Still graded where nothing depends on it: /metrics never measures readiness on any port.
+    container['readinessProbe'] = get('/metrics', 'metrics');
+    expect(codesOf([borrowed])).toEqual(['readinessProbe']);
+  });
+
+  test('a kind: List is walked: its Deployments are checked like any other', () => {
+    const bad = workload('worker', { livenessProbe: get('/metrics', 'metrics') });
+    expect(codesOf([{ kind: 'List', apiVersion: 'v1', items: [bad] }])).toEqual(['livenessProbe']);
+    expect(codesOf([{ kind: 'DeploymentList', items: [bad] }])).toEqual(['livenessProbe']);
+  });
+
   test('the finding is coded, located and carries a runnable fix', () => {
     const [finding] = probeFindings(
       [workload('worker', { livenessProbe: get('/metrics', 'metrics') })],
@@ -174,13 +228,49 @@ describe('unit · x deploy verify --manifests', () => {
     );
     // A chart template is not a manifest: skipped, never parsed into a false finding.
     writeFileSync(join(root, 'k8s', 'tpl.yaml'), 'kind: Deployment\nname: {{ .Release.Name }}\n');
+    // A rendered manifest whose `{{` is quoted data is one: read, its bad probe reported.
+    const quoted = workload('scheduler', { livenessProbe: get('/metrics', 'metrics') });
+    writeFileSync(
+      join(root, 'k8s', 'scheduler.yaml'),
+      Bun.YAML.stringify({
+        ...quoted,
+        metadata: { ...quoted.metadata, annotations: { note: 'say {{ hi }}' } },
+      }),
+    );
     const result = await runDeployVerify(contextFor(['--manifests', 'k8s'], root), frozen());
     expect(result.ok).toBe(true);
     expect(result.data).toMatchObject({
-      files: 1,
-      warnings: [{ code: PROBE_CODE, at: 'k8s/worker.yaml' }],
+      files: 2,
+      warnings: [
+        { code: PROBE_CODE, at: 'k8s/scheduler.yaml' },
+        { code: PROBE_CODE, at: 'k8s/worker.yaml' },
+      ],
     });
     expect(result.lines?.some((line) => line.includes(PROBE_CODE))).toBe(true);
+  });
+
+  test('--manifests alone refuses every live-only flag: no sample, so it would check none', async () => {
+    const root = appRoot();
+    mkdirSync(join(root, 'k8s'));
+    const refused = async (argv: readonly string[]) =>
+      runDeployVerify(contextFor(['--manifests', 'k8s', ...argv], root), frozen()).then(
+        () => expect.unreachable('a static check reported a live flag as passed'),
+        (error: unknown) => (isUltimateError(error) ? [error.code, error.cause] : error),
+      );
+    for (const [flag, value] of [
+      ['build', 'b2'],
+      ['window', '30s'],
+      ['interval', '2s'],
+      ['timeout', '5m'],
+      ['idle-ok', 'mail'],
+    ] as const) {
+      const [code, cause] = (await refused([`--${flag}`, value])) as [string, string];
+      expect({ flag, code, named: cause.includes(`--${flag}`) }).toEqual({
+        flag,
+        code: 'X_CLI_BAD_FLAG',
+        named: true,
+      });
+    }
   });
 
   test('a path that is neither a file nor a directory is refused, naming the flag', async () => {

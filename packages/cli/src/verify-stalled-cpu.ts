@@ -5,8 +5,16 @@
 
 import { PS_TIMEOUT_MS } from './process-listing';
 
-/** One process: its parent and the CPU it has used, user plus system, in milliseconds. */
-export type CpuEntry = { readonly parent: number; readonly cpuMs: number };
+/**
+ * One process: its parent, the CPU it has used, and the CPU of the children it has reaped — user
+ * plus system, in milliseconds. A child forked and reaped between two readings is never listed,
+ * so `reapedMs` is the only trace of its work. `ps` reads no reaped count: 0 there.
+ */
+export type CpuEntry = {
+  readonly parent: number;
+  readonly cpuMs: number;
+  readonly reapedMs: number;
+};
 
 /** Every process the platform lists, by pid. */
 export type CpuTable = ReadonlyMap<number, CpuEntry>;
@@ -18,8 +26,9 @@ export type CpuReader = () => Promise<CpuTable | undefined>;
 const TICK_MS = 10;
 
 /**
- * `stat` is `pid (comm) state ppid … utime stime …`: past the LAST `)` (comm may hold one), the
- * parent is the second field and utime/stime the twelfth and thirteenth.
+ * `stat` is `pid (comm) state ppid … utime stime cutime cstime …`: past the LAST `)` (comm may hold
+ * one), the parent is the second field, utime/stime the twelfth and thirteenth, and the reaped
+ * children's cutime/cstime the two after.
  */
 export function parseProcStat(stat: string): CpuEntry | undefined {
   const close = stat.lastIndexOf(')');
@@ -31,8 +40,16 @@ export function parseProcStat(stat: string): CpuEntry | undefined {
   const parent = Number(fields[1]);
   const user = Number(fields[11]);
   const system = Number(fields[12]);
-  if (![parent, user, system].every(Number.isSafeInteger)) return undefined;
-  return { parent, cpuMs: (user + system) * TICK_MS };
+  const reapedUser = Number(fields[13]);
+  const reapedSystem = Number(fields[14]);
+  if (![parent, user, system, reapedUser, reapedSystem].every(Number.isSafeInteger)) {
+    return undefined;
+  }
+  return {
+    parent,
+    cpuMs: (user + system) * TICK_MS,
+    reapedMs: (reapedUser + reapedSystem) * TICK_MS,
+  };
 }
 
 /** `ps`'s `time`: `[[dd-]hh:]mm:ss[.cc]`, as both GNU and BSD print it. */
@@ -74,7 +91,7 @@ async function psTable(): Promise<CpuTable | undefined> {
       const [pid, parent, time] = line.trim().split(/\s+/);
       const cpuMs = parsePsTime(time ?? '');
       if (cpuMs === undefined || !Number.isSafeInteger(Number(pid))) continue;
-      table.set(Number(pid), { parent: Number(parent), cpuMs });
+      table.set(Number(pid), { parent: Number(parent), cpuMs, reapedMs: 0 });
     }
     return table;
   } catch {
@@ -90,15 +107,15 @@ export const readCpuTable: CpuReader = async () => {
 };
 
 /** Each process under one of `roots` (the roots included), with the CPU it has used. */
-export function treeCpu(roots: readonly number[], table: CpuTable): Map<number, number> {
+export function treeCpu(roots: readonly number[], table: CpuTable): Map<number, CpuEntry> {
   const wanted = new Set(roots);
-  const found = new Map<number, number>();
+  const found = new Map<number, CpuEntry>();
   for (const [pid, entry] of table) {
     const seen = new Set<number>();
     let at: number | undefined = pid;
     while (at !== undefined && !seen.has(at)) {
       if (wanted.has(at)) {
-        found.set(pid, entry.cpuMs);
+        found.set(pid, entry);
         break;
       }
       seen.add(at);
@@ -108,6 +125,28 @@ export function treeCpu(roots: readonly number[], table: CpuTable): Map<number, 
   return found;
 }
 
-/** CPU used between two readings of a tree: a process new in `now` counts whole. */
-export const cpuSince = (before: ReadonlyMap<number, number>, now: ReadonlyMap<number, number>) =>
-  [...now].reduce((sum, [pid, ms]) => sum + Math.max(0, ms - (before.get(pid) ?? 0)), 0);
+/**
+ * CPU a tree used between two readings: each process's own growth (a process new in `now` counts
+ * whole), plus each parent's growth in reaped CPU less what its children gone since had already
+ * shown — a child seen alive and then reaped lands in its parent's count whole, and the part read
+ * before is not counted twice. Floored per parent: a parent that reaped nothing for them (SIGCHLD
+ * ignored) is credited nothing, never less.
+ */
+export function cpuSince(
+  before: ReadonlyMap<number, CpuEntry>,
+  now: ReadonlyMap<number, CpuEntry>,
+): number {
+  const shown = new Map<number, number>();
+  for (const [pid, gone] of before) {
+    if (now.has(pid)) continue;
+    shown.set(gone.parent, (shown.get(gone.parent) ?? 0) + gone.cpuMs + gone.reapedMs);
+  }
+  let total = 0;
+  for (const [pid, entry] of now) {
+    const was = before.get(pid);
+    total += Math.max(0, entry.cpuMs - (was?.cpuMs ?? 0));
+    const reaped = entry.reapedMs - (was?.reapedMs ?? 0);
+    total += Math.max(0, reaped - (shown.get(pid) ?? 0));
+  }
+  return total;
+}

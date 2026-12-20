@@ -116,7 +116,10 @@ describe('unit · codemod dependabot-group', () => {
   });
 
   test('already grouped, under any name, or nothing to group: no change', async () => {
-    const own = WITH_GROUPS.replace("patterns: ['*']", "patterns: ['@ultimat3/*', '*']");
+    const own = WITH_GROUPS.replace("patterns: ['*']", "patterns: ['@ultimat3/*', '*']").replace(
+      '        update-types: [minor, patch]\n',
+      '',
+    );
     const files: readonly Record<string, string>[] = [
       { [DEPENDABOT_PATH]: dependabot() },
       { [DEPENDABOT_PATH]: own },
@@ -164,5 +167,79 @@ describe('unit · codemod dependabot-group', () => {
       expect(result.skipped[0]?.diff, label).toContain('@ultimat3/*');
       expect(one.files[DEPENDABOT_PATH], label).toBe(source);
     }
+  });
+
+  test('a rejected edit prints the standalone group to merge, never the patch it rejected', async () => {
+    const flow = WITH_GROUPS.replace(
+      "      # everything, small\n      dependencies:\n        patterns: ['*']\n        update-types: [minor, patch]\n",
+      "      { dependencies: { patterns: ['*'] } }\n",
+    );
+    const [skip] = (await codemod.run(app(flow))).skipped;
+    expect(skip?.reason).toContain('merge');
+    expect(skip?.diff).not.toMatch(/^(---|\+\+\+|@@)/m);
+    expect(skip?.diff).toMatch(/^ *ultimate:$/m);
+  });
+});
+
+/** WITH_GROUPS's bun update with `groups` as given, nothing else moved. */
+const grouped = (groups: string): string =>
+  WITH_GROUPS.replace(
+    "      # everything, small\n      dependencies:\n        patterns: ['*']\n        update-types: [minor, patch]\n",
+    groups,
+  );
+
+describe('unit · codemod dependabot-group, a group that holds @ultimat3/* but does not move them as one', () => {
+  const cases: readonly [string, string, RegExp][] = [
+    [
+      'exclude-patterns',
+      "      ultimate:\n        patterns: ['@ultimat3/*']\n        exclude-patterns: ['@ultimat3/core']\n",
+      /exclude-patterns/,
+    ],
+    [
+      'update-types',
+      "      ultimate:\n        patterns: ['@ultimat3/*']\n        update-types: [patch]\n",
+      /update-types/,
+    ],
+    [
+      'dependency-type',
+      "      ours:\n        dependency-type: production\n        patterns: ['@ultimat3/*']\n",
+      /dependency-type/,
+    ],
+    [
+      'shadowed by an earlier group',
+      "      everything:\n        patterns: ['*']\n      ultimate:\n        patterns: ['@ultimat3/*']\n        update-types: [patch]\n",
+      /everything/,
+    ],
+    [
+      'shadowed, even unrestricted itself',
+      "      scoped:\n        patterns: ['@ultimat3/c*']\n      ultimate:\n        patterns: ['@ultimat3/*']\n",
+      /scoped/,
+    ],
+  ];
+  for (const [label, groups, why] of cases) {
+    test(`${label}: reported for repair, the file untouched`, async () => {
+      const source = grouped(groups);
+      const one = app(source);
+      const result = await codemod.run(one);
+      expect(result.changed).toEqual([]);
+      expect(result.skipped).toHaveLength(1);
+      expect(result.skipped[0]?.reason).toMatch(why);
+      expect(result.skipped[0]?.diff).toMatch(/^ *ultimate:$/m);
+      expect(one.files[DEPENDABOT_PATH]).toBe(source);
+    });
+  }
+
+  test('first, unrestricted, an unrelated exclude and every update type listed: no change', async () => {
+    const source = grouped(
+      "      ultimate:\n        patterns: ['@ultimat3/*']\n        exclude-patterns: ['@types/*']\n        update-types: [major, minor, patch]\n      rest:\n        patterns: ['*']\n",
+    );
+    expect(await codemod.run(app(source))).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('an earlier group no @ultimat3/* name can match does not shadow it', async () => {
+    const source = grouped(
+      "      types:\n        patterns: ['@types/*']\n      ultimate:\n        patterns: ['@ultimat3/*']\n",
+    );
+    expect(await codemod.run(app(source))).toEqual({ changed: [], skipped: [] });
   });
 });

@@ -1,6 +1,8 @@
 // `x upgrade --plan`'s decision, pure: the breaking entries of the one walkthrough `planHop` names,
 // read off its `### Entry by entry` table, each marked as carried by a codemod the wiki row names
-// (and the hop's span runs) or left as a hand step. No I/O: `upgrade-breaking-plan-read.ts` reads.
+// (and the hop's target runs) or left as a hand step. No I/O: `upgrade-breaking-plan-read.ts` reads.
+
+import { compareVersions } from './upgrade-plan';
 
 export interface BreakingRow {
   /** The row's `#`: the key a `BREAKING — (#N)` CHANGELOG line names. */
@@ -13,6 +15,12 @@ export interface BreakingRow {
 export interface CodemodRef {
   readonly id: string;
   readonly since: string;
+  /**
+   * The release that first carried the codemod, when later than `since` (`all-bounded` crosses
+   * 32.0.0 but first shipped in 32.1.2). A hop runs its TARGET CLI's list, so a target before this
+   * release has no such codemod. Unset: `since`.
+   */
+  readonly shippedIn?: string;
 }
 
 export interface BreakingEntry extends BreakingRow {
@@ -58,20 +66,34 @@ const backticked = (text: string): readonly string[] =>
 /** Whether `version` lies after `from` and at or before `to`: the span a hop's codemods run over. */
 type InSpan = (version: string) => boolean;
 
-/** The codemods a row names by id, in backticks, whose release the hop's span runs. */
-const carriersOf = (row: BreakingRow, codemods: readonly CodemodRef[], inSpan: InSpan) => {
+/**
+ * The codemods a row names by id, in backticks, whose boundary the hop's span crosses and which the
+ * hop's target CLI carries: released at or before `to`.
+ */
+const carriersOf = (
+  row: BreakingRow,
+  codemods: readonly CodemodRef[],
+  inSpan: InSpan,
+  to: string,
+) => {
   const named = new Set(backticked(`${row.surface} ${row.step}`));
-  return codemods.filter((codemod) => named.has(codemod.id) && inSpan(codemod.since));
+  return codemods.filter(
+    (codemod) =>
+      named.has(codemod.id) &&
+      inSpan(codemod.since) &&
+      compareVersions(codemod.shippedIn ?? codemod.since, to) <= 0,
+  );
 };
 
-/** Every row, marked: a codemod the row names and the span runs carries it, else it is a hand step. */
+/** Every row, marked: a codemod the row names and the hop runs carries it, else it is a hand step. */
 export function markEntries(
   rows: readonly BreakingRow[],
   codemods: readonly CodemodRef[],
   inSpan: InSpan,
+  to: string,
 ): readonly BreakingEntry[] {
   return rows.map((row) => {
-    const ids = carriersOf(row, codemods, inSpan).map((codemod) => codemod.id);
+    const ids = carriersOf(row, codemods, inSpan, to).map((codemod) => codemod.id);
     return { ...row, carriedBy: ids.length > 0 ? 'codemod' : 'manual', codemods: ids };
   });
 }

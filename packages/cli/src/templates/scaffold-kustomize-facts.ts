@@ -23,6 +23,7 @@ export interface DeployFacts {
   /** The chart's `fullname` helper: the release alone when it already contains the chart's name. */
   readonly fullname: string;
   readonly image: string;
+  /** The tag as a label value: an OCI tag runs to 128 characters, a label to 63. */
   readonly version: string;
   readonly pullPolicy: string;
   readonly env: Readonly<Record<string, string>>;
@@ -37,7 +38,6 @@ export interface DeployFacts {
   readonly migrate:
     | (Omit<RoleFacts, 'name' | 'replicas' | 'autoscaling'> & {
         readonly backoffLimit: number;
-        readonly ttlSecondsAfterFinished: number;
         readonly block: JsonValue;
       })
     | undefined;
@@ -95,6 +95,16 @@ export function applySets(
   }
   return out;
 }
+
+/**
+ * `value` as a Kubernetes label value: cut to 63 characters, then trimmed to an alphanumeric at
+ * each end. A tag is `[A-Za-z0-9_][A-Za-z0-9_.-]*`, so nothing else needs replacing.
+ */
+export const labelValue = (value: string): string =>
+  value
+    .slice(0, 63)
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .replace(/[^A-Za-z0-9]+$/, '');
 
 const objectAt = (from: unknown, key: string): Record<string, unknown> => {
   const value = isJsonObject(from) ? from[key] : undefined;
@@ -178,7 +188,7 @@ export function deployFacts(input: {
       .slice(0, 63)
       .replace(/-+$/, ''),
     image: `${repository}:${tag}`,
-    version: tag,
+    version: labelValue(tag),
     pullPolicy: stringAt(image, 'pullPolicy') ?? 'IfNotPresent',
     env,
     metricsPort: numberAt(values, 'metricsPort', 9090),
@@ -200,7 +210,6 @@ export function deployFacts(input: {
           retireSeconds: 0,
           secret: secretOf(values, migrate, 'migrate'),
           backoffLimit: numberAt(migrate, 'backoffLimit', 1),
-          ttlSecondsAfterFinished: numberAt(migrate, 'ttlSecondsAfterFinished', 86400),
           block: json(migrate),
         }
       : undefined,

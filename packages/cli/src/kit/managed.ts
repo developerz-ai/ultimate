@@ -26,9 +26,12 @@ export interface FormattableFile {
 
 const BIOME_CONFIGS = ['biome.json', 'biome.jsonc'] as const;
 
-/** The YAML between the opening `---` and the next `---` line, as the harness reads it, or null. */
+/**
+ * The YAML between the opening `---` and the next `---` line, as the harness reads it, or null. Any
+ * line ending: a CRLF config prints the same front matter with `\r\n`, and the YAML is compared.
+ */
 function frontMatterOf(text: string): string | null {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
   if (match === null) return null;
   try {
     return JSON.stringify(Bun.YAML.parse(match[1] ?? ''));
