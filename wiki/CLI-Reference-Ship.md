@@ -71,7 +71,7 @@ x deploy --image repo/app:tag [--method compose|helm|kustomize] [--emit dir] [--
 |---|---|---|---|
 | `--image` | string | `ultimate-app:dev` | image reference to deploy |
 | `--method` | string | `compose` | `compose`, `helm`, or `kustomize` — writes the chart's objects as `base/` + `overlays/production/` from the same facts (`docker/helm/values.yaml` + the helm path's `--set` pairs) and runs nothing |
-| `--emit` | string | `docker/kustomize` | where `--method kustomize` writes; `kustomize` only, refused (`X_CLI_BAD_FLAG`) on `compose` and `helm`. A symlink under it is `X_SCAFFOLD_PATH_ESCAPE` before any file is written |
+| `--emit` | string | `docker/kustomize` | where `--method kustomize` writes; `kustomize` only, refused (`X_CLI_BAD_FLAG`) on `compose` and `helm`. A symlink in any path component under it, or two generated names on one inode, is `X_SCAFFOLD_PATH_ESCAPE` before any file is written; a replaced file keeps its mode |
 | `--release` | string | `app.config.ts`'s `name` | the release name the objects are named and labelled by; `helm` and `kustomize` |
 | `--namespace` | string | the kube context's | `helm`: the release namespace; `kustomize`: `namespace:` in the overlay |
 | `--timeout` | string | `15m` | `helm`: how long helm waits for the migrate hook and the rollout; `kustomize`: how long the printed apply line (`data.apply`) waits on the migrate Job before it applies the roles |

@@ -13,7 +13,7 @@ multi-app cluster converges on, from an operator running exactly this stack in p
 | | [`docker/helm/`](../../docker/helm/) (shipped) | `x deploy --method kustomize` (shipped) | hand-written flat manifests |
 |---|---|---|---|
 | Best when | the cluster is yours alone, or the app is the only tenant | GitOps or plain `kubectl`, and you want the chart's exact objects without Helm | the cluster is shared, GitOps-managed, and its conventions are not the chart's |
-| Deploy | `helm upgrade --install`, or `x deploy --method helm` | re-emit, commit, then run the emit's `data.apply` (never a bare `kubectl apply -k`: it gates no role on migrate) or a GitOps controller with `prune: true` | `git push`, a GitOps controller applies |
+| Deploy | `helm upgrade --install`, or `x deploy --method helm` | re-emit, commit, then run the emit's `data.apply` (never a bare `kubectl apply -k`: it gates no role on migrate), or Argo CD with `prune: true` (the Job's sync wave gates the roles). Flux: its kustomize-controller applies the Job beside the roles, so use the chart under the helm-controller, or `data.apply` | `git push`, a GitOps controller applies |
 | Cost | the values file is the whole API; the diff a reviewer sees is a values diff | generated files: never hand-edited, every one a real object a reviewer can read | every file yours to keep in step with the framework |
 | Migrations | one Job, ordered before every role by helm, Argo CD or a hook-blind applier — [below](#migrations) | the same Job, hash-named, no hook annotations: `data.apply` runs it alone and waits before the roles; Argo CD waits on its sync wave `-1` | the same: one Job in an earlier sync wave than the roles; see below |
 
@@ -52,7 +52,7 @@ The command prints this, on one line and filled in, as `data.apply` (`$MIGRATE_J
 | Flag | Default | Does |
 |---|---|---|
 | `--image <ref>` | `ultimate-app:dev` | the image every role and the migrate Job run, checked as the helm path checks it |
-| `--emit <dir>` | `docker/kustomize` | where `base/` and `overlays/production/` are written, relative to the app root. A symlink under it — a directory or a generated file linked elsewhere — is `X_SCAFFOLD_PATH_ESCAPE`, refused before any file is written. `--emit` on `compose` or `helm` is `X_CLI_BAD_FLAG` |
+| `--emit <dir>` | `docker/kustomize` | where `base/` and `overlays/production/` are written, relative to the app root. A symlink in any path component below it — a directory or a generated file, linked out of the tree or inside it — or two generated names on one inode is `X_SCAFFOLD_PATH_ESCAPE`, refused before any file is written and re-checked before each file lands. Each file lands by rename, keeping a replaced file's mode (a new one gets the umask default). `--emit` on `compose` or `helm` is `X_CLI_BAD_FLAG` |
 | `--namespace <ns>` | none: the applier's context | set as `namespace:` in the overlay, and nowhere else |
 | `--release <name>` | `app.config.ts`'s `name` | the release name the objects are named and labelled by, as helm's. `app.kubernetes.io/version` is the tag cut to a label's 63 characters; the image keeps it whole |
 | `--dry-run` | off | lists the files, writes none |
