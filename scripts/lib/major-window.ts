@@ -86,13 +86,13 @@ export const recordedException = (changelog: Changelog, version: string): string
  * version alone, and only while its line stands in that version's section (or `[Unreleased]`
  * before the bump), so the record ships with the release it excused.
  */
-const OWNER_RELEASE_RULINGS: Readonly<Record<string, string>> = {
-  '32.0.0': '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).',
-  '33.0.0': '> **Owner release exception:** Ship Ultimate 33.0.0 for Bun 1.5.0 (2026-12-20).',
-};
+const OWNER_RELEASE_RULINGS: ReadonlyMap<string, string> = new Map([
+  ['32.0.0', '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).'],
+  ['33.0.0', '> **Owner release exception:** Ship Ultimate 33.0.0 for Bun 1.5.0 (2026-12-20).'],
+]);
 
 const ownerRuled = (version: string, changelog: Changelog): boolean => {
-  const ruling = OWNER_RELEASE_RULINGS[version];
+  const ruling = OWNER_RELEASE_RULINGS.get(version);
   if (ruling === undefined) return false;
   const section =
     changelog.find((one) => one.version === version) ??
