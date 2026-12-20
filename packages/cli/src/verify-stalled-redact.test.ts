@@ -43,6 +43,26 @@ describe('unit · redactedText', () => {
     expect(redactedArgv(['bun', 'test', './a.test.ts'])).toBe('bun test ./a.test.ts');
   });
 
+  test('a scheme or a secret-named header in one argument hides the credential in the next', () => {
+    expect(redactedArgv(['curl', '-H', 'Bearer', 'tok-1'])).toBe('curl -H Bearer [redacted]');
+    expect(redactedArgv(['tool', 'basic', 'dXNlcjpwdw=='])).toBe('tool basic [redacted]');
+    expect(redactedArgv(['tool', 'TOKEN', 'tok-2'])).toBe('tool TOKEN [redacted]');
+    // `Authorization:` alone: its value is the next argument, scheme and all.
+    expect(redactedArgv(['curl', '-H', 'Authorization:', 'Bearer', 'tok-3'])).toBe(
+      'curl -H Authorization: [redacted] [redacted]',
+    );
+    expect(redactedArgv(['curl', '-H', 'Authorization: Bearer', 'tok-4'])).toBe(
+      'curl -H Authorization: [redacted] [redacted]',
+    );
+    expect(redactedArgv(['curl', '-H', 'Authorization:', 'Bearer tok-5'])).toBe(
+      'curl -H Authorization: [redacted]',
+    );
+    // A word that only looks like neither is left alone.
+    expect(redactedArgv(['bun', 'test', 'bearer.test.ts', './a.test.ts'])).toBe(
+      'bun test bearer.test.ts ./a.test.ts',
+    );
+  });
+
   test('a command line with no argument boundaries is shown as its program alone', () => {
     // procfs: NUL-separated, so each argument is known.
     expect(shownCommandLine('tool\0--password\0two words\0', true)).toBe(

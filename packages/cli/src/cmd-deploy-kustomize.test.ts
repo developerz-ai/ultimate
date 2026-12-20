@@ -3,8 +3,16 @@
 // and the same image refusals. Where `kustomize` is on PATH the overlay is built for real.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-// why: Bun has no mkdtemp, recursive remove or symlink; these fixtures are synchronous.
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+// why: Bun has no mkdtemp, recursive remove, symlink or hard link; these fixtures are synchronous.
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 // why: Bun exposes no tmpdir().
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
@@ -78,11 +86,12 @@ describe('unit · x deploy --method kustomize', () => {
       },
     });
     const [job] = await objects(root, `${KUSTOMIZE_DEFAULT_DIR}/base/migrate-job.yaml`);
-    expect(at(result.data, 'apply')).toBe(
-      'kubectl delete job -n prod -l app.kubernetes.io/instance=shop,app.kubernetes.io/component=migrate --field-selector status.successful=1 --ignore-not-found' +
-        ' && kubectl apply -k docker/kustomize/overlays/production -l app.kubernetes.io/component=migrate' +
-        ` && kubectl wait -n prod --for=condition=complete job/${String(at(job, 'metadata', 'name'))} --timeout=15m` +
-        ' && kubectl apply -k docker/kustomize/overlays/production',
+    const name = String(at(job, 'metadata', 'name'));
+    expect(String(at(result.data, 'apply'))).toContain(
+      `kubectl get job -n prod ${name} --ignore-not-found`,
+    );
+    expect(String(at(result.data, 'apply'))).toContain(
+      `kubectl wait -n prod --for=condition=complete job/${name} --timeout=15m`,
     );
     const overlay = await objects(
       root,
@@ -106,15 +115,24 @@ describe('unit · x deploy --method kustomize', () => {
     const result = await run([...IMAGE, '--timeout', '30m'], root);
     const [job] = await objects(root, `${KUSTOMIZE_DEFAULT_DIR}/base/migrate-job.yaml`);
     const name = String(at(job, 'metadata', 'name'));
-    const steps = String(at(result.data, 'apply')).split(' && ');
+    const line = String(at(result.data, 'apply'));
+    // One subshell, one rendered snapshot: a re-emit while it waits changes nothing it applies.
+    expect(line.startsWith('( set -e; F=$(mktemp); trap \'rm -f "$F"\' EXIT; ')).toBe(true);
+    expect(line.endsWith(' )')).toBe(true);
+    const steps = line.slice(2, -2).split('; ').slice(3);
     expect(steps).toEqual([
-      // Only a SUCCEEDED Job is deleted: one still running is never cut mid-migration.
-      'kubectl delete job -l app.kubernetes.io/instance=shop,app.kubernetes.io/component=migrate --field-selector status.successful=1 --ignore-not-found',
-      // The Job alone, from the same overlay: the roles are not submitted yet.
-      'kubectl apply -k docker/kustomize/overlays/production -l app.kubernetes.io/component=migrate',
+      'kubectl kustomize docker/kustomize/overlays/production > "$F"',
+      // Deleted only once its Complete condition is True — terminal for good — never one running
+      // or still terminating its pods.
+      `if [ "$(kubectl get job ${name} --ignore-not-found -o 'jsonpath={.status.conditions[?(@.type=="Complete")].status}')" = True ]`,
+      `then kubectl delete job ${name}`,
+      'fi',
+      // The Job alone from the snapshot: the roles are not submitted yet.
+      'kubectl apply -f "$F" -l app.kubernetes.io/component=migrate',
       // The roles wait on its success: a refused rollback ledger stops the line here.
       `kubectl wait --for=condition=complete job/${name} --timeout=30m`,
-      'kubectl apply -k docker/kustomize/overlays/production',
+      // The same snapshot, so the roles are the ones whose migrate just passed.
+      'kubectl apply -f "$F"',
     ]);
     expect(at(result.data, 'migrateJob')).toBe(name);
     // Argo CD applies wave -1 and waits for it to be healthy (a Job: complete) before wave 0.
@@ -145,6 +163,68 @@ describe('unit · x deploy --method kustomize', () => {
       migrateJob: null,
     });
   });
+
+  test.skipIf(Bun.which('sh') === null)(
+    'the apply line runs under sh: order, a Complete Job deleted, one snapshot applied twice',
+    async () => {
+      const root = appRoot();
+      const result = await run(IMAGE, root);
+      const name = String(at(result.data, 'migrateJob'));
+      // A kubectl that logs each call. `kustomize` renders the marker file; `wait` re-emits it,
+      // as an operator re-running the emit mid-wait would; `apply -f` logs what it was handed.
+      const bin = join(root, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(root, 'marker'), 'image: old\n');
+      writeFileSync(
+        join(bin, 'kubectl'),
+        [
+          '#!/bin/sh',
+          'echo "$*" >> "$LOG"',
+          'case "$1" in',
+          '  kustomize) cat "$MARKER" ;;',
+          '  get) echo True ;;',
+          '  wait) echo "image: new" > "$MARKER" ;;',
+          '  apply) cat "$3" | sed "s/^/  applied: /" >> "$LOG" ;;',
+          'esac',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const log = join(root, 'log');
+      const proc = Bun.spawnSync(
+        [String(Bun.which('sh')), '-c', String(at(result.data, 'apply'))],
+        {
+          cwd: root,
+          env: {
+            PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+            LOG: log,
+            MARKER: join(root, 'marker'),
+          },
+          timeout: 30_000,
+        },
+      );
+      expect({ code: proc.exitCode, stderr: proc.stderr.toString() }).toEqual({
+        code: 0,
+        stderr: '',
+      });
+      const lines = (await Bun.file(log).text()).trim().split('\n');
+      expect(lines.map((line) => line.split(' ')[0])).toEqual([
+        'kustomize',
+        'get',
+        'delete',
+        'apply',
+        '',
+        'wait',
+        'apply',
+        '',
+      ]);
+      expect(lines[2]).toBe(`delete job ${name}`);
+      // Both applies read the snapshot taken before the re-emit.
+      expect(lines.filter((line) => line.includes('applied:'))).toEqual([
+        '  applied: image: old',
+        '  applied: image: old',
+      ]);
+    },
+  );
 
   test('app.config.ts`s drain reaches the grace periods through the helm path`s own --set pairs', async () => {
     const root = appRoot("{ name: 'shop', drain: { deadlineMs: 60000, workerRetireMs: 0 } }");
@@ -234,6 +314,35 @@ describe('unit · x deploy --method kustomize', () => {
     symlinkSync(join(tree, 'base'), join(tree, 'overlays', 'production'));
     expect(await code(run(IMAGE, folded))).toBe('X_SCAFFOLD_PATH_ESCAPE');
     expect(await Bun.file(join(tree, 'base', 'kustomization.yaml')).exists()).toBe(false);
+  });
+
+  test('a hard link is never written through: the other name keeps its bytes', async () => {
+    // A generated file hard-linked to one the operator owns: the emit replaces the NAME, never
+    // the inode, so the operator's file is untouched and the generated one is fresh.
+    const root = appRoot();
+    const base = join(root, KUSTOMIZE_DEFAULT_DIR, 'base');
+    mkdirSync(base, { recursive: true });
+    const mine = join(root, 'mine.yaml');
+    writeFileSync(mine, 'keep\n');
+    linkSync(mine, join(base, 'services.yaml'));
+    expect((await run(IMAGE, root)).ok).toBe(true);
+    expect(await Bun.file(mine).text()).toBe('keep\n');
+    expect(await Bun.file(join(base, 'services.yaml')).text()).toContain('kind: Service');
+    // Two generated paths that are one inode: refused before any write, as two symlinked are.
+    const twin = appRoot();
+    const twinBase = join(twin, KUSTOMIZE_DEFAULT_DIR, 'base');
+    mkdirSync(twinBase, { recursive: true });
+    writeFileSync(join(twinBase, 'deployments.yaml'), 'old\n');
+    linkSync(join(twinBase, 'deployments.yaml'), join(twinBase, 'services.yaml'));
+    const refused = await run(IMAGE, twin).then(
+      () => expect.unreachable('two generated names on one inode were both written'),
+      (error: unknown) => (isUltimateError(error) ? error.code : error),
+    );
+    expect(refused).toBe('X_SCAFFOLD_PATH_ESCAPE');
+    expect(await Bun.file(join(twinBase, 'deployments.yaml')).text()).toBe('old\n');
+    // And no temp file is left beside a written one.
+    const left = readdirSync(base).filter((name) => !name.endsWith('.yaml'));
+    expect(left).toEqual([]);
   });
 
   test('setPairs keeps only the --set words of a helm argv, in order', () => {

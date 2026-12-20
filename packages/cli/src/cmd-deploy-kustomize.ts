@@ -58,35 +58,39 @@ async function chartInput(
   return isJsonObject(parsed) ? parsed : {};
 }
 
-/** The release's migrate Job, as the apply line names it. */
-export interface MigrateTarget {
-  readonly release: string;
-  readonly job: string;
-}
+/** Empty unless the Job's Complete condition is True: terminal for good, never running again. */
+const COMPLETE = 'jsonpath={.status.conditions[?(@.type=="Complete")].status}';
 
 /**
- * The apply: migrate ALONE, waited on, then the roles. The Job is named by its image, so a rollback
- * re-emits the older image's name, and the line deletes that release's SUCCEEDED Jobs first — a
- * finished one left in place would be applied unchanged and never rerun the ledger check a
- * rollback exists for. Never a running one: a second apply waits on it instead of cutting it. The
- * roles are submitted only once the Job completes, so a refused rollback serves nothing older.
+ * The apply, a POSIX `sh` subshell: render the overlay ONCE to a temp file, then migrate alone,
+ * waited on, then the roles from that same snapshot — so a re-emit while it waits changes nothing
+ * it applies, and a rollback the older ledger refuses submits no older pod. The Job is named by its
+ * image, so a rollback names that release's Job again: deleted first only once Complete is True (a
+ * finished one left in place would apply unchanged and never rerun the ledger check), never one
+ * still running or terminating its pods — a second apply waits on that instead.
  */
 export function applyLine(
   overlay: string,
-  migrate: MigrateTarget | undefined,
+  migrateJob: string | undefined,
   namespace: string | undefined,
   timeout: string,
 ): string {
-  const apply = `kubectl apply -k ${quoteArg(overlay)}`;
-  if (migrate === undefined) return apply;
+  if (migrateJob === undefined) return `kubectl apply -k ${quoteArg(overlay)}`;
   const ns = namespace === undefined ? '' : ` -n ${quoteArg(namespace)}`;
-  const selector = `app.kubernetes.io/instance=${migrate.release},app.kubernetes.io/component=migrate`;
-  return [
-    `kubectl delete job${ns} -l ${quoteArg(selector)} --field-selector status.successful=1 --ignore-not-found`,
-    `${apply} -l app.kubernetes.io/component=migrate`,
-    `kubectl wait${ns} --for=condition=complete ${quoteArg(`job/${migrate.job}`)} --timeout=${quoteArg(timeout)}`,
-    apply,
-  ].join(' && ');
+  const job = quoteArg(migrateJob);
+  const steps = [
+    'set -e',
+    'F=$(mktemp)',
+    `trap 'rm -f "$F"' EXIT`,
+    `kubectl kustomize ${quoteArg(overlay)} > "$F"`,
+    `if [ "$(kubectl get job${ns} ${job} --ignore-not-found -o ${quoteArg(COMPLETE)})" = True ]`,
+    `then kubectl delete job${ns} ${job}`,
+    'fi',
+    `kubectl apply -f "$F" -l app.kubernetes.io/component=migrate`,
+    `kubectl wait${ns} --for=condition=complete ${quoteArg(`job/${migrateJob}`)} --timeout=${quoteArg(timeout)}`,
+    'kubectl apply -f "$F"',
+  ];
+  return `( ${steps.join('; ')} )`;
 }
 
 /** `--timeout`: how long the apply line waits on the migrate Job, helm's own duration grammar. */
@@ -141,12 +145,7 @@ export async function runDeployKustomize(
   const overlay = `${shown}/overlays/production`;
   const job = migrateJob(facts)?.['metadata'];
   const name = isJsonObject(job) && typeof job['name'] === 'string' ? job['name'] : undefined;
-  const apply = applyLine(
-    overlay,
-    name === undefined ? undefined : { release, job: name },
-    namespace,
-    wait,
-  );
+  const apply = applyLine(overlay, name, namespace, wait);
   return ok(
     'deploy',
     msg(dryRun ? 'cli.deploy.kustomizePlanned' : 'cli.deploy.kustomizeEmitted', {

@@ -10,6 +10,7 @@ import {
   retireCommand,
   retireProcess,
 } from './cmd-retire';
+import type { PinnedProcess } from './cmd-retire-pidfd';
 import type { CommandContext } from './command';
 import type { ExecResult } from './exec';
 import { parseArgs } from './parse';
@@ -40,8 +41,30 @@ async function spawnChild(script: string): Promise<Bun.Subprocess<'ignore', 'pip
 
 /** Every case that sends a real SIGUSR2: Windows has none, and `x retire` refuses it there. */
 const posix = test.skipIf(process.platform === 'win32');
-/** The armed handshake reads procfs: elsewhere there is no caught-signal set to read. */
-const procfs = test.skipIf(process.platform !== 'linux');
+/**
+ * A real child other than init: the armed handshake reads procfs and every signal goes through a
+ * pidfd, so only Linux on the two arches the handle binds for.
+ */
+const procfs = test.skipIf(
+  process.platform !== 'linux' || !['x64', 'arm64'].includes(process.arch),
+);
+
+/** A handle that records each signal sent through it; `gone` once `goneAfter` signals landed. */
+const fakePin = (signals: number[], goneAfter = Number.POSITIVE_INFINITY) => {
+  return async (): Promise<PinnedProcess> => ({
+    send: (signal) => {
+      if (signals.length >= goneAfter) return 'gone';
+      signals.push(signal);
+      return 'sent';
+    },
+    close: () => undefined,
+  });
+};
+
+/** A numeric kill that must never run: the handle carries every signal to a pid other than 1. */
+const noNumericKill = (): void => {
+  expect.unreachable('a pid other than 1 is signalled through its handle, never its number');
+};
 
 const RETIRES = "process.on('SIGUSR2', () => setTimeout(() => process.exit(0), 300))";
 const IGNORES = "process.on('SIGUSR2', () => {})";
@@ -65,7 +88,7 @@ const context = (argv: readonly string[]): CommandContext =>
   }) as CommandContext;
 
 describe('unit · x retire', () => {
-  posix('--wait returns once the process has retired and exited, inside the bound', async () => {
+  procfs('--wait returns once the process has retired and exited, inside the bound', async () => {
     const child = await spawnChild(RETIRES);
     const result = await retireCommand.run(
       context(['retire', '--wait', '--pid', String(child.pid), '--timeout', '10s']),
@@ -79,7 +102,7 @@ describe('unit · x retire', () => {
     expect(child.exitCode).toBe(0);
   });
 
-  posix('a process that never exits fails the bound with X_RETIRE_TIMEOUT', async () => {
+  procfs('a process that never exits fails the bound with X_RETIRE_TIMEOUT', async () => {
     const child = await spawnChild(IGNORES);
     const error = await retireProcess({
       pid: child.pid,
@@ -93,7 +116,7 @@ describe('unit · x retire', () => {
     expect(child.exitCode).toBeNull();
   });
 
-  posix('the re-send reaches a process that armed its retire after the first signal', async () => {
+  procfs('the re-send reaches a process that armed its retire after the first signal', async () => {
     // Ignores the first SIGUSR2 (no retire armed yet, as PID 1 before its boot), retires on the next.
     const child = await spawnChild(
       `let seen = 0; process.on('SIGUSR2', () => { seen += 1; if (seen > 1) process.exit(0); })`,
@@ -109,7 +132,7 @@ describe('unit · x retire', () => {
     expect(result.sent).toBeGreaterThanOrEqual(2);
   });
 
-  posix('without --wait it signals once and returns at once', async () => {
+  procfs('without --wait it signals once and returns at once', async () => {
     const child = await spawnChild(IGNORES);
     const result = await retireProcess({ pid: child.pid, wait: false, timeoutMs: 60_000 });
     expect(result).toMatchObject({ signalled: true, retired: false, sent: 1 });
@@ -164,7 +187,7 @@ describe('unit · x retire', () => {
   });
 
   test('a pid recycled mid-wait is the original gone: the newcomer is never signalled', async () => {
-    const pids: number[] = [];
+    const signals: number[] = [];
     let reads = 0;
     const result = await retireProcess({
       pid: 4242,
@@ -173,9 +196,8 @@ describe('unit · x retire', () => {
       pollMs: 10,
       resendMs: 10,
       platform: 'linux',
-      kill: (pid) => {
-        pids.push(pid);
-      },
+      kill: noNumericKill,
+      pin: fakePin(signals),
       alive: () => true,
       // The original for two reads, then another process holding the same number.
       identity: async () => {
@@ -184,7 +206,8 @@ describe('unit · x retire', () => {
       },
     });
     expect(result).toMatchObject({ retired: true, sent: 1 });
-    expect(pids).toEqual([4242]);
+    // The probe (0) and one retire (12), both through the handle.
+    expect(signals).toEqual([0, 12]);
   });
 
   test('the bound is checked after the sleep: no re-send lands at the deadline', async () => {
@@ -208,7 +231,7 @@ describe('unit · x retire', () => {
 
   test('facts unreadable while the pid is alive are unknown, never a retire', async () => {
     let reads = 0;
-    let sent = 0;
+    const signals: number[] = [];
     const error = await retireProcess({
       pid: 4242,
       wait: true,
@@ -216,9 +239,8 @@ describe('unit · x retire', () => {
       pollMs: 10,
       resendMs: 10,
       platform: 'linux',
-      kill: () => {
-        sent += 1;
-      },
+      kill: noNumericKill,
+      pin: fakePin(signals),
       alive: () => true,
       // Read once at the start, then unreadable: no exit and no replacement was observed.
       identity: async () => {
@@ -227,7 +249,60 @@ describe('unit · x retire', () => {
       },
     }).catch((caught: unknown) => caught);
     expect(error).toMatchObject({ code: 'X_RETIRE_TIMEOUT', meta: { sent: 1 } });
-    expect(sent).toBe(1);
+    expect(signals).toEqual([0, 12]);
+  });
+
+  test('a pid other than init with no kernel handle is refused, never signalled by number', async () => {
+    let sent = 0;
+    const refused = await retireProcess({
+      pid: 4242,
+      wait: true,
+      timeoutMs: 1_000,
+      platform: 'linux',
+      kill: () => {
+        sent += 1;
+      },
+      pin: async () => undefined,
+      alive: () => true,
+      identity: async () => ({ start: '100', armed: true }),
+    }).catch((caught: unknown) => caught);
+    expect(refused).toMatchObject({ code: 'X_RETIRE_SIGNAL_REFUSED' });
+    expect(sent).toBe(0);
+  });
+
+  test('a handle whose process is gone ends the wait as retired, whoever holds the number', async () => {
+    const signals: number[] = [];
+    const result = await retireProcess({
+      pid: 4242,
+      wait: true,
+      timeoutMs: 5_000,
+      pollMs: 10,
+      resendMs: 10,
+      platform: 'linux',
+      kill: noNumericKill,
+      // The probe and the first retire land; then the process behind the handle has exited.
+      pin: fakePin(signals, 2),
+      // A newcomer on the same number, indistinguishable by every number-based fact.
+      alive: () => true,
+      identity: async () => ({ start: '100', armed: true }),
+    });
+    expect(result).toMatchObject({ retired: true, sent: 1 });
+  });
+
+  test('a handle that opened on a process gone before its facts were read retires nothing', async () => {
+    const result = await retireProcess({
+      pid: 4242,
+      wait: false,
+      timeoutMs: 1_000,
+      platform: 'linux',
+      kill: noNumericKill,
+      // Gone from the first signal on: the probe after the read says the facts are a newcomer's —
+      // here an unarmed one, which read as the target's would be refused as still booting.
+      pin: fakePin([], 0),
+      alive: () => true,
+      identity: async () => ({ start: '900', armed: false }),
+    });
+    expect(result).toMatchObject({ signalled: false, retired: true, sent: 0 });
   });
 
   test('with no procfs to read, a live pid other than init is refused, never signalled', async () => {
@@ -281,7 +356,7 @@ describe('unit · x retire', () => {
   test('EPERM is X_RETIRE_SIGNAL_REFUSED, and so is Windows', async () => {
     const eperm = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
     const refused = await retireProcess({
-      pid: 4242,
+      pid: 1,
       wait: true,
       timeoutMs: 1_000,
       kill: () => {
@@ -290,6 +365,19 @@ describe('unit · x retire', () => {
       identity: async () => ({ start: '1', armed: true }),
     }).catch((caught: unknown) => caught);
     expect(refused).toBeInstanceOf(RetireSignalRefusedError);
+    // Through the handle: an errno other than ESRCH is the same refusal, the errno named.
+    const handle = await retireProcess({
+      pid: 4242,
+      wait: true,
+      timeoutMs: 1_000,
+      platform: 'linux',
+      kill: noNumericKill,
+      pin: async () => ({ send: () => ({ errno: 1 }), close: () => undefined }),
+      alive: () => true,
+      identity: async () => ({ start: '1', armed: true }),
+    }).catch((caught: unknown) => caught);
+    expect(handle).toMatchObject({ code: 'X_RETIRE_SIGNAL_REFUSED' });
+    expect((handle as RetireSignalRefusedError).message).toContain('EPERM');
     const windows = await retireProcess({
       pid: 4242,
       wait: true,

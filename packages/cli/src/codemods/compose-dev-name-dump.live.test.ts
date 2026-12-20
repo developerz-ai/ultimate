@@ -1,6 +1,7 @@
 // DUMP_CHECK against a real Postgres: a custom-format dump whose data section is cut short still
 // lists (its table of contents comes first), yet fails the full restore into a throwaway database
-// the 32.0.1 move now runs before `down`; the whole dump passes it. Skipped with no docker or image.
+// the 32.0.1 move now runs before `down`; the whole dump passes it. A database of the user's named
+// like the scratch one survives every check. Skipped with no docker or image.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { DUMP_CHECK } from './compose-dev-name-refusal';
@@ -46,6 +47,14 @@ describe('live · compose-dev-name, the dump is proven before down', () => {
     // The image's init server listens on its socket only: TCP answering is the real server.
     const wait = 'until pg_isready -q -h 127.0.0.1 -U postgres; do sleep 0.2; done';
     expect(docker(['exec', name, 'sh', '-c', wait]).exitCode).toBe(0);
+    const psql = (db: string, sql: string) =>
+      docker(['exec', name, 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', db, '-Atc', sql]);
+    // The user's own databases, named as the scratch one is or starting like it, each with a row.
+    const theirs = ['x_dump_check', 'x_dump_check_keep'];
+    for (const db of theirs) {
+      expect(psql('postgres', `create database ${db}`).exitCode).toBe(0);
+      expect(psql(db, "create table sentinel as select 'mine' as v").exitCode).toBe(0);
+    }
     const seed =
       'create table rows as select g as id, md5(g::text) as body from generate_series(1, 20000) g';
     expect(
@@ -70,5 +79,13 @@ describe('live · compose-dev-name, the dump is proven before down', () => {
     expect(list.exitCode).toBe(0);
     expect(docker(['exec', '-i', name, 'sh', '-c', DUMP_CHECK], cut).exitCode).not.toBe(0);
     expect(docker(['exec', '-i', name, 'sh', '-c', DUMP_CHECK], whole).exitCode).toBe(0);
+    for (const db of theirs)
+      expect(psql(db, 'select v from sentinel').stdout.toString()).toBe('mine\n');
+    // Each check dropped the one database it created, and no other.
+    const left = psql(
+      'postgres',
+      "select datname from pg_database where datname like 'x_dump_check%' order by 1",
+    );
+    expect(left.stdout.toString()).toBe(`${theirs.join('\n')}\n`);
   });
 });

@@ -70,16 +70,36 @@ const BARE_FLAG = /^--?[A-Za-z][\w-]*$/;
 /** `--name=…` or `NAME=…` with a secret name: the whole argument after `=` is its value. */
 const ARG_ASSIGNED = /^(-{0,2}[A-Za-z_][\w.-]*=)/;
 
+/** An auth scheme word: the credential is whatever follows it. */
+const SCHEME = /^(?:bearer|basic|token)$/i;
+
+/** A name and its separator with the value still to come: `Authorization:`, `API_KEY=`. */
+const OPEN_ASSIGNMENT = /^(-{0,2}[A-Za-z_][\w.-]*)[:=]$/;
+
 /**
- * An argv as one line a finding may print, cut per ARGUMENT before it is joined: a secret-named
- * flag's next argument and a secret-named `NAME=` argument's value are hidden whole, however many
- * words they hold; every other argument is cut as `redactedText` cuts.
+ * Whether the argument after `before` is a credential: `before` is a secret-named bare flag, or
+ * its LAST word is an auth scheme (`Bearer`, `Authorization: Bearer`) or a secret-named name
+ * whose value it left open (`Authorization:`), so the value arrived as the next argument.
+ */
+function hidesNext(before: string): boolean {
+  if (BARE_FLAG.test(before) && named(before)) return true;
+  const last = before.trim().split(/\s+/).at(-1) ?? '';
+  if (SCHEME.test(last)) return true;
+  const open = OPEN_ASSIGNMENT.exec(last)?.[1];
+  return open !== undefined && named(open);
+}
+
+/**
+ * An argv as one line a finding may print, cut per ARGUMENT before it is joined: the argument
+ * after one that leaves a credential to come (`hidesNext`) and a secret-named `NAME=` argument's
+ * value are hidden whole, however many words they hold; every other argument is cut as
+ * `redactedText` cuts.
  */
 export function redactedArgv(argv: readonly string[]): string {
   return argv
     .map((arg, at) => {
       const before = argv[at - 1];
-      if (before !== undefined && BARE_FLAG.test(before) && named(before)) return REDACTED;
+      if (before !== undefined && hidesNext(before)) return REDACTED;
       const assigned = ARG_ASSIGNED.exec(arg)?.[1];
       if (assigned !== undefined && named(assigned.slice(0, -1))) return `${assigned}${REDACTED}`;
       return redactedText(arg);

@@ -34,9 +34,11 @@ const copyStep = (volume: HeldVolume, project: string): string => {
  * Run in the db container as `sh -c <this>`, the dump on stdin: restored in full into a throwaway
  * database, stopping at the first error. `pg_restore --list` reads only the table of contents a
  * custom dump starts with, so a dump cut short in its data passed it; a full restore does not.
+ * The scratch database is named afresh per run (a random suffix) and never dropped first: CREATE
+ * fails on a name already there, and only the database this run created is dropped.
  */
 export const DUMP_CHECK =
-  'dropdb -U postgres --if-exists x_dump_check && createdb -U postgres x_dump_check && pg_restore -U postgres --exit-on-error --no-owner -d x_dump_check; ok=$?; dropdb -U postgres --if-exists x_dump_check; exit $ok';
+  'db="x_dump_check_$(tr -d - < /proc/sys/kernel/random/uuid)" && createdb -U postgres "$db" || exit 1; pg_restore -U postgres --exit-on-error --no-owner -d "$db"; ok=$?; dropdb -U postgres "$db"; exit $ok';
 
 /**
  * The dump, proven by DUMP_CHECK, then `down` — one `&&` chain, so a failed dump, one that does not

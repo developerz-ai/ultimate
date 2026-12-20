@@ -167,13 +167,17 @@ Which versions may serve at the same time during a rolling deploy:
 Helm runs the TARGET revision's hooks, and only from 31.29 is the Job a `pre-rollback` hook
 ([`01-kubernetes.md`](./01-kubernetes.md#migrations)). To an older revision, `helm rollback` skips
 the ledger check (`X_MIGRATION_ROLLBACK_DESTRUCTIVE`, `X_MIGRATION_CONFLICT`): use `x deploy --image`.
-The emitted kustomize tree: re-emit with `--image <previous>` and run its `data.apply`. It deletes
-the release's succeeded migrate Jobs (never a running one), applies the older image's Job ALONE,
-`kubectl wait`s for it to complete (`--timeout`, default 15m), and only then applies the roles — so a
-refused ledger stops the line before an older pod is submitted. A bare `kubectl apply -k` of the tree
-does not gate: it submits the roles beside the Job, and an older build whose hash the stamp still
-lists boots at once. Argo CD gates through the Job's `sync-wave: "-1"`; Flux's kustomize-controller
-does not ([`01-kubernetes.md`](./01-kubernetes.md#the-emitted-kustomize-tree)).
+The emitted kustomize tree: re-emit with `--image <previous>` and run its `data.apply`. It renders
+the overlay once, deletes the older image's Job only if its `Complete` condition is `True` (never one
+running), applies that Job ALONE from the snapshot, `kubectl wait`s for it to complete (`--timeout`,
+default 15m), and only then applies the roles from the same snapshot — so a refused ledger stops the
+line before an older pod is submitted. A bare `kubectl apply -k` of the tree does not gate: it
+submits the roles beside the Job, and an older build whose hash the stamp still lists boots at once.
+Argo CD gates through the Job's `sync-wave: "-1"` only when the older Job is NOT already in the
+cluster: with `prune: true` the newer release's sync removed it; with pruning off it is still there,
+complete, and the rollback sync reuses it without rerunning the ledger check — delete it
+(`kubectl delete job <data.migrateJob of the older emit>`) before the rollback sync. Flux's
+kustomize-controller does not gate ([`01-kubernetes.md`](./01-kubernetes.md#the-emitted-kustomize-tree)).
 
 | The schema ahead of the older build | Its migrate | Its serving roles |
 |---|---|---|
