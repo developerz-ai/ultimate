@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/ui",
-  "version": "32.1.1",
+  "version": "32.2.0",
   "description": "SolidJS design system: semantic design tokens, dark/RTL-ready SCSS modules, a11y primitives",
   "keywords": [
     "ultimate",
@@ -59,11 +59,11 @@
     "icons": "bun run src/icons/build-icons.ts"
   },
   "dependencies": {
-    "@ultimat3/core": "32.1.1",
-    "@ultimat3/i18n": "32.1.1",
-    "@ultimat3/money": "32.1.1",
-    "@ultimat3/schema": "32.1.1",
-    "@ultimat3/time": "32.1.1"
+    "@ultimat3/core": "32.2.0",
+    "@ultimat3/i18n": "32.2.0",
+    "@ultimat3/money": "32.2.0",
+    "@ultimat3/schema": "32.2.0",
+    "@ultimat3/time": "32.2.0"
   },
   "peerDependencies": {
     "@solidjs/web": "^2.0.5",
