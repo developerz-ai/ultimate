@@ -81,8 +81,8 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     '.claude/skills/feature/SKILL.md',
     '.claude/skills/planx/SKILL.md',
   ].map((template) => ({ template, since: '31.53.1', none: KIT_MANAGED_WHY })),
-  // `paths:` above `allowed-tools:`, so Biome's Markdown formatter cannot read the list on (32.1.2).
-  { template: '.claude/skills/design-research/SKILL.md', since: '32.1.2', none: KIT_MANAGED_WHY },
+  // `paths:` above `allowed-tools:`, so Biome's Markdown formatter cannot read the list on (32.2.0).
+  { template: '.claude/skills/design-research/SKILL.md', since: '32.2.0', none: KIT_MANAGED_WHY },
   { template: '.claude/README.md', since: '31.53.0', codemod: 'agent-kit' },
   ...['apps/web/DESIGN.md', 'packages/cli/src/templates/scaffold-design.ts'].map((template) => ({
     template,

@@ -216,7 +216,7 @@ async function migrate(app: CodemodApp, path: string): Promise<CodemodResult> {
 export const codemod: Codemod = {
   id: 'on-mount',
   since: '32.0.0',
-  shippedIn: '32.1.2',
+  shippedIn: '32.2.0',
   summary:
     "solid-js onMount becomes Solid 2's onSettled where every call is an inline block that returns nothing; the rest is listed",
   async run(app) {

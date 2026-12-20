@@ -234,7 +234,7 @@ async function run(app: CodemodApp): Promise<CodemodResult> {
 export const codemod: Codemod = {
   id: 'filtered-write-chain',
   since: '32.0.0',
-  shippedIn: '32.1.2',
+  shippedIn: '32.2.0',
   summary:
     'db.<table>.updateWhere({…}, patch) / deleteWhere({…}) become .where({…}).updateAll(patch) / .deleteAll(); every other call is listed with its chain form',
   run,
