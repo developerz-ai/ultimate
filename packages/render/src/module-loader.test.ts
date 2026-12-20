@@ -91,20 +91,45 @@ describe('stylesFor', () => {
       expect(stylesFor('site')).toContain('color:green');
     });
 
-    test('a claim made AFTER the sheet registered moves it, and moves the revision with it', () => {
-      // Claims live for the process (`claimStylesheets`), so a rerun (`--rerun-each`) needs its own.
-      const LATE_DIR = `/srv/demo/node_modules/@acme/back-office-${crypto.randomUUID()}/src`;
-      loadStylesheet(`${LATE_DIR}/board.module.scss`, '.board{color:teal}');
-      expect(stylesFor('site')).toContain('color:teal');
-      const before = stylesheetsRevision();
-      claimStylesheets(LATE_DIR, 'app');
-      expect(stylesFor('site')).not.toContain('color:teal');
-      expect(stylesFor('app')).toContain('color:teal');
-      expect(stylesheetsRevision()).toBeGreaterThan(before);
-      // Claiming the same directory again changes no answer, so it mints no new stylesheet URL.
-      const settled = stylesheetsRevision();
-      claimStylesheets(LATE_DIR, 'app');
-      expect(stylesheetsRevision()).toBe(settled);
+    // In a FRESH `bun`: claims live for the process and nothing un-claims (`claimStylesheets`),
+    // so in this one a `--rerun-each` pass would find the directory already claimed — and a
+    // unique directory per pass instead grows the claim list every later lookup scans.
+    test('a claim made AFTER the sheet registered moves it, and moves the revision with it', async () => {
+      const loader = join(import.meta.dir, 'module-loader.ts');
+      const script = [
+        `const m = await import(${JSON.stringify(loader)});`,
+        "const dir = '/srv/demo/node_modules/@acme/back-office/src';",
+        "m.loadStylesheet(dir + '/board.module.scss', '.board{color:teal}');",
+        "const siteBefore = m.stylesFor('site').includes('color:teal');",
+        'const before = m.stylesheetsRevision();',
+        "m.claimStylesheets(dir, 'app');",
+        "const site = m.stylesFor('site').includes('color:teal');",
+        "const app = m.stylesFor('app').includes('color:teal');",
+        'const moved = m.stylesheetsRevision() > before;',
+        'const settled = m.stylesheetsRevision();',
+        "m.claimStylesheets(dir, 'app');",
+        'const again = m.stylesheetsRevision() === settled;',
+        'process.stdout.write(JSON.stringify({ siteBefore, site, app, moved, again }));',
+      ].join('\n');
+      const child = Bun.spawn([process.execPath, '-e', script], {
+        cwd: import.meta.dir,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [out, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
+      expect(JSON.parse(out)).toEqual({
+        siteBefore: true,
+        site: false,
+        app: true,
+        moved: true,
+        // Claiming the same directory again changes no answer, so it mints no new stylesheet URL.
+        again: true,
+      });
     });
 
     test('a claim covers its own directory and nothing beside it', () => {

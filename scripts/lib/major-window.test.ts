@@ -59,6 +59,11 @@ describe('unit · major-window · the 90-day rule', () => {
       V31,
     );
     expect(codes('34.0.0', other)).toEqual(['X_RELEASE_MAJOR_WINDOW']);
+    const misplaced = changelog(
+      `## 34.0.0 - 2026-12-21\n\n${ruling}\n\n## 33.0.0 - 2026-12-20\n\n## 32.0.0 - 2026-12-09`,
+      V31,
+    );
+    expect(codes('33.0.0', misplaced)).toEqual(['X_RELEASE_MAJOR_WINDOW']);
   });
 
   test('the owner ruling applies only to 32.0.0 before and after promotion', () => {

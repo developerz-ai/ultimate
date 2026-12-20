@@ -127,6 +127,16 @@ describe('module-scope declaration tables, in one process', () => {
     expect(exitCode).toBe(0);
   }, 30_000);
 
+  test('inside an app too, an undrained island is not the next file’s route’s', async () => {
+    const { output, exitCode } = await runFixtures({
+      'app.config.ts': 'export {};\n',
+      'one.test.ts': islandLeaver('one'),
+      'two.test.ts': islandLeaver('two'),
+    });
+    expect(output).toContain('2 pass');
+    expect(exitCode).toBe(0);
+  }, 30_000);
+
   test('a route and a model one file declared are gone before the next file declares its own', async () => {
     const { output, exitCode } = await runFixtures({
       'one.test.ts': routeDeclarer('one'),
