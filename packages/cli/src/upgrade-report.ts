@@ -1,11 +1,13 @@
 // What `x upgrade` says: the one report every outcome carries, the terminal's lines projected from it,
 // and the sentence naming what to do next. No decisions and no I/O: `cmd-upgrade.ts` hands in the facts.
 
+import { versionAtLeast } from './app-root';
 import { msg } from './messages';
 import type { JsonValue } from './output';
 import type { TypescriptLag } from './typescript-floor';
 import type { AgentsLinkState } from './upgrade-agents-link';
 import type { BunEdit, BunManual } from './upgrade-bun-floor';
+import { floorOf } from './upgrade-bun-floor';
 import type { GateFinding, HopGate, RepoScript } from './upgrade-gate';
 import type { UpgradeHop, UpgradePin } from './upgrade-plan';
 import { pinMoves } from './upgrade-plan';
@@ -190,6 +192,16 @@ export const humanLines = (
 const asJson = (value: unknown): JsonValue => value as JsonValue;
 
 /** The one shape every outcome reports: `--json` and the terminal project this and nothing else. */
+/**
+ * The Bun range the app holds after the hop: the release's, or the app's own where that already
+ * meets it — a hop only raises a floor, so it never reads as lowering one (`>=1.5.0` → `>=1.4.4`).
+ */
+export const bunAfter = (from: string | null, to: string | null): string | null => {
+  const held = floorOf(from ?? undefined);
+  const needed = floorOf(to ?? undefined);
+  return held !== undefined && needed !== undefined && versionAtLeast(held, needed) ? from : to;
+};
+
 export const report = (
   input: {
     readonly hop: UpgradeHop;
@@ -224,7 +236,12 @@ export const report = (
       : pins
           .filter((pin) => pinMoves(pin.spec, hop.to))
           .map((pin) => ({ file: pin.file, name: pin.name, from: pin.spec, to: hop.to })),
-    bun: { from: bunFrom, to: bunTo, edited: writes.edited, manual: writes.manual },
+    bun: {
+      from: bunFrom,
+      to: bunAfter(bunFrom, bunTo),
+      edited: writes.edited,
+      manual: writes.manual,
+    },
     typescript: input.typescript,
     agentsMd: input.agentsMd ?? null,
     codemods: input.codemods ?? gate?.codemods ?? null,
