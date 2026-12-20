@@ -32,8 +32,9 @@ const missing = (): CdpBrowserMissingError =>
   new CdpBrowserMissingError({ tried: CHROME_CANDIDATES });
 
 /**
- * The run's browser: `page`, and `session` for a second tab, an init script, the socket and request
- * log and the offline switch for every worker. Refuses by name outside an e2e run that found one.
+ * The run's browser: `page` — the running FILE's tab, in its own browser context — and `session`
+ * for a second tab, an init script, the socket and request log and the offline switch for every
+ * worker. Refuses by name outside an e2e run that found one.
  */
 export function e2eBrowser(): E2eBrowser {
   const run = current();
@@ -41,7 +42,10 @@ export function e2eBrowser(): E2eBrowser {
   return run.browser;
 }
 
-/** The app the run spawned: `base`, `stateDir`, and `restart({ BUILD_ID })` — a deploy. */
+/**
+ * The app the run spawned: `base`, `stateDir`, and `restart({ BUILD_ID })` — a deploy, the run's own:
+ * like `update()`, it relaunches the browser before the next test (`e2e-run.ts`).
+ */
 export function e2eApp(): E2eApp {
   const run = current();
   if (run === undefined) throw missing();

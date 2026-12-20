@@ -1,7 +1,7 @@
 // The audit in a REAL browser, through the same runner `installE2eDriver` registers every
 // `e2eTest` with: an unnamed button fails its test with the code, naming it passes, an `allow`
-// with no reason is refused before the body runs, and a dialog opened after `goto` is caught at
-// the end of the body. The role spellings are the browser's, so this file is their pin.
+// with no reason is refused before the body runs, a dialog opened after `goto` is caught at the
+// end of the body, and a document still loading when the body returns is judged once loaded. The role spellings are the browser's, so this file is their pin.
 //
 //   bun test packages/testing/src/e2e-a11y.e2e.test.ts
 //
@@ -13,6 +13,7 @@ import type { E2eBrowser } from './cdp-browser';
 import { E2E_BROWSER_OPEN_MS, openE2eBrowser } from './cdp-browser';
 import { endTabA11y } from './e2e-a11y-tabs';
 import { e2eRunner } from './e2e-driver';
+import type { E2eBrowserPage } from './e2e-page';
 import type { E2eBody } from './test-types';
 
 const doc = (body: string, head = '<title>A11y fixture</title>', lang = ' lang="en"'): string =>
@@ -28,6 +29,31 @@ const PAGES: Readonly<Record<string, string>> = {
   ),
   '/bare': doc('<h1>Bare</h1>', '', ''),
   '/hidden': doc('<h1>Feed</h1><div aria-hidden="true"><a href="/named">still tabbable</a></div>'),
+  '/start': doc('<h1>Start</h1><a id="go" href="/late-title">Late</a>'),
+};
+
+/** Sends `/late-title`'s held `<title>`: a no-op until that document has committed. */
+let releaseTitle = (): void => undefined;
+
+/**
+ * A document that commits at once and names itself only when the test says so — a slow `<head>`
+ * whose window is opened by a signal, never by a timer a stalled runner could outlast.
+ */
+const lateTitle = (): Response => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(encoder.encode('<!doctype html><html lang="en"><head>'));
+      await new Promise<void>((resolve) => {
+        releaseTitle = resolve;
+      });
+      controller.enqueue(
+        encoder.encode('<title>Late</title></head><body><main><h1>Late</h1></main></body></html>'),
+      );
+      controller.close();
+    },
+  });
+  return new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 };
 
 const server = Bun.serve({
@@ -35,6 +61,7 @@ const server = Bun.serve({
   hostname: '127.0.0.1',
   fetch(request: Request): Response {
     if (new URL(request.url).pathname === '/data.json') return Response.json({ rows: [] });
+    if (new URL(request.url).pathname === '/late-title') return lateTitle();
     const html = PAGES[new URL(request.url).pathname];
     return html === undefined
       ? new Response('', { status: 404 })
@@ -123,6 +150,48 @@ describe.skipIf(noBrowser)('every e2eTest audits the browser’s accessibility t
     expect(hidden).toContain('aria-hidden-focus focusable');
     expect(hidden).toContain('still tabbable');
   });
+
+  test(
+    'a body that returns while a clicked link’s document is still loading is judged once it has loaded',
+    async () => {
+      let caughtLoading = false;
+      // The title is sent as the audit's first settle read after the body leaves the page loading
+      // goes out: that read is what must wait. Before the fix nothing asks, and it is never sent.
+      let armed = false;
+      const watched: E2eBrowserPage = {
+        ...browser.page,
+        evaluate: (expression) => {
+          const answer = browser.page.evaluate(expression);
+          if (armed && expression.includes('timeOrigin')) {
+            armed = false;
+            releaseTitle();
+          }
+          return answer;
+        },
+      };
+      const run = e2eRunner({ page: watched, baseUrl }).run(async ({ page }) => {
+        await page.goto('/start');
+        await page.locator('#go').click();
+        // Return inside the window: the new document has committed and its <title> is held back.
+        for (let look = 0; look < 100; look += 1) {
+          const now = await page
+            .evaluate(() => `${location.pathname} ${document.readyState}`)
+            .catch(() => 'navigating');
+          if (now.startsWith('/late-title ')) {
+            caughtLoading = !now.endsWith(' complete');
+            armed = true;
+            return;
+          }
+          // real-clock: the browser commits the navigation on its own clock, not this process's.
+          await Bun.sleep(10);
+        }
+      });
+      const told = await outcome(run).finally(() => releaseTitle());
+      expect(caughtLoading).toBe(true);
+      expect(told).toBe('passed');
+    },
+    E2E_BROWSER_OPEN_MS,
+  );
 
   test('a document that is not markup — JSON in the browser’s own viewer — is not judged', async () => {
     expect(await outcome(runner().run(visit('/data.json')))).toBe('passed');

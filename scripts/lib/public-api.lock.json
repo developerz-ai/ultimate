@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "version": "32.1.0",
+  "version": "32.1.1",
   "entries": {
     "@ultimat3/action": {
       "ACTION_ANSWER_COOKIE": {"hash":"0e5d26d4d453af41","shape":{"kind":"declaration","keyword":"const","head":"0e5d26d4"}},
@@ -7755,7 +7755,7 @@
       "E2eSelection": {"hash":"8d3dc61b4b60ca30","shape":{"kind":"declaration","keyword":"type","head":"8d3dc61b"}},
       "E2eServiceWorkerAbsentError": {"hash":"d5a0a51ec0642aaf","shape":{"kind":"class","head":"a657a8c9","members":{},"ctor":["{reloaded=?f4af6dab,timeoutMs=4e57c805,url=1fb0a448}"]}},
       "E2eSession": {"hash":"3a786db2188e693d","shape":{"kind":"members","head":"1c7755a8","members":{"addInitScript":"1f687c34","newTab":"266957d1","offline":"9c2aa319","requests":"82bec12c","setCookie":"e3130cb9","sockets":"82bec12c"}}},
-      "E2eTab": {"hash":"b95219f61860a1ef","shape":{"kind":"members","head":"1809bc13","members":{"accessibilityTree":"4aaef7a4","close":"6c20bfe0","indexedDbNames":"f450a21e","offline":"9c2aa319","pointerClick":"40b757e3","press":"b70c1c9d","reload":"6c20bfe0","scripting":"9c2aa319","targetId":"1fb0a448","touchDrag":"59a170fb","waitFor":"a6cf37d7"}}},
+      "E2eTab": {"hash":"dd43e8dcfa1a2c9d","shape":{"kind":"members","head":"1809bc13","members":{"accessibilityTree":"4aaef7a4","close":"6c20bfe0","indexedDbNames":"f450a21e","offline":"9c2aa319","pointerClick":"40b757e3","press":"b70c1c9d","reload":"6c20bfe0","restoreEmulation":"?6c20bfe0","scripting":"9c2aa319","targetId":"1fb0a448","touchDrag":"59a170fb","waitFor":"a6cf37d7"}}},
       "E2eTestOptions": {"hash":"e36719abbe7a76a1","shape":{"kind":"members","head":"6970876d","members":{"a11y":"?5e2d9689"}}},
       "EXERCISE_STATEMENTS_COUNTED": {"hash":"cbdcab0d35eba58d","shape":{"kind":"declaration","keyword":"const","head":"cbdcab0d"}},
       "EnqueuedJobRef": {"hash":"c5f2d9885546e873","shape":{"kind":"members","head":"82697b6f","members":{"name":"1fb0a448","parse":"0c4a4860"}}},

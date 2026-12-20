@@ -1287,9 +1287,9 @@ on Linux, the app bundles on macOS, Chrome under `%ProgramFiles%` / `%ProgramFil
 | `E2E_BROWSER_OPEN_MS` | derived: `LAUNCH_BUDGET_MS` + the session's two setup calls + the first tab, at `DEFAULT_CDP_TIMEOUT_MS` each. THE deadline of every `beforeAll` that opens a browser — one below it is killed by Bun before the relaunch, and `X_CDP_LAUNCH_FAILED` never names the slow step |
 | `LAUNCHED_CLOSE_MS` (`@ultimat3/scraping/cdp`; was `E2E_BROWSER_CLOSE_MS`) | derived: `4 × CLOSE_GRACE_MS` — SIGTERM's grace, SIGKILL's, the group reap, the profile's removal. THE deadline of an `afterAll` that closes a browser it holds (one that releases a lease takes `E2E_BROWSER_OPEN_MS`: it may await the open). At Bun's 5 s default a close cut short by the run's end left the profile half-removed in the temp root |
 | `E2E_TAB_OPEN_MS` | derived: one more `session.newTab()` — `Target.createTarget`, then its attach |
-| `E2E_GOTO_MS` | derived: one `tab.goto()` — the navigate raced by the load event, then two reads of the document |
+| `E2E_GOTO_MS` | derived: one `tab.goto()` — the navigate raced by the load event, two reads of the document, then the a11y audit's three (settle, tree, re-read): `GOTO_DEADLINES` |
 | `E2E_APP_START_MS` | derived: `startE2eApp()` at its default deadline — `x db reset`, `x db seed` and `/readyz` (wall-clock), each its whole 90 s, then a refused boot's stop |
-| `E2E_APP_STOP_MS` | derived: an e2e app's `stop()` — SIGTERM, the app's own drain at the defaults (readiness grace + `drain.deadlineMs`), then SIGKILL. Bounded: a wedged app no longer holds the hook forever |
+| `E2E_APP_STOP_MS` | derived: an e2e app's `stop()` — SIGTERM, the app's own drain at the defaults (readiness grace + `drain.deadlineMs`), then SIGKILL, then the app supervisor's two replies (`SUPERVISOR_REPLY_MS` each). Bounded: a wedged app no longer holds the hook forever |
 | `CdpLaunchAttempt` | one unanswered start, in `X_CDP_LAUNCH_FAILED`'s `meta.attempts`: `why` (`deadline` \| `closed` \| `spawn` — the binary could not be started at all), `waitedMs`, `exitCode` (`null` when killed), `stderr` (its last lines), `detail` (what the launcher saw end it: the refused dial and its endpoint, the call that timed out, the spawn error) |
 | `leaseE2eBrowser(key, open)` | ONE browser for every suite of the process that asks by `key`: `{ opened, release() }`, opened by the first, each suite its own tab. Closed by the last holder out — or, once a preload has called `closeE2eBrowsersAtRunEnd()`, at the run's end (Bun fires no `exit` under `bun test`, and runs one file to its end before loading the next) |
 | `LaunchedBrowser.close()` · `E2eBrowser.close()` | THE close, a promise, always awaited: the process, its whole process group (on Windows its process tree, `taskkill /T /F`), and only then its profile directory — removed again while something re-creates it, bounded — and Chrome's `com.google.Chrome.XXXXXX` singleton-socket directory beside it, when it holds nothing but singleton files. There is no synchronous close |
@@ -1326,6 +1326,29 @@ await deliverPush(session, { origin, data: JSON.stringify({ title: 'Hi' }) });
 `X_TEST_FIXTURE_UNAVAILABLE`; Chrome's refusal of an unknown permission name is
 `X_CDP_CALL_FAILED`. The rules, the refusals and the real-browser proof:
 the wiki's [Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#a-push-message-in-the-e2e-browser).
+
+## One browser context per e2e file
+
+`As of 2026-12`. Files run in path order in ONE browser, and each gets a fresh browser context
+(`Target.createBrowserContext`): no cookie, sign-in, service worker, Cache Storage, IndexedDB or
+network switch of an earlier file reaches it (`e2e-file-context.ts`).
+
+| What | Where it lands |
+|---|---|
+| `page`, `e2eBrowser().page` | the file's tab, in the file's context — from the file's `beforeAll` on, which waits for the switch |
+| `session.newTab()` · `session.setCookie()` · `grantPermissions` · `deliverPush` (no `context`/`tab`) | the file's context — from the file's `beforeAll` on, once the context is seeded |
+| `session.addInitScript()` · `session.sockets()` · `session.requests()` | SESSION-wide, not per file: a script added by one file runs in every later file's tabs, and the logs span the run — add a script in a file's own setup only if every later file may run it |
+| `newBrowserContext(session)` | a context beside the file's, owned by the test: not disposed at the switch |
+| the detected-zone cookie | seeded into every context, before any default above is released |
+| between two tests of one file | the context is shared (sign in once, at the top); from the file's SECOND test on, the network switch and the tab's `viewport` / `scripting(false)` / touch are put back (`tab.restoreEmulation()`, free when untouched) — what the `beforeAll` set up reaches the first |
+| a deploy — `update()`, `deploy.newBuild()`, `e2eApp().restart(env)` | the browser is relaunched before the next test — or, after a file's last test, at the next file's boundary, before its `beforeAll` — on a fresh context |
+
+The boundary is the file loader's (`file-boundary.ts`); the e2e preload installs it itself, so an
+app whose bunfig leaves out `@ultimat3/testing/preload` is still isolated. `e2eBrowser().page`
+and `.session` are each ONE object for the run, following the current browser and file: a fixture
+may capture them. The app is owned by a supervisor process the preload starts, so a test that
+times out never takes a deployed app down with it (`e2e-app-supervisor.ts`).
+Cost: one context, one tab and one cold first navigation per file.
 
 ## The one assertion that waits
 

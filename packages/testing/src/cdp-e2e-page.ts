@@ -12,6 +12,7 @@ import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
+import { tabEmulation } from './cdp-e2e-emulation';
 import { keyEvents } from './cdp-key-press';
 import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
@@ -124,6 +125,12 @@ export interface E2eTab extends E2eBrowserPage {
   waitFor(expression: string, what: string, timeoutMs?: number): Promise<void>;
   /** The IndexedDB databases this tab's origin holds, by name, sorted. */
   indexedDbNames(): Promise<readonly string[]>;
+  /**
+   * Undo every `viewport`, `scripting(false)` and touch override this tab was given, sending nothing
+   * when there is none: the e2e run calls it before each test, so a file's tests share its tab and
+   * never its emulation. Optional: a hand-rolled tab need not have it.
+   */
+  restoreEmulation?(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -193,8 +200,11 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
   // url is tracked here. Seeded with the tab's own starting url rather than '' so a `reload()`
   // before any `goto()` navigates somewhere real.
   let current = 'about:blank';
-  // Touch emulation is per tab and stays on: switched on by the first `touchDrag`, once.
-  let touchOn = false;
+  // What this tab's `Emulation` domain was told, so the run can put it back between tests.
+  const emulation = tabEmulation(
+    (method, params) => send(method, params, sessionId),
+    (method, params) => sendRaw(method, params, sessionId),
+  );
   // Heard from construction: the session enabled `Runtime` before handing the tab out.
   const consoleCapture = captureConsole(options.connection, sessionId);
 
@@ -364,14 +374,8 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
           detail: 'steps is the number of moves, a whole number of at least 1',
         });
       }
-      if (!touchOn) {
-        await send(
-          'Emulation.setTouchEmulationEnabled',
-          { enabled: true, maxTouchPoints: 1 },
-          sessionId,
-        );
-        touchOn = true;
-      }
+      // Per tab, switched on by the first drag and left on until `restoreEmulation()`.
+      await emulation.touch();
       const touch = (type: string, points: readonly TouchPoint[]) =>
         send(
           'Input.dispatchTouchEvent',
@@ -418,21 +422,16 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
           detail: `width and height are whole px from 1 to ${String(VIEWPORT_MAX_PX)}, zoom from ${String(ZOOM_RANGE[0])} to ${String(ZOOM_RANGE[1])}`,
         });
       }
-      await send(
-        'Emulation.setDeviceMetricsOverride',
-        {
-          // At least one CSS px: a 0 would turn the override off, not narrow the window.
-          width: Math.max(1, Math.round(size.width / zoom)),
-          height: Math.max(1, Math.round(size.height / zoom)),
-          deviceScaleFactor: zoom,
-          mobile: false,
-        },
-        sessionId,
-      );
+      await emulation.viewport({
+        // At least one CSS px: a 0 would turn the override off, not narrow the window.
+        width: Math.max(1, Math.round(size.width / zoom)),
+        height: Math.max(1, Math.round(size.height / zoom)),
+        deviceScaleFactor: zoom,
+        mobile: false,
+      });
     },
-    async scripting(enabled: boolean): Promise<void> {
-      await send('Emulation.setScriptExecutionDisabled', { value: !enabled }, sessionId);
-    },
+    scripting: (enabled: boolean): Promise<void> => emulation.scripting(enabled),
+    restoreEmulation: () => emulation.restore(),
     async reload(): Promise<void> {
       // `Page.reload`, never a `goto` of the last url: the page's own address is what reloads, its
       // hash included, which a client router may have changed since (a modal route's `#/…`). A

@@ -24,15 +24,15 @@
     "manifest": "x manifest --json"
   },
   "devDependencies": {
-    "@ultimat3/cache": "32.1.0",
-    "@ultimat3/entity": "32.1.0",
-    "@ultimat3/testing": "32.1.0",
+    "@ultimat3/cache": "32.1.1",
+    "@ultimat3/entity": "32.1.1",
+    "@ultimat3/testing": "32.1.1",
     "typescript": "7.0.2"
   },
   "dependencies": {
     "@solidjs/web": "2.0.5",
-    "@ultimat3/cli": "32.1.0",
-    "@ultimat3/core": "32.1.0",
+    "@ultimat3/cli": "32.1.1",
+    "@ultimat3/core": "32.1.1",
     "solid-js": "2.0.5"
   }
 }

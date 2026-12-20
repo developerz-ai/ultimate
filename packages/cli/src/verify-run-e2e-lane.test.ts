@@ -41,7 +41,28 @@ const turns = async (count: number): Promise<void> => {
   for (let turn = 0; turn < count; turn += 1) await yieldTurn();
 };
 const LIVE_BACKSTOP_TURNS = 10_000;
-let e2eStarted = Promise.withResolvers<void>();
+
+/** Resolved when `e2e` starts. Only the overlap test holds `live` on it; the rest are ungated. */
+interface StartSignal {
+  readonly started: () => void;
+  readonly wait: () => Promise<void>;
+}
+
+/** The backstop stops turning once `e2e` has started, so a won race leaves no loop behind. */
+function startSignal(): StartSignal {
+  let started = false;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const backstop = async (): Promise<void> => {
+    for (let turn = 0; turn < LIVE_BACKSTOP_TURNS && !started; turn += 1) await yieldTurn();
+  };
+  return {
+    started: () => {
+      started = true;
+      resolve();
+    },
+    wait: () => Promise.race([promise, backstop()]),
+  };
+}
 
 const childEnvs = new Map<string, Readonly<Record<string, string | undefined>> | undefined>();
 
@@ -51,22 +72,22 @@ const runner: VerifyContext['runner'] = async (
 ): Promise<ExecResult> => ({ command, code: 0, ok: true, stdout: '', stderr: '', durationMs: 0 });
 
 /** Every step logs its edges around a macrotask and spawns one child, whose env is recorded. */
-function steps(log: string[]): readonly VerifyStep[] {
+function steps(log: string[], e2eStart?: StartSignal): readonly VerifyStep[] {
   return VERIFY_STEP_NAMES.map((name) => ({
     name,
     summary: name,
     run: async (ctx) => {
       log.push(`start ${name}`);
-      if (name === 'e2e') e2eStarted.resolve();
+      if (name === 'e2e') e2eStart?.started();
       await ctx.runner(['bun', 'test'], {
         cwd: ctx.root,
         env: { OWN: '1' },
         onSpawn: () => undefined,
       });
-      // `live` holds until `e2e` has started, so the overlap never hangs on how many turns the
-      // scheduler's own I/O takes on a loaded host. A lane that runs `e2e` after `live` still ends
-      // `live` first: the bounded turns are the backstop, never the clock.
-      if (name === 'live') await Promise.race([e2eStarted.promise, turns(LIVE_BACKSTOP_TURNS)]);
+      // Given a signal, `live` holds until `e2e` has started, so the overlap never hangs on how many
+      // turns the scheduler's own I/O takes on a loaded host. A lane that runs `e2e` after `live`
+      // still ends `live` first: the bounded turns are the backstop, never the clock.
+      if (name === 'live' && e2eStart !== undefined) await e2eStart.wait();
       await turns(5);
       log.push(`end ${name}`);
       return { ok: true, findings: [] };
@@ -95,8 +116,7 @@ afterAll(async () => {
 describe('unit · e2e runs beside live in a package monorepo', () => {
   test('e2e starts before live ends, and the table still reads in declared order', async () => {
     const log: string[] = [];
-    e2eStarted = Promise.withResolvers<void>();
-    const result = await runVerify(steps(log), {
+    const result = await runVerify(steps(log, startSignal()), {
       root: '/nonexistent',
       runner: recording,
       env: ENV,

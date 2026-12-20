@@ -3,12 +3,11 @@
 // one project and the second `up` took over the first (#1722). The app is the root package.json's
 // `name`; inserted above `services:`. A valid name stays; anything this cannot place is reported.
 
-import { isJsonObject } from '@ultimat3/core';
-import { YAML } from 'bun';
 import { names } from '../templates/naming';
 import { devProjectBlock } from '../templates/scaffold-docs';
 import { appName } from './agents-dev-mcp';
 import type { Codemod, CodemodResult } from './codemod';
+import { yamlMapping } from './yaml-mapping';
 
 export const DEV_COMPOSE_PATH = 'docker/docker-compose.dev.yml';
 
@@ -19,16 +18,6 @@ const NOTHING: CodemodResult = { changed: [], skipped: [] };
 
 /** The top-level `services:` key on its own line, a trailing comment allowed. */
 const SERVICES_LINE = /^services:[ \t]*(#.*)?\r?$/m;
-
-const parse = (source: string): Readonly<Record<string, unknown>> | undefined => {
-  try {
-    const document: unknown = YAML.parse(source);
-    return isJsonObject(document) ? document : undefined;
-  } catch {
-    // Not YAML Compose can read either: reported by the caller, never rewritten.
-    return undefined;
-  }
-};
 
 const skip = (reason: string, name = '<app>'): CodemodResult => ({
   changed: [],
@@ -42,7 +31,7 @@ export const codemod: Codemod = {
   async run(app) {
     const source = await app.read(DEV_COMPOSE_PATH);
     if (source === undefined) return NOTHING;
-    const document = parse(source);
+    const document = yamlMapping(source);
     if (document === undefined) {
       return skip('it does not parse as a YAML mapping, so nothing was inserted into it');
     }
