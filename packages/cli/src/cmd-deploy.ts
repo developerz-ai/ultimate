@@ -63,8 +63,8 @@ import { PROD_ENV_FILE } from './templates/scaffold-container-compose';
  */
 export const DEPLOY_ROLES = ['migrate', 'web', 'sync', 'worker', 'scheduler', 'backfill'] as const;
 
-/** The two ways to run the plan. Closed, and read three ways: the default, the check, the refusal. */
-export const DEPLOY_METHODS = ['compose', 'helm'] as const;
+/** Closed, read three ways: default, check, refusal. `kustomize` writes manifests, runs nothing. */
+export const DEPLOY_METHODS = ['compose', 'helm', 'kustomize'] as const;
 
 export type DeployMethod = (typeof DEPLOY_METHODS)[number];
 
@@ -303,7 +303,7 @@ const HELM_ONLY_FLAGS = ['release', 'namespace', 'timeout'] as const;
  */
 export async function readDeployRequest(
   ctx: CommandContext,
-  method: DeployMethod,
+  method: Exclude<DeployMethod, 'kustomize'>,
   root: string,
 ): Promise<DeployRequest> {
   if (method === 'compose') {
@@ -364,6 +364,9 @@ export const deployCommand: CliCommand = {
     // `docker/docker-compose.prod.yml`. An app that deleted the chart gets helm's own error through
     // X_DEPLOY_FAILED, whose fix is the exact command to rerun.
     const method = readMethod(flagString(ctx.args, 'method'));
+    if (method === 'kustomize') {
+      return (await import('./cmd-deploy-kustomize')).runDeployKustomize(ctx, root, image);
+    }
     const request = await readDeployRequest(ctx, method, root);
     // Read before the plan, because the plan IS the rollout: which compose roles can start their
     // new container first is a fact of the app's compose file, and a dry run reports it too.

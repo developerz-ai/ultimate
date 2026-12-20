@@ -11,6 +11,7 @@ import { agentKitCodemod } from './codemods/agent-kit';
 import { fsCodemodApp } from './codemods/engine-fs';
 import type { CliCommand, CommandContext } from './command';
 import { ScaffoldPathEscapeError } from './errors';
+import { formatAsApp } from './kit/managed';
 import { KIT_MARKER, kitMarkerFile } from './kit/registry';
 import { msg } from './messages';
 import type { CommandResult, Finding } from './output';
@@ -93,7 +94,9 @@ export async function refreshKit(root: string): Promise<KitRefresh> {
     }
   }
   if (marker.state === 'absent') {
-    const file = kitMarkerFile();
+    const [file = kitMarkerFile()] = await formatAsApp(root, [
+      { path: KIT_MARKER, contents: String(kitMarkerFile().contents) },
+    ]);
     const landed = await guarded(file.path, async () => {
       await app.write(file.path, String(file.contents));
       return true;

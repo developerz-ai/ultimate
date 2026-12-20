@@ -48,6 +48,7 @@ import { policySpec } from './cmd-policy-spec';
 import { prSpec } from './cmd-pr-spec';
 import { actionsSpec, entitiesSpec, queriesSpec } from './cmd-registries-spec';
 import { reproSpec } from './cmd-repro-spec';
+import { retireSpec } from './cmd-retire-spec';
 import { routesSpec } from './cmd-routes-spec';
 import { secretsSpec } from './cmd-secrets-spec';
 import { shotSpec } from './cmd-shot-spec';
@@ -98,6 +99,7 @@ export const LAZY_COMMANDS: readonly LazyCommand[] = [
   lazy(newSpec, async () => (await import('./cmd-new')).newCommand),
   lazy(devSpec, async () => (await import('./cmd-dev')).devCommand),
   lazy(stopSpec, async () => (await import('./cmd-stop')).stopCommand),
+  lazy(retireSpec, async () => (await import('./cmd-retire')).retireCommand),
   lazy(buildSpec, async () => (await import('./cmd-build')).buildCommand),
   lazy(testSpec, async () => (await import('./cmd-test')).testCommand),
   lazy(verifySpec, async () => (await import('./cmd-verify')).verifyCommand),

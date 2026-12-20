@@ -1,0 +1,78 @@
+// What compose-dev-name says instead of renaming a dev project docker still holds data under: the
+// code, why the rename would strand it, and the exact commands (docs/changelog/32.0.1.md's steps,
+// with this app's names) that move the data and add the name by hand — the codemod's escape hatch,
+// since a valid `name:` of the app's own is never touched again.
+
+import { UltimateError } from '@ultimat3/core';
+import { quoteArg } from '../shell-quote';
+import type { CodemodSkip } from './codemod';
+import type { OldDevStack } from './compose-dev-name-stack';
+import { DEV_COMPOSE_PATH, OLD_DEV_PROJECT } from './compose-dev-name-stack';
+
+type Held = Extract<OldDevStack, { kind: 'held' }>;
+
+const OLD = `docker compose -p ${OLD_DEV_PROJECT} -f ${DEV_COMPOSE_PATH}`;
+const NEW = `docker compose -f ${DEV_COMPOSE_PATH}`;
+const DUMP = 'dev-dump-private';
+
+const listed = (items: readonly string[]): string =>
+  items.length === 0 ? 'none' : items.join(', ');
+
+/** The 32.0.1 move, in order, with this app's project and volume names. */
+export function migrationSteps(held: Held, project: string): string {
+  const db = held.containers.length > 0;
+  return [
+    '# 1. stop the app and every database writer; keep them stopped until the restore succeeds',
+    ...(db
+      ? [
+          `${OLD} start db`,
+          `(umask 077; mkdir ${DUMP} && ${OLD} exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_dump -U postgres -Fc --dbname="$POSTGRES_DB"' > ${DUMP}/dev.dump.tmp && mv ${DUMP}/dev.dump.tmp ${DUMP}/dev.dump)`,
+        ]
+      : []),
+    `${OLD} down   # never -v: the volumes are the data`,
+    `# 2. add the name by hand, above services: — x upgrade leaves a valid name of the app's own alone`,
+    `name: ${project}`,
+    ...held.volumes.map(
+      (volume) =>
+        `docker run --rm -v ${quoteArg(`${volume.name}:/from`)} -v ${quoteArg(`${project}_${volume.key}:/to`)} alpine cp -a /from/. /to/`,
+    ),
+    ...(db
+      ? [
+          `${NEW} up -d --wait --no-deps db`,
+          `${NEW} exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_restore -U postgres -d "$POSTGRES_DB" --clean --if-exists' < ${DUMP}/dev.dump`,
+        ]
+      : []),
+    `${NEW} up -d --wait`,
+  ].join('\n');
+}
+
+/** The refusal itself: the skip below carries its code and cause, so the code is thrown where read. */
+export class DevVolumesOrphanedError extends UltimateError {
+  constructor(input: { readonly cause: string }) {
+    super({
+      code: 'X_UPGRADE_DEV_VOLUMES_ORPHANED',
+      cause: input.cause,
+      fix: 'docker volume ls --filter label=com.docker.compose.project=docker; docker ps -a --filter label=com.docker.compose.project=docker   # keep the data: run the dump, down, name:, copy and restore commands the compose-dev-name skip printed (docs/changelog/32.0.1.md) — the name: <app>-dev line you add by hand is never touched again; data nobody needs: docker compose -p docker -f docker/docker-compose.dev.yml down -v, then rerun x upgrade codemods',
+    });
+  }
+}
+
+export function orphanedSkip(held: Held, project: string): CodemodSkip {
+  const refused = new DevVolumesOrphanedError({
+    cause: `docker still holds the dev stack under the old project ${OLD_DEV_PROJECT} (volumes: ${listed(held.volumes.map((volume) => volume.name))}; containers: ${listed(held.containers)} — Postgres keeps its data in the db container's anonymous volume). Named ${project}, the next up would start on empty volumes and leave that data unreferenced, so no name was inserted. Run the commands below to move it and add the name (they may be another app's: every unnamed dev stack on this machine was ${OLD_DEV_PROJECT}); data nobody needs: ${OLD} down -v, then rerun x upgrade codemods`,
+  });
+  return {
+    path: DEV_COMPOSE_PATH,
+    reason: `${refused.code}: ${refused.cause}`,
+    diff: migrationSteps(held, project),
+  };
+}
+
+/** Docker is installed and did not answer: nothing is renamed on a guess. */
+export function unknownSkip(detail: string, project: string): CodemodSkip {
+  return {
+    path: DEV_COMPOSE_PATH,
+    reason: `docker did not say what it holds under the old dev project ${OLD_DEV_PROJECT} (${detail}), and renaming it to ${project} would strand any data there: start docker (docker info answers), then rerun x upgrade codemods — or, with no dev data to keep, add the line below above services: by hand`,
+    diff: `+name: ${project}`,
+  };
+}

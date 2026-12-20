@@ -3,9 +3,9 @@
 Owns: `sw.js` generation, caching strategies, precache manifest, version skew, web
 manifest, icons, offline fallback, background-sync trigger, push, install prompt.
 
-Tier 4. May import tiers 0–3: `core`, `schema`, `i18n`, `money`, `time`, `cache`, `seo`,
-`entity`, `policy`, `http`, `auth`, `action`, `query`. **Never** `render`, `mcp`, `ai`, `manifest`,
-`notify` (sideways), never `ui`/`cli` (upward). Tier 4 is its FLOOR since 26.1.0 — `pushSubscribe`
+Tier 4. May import tiers 0–3; `package.json` depends on `core`, `schema`, `i18n`, `policy`,
+`auth`, `action` (As of 2026-12). **Never** another tier 4 package — `render`, `ui`, `mcp`, `ai`,
+`manifest`, `mail`, `notify`, `scraping` (sideways) — and never tier 5 (`cli`, upward). Tier 4 is its FLOOR since 26.1.0 — `pushSubscribe`
 builds an `action` — so it has no `FLOOR_ABOVE` row; `render` keeps one and holds the pair level.
 
 Four entry points: `.` (server), `./adapter` (`adapter.ts` — the `pushSubscriptionStore` port's TYPES, no installer: cli reads `runtime.ts`'s store), `./client` (`client.ts` — THE browser entry: install prompt,
@@ -64,11 +64,10 @@ role's boot loads, `@ultimat3/mcp/schema`'s shape; `serve-graph.test.ts` exempts
 | Icons | one source image → `BuiltinImagePipeline` → a square PNG per `ICON_MATRIX` entry, rendered by `@ultimat3/core`'s image pipeline. Never a second scaler, never `sharp`, never a vendor CDN. |
 | Icon source | a **PNG** (core decodes PNG and JPEG only). `x new` scaffolds one; `@ultimat3/cli`'s `runtime-assets.ts` reads it at `ICON_SOURCE` (through `icon-assets.ts`) and serves every entry at its `outputPath`. This package renders bytes and mounts nothing. |
 | Icon background | `IconSourceConfig.background`, hex or `transparent` — core's grammar has no named colours. Default transparent. |
-| Errors | `errors.ts` subclasses only. `X_NOT_IMPLEMENTED` must carry a real `fix:`. |
+| Errors | `errors.ts` subclasses only. `X_NOT_IMPLEMENTED` is core's, listed in `PWA_BORROWED_ERROR_CODES` and thrown by nothing here. |
 | Errors in `sw.js` | no bundler there, so no `UltimateError` import. Never emit a bare `throw new Error`: a coded failure in the worker gets a code in `errors.ts` and a local class carrying `code`, `cause`, `fix`, `docs`. `As of 21.0.0` the emitted worker throws nothing of its own. |
 
 ```
-bun test                          # from packages/pwa
-bun run typecheck
-bun run --cwd ../.. verify
+bun test ./packages/pwa/                              # from the repo root; the ./ matters
+bunx tsc --noEmit -p packages/pwa/tsconfig.json
 ```

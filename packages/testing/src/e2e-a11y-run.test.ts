@@ -359,6 +359,41 @@ describe('what the audit tells, and how long it waits', () => {
     expect((refused as CdpTimeoutError).cause).toContain('http://app.test/feed');
     expect(performance.now() - started).toBeLessThan(2_000);
   });
+
+  // Review #1796: the settle was bounded, the two reads after it were not.
+  const stalledAt = async (stall: 'tree' | 'final state') => {
+    const { page } = pageWith([titled]);
+    const never = new Promise<never>(() => undefined);
+    const stalled: E2eBrowserPage = {
+      ...page,
+      accessibilityTree: (request) =>
+        stall === 'tree' || page.accessibilityTree === undefined
+          ? never
+          : page.accessibilityTree(request),
+      // The settle read waits on `load`; the final one is the synchronous state read.
+      evaluate: (expression) =>
+        stall === 'final state' && !expression.includes('addEventListener')
+          ? never
+          : page.evaluate(expression),
+    };
+    const started = performance.now();
+    const refused = await startA11yRun(stalled, [], new Set(), 40)
+      .check()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    return { refused, ms: performance.now() - started };
+  };
+
+  for (const stall of ['tree', 'final state'] as const) {
+    test(`a renderer that settles and never answers the ${stall} read is refused inside the budget`, async () => {
+      const { refused, ms } = await stalledAt(stall);
+      expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
+      expect((refused as CdpTimeoutError).cause).toContain('http://app.test/feed');
+      expect(ms).toBeLessThan(2_000);
+    }, 4_000);
+  }
 });
 
 describe('checkAllow', () => {

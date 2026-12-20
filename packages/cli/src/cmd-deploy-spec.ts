@@ -7,7 +7,7 @@ export const deploySpec: CommandSpec = {
   name: 'deploy',
   summary: 'run the container deploy plan: migrate first, then the serving roles',
   usage:
-    'x deploy --image repo/app:tag [--method compose|helm] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json] | x deploy verify --url <origin> [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json]',
+    'x deploy --image repo/app:tag [--method compose|helm|kustomize] [--emit dir] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json] | x deploy verify --url <origin> [--manifests <path>] [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json]',
   requiresApp: true,
   // `up` is the parser's name for the bare form, so `x deploy --image …` stays the deploy. The usage
   // and every doc keep that one spelling.
@@ -18,8 +18,15 @@ export const deploySpec: CommandSpec = {
     {
       name: 'method',
       type: 'string',
-      summary: 'compose | helm',
+      summary: 'compose | helm | kustomize (writes a base + overlay, runs nothing)',
       default: 'compose',
+      subcommands: ['up'],
+    },
+    {
+      name: 'emit',
+      type: 'string',
+      summary:
+        'kustomize: the directory the base + overlays/production are written to (default docker/kustomize)',
       subcommands: ['up'],
     },
     {
@@ -31,13 +38,13 @@ export const deploySpec: CommandSpec = {
     {
       name: 'release',
       type: 'string',
-      summary: 'helm release name (default: app.config.ts name)',
+      summary: 'helm/kustomize release name (default: app.config.ts name)',
       subcommands: ['up'],
     },
     {
       name: 'namespace',
       type: 'string',
-      summary: 'helm namespace (default: the kube context)',
+      summary: 'helm/kustomize namespace (default: the kube context)',
       subcommands: ['up'],
     },
     {
@@ -52,6 +59,13 @@ export const deploySpec: CommandSpec = {
       name: 'url',
       type: 'string',
       summary: 'the origin to sample: /readyz behind the load balancer',
+      subcommands: ['verify'],
+    },
+    {
+      name: 'manifests',
+      type: 'string',
+      summary:
+        'a rendered manifest file or directory (kustomize emit, helm template output): warns on a probe the app does not serve',
       subcommands: ['verify'],
     },
     {

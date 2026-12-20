@@ -3,17 +3,32 @@
 // `x upgrade` report each hit (`doctor-superseded.ts`); `scripts/changelog-check.ts` refuses a
 // release note that retires a workaround this table does not hold.
 
+import { HAND_ROLLED } from './superseded-hand-rolled';
+
 /**
- * What to find. `comment` is matched on comment text only — a `//`, `/*` or `*` line of code, any
- * line of markdown — and EVERY pattern must match one comment block: a workaround is recognised by
- * the note that names it, never by ordinary code. `near`, when set, must also stand in the code
- * within `NEAR_LINES` of that block: the note alone is stale prose, the note beside it is the
- * workaround still in force.
+ * What to find, in a file `files` matches (any, when unset). `comment` is matched on comment text
+ * only — a `//`, `/*` or `*` line, a `#` line in shell, TOML, YAML or a `bin/` script, any line of
+ * markdown — and EVERY pattern must match one comment block: a workaround is recognised by the
+ * note that names it. `near`, when set, must also stand in the code within `NEAR_LINES` of that
+ * block: the note alone is stale prose, the note beside it is the workaround still in force.
  */
-export interface WorkaroundPattern {
+export interface CommentPattern {
   readonly comment: readonly RegExp[];
   readonly near?: RegExp;
+  readonly files?: RegExp;
 }
+
+/**
+ * The one exception to "the note names it": a construct that is the workaround by itself, whatever
+ * its comments say — an advisory lock by hand, a patch on a framework package. Matched on code
+ * only (never a comment, never markdown), once per file.
+ */
+export interface CodePattern {
+  readonly code: RegExp;
+  readonly files?: RegExp;
+}
+
+export type WorkaroundPattern = CommentPattern | CodePattern;
 
 export interface SupersededWorkaround {
   /** Stable, kebab-case: a CHANGELOG line names it (`retires the workaround \`<id>\``). */
@@ -30,7 +45,8 @@ export interface SupersededWorkaround {
 /** How far from its note the workaround's code may stand, in lines either way. */
 export const NEAR_LINES = 8;
 
-export const SUPERSEDED_WORKAROUNDS: readonly SupersededWorkaround[] = [
+/** The rows a note names, the oldest first. `superseded-hand-rolled.ts` holds the rest. */
+const NOTED: readonly SupersededWorkaround[] = [
   {
     // The scaffold itself wrote this until 30.0.0: "'ssr', not 'stream' … the framework has no hole
     // marker yet". Apps kept the comment and the mode after the marker shipped.
@@ -82,3 +98,5 @@ export const SUPERSEDED_WORKAROUNDS: readonly SupersededWorkaround[] = [
     fix: 'x dev --host 0.0.0.0 --tls — serves https on the LAN with a cached local certificate; delete the terminator or relay the note describes',
   },
 ];
+
+export const SUPERSEDED_WORKAROUNDS: readonly SupersededWorkaround[] = [...NOTED, ...HAND_ROLLED];

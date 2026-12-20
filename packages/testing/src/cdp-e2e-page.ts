@@ -127,8 +127,9 @@ export interface E2eTab extends E2eBrowserPage {
   indexedDbNames(): Promise<readonly string[]>;
   /**
    * Undo every `viewport`, `scripting(false)` and touch override this tab was given, sending nothing
-   * when there is none: the e2e run calls it before each test, so a file's tests share its tab and
-   * never its emulation. Optional: a hand-rolled tab need not have it.
+   * when there is none: the e2e run calls it before each test from a file's SECOND on — the first
+   * keeps what its `beforeAll` set up — so a file's tests share its tab and never each other's
+   * emulation. Optional: a hand-rolled tab need not have it.
    */
   restoreEmulation?(): Promise<void>;
   close(): Promise<void>;

@@ -294,6 +294,8 @@ export function failedBeforeDeadline(
   step: VerifyStepName,
   expiry: StepExpiry,
   command: string,
+  /** What stopped the step, as the cause says it: the deadline, or the idle limit. */
+  stoppedBy = 'its deadline',
 ): Finding | undefined {
   const tally = testFailures(expiry.failed);
   for (const run of expiry.inFlight) {
@@ -306,7 +308,7 @@ export function failedBeforeDeadline(
   const more = files.length > NAMED_IN_CAUSE ? `, +${String(files.length - NAMED_IN_CAUSE)}` : '';
   return {
     code: 'X_TEST_FAILED',
-    cause: `step "${step}" had ${String(count)} failing test(s) before its deadline stopped it${first === undefined ? '' : `: ${shown}${more}`}`,
+    cause: `step "${step}" had ${String(count)} failing test(s) before ${stoppedBy} stopped it${first === undefined ? '' : `: ${shown}${more}`}`,
     fix:
       first === undefined
         ? `${command} --only ${step} --json`

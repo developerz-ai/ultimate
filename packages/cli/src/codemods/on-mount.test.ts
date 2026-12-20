@@ -1,0 +1,154 @@
+// The on-mount codemod: Solid 2 has no `onMount`. A file whose every `onMount` call runs a block
+// that answers nothing and calls no Solid primitive is renamed to `onSettled` — import and calls;
+// any other file is reported call by call and left as written. A second run changes nothing.
+
+import { describe, expect, test } from 'bun:test';
+import { memoryCodemodApp } from './codemod';
+import { codemod } from './on-mount';
+import { FROZEN_BOARD_ISLAND, FROZEN_DASHBOARD_MOTION } from './on-mount-frozen-fixture';
+
+const ISLAND = 'apps/web/app/posts/board/board.island.tsx';
+const HINT =
+  'Solid 2 has no onMount — write onSettled(() => { … }), return the teardown from it instead of calling onCleanup (onSettled(() => { const stop = start(); return stop; })), and create effects and memos in the component body, where they are owned';
+const notice = (line: number, why: string): string =>
+  `onMount(…) at line ${line}, not moved (${why}): ${HINT}`;
+
+const run = async (files: Record<string, string>) => {
+  const app = memoryCodemodApp(files);
+  return { app, result: await codemod.run(app) };
+};
+
+describe('unit · codemod on-mount', () => {
+  test('is a codemod the engine can order', () => {
+    expect(codemod.id).toBe('on-mount');
+    expect(codemod.since).toBe('32.0.0');
+  });
+
+  test('the frozen 31.x board: its import and its call become onSettled, and only those', async () => {
+    const motion = 'apps/web/app/dashboard/dashboard-motion.island.tsx';
+    const { app, result } = await run({
+      [ISLAND]: FROZEN_BOARD_ISLAND,
+      [motion]: FROZEN_DASHBOARD_MOTION,
+    });
+    expect(result.changed).toEqual([ISLAND]);
+    expect(app.files[ISLAND]).toBe(
+      FROZEN_BOARD_ISLAND.replace('  onMount,\n', '  onSettled,\n').replace(
+        '  onMount(() => {\n',
+        '  onSettled(() => {\n',
+      ),
+    );
+    expect(app.files[motion]).toBe(FROZEN_DASHBOARD_MOTION);
+    expect(result.skipped).toEqual([
+      {
+        path: motion,
+        reason: notice(
+          18,
+          'it calls onCleanup from solid-js, which has no owner to run under in onSettled',
+        ),
+      },
+    ]);
+
+    const again = await codemod.run(app);
+    expect(again.changed).toEqual([]);
+    expect(again.skipped).toEqual(result.skipped);
+  });
+
+  test('an alias keeps its name, and a return inside a nested function is not the callback’s', async () => {
+    const source = [
+      "import { createSignal, onMount as mounted } from 'solid-js';",
+      'mounted(function () {',
+      '  items.forEach((item) => {',
+      '    return item.focus();',
+      '  });',
+      '});',
+      '',
+    ].join('\n');
+    const { app, result } = await run({ 'apps/web/app/a.tsx': source });
+    expect(result).toEqual({ changed: ['apps/web/app/a.tsx'], skipped: [] });
+    expect(app.files['apps/web/app/a.tsx']).toBe(
+      source.replace('onMount as mounted', 'onSettled as mounted'),
+    );
+  });
+
+  test('a file holding one shape it cannot move is reported call by call and left whole', async () => {
+    const source = [
+      "import { createEffect, onMount } from 'solid-js';",
+      'onMount(() => {',
+      '  painted = true;',
+      '});',
+      'onMount(() => el.focus());',
+      'onMount(start);',
+      'onMount(async () => {',
+      '  await load();',
+      '});',
+      'onMount(() => {',
+      '  return stop;',
+      '});',
+      'onMount(() => {',
+      '  createEffect(read, write);',
+      '});',
+      'export const later = onMount;',
+      '',
+    ].join('\n');
+    const path = 'apps/web/app/b.tsx';
+    const { app, result } = await run({ [path]: source });
+    expect(app.files[path]).toBe(source);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped.map((skip) => skip.reason)).toEqual([
+      notice(5, 'its callback answers a value, which onSettled would keep as a teardown'),
+      notice(6, 'its callback is not written inline'),
+      notice(7, 'its callback is async, so it answers a promise'),
+      notice(10, 'its callback answers a value, which onSettled would keep as a teardown'),
+      notice(
+        13,
+        'it calls createEffect from solid-js, which has no owner to run under in onSettled',
+      ),
+      `onMount at line 16, not moved (it is used as a value, not called): ${HINT}`,
+    ]);
+  });
+
+  test('a file that already names onSettled, or whose import order the rename breaks, is reported', async () => {
+    const named = "import { onMount, onSettled } from 'solid-js';\nonMount(() => {\n  go();\n});\n";
+    const sorted = "import { onMount, onPaint } from 'solid-js';\nonMount(() => {\n  go();\n});\n";
+    const { app, result } = await run({ 'apps/web/app/c.ts': named, 'apps/web/app/d.ts': sorted });
+    expect(app.files['apps/web/app/c.ts']).toBe(named);
+    expect(app.files['apps/web/app/d.ts']).toBe(sorted);
+    expect(result.skipped).toEqual([
+      {
+        path: 'apps/web/app/c.ts',
+        reason: `onMount at line 1, not moved (onSettled is already a name in this file): ${HINT}`,
+      },
+      {
+        path: 'apps/web/app/d.ts',
+        reason: `onMount at line 1, not moved (renamed, it would sort after onPaint in its import): ${HINT}`,
+      },
+    ]);
+  });
+
+  test('another package’s onMount, a type import and node_modules are not Solid’s', async () => {
+    const files = {
+      'apps/web/app/e.ts': "import { onMount } from 'svelte';\nonMount(() => {\n  go();\n});\n",
+      'apps/web/app/f.ts': "import type { onMount } from 'solid-js';\n",
+      'packages/ui/node_modules/x/g.ts':
+        "import { onMount } from 'solid-js';\nonMount(() => {});\n",
+    };
+    const { app, result } = await run({ ...files });
+    expect(result).toEqual({ changed: [], skipped: [] });
+    expect(app.files).toEqual(files);
+  });
+
+  test('a file that does not parse is reported and never edited', async () => {
+    const source = "import { onMount } from 'solid-js';\nonMount(() => {\n  go();\n";
+    const { app, result } = await run({ 'apps/web/app/h.tsx': source });
+    expect(app.files['apps/web/app/h.tsx']).toBe(source);
+    expect(result).toEqual({
+      changed: [],
+      skipped: [
+        {
+          path: 'apps/web/app/h.tsx',
+          reason: `the file does not parse, so its onMount was not moved: ${HINT}`,
+        },
+      ],
+    });
+  });
+});

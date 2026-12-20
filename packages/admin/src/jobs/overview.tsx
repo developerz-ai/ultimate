@@ -25,7 +25,7 @@ const TILE_STATES = ['ready', 'running', 'delayed', 'suspended', 'dead'] as cons
 export interface JobsOverviewProps {
   readonly data: OverviewData;
   readonly range: OverviewRange;
-  /** When `data` was read: the "updated at" stamp, in `timeZone`. */
+  /** When `data` was read: the "updated at" stamp, date and time, in `timeZone`. */
   readonly nowMs: number;
   readonly locale: string;
   readonly timeZone: string;
@@ -51,11 +51,11 @@ export function JobsOverview(props: JobsOverviewProps): JSX.Element {
       ? { month: 'short', day: 'numeric' }
       : { hour: '2-digit', minute: '2-digit' }),
   });
+  // The date too: a page left open overnight must not pass yesterday's counts off as today's.
   const updated = new Intl.DateTimeFormat(props.locale, {
     timeZone: props.timeZone,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
+    dateStyle: 'medium',
+    timeStyle: 'medium',
   });
   const tile = (key: string, value: string, href: string): JSX.Element => (
     <li>

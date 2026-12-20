@@ -200,6 +200,32 @@ describe('spawnE2eApp', () => {
     expect(performance.now() - began).toBeLessThan(1_000 + READY_PROBE_MS + 1_000);
   }, 30_000);
 
+  // Review #1796: both ends shared one reply slot, so the restart's end waited out its whole budget
+  // after the stop, then respawned through the supervisor the stop had closed.
+  test('stop() during a restart ends the app once: the restart is refused at once, nothing respawned', async () => {
+    const app = await spawnE2eApp({
+      root,
+      mode: 'serve',
+      env: { IGNORE_TERM: '1' },
+      readyTimeoutMs: 20_000,
+      termGraceMs: 300,
+    });
+    const began = performance.now();
+    const restarting = app.restart({ BUILD_ID: 'b2' }).catch((e: unknown) => e);
+    // real-clock: the restart's end is in flight in the supervisor, on the OS's clock.
+    await Bun.sleep(50);
+    await app.stop();
+    const refused = await restarting;
+
+    expect(refused).toBeUltimateError('X_INVARIANT');
+    expect((refused as { cause: string }).cause).toContain('overtaken by stop()');
+    // One grace and its kill — never the end's whole budget a second time.
+    expect(performance.now() - began).toBeLessThan(3_000);
+    expect(await readJson(`${app.base}/env`).catch(() => 'nothing listening')).toBe(
+      'nothing listening',
+    );
+  }, 30_000);
+
   test("the stop budget covers the app's own drain at its defaults, then the kill", () => {
     expect(E2E_APP_STOP_MS).toBeGreaterThan(25_000);
   });

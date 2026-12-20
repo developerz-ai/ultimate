@@ -8,36 +8,64 @@ Nothing here is required by the framework. Ultimate emits a container; this is t
 multi-app cluster converges on, from an operator running exactly this stack in production
 (`As of 2026-08`).
 
-## Two ways in, and when each is right
+## Three ways in, and when each is right
 
-| | [`docker/helm/`](../../docker/helm/) (shipped) | flat kustomize manifests |
-|---|---|---|
-| Best when | the cluster is yours alone, or the app is the only tenant | the cluster is shared, GitOps-managed, and reviewed by people who did not write the chart |
-| Deploy | `helm upgrade --install` | `git push`, a GitOps controller applies |
-| Cost | the values file is the whole API; the diff a reviewer sees is a values diff | more files, but every file is a real Kubernetes object a reviewer can read |
-| Migrations | one Job, ordered before every role by helm, Argo CD or a hook-blind applier — [below](#migrations) | the same: one Job in an earlier sync wave than the roles; see below |
+| | [`docker/helm/`](../../docker/helm/) (shipped) | `x deploy --method kustomize` (shipped) | hand-written flat manifests |
+|---|---|---|---|
+| Best when | the cluster is yours alone, or the app is the only tenant | GitOps or plain `kubectl`, and you want the chart's exact objects without Helm | the cluster is shared, GitOps-managed, and its conventions are not the chart's |
+| Deploy | `helm upgrade --install`, or `x deploy --method helm` | re-emit, commit, then `kubectl apply -k` or a GitOps controller | `git push`, a GitOps controller applies |
+| Cost | the values file is the whole API; the diff a reviewer sees is a values diff | generated files: never hand-edited, every one a real object a reviewer can read | every file yours to keep in step with the framework |
+| Migrations | one Job, ordered before every role by helm, Argo CD or a hook-blind applier — [below](#migrations) | the same Job, hash-named, no hook annotations: the roles wait on the schema stamp | the same: one Job in an earlier sync wave than the roles; see below |
 
 Pick one per app and never carry both. A repo with a chart *and* a manifest tree has two sources of
-truth for the same pod.
+truth for the same pod — the emitted tree is the exception only because it is a projection of the
+chart, re-derived on every emit, never edited.
 
-## The manifest set
+## The emitted kustomize tree
 
-Flat `manifests/`. No `base/` + `overlays/` — a two-directory kustomize tree buys you nothing when
-there is one environment, and it hides the object a reviewer needs to see.
+**`x deploy --method kustomize` writes the chart's objects as a kustomize base plus one overlay, from
+the chart's own inputs, and applies nothing.** `As of 2026-12`
+(`packages/cli/src/cmd-deploy-kustomize.ts`, `packages/cli/src/templates/scaffold-kustomize.ts`).
+
+```bash
+x deploy --method kustomize --image ghcr.io/you/app:1.2.3 --emit docker/kustomize --namespace shop --json
+kubectl apply -k docker/kustomize/overlays/production
+```
+
+| Flag | Default | Does |
+|---|---|---|
+| `--image <ref>` | `ultimate-app:dev` | the image every role and the migrate Job run, checked as the helm path checks it |
+| `--emit <dir>` | `docker/kustomize` | where `base/` and `overlays/production/` are written, relative to the app root |
+| `--namespace <ns>` | none: the applier's context | set as `namespace:` in the overlay, and nowhere else |
+| `--release <name>` | `app.config.ts`'s `name` | the release name the objects are named and labelled by, as helm's |
+| `--dry-run` | off | lists the files, writes none |
+| `--timeout` | — | refused (`X_CLI_BAD_FLAG`): this method waits on nothing; the applier owns the wait |
+
+What it writes. A file whose object list is empty is not written:
 
 | File | Holds |
 |---|---|
-| `namespace.yml` | the app's namespace, nothing else |
-| `configmap.yml` | non-secret env: `NODE_ENV`, `LOG_LEVEL`, `TZ`, `PORT` |
-| `sealed-secret.yml` | encrypted env — [`02-secrets.md`](./02-secrets.md) |
-| `pull-secret.yml` | registry credential, if the image is private |
-| `deployment-<role>.yml` | one per serving role: `web`, `sync`, `worker`, `scheduler` |
-| `service.yml` | `ClusterIP` per role that listens (`web`, `sync`) |
-| `certificate.yml` | TLS cert request for the public hostname |
-| `ingressroute.yml` (or `ingress.yml`) | the public route |
-| `servicemonitor.yml` | scrape config — [`03-observability.md`](./03-observability.md) |
-| `prometheusrule.yml` | the mechanism alerts: `spec:` holds what `x g chart-alerts --print` prints, with each `expr` scoped to the app's namespace — [`03-observability.md`](./03-observability.md#alerts-on-the-apps-own-metrics) |
-| `kustomization.yml` | the resource list and the image override |
+| `base/deployments.yaml` | one Deployment per enabled role |
+| `base/services.yaml` | one Service per enabled role |
+| `base/migrate-job.yaml` | the migrate Job, when `migrate.enabled` |
+| `base/networkpolicies.yaml` | one NetworkPolicy per role, when `networkPolicy.enabled` |
+| `base/ingress.yaml` | the Ingress, when `ingress.enabled` |
+| `base/hpa.yaml` | one HorizontalPodAutoscaler per role whose `autoscaling.enabled` |
+| `base/kustomization.yaml` | the resource list |
+| `overlays/production/kustomization.yaml` | `resources: ['../../base']` and `--namespace`, nothing else |
+
+| Rule | Detail |
+|---|---|
+| One set of facts | `docker/helm/values.yaml`, plus the exact `--set` pairs `x deploy --method helm` would pass: `app.config.ts`'s `drain` (grace periods, the worker retire) and `jobs.maxInFlight` (the worker HPA's target). An app with no `docker/helm` renders from the values `x new` would write. `scaffold-kustomize-parity.test.ts` holds the base equal to `helm template` object for object — and skips when no `helm` binary is on the PATH |
+| Re-emit, never edit | every file's header says `Re-run it rather than editing`: the next emit overwrites it. To move the image, re-emit with the new `--image`. **Never edit the tag in place, and never a kustomize `images:` override**: the migrate Job's name hashes the image (`<release>-migrate-<8 hex>`), so a tag moved under an unchanged name is an immutable-field refusal from the API server |
+| Your own overlay | anything the chart does not express (a sync-wave annotation, a patch) goes in an overlay you own beside `overlays/production`: an emit writes only the files above |
+| Kubernetes 1.30+ | web and sync carry `lifecycle.preStop.sleep` unconditionally, a field older API servers lack; the chart keeps a `semverCompare` the tree cannot |
+| Helm-only | `ServiceMonitor`, `PrometheusRule` and the Grafana dashboard `ConfigMap`. Add scrape config and alerts yourself: [`03-observability.md`](./03-observability.md). A template you add to your own chart is not projected either: the objects are the scaffolded chart's |
+| Not written | the Secret each role reads (`existingSecret`): its keys are `x env --contract --role <role> --json` ([`07-deploy-contract.md`](./07-deploy-contract.md#what-each-role-reads)) |
+| Migrations | the Job carries no helm or Argo CD hook: it is an ordinary object, and the roles wait unready on the schema stamp it leaves ([below](#migrations)) |
+
+Check the probes before applying: `x deploy verify --manifests docker/kustomize --json`
+([below](#check-the-probes-before-you-apply)).
 
 ## Role → workload
 
@@ -60,6 +88,26 @@ liveness probe on `/healthz` — the loops' heartbeats, 503 once one stops stamp
 it a worker pod was Ready the moment its scrape port bound, so a rollout could replace every old
 worker with new ones that crashed later in boot. The replicator reads `/readyz?deep=1` — deep, so an app's `readiness: 'process'` cannot report a stopped stream as ready. Probing `/healthz` on a port they never bound is the bug that made sync's readiness
 probe meaningless; leaving them with no probe is how a wedged worker was never restarted.
+
+### Check the probes before you apply
+
+**`x deploy verify --manifests <dir|file> --json` reads rendered manifests and warns on every probe
+the boot does not answer; it never changes the verdict.** `As of 2026-12`
+(`packages/cli/src/deploy-probes.ts`). Each finding is `X_DEPLOY_PROBE_PATH` in `data.warnings[]`,
+a warning rather than an error so a deploy already carrying one stays green until a major.
+
+| A probe that | Is reported because |
+|---|---|
+| names a port no `ports[].name` declares | it never answers |
+| targets a port the container's `ROLE` does not listen on | web and sync listen on `PORT` (`http`; sync is `PORT + 1`) and `METRICS_PORT` (`metrics`, default 9090); every other role on `metrics` only |
+| reads a path that port does not serve | `http` serves `/healthz` and `/readyz`; `metrics` serves those and `/metrics` |
+| uses `/metrics` for liveness or readiness | it answers 200 while a loop is wedged and while the role drains. A startup probe on it is fine |
+
+A directory is walked for `*.yaml` / `*.yml`. A file holding `{{` is a chart template and is
+skipped unread: render the chart first, `helm template <release> docker/helm > rendered.yaml`, then
+`x deploy verify --manifests rendered.yaml --json`. With `--url` beside it, the warnings ride on the
+live verdict ([Did the roll land](#did-the-roll-land)); alone, nothing is sampled. The relative path
+resolves against the app root.
 
 **`WORKER_QUEUES` is the exact set a worker claims** (`As of 25.0.0`). Unset — the chart's one
 worker Deployment — it serves `jobs.queues` plus every registered job's queue. Set, it serves those
@@ -313,6 +361,7 @@ That leaves one sharp edge, and it has cost real hours:
 |---|---|---|
 | The digest patch is reverted every few minutes | A parent app-of-apps with `selfHeal: true` owns the child `Application` and reverts the patched field | `ignoreDifferences` on the patched path in the **parent** |
 | Still reverted, even with `ignoreDifferences` | Plain `ignoreDifferences` is **display-only** | add `syncOptions: [RespectIgnoreDifferences=true]` — without it `selfHeal` still reverts |
+| The emitted tree's apply fails: `field is immutable` on the migrate Job | The watcher patched a kustomize `images:` override, moving the tag under the Job name that hashes the old image | for an `x deploy --method kustomize` tree, promote by re-emitting with the new `--image` and committing — never an `images:` patch ([the emitted tree](#the-emitted-kustomize-tree)) |
 | Permanently `OutOfSync` on a clean cluster | The patch *creates* the kustomize object on sources that have none in git, so ignoring only `.../images` leaves the parent object itself diffing | ignore the whole `/spec/source/kustomize` object, not just its `images` key |
 | A pod-template annotation flips back and forth | A config-reload controller stamps a `last-reloaded-from` annotation to trigger the rollout; `selfHeal` strips it | `ignoreDifferences` on that one JSON pointer |
 
@@ -348,7 +397,7 @@ This repo's `docker/helm/` sets all of this. The chart `x new` writes sets the s
 | `seccompProfile` | `RuntimeDefault` | — |
 | `terminationGracePeriodSeconds` | derived per role: `45` web/sync, `35` scheduler/replicator, `3635` worker: its `35` plus `roles.worker.retireSeconds` | preStop (5s, web/sync on 1.30+) + the readiness grace (`drain.readinessGraceSeconds`, web/sync only) + the worker's retire (`roles.worker.retireSeconds`, worker only) + the drain budget (`drain.deadlineSeconds` for every role but the worker; the worker's is `drain.workerDeadlineSeconds` when > 0, else `drain.deadlineSeconds`) + `drain.teardownMarginSeconds` (10s). Never set it by hand: `x deploy --method helm` passes those chart values from the app's own `drain` config (`deadlineMs` — every role's drain budget, web included, since 25.0.0 deleted `configureHttp`'s `drainTimeoutMs`; `workerDeadlineMs` — `ROLE=worker`'s in its place, up to a day, since 26.0.0; and `readinessGraceMs`, in seconds), so a raised budget raises its roles' grace with it. The `container` CI job refuses a value below 35 |
 | `minReadySeconds` | `10` | a new pod must stay Ready this long before the rollout counts it and terminates an old one, so a role that passes its first probe and crashes seconds later never replaces a working pod. `maxUnavailable: 0`, `maxSurge: 1` on every rolling role |
-| `roles.worker.retireSeconds` | `3600` — on (`As of 30.0.0`), `0` off | the worker's retire, set by `x deploy --method helm` from `drain.workerRetireMs`. Above 0, the worker gets a `preStop` that sends PID 1 SIGUSR2 and waits for it to exit, for at most those seconds: it claims nothing more, finishes every held job however long it runs, aborts nothing, logs `jobs.worker.retiring` / `jobs.worker.retired`, drains and exits 0 (`packages/cli/src/serve-retire.ts`). The value is the longest a held job may run before the SIGTERM and its drain; the seconds are added to the worker's grace period, which the kubelet counts the `preStop` against. Both charts, this repo's and the one `x new` writes ([Deployment](../../wiki/Deployment.md#retiring-a-worker-before-sigterm)) |
+| `roles.worker.retireSeconds` | `3600` — on (`As of 30.0.0`), `0` off | the worker's retire, set by `x deploy --method helm` from `drain.workerRetireMs`. Above 0, the worker gets a `preStop` that sends PID 1 SIGUSR2 and waits for it to exit, for at most those seconds: it claims nothing more, finishes every held job however long it runs, aborts nothing, logs `jobs.worker.retiring` / `jobs.worker.retired`, drains and exits 0 (`packages/cli/src/serve-retire.ts`). The value is the longest a held job may run before the SIGTERM and its drain; the seconds are added to the worker's grace period, which the kubelet counts the `preStop` against. Both charts, this repo's and the one `x new` writes, and the emitted kustomize tree, as an inline `bun -e` loop ([Deployment](../../wiki/Deployment.md#retiring-a-worker-before-sigterm)). For a hand-written manifest or another orchestrator the same preStop is `x retire --wait` ([`07-deploy-contract.md`](./07-deploy-contract.md#retiring-a-worker-from-any-orchestrator)) |
 | `lifecycle.preStop.sleep` | `5`s, on Kubernetes 1.30+ only | holds SIGTERM while endpoints converge. The chart's floor is 1.27 and the field does not exist below 1.30, so it renders only where the API server knows it; below that the framework's readiness grace covers the same race |
 | `startupProbe` | 30 × 5s | sized for an image with **no prebuilt store**, where a `web` pod runs Babel over every island and Sass over every stylesheet before its HTTP listener opens (4.2–4.8 s and 8–9 CPU-seconds on the demo app, `As of 2026-10-01`) — a liveness probe counting from container start restarts a pod that is merely booting. An image built from the scaffolded Dockerfile carries the store (`RUN … build --target prebuilt`) and is ready in 1.6–1.7 s; one that does not logs `X_IMAGE_NOT_PREBUILT` on every boot. The metrics listener opens first on every role, and the background roles build nothing either way |
 | `ULTIMATE_CURSOR_SECRET` | in the release's Secret | a boot outside `development`/`test` on the development cursor key the framework ships is refused (`X_CURSOR_SECRET_DEV`) |

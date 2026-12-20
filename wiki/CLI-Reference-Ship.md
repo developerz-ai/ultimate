@@ -64,13 +64,14 @@ Budgets are unchanged and still measured in **real bytes on disk** — `measureD
 ## x deploy
 
 ```bash
-x deploy --image repo/app:tag [--method compose|helm] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json]
+x deploy --image repo/app:tag [--method compose|helm|kustomize] [--emit dir] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--image` | string | `ultimate-app:dev` | image reference to deploy |
-| `--method` | string | `compose` | `compose` or `helm` |
+| `--method` | string | `compose` | `compose`, `helm`, or `kustomize` — writes the chart's objects as `base/` + `overlays/production/` from the same facts (`docker/helm/values.yaml` + the helm path's `--set` pairs) and runs nothing |
+| `--emit` | string | `docker/kustomize` | where `--method kustomize` writes; `kustomize` only |
 | `--release` | string | `app.config.ts`'s `name` | helm release name; `helm` only |
 | `--namespace` | string | the kube context's | helm namespace; `helm` only |
 | `--timeout` | string | `15m` | how long helm waits for the migrate hook and the rollout; `helm` only |
@@ -129,12 +130,13 @@ file. A failed step's `X_DEPLOY_FAILED` cause carries the container's own line �
 Does production serve this build, does it hold, and does a worker of this build claim every queue. A GitOps roll never runs `x deploy`; this runs in either case. HTTP and Postgres only. `As of 30.0.0`
 
 ```bash
-x deploy verify --url <origin> [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json]
+x deploy verify --url <origin> [--manifests <path>] [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--url` | string | required | a bare `http(s)` origin; a path, query or credentials are refused |
+| `--manifests` | string | — | a rendered manifest file or directory (a `--method kustomize` emit, `helm template` output): each probe on a path or port the app boot does not serve is an `X_DEPLOY_PROBE_PATH` **warning** (`data.warnings`), never the verdict. Alone, `--url` is not needed |
 | `--build` | string | `x.manifest.json`'s `buildId` | the id that must answer: `BUILD_ID`, or whatever CI stamped |
 | `--window` | string | `60s` | how long consecutive good samples must span. `0`: answered once |
 | `--interval` | string | `5s` | the gap between samples |

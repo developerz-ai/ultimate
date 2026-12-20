@@ -1,87 +1,87 @@
 plan: 101-final-sweep-framework-and-apps
 title: "Final sweep: absorb what downstream apps rebuilt, then move every app to latest"
-status: not_started        # not_started | in_progress | blocked | complete | superseded
+status: in_progress        # not_started | in_progress | blocked | complete | superseded
 created_by: sebi
-worked_by: ""              # executor fills with their git user.name
+worked_by: "sebi"              # executor fills with their git user.name
 owner: sebi
-percent: 0
-current_focus: "sweep 0: 01-lanes-and-backlog.md"
+percent: 60
+current_focus: "sweep 3 (feat/plan-101-sweep-3): 06 upgrade tooling, 07 deploy+ops, the 04/05 leftovers, 10 package docs; then sweep 4 (09 ratchets); the next-only rows (guards to error, fx- rename) ride 33.0.0"
 slices:
   - file: 01-lanes-and-backlog.md
     tier: 0
     sweep: "0"
-    status: not_started
-    percent: 0
+    status: complete
+    percent: 100
   - file: 02-runtime-tiers-0-3.md
     tier: 0
     sweep: "1"
-    status: not_started
-    percent: 0
+    status: complete
+    percent: 100
   - file: 03-auth-oidc.md
     tier: 2
     sweep: "1"
-    status: not_started
-    percent: 0
+    status: complete
+    percent: 100
   - file: 04-gate-one-command.md
     tier: 5
     sweep: "2"
-    status: not_started
-    percent: 0
+    status: in_progress
+    percent: 85
   - file: 05-guards-extend.md
     tier: 5
     sweep: "2"
-    status: not_started
-    percent: 0
+    status: in_progress
+    percent: 90
   - file: 08-ai-and-ui.md
     tier: 4
     sweep: "2"
-    status: not_started
-    percent: 0
+    status: in_progress
+    percent: 85
   - file: 06-upgrade-tooling.md
     tier: 5
     sweep: "3"
-    status: not_started
-    percent: 0
+    status: in_progress
+    percent: 15
   - file: 07-deploy-and-ops.md
     tier: 5
     sweep: "3"
-    status: not_started
-    percent: 0
+    status: in_progress
+    percent: 25
   - file: 09-quality-ratchets.md
     tier: 0
     sweep: "4"
     status: not_started
-    percent: 0
+    percent: 10
   - file: 10-docs.md
     tier: 0
     sweep: "4"
-    status: not_started
-    percent: 0
+    status: in_progress
+    percent: 40
   - file: 11-release.md
     tier: 0
     sweep: "4a"
-    status: not_started
-    percent: 0
+    status: complete
+    percent: 100
   - file: 12-downstream-patch-hop.md
     tier: 0
     sweep: "5"
-    status: not_started
-    percent: 0
+    status: complete
+    percent: 100
   - file: 13-downstream-major-hop.md
     tier: 0
     sweep: "5"
-    status: not_started
-    percent: 0
+    status: complete
+    percent: 100
   - file: 14-downstream-infra.md
     tier: 0
     sweep: "5"
-    status: not_started
-    percent: 0
+    status: in_progress
+    percent: 60
   - file: 15-acceptance.md
     tier: 0
     sweep: "6"
     status: not_started
     percent: 0
-evidence: []
-notes: "Owner ruling 2026-12-18: up to 10 agents per sweep (Opus + Fable mix), ~250 files per PR with the feature.md replacement review above 150."
-last_updated: 2026-12-18
+evidence: ["#1765", "#1766", "#1782", "#1790", "#1791 (32.1.0)", "#1793", "#1794 (32.1.1)", "#1795", "#1792 (next: Bun 1.5 floor)", "#1796 (next sync)"]
+notes: "Owner ruling 2026-12-18: up to 10 agents per sweep (Opus + Fable mix), ~250 files per PR with the feature.md replacement review above 150. 2026-12-20: every downstream app on 32.1.x; the last three (two on the e2e fixes, one on the vendored provider) moved to 32.1.1 and deployed. Audited against the tree 2026-12-20: 06 and 07 mostly unbuilt in code, 09 barely started; the six promoted guards and the fx- rename are parked next rows. NATS_LEGACY_SUBJECTS=0 waits on the owner. No-fakes issues #1777-#1781 open."
+last_updated: 2026-12-20

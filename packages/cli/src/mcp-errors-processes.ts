@@ -5,6 +5,10 @@
 import type { CliErrorCode } from './error-codes';
 
 export const PROCESSES_FIXES = {
+  X_RETIRE_TIMEOUT:
+    'x jobs list --json   # the job still running names the bound it needs: raise drain.workerRetireMs in app.config.ts, then x deploy --method helm --json',
+  X_RETIRE_SIGNAL_REFUSED:
+    'ps -o user= -p 1   # then run the preStop as that user: x retire --wait --pid 1 --json',
   X_PROCESSES_INVALID:
     'export ULTIMATE_PROCESSES=auto   # in the deploy environment of this service, or a positive whole number such as 2',
   X_PROCESSES_ROLE_SINGLETON:

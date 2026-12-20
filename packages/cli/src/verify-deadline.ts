@@ -84,9 +84,25 @@ const isTestWorker = (command: string): boolean => command.includes(' --test-wor
 /** How long a coordinator gets to say what its workers were holding before it is killed too. */
 const CRASH_REPORT_MS = 1_500;
 
+/** What a step's children are doing now — read by the idle limit (`verify-stalled-idle.ts`). */
+export interface StepActivity {
+  /** On the unfreezable clock: the last time a child started, printed or settled. */
+  readonly lastAt: number;
+  /** The pids of the children still running — the roots whose trees' CPU the idle limit reads. */
+  readonly pids: readonly number[];
+  /** Runs still in flight, spawned or not. */
+  readonly inFlight: number;
+  /** The children's latest output, both streams, its last `TAIL_CHARS`: where the last line is. */
+  readonly tail: string;
+}
+
+const TAIL_CHARS = 2_048;
+
 export interface StepGuard {
   /** `runner`, with every child tagged — and refusing to start one once the step has expired. */
   readonly runner: Runner;
+  /** What the children are doing now: when they last did anything, and what they last printed. */
+  activity(): StepActivity;
   /** Stop the step: no further child starts, every tagged process is killed, and what was in flight is told. */
   expire(): Promise<StepExpiry>;
 }
@@ -116,6 +132,9 @@ export function guardStep(
   // progress.
   let finished = { runs: 0, slowestMs: 0 };
   const failed = failedRunsTally();
+  // real-clock: the idle limit judges a child's silence on the clock a test cannot pin.
+  let lastAt = realPerformanceNow();
+  let tail = '';
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
   // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
@@ -143,11 +162,14 @@ export function guardStep(
         env: { ...options.env, [STEP_TAG_ENV]: value },
         onSpawn: (spawnedPid) => {
           pid = spawnedPid;
+          lastAt = realPerformanceNow();
           spawned.set(spawnedPid, command);
           options.onSpawn?.(spawnedPid);
         },
         onOutput: (stream, text) => {
           printed[stream] += text.length;
+          lastAt = realPerformanceNow();
+          tail = (tail + text).slice(-TAIL_CHARS);
           options.onOutput?.(stream, text);
         },
       });
@@ -169,9 +191,16 @@ export function guardStep(
         return result;
       } finally {
         inFlight.delete(run);
+        lastAt = realPerformanceNow();
         if (pid !== undefined) spawned.delete(pid);
       }
     },
+    activity: (): StepActivity => ({
+      lastAt,
+      pids: [...spawned.keys()],
+      inFlight: inFlight.size,
+      tail,
+    }),
     async expire(): Promise<StepExpiry> {
       expired = true;
       const red = failed.read();

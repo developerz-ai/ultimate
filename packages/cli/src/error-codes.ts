@@ -237,6 +237,8 @@ export const CLI_OWNED_ERROR_CODES = [
   'X_TASK_RUN_PRODUCTION',
   'X_OPENAPI_METHOD_CLASH',
   'X_SASS_MEMBER_CLASH',
+  'X_UPGRADE_DEV_VOLUMES_ORPHANED',
+  'X_DEPLOY_PROBE_PATH',
 ] as const;
 
 /**
@@ -468,6 +470,8 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_TASK_RUN_PRODUCTION: 'x tasks run refused to fire a task in production unasked',
   X_OPENAPI_METHOD_CLASH: 'an action and a query claim the same method on one path',
   X_SASS_MEMBER_CLASH: 'two Sass members share one name',
+  X_UPGRADE_DEV_VOLUMES_ORPHANED: 'renaming the compose project would strand the dev data volumes',
+  X_DEPLOY_PROBE_PATH: 'a deploy probe points at a path the app does not serve',
 };
 
 // One unconditional call, so a second package claiming one of the CLI's codes throws

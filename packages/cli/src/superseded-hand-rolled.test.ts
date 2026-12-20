@@ -1,0 +1,161 @@
+// The hand-rolled rows (`superseded-hand-rolled.ts`), each against the workaround it names and the
+// look-alike it must not, plus the two reads they need: `#` comments and code-only patterns.
+
+import { describe, expect, test } from 'bun:test';
+import { SUPERSEDED_WORKAROUNDS } from './superseded';
+import { commentBlocks, matchSuperseded } from './superseded-match';
+
+const ids = (path: string, text: string): readonly string[] =>
+  matchSuperseded(path, text, SUPERSEDED_WORKAROUNDS).map((hit) => hit.id);
+
+describe('unit · # comments', () => {
+  // A trailing comment joins the block above it, as a trailing `//` does: one note, one sentence.
+  test('a shell script, a TOML file and an extensionless bin/ script read # comments', () => {
+    const text = '#!/bin/sh\n# one\n# two\necho hi # three\nexit 0\n# four\n';
+    for (const path of ['scripts/check.sh', 'bunfig.toml', 'bin/check']) {
+      expect(commentBlocks(path, text).map((block) => block.text)).toEqual([
+        '!/bin/sh one two three',
+        'four',
+      ]);
+    }
+  });
+
+  test('a # in TypeScript is code, never a comment', () => {
+    expect(commentBlocks('a.ts', '#private = 1;\n')).toEqual([]);
+  });
+});
+
+describe('unit · patched-ultimat3-dependency', () => {
+  const manifest = (key: string): string =>
+    `{\n  "patchedDependencies": {\n    "${key}": "patches/fix.patch"\n  }\n}\n`;
+
+  test('a patch on an @ultimat3 package is the workaround, at its line', () => {
+    expect(
+      matchSuperseded('package.json', manifest('@ultimat3/jobs@31.51.0'), SUPERSEDED_WORKAROUNDS),
+    ).toEqual([{ id: 'patched-ultimat3-dependency', at: 'package.json:3' }]);
+    expect(ids('apps/web/package.json', manifest('@ultimat3/jobs@31.51.0'))).toEqual([
+      'patched-ultimat3-dependency',
+    ]);
+  });
+
+  test('a patch on any other package is not one, nor the same text outside a manifest', () => {
+    expect(ids('package.json', manifest('left-pad@1.3.0'))).toEqual([]);
+    expect(ids('a.ts', `const m = '"@ultimat3/jobs@31.51.0": "patches/fix.patch"';`)).toEqual([]);
+  });
+});
+
+describe('unit · bunfig-jsx-preload', () => {
+  test('a preload of its own that installs the render loader for .tsx', () => {
+    const text = [
+      '// Our workspace tests need the JSX transform: preload it here.',
+      "import { installRenderLoader } from '@ultimat3/render/server';",
+      'installRenderLoader();',
+    ].join('\n');
+    expect(ids('packages/ui/test/preload.ts', text)).toEqual(['bunfig-jsx-preload']);
+  });
+
+  test('a bunfig.toml line naming the extra JSX preload', () => {
+    const text =
+      '[test]\n# the extra preload compiles .tsx with the framework JSX\npreload = ["@ultimat3/testing/preload", "./jsx.ts"]\n';
+    expect(ids('packages/ui/bunfig.toml', text)).toEqual(['bunfig-jsx-preload']);
+  });
+
+  test('the framework preload alone, with its scaffold comment, is not one', () => {
+    const text =
+      '[test]\nroot = "."\n# Frozen clock, seeded RNG, sealed network.\npreload = ["@ultimat3/testing/preload"]\n';
+    expect(ids('bunfig.toml', text)).toEqual([]);
+  });
+});
+
+describe('unit · chrome-path-symlink', () => {
+  test('a CI step that links Chromium where Chrome was looked for', () => {
+    const text = [
+      '      # x verify looks for google-chrome: symlink chromium there',
+      '      - run: sudo ln -sf /usr/bin/chromium /usr/bin/google-chrome',
+    ].join('\n');
+    expect(ids('.github/workflows/ci.yml', text)).toEqual(['chrome-path-symlink']);
+  });
+
+  test('a symlink of anything else, or CHROME_PATH set, is not one', () => {
+    expect(ids('bin/setup', '# link the hooks\nln -s ../hooks .git/hooks\n')).toEqual([]);
+    expect(ids('bin/setup', '# chrome lives here\nexport CHROME_PATH=/usr/bin/chromium\n')).toEqual(
+      [],
+    );
+  });
+});
+
+describe('unit · build-before-verify', () => {
+  test('a wrapper that builds first because budgets needs the stats', () => {
+    const text = [
+      '#!/bin/sh',
+      '# build first: budgets is X_BUDGET_UNMEASURED on a fresh clone',
+      'bunx x build --target static',
+      'exec bunx x verify "$@"',
+    ].join('\n');
+    expect(ids('bin/check', text)).toEqual(['build-before-verify']);
+  });
+
+  test('a deploy script that builds is not one: no note ties the build to the gate', () => {
+    expect(ids('bin/deploy', '# ship it\nbunx x build\nbunx x deploy\n')).toEqual([]);
+  });
+});
+
+describe('unit · advisory-lock-by-hand', () => {
+  test('a hand-written advisory lock in app code', () => {
+    const text = "await tx.unsafe('select pg_advisory_xact_lock(hashtext($1))', [key]);";
+    expect(matchSuperseded('apps/web/api/pay.ts', text, SUPERSEDED_WORKAROUNDS)).toEqual([
+      { id: 'advisory-lock-by-hand', at: 'apps/web/api/pay.ts:1' },
+    ]);
+  });
+
+  test('once per file, however many calls; a comment naming it is not the call', () => {
+    const text = 'lock(`pg_advisory_lock(1)`);\nlock(`pg_try_advisory_xact_lock(2)`);';
+    expect(ids('a.ts', text)).toEqual(['advisory-lock-by-hand']);
+    expect(ids('a.ts', '// lockKey replaced pg_advisory_xact_lock here\nf();')).toEqual([]);
+    expect(ids('docs/locks.md', 'We used `pg_advisory_xact_lock` before lockKey.')).toEqual([]);
+  });
+});
+
+describe('unit · retry-in-error-prose', () => {
+  test('code reading an error’s prose to decide whether to retry', () => {
+    expect(ids('a.ts', "if (error.cause.includes('try again')) await later();")).toEqual([
+      'retry-in-error-prose',
+    ]);
+    expect(ids('a.ts', 'const again = /retry/i.test(err.message);')).toEqual([
+      'retry-in-error-prose',
+    ]);
+  });
+
+  test('reading the classification, or prose for anything else, is not one', () => {
+    expect(ids('a.ts', "if (error.retry === 'retryable') await later();")).toEqual([]);
+    expect(ids('a.ts', "if (error.message.includes('not found')) return;")).toEqual([]);
+  });
+});
+
+describe('unit · oidc-by-hand', () => {
+  test('app code fetching an issuer’s discovery document itself', () => {
+    const text = "const doc = await fetch(issuer + '/.well-known/openid-configuration');";
+    expect(ids('apps/web/api/sso.ts', text)).toEqual(['oidc-by-hand']);
+  });
+
+  test('a link in prose or a comment is not a sign-in slice', () => {
+    expect(ids('a.ts', '// see /.well-known/openid-configuration\nf();')).toEqual([]);
+    expect(ids('README.md', 'Discovery: `/.well-known/openid-configuration`.')).toEqual([]);
+  });
+});
+
+describe('unit · limiter-on-lease-store', () => {
+  test('a rate limit built over LeaseStore, its note beside it', () => {
+    const text = [
+      '// Fleet-wide limiter: one lease per slot, so 4 workers share the 10 req/s.',
+      'export const slots = (store: LeaseStore) => store.acquire(key, ttl);',
+    ].join('\n');
+    expect(ids('apps/web/api/limit.ts', text)).toEqual(['limiter-on-lease-store']);
+  });
+
+  test('a lease with no limiter note is a lease', () => {
+    const text =
+      '// One leader runs the sweep.\nconst leader = (store: LeaseStore) => store.acquire();';
+    expect(ids('a.ts', text)).toEqual([]);
+  });
+});

@@ -95,7 +95,9 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
     },
   });
   // `e2eBrowser().page` is the FILE's tab, never the browser's first: that one is another profile.
-  // Followed, like the session: a `beforeAll` reads it before the switch or relaunch has landed.
+  // Followed, like the session: a `beforeAll` reaches it before the switch or relaunch has landed,
+  // and every async call waits for it. The synchronous reads (`url()`, `targetId`, the console)
+  // answer NOW — the tab before the switch until it lands; await a call first to read the file's.
   const page = followingTab({
     now: () => files.tab() ?? browser.page,
     settled: async () => {
@@ -119,11 +121,18 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
     await app.stop().catch(() => undefined);
     throw opened;
   }
+  // Between a relaunch's start and its new browser: the one in `browser` is being closed.
+  let retiring = false;
   // A fresh browser on a fresh file context: what a deploy or a dead browser is owed.
   const relaunch = async (): Promise<unknown> => {
     deployed = false;
-    await browser.close();
-    browser = await deps.openBrowser();
+    retiring = true;
+    try {
+      await browser.close();
+      browser = await deps.openBrowser();
+    } finally {
+      retiring = false;
+    }
     files.forget();
     republishE2eBrowser(view());
     files.begin(browser);
@@ -131,9 +140,11 @@ export async function startE2eRun(deps: E2eRunDeps): Promise<void> {
   };
   // Synchronous, as each file loads, so it is in flight before the file's own `beforeAll`: the
   // switch, or — after a deploy in the last file — the relaunch, which the session then waits for.
-  // A closing run opens nothing.
+  // A closing run opens nothing. A boundary while the browser is retiring is already paid: the
+  // relaunch's own switch, opened on the NEW browser, is a fresh context — a switch begun here
+  // would open on the browser being closed.
   deps.onFileBoundary(() => {
-    if (closing) return;
+    if (closing || retiring) return;
     if (!deployed) {
       files.begin(browser);
       return;

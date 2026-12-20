@@ -76,7 +76,7 @@ export const shownUrl = (href: string): string => {
 const SILENT = Symbol('silent');
 
 /** The page's answer, or `SILENT` once `ms` has passed: a call this side stops waiting on. */
-const answerWithin = async (answer: Promise<unknown>, ms: number): Promise<unknown> => {
+const answerWithin = async <T>(answer: Promise<T>, ms: number): Promise<T | typeof SILENT> => {
   // The abandoned call may still reject later; that is no one's failure any more.
   answer.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -88,6 +88,27 @@ const answerWithin = async (answer: Promise<unknown>, ms: number): Promise<unkno
   } finally {
     clearTimeout(timer);
   }
+};
+
+/**
+ * `answer`, or `X_CDP_TIMEOUT` naming `what` of `href` once `deadline` has passed: every read the
+ * audit makes after the settle is bounded by the same deadline, so `check()` never outlives it.
+ */
+export const readWithin = async <T>(
+  answer: Promise<T>,
+  deadline: number,
+  budgetMs: number,
+  what: string,
+  href: string,
+): Promise<T> => {
+  const raw = await answerWithin(answer, Math.max(0, deadline - performance.now()));
+  if (raw === SILENT) {
+    throw new CdpTimeoutError({
+      method: `the a11y audit's ${what} of ${shownUrl(href)}`,
+      timeoutMs: budgetMs,
+    });
+  }
+  return raw;
 };
 
 const decode = (raw: unknown): unknown => {

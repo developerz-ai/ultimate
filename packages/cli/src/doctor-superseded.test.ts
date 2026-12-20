@@ -34,6 +34,38 @@ const WORKAROUNDS: Readonly<Record<string, { readonly path: string; readonly tex
     path: 'bin/serve-https.ts',
     text: '// x dev cannot serve https on the LAN, so this terminates TLS.\nBun.serve({});\n',
   },
+  'patched-ultimat3-dependency': {
+    path: 'package.json',
+    text: '{\n  "patchedDependencies": {\n    "@ultimat3/jobs@31.51.0": "patches/jobs.patch"\n  }\n}\n',
+  },
+  'bunfig-jsx-preload': {
+    path: 'packages/ui/bunfig.toml',
+    text: '[test]\n# an extra preload so .tsx compiles with the framework JSX\npreload = ["./jsx.ts"]\n',
+  },
+  'chrome-path-symlink': {
+    path: '.github/workflows/ci.yml',
+    text: '      # e2e wants google-chrome: symlink chromium\n      - run: sudo ln -sf /usr/bin/chromium /usr/bin/google-chrome\n',
+  },
+  'build-before-verify': {
+    path: 'bin/check',
+    text: '#!/bin/sh\n# build first, or budgets is unmeasured\nbunx x build --target static\nexec bunx x verify\n',
+  },
+  'advisory-lock-by-hand': {
+    path: 'apps/web/api/payouts.ts',
+    text: "await sql.unsafe('select pg_advisory_xact_lock(' + key + ')');\n",
+  },
+  'retry-in-error-prose': {
+    path: 'apps/web/shared/fetch-retry.ts',
+    text: "export const again = (error: Error) => error.message.includes('try again');\n",
+  },
+  'oidc-by-hand': {
+    path: 'apps/web/api/sso.ts',
+    text: "export const discover = (issuer: string) => fetch(issuer + '/.well-known/openid-configuration');\n",
+  },
+  'limiter-on-lease-store': {
+    path: 'apps/web/shared/fleet-limit.ts',
+    text: '// Fleet-wide rate limit: one lease per slot.\nexport type Slots = LeaseStore;\n',
+  },
 };
 
 const roots: string[] = [];

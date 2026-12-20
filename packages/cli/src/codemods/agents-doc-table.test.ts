@@ -102,4 +102,53 @@ describe('unit · placeRows', () => {
     const brief = `| Rule | Detail | Refused by |\n--- | :---: | ---\nColour | tokens | \`raw-colour\`\n${size}`;
     expect(apply(brief)).toBe(brief.replace(size, `${ROWS}\n${size}`));
   });
+
+  // Review round 2 (#1796): where a fence closes, what code is, where a table ends.
+  test('inside a tilde fence, `~~~example` is code, not its closer: the example stays an example', () => {
+    const example = `~~~\n~~~example\n${HEADER}${SIZE}~~~\n`;
+    const real = `${HEADER}| Colour | tokens | \`raw-colour\` |\n`;
+    const brief = `${example}\n${real}`;
+    expect(apply(brief)).toBe(`${example}\n${real}${ROWS}\n`);
+  });
+
+  test('inside a backtick fence, a ```md opener is code, not its closer', () => {
+    const example = `\`\`\`\n\`\`\`md\n${HEADER}${SIZE}\`\`\`\n`;
+    const real = `${HEADER}| Colour | tokens | \`raw-colour\` |\n`;
+    const brief = `${example}\n${real}`;
+    expect(apply(brief)).toBe(`${example}\n${real}${ROWS}\n`);
+    // A closer may carry trailing whitespace, and a longer run of the same character.
+    const closed = `\`\`\`\n${HEADER}\`\`\`\`  \n\n${real}`;
+    expect(apply(closed)).toBe(`${closed}${ROWS}\n`);
+    // A backtick run whose info string holds a backtick opens no fence (CommonMark): inline code.
+    const inline = `\`\`\`a\`b\n\n${real}`;
+    expect(apply(inline)).toBe(`${inline}${ROWS}\n`);
+  });
+
+  test('a table indented four spaces is an indented code block: no rows go in it', () => {
+    const indent = (text: string): string =>
+      text
+        .split('\n')
+        .map((line) => (line === '' ? line : `    ${line}`))
+        .join('\n');
+    expect(placeRows(`# App\n\n${indent(`${HEADER}${SIZE}`)}`, ROWS)).toBe(undefined);
+    expect(placeRows(`# App\n\n${indent(HEADER)}\t| a | b | \`c\` |\n`, ROWS)).toBe(undefined);
+    // An indented header over an unindented delimiter: the header is code, the delimiter prose.
+    expect(placeRows(`\n    ${HEADER}${SIZE}`, ROWS)).toBe(undefined);
+    // A row indented four columns ends the table: the rows go above it, still inside the table.
+    const nested = `${HEADER}| Colour | tokens | \`raw-colour\` |\n`;
+    expect(apply(`${nested}    | x | y | z |\n`)).toBe(`${nested}${ROWS}\n    | x | y | z |\n`);
+    const real = `${HEADER}| Colour | tokens | \`raw-colour\` |\n`;
+    const brief = `${indent(`${HEADER}${SIZE}`)}\n${real}`;
+    expect(apply(brief)).toBe(`${brief}${ROWS}\n`);
+  });
+
+  test('a `> A | B` quote right under the table starts a quote: the table ends above it', () => {
+    const real = `${HEADER}| Colour | tokens | \`raw-colour\` |\n`;
+    const brief = `${real}> A | B\n`;
+    expect(apply(brief)).toBe(`${real}${ROWS}\n> A | B\n`);
+    // So do a heading, a list item and a fence holding a pipe.
+    for (const block of ['# A | B', '- A | B', '1. A | B', '```a|b']) {
+      expect(apply(`${real}${block}\n`)).toBe(`${real}${ROWS}\n${block}\n`);
+    }
+  });
 });

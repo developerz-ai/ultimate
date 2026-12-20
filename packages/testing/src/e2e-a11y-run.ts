@@ -10,6 +10,7 @@ import type { A11yFinding } from './e2e-a11y';
 import { findingKey, probeExpression, probeFindings, ruleFor, treeFinding } from './e2e-a11y';
 import {
   documentState,
+  readWithin,
   sameDocument,
   settledDocument,
   shownUrl,
@@ -98,24 +99,28 @@ const allowed = (finding: A11yFinding, allow: readonly A11yAllow[]): boolean =>
   allow.some((entry) => entry.role === finding.role && finding.matches.includes(entry.selector));
 
 /**
- * How many documents one read may follow. A navigation committing under a read earns ONE more read
- * of the new document; a page still replacing itself after this many is refused, never passed.
+ * How many reads one check may make in all: each navigation committing under a read earns the next
+ * one, of the new document, up to this cap; a page still replacing itself after the fourth read is
+ * refused, never passed.
  */
 const MAX_READS = 4;
 
-/** The tree and the probe's answer of one document, named by `url`: one round trip, plus one per finding. */
+/**
+ * The tree and the probe's answer of one document, named by `url`: one round trip, plus one per
+ * finding, bounded by the audit's `deadline`.
+ */
 const readDocument = async (
   accessibilityTree: NonNullable<E2eBrowserPage['accessibilityTree']>,
   selectors: readonly string[],
   url: string,
   probe: unknown,
+  deadline: number,
+  budgetMs: number,
 ): Promise<readonly A11yFinding[]> => {
   const probed = probeFindings(probe, url);
   if (probed === undefined) return [];
-  const nodes = await accessibilityTree({
-    describe: (node) => ruleFor(node) !== undefined,
-    selectors,
-  });
+  const asked = accessibilityTree({ describe: (node) => ruleFor(node) !== undefined, selectors });
+  const nodes = await readWithin(asked, deadline, budgetMs, 'accessibility tree read', url);
   const fromTree = nodes.filter((node) => ruleFor(node) !== undefined);
   return [...fromTree.map((node) => treeFinding(node, url)), ...probed];
 };
@@ -141,9 +146,19 @@ const readPage = async (
       const url = shownUrl(before === undefined || before.href === '' ? page.url() : before.href);
       // A tab nothing navigated (`about:blank`) is no app's page: it has no title and no lang to give.
       if (!/^https?:/.test(url)) return [];
-      const findings = await readDocument(tree, selectors, url, settled.probe);
+      const findings = await readDocument(tree, selectors, url, settled.probe, deadline, budgetMs);
       const after =
-        before === undefined ? undefined : documentState(await page.evaluate(stateExpression));
+        before === undefined
+          ? undefined
+          : documentState(
+              await readWithin(
+                page.evaluate(stateExpression),
+                deadline,
+                budgetMs,
+                'final document-state read',
+                url,
+              ),
+            );
       // Another document committed under the read: what was read is not one page, so it is dropped.
       if (sameDocument(before, after)) return findings;
     } catch (error) {

@@ -35,9 +35,11 @@ verifyContract({ before: committed, after: manifest });
 | `entities` | table, columns (type, nullability, PK, FK), named invariants |
 | `actions` | input + output schema, policy label, **required permissions**, cache invalidations, declared rate limit, MCP exposure, `mutator` when it is one |
 | `queries` | input schema, policy label, **required permissions**, live, cache tags, and `rows` — the declared row's wire schema, only when there is one |
+| `channels` | one entry per `channel()`: `name`, `params`, the `catchUp` query a client re-reads on `replay-gap`, the `records` it carries, `events`, `policy` label and `permissions` |
 | `mounts` | one entry per bearer mount: `prefix` and `scopes` (scope → names, sorted). Never `resolveToken`. No key at all for an app with no mount |
 | `admin` | one entry per `defineAdmin()`: `basePath`; each resource's `filters`, `sorts`, `scopes` (`name`, `default`, `count`) and `rowScoped`; each mounted route's `url`, `view`, `entity` and `permissions`. `[]` for an app with no admin. Read off the process's own declarations — the one section the CLI does not inject |
 | `jobs` | input schema, queue, retry policy, step names, and — only when the job declares a cap — `concurrency: { limit, keyed, whenBusy }` |
+| `consumers` | one entry per `consumer()` (`@ultimat3/jobs`, a job plus its supervisor task): `queue`, `supervisor`, `arm`, the UTC `rearm` cron, `batch`, `lags`. No key for an app with none |
 | `tasks` | cron, tz, jobs enqueued |
 | `subjects` | one entry per `defineSubject()`: the entity, `batch`, each reached table's treatment kind (`delete`, `anonymize` with its columns, `retain` with its reason), the framework targets and any `links`. Never the anonymized values. No key for an app with none |
 | `policies` | permission, where enforced |
@@ -183,8 +185,8 @@ heading of its level — for `x docs Upgrading#<anchor>`. `tokenize()` is the qu
 equal score ranks a guide over a source header. The ranking is not a stable surface; the regression
 set is `docs-search-eval-set-fixture.ts`, held at 18 of 20 by `docs-search.test.ts`. A question
 phrased as the task reaches the mechanism through `docs-synonyms.ts` — "paginate a query with a
-cursor" ranks `db.keyset` first, "poll every N seconds" `realtime.query-poll` — held by ten task
-questions in `docs-synonyms.test.ts`, every one in the top 3.
+cursor" reaches `db.keyset`, "poll every N seconds" `realtime.query-poll` — held by eleven task
+questions in `docs-synonyms.test.ts` (As of 2026-12), every one in the top 3.
 
 `@ultimat3/manifest/docs-search` is the ranker alone — `searchDocs`, `nearestTopics` and the
 `DocEntry`/`DocHit` types — for a browser island that searches a prebuilt index: no scanner, no
@@ -198,6 +200,21 @@ against 42% coverage would have missed the framework's most-used export.
 Same split as `AGENTS.md` above: this module **derives** facts and **quotes** human prose. It
 never writes, and it never synthesises a sentence.
 
+## Every export
+
+`src/index.ts`, explicit; `./docs-search` is the ranker subpath above. As of 2026-12.
+
+| Group | Exports |
+|---|---|
+| build | `buildManifest(sources)` · `frameworkSources(input)` · `ManifestSources` · `FrameworkSourcesInput` |
+| the file | `emitManifest({ manifest, path? })` · `readManifest(path?)` (`undefined` when absent) · `assertNoDrift({ manifest, path? })` · `verifyBuildId(manifest)` · `isManifest(value)` · `MANIFEST_FILENAME` (`x.manifest.json`) · `MANIFEST_VERSION` (1) · `EmitInput` · `EmitResult` |
+| the shape | `Manifest` and one `*Fact` per section (`RouteFact`, `EntityFact`, `ColumnFact`, `ActionFact`, `QueryFact`, `ChannelFact`, `MountFact`, `AdminFact`, `AdminResourceFact`, `AdminRouteFact`, `AdminScopeFact`, `JobFact`, `ConsumerFact`, `TaskFact`, `SubjectFact`, `SubjectTableFact`, `SubjectTargetFact`, `SubjectTreatmentFact`, `PolicyFact`, `RateLimitFact`, `MeterFact`, `ErrorCodeFact`) · `JsonValue` · core's `RenderMode`, `OfflineStrategy`, `HydrateStrategy`, re-exported |
+| contract | `diffManifest(before, after)` · `verifyContract({ before, after })` · `ManifestDiff` · `ManifestChange` · `ChangeKind` · `VerifyContractInput` · `VerifyContractResult` |
+| graph | `buildGraph` · `impactOf` · `pathBetween` · `findNode` · `nodeId(kind, name)` (`query:postById`) · `GRAPH_VERSION` (1) · `GRAPH_NODE_KINDS` · `AppGraph`, `GraphNode`, `GraphNodeKind`, `GraphEdge`, `EdgeProvenance`, `GraphPath`, `Impact`, `ImpactEntry`, `ModuleFacts`, `ObservedEdge` |
+| AGENTS.md | `checkAgentsMd` · `assertAgentsMd` · `AGENTS_MD_FILENAME` · `AGENTS_MD_MAX_BYTES` (12,000) · `AgentsMdCheck` · `CheckAgentsMdInput` |
+| local docs | `scanInstalledDocs` · `headerComment(source)` · `shortName('@ultimat3/jobs')` (`jobs`) · `searchDocs(entries, query, limit?)` · `nearestTopics(entries, query, limit?)` · `tokenize` · `scanWikiDocs` · `wikiHeadings` · `wikiSection` · `githubSlug` · `isErrorCodesPage` · `DocEntry` · `DocEntryKind` · `DocHit` · `WikiHeading` · `WikiOrigin` |
+| errors | `ManifestFactInvalidError` · `ManifestErrorCode` |
+
 ## Errors
 
 | Code | Meaning | Fix |
@@ -206,6 +223,7 @@ never writes, and it never synthesises a sentence.
 | `X_MANIFEST_BREAKING` | contract broke with no major bump | bump the version, or restore |
 | `X_AGENTS_MD_MISSING` | no `AGENTS.md` | write one by hand |
 | `X_AGENTS_MD_TOO_LARGE` | over the byte budget | move facts to `x.manifest.json` |
+| `X_MANIFEST_FACT_INVALID` | a fact is `NaN`, `Infinity` or `-0`, which JSON writes back as `null` or `0`, so the file could never match its own `buildId` | set the declaration that publishes it to a finite number, then `x manifest` |
 
 ### Error classes
 
