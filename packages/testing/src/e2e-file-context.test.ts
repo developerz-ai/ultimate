@@ -76,7 +76,14 @@ test('a refused switch is the run’s to answer, and every session default answe
 test('the session’s defaults wait for the file’s preparation, and share its refusal', async () => {
   const { browser, port } = fakeBrowser();
   const seeding = Promise.withResolvers<void>();
-  const files = fileContexts({ prepare: () => seeding.promise, switched: () => undefined });
+  const preparing = Promise.withResolvers<void>();
+  const files = fileContexts({
+    prepare: () => {
+      preparing.resolve();
+      return seeding.promise;
+    },
+    switched: () => undefined,
+  });
   files.begin(browser);
   let landed = false;
   const waiting = port.context().then(
@@ -85,8 +92,9 @@ test('the session’s defaults wait for the file’s preparation, and share its 
     },
     (error: unknown) => error,
   );
-  // Enough event-loop turns for the create, the tab and the cookie call to have been answered.
-  for (let turn = 0; turn < 20; turn += 1) await new Promise((tick) => setImmediate(tick));
+  // The context and its tab exist once the preparation is asked for: refused before that, nothing
+  // would yet be awaiting it (an unhandled rejection on Bun 1.5), and the test would prove less.
+  await preparing.promise;
   expect(landed).toBe(false);
   seeding.reject(new CdpCallFailedError({ method: 'Storage.setCookies', detail: 'refused' }));
   expect(await waiting).toBeInstanceOf(CdpCallFailedError);
