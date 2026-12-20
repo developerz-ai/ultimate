@@ -181,7 +181,7 @@ function registerPages(): void {
         {},
         h(Press, {}, h('button', { id: 'press', type: 'button' }, 'press me')),
         h('a', { id: 'back', href: '/before' }, 'back'),
-        h('a', { id: 'held', href: '/before?hold' }, 'held'),
+        h('a', { id: 'held', href: '/before?hold', 'data-x-no-prefetch': '' }, 'held'),
         // Taller than the viewport: a fragment inside the hole is somewhere to scroll to.
         ...Array.from({ length: 120 }, (_, i) => h('p', {}, `line ${String(i)}`)),
         h(
