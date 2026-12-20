@@ -7,7 +7,7 @@
 import { join } from 'node:path';
 import { t } from '@ultimat3/schema';
 import { supersededFindings } from './doctor-superseded';
-import type { ExecResult, Runner } from './exec';
+import type { ExecOptions, ExecResult, Runner } from './exec';
 import { execOutput } from './exec';
 import { exerciseReportStamp } from './exercise-floor-report';
 import { LOCAL_CLI_BIN } from './local-cli';
@@ -24,6 +24,9 @@ import { documentIn } from './upgrade-document';
 import type { HopExerciseFloor } from './upgrade-exercise-floor';
 import { ratchetExerciseFloor } from './upgrade-exercise-floor';
 import { applyHopCodemods } from './upgrade-gate-codemods';
+import { heavyRelay, queuedGate } from './upgrade-gate-queued';
+import type { HopSchemaDump } from './upgrade-gate-schema';
+import { refreshHopSchemaDump } from './upgrade-gate-schema';
 import type { BaselinedGuard, WithheldGuard } from './upgrade-guards';
 import { installMissingGuards } from './upgrade-guards';
 import type { HopKit } from './upgrade-kit';
@@ -156,6 +159,11 @@ export interface HopGate {
    * — `verify` is then the verdict with `unit` re-run. Absent when nothing was raised.
    */
   readonly coverageRaised?: HopCoverageRatchet;
+  /**
+   * The schema dump as the installed release writes it, before `verify`: a framework table that
+   * release added lands in this hop's diff. Absent for an app that keeps no schema.
+   */
+  readonly schemaDump?: HopSchemaDump;
   readonly verify: {
     readonly ok: boolean;
     readonly summary: string;
@@ -198,11 +206,13 @@ const unreadable = (result: ExecResult): GateFinding => ({
 const readVerify = (result: ExecResult): HopGate['verify'] => {
   const parsed = VERIFY.safeParse(documentIn(result.stdout));
   if (parsed.issues !== undefined) {
+    // Never left the machine queue is not unreadable: the repair is waiting, not a parse bug.
+    const queued = queuedGate(result);
     return {
       ok: false,
       summary: `x verify exited ${String(result.code)} with no JSON report`,
       failed: [],
-      findings: [unreadable(result)],
+      findings: [queued ?? unreadable(result)],
     };
   }
   const document = parsed.value as VerifyDocument;
@@ -261,6 +271,7 @@ export type HopStage =
   | 'guards'
   | 'coverage'
   | 'exercise'
+  | 'schema'
   | 'verify';
 
 /**
@@ -279,10 +290,17 @@ export async function runHopGate(input: {
   readonly codemods?: { readonly from: string; readonly to: string };
   /** `x upgrade --only`: verify narrowed to these steps, a strict subset of the gate's. */
   readonly only?: { readonly steps: readonly string[]; readonly notRun: readonly string[] };
+  /** The hop's stderr: the gate's machine-queue lines are relayed here while it waits. */
+  readonly say?: (line: string) => void;
 }): Promise<HopGate> {
   const { runner, root, onStage } = input;
-  const installed = (args: readonly string[]): Promise<ExecResult> =>
-    runner([process.execPath, join(root, LOCAL_CLI_BIN), ...args], { cwd: root });
+  const installed = (
+    args: readonly string[],
+    options: Omit<ExecOptions, 'cwd'> = {},
+  ): Promise<ExecResult> =>
+    runner([process.execPath, join(root, LOCAL_CLI_BIN), ...args], { ...options, cwd: root });
+  // A queued gate is otherwise minutes of silence: its waiter lines are captured with the child.
+  const relayed = input.say === undefined ? {} : { onOutput: heavyRelay(input.say) };
   let codemods: HopCodemods | null = null;
   if (input.codemods !== undefined) {
     onStage('codemods');
@@ -323,6 +341,8 @@ export async function runHopGate(input: {
   const exercise = readExercise(await installed(['exercise', '--json']));
   // Before `verify`, from the report that exercise just wrote: the gate judges the figures it holds.
   const exerciseFloor = await ratchetExerciseFloor(root, stamp);
+  // Before `verify`: its `drift` judges the dump this release writes, framework tables included.
+  const schemaDump = await refreshHopSchemaDump(runner, root, () => onStage('schema'));
   onStage('verify');
   const { only } = input;
   // The installed gate's own list first: the steps owed to CI are steps that CLI has. None owed
@@ -331,6 +351,7 @@ export async function runHopGate(input: {
   const full = only === undefined || notRun === undefined || notRun.length === 0;
   const ran = await installed(
     full ? ['verify', '--json'] : ['verify', '--only', only.steps.join(','), '--json'],
+    relayed,
   );
   let verify: HopGate['verify'] = full
     ? readVerify(ran)
@@ -340,7 +361,7 @@ export async function runHopGate(input: {
   if (measured !== undefined) coverageRaised = await raiseCoverageFloor(root, measured);
   if (coverageRaised !== null) {
     onStage('coverage');
-    const unit = readVerify(await installed(['verify', '--only', 'unit', '--json']));
+    const unit = readVerify(await installed(['verify', '--only', 'unit', '--json'], relayed));
     verify = rejudgedVerify(verify, unit);
   }
   return {
@@ -354,6 +375,7 @@ export async function runHopGate(input: {
     exercise,
     exerciseFloor,
     ...(coverageRaised === null ? {} : { coverageRaised }),
+    ...(schemaDump === undefined ? {} : { schemaDump }),
     verify,
   };
 }

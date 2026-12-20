@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "93d3f09ac5774435abc7195c1e3b032ea7b9c5017494dc05d08da3bcc827d95f",
+  "buildId": "43b43a3f5e4960a36494d26f131cf0efea47724449be2445fb2b8a7011faa2c7",
   "tiers": {
     "0": [
       "core",
@@ -7199,12 +7199,12 @@
     {
       "code": "X_UPGRADE_DEV_VOLUMES_ORPHANED",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_DIRTY_TREE",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_FIXTURE_HAND_STEP",
@@ -7222,19 +7222,24 @@
       "at": "scripts/upgrade-fixtures-cache.ts"
     },
     {
+      "code": "X_UPGRADE_GATE_QUEUED",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes-upgrade.ts"
+    },
+    {
       "code": "X_UPGRADE_GATE_UNREADABLE",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_HOP_TOO_WIDE",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_INSTALL_FAILED",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_LOCKED",
@@ -7244,22 +7249,22 @@
     {
       "code": "X_UPGRADE_MIXED_PINS",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_PIN_UNREADABLE",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_REGISTRY_UNREACHABLE",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_UPGRADE_VERSION_UNPUBLISHED",
       "owner": "cli",
-      "at": "packages/cli/src/error-codes.ts"
+      "at": "packages/cli/src/error-codes-upgrade.ts"
     },
     {
       "code": "X_URL_PATHNAME_AS_PATH",

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun has no mkdtemp and no recursive remove, and `compileStylesheet` reads partials synchronously.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun has no API naming the system temporary directory.
 import { tmpdir } from 'node:os';
 // why: Bun has no path-joining API.
@@ -173,6 +173,30 @@ describe('compileStylesheet', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // #1786: a clash two `@forward`s make inside a partial is reported by Sass at that partial's
+  // line, and the first line a finding keeps named only the page that loaded it — so the CLI could
+  // name neither the barrel to edit nor the forward to hide.
+  test('a failure inside a partial names the partial and its line after the first line', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'x-sass-partial-'));
+    try {
+      mkdirSync(join(dir, 'styles'));
+      writeFileSync(join(dir, 'styles', '_a.scss'), '$zz-clash: 1;\n');
+      writeFileSync(join(dir, 'styles', '_b.scss'), '$zz-clash: 2;\n');
+      writeFileSync(join(dir, 'styles', '_barrel.scss'), "@forward 'a';\n@forward 'b';\n");
+      const page = join(dir, 'page.module.scss');
+      const compile = (): unknown => compileStylesheet(page, "@use 'styles/barrel';\n.x{a:1}\n");
+      expect(compile).toThrow(
+        `${page} did not compile: Error: Two forwarded modules both define a variable named $zz-clash. (in ${realpathSync.native(join(dir, 'styles', '_barrel.scss'))}:2)`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a failure in the sheet itself carries no location: the sheet is already named', () => {
+    expect(() => compileStylesheet(TOKENS, '.hero{gap: $nope}')).toThrow(/: Undefined variable\.$/);
   });
 
   test('a bare specifier Bun cannot resolve falls back to Sass, so built-ins still load', () => {

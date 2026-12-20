@@ -111,19 +111,19 @@ const routesSource =
 import type { AuthRouteDescriptor } from '@ultimat3/auth';
 import type { Route } from '@ultimat3/http';
 import { devIdp, oidc } from './oidc';
-import { thisMachineOnly } from './this-machine';
 
 const mount = (leg: AuthRouteDescriptor): Route => ({
   method: leg.method,
   path: leg.path,
   meta: leg.meta,
-  handler: (request) => leg.handle(request.raw),
+  handler: (request) => leg.handle(request.raw, { ip: request.ctx.ip }),
 });
 
 export const signInRoutes: readonly Route[] = [
   mount(oidc.start),
   mount(oidc.callback),
-  ...(devIdp === undefined ? [] : [thisMachineOnly(mount(devIdp.authorize))]),
+  // The dev issuer's authorize leg answers this machine alone: it reads the caller handed here.
+  ...(devIdp === undefined ? [] : [mount(devIdp.authorize)]),
 ];
 `;
 
@@ -142,41 +142,6 @@ unitTest('the start and callback legs are public GET routes at the paths oidcLog
   ]);
   // The development issuer's authorize leg, exactly when this process built one.
   expect(mounted).toHaveLength(devIdp === undefined ? 2 : 3);
-});
-`;
-
-const thisMachineSource =
-  (): string => `// Whether a request is to AND from this machine: the development issuer's one gate.
-import { peerAddressClass } from '@ultimat3/core';
-import { callerLocality, HttpError, type Route, type UltimateRequest } from '@ultimat3/http';
-
-/**
- * The development issuer consents for WHOEVER asks, so it answers this machine alone: a localhost
- * Host (a DNS-rebound name is not this machine) AND a direct loopback caller (\`x dev --host\`
- * binds past loopback; a relay speaks for someone else).
- */
-export function assertThisMachine(request: UltimateRequest): void {
-  const host = URL.parse(\`http://\${request.header('host') ?? request.url.host}\`)?.hostname ?? '';
-  const name = host.toLowerCase();
-  const loopbackHost =
-    name === 'localhost' || name.endsWith('.localhost') || peerAddressClass(name) === 'loopback';
-  const caller = callerLocality({ ip: request.ctx.ip, headers: request.headers });
-  if (loopbackHost && caller === 'local') return;
-  throw new HttpError({
-    code: 'X_FORBIDDEN',
-    cause: \`\${request.pathname} denied: the development issuer signs anyone in without a password, so it answers only a request to and from this machine (a localhost Host, a direct loopback caller)\`,
-    // The issuer's own origin, read as \`oidc.ts\` reads it: \`PORT=4000\` is never sent to 3000.
-    fix: \`curl -sS -o /dev/null -w "%{http_code}" \${${DEV_ORIGIN_EXPR}}/auth/sign-in   # sign in from the machine the app runs on, through localhost\`,
-  });
-}
-
-/** \`route\` behind \`assertThisMachine\`: the development issuer's authorize leg consents at once. */
-export const thisMachineOnly = (route: Route): Route => ({
-  ...route,
-  handler: (request, ctx) => {
-    assertThisMachine(request);
-    return route.handler(request, ctx);
-  },
 });
 `;
 
@@ -207,7 +172,6 @@ export function oidcSignInFiles(
     { path: `${AUTH_DIR}/oidc.test.ts`, contents: oidcTest(provider) },
     { path: `${AUTH_DIR}/sign-in-routes.ts`, contents: routesSource() },
     { path: `${AUTH_DIR}/sign-in-routes.test.ts`, contents: routesTest() },
-    { path: `${AUTH_DIR}/this-machine.ts`, contents: thisMachineSource() },
     { path: `${AUTH_DIR}/sign-in/page.tsx`, contents: signInPageSource(module, OIDC_FORM) },
     {
       path: `${AUTH_DIR}/sign-in/page.test.ts`,

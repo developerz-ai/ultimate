@@ -29,7 +29,7 @@ export async function pendingCodemodFindings(
     {
       code: CODEMODS_PENDING,
       cause: `${String(files.length)} file(s) still as an older scaffold wrote them, owed by ${owed.map((one) => `${one.id} (${one.since})`).join(', ')}: the x upgrade that installed ${to} ran under a CLI with no codemods — ${files.slice(0, 8).join(', ')}`,
-      fix: 'x upgrade codemods --from 0.0.0 --json   # applies every codemod still owed, up to this release',
+      fix: 'x upgrade codemods --from 0.0.0 --json   # applies every codemod still owed, up to this release  # or, to keep the app\'s own: x upgrade codemods --decline <id> --why "<reason>" --json',
       at: files[0] ?? '.',
     },
   ];

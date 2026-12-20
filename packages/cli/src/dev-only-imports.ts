@@ -8,6 +8,7 @@ import { realPath } from './app-load-unresolved';
 import { commentSafe } from './comment-safe';
 import type { ChainStep } from './evaluated-walk';
 import { quoteArg } from './shell-quote';
+import { testingKitHome } from './testing-kit-home';
 
 /**
  * `@ultimat3/cli`'s barrel is every command, template and the test harness, and it imports
@@ -53,7 +54,11 @@ export function devOnlyCut(steps: readonly ChainStep[], scanned: ReadonlySet<str
 export function devOnlyFix(at: string, cut: DevOnlyCut, specifier: string): string {
   const line = `grep -nF -- ${quoteArg(cut.into ?? specifier)} ${quoteArg(at)}`;
   // `commentSafe`: a workspace directory's name is the repository's, and a newline ends a comment.
-  return cut.into === undefined
-    ? `${line}   # test support moves to ${commentSafe(testHome(at))}, which no role loads; a module a role needs drops this import`
-    : `${line}   # it brings test support into a module a role loads: only a test imports that`;
+  if (cut.into !== undefined) {
+    return `${line}   # it brings test support into a module a role loads: only a test imports that`;
+  }
+  const kit = testingKitHome(at);
+  return kit !== undefined
+    ? `${line}   # this per-domain kit moves to ${commentSafe(kit)}, outside the scan, and only a test may import it: x upgrade's testing-kits-out-of-app (from 33.1.0, on a hop across 32.0.0) moves it and repoints its importers; by hand otherwise, dropping every import of it from a module a role loads`
+    : `${line}   # test support moves to ${commentSafe(testHome(at))}, which no role loads; a module a role needs drops this import`;
 }

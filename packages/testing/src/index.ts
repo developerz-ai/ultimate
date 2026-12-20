@@ -431,6 +431,9 @@ export type {
   SerializationFailure,
 } from './race-actions';
 export { expectPartial, raceActions } from './race-actions';
+// The one way out of the frozen clock, scoped: a live test whose library times itself with
+// `Date.now()` (a NATS reconnect backoff) runs on the wall clock until disposed or the test ends.
+export { realClock } from './real-clock';
 export type { RegistryLeak } from './registry-leak-guard';
 export { installRegistryLeakGuard } from './registry-leak-guard';
 export type { ProcessRegistrySnapshot } from './registry-snapshot';

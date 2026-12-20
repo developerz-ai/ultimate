@@ -18,6 +18,7 @@ import {
 import type { Auth } from './auth';
 import { oidcIdentityProvider } from './identity-provider-oidc';
 import {
+  type AuthRouteCaller,
   type SignInRouteDescriptor,
   type SignInRouteMeta,
   signInRefusal,
@@ -47,8 +48,15 @@ export interface AuthRouteDescriptor {
   readonly auth: 'public';
   /** What a router mounts as the route's `meta`, verbatim: `meta: leg.meta`. */
   readonly meta: SignInRouteMeta;
-  handle(request: Request): Promise<Response>;
+  /**
+   * `caller` is optional and read only by a leg that must know the address — the development
+   * issuer's authorize leg answers this machine alone. Mount with it: `leg.handle(request.raw,
+   * { ip: request.ctx.ip })`.
+   */
+  handle(request: Request, caller?: AuthRouteCaller): Promise<Response>;
 }
+
+export type { AuthRouteCaller };
 
 export interface OAuthLoginRoutes {
   readonly start: AuthRouteDescriptor;

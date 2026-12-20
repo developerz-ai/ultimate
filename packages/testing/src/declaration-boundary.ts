@@ -1,8 +1,9 @@
-// The module-scope declaration tables `registry-snapshot.ts` does not hold, put back at the file
-// boundary to what the file's body inherited: realtime's channels and `@ultimat3/mcp`'s declared
-// remote servers and served recipes. Each is read through the module cache, never imported — an
-// unloaded package has nothing to restore, and `testing` does not depend on `@ultimat3/mcp`.
+// The module-scope declaration tables `registry-snapshot.ts` does not hold (realtime's channels,
+// action's tool gates, mcp's remote servers and recipes), put back at each test file's boundary to
+// what its body inherited. Read through the module cache, never imported: an unloaded package has
+// nothing to restore.
 
+import type { ToolGate } from '@ultimat3/action';
 import type {
   AuthenticatorOptions,
   configureAuthenticator,
@@ -27,6 +28,21 @@ export interface DeclarationTable {
    * `loadApp()` registered once for the worker's life, which a cached module cannot put back.
    */
   readonly inApps: boolean;
+}
+
+/** `tool-gate.ts` read by path: `clearToolGates` is `resetActions`' half, on no barrel. */
+interface ToolGateModule {
+  readonly gatedToolNames: () => readonly string[];
+  readonly toolGateFor: (name: string) => ToolGate | undefined;
+  readonly registerToolGate: (names: readonly string[], gate: ToolGate) => void;
+  readonly knownToolNames: () => readonly string[];
+  readonly noteToolNames: (names: readonly string[]) => void;
+  readonly clearToolGates: () => void;
+}
+
+interface ToolGateSnapshot {
+  readonly gates: readonly (readonly [string, ToolGate])[];
+  readonly noted: readonly string[];
 }
 
 interface ChannelModule {
@@ -104,6 +120,11 @@ const channelModule = (): ChannelModule | undefined => {
 interface IslandModule {
   readonly clearDeclaredIslands: () => void;
 }
+
+const toolGateModule = (): ToolGateModule | undefined => {
+  const path = loaded('@ultimat3/action', 'tool-gate.ts');
+  return path === undefined ? undefined : (require(path) as ToolGateModule);
+};
 
 const islandModule = (): IslandModule | undefined => {
   const path = loaded('@ultimat3/render', 'island.ts');
@@ -200,6 +221,29 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
       const module = storageModule();
       if (module === undefined) return;
       if ((snapshot as { readonly storage: unknown }).storage === undefined) module.resetStorage();
+    },
+  },
+  {
+    // One file's `mcpConfirmations` was a later file's MCP call answering
+    // `X_MCP_CONFIRMATION_PENDING` (#1785, #1787): the gate is keyed by tool name, process-wide.
+    owner: '@ultimat3/action/tool-gate.ts',
+    inApps: false,
+    capture: (): ToolGateSnapshot | undefined => {
+      const module = toolGateModule();
+      if (module === undefined) return undefined;
+      const gates = module.gatedToolNames().flatMap((name) => {
+        const gate = module.toolGateFor(name);
+        return gate === undefined ? [] : [[name, gate] as const];
+      });
+      return { gates, noted: module.knownToolNames() };
+    },
+    restore: (snapshot) => {
+      const module = toolGateModule();
+      if (module === undefined) return;
+      const { gates, noted } = snapshot as ToolGateSnapshot;
+      module.clearToolGates();
+      for (const [name, gate] of gates) module.registerToolGate([name], gate);
+      module.noteToolNames(noted);
     },
   },
   {

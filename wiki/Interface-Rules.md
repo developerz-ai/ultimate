@@ -67,6 +67,13 @@ receiving the shipped guard's fixes; a row keeps the rule and states where it do
 | `motion-reduced` | a moved box, a scroll-driven animation or `@view-transition` outside `(prefers-reduced-motion: no-preference)` |
 | `state-colour` | a state rule that repaints a coloured base's background without stating the text colour |
 
+**One for Solid 2, report only** (`As of 2026-12`): `severity: 'warning'` for every app, `"error"`
+in a new app's `guards/shipped.json`.
+
+| Guard | What it refuses |
+|---|---|
+| `legacy-jsx-attribute` | a Solid 1 camelCase DOM attribute (`minLength`, `tabIndex`, `readOnly`, …) on a native JSX tag, which Solid 2 passes through unmapped; a component's prop is never read |
+
 `guards/shipped.json` present is the opt-in: absent, the app is legacy — a copy it holds runs in
 place of the shipped guard (`X_GUARD_VENDORED`, a warning, fix `x upgrade`), and a shipped guard it
 holds no copy of reports only. Each raises an `X_*` code derived from its name — `focus-visible`

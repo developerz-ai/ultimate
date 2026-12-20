@@ -37,6 +37,19 @@ test('${name} sees its own recipe and server, and no other file’s', () => {
 });
 `;
 
+const ACTION = join(PACKAGES, 'action', 'src', 'index.ts');
+
+/** What `mcpConfirmations` does, minus the server: a gate on a name, and the name noted. */
+const toolGater = (name: string): string => `import { expect, test } from 'bun:test';
+import { gatedToolNames, knownToolNames, noteToolNames, registerToolGate } from '${ACTION}';
+
+test('${name} starts with no tool gated, and leaves one gate behind', () => {
+  expect({ gated: gatedToolNames(), known: knownToolNames() }).toEqual({ gated: [], known: [] });
+  registerToolGate(['refund-${name}'], async (_call, run) => run());
+  noteToolNames(['refund-${name}']);
+});
+`;
+
 const HOOKS = join(PACKAGES, 'http', 'src', 'hooks.ts');
 
 const authenticatorSetter = (name: string): string => `import { expect, test } from 'bun:test';
@@ -182,6 +195,15 @@ describe('module-scope declaration tables, in one process', () => {
       'two.test.ts': channelDeclarer('two'),
     });
     expect(output).not.toContain('X_CHANNEL_DECLARATION_INVALID');
+    expect(output).toContain('2 pass');
+    expect(exitCode).toBe(0);
+  }, 30_000);
+
+  test('a tool gate one file registered is gone before the next file starts (#1787)', async () => {
+    const { output, exitCode } = await runFixtures({
+      'one.test.ts': toolGater('one'),
+      'two.test.ts': toolGater('two'),
+    });
     expect(output).toContain('2 pass');
     expect(exitCode).toBe(0);
   }, 30_000);

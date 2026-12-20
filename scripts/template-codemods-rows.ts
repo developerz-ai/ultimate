@@ -5,6 +5,7 @@
 import { TEMPLATE_CODEMOD_ROWS_31_40 } from './template-codemods-rows-31.40';
 import { TEMPLATE_CODEMOD_ROWS_31_64 } from './template-codemods-rows-31.64';
 import { TEMPLATE_CODEMOD_ROWS_32 } from './template-codemods-rows-32';
+import { TEMPLATE_CODEMOD_ROWS_33 } from './template-codemods-rows-33';
 import { TEMPLATE_CODEMOD_HISTORY } from './template-codemods-rows-history';
 
 export type TemplateCodemodRow =
@@ -36,6 +37,7 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
   ...TEMPLATE_CODEMOD_ROWS_31_64,
   ...TEMPLATE_CODEMOD_ROWS_32,
+  ...TEMPLATE_CODEMOD_ROWS_33,
   {
     template: 'biome.json',
     since: '31.57.0',
