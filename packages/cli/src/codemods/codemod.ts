@@ -28,6 +28,8 @@ export interface Codemod {
   readonly id: string;
   /** The framework version whose template change this carries an app across. */
   readonly since: string;
+  /** the release that first carried this codemod, when later than since */
+  readonly shippedIn?: string;
   readonly summary: string;
   run(app: CodemodApp): Promise<CodemodResult>;
 }

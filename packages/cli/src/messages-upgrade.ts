@@ -45,6 +45,21 @@ export const UPGRADE_MESSAGES = {
   'cli.upgrade.then.scoped':
     'review the diff and commit this hop to {to}; it is done only once x verify --only {steps} --json (or a bare x verify) is green on it, in CI or here, then re-run x upgrade --json for the next one',
   'cli.upgrade.dryRun': '{from} -> {to}: nothing written, no gate run',
+  // `upgrade-breaking-plan-read.ts`: `x upgrade --plan`, the hop's breaking entries one by one.
+  'cli.upgrade.plan':
+    '{from} -> {to}: {count} breaking entr(y/ies), {manual} by hand, {codemod} by a codemod; nothing written, no gate run',
+  'cli.upgrade.plan.unread': '{from} -> {to}: breaking entries not listed — {reason}; run: {fix}',
+  'cli.upgrade.plan.noSection':
+    'this CLI ships no "{title}" walkthrough: it predates the release that wrote it',
+  'cli.upgrade.plan.noTable':
+    '"{title}" walks its entries as prose, not a numbered table, so read it whole',
+  'cli.upgrade.plan.manual': 'entry {entry}, by hand: {surface} — in {files}',
+  'cli.upgrade.plan.codemod': 'entry {entry}, codemod {codemods}: {surface} — in {files}',
+  'cli.upgrade.plan.noFiles': 'no tracked file spelling its names',
+  'cli.upgrade.plan.notSearched':
+    'not searched: its surface names nothing an app spells alone — find each call by hand',
+  'cli.upgrade.plan.searchFailed':
+    'files unknown: git grep could not search the tree — run git grep -n -w <name> -- . yourself',
   'cli.upgrade.guard': 'guard, yours to take or leave: {fix}',
   'cli.upgrade.doctorWarning': 'doctor warning: {code}, red on the next major — fix: {fix}',
   'cli.upgrade.guardInstalled':

@@ -62,6 +62,28 @@ const field = (from: unknown, key: string): string | undefined => {
   return typeof value === 'string' ? value : undefined;
 };
 
+const switchLate = (budgetMs: number): CdpTimeoutError =>
+  new CdpTimeoutError({
+    method: 'deliverPush: the file’s browser context to open',
+    timeoutMs: budgetMs,
+  });
+
+/** The context a switch in flight lands on, or `X_CDP_TIMEOUT` once `budgetMs` is spent waiting. */
+const switchWithin = async (
+  landing: Promise<string | undefined>,
+  budgetMs: number,
+): Promise<string | undefined> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(switchLate(budgetMs)), Math.max(0, budgetMs));
+  });
+  try {
+    return await Promise.race([landing, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 /**
  * Start watching the browser. Targets are attached PAUSED (`waitForDebuggerOnStart: true`) and
  * released only once their network domain is ENABLED, in dispatch order — a SharedWorker opens its
@@ -80,6 +102,14 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
   const sockets: string[] = [];
   const requests: string[] = [];
   let cut = false;
+  // Whether the last switch put the network fully back: `offline(false)` on a clean network is the
+  // per-test reset, and costs nothing then. A restore that was refused leaves it dirty, to retry.
+  let clean = true;
+  // The profile every default lands in (`useContext`): a switch in flight is awaited by each one.
+  let context: Promise<string | undefined> = Promise.resolve(undefined);
+  // Its id, read as a push starts: the push default filters the open tabs synchronously.
+  let contextId: string | undefined;
+  const pageContexts = new Map<string, string>(); // sessionId → browserContextId
 
   // `-1` is CDP's "no throttling" for both throughputs; 0 would be a browser that can never
   // transfer a byte, which is a different failure wearing the same name.
@@ -107,6 +137,7 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     if (session === undefined) return;
     sessions.delete(session);
     pageSessions.delete(session);
+    pageContexts.delete(session);
     for (const [targetId, known] of pages) if (known === session) pages.delete(targetId);
   });
   connection.on('Target.attachedToTarget', (params) => {
@@ -115,6 +146,8 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     const info = params['targetInfo'];
     const type = field(info, 'type');
     sessions.add(session);
+    const inContext = field(info, 'browserContextId');
+    if (inContext !== undefined) pageContexts.set(session, inContext);
     void (async () => {
       // Every configuration call is SENT before the release and none is AWAITED before it. A
       // session dispatches in order, so the target is still configured before its first byte runs —
@@ -270,7 +303,9 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
   };
 
   const offline = async (enabled: boolean): Promise<void> => {
+    if (!enabled && clean) return;
     cut = enabled;
+    clean = false;
     // Sequential, and a session that has gone away is dropped rather than taking the rest down.
     for (const session of [...sessions]) {
       await condition(session).catch(() => sessions.delete(session));
@@ -291,6 +326,7 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     }
     if (refused.length > 0) throw refused[0];
     await confirmed(!enabled);
+    clean = !enabled;
   };
 
   /** The tab's session once it is published — told by the attach itself, never polled for. */
@@ -353,8 +389,20 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     return tab;
   };
 
+  const setCookieIn = async (
+    browserContextId: string | undefined,
+    url: string,
+    name: string,
+    value: string,
+  ): Promise<void> => {
+    await send('Storage.setCookies', {
+      cookies: [{ name, value, url, path: '/' }],
+      ...(browserContextId === undefined ? {} : { browserContextId }),
+    });
+  };
+
   const handle: E2eSession = {
-    newTab: () => openTab(),
+    newTab: async () => openTab(await context),
     async addInitScript(source: string): Promise<void> {
       scripts.push(source);
       // A closed tab refuses every call; it is dropped rather than taking the open tabs down with
@@ -369,21 +417,48 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     },
     offline,
     async setCookie(url: string, name: string, value: string): Promise<void> {
-      await send('Storage.setCookies', { cookies: [{ name, value, url, path: '/' }] });
+      await setCookieIn(await context, url, name, value);
     },
     sockets: () => [...sockets],
     requests: () => [...requests],
   };
   // What `newBrowserContext(session)` drives: a tab opened into another profile, attached as these;
   // and what `deliverPush(session, { origin, data })` does, watching registrations from its first call.
+  const delivery = pushDelivery({
+    connection,
+    // With a default context, its tabs only: the first tab overall is another file's profile.
+    pageSessions: () =>
+      [...pages.values()].filter(
+        (session) => contextId === undefined || pageContexts.get(session) === contextId,
+      ),
+    timeoutMs: options.loadTimeoutMs,
+  });
   registerSessionPort(handle, {
     connection,
     openTab: (browserContextId) => openTab(browserContextId),
-    deliverPush: pushDelivery({
-      connection,
-      pageSessions: () => [...pages.values()],
-      timeoutMs: options.loadTimeoutMs,
-    }),
+    async deliverPush(push, tabSession) {
+      // A push naming its tab needs no default: it never waits on a switch, nor shares its refusal.
+      if (tabSession !== undefined) return delivery(push, tabSession);
+      // Landed already (no switch in flight): the push's budget is its own, untouched.
+      if (Bun.peek.status(context) !== 'pending') {
+        contextId = await context;
+        return delivery(push, tabSession);
+      }
+      // One budget from the call: the switch's wait is spent from it, never added before it.
+      const budgetMs = push.timeoutMs ?? options.loadTimeoutMs;
+      const started = performance.now();
+      contextId = await switchWithin(context, budgetMs);
+      const left = Math.floor(budgetMs - (performance.now() - started));
+      if (left <= 0) throw switchLate(budgetMs);
+      await delivery({ ...push, timeoutMs: left }, tabSession);
+    },
+    useContext(next) {
+      context = Promise.resolve(next);
+      // Read by every default; a refusal no default has asked for yet is not an unhandled one.
+      context.catch(() => undefined);
+    },
+    context: () => context,
+    setCookieIn,
   });
   return handle;
 }

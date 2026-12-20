@@ -32,7 +32,7 @@ export interface DeliverPushOptions {
   /**
    * A tab of the profile the worker is registered in: a tab of `newBrowserContext(session)` reaches
    * that context's workers. A tab of another browser is `X_TEST_FIXTURE_UNAVAILABLE`. Default:
-   * the first open tab, the session's first profile.
+   * the first open tab of the session's default profile — the file's own in an e2e run.
    */
   readonly tab?: E2eTab | undefined;
   /**
@@ -110,6 +110,13 @@ export function pushDelivery(options: PushDeliveryOptions): PushDelivery {
   const { connection } = options;
   const now = options.now ?? (() => performance.now());
   const watchers = new Map<string, Watcher>();
+
+  // A tab gone is its watcher gone, a tab named by `tab` included: the open-tab sweep below reaches
+  // only pushes that name none, so a suite naming its tab kept one watcher per disposed tab.
+  connection.on('Target.detachedFromTarget', (params) => {
+    const session = text(params, 'sessionId');
+    if (session !== undefined) watchers.delete(session);
+  });
 
   connection.on('ServiceWorker.workerRegistrationUpdated', (params, session) => {
     const watcher = session === undefined ? undefined : watchers.get(session);

@@ -13,6 +13,7 @@ import {
   OUTPUT_TAIL_CHARS,
   testFailures,
 } from './verify-failed-runs';
+import { redactedArgv, redactedText } from './verify-stalled-redact';
 import type { VerifyStepName } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
 import { STEP_TIMEOUT_FIELD } from './verify-step-deadline';
@@ -86,7 +87,8 @@ const bare = (path: string): string => (path.startsWith('./') ? path.slice(2) : 
 const ROOTED = /^(?:\.{1,2}\/|\/|[A-Za-z]:[\\/])/;
 const asPath = (path: string): string => (ROOTED.test(path) ? path : `./${path}`);
 
-const testFileArg = (path: string): string => quoteArg(asPath(path));
+/** One quoted argv word per file: both stopped-step findings' `bun test` line is built from it. */
+export const testFileArg = (path: string): string => quoteArg(asPath(path));
 
 /**
  * A parallel run names the files the stop interrupted itself, one crash line per killed worker. A
@@ -214,7 +216,7 @@ const inFlightClause = (runs: readonly StalledRun[], expiry: StepExpiry): string
   const waiting = expiry.inFlight[0];
   if (waiting === undefined) return '';
   return runs[0] === undefined
-    ? `; it was waiting on: ${waiting.command.slice(0, 4).join(' ')}`
+    ? `; it was waiting on: ${redactedArgv(waiting.command.slice(0, 4))}`
     : `; its running "${runs[0].command}" named no file still in flight, so the run itself did not exit${waiting.runningMs === undefined ? '' : ` after ${seconds(waiting.runningMs)} s`}`;
 };
 
@@ -259,7 +261,8 @@ export const stepTimeoutFinding = (
     declaredMs: deadline.declaredMs,
     ...(deadline.pace === undefined ? {} : { pace: deadline.pace }),
     ...(deadline.capped === undefined ? {} : { capped: deadline.capped }),
-    killed: expiry.killed.map((one) => ({ pid: one.pid, command: one.command })),
+    // A child's argv, cut of credentials before a published finding repeats it.
+    killed: expiry.killed.map((one) => ({ pid: one.pid, command: redactedText(one.command) })),
     // A parallel run's files are confirmed worker stops; a serial run's header is only a lead.
     inFlight: runs.map((run) =>
       outgrew || run.command.includes(PARALLEL)
@@ -294,6 +297,8 @@ export function failedBeforeDeadline(
   step: VerifyStepName,
   expiry: StepExpiry,
   command: string,
+  /** What stopped the step, as the cause says it: the deadline, or the idle limit. */
+  stoppedBy = 'its deadline',
 ): Finding | undefined {
   const tally = testFailures(expiry.failed);
   for (const run of expiry.inFlight) {
@@ -306,7 +311,7 @@ export function failedBeforeDeadline(
   const more = files.length > NAMED_IN_CAUSE ? `, +${String(files.length - NAMED_IN_CAUSE)}` : '';
   return {
     code: 'X_TEST_FAILED',
-    cause: `step "${step}" had ${String(count)} failing test(s) before its deadline stopped it${first === undefined ? '' : `: ${shown}${more}`}`,
+    cause: `step "${step}" had ${String(count)} failing test(s) before ${stoppedBy} stopped it${first === undefined ? '' : `: ${shown}${more}`}`,
     fix:
       first === undefined
         ? `${command} --only ${step} --json`

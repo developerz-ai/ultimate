@@ -16,23 +16,54 @@ import { matchSuperseded } from './superseded-match';
 export const SUPERSEDED_WORKAROUND = 'X_SUPERSEDED_WORKAROUND';
 
 /**
- * Beyond the gate's source set: an app's gaps list is markdown, and a hand-written terminator or
- * relay lives in `bin/`, which no gate step reads.
+ * Beyond the gate's source set, where workarounds live that no gate step reads: an app's gaps list
+ * (markdown), `bin/` (a terminator, a gate wrapper, any script with or without an extension), the
+ * manifests (a patch on a framework package), each `bunfig.toml` and a workspace's own preload,
+ * and CI (a symlink step).
  */
-const EXTRA_GLOBS = ['bin/**/*.{ts,tsx}', '*.md', 'docs/**/*.md'] as const;
+const EXTRA_GLOBS = [
+  'bin/**/*',
+  '*.md',
+  'docs/**/*.md',
+  'package.json',
+  '{apps,packages}/*/package.json',
+  'bunfig.toml',
+  '{apps,packages}/*/bunfig.toml',
+  'packages/*/*.ts',
+  'packages/*/test/**/*.ts',
+  'scripts/**/*.sh',
+  '.github/workflows/*.{yml,yaml}',
+] as const;
 
-/** Every file the scan reads: the gate's own source set, then `EXTRA_GLOBS`. */
+/** Every file the scan reads, each once: the gate's own source set, then `EXTRA_GLOBS`. */
 export async function supersededPaths(root: string): Promise<readonly string[]> {
   const paths: string[] = [];
   for await (const path of eachSourceFile(root)) paths.push(path);
+  const seen = new Set(paths);
   for (const pattern of EXTRA_GLOBS) {
     const found: string[] = [];
     for await (const path of new Bun.Glob(pattern).scan({ cwd: root, absolute: false })) {
-      if (!isVendored(path)) found.push(path);
+      if (!isVendored(path) && !seen.has(path)) found.push(path);
     }
+    for (const path of sortedPosix(found)) seen.add(path);
     paths.push(...sortedPosix(found));
   }
   return paths;
+}
+
+/** How much of a file is read to tell a compiled binary from a script before reading the rest. */
+const SNIFF_BYTES = 8192;
+
+/**
+ * The file's text, or undefined for a binary: a NUL in its first `SNIFF_BYTES` is one, and no
+ * source, note or script carries one. `bin/**` holds compiled helpers beside the scripts, and one
+ * read whole is megabytes of text handed to every matcher for nothing.
+ */
+async function textOf(path: string): Promise<string | undefined> {
+  const file = Bun.file(path);
+  const head = await file.slice(0, SNIFF_BYTES).bytes();
+  if (head.includes(0)) return undefined;
+  return head.byteLength < SNIFF_BYTES ? new TextDecoder().decode(head) : file.text();
 }
 
 /** One hit as a warning: the cause names the replacement and the version that shipped it. */
@@ -57,7 +88,8 @@ export async function supersededFindings(
   const byId = new Map(rows.map((row) => [row.id, row]));
   const findings: Finding[] = [];
   for (const path of await supersededPaths(root)) {
-    const text = await Bun.file(join(root, path)).text();
+    const text = await textOf(join(root, path));
+    if (text === undefined) continue;
     for (const hit of matchSuperseded(path, text, rows)) {
       const row = byId.get(hit.id);
       if (row !== undefined) findings.push(supersededFinding(hit, row));

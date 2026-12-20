@@ -40,8 +40,29 @@ const yieldTurn = (): Promise<void> => new Promise<void>((resolve) => setImmedia
 const turns = async (count: number): Promise<void> => {
   for (let turn = 0; turn < count; turn += 1) await yieldTurn();
 };
-const LIVE_BACKSTOP_TURNS = 10_000;
-let e2eStarted = Promise.withResolvers<void>();
+const BACKSTOP_TURNS = 10_000;
+
+/** Resolved when a step starts. Only the overlap test holds on one; the rest are ungated. */
+interface StartSignal {
+  readonly started: () => void;
+  readonly wait: () => Promise<void>;
+}
+
+/** The backstop stops turning once the step has started, so a won race leaves no loop behind. */
+function startSignal(): StartSignal {
+  let started = false;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const backstop = async (): Promise<void> => {
+    for (let turn = 0; turn < BACKSTOP_TURNS && !started; turn += 1) await yieldTurn();
+  };
+  return {
+    started: () => {
+      started = true;
+      resolve();
+    },
+    wait: () => Promise.race([promise, backstop()]),
+  };
+}
 
 const childEnvs = new Map<string, Readonly<Record<string, string | undefined>> | undefined>();
 
@@ -50,23 +71,31 @@ const runner: VerifyContext['runner'] = async (
   _options?: ExecOptions,
 ): Promise<ExecResult> => ({ command, code: 0, ok: true, stdout: '', stderr: '', durationMs: 0 });
 
+/** Each of the pair holds open until the other has started: given both, they can only overlap. */
+interface Overlap {
+  readonly live: StartSignal;
+  readonly e2e: StartSignal;
+}
+
 /** Every step logs its edges around a macrotask and spawns one child, whose env is recorded. */
-function steps(log: string[]): readonly VerifyStep[] {
+function steps(log: string[], overlap?: Overlap): readonly VerifyStep[] {
   return VERIFY_STEP_NAMES.map((name) => ({
     name,
     summary: name,
     run: async (ctx) => {
       log.push(`start ${name}`);
-      if (name === 'e2e') e2eStarted.resolve();
+      if (name === 'e2e' || name === 'live') overlap?.[name].started();
       await ctx.runner(['bun', 'test'], {
         cwd: ctx.root,
         env: { OWN: '1' },
         onSpawn: () => undefined,
       });
-      // `live` holds until `e2e` has started, so the overlap never hangs on how many turns the
-      // scheduler's own I/O takes on a loaded host. A lane that runs `e2e` after `live` still ends
-      // `live` first: the bounded turns are the backstop, never the clock.
-      if (name === 'live') await Promise.race([e2eStarted.promise, turns(LIVE_BACKSTOP_TURNS)]);
+      // Given the pair, `live` holds until `e2e` has started and `e2e` until `live` has, so the
+      // overlap never hangs on how many turns the scheduler's own I/O takes on a loaded host. A
+      // lane that runs one to completion before the other still ends the first before the second
+      // starts: the bounded turns are the backstop, never the clock.
+      if (overlap !== undefined && name === 'live') await overlap.e2e.wait();
+      if (overlap !== undefined && name === 'e2e') await overlap.live.wait();
       await turns(5);
       log.push(`end ${name}`);
       return { ok: true, findings: [] };
@@ -93,10 +122,9 @@ afterAll(async () => {
 });
 
 describe('unit · e2e runs beside live in a package monorepo', () => {
-  test('e2e starts before live ends, and the table still reads in declared order', async () => {
+  test('e2e and live overlap, and the table still reads in declared order', async () => {
     const log: string[] = [];
-    e2eStarted = Promise.withResolvers<void>();
-    const result = await runVerify(steps(log), {
+    const result = await runVerify(steps(log, { live: startSignal(), e2e: startSignal() }), {
       root: '/nonexistent',
       runner: recording,
       env: ENV,
@@ -105,8 +133,12 @@ describe('unit · e2e runs beside live in a package monorepo', () => {
     expect(log).toContain('start e2e');
     expect(log).toContain('end contract');
     expect(log).toContain('end live');
+    expect(log).toContain('start live');
+    expect(log).toContain('end e2e');
     expect(log.indexOf('start e2e')).toBeGreaterThan(log.indexOf('end contract'));
+    // Both edges: each starts before the other ends. Either run to completion first fails one.
     expect(log.indexOf('start e2e')).toBeLessThan(log.indexOf('end live'));
+    expect(log.indexOf('start live')).toBeLessThan(log.indexOf('end e2e'));
     expect(result.steps?.map((step) => step.name)).toEqual([...VERIFY_STEP_NAMES]);
   });
 

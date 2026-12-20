@@ -1,16 +1,19 @@
-// 32.0.1: the dev compose file names its Compose project (`<app>-dev`). Unnamed, Compose called it
-// after the file's directory — `docker` in every app — so two apps' dev stacks on one machine were
-// one project and the second `up` took over the first (#1722). The app is the root package.json's
-// `name`; inserted above `services:`. A valid name stays; anything this cannot place is reported.
+// 32.0.1: the dev compose file names its Compose project (`<app>-dev`), the root package.json's
+// `name`, above `services:` — unnamed, every app's stack was project `docker` and a second `up` took
+// over the first (#1722). A valid name stays; what it cannot place is reported; data docker still
+// holds under the old project is refused (asked through the Runner).
 
-import { isJsonObject } from '@ultimat3/core';
-import { YAML } from 'bun';
+import type { Runner } from '../exec';
+import { exec } from '../exec';
 import { names } from '../templates/naming';
-import { devProjectBlock } from '../templates/scaffold-docs';
+import { devProjectBlock, devProjectName } from '../templates/scaffold-docs';
 import { appName } from './agents-dev-mcp';
 import type { Codemod, CodemodResult } from './codemod';
+import { orphanedSkip, unknownSkip } from './compose-dev-name-refusal';
+import { DEV_COMPOSE_PATH, oldDevStack } from './compose-dev-name-stack';
+import { yamlMapping } from './yaml-mapping';
 
-export const DEV_COMPOSE_PATH = 'docker/docker-compose.dev.yml';
+export { DEV_COMPOSE_PATH };
 
 /** Compose's own rule for a project name: lowercase letters, digits, `-` and `_`. */
 export const COMPOSE_PROJECT_NAME = /^[a-z0-9][a-z0-9_-]*$/;
@@ -20,29 +23,20 @@ const NOTHING: CodemodResult = { changed: [], skipped: [] };
 /** The top-level `services:` key on its own line, a trailing comment allowed. */
 const SERVICES_LINE = /^services:[ \t]*(#.*)?\r?$/m;
 
-const parse = (source: string): Readonly<Record<string, unknown>> | undefined => {
-  try {
-    const document: unknown = YAML.parse(source);
-    return isJsonObject(document) ? document : undefined;
-  } catch {
-    // Not YAML Compose can read either: reported by the caller, never rewritten.
-    return undefined;
-  }
-};
-
 const skip = (reason: string, name = '<app>'): CodemodResult => ({
   changed: [],
   skipped: [{ path: DEV_COMPOSE_PATH, reason, diff: `+name: ${name}-dev` }],
 });
 
-export const codemod: Codemod = {
+/** The codemod over `runner`, the one seam docker is asked through; `codemod` is it over `exec`. */
+export const composeDevName = (runner: Runner): Codemod => ({
   id: 'compose-dev-name',
   since: '32.0.1',
   summary: `${DEV_COMPOSE_PATH} names its Compose project <app>-dev: unnamed, every app's dev stack was the one project \`docker\``,
   async run(app) {
     const source = await app.read(DEV_COMPOSE_PATH);
     if (source === undefined) return NOTHING;
-    const document = parse(source);
+    const document = yamlMapping(source);
     if (document === undefined) {
       return skip('it does not parse as a YAML mapping, so nothing was inserted into it');
     }
@@ -66,6 +60,13 @@ export const codemod: Codemod = {
         name,
       );
     }
+    // Last, after every reason to leave the file alone: an app already named never asks docker.
+    const project = devProjectName(names(name));
+    const stack = await oldDevStack(runner, app.root);
+    if (stack.kind === 'held') return { changed: [], skipped: [orphanedSkip(stack, project)] };
+    if (stack.kind === 'unknown') {
+      return { changed: [], skipped: [unknownSkip(stack.detail, project)] };
+    }
     const at = services.index;
     await app.write(
       DEV_COMPOSE_PATH,
@@ -73,4 +74,6 @@ export const codemod: Codemod = {
     );
     return { changed: [DEV_COMPOSE_PATH], skipped: [] };
   },
-};
+});
+
+export const codemod: Codemod = composeDevName(exec);

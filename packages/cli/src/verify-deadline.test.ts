@@ -238,6 +238,29 @@ describe('where there is no procfs', () => {
     expect(await goneSoon(found)).toBe(true);
   });
 
+  test.skipIf(process.platform !== 'linux')(
+    'a tagged child’s argv is read per argument and cut of credentials',
+    async () => {
+      const tag = `argv@${crypto.randomUUID()}`;
+      const guard = guardStep(exec, tag, {});
+      let spawned: (pid: number) => void = () => undefined;
+      const pid = new Promise<number>((resolve) => {
+        spawned = resolve;
+      });
+      // `sh` carries the extra arguments as its `$@`; the `; :` keeps it from exec-ing `sleep`.
+      const running = guard.runner(['sh', '-c', 'sleep 20; :', 'sh', '--password', 'two words'], {
+        cwd: process.cwd(),
+        onSpawn: spawned,
+      });
+      const shell = await pid;
+      // The shell and the `sleep` it forked both carry the tag.
+      await taggedSoon(async () => taggedPids(await psProcesses(), tag));
+      const killed = (await killTagged(tag, psProcesses)).find((one) => one.pid === shell);
+      expect(killed?.command).toBe('sh -c sleep 20; : sh --password [redacted]');
+      await running;
+    },
+  );
+
   test('a ps that outlives its timeout is KILLED, and its partial listing is never an answer', async () => {
     // Ignores SIGTERM and has already printed one tagged-looking line: a timeout that only sent
     // SIGTERM waited out the sleep, and a listing cut short read as "nothing left to kill".
@@ -440,6 +463,16 @@ describe('on Windows, the pids recorded at spawn', () => {
     await run;
     expect((await guard.expire()).killed).toEqual([]);
     expect(trees).toEqual([]);
+  });
+
+  test('a killed argv is cut of credentials per argument before it is joined', async () => {
+    const live = process.pid + 3;
+    const spawned = new Map<number, readonly string[]>([
+      [live, ['bun', 'seed.ts', '--token', 'several secret words']],
+    ]);
+    expect(await killTrees(spawned, async () => true)).toEqual([
+      { pid: live, command: 'bun seed.ts --token [redacted]' },
+    ]);
   });
 
   test('a tree the kill could not end is not reported killed; this process never is', async () => {

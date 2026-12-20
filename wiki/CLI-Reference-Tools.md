@@ -235,7 +235,7 @@ Errors: `X_MAIL_PREVIEW_MISSING`, `X_MAIL_PREVIEW_INVALID`, `X_MAIL_TEMPLATE_UNK
 ## x upgrade
 
 ```bash
-x upgrade [--to <version>] [--only <step>[,<step>…]] [--dry-run] [--json]
+x upgrade [--to <version>] [--only <step>[,<step>…]] [--dry-run] [--plan] [--json]
 x upgrade codemods --from <version> [--to <version>] [--dry-run] [--json]
 ```
 
@@ -260,6 +260,7 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 
 | `data` field | Meaning |
 |---|---|
+| `plan` | only under `--plan` (a dry run plus this field): `{ section, entries[] \| null, manual, codemod, unread }`. Each entry `{ entry, surface, step, carriedBy: codemod \| manual, codemods[], files[] \| null, filesMore }` — read from the hop's `### Entry by entry` table in the wiki this CLI ships; `files` are tracked files spelling the entry's names (20, then `filesMore`), `null` when `git grep` could not say. `entries: null` with `unread { reason, fix }` when this CLI holds no table for the walkthrough |
 | `from`, `to` | the lowest version pinned; this hop's target |
 | `next` | what a bare `x upgrade` takes after this hop; `null` when the walk is over |
 | `done` | verify's verdict, and the exit code follows it. `true` when already there, `false` on a dry run |

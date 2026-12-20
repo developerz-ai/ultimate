@@ -363,5 +363,7 @@
  * `MIGRATE_CEILING`'s raise of the same day.
  * lowered 1838 → 1837, measured 1837 (2026-12-19, the Bun 1.5.0 floor):
  * `cli/src/island-plugin-path.ts` is gone — 1.5.0's `Bun.build` takes a plugin path holding `..`.
+ * raised 1837 → 1838, measured 1838 (2026-12-20, plan 101 sweep 3): the one on
+ * `SERVING_ROLE_CEILING` (`cli/src/messages-retire.ts`).
  */
-export const WEB_ROLE_CEILING = 1837;
+export const WEB_ROLE_CEILING = 1838;

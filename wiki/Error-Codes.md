@@ -41,7 +41,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 34 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 9 |
-| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 248 |
+| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 253 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
 | `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 43 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
@@ -65,7 +65,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | repository scripts | [Error-Codes-scripts](Error-Codes-scripts) | 374 |
 | `@ultimat3/seo` | [Error-Codes-seo](Error-Codes-seo) | 12 |
 | `@ultimat3/storage` | [Error-Codes-storage](Error-Codes-storage) | 31 |
-| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 85 |
+| `@ultimat3/testing` | [Error-Codes-testing](Error-Codes-testing) | 86 |
 | `@ultimat3/time` | [Error-Codes-time](Error-Codes-time) | 8 |
 | `@ultimat3/ui` | [Error-Codes-ui](Error-Codes-ui) | 7 |
 
@@ -366,6 +366,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_DEPLOY_BUILD_UNSTAMPED | [cli](Error-Codes-cli) |
 | X_DEPLOY_ENV_MISSING | [cli](Error-Codes-cli) |
 | X_DEPLOY_FAILED | [cli](Error-Codes-cli) |
+| X_DEPLOY_PROBE_PATH | [cli](Error-Codes-cli) |
 | X_DEPLOY_QUEUE_UNSERVED | [cli](Error-Codes-cli) |
 | X_DEPLOY_UNSTABLE | [cli](Error-Codes-cli) |
 | X_DERIVED_DOC_COUNT_STALE | [scripts](Error-Codes-scripts) |
@@ -1092,6 +1093,8 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_REPRO_CAPTURE_OFF | [cli](Error-Codes-cli) |
 | X_REPRO_NOT_REPRODUCED | [cli](Error-Codes-cli) |
 | X_REPRO_UNKNOWN | [cli](Error-Codes-cli) |
+| X_RETIRE_SIGNAL_REFUSED | [cli](Error-Codes-cli) |
+| X_RETIRE_TIMEOUT | [cli](Error-Codes-cli) |
 | X_REUSEPORT_OUTSIDE_SEAM | [scripts](Error-Codes-scripts) |
 | X_ROADMAP_FILE_MISSING | [scripts](Error-Codes-scripts) |
 | X_ROADMAP_MILESTONE_UNTRACKED | [scripts](Error-Codes-scripts) |
@@ -1344,6 +1347,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_TEST_DB_UNAVAILABLE | [testing](Error-Codes-testing) |
 | X_TEST_DISCOVERY_UNSCANNED | [scripts](Error-Codes-scripts) |
 | X_TEST_DISCOVERY_UNSEEN | [scripts](Error-Codes-scripts) |
+| X_TEST_DNS_SEAL_LATE | [testing](Error-Codes-testing) |
 | X_TEST_DRIVER_CLIENT_CHANGED | [entity](Error-Codes-entity) |
 | X_TEST_EVAL_THRESHOLD | [testing](Error-Codes-testing) |
 | X_TEST_EXPECTED_INPUT_INVALID | [testing](Error-Codes-testing) |
@@ -1460,6 +1464,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_UNAUTHENTICATED | [auth](Error-Codes-auth) |
 | X_UNREACHABLE | [core](Error-Codes-core) |
 | X_UPGRADE_CODEMODS_PENDING | [cli](Error-Codes-cli) |
+| X_UPGRADE_DEV_VOLUMES_ORPHANED | [cli](Error-Codes-cli) |
 | X_UPGRADE_DIRTY_TREE | [cli](Error-Codes-cli) |
 | X_UPGRADE_FIXTURE_HAND_STEP | [scripts](Error-Codes-scripts) |
 | X_UPGRADE_FIXTURE_RED | [scripts](Error-Codes-scripts) |
@@ -1486,6 +1491,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_VERIFY_PART_UNNAMED | [scripts](Error-Codes-scripts) |
 | X_VERIFY_SHARD_INVALID | [cli](Error-Codes-cli) |
 | X_VERIFY_SKIPS_OVER_CEILING | [cli](Error-Codes-cli) |
+| X_VERIFY_STEP_STALLED | [cli](Error-Codes-cli) |
 | X_VERIFY_STEP_TIMEOUT | [cli](Error-Codes-cli) |
 | X_VERIFY_STEP_UNFLOORED | [cli](Error-Codes-cli) |
 | X_VERIFY_STRICT_UNRUN | [cli](Error-Codes-cli) |

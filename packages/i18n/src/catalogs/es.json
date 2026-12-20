@@ -256,6 +256,8 @@
       "scoped": "Las colas, los workers y el rendimiento son de todas las organizaciones, así que solo los ve el operador de la plataforma. Las tareas de tu organización:",
       "ms": "{ms} ms",
       "seconds": "{seconds} s",
+      "refresh": "Actualizar",
+      "updatedAt": "Actualizado: {time}",
       "tile": {
         "ready": "Listas",
         "running": "En ejecución",

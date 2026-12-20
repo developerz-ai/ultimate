@@ -1,6 +1,7 @@
 // The `node:dns` half of the sealed resolver: every module function, callback and promise API,
-// sealed on the module object itself, named imports included — Bun 1.4.6's `node:dns` no longer
-// resolves through `Bun.dns` (#1164), so sealing that root stopped being enough.
+// wrapped on the module object itself, named imports included — Bun 1.4.6's `node:dns` no longer
+// resolves through `Bun.dns` (#1164), so sealing that root stopped being enough. Wrapped once, by
+// `sealed-dns-patch.ts` at preload load; each wrapper asks the gate it is handed at CALL time.
 
 import type { DnsGate } from './sealed-dns';
 
@@ -57,64 +58,80 @@ const answerOf = (name: string, args: readonly unknown[], addresses: readonly st
   return [[...addresses]];
 };
 
-/** The gate the installed seal reads; `null` when none is: a captured binding then runs for real. */
-let installedGate: DnsGate | null = null;
+/** The installed gate, read per call; `null` (unsealed) makes every wrapper a pass-through. */
+export type GateOf = () => DnsGate | null;
 
-function sealedCallback(name: string, original: Fn, queryOf: (args: readonly unknown[]) => string) {
-  return function sealed(this: unknown, ...args: unknown[]): unknown {
-    const verdict = installedGate?.(String(args[0]), queryOf(args)) ?? { real: true };
-    if ('real' in verdict) return Reflect.apply(original, this, args);
-    const callback = args.findLast((arg) => typeof arg === 'function') as NodeCallback | undefined;
-    // Node answers on a later turn, never inside the call: so does the seal.
-    queueMicrotask(() => {
-      if ('refused' in verdict) callback?.(verdict.refused);
-      else callback?.(null, ...answerOf(name, args, verdict.answer));
-    });
-    return undefined;
-  };
-}
+type Wrap = (name: string, original: Fn, queryOf: (args: readonly unknown[]) => string) => Fn;
 
-function sealedPromise(name: string, original: Fn, queryOf: (args: readonly unknown[]) => string) {
-  return async function sealed(this: unknown, ...args: unknown[]): Promise<unknown> {
-    const verdict = installedGate?.(String(args[0]), queryOf(args)) ?? { real: true };
-    if ('real' in verdict) return await Reflect.apply(original, this, args);
-    if ('refused' in verdict) throw verdict.refused;
-    const [first, family] = answerOf(name, args, verdict.answer);
-    return name === 'lookup' && optionOf(args, 'all') !== true ? { address: first, family } : first;
-  };
-}
+const sealedCallback =
+  (gateOf: GateOf): Wrap =>
+  (name, original, queryOf) =>
+    function sealed(this: unknown, ...args: unknown[]): unknown {
+      const verdict = gateOf()?.(String(args[0]), queryOf(args)) ?? { real: true };
+      if ('real' in verdict) return Reflect.apply(original, this, args);
+      const callback = args.findLast((arg) => typeof arg === 'function') as
+        | NodeCallback
+        | undefined;
+      // Node answers on a later turn, never inside the call: so does the seal.
+      queueMicrotask(() => {
+        if ('refused' in verdict) callback?.(verdict.refused);
+        else callback?.(null, ...answerOf(name, args, verdict.answer));
+      });
+      return undefined;
+    };
+
+const sealedPromise =
+  (gateOf: GateOf): Wrap =>
+  (name, original, queryOf) =>
+    async function sealed(this: unknown, ...args: unknown[]): Promise<unknown> {
+      const verdict = gateOf()?.(String(args[0]), queryOf(args)) ?? { real: true };
+      if ('real' in verdict) return await Reflect.apply(original, this, args);
+      if ('refused' in verdict) throw verdict.refused;
+      const [first, family] = answerOf(name, args, verdict.answer);
+      return name === 'lookup' && optionOf(args, 'all') !== true
+        ? { address: first, family }
+        : first;
+    };
 
 /** `node:dns` and its `promises`, as one object each: the ones every import spelling reads. */
 // why: `require`, not `import`: an `import` here would build the namespace named imports bind to
-// before the patch below, and those bindings would keep the real functions.
+// before the patch, and those bindings would keep the real functions.
 const nodeDns = require('node:dns') as Record<string, unknown> & {
   promises: Record<string, unknown>;
 };
 
-function sealApi(api: Record<string, unknown>, wrap: typeof sealedCallback): void {
+/** Marks a wrapper, so a second load of this module (a second copy of the package) never wraps it
+ *  again: one layer, reading the one process-wide gate. */
+const WRAPPED = Symbol.for('@ultimat3/testing.dnsWrapped');
+const PROMISIFY_CUSTOM = Symbol.for('nodejs.util.promisify.custom');
+
+function sealApi(api: Record<string, unknown>, wrap: Wrap): void {
   for (const [name, queryOf] of Object.entries(MODULE_QUERIES)) {
     const original = api[name];
-    if (typeof original === 'function') api[name] = wrap(name, original as Fn, queryOf);
+    if (typeof original !== 'function' || Reflect.has(original, WRAPPED)) continue;
+    const sealed = wrap(name, original as Fn, queryOf);
+    // `util.promisify` reads these (`customPromisifyArgs` on Bun 1.5, `promisify.custom` on 1.4):
+    // without them `promisify(lookup)` answers the address alone. `custom` is the REAL promise
+    // function, so it points at the wrapped twin instead — or the seal would be bypassed.
+    for (const key of Object.getOwnPropertySymbols(original)) {
+      const twin = nodeDns.promises[name];
+      const value =
+        key === PROMISIFY_CUSTOM && twin !== undefined ? twin : Reflect.get(original, key);
+      Reflect.set(sealed, key, value);
+    }
+    Reflect.set(sealed, WRAPPED, true);
+    api[name] = sealed;
   }
 }
 
-let patched = false;
-
 /**
- * Point the module's functions at `gate`, patching them on the first install. The patch stays:
- * a binding an app module captured cannot be restored, so uninstalling clears the gate instead,
- * and every sealed function then calls the real one.
+ * Wrap every module function, both APIs, once: `gateOf()` is read per call, so sealing never
+ * swaps a binding and a binding captured at any time after this is sealed with the rest.
+ * The promise API first: a callback function's `promisify.custom` points at its wrapped twin.
  */
-export function installModuleSeal(gate: DnsGate): () => void {
-  if (!patched) {
-    sealApi(nodeDns, sealedCallback);
-    sealApi(nodeDns.promises, sealedPromise);
-    patched = true;
-  }
-  installedGate = gate;
-  return () => {
-    if (installedGate === gate) installedGate = null;
-  };
+export function patchNodeDns(gateOf: GateOf): void {
+  sealApi(nodeDns.promises, sealedPromise(gateOf));
+  sealApi(nodeDns, sealedCallback(gateOf));
 }
 
 /** The module objects, for the `Resolver` seal: its classes, and the functions it answers through. */

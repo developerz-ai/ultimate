@@ -21,7 +21,7 @@ import type { SkipCeiling } from './verify-skip-ceiling';
 import { readSkipCeiling, SKIP_CEILING_FIELD } from './verify-skip-ceiling';
 import { GATE_COMMAND, VERIFY_STEP_NAMES } from './verify-step';
 import type { StepTimeouts } from './verify-step-deadline';
-import { readStepTimeouts, STEP_TIMEOUT_FIELD } from './verify-step-deadline';
+import { IDLE_TIMEOUT_FIELD, readStepTimeouts, STEP_TIMEOUT_FIELD } from './verify-step-deadline';
 import type { SkipReasons } from './verify-strict';
 import { readStrict, SKIP_FIELD, STRICT_FIELD } from './verify-strict';
 
@@ -66,6 +66,11 @@ export interface VerifyFloor {
    * (`verify-step-deadline.ts`). A step past it is `X_VERIFY_STEP_TIMEOUT`, by name.
    */
   readonly stepTimeoutMs?: StepTimeouts;
+  /**
+   * A step's idle limit in milliseconds, beating the 120 s default (`verify-step-deadline.ts`): its
+   * children silent and idle that long is `X_VERIFY_STEP_STALLED`, by name.
+   */
+  readonly idleTimeoutMs?: StepTimeouts;
   /**
    * The coverage the `unit` step must hold, of the app's whole source tree (`coverage-floor.ts`).
    * Absent in an app is `X_COVERAGE_FLOOR_UNSTATED`: no app is held to a number it did not write.
@@ -215,6 +220,7 @@ export function parseVerifyFloor(
   const typecheckBin = readTypecheckBin(record);
   const isolate = readIsolate(record);
   const timeouts = readStepTimeouts(record, declared);
+  const idle = readStepTimeouts(record, declared, IDLE_TIMEOUT_FIELD);
   const coverage = readCoverageFloor(record);
   const rolling = readRollingSince(record);
   const skips = readSkipCeiling(record, declared);
@@ -227,6 +233,7 @@ export function parseVerifyFloor(
     ...(typecheckBin.bin === undefined ? {} : { typecheckBin: typecheckBin.bin }),
     ...(isolate.isolate === undefined ? {} : { isolate: isolate.isolate }),
     ...(timeouts.timeouts === undefined ? {} : { stepTimeoutMs: timeouts.timeouts }),
+    ...(idle.timeouts === undefined ? {} : { idleTimeoutMs: idle.timeouts }),
     ...(coverage.coverage === undefined ? {} : { coverage: coverage.coverage }),
     ...(rolling.since === undefined ? {} : { rollingSince: rolling.since }),
     ...(skips.ceiling === undefined ? {} : { skipCeiling: skips.ceiling }),
@@ -236,7 +243,7 @@ export function parseVerifyFloor(
     ...(local.localOnly === undefined ? {} : { localOnly: local.localOnly }),
     ...(guards.baseline === undefined ? {} : { guardBaseline: guards.baseline }),
   };
-  const later = [...strict.problems, ...guards.problems, ...local.problems];
+  const later = [...idle.problems, ...strict.problems, ...guards.problems, ...local.problems];
   const steps = record?.['steps'];
   if (!Array.isArray(steps)) {
     return {
@@ -369,6 +376,8 @@ const fixFor = (problem: string): string => {
     return `x verify --json   # then set "${BUDGET_FIELD}" in ${VERIFY_FLOOR_FILE} to a positive whole number of bytes, or drop the key for the ${AGENTS_MD_MAX_BYTES}B default`;
   if (problem.includes(`"${TYPECHECK_BIN_FIELD}"`))
     return `x verify --json   # then set "${TYPECHECK_BIN_FIELD}" in ${VERIFY_FLOOR_FILE} to a non-empty binary name, or drop the key to run tsc`;
+  if (problem.includes(`"${IDLE_TIMEOUT_FIELD}"`))
+    return `x verify --json   # then write "${IDLE_TIMEOUT_FIELD}" in ${VERIFY_FLOOR_FILE} as { "unit": 300000 } — a step it runs, a whole number of milliseconds`;
   if (problem.includes(`"${STEP_TIMEOUT_FIELD}"`))
     return `x verify --json   # then write "${STEP_TIMEOUT_FIELD}" in ${VERIFY_FLOOR_FILE} as { "unit": 900000 } — a step it runs, a whole number of milliseconds`;
   if (problem.includes(`"${COVERAGE_FIELD}`))

@@ -75,6 +75,8 @@ export interface TabViewport {
 export interface AxTreeRequest {
   readonly describe: (node: AxTreeNode) => boolean;
   readonly selectors: readonly string[];
+  /** Aborted once the audit stops waiting on this read: no further call is issued for it. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface E2ePageOptions {

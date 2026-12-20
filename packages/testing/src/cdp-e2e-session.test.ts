@@ -4,10 +4,13 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
+import { grantPermissions } from './cdp-e2e-permissions';
+import { deliverPush } from './cdp-e2e-push';
 import { cdpE2eSession } from './cdp-e2e-session';
-import { type Call, confirming, fake } from './cdp-e2e-session-fake-fixture';
+import { type Call, confirming, contexts, fake } from './cdp-e2e-session-fake-fixture';
 import { NETWORK_PROBE } from './cdp-network-probe';
 import { OFFLINE_FIRST_SCRIPT, RESTORE_ONLINE } from './cdp-offline-script';
+import { sessionPortOf } from './cdp-ports';
 
 describe('cdpE2eSession', () => {
   test('attaches every target at browser level, PAUSED, so a worker is watched from byte one', async () => {
@@ -317,5 +320,88 @@ describe('cdpE2eSession', () => {
       .filter((call) => call.params['source'] === 'window.__late = true;')
       .map((call) => call.sessionId);
     expect(reached).toEqual(['tab-session-2']);
+  });
+});
+
+// One browser context per e2e FILE (`e2e-file-context.ts`): the session's defaults follow the
+// context the run points it at, so a file's `newTab()`, cookie, permission and push land in its own
+// profile — never in the first one, where the last file's sign-in still lives.
+describe('the session’s default context', () => {
+  const sent = (calls: readonly Call[], method: string) =>
+    calls.filter((call) => call.method === method).map((call) => call.params);
+
+  test('offline(false) on a network never cut sends nothing: the per-test reset is free', async () => {
+    const { connection, calls } = fake();
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
+    await session.newTab();
+    const before = calls.length;
+
+    await session.offline(false);
+
+    expect(calls.slice(before).map((call) => call.method)).toEqual([]);
+  });
+
+  test('newTab and setCookie land in the context the run points the session at', async () => {
+    const { connection, calls } = contexts();
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
+    await session.newTab();
+    await session.setCookie('http://app.test', 'a', '1');
+    sessionPortOf(session, 'test').useContext('file-2');
+    await session.newTab();
+    await session.setCookie('http://app.test', 'b', '2');
+
+    expect(sent(calls, 'Target.createTarget').map((p) => p['browserContextId'])).toEqual([
+      undefined,
+      'file-2',
+    ]);
+    expect(sent(calls, 'Storage.setCookies').map((p) => p['browserContextId'])).toEqual([
+      undefined,
+      'file-2',
+    ]);
+  });
+
+  test('a switch still in flight holds every default until it lands', async () => {
+    const { connection, calls } = contexts();
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
+    const landing = Promise.withResolvers<string | undefined>();
+    sessionPortOf(session, 'test').useContext(landing.promise);
+
+    const cookie = session.setCookie('http://app.test', 'signed-in', 'ada');
+    const tab = session.newTab();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(sent(calls, 'Storage.setCookies')).toEqual([]);
+    landing.resolve('file-3');
+    await Promise.all([cookie, tab]);
+
+    expect(sent(calls, 'Storage.setCookies')[0]?.['browserContextId']).toBe('file-3');
+    expect(sent(calls, 'Target.createTarget')[0]?.['browserContextId']).toBe('file-3');
+  });
+
+  test('a switch that failed refuses the defaults with its own error, never the old profile', async () => {
+    const { connection, calls } = contexts();
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 500 });
+    sessionPortOf(session, 'test').useContext(Promise.reject(new TypeError('browser gone')));
+
+    const refused: unknown = await session.newTab().catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(TypeError);
+    expect(sent(calls, 'Target.createTarget')).toEqual([]);
+  });
+
+  test('grantPermissions and deliverPush default to that context’s profile and tab', async () => {
+    const { connection, calls, reported } = contexts();
+    const session = await cdpE2eSession({ connection, loadTimeoutMs: 2_000 });
+    await session.newTab();
+    sessionPortOf(session, 'test').useContext('file-2');
+    await session.newTab();
+
+    await grantPermissions(session, { origin: 'http://app.test', permissions: ['notifications'] });
+    const delivered = deliverPush(session, { origin: 'http://app.test', data: 'hi' });
+    await reported('ctx-tab-2-session');
+    await delivered;
+
+    expect(sent(calls, 'Browser.grantPermissions')[0]?.['browserContextId']).toBe('file-2');
+    const enabled = calls.filter((call) => call.method === 'ServiceWorker.enable');
+    expect(enabled.map((call) => call.sessionId)).toEqual(['ctx-tab-2-session']);
   });
 });

@@ -24,6 +24,8 @@ export const CLI_VERIFY_ERROR_CODES = [
   'X_GUARD_BASELINE_STALE',
   // `typecheck`: a referenced project whose build info records a declaration output that is missing.
   'X_TYPECHECK_REFERENCE_INCOMPLETE',
+  // A step whose children went silent and CPU-idle past its `idleTimeoutMs`.
+  'X_VERIFY_STEP_STALLED',
 ] as const;
 
 export type CliVerifyErrorCode = (typeof CLI_VERIFY_ERROR_CODES)[number];
@@ -48,4 +50,6 @@ export const CLI_VERIFY_ERROR_TITLES: Readonly<Record<CliVerifyErrorCode, string
   X_GUARD_BASELINE_STALE: 'a guard baseline is above what the tree reports',
   X_TYPECHECK_REFERENCE_INCOMPLETE:
     'a referenced project is missing declarations its build info vouches for',
+  X_VERIFY_STEP_STALLED:
+    'a gate step went quiet and idle for longer than its idle limit and was stopped',
 };

@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/jobs",
-  "version": "32.1.0",
+  "version": "32.1.1",
   "description": "Durable background work: steps, transactional outbox, cron tasks, one driver interface",
   "keywords": [
     "ultimate",
@@ -45,11 +45,11 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "32.1.0",
-    "@ultimat3/db": "32.1.0",
-    "@ultimat3/entity": "32.1.0",
-    "@ultimat3/http": "32.1.0",
-    "@ultimat3/schema": "32.1.0",
-    "@ultimat3/time": "32.1.0"
+    "@ultimat3/core": "32.1.1",
+    "@ultimat3/db": "32.1.1",
+    "@ultimat3/entity": "32.1.1",
+    "@ultimat3/http": "32.1.1",
+    "@ultimat3/schema": "32.1.1",
+    "@ultimat3/time": "32.1.1"
   }
 }

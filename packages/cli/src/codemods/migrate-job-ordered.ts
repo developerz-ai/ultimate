@@ -3,6 +3,7 @@
 // so an applier that ignores hooks gets a new Job per image. The Job, still exactly the old
 // template, is replaced whole; `docker/README.md`'s two rows move where they stand.
 
+import { isJsonObject } from '@ultimat3/core';
 import { CHART_FILE } from '../generate-chart-alerts';
 import { names } from '../templates/naming';
 import { helmMigrateFile, MIGRATE_JOB_PATH } from '../templates/scaffold-helm-migrate';
@@ -12,6 +13,7 @@ import { unifiedDiff } from './engine-diff';
 import type { SnippetEdit } from './engine-edits';
 import { editSnippets, mergeResults, readText } from './engine-edits';
 import { MIGRATE_JOB_31_28_LINES } from './migrate-job-stock';
+import { yamlMapping } from './yaml-mapping';
 
 const README = 'docker/README.md';
 const VALUES = 'docker/helm/values.yaml';
@@ -44,6 +46,35 @@ export const MIGRATE_README_EDITS: readonly SnippetEdit[] = [
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 
+/**
+ * The TTL line inserted only when `migrate` holds no TTL of its own, in whatever words: read as YAML,
+ * not as the template's text, or an app's own value would gain a duplicate key Helm resolves to the
+ * last and a strict YAML reader refuses.
+ */
+async function valuesTtl(app: CodemodApp): Promise<CodemodResult> {
+  const file = await readText(app, VALUES);
+  if (file === undefined) return NOTHING;
+  const document = yamlMapping(file.text);
+  if (document === undefined) {
+    const side = (key: 'from' | 'to'): string =>
+      MIGRATE_VALUES_EDITS.map((edit) => edit[key]).join('\n');
+    return {
+      changed: [],
+      skipped: [
+        {
+          path: VALUES,
+          reason:
+            'it does not parse as a YAML mapping, so the TTL was not inserted: the diff is the line to add by hand',
+          diff: unifiedDiff(VALUES, side('from'), side('to')),
+        },
+      ],
+    };
+  }
+  const migrate = document['migrate'];
+  if (isJsonObject(migrate) && Object.hasOwn(migrate, 'ttlSecondsAfterFinished')) return NOTHING;
+  return editSnippets(app, VALUES, MIGRATE_VALUES_EDITS);
+}
+
 /** Today's Job when the app's is still the old template exactly; an edited one is reported. */
 async function job(app: CodemodApp, chart: string): Promise<CodemodResult> {
   const file = await readText(app, MIGRATE_JOB_PATH);
@@ -75,7 +106,7 @@ export const codemod: Codemod = {
     return mergeResults([
       chart === undefined ? NOTHING : await job(app, chart),
       await editSnippets(app, README, MIGRATE_README_EDITS),
-      await editSnippets(app, VALUES, MIGRATE_VALUES_EDITS),
+      await valuesTtl(app),
     ]);
   },
 };

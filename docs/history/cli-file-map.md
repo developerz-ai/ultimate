@@ -402,3 +402,7 @@ The worker's LISTEN session (`@ultimat3/jobs`' `startQueueWake`) — worker role
   one cut and the one edit, so the boot and the gate cannot disagree.
 - `apps/*/prerender.ts` importing the barrel is fine and stays: the scan excludes it
   (`ENTRY_POINT`), and only `x build --target static` runs it, so no role evaluates it.
+
+## `app-boundaries.ts` across app workspaces
+
+Moved out of `packages/cli/CLAUDE.md` at its size ceiling (2026-12-20): `@<scope>/<app>/<rest>` resolves onto `apps/<app>/<rest>` when that is an app source, so the surface rules hold across app workspaces.

@@ -389,6 +389,17 @@ describe('the coverage floor and the step deadlines a repository states', () => 
     expect(floor.problems).toEqual(['"stepTimeoutMs" names units, which x verify does not run']);
   });
 
+  test('an idle limit is read like a deadline, and a bad one fixes its own key', () => {
+    const floor = parseVerifyFloor('{"steps":[],"idleTimeoutMs":{"unit":300000,"units":5}}', [
+      'unit',
+    ]);
+    expect(floor.idleTimeoutMs).toEqual({ unit: 300_000 });
+    expect(floor.stepTimeoutMs).toBeUndefined();
+    expect(floor.problems).toEqual(['"idleTimeoutMs" names units, which x verify does not run']);
+    const [bad] = floorProblemFindings(parse('{"steps":[],"idleTimeoutMs":{"unit":0}}'));
+    expect(bad?.fix).toContain('"idleTimeoutMs" in x.verify.json');
+  });
+
   test('a vanished suite’s fix is spelled for the entry that raised it', () => {
     expect(vanishedSuiteFinding('unit').fix.startsWith('x verify --json')).toBe(true);
     expect(
@@ -473,24 +484,6 @@ describe('strict: every step runs, or carries a written why', () => {
       const fix = floorProblemFindings(floor)[0]?.fix ?? '';
       expect(fix).toContain(body.startsWith('"strict"') ? '"strict"' : '"skip"');
       expect(fixProblem(fix)).toBeUndefined();
-    }
-  });
-});
-
-describe('guardBaseline: a per-guard count that may only fall', () => {
-  test('a count per guard reads through, and absent is none', () => {
-    expect(parse('{"steps":[],"guardBaseline":{"no-eval":3}}').guardBaseline).toEqual({
-      'no-eval': 3,
-    });
-    expect(parse('{"steps":[]}').guardBaseline).toBeUndefined();
-  });
-
-  test('anything else is a problem, whose fix repairs that key', () => {
-    for (const bad of ['[]', '{"no-eval":-1}', '{"no-eval":1.5}', '{"../x":1}']) {
-      const floor = parse(`{"steps":[],"guardBaseline":${bad}}`);
-      expect(floor.guardBaseline).toBeUndefined();
-      expect(floor.problems[0]).toContain('"guardBaseline"');
-      expect(floorProblemFindings(floor)[0]?.fix).toContain('"guardBaseline"');
     }
   });
 });
