@@ -2,6 +2,7 @@
 name: design-research
 description: Make a page of dummy look and move like a reference site — measure it with x design research, record its licence posture, write apps/web/DESIGN.md and a token proposal, build it through the web agent on @ultimat3/ui/motion and @ultimat3/effects, then compare with x shot --against. Use when a request names a site, a screenshot or a style to match, or asks to make the UI look better.
 argument-hint: <reference url…>
+paths: apps/web/site/**, packages/ui/**, **/*.scss
 allowed-tools:
   - Read
   - Write
@@ -10,7 +11,6 @@ allowed-tools:
   - Grep
   - Bash(bunx x design research:*)
   - Bash(bunx x shot:*)
-paths: apps/web/site/**, packages/ui/**, **/*.scss
 ---
 
 <!-- Managed by Ultimate: `bunx x kit` rewrites this file and `bunx x verify` refuses an edit (X_KIT_DRIFT). To change it, copy it to `.claude/skills/app-design-research/SKILL.md` and add "design-research" to "off" in .claude/kit.json. -->
