@@ -119,6 +119,6 @@ export const CODEMODS: readonly Codemod[] = [
   docsShippedGuardsPromoted,
   guardForkConverge,
   verifyFloorRoadmap,
-  runtimePin,
   dependabotGroup,
+  runtimePin,
 ];
