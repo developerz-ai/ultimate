@@ -9,6 +9,8 @@ import {
   type StandardIssue,
   type StandardSchemaV1,
 } from '@ultimat3/schema';
+// What `date()` puts on a row: a `PlainDate`, by the time package's own pattern.
+import { PLAIN_DATE_PATTERN } from '@ultimat3/time';
 import { viewKeyUnknown } from './entity-error';
 import { invariantViolated } from './errors';
 import { holdsJsonNull } from './json-null';
@@ -17,8 +19,6 @@ import { columnIssue, missingIssue } from './view-issue';
 
 /** What `bigint()` puts on a row: the digits, as a string — `columns-data.ts` parses by this. */
 const BIGINT_PATTERN = '^-?\\d+$';
-/** What `date()` puts on a row: `@ultimat3/time`'s `PlainDate`, a `YYYY-MM-DD` string. */
-const PLAIN_DATE_PATTERN = '^\\d{4}-\\d{2}-\\d{2}$';
 
 /**
  * A column as the schema IR reads it. This is what lets `output: PostView` reach OpenAPI, the

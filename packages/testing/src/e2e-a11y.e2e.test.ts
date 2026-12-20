@@ -155,16 +155,25 @@ describe.skipIf(noBrowser)('every e2eTest audits the browser’s accessibility t
     'a body that returns while a clicked link’s document is still loading is judged once it has loaded',
     async () => {
       let caughtLoading = false;
-      // The title is sent as the audit's first settle read after the body leaves the page loading
-      // goes out: that read is what must wait. Before the fix nothing asks, and it is never sent.
+      // The title is sent only once Chrome has RUN the audit's first settle read against the
+      // loading document: a read sent after it on the same session runs after it, and still finds
+      // the document loading — so the settle read met it loading and had to wait. Released on the
+      // send alone, the document could finish before the read ran, and the wait went unexercised.
+      // Before the fix nothing asks, and the title is never sent.
       let armed = false;
+      let settleMetLoading = false;
       const watched: E2eBrowserPage = {
         ...browser.page,
         evaluate: (expression) => {
           const answer = browser.page.evaluate(expression);
-          if (armed && expression.includes('timeOrigin')) {
+          if (armed && expression.includes('addEventListener')) {
             armed = false;
-            releaseTitle();
+            void browser.page
+              .evaluate('document.readyState')
+              .then((state) => {
+                settleMetLoading = state !== 'complete';
+              })
+              .finally(() => releaseTitle());
           }
           return answer;
         },
@@ -188,6 +197,7 @@ describe.skipIf(noBrowser)('every e2eTest audits the browser’s accessibility t
       });
       const told = await outcome(run).finally(() => releaseTitle());
       expect(caughtLoading).toBe(true);
+      expect(settleMetLoading).toBe(true);
       expect(told).toBe('passed');
     },
     E2E_BROWSER_OPEN_MS,

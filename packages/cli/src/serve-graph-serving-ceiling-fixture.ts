@@ -419,5 +419,8 @@
  * `recentEventLoopLagMs` ring-buffer reader (`X_INSTRUMENT_SLOT_FORBIDDEN`).
  * raised 1630 → 1631, measured 1631 (2026-12-19, #1782 review): `jobs/src/limiter-bounds.ts` — see
  * `MIGRATE_CEILING`'s raise of the same day.
+ * raised 1631 → 1632, measured 1632 (2026-12-20, plan 101 sweep 3): `cli/src/messages-retire.ts`,
+ * the `x retire` and `x env --contract` strings, joined into the one catalog `messages.ts` every
+ * role's `msg()` reads.
  */
-export const SERVING_ROLE_CEILING = 1631;
+export const SERVING_ROLE_CEILING = 1632;

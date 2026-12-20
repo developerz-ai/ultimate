@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { CdpCallFailedError, LAUNCHED_CLOSE_MS } from '@ultimat3/scraping/cdp';
 import { E2E_BROWSER_OPEN_MS } from './cdp-browser';
 import { e2eApp, e2eBrowser } from './e2e-browser-handle';
+import { E2E_FILE_CONTEXT_MS } from './e2e-file-context';
 import { startE2eRun } from './e2e-run';
 import {
   clearPublishedRun,
@@ -212,8 +213,34 @@ describe('unit · what the next file’s setup reaches, and the run’s end', ()
     expect(second.closedCount()).toBe(1);
     // And its deadline holds the relaunch it may wait for, not only a close and a stop.
     expect(run.hooks.afterMs).toBeGreaterThanOrEqual(
-      2 * LAUNCHED_CLOSE_MS + E2E_BROWSER_OPEN_MS + E2E_APP_STOP_MS,
+      2 * LAUNCHED_CLOSE_MS + E2E_BROWSER_OPEN_MS + E2E_FILE_CONTEXT_MS + E2E_APP_STOP_MS,
     );
+  });
+});
+
+// Review #1796: two more boundaries while the relaunch was held queued switches on the RETIRING
+// browser, and one of them, run after the relaunch, disposed the replacement's context.
+describe('unit · boundaries while a relaunch is in flight', () => {
+  test('they open nothing on the retiring browser, and the replacement keeps its context', async () => {
+    const first = fakeBrowser('first');
+    const second = fakeBrowser('second');
+    const run = harness([first, second]);
+    const gate = heldOpen(run);
+    await startE2eRun(run.deps);
+    await run.installedOptions()?.newBuild?.();
+    first.browserCalls.length = 0;
+    run.hooks.boundary?.(); // the deploy's relaunch, held in its open
+    run.hooks.boundary?.(); // two files with no tests behind it
+    run.hooks.boundary?.();
+    await drainTurns();
+    gate.resolve();
+    await run.hooks.before?.();
+    await drainTurns();
+
+    expect(first.browserCalls.filter((call) => !call.startsWith('use'))).toEqual([]);
+    expect(second.browserCalls.filter((call) => call.startsWith('Target.dispose'))).toEqual([]);
+    expect(pageContext()).toBe('second-ctx-1');
+    expect(sessionOf()).toBe('second');
   });
 });
 

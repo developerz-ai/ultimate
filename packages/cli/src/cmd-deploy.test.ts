@@ -139,14 +139,14 @@ describe('unit · x deploy --method is a closed set', () => {
       expect([raw, (thrown as { code?: string }).code]).toEqual([raw, 'X_CLI_UNKNOWN_COMMAND']);
       expect([raw, (thrown as { cause: string }).cause]).toEqual([
         raw,
-        `"x deploy --method ${raw}" is not a command (known: compose, helm)`,
+        `"x deploy --method ${raw}" is not a command (known: compose, helm, kustomize)`,
       ]);
       expect([raw, (thrown as { fix: string }).fix]).toEqual([raw, 'x deploy --method compose']);
     }
   });
 
-  test('both declared methods still resolve, and the absent flag is compose', () => {
-    expect(DEPLOY_METHODS).toEqual(['compose', 'helm']);
+  test('every declared method still resolves, and the absent flag is compose', () => {
+    expect(DEPLOY_METHODS).toEqual(['compose', 'helm', 'kustomize']);
     expect(readMethod(undefined)).toBe('compose');
     for (const method of DEPLOY_METHODS) expect(readMethod(method)).toBe(method);
   });

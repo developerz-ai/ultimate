@@ -54,13 +54,12 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `verify-e2e.ts` / `doctor-browser.ts` | `e2e` floored with no Chrome is `X_VERIFY_E2E_BROWSER_MISSING`; `x doctor` reports the browser |
 | `coverage-remap.ts` / `coverage-island.ts` / `island-bundle-options.ts` | a coverage build credits island chunk lines to their sources via the chunk's source map |
 | `coverage-{floor,lcov,source,island,remap}.ts` / `verify-coverage-run.ts` | an app's `unit` coverage floor; `coverage-lcov.ts` is the ONE lcov reader † |
-| `verify-{step-deadline,deadline,failed-runs,stalled,progress}.ts` | a step past its deadline is `X_VERIFY_STEP_TIMEOUT`; its children are killed by tag † |
+| `verify-{step-deadline,deadline,failed-runs,stalled*,progress}.ts` | past its deadline `X_VERIFY_STEP_TIMEOUT`, silent and CPU-idle past `idleTimeoutMs` `X_VERIFY_STEP_STALLED`; children killed by tag † |
 | `load-findings.ts` | a module-load failure is reported once, by `manifest`; each step that loads the app stands down (`blockedByLoad`) † |
 | `verify-contract-diff.ts` | `contract-diff`: baseline `x.manifest.json` at HEAD, in CI at the merge base † |
 | `verify-factories.ts` | `unit` lints `<app>/packages/db/factories.ts` (`X_TEST_FACTORY_INVALID`) |
 | `verify-seeds.ts` / `verify-seeds-probe.ts` | `unit` runs the seeds in a child on `x exercise`'s scratch database; an uncoded throw is `X_SEED_FAILED` † |
-| `boundary-findings.ts` / `app-boundaries.ts` / `boundary-cuts.ts` / `package-boundaries.ts` | surface + layer rules, `X_BOUNDARY_PACKAGE_TO_APP`; a `fix:` is the concrete cut † |
-| `app-boundaries.ts` (workspaces) | `@<scope>/<app>/<rest>` resolves onto `apps/<app>/<rest>` when that is an app source, so the surface rules hold across app workspaces |
+| `boundary-findings.ts` / `app-boundaries.ts` / `boundary-cuts.ts` / `package-boundaries.ts` | surface + layer rules (across app workspaces too), `X_BOUNDARY_PACKAGE_TO_APP`; a `fix:` is the concrete cut † |
 | `app-transport.ts` / `browser-{transport,import-chain,barrel-cut}.ts` / `transport-*.ts` / `binding-names.ts` / `import-closure.ts` / `server-barrels.ts` | `boundaries`: one browser transport; a server barrel below an island is cut at its first hop † |
 | `guards.ts` / `guard-sources.ts` | an app's `guards/*.ts`, run on `boundaries`; ONE shared walk (`GuardSources`) † |
 | `guards-built-in.ts` / `guards-built-in-refusal.ts` | shipped guards run from the installed CLI, never a copy; `guards/shipped.json` is the opt-in and the severities; `x g guard <shipped>` is `X_GUARD_BUILT_IN` |

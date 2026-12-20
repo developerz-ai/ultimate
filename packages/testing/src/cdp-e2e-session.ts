@@ -62,6 +62,28 @@ const field = (from: unknown, key: string): string | undefined => {
   return typeof value === 'string' ? value : undefined;
 };
 
+const switchLate = (budgetMs: number): CdpTimeoutError =>
+  new CdpTimeoutError({
+    method: 'deliverPush: the file’s browser context to open',
+    timeoutMs: budgetMs,
+  });
+
+/** The context a switch in flight lands on, or `X_CDP_TIMEOUT` once `budgetMs` is spent waiting. */
+const switchWithin = async (
+  landing: Promise<string | undefined>,
+  budgetMs: number,
+): Promise<string | undefined> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(switchLate(budgetMs)), Math.max(0, budgetMs));
+  });
+  try {
+    return await Promise.race([landing, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 /**
  * Start watching the browser. Targets are attached PAUSED (`waitForDebuggerOnStart: true`) and
  * released only once their network domain is ENABLED, in dispatch order — a SharedWorker opens its
@@ -415,8 +437,20 @@ export async function cdpE2eSession(options: CdpE2eSessionOptions): Promise<E2eS
     connection,
     openTab: (browserContextId) => openTab(browserContextId),
     async deliverPush(push, tabSession) {
-      contextId = await context;
-      await delivery(push, tabSession);
+      // A push naming its tab needs no default: it never waits on a switch, nor shares its refusal.
+      if (tabSession !== undefined) return delivery(push, tabSession);
+      // Landed already (no switch in flight): the push's budget is its own, untouched.
+      if (Bun.peek.status(context) !== 'pending') {
+        contextId = await context;
+        return delivery(push, tabSession);
+      }
+      // One budget from the call: the switch's wait is spent from it, never added before it.
+      const budgetMs = push.timeoutMs ?? options.loadTimeoutMs;
+      const started = performance.now();
+      contextId = await switchWithin(context, budgetMs);
+      const left = Math.floor(budgetMs - (performance.now() - started));
+      if (left <= 0) throw switchLate(budgetMs);
+      await delivery({ ...push, timeoutMs: left }, tabSession);
     },
     useContext(next) {
       context = Promise.resolve(next);

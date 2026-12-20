@@ -231,6 +231,24 @@ days**, the same interval `daysBetween` measures. `from`'s own day counts, `to`'
 neither endpoint's wall-clock time is part of the question. A reversed range is the same count
 negated; an empty one is `0` in either direction, never `-0`.
 
+## Every export
+
+`src/index.ts`, explicit; the sections above cover the rest. As of 2026-12.
+
+| Module | Exports |
+|---|---|
+| instants (`instant.ts`) | `Instant` · `instant(date)` (a copy) · `fromIso` · `toIso` · `fromEpochMs` · `toEpochMs` · `now(clock?)` (default `systemClock`) · `addMs` · `differenceMs(from, to)` · `epoch()` |
+| zones (`zones.ts`, `zone-canonical.ts`) | `TimeZone` · `UTC` · `isValidTimeZone` · `assertTimeZone` (returns the canonical spelling) · `canonicalTimeZone` · `offsetAt(zone, at)` (minutes east of UTC: `Asia/Kathmandu` → 345) · `zonePartsAt(zone, at)` · `ZoneParts` · `zoneAbbrev(zone, at, locale?, style?)` (`EDT`) · `observesDst(zone, at)` |
+| request zone (`context.ts`) | `resolveTimeZone(sources, overrides?)` → `{ zone, source }` · `TimeZoneSources` (`user`, `cookie`, `query`, `header`, `detected`) · `TimeZoneSourceName` · `TimeZoneResolution` · `configureTime(partial)` · `timeConfig()` (`{ defaultZone: 'UTC', order }` until configured) · `TimeConfig` · `currentTimeZone()` (core's `Ctx.tz`, else the default) · `TIMEZONE_HEADER` (`x-timezone`) · `TIMEZONE_COOKIE` (`x_timezone`) · `TIMEZONE_DETECTED_COOKIE` (`x_timezone_detected`) |
+| format (`format.ts`) | `formatDateTime` · `formatDate` · `formatTime` · `formatWithOffset` · `formatRange(from, to, options)` (`14–16 Mar 2026`: the locale collapses it) · `formatRelative` · `ordinal(n)` (`3rd`, English only) · `FormatContext` (`{ locale, zone }`, both required) · `FormatDateTimeOptions` · `FormatRelativeOptions` · `DateTimeStyle` |
+| wall clock (`zoned.ts`) | `toZoned` · `fromZoned` · `fromZonedDetailed` · `FromZonedOptions` · `FromZonedResult` · `GapPolicy` · `OverlapPolicy` · `WallClock` · `ZonedDateTime` · `ZonedResolution` · the calendar-day functions above |
+| durations (`duration.ts`) | `MS` · `SECOND` · `MINUTE` · `HOUR` · `DAY` · `parseDuration('2h30m')` (ms) · `toMs(duration)` / `toSeconds(duration)` (a string or a number of ms) · `formatDuration(ms, locale, { maxUnits?, style? })` (`2 hr 30 min` in `en`) · `formatDurationIso(ms)` (`PT2H30M`) · `FormatDurationOptions` |
+| cron (`cron.ts`) | `parseCron` · `isValidCron` · `matchesCron(expr, at, zone)` · `nextCronOccurrence(expr, zone, after)` · `nextCronOccurrences(expr, zone, after, count)` · `nextCronOccurrenceMs(expr, zone, afterMs)` · `describeCron` · `CronExpression` · `CronPhrases` |
+| schedule (`schedule.ts`) | `nextLocalSlot(slot, after)` (strictly after) · `LocalSlot` (`{ zone, hour, minute?, second? }`) |
+| business days (`business.ts`) | `BusinessCalendar` · `IsoWeekday` · `WEEKEND_SAT_SUN` · `WEEKEND_FRI_SAT` · `WEEKEND_SUN_ONLY` · `isBusinessDay` · `isHoliday` · `nextBusinessDay` (today if it already qualifies) · `addBusinessDays` · `businessDaysBetween` |
+| calendar dates (`plain-date.ts`, `plain-date-range.ts`, `months.ts`) | the `PlainDate` functions above · `PlainDate` · `PlainDateParts` · `PLAIN_DATE_PATTERN` (the regex source a CHECK constraint and a JSON Schema both spell) · `plainDateRange` · `PlainDateRangeOptions` · `MAX_PLAIN_DATE_RANGE_DAYS` (3660) · `addPlainMonths` · `addMonthsInZone` |
+| errors (`errors.ts`) | `TimeError` · `TimeErrorCode` · `TIME_ERROR_CODES` |
+
 ## Errors
 
 | Code | When |

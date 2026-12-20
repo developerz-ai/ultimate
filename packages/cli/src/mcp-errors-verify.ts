@@ -6,6 +6,8 @@
 import type { CliErrorCode } from './error-codes';
 
 export const VERIFY_FIXES = {
+  X_VERIFY_STEP_STALLED:
+    'x verify --json   # the finding names the step, its last line and the files still running: rerun those alone; raise the idleTimeoutMs of that step in x.verify.json only when a quiet, CPU-idle stretch is measured as real work',
   // The same two edits `vanishedSuiteFinding` names, verbatim, so both surfaces of this code hand
   // an agent one instruction. Neither edit is scripted here on purpose: a command that rewrites
   // x.verify.json is the gate editing its own ratchet, which is the false green the floor closes.

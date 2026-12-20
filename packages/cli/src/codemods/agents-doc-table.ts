@@ -16,8 +16,15 @@ interface TableLine {
 
 /** A GFM delimiter row: `:?-+:?` cells, outer pipes optional. */
 const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-/** A fenced code block's opening or closing line: three or more backticks or tildes. */
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+/** A fenced code block's opener: three or more backticks (an info string with none) or tildes. */
+const OPENER = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
+/** Its closer: the run alone on its line, trailing whitespace only — `~~~md` inside one is code. */
+const CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+/**
+ * A line opening another block, which ends a table (GFM): a quote, a heading, a list item (a fence
+ * is code already). Never a header either: unquoted, unindented rows would land outside that block.
+ */
+const BLOCK_START = /^ {0,3}(?:>|#{1,6}(?:[ \t]|$)|[-+*][ \t]|\d{1,9}[.)][ \t])/;
 const ANCHOR = '`X_FILE_TOO_LONG`';
 
 /** A row's cells, `\|` kept inside its cell; outer pipes optional. */
@@ -31,16 +38,35 @@ const cellsOf = (line: string): readonly string[] =>
 
 const hasPipe = (line: string): boolean => /(?<!\\)\|/.test(line);
 
+/** Leading columns, a tab to the next multiple of four: four or more is an indented code block. */
+function indentOf(line: string): number {
+  let columns = 0;
+  for (const char of line) {
+    if (char === ' ') columns += 1;
+    else if (char === '\t') columns += 4 - (columns % 4);
+    else break;
+  }
+  return columns;
+}
+
+/**
+ * Whether a line can sit in a table at the top level: a line indented four columns is code (or a
+ * list's continuation, where unindented rows would end the list), and another block's opener ends it.
+ */
+const tableLine = (line: string): boolean =>
+  hasPipe(line) && indentOf(line) < 4 && !BLOCK_START.test(line);
+
 /** Whether each line sits in a fenced code block (its fence lines included): an example, no table. */
 function fencedLines(lines: readonly string[]): readonly boolean[] {
   let open: string | undefined;
   return lines.map((line) => {
-    const fence = FENCE.exec(line)?.[1];
     if (open === undefined) {
-      if (fence !== undefined) open = fence;
+      const opener = OPENER.exec(line);
+      open = opener?.[1] ?? opener?.[2];
       return open !== undefined;
     }
     // Closed by the same character, at least as long; an unclosed fence runs to the end.
+    const fence = CLOSER.exec(line)?.[1];
     if (fence !== undefined && fence[0] === open[0] && fence.length >= open.length)
       open = undefined;
     return true;
@@ -49,7 +75,7 @@ function fencedLines(lines: readonly string[]): readonly boolean[] {
 
 /**
  * Every markdown table's body rows, as GFM reads one: a header line, a delimiter row with as many
- * cells, then the lines holding a pipe after them. Nothing inside a fenced code block.
+ * cells, then the lines holding a pipe after them up to another block's start. Nothing in code.
  */
 function tables(text: string): readonly { header: string; rows: readonly TableLine[] }[] {
   const lines = text.split('\n');
@@ -63,7 +89,7 @@ function tables(text: string): readonly { header: string; rows: readonly TableLi
     if (
       header === undefined ||
       separator === undefined ||
-      !hasPipe(header) ||
+      !tableLine(header) ||
       !SEPARATOR.test(separator) ||
       cellsOf(separator).length !== cellsOf(header).length
     ) {
@@ -72,7 +98,7 @@ function tables(text: string): readonly { header: string; rows: readonly TableLi
     }
     const rows: TableLine[] = [];
     let next = index + 2;
-    for (let row = prose(next); row !== undefined && hasPipe(row); row = prose(next)) {
+    for (let row = prose(next); row !== undefined && tableLine(row); row = prose(next)) {
       rows.push({ text: row, ended: next < lines.length - 1 });
       next += 1;
     }
@@ -87,6 +113,18 @@ const isConventions = (header: string): boolean => {
   const cells = cellsOf(header);
   return cells.length === 3 && cells[2] === 'Refused by';
 };
+
+/** Every body row of every table in `text`, as GFM reads them: what a brief's tables say. */
+export const tableRows = (text: string): readonly string[] =>
+  tables(text).flatMap((table) => table.rows.map((row) => row.text));
+
+/** Whether `text` holds a 3-column `| … | Refused by |` table: a placement can only be ambiguous. */
+export const hasConventionsTable = (text: string): boolean =>
+  tables(text).some((table) => isConventions(table.header));
+
+/** Whether one of those tables has a body row: with none, there is no row to place new ones by. */
+export const hasConventionsRows = (text: string): boolean =>
+  tables(text).some((table) => isConventions(table.header) && table.rows.length > 0);
 
 const once = (text: string, part: string): boolean => text.split(part).length === 2;
 

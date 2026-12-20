@@ -64,16 +64,17 @@ Budgets are unchanged and still measured in **real bytes on disk** — `measureD
 ## x deploy
 
 ```bash
-x deploy --image repo/app:tag [--method compose|helm] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json]
+x deploy --image repo/app:tag [--method compose|helm|kustomize] [--emit dir] [--release name] [--namespace ns] [--timeout 15m] [--dry-run] [--json]
 ```
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | `--image` | string | `ultimate-app:dev` | image reference to deploy |
-| `--method` | string | `compose` | `compose` or `helm` |
-| `--release` | string | `app.config.ts`'s `name` | helm release name; `helm` only |
-| `--namespace` | string | the kube context's | helm namespace; `helm` only |
-| `--timeout` | string | `15m` | how long helm waits for the migrate hook and the rollout; `helm` only |
+| `--method` | string | `compose` | `compose`, `helm`, or `kustomize` — writes the chart's objects as `base/` + `overlays/production/` from the same facts (`docker/helm/values.yaml` + the helm path's `--set` pairs) and runs nothing |
+| `--emit` | string | `docker/kustomize` | where `--method kustomize` writes; `kustomize` only, refused (`X_CLI_BAD_FLAG`) on `compose` and `helm`. A symlink in any path component under it, or two generated names on one inode, is `X_SCAFFOLD_PATH_ESCAPE` before any file is written; a replaced file keeps its mode |
+| `--release` | string | `app.config.ts`'s `name` | the release name the objects are named and labelled by; `helm` and `kustomize` |
+| `--namespace` | string | the kube context's | `helm`: the release namespace; `kustomize`: `namespace:` in the overlay |
+| `--timeout` | string | `15m` | `helm`: how long helm waits for the migrate hook and the rollout; `kustomize`: how long the printed apply line (`data.apply`) waits on the migrate Job before it applies the roles |
 | `--dry-run` | boolean | `false` | print the plan, run nothing |
 
 `compose` is six ordered steps against `docker/docker-compose.prod.yml` — `run --rm migrate` to
@@ -92,13 +93,13 @@ migrate hook was still applying a long migration. `--json` reports helm's own ve
 (`deployed`, `failed`) or `unknown` when helm printed no record. The release was the literal `app`
 for every app; it is now `app.config.ts`'s `name`, and `--release app` addresses a release an
 earlier version created. `--release`, `--namespace` and `--timeout` on `--method compose` are
-refused (`X_CLI_BAD_FLAG`), never ignored. There is no `X_NOT_IMPLEMENTED` branch: the command implements helm
+refused (`X_CLI_BAD_FLAG`), never ignored, and so is `--emit` on `compose` or `helm`. There is no `X_NOT_IMPLEMENTED` branch: the command implements helm
 completely, so an app that deleted its chart gets helm's own error and an app with no `helm` on
 `PATH` gets `X_CLI_UNEXPECTED` naming the binary to install. An image pinned by digest is refused
 before the upgrade starts — the chart renders `repository:tag` with no digest branch.
 
 **An unknown `--method` is refused, never defaulted.** `x deploy --method helmm` is
-`X_CLI_UNKNOWN_COMMAND` listing `compose, helm`; it used to run the six-step Compose plan and report
+`X_CLI_UNKNOWN_COMMAND` listing `compose, helm, kustomize`; it used to run the six-step Compose plan and report
 `method: "compose"` back to an operator who asked for a Helm upgrade.
 
 **There is no `--critical` flag**, `As of 2026-08-23`. It was deleted; the parser answers
@@ -129,12 +130,14 @@ file. A failed step's `X_DEPLOY_FAILED` cause carries the container's own line �
 Does production serve this build, does it hold, and does a worker of this build claim every queue. A GitOps roll never runs `x deploy`; this runs in either case. HTTP and Postgres only. `As of 30.0.0`
 
 ```bash
-x deploy verify --url <origin> [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json]
+x deploy verify --url <origin> [--manifests <path>] [--build <id>] [--window 60s] [--interval 5s] [--timeout 10m] [--idle-ok <queue,…>] [--json]
+x deploy verify --manifests <path> [--json]
 ```
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
-| `--url` | string | required | a bare `http(s)` origin; a path, query or credentials are refused |
+| `--url` | string | required for the live check | a bare `http(s)` origin; a path, query or credentials are refused |
+| `--manifests` | string | — | a rendered manifest file or directory (a `--method kustomize` emit, `helm template` output): each probe on a path or port the app boot does not serve is an `X_DEPLOY_PROBE_PATH` **warning** (`data.warnings`), never the verdict. Alone, `--url` is not needed, and `--build`, `--window`, `--interval`, `--timeout` and `--idle-ok` are refused (`X_CLI_BAD_FLAG`): nothing is sampled, so they would check nothing |
 | `--build` | string | `x.manifest.json`'s `buildId` | the id that must answer: `BUILD_ID`, or whatever CI stamped |
 | `--window` | string | `60s` | how long consecutive good samples must span. `0`: answered once |
 | `--interval` | string | `5s` | the gap between samples |

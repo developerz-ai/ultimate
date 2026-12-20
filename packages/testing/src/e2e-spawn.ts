@@ -124,10 +124,9 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
   // Every app process — the first, a clash's retry, each deploy's — is the supervisor's child, never
   // this process's: `bun test` kills its own children at any test's timeout, and a deploy's app
   // spawned inside a test died there, refusing every later test's request (`e2e-app-supervisor.ts`).
-  const supervisor = startAppSupervisor();
-  // Drained from the start and kept bounded: an app's log is unbounded, and a pipe nobody reads
-  // fills its buffer and blocks the child on its next write — an app that "never got ready".
-  const tail = drainTail(...supervisor.output);
+  // Kept bounded: an app's log is unbounded. The supervisor drains its pipes into it from the start.
+  const tail = boundedTail();
+  const supervisor = startAppSupervisor(tail.append);
   // A PAIR: `x dev` binds its sync node on `port + 1`, and a held neighbour exited the app at boot.
   // Its own scrape port too: every role opens one, the default is a fixed 9090, and a second app —
   // or a developer's `x dev` — already holding it is an app that dies at boot with X_PORT_IN_USE.
@@ -189,25 +188,40 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
     await child.end(termGraceMs, KILL_GRACE_MS);
     await supervisor.close();
   };
+  const deploy = async (next: Readonly<Record<string, string>>): Promise<void> => {
+    // `stop()` is final. A child respawned here would be one no later `stop()` kills — the flag
+    // already says done — and `startE2eApp` has deleted the state directory it would boot on.
+    assert(
+      !stopped,
+      'restart() was called on an e2e app that was already stopped, so there is no app to deploy over',
+      'startE2eApp({ root }) again for a fresh app — restart() is for an app that is still running',
+    );
+    // The same port and the same state directory — a deploy, not a second app: a tab already
+    // open on `base` sees the new build on its next request, and the data it wrote is still there.
+    // A deploy cannot move: the port is the one this app held a moment ago, never a fresh ask.
+    await child.end(termGraceMs, KILL_GRACE_MS);
+    // A `stop()` while that end ran has closed the supervisor: nothing may be spawned through it.
+    assert(
+      !stopped,
+      'restart() was overtaken by stop(): the app was stopped while its old build was ending, so there is no app to deploy over',
+      'startE2eApp({ root }) again for a fresh app — await a restart() before stop()ping its app',
+    );
+    tail.reset();
+    child = spawnApp(next);
+    await ready(child);
+  };
+  // One deploy at a time. Overlapping, both resumed from the one shared `end()` and both spawned on
+  // the same port: one lost the bind and refused, the other's child replaced the tracked one. Each
+  // waits for the one before it, whatever that one answered — a refused deploy is the caller's.
+  let deploying: Promise<void> = Promise.resolve();
   return {
     base,
     log: () => tail.read(),
     stop,
-    async restart(next: Readonly<Record<string, string>> = {}): Promise<void> {
-      // `stop()` is final. A child respawned here would be one no later `stop()` kills — the flag
-      // already says done — and `startE2eApp` has deleted the state directory it would boot on.
-      assert(
-        !stopped,
-        'restart() was called on an e2e app that was already stopped, so there is no app to deploy over',
-        'startE2eApp({ root }) again for a fresh app — restart() is for an app that is still running',
-      );
-      // The same port and the same state directory — a deploy, not a second app: a tab already
-      // open on `base` sees the new build on its next request, and the data it wrote is still there.
-      // A deploy cannot move: the port is the one this app held a moment ago, never a fresh ask.
-      await child.end(termGraceMs, KILL_GRACE_MS);
-      tail.reset();
-      child = spawnApp(next);
-      await ready(child);
+    restart(next: Readonly<Record<string, string>> = {}): Promise<void> {
+      const run = deploying.then(() => deploy(next));
+      deploying = run.catch(() => undefined);
+      return run;
     },
   };
 }
@@ -215,23 +229,15 @@ export async function spawnE2eApp(options: SpawnE2eAppOptions): Promise<SpawnedE
 const TAIL_CHARS = 16_000;
 
 /**
- * Read both streams to their end in the background; answer the last `TAIL_CHARS` of either since
- * the last `reset()` — the streams outlive each app, and `log()` is the CURRENT one's.
+ * The last `TAIL_CHARS` of what every app printed since the last `reset()` — the pipes outlive each
+ * app, and `log()` is the CURRENT one's.
  */
-function drainTail(...streams: readonly ReadableStream<Uint8Array>[]): {
-  read(): string;
-  reset(): void;
-} {
+function boundedTail(): { append(text: string): void; read(): string; reset(): void } {
   let text = '';
-  for (const stream of streams) {
-    void (async () => {
-      const decoder = new TextDecoder();
-      for await (const chunk of stream) {
-        text = (text + decoder.decode(chunk, { stream: true })).slice(-TAIL_CHARS);
-      }
-    })().catch(() => undefined);
-  }
   return {
+    append: (more) => {
+      text = (text + more).slice(-TAIL_CHARS);
+    },
     read: () => text,
     reset: () => {
       text = '';

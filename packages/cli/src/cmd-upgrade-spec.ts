@@ -11,7 +11,7 @@ export const upgradeSpec: CommandSpec = {
   summary:
     'move every @ultimat3/* one major in lockstep, raise the Bun floor, install, apply codemods, gate — and name the section to read',
   usage:
-    'x upgrade [--to <version>] [--only <step>[,<step>…]] [--dry-run] [--json] · x upgrade codemods --from <version> [--to <version>] [--dry-run] [--json]',
+    'x upgrade [--to <version>] [--only <step>[,<step>…]] [--dry-run] [--plan] [--json] · x upgrade codemods --from <version> [--to <version>] [--dry-run] [--json]',
   // The one command a repository with pins and no `app.config.ts` can still use: `upgrade-root.ts`
   // finds its root, and its report says which check it could run. `codemods` needs the app.
   subcommands: UPGRADE_SUBCOMMANDS,
@@ -42,6 +42,13 @@ export const upgradeSpec: CommandSpec = {
       type: 'boolean',
       summary:
         'report the pins, the Bun floor edits, the codemods and the section; write nothing, run no gate',
+    },
+    {
+      name: 'plan',
+      type: 'boolean',
+      subcommands: ['run'],
+      summary:
+        "a dry run plus data.plan: every breaking entry of the hop's walkthrough, each marked codemod (the one carrying it) or manual (the hand step), with the app's tracked files that spell its names",
     },
   ],
 };

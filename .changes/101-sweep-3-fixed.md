@@ -1,0 +1,50 @@
+### Fixed
+
+- `x upgrade`'s `compose-dev-name` codemod no longer renames the dev compose project while docker still holds volumes or containers under the old project `docker`. It refuses with `X_UPGRADE_DEV_VOLUMES_ORPHANED` and prints, with this app's names, the dump, copy and restore commands to move the data first.
+- `x kit` and `x upgrade` write the agent kit in the app's own Biome format, so a strict formatter config no longer flags the managed files, and the drift check compares the same bytes the writer wrote. The design-research skill's front matter no longer reads as Markdown to Biome's formatter, which had turned `*` in a permission and a glob into `_`.
+- `@ultimat3/entity`'s `$view` reads the `date()` pattern from `@ultimat3/time` rather than keeping a second copy.
+- `@ultimat3/testing` e2e driver:
+  - `deliverPush` with an explicit `tab` delivers even after a file's context switch failed; a push waiting on a switch counts its `timeoutMs` from the call; a detached tab's push watcher is dropped.
+  - The per-test a11y check cannot outlast its budget: a tree read or a final state read that never answers is `X_CDP_TIMEOUT` naming the page.
+  - File boundaries after a deploy no longer open a context on the browser being closed, or dispose the new browser's context; the boundaries of consecutive empty files collapse into one switch.
+  - An e2e app that exits at boot is judged on its full output, so a port clash is retried rather than reported as a boot failure.
+  - `stop()` during `restart()` ends the app once, and the restart is refused with `X_INVARIANT` rather than waiting out its budget; stopping an app no longer leaves its grace timers pending.
+- `x upgrade`'s `docs-shipped-guards-promoted` codemod reads the brief as Markdown. It no longer puts rows into an example inside a tilde or ```` ```md ```` fence, into a 4-space-indented code block, or below a `>` quote under the table. It recognises a guard row written without outer pipes, and when the insertion point appears twice, the skip says so instead of saying there is no table.
+- The admin jobs overview's "Updated at" stamp shows the date as well as the time, in the reader's time zone.
+- `@ultimat3/testing` e2e driver, from the review of this release:
+  - Two overlapping `restart()` calls on an e2e app deploy in order instead of both spawning on the same port.
+  - An a11y audit that gives up on an accessibility-tree read stops the tab issuing node-description calls (new optional `AxTreeRequest.signal`).
+  - An a11y read whose answer arrives after the audit's deadline is refused (`X_CDP_TIMEOUT`) instead of passing.
+- Superseded-workaround reports, from the review of this release:
+  - The `advisory-lock-by-hand` row names only `pg_advisory_xact_lock`: session, try and shared locks are no longer told to move to `lockKey`.
+  - A patch on an `@ultimat3/*` package at 31.52.0 or later is no longer called fixed.
+  - A JSX note above the framework preload alone is not a hit.
+  - Examples inside `/* */` blocks are not read as code.
+  - Compiled binaries under `bin/` are skipped.
+  - Fixes that open with a shell command paste and run as written.
+- `x upgrade --plan` runs one `git grep` for every entry, and paths are no longer C-quoted. An entry with no searchable name says "not searched", and a failed search says "files unknown". `x kit` keeps a CRLF formatter's output.
+- Codemods, from the review of this release:
+  - `compose-dev-name` prints the data move only for a dev stack this checkout started. The dump must read back before `down`, and a volume copy refuses a destination already holding data.
+  - `all-bounded` and `filtered-write-chain` rewrite only a `db`/`tx` resolved to the app's db package or a transaction callback. Parenthesised and optional calls are reported, and `biome.jsonc` is read as JSONC.
+  - `dependabot-group` reports a narrowed or shadowed `@ultimat3/*` group.
+  - `on-mount` refuses namespace and optional Solid calls, and a doubly imported `onMount`.
+- `x deploy --method kustomize`, from the review of this release:
+  - It refuses a symlink under `--emit` before writing anything (`X_SCAFFOLD_PATH_ESCAPE`).
+  - Its `data.apply` deletes the release's migrate Job first, so a rollback reruns migrate.
+  - The emitted migrate Job has no TTL, so a GitOps self-heal no longer reruns migrate.
+  - `app.kubernetes.io/version` is cut to a valid 63-character label.
+  - `--emit` on `--method compose` or `helm` is `X_CLI_BAD_FLAG`.
+- `x deploy verify --manifests` without `--url` refuses `--build`, `--window`, `--interval`, `--timeout` and `--idle-ok`. Its probe check reads a missing `ROLE` as `web`, walks `kind: List`, checks a manifest with a quoted `{{`, and leaves values from Secrets ungraded.
+- From the review of this release:
+  - `x env --contract`: an app declaration of a framework key no longer drops its secret flag, its deployed requirement or its every-role scope.
+  - `x retire`: signals only a process that has armed its retire, so it no longer kills a booting worker; never a recycled pid; never re-sends at the deadline.
+  - `x verify`'s idle limit counts reaped children's CPU and judges a stall on the activity seen after the CPU read. It stops polling once the deadline wins, and it cuts credentials from `X_VERIFY_STEP_STALLED`/`X_VERIFY_STEP_TIMEOUT` causes and metadata.
+- `compose-dev-name` proves the dev dump by restoring it in full into a throwaway database before `down`; `pg_restore --list` passed a dump that was cut short. It offers `down -v` only for a dev stack this checkout started.
+- `all-bounded` and `filtered-write-chain` accept a `db` handle only when it is the db package's own `db` export, and a `tx` only from a transaction or `lockKeys` callback on a handle. A binding in a `switch` case now shadows the import.
+- `x deploy --method kustomize`'s `data.apply` runs the migrate Job alone and waits for it to complete before applying the roles. It deletes only succeeded migrate Jobs, never a running one. `--timeout` (default 15m) sets the wait, and `data.migrateJob` names the Job. The emitted Job is in Argo CD sync wave `-1`, so a sync runs it before the roles.
+- The kustomize emit refuses a generated file that is a symlink, or two generated paths that resolve to one file (`X_SCAFFOLD_PATH_ESCAPE`). `x deploy verify --manifests` reads a repeated env name by its last entry, as the kubelet does.
+- `x retire --wait` reports a retire only when it sees the process exit or be replaced, and without procfs it signals only PID 1. `x verify`'s stalled and timeout findings cut credentials per argument, including multi-word values and assignments inside another value; a `ps`-only command line is shown as its program alone.
+- `compose-dev-name`'s dump check restores into a freshly named scratch database, created with no drop first, and drops only that one. An existing `x_dump_check` database is never touched.
+- `x deploy --method kustomize` writes each file by rename, so a hard-linked destination never overwrites the other name. Two generated paths on one inode are refused (`X_SCAFFOLD_PATH_ESCAPE`). `data.apply` renders the overlay once and applies the migrate Job and the roles from that snapshot. It deletes the migrate Job only once its `Complete` condition is `True`.
+- `x retire` signals any pid other than 1 only through a pidfd opened before its identity is read, so a reused pid never receives the signal; where no pidfd exists, such a pid is refused. `x verify`'s stalled and timeout findings hide a credential passed as the argument after `Bearer`, `Basic`, `Token` or an open `Authorization:`.
+- `x deploy --method kustomize` refuses a symlink in any path component under `--emit`. The check runs before any file is written and again before each one lands (`X_SCAFFOLD_PATH_ESCAPE`). A re-emitted file keeps its mode, and its temp file is created 0600, so a 0600 manifest is never replaced with a 0644 one.

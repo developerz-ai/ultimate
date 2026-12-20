@@ -10,6 +10,8 @@
 // The app's output is this process's own stdout and stderr, inherited. When the test process goes
 // away (the IPC channel closes), the app is killed with it: nothing outlives the run.
 
+import { exitMark } from './e2e-app-process-output';
+
 interface Running {
   readonly app: Bun.Subprocess;
   readonly abort: AbortController;
@@ -35,12 +37,35 @@ const strings = (value: unknown): Record<string, string> => {
   return out;
 };
 
-const within = (ms: number, work: Promise<unknown>): Promise<boolean> =>
-  Promise.race([work.then(() => true), Bun.sleep(ms).then(() => false)]);
+/** Whether `work` finished inside `ms`; the timer is cleared either way, so no wait outlives it. */
+const within = async (ms: number, work: Promise<unknown>): Promise<boolean> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
-/** `send` is the IPC channel's: `process.send` in the supervisor process, a recorder in a test. */
-export function createSupervisor(send: (message: Record<string, unknown>) => void): Supervisor {
+/**
+ * `send` is the IPC channel's: `process.send` in the supervisor process, a recorder in a test.
+ * `mark` writes app `id`'s exit marker into both output pipes (`e2e-app-process-output.ts`), BEFORE
+ * its `exited` is sent: behind every byte the app wrote, so the parent's tail is whole by then.
+ */
+export function createSupervisor(
+  send: (message: Record<string, unknown>) => void,
+  mark: (id: number) => void = () => undefined,
+): Supervisor {
   const apps = new Map<number, Running>();
+  const exited = (message: Record<string, unknown> & { readonly id: number }): void => {
+    mark(message.id);
+    send({ op: 'exited', ...message });
+  };
 
   function spawn(message: unknown): void {
     const id = Number(field(message, 'id'));
@@ -61,13 +86,13 @@ export function createSupervisor(send: (message: Record<string, unknown>) => voi
     } catch (error) {
       // Refused before it ran: thrown out of here it took the whole supervisor down, and the
       // parent read a silent exit as an app that "never answered /readyz".
-      send({ op: 'exited', id, code: -1, error: String(error) });
+      exited({ id, code: -1, error: String(error) });
       return;
     }
     apps.set(id, { app, abort });
     void app.exited.then((code) => {
       apps.delete(id);
-      send({ op: 'exited', id, code });
+      exited({ id, code });
     });
   }
 
@@ -103,9 +128,15 @@ export function createSupervisor(send: (message: Record<string, unknown>) => voi
 }
 
 if (import.meta.main) {
-  const supervisor = createSupervisor((message) => {
-    process.send?.(message);
-  });
+  const supervisor = createSupervisor(
+    (message) => {
+      process.send?.(message);
+    },
+    (id) => {
+      process.stdout.write(exitMark(id));
+      process.stderr.write(exitMark(id));
+    },
+  );
   process.on('message', (message: unknown) => {
     void supervisor.handle(message);
   });

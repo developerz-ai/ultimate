@@ -24,6 +24,7 @@ import { overlapAllocations } from './verify-memory';
 import { inCi, judgeSkips } from './verify-skip-ceiling';
 import { appliesReason, ranNothingReason, skipLines } from './verify-skip-reason';
 import { failedBeforeDeadline, stalledOutput, stepTimeoutFinding } from './verify-stalled';
+import { raceIdle, stalledOutcome } from './verify-stalled-idle';
 import type {
   CoverageNumbers,
   StepOutcome,
@@ -33,7 +34,7 @@ import type {
 } from './verify-step';
 import { GATE_COMMAND } from './verify-step';
 import type { StepDeadline } from './verify-step-deadline';
-import { stepDeadline } from './verify-step-deadline';
+import { stepDeadline, stepIdleMs } from './verify-step-deadline';
 import { isStrict, judgeUnrun, skipWhy } from './verify-strict';
 import { suiteStepDeadline } from './verify-suite-deadline';
 import { resetTestDiscovery } from './verify-tests';
@@ -357,18 +358,27 @@ async function runStep(
     named ? undefined : await suiteStepDeadline(ctx, step.name),
   );
   const guard = guardStep(ctx.runner, `${step.name}@${runId}`);
-  const raced = await raceDeadline(
-    step.run({ ...ctx, runner: guard.runner }).catch(
-      (error: unknown): StepOutcome => ({
-        ok: false,
-        findings: [findingOf(error, step.name, command)],
-      }),
-    ),
-    deadline.ms,
+  // And an idle limit inside it: children silent and off-CPU that long are a hang, stopped by the
+  // same kill (`verify-stalled-idle.ts`, `X_VERIFY_STEP_STALLED`).
+  const work = step.run({ ...ctx, runner: guard.runner }).catch(
+    (error: unknown): StepOutcome => ({
+      ok: false,
+      findings: [findingOf(error, step.name, command)],
+    }),
   );
+  const idleMs = stepIdleMs(step.name, floor?.idleTimeoutMs);
+  // The deadline can win over work that never settles, and then nothing awaits the idle watch:
+  // ended here, or it reads the process table every tick for the rest of a long-lived verifier.
+  const idle = new AbortController();
+  const raced = await raceDeadline(
+    raceIdle(work, guard, idleMs, { signal: idle.signal }),
+    deadline.ms,
+  ).finally(() => idle.abort());
   const outcome: StepOutcome = raced.timedOut
     ? await expired(step.name, deadline, guard, command)
-    : raced.value;
+    : raced.value.stalled
+      ? await stalledOutcome(step.name, raced.value.stall, guard, command)
+      : raced.value.value;
   // A suite that executed nothing did not run, whatever its exit code says: `bun test` exits 0
   // over an all-skipped file, so the counts are the only channel that can tell the two apart.
   // ONE definition of "nothing ran", read twice, because the floor decides which of the two

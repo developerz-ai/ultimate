@@ -1,5 +1,6 @@
 // The file-context switch over a fake session: two boundaries back to back run one after the
-// other, never interleaved, and a switch the browser refused is answered — to the run and to
+// other, never interleaved, queued ones collapse into one, a replaced browser's switch touches
+// nothing of the new one, and a switch the browser refused is answered — to the run and to
 // every default of the session — with its own error.
 
 import { expect, test } from 'bun:test';
@@ -44,22 +45,69 @@ const fakeBrowser = (refuseCreate = false) => {
   return { browser: { session } as unknown as E2eBrowser, log, port };
 };
 
-test('two boundaries back to back switch in turn: each context is disposed before the next opens', async () => {
+test('a boundary while a switch runs waits its turn: the last is disposed before the next opens', async () => {
   const { browser, log, port } = fakeBrowser();
   const files = fileContexts({ switched: () => undefined });
   files.begin(browser);
+  // In flight: its create is still being answered.
+  await Promise.resolve();
+  await Promise.resolve();
+  files.begin(browser);
+  expect(await files.settled()).toBeUndefined();
+  expect(log).toEqual(['create ctx-1', 'dispose ctx-1', 'create ctx-2']);
+  expect(await port.context()).toBe('ctx-2');
+  expect(files.tab()).toEqual({ id: 'ctx-2' } as never);
+});
+
+// Review #1796: files with no tests are boundaries back to back, and each queued a whole switch —
+// a backlog the run's teardown then waited out, one context opened for nobody after another.
+test('boundaries queued behind a running switch collapse into ONE: every caller lands on it', async () => {
+  const { browser, log, port } = fakeBrowser();
+  const files = fileContexts({ switched: () => undefined });
+  files.begin(browser);
+  await Promise.resolve();
+  await Promise.resolve();
+  files.begin(browser);
+  const second = port.context();
   files.begin(browser);
   files.begin(browser);
   expect(await files.settled()).toBeUndefined();
-  expect(log).toEqual([
-    'create ctx-1',
-    'dispose ctx-1',
-    'create ctx-2',
-    'dispose ctx-2',
-    'create ctx-3',
-  ]);
-  expect(await port.context()).toBe('ctx-3');
-  expect(files.tab()).toEqual({ id: 'ctx-3' } as never);
+  expect(log).toEqual(['create ctx-1', 'dispose ctx-1', 'create ctx-2']);
+  expect(await second).toBe('ctx-2');
+  expect(await port.context()).toBe('ctx-2');
+});
+
+// Review #1796: a switch queued on a browser being replaced ran after `forget()`, and disposed the
+// replacement's context as if it were the last file's.
+test('after forget(), a switch of the replaced browser touches nothing of the new one', async () => {
+  const old = fakeBrowser();
+  const next = fakeBrowser();
+  const seeding = Promise.withResolvers<void>();
+  const preparing = Promise.withResolvers<void>();
+  let prepares = 0;
+  const files = fileContexts({
+    prepare: () => {
+      prepares += 1;
+      if (prepares > 1) return Promise.resolve();
+      preparing.resolve();
+      return seeding.promise;
+    },
+    switched: () => undefined,
+  });
+  files.begin(old.browser);
+  await preparing.promise;
+  files.begin(old.browser); // queued behind the one held in its preparation
+  files.forget();
+  files.begin(next.browser);
+  expect(await files.settled()).toBeUndefined();
+  seeding.resolve();
+  for (let turn = 0; turn < 20; turn += 1) await new Promise((tick) => setImmediate(tick));
+  expect(next.log).toEqual(['create ctx-1']);
+  expect(files.tab()).toEqual({ id: 'ctx-1' } as never);
+  expect(old.log).toEqual(['create ctx-1']);
+  expect(await old.port.context().catch((error: unknown) => error)).toBeInstanceOf(
+    CdpCallFailedError,
+  );
 });
 
 test('a refused switch is the run’s to answer, and every session default answers it too', async () => {

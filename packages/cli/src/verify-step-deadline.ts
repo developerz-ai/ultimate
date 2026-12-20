@@ -9,6 +9,20 @@ import type { SuiteDeadline } from './verify-suite-deadline';
 /** The `x.verify.json` key: `{ "stepTimeoutMs": { "unit": 900000 } }`. */
 export const STEP_TIMEOUT_FIELD = 'stepTimeoutMs';
 
+/** The `x.verify.json` key for a step's idle limit: `{ "idleTimeoutMs": { "unit": 300000 } }`. */
+export const IDLE_TIMEOUT_FIELD = 'idleTimeoutMs';
+
+/**
+ * How long a step's children may print nothing and burn no CPU before the step is stopped as
+ * stalled (`verify-stalled-idle.ts`), whatever is left of its deadline: a hung suite never holds
+ * the whole 45 minutes. Not stretched by pace — a busy child on a slow box still burns CPU.
+ */
+export const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
+
+/** The idle limit a step runs under: `x.verify.json`'s `idleTimeoutMs`, else the default. */
+export const stepIdleMs = (step: VerifyStepName, table: StepTimeouts | undefined): number =>
+  table?.[step] ?? DEFAULT_IDLE_TIMEOUT_MS;
+
 /**
  * A check step — the compiler, biome, an in-process scan. Five minutes at a 4-core CI runner's
  * pace; a slower machine runs it under this times its own (`stepDeadline`, `verify-pace.ts`).
@@ -94,27 +108,28 @@ export const stepDeadline = (
 };
 
 /**
- * `stepTimeoutMs` out of `x.verify.json`, or the reasons it is not one. A value that is not a
- * positive whole number is refused, never read as "no deadline": a typo that removed the deadline
- * is the hang this file exists to end.
+ * `stepTimeoutMs` (or `field`: `idleTimeoutMs`) out of `x.verify.json`, or the reasons it is not
+ * one. A value that is not a positive whole number is refused, never read as "no deadline": a typo
+ * that removed the deadline is the hang this file exists to end.
  */
 export function readStepTimeouts(
   payload: Record<string, unknown> | undefined,
   declared: readonly string[],
+  field: string = STEP_TIMEOUT_FIELD,
 ): { timeouts?: StepTimeouts; problems: readonly string[] } {
-  const raw = payload?.[STEP_TIMEOUT_FIELD];
+  const raw = payload?.[field];
   if (raw === undefined) return { problems: [] };
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return { problems: [`"${STEP_TIMEOUT_FIELD}" is not an object of { "<step>": milliseconds }`] };
+    return { problems: [`"${field}" is not an object of { "<step>": milliseconds }`] };
   }
   const problems: string[] = [];
   const timeouts = new Map<string, number>();
   for (const [step, ms] of Object.entries(raw)) {
     if (!declared.includes(step)) {
-      problems.push(`"${STEP_TIMEOUT_FIELD}" names ${step}, which x verify does not run`);
+      problems.push(`"${field}" names ${step}, which x verify does not run`);
     } else if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms <= 0) {
       problems.push(
-        `"${STEP_TIMEOUT_FIELD}" gives ${step} ${JSON.stringify(ms)}, which is not a positive whole number of milliseconds`,
+        `"${field}" gives ${step} ${JSON.stringify(ms)}, which is not a positive whole number of milliseconds`,
       );
     } else timeouts.set(step, ms);
   }
