@@ -2,7 +2,7 @@
 
 **From v31: at most one major every 90 days, the previous major gets security fixes for 6 months after its successor, and a removal is deprecated for at least one minor first.** Each rule is refused by a script, not remembered by a person — the table at the bottom names the code.
 
-**Next major window:** opens on `2027-03-09`, 90 days after 32.0.0 (2026-12-09). The bump that ships a major rewrites this line (`scripts/release.ts`).
+**Next major window:** opens on `2027-03-20`, 90 days after 33.0.0 (2026-12-20). The bump that ships a major rewrites this line (`scripts/release.ts`).
 
 ## What is covered
 
