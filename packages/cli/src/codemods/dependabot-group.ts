@@ -90,7 +90,7 @@ const firstGroup = (document: unknown, entry: number): string | undefined => {
 
 export const codemod: Codemod = {
   id: 'dependabot-group',
-  since: '32.1.2',
+  since: '32.2.0',
   summary: `${DEPENDABOT_PATH} moves every @ultimat3/* package in one group, as x new writes it: a bump of one alone is an install no release shipped`,
   async run(app) {
     const file = await readText(app, DEPENDABOT_PATH);

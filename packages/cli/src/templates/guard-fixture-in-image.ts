@@ -70,7 +70,10 @@ export function testImportsInImage(
       findings.push({
         code: CODE,
         cause: \`\${at} imports \${spec}, which the production image does not contain (a devDependency or a dropped test file), and \${DOCKERIGNORE} ships this file — the image's module scan fails on it and nothing is published\`,
-        fix: \`if \${file.path} is test support, rename it to *.test.ts or add it to \${DOCKERIGNORE}; if the image needs it, move what it uses out of \${spec} into apps/ or packages/ — then: x verify --only boundaries\`,
+        // A file already named as a test is dropped only by a dockerignore rule: renaming it is no fix.
+        fix: TEST_FILE.test(file.path)
+          ? \`add \${file.path} (or **/*.test.ts) to \${DOCKERIGNORE}, so the image never ships it — then: x verify --only boundaries\`
+          : \`if \${file.path} is test support, rename it to *.test.ts or add it to \${DOCKERIGNORE}; if the image needs it, move what it uses out of \${spec} into apps/ or packages/ — then: x verify --only boundaries\`,
         at,
       });
     }
