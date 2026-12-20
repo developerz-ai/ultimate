@@ -36,7 +36,7 @@ const refusal = (dir: string, path: string): ScaffoldPathEscapeError =>
 async function checkedPath(dir: string, path: string): Promise<Stats | undefined> {
   const root = resolve(dir);
   const target = resolve(root, path);
-  const parts = relative(root, target).split(sep);
+  const parts = relative(root, target).split(sep); // native-path: split on the host separator and lstat'ed, never printed
   if (target === root || !target.startsWith(`${root}${sep}`) || parts.includes('..')) {
     throw refusal(dir, path);
   }
