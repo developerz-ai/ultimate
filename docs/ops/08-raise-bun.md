@@ -29,8 +29,8 @@ say so; never put the floor on `main` (`X_BREAKING_ON_MAIN`).
 | Site | What to write |
 |---|---|
 | `.bun-version` | `<new>` |
-| `.github/actions/setup/action.yml`, `.github/workflows/release.yml` (both jobs) | `bun-version: '<new>'` |
-| `scripts/setup.ts` | `REQUIRED_BUN = [<major>, <minor>, <patch>] as const` |
+| `.github/actions/setup/action.yml`, `.github/workflows/release.yml` (both jobs), `.github/workflows/deploy-social-demo.yml` (its bare `setup-bun`, no composite) | `bun-version: '<new>'` |
+| `scripts/setup.ts` | `REQUIRED_BUN = '<new>'` |
 | `packages/cli/src/app-root.ts` | `REQUIRED_BUN = '<new>'` — the floor `x` and `x doctor` enforce (`X_BUN_VERSION`), and what `x new` writes into a scaffold's `engines.bun` |
 | `engines.bun` in the root `package.json` and every `packages/`, `examples/`, `dummy/` manifest | `>=<new>` |
 | `@types/bun` in the root `package.json` | `<new>` |

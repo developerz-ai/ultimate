@@ -113,21 +113,17 @@ function hasXScript(from: string): boolean {
   }
 }
 
-/** Semver-lite compare, sufficient because both sides are plain `major.minor.patch`. */
+/**
+ * Semver order: a prerelease sorts below its release, so `1.5.0-canary.1` is under a `1.5.0` floor
+ * (it predates the release's fixes) while `1.5.1-canary.1` is above it. A string that is no
+ * version is never at least anything.
+ */
 export function versionAtLeast(found: string, required: string): boolean {
-  const parse = (input: string): readonly number[] =>
-    input
-      .split('-')[0]
-      ?.split('.')
-      .map((part) => Number.parseInt(part, 10) || 0) ?? [];
-  const a = parse(found);
-  const b = parse(required);
-  for (let i = 0; i < 3; i += 1) {
-    const left = a[i] ?? 0;
-    const right = b[i] ?? 0;
-    if (left !== right) return left > right;
+  try {
+    return Bun.semver.order(found, required) >= 0;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 export function requireBunVersion(found: string, required: string = REQUIRED_BUN): void {

@@ -78,7 +78,7 @@ const appDockerfiles = (): readonly string[] =>
 
 /** `scripts/setup.ts`'s contributor floor, read as source rather than imported: the module installs. */
 const requiredBun = (source: string): string => {
-  const found = /const REQUIRED_BUN = \[(\d+), (\d+), (\d+)\] as const;/.exec(source);
+  const found = /const REQUIRED_BUN = '(\d+)\.(\d+)\.(\d+)';/.exec(source);
   expect(found, 'REQUIRED_BUN not found in scripts/setup.ts').not.toBeNull();
   return `${found?.[1]}.${found?.[2]}.${found?.[3]}`;
 };

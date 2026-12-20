@@ -75,8 +75,8 @@ To leave only `unit`, `live` and `e2e` to CI, name every other step: `x help ver
 ## 32.x → 33.0.0, entry by entry — **unreleased**
 
 **One entry so far** — `CHANGELOG.md`'s `[Unreleased]` breaking entries in their order, grouped by
-package, lowest tier first. No legacy path, no codemod, no shim. **Entry 1 is the whole upgrade for
-almost every app**: Bun 1.5.0 everywhere your app runs — laptop, CI, image. A later slice appends
+package, lowest tier first. No legacy path, no shim; one codemod, `runtime-pin`, for the Bun pins.
+**Entry 1 is the whole upgrade for almost every app**: Bun 1.5.0 everywhere your app runs — laptop, CI, image. A later slice appends
 its rows below the last one and never renumbers; each row's `CHANGELOG.md` line names it as `(#N)`
 after the dash.
 
@@ -88,7 +88,7 @@ moves with CI's (`scripts/bun-pin.test.ts`). The framework drops three 1.4.x wor
 
 | # | Do | What you see until you do | Entries |
 |---|---|---|---|
-| 1 | install Bun 1.5.0 (`bun upgrade`, or `curl -fsSL https://bun.sh/install \| bash -s bun-v1.5.0`) and pin it where your app pins Bun: `.bun-version`, `packageManager`, `engines.bun` (`>=1.5.0`), `@types/bun` (`1.5.0`), CI's `setup-bun` `bun-version`, every `oven/bun:` base image (`1.5-alpine` / `1.5-slim`, by digest). `x upgrade` (codemod `runtime-pin`) moves each pin `x new` wrote and lists one you chose yourself with its diff | `X_BUN_VERSION` from `x` and `x doctor` on 1.4.x | 1 |
+| 1 | install Bun 1.5.0 (`bun upgrade`, or `curl -fsSL https://bun.sh/install \| bash -s bun-v1.5.0`) and pin it where your app pins Bun: `.bun-version`, `packageManager`, `engines.bun` (`>=1.5.0`), `@types/bun` (`1.5.0`), CI's `setup-bun` `bun-version`, every `oven/bun:` base image (`1.5-alpine` / `1.5-slim`, by digest). `x upgrade` (codemod `runtime-pin`) moves the pins `x new` wrote — every Dockerfile `FROM oven/bun:` onto the scaffold's digest, every workflow `setup-bun` `bun-version:`, `engines.bun`, `.bun-version` and `packageManager` — and lists one you chose yourself with its diff. It leaves `@types/bun` alone: every `@ultimat3/*` source typechecks under 1.4.x and 1.5.0 types alike, so moving it is optional and by hand | `X_BUN_VERSION` from `x` and `x doctor` on 1.4.x | 1 |
 | 2 | pin every `@ultimat3/*` to the one new version, `bun install` | nothing yet — a mixed install is untested | — |
 | 3 | delete a `releasePluginsAfterIsolatedFile()` call from your test preload, if you copied one: it is a no-op now and leaves in a later major | nothing — it installs no hook | — |
 | 4 | `x verify` — a route or island over its budget by a few bytes moved with 1.5.0's bundler, not your code: re-measure and raise it by the measured amount, the reason in the same diff | green, or a finding whose `fix:` is the edit | — |
@@ -101,7 +101,7 @@ moves with CI's (`scripts/bun-pin.test.ts`). The framework drops three 1.4.x wor
 | Change | What you see | Fix |
 |---|---|---|
 | a process whose top-level `await` never settles EXITS (code 13, `Warning: Detected unsettled top-level await`) instead of idling | a child script that holds a lock or a port with `await new Promise(() => {})` dies at once | keep it alive with a handle: `setInterval(() => {}, 1 << 30)` before the await |
-| `spawnSync(...).exitCode` is typed `number \| null` (`@types/bun` 1.5.0) | a typecheck error where you compare it to a number | read `null` as a failure: `(exitCode ?? 1) === 0` |
+| `spawnSync(...).exitCode` is typed `number \| null` (`@types/bun` 1.5.0) | a typecheck error where it is passed, returned or computed with as a `number`; `exitCode === 0` still typechecks and already reads `null` as a failure | where a `number` is needed, read `null` as a failure: `exitCode ?? 1` |
 | `bun build` defaults to a production build | a dev bundle loses its dev-only checks | `--development` where you build for dev |
 | `bun test` sets `import.meta.env` (`DEV`, `MODE: 'test'`) | code that branches on it takes a different path under test | branch on your own env value |
 | fake timers: `advanceTimersByTime` no longer drains microtasks, and `Date.now` is faked | a test that awaited a timer's promise inside the advance hangs or reads a moved clock | `await` between advances; read time through your `Clock` |

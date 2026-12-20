@@ -102,7 +102,9 @@ describe('a realtime island under a `+..+` install directory', () => {
     const served = (await import(join(root, 'out', island?.url.slice(1) ?? ''))) as {
       mount: () => string;
     };
-    expect(served.mount()).not.toBe('X_REALTIME_UNINSTALLED');
+    // Installed, with no sync target in this fixture: the hook's own next refusal. Neither
+    // `X_REALTIME_UNINSTALLED` nor an uncoded throw (`undefined`) is this.
+    expect(served.mount()).toBe('X_SYNC_UNCONFIGURED');
     // Two real builds; past bun's 5 s default, `afterEach` deleted the root under a running one.
   }, 60_000);
 });

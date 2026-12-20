@@ -29,7 +29,7 @@ const JSX_FRAGMENT = '__xFragment';
 export const RENDER_PACKAGE = '@ultimat3/render';
 
 /**
- * The file the prelude's `@ultimat3/render` names, resolved ONCE in the LOADER's frame — never the
+ * The file the prelude's factory import names, resolved ONCE in the LOADER's frame — never the
  * compiled file's. Resolved from the IMPORTING file, the bare name died at link time with `Cannot
  * find module` in every `.tsx` compiled somewhere the package is not installed above it — a
  * `mkdtemp` fixture, a scaffolded app under test, anything outside this repository — because the
@@ -38,14 +38,14 @@ export const RENDER_PACKAGE = '@ultimat3/render';
  * The loader's frame is also the only CORRECT one: the prelude names the factory whose nodes THIS
  * package's renderer and brand checks (`isJsxNode`, `isIslandNode`) read back, so it has to be
  * this instance rather than whichever copy happens to sit above the file being compiled. The
- * loader's `onResolve` hands every bare `@ultimat3/render` this path, so the emitted text is the
- * bare name and a compiled module's bytes name no machine's directory. Through Bun 1.4.x a
- * runtime `Bun.plugin` ignored `onResolve`, and the prelude carried the resolved URL instead
- * (https://github.com/oven-sh/bun/issues/40579, fixed in 1.5.0, the floor).
+ * loader's `onResolve` hands `JSX_PRELUDE_SPECIFIER` this path, so a compiled module's bytes name
+ * no machine's directory. Through Bun 1.4.x a runtime `Bun.plugin` ignored `onResolve`, and the
+ * prelude carried the resolved URL instead (https://github.com/oven-sh/bun/issues/40579, fixed in
+ * 1.5.0, the floor).
  *
  * `undefined` in the one frame that cannot answer: inside a `bun build --compile` binary
  * `import.meta.url` is `file:///$bunfs/root/<name>` and `import.meta.resolve` throws `Cannot find
- * package`. There the hook declines and the bare name resolves from the file.
+ * package`. There the prelude names the package and it resolves from the file (`preludeSpecifier`).
  */
 export const RENDER_ENTRY = ((): string | undefined => {
   try {
@@ -54,6 +54,18 @@ export const RENDER_ENTRY = ((): string | undefined => {
     return undefined;
   }
 })();
+
+/**
+ * The prelude's OWN specifier, and the only one the loader intercepts. Not the package name: a
+ * hook on every bare `@ultimat3/render` also took an app's explicit import of it, so a module
+ * below a second installed copy got the loader's `.` and its own copy's `./server` — one module,
+ * two instances. A scheme no package can publish under, so nothing else ever matches it.
+ */
+export const JSX_PRELUDE_SPECIFIER = 'ultimate:render-jsx';
+
+/** What the prelude imports from: the private name, or the package where no hook can answer it. */
+export const preludeSpecifier = (entry: string | undefined): string =>
+  entry === undefined ? RENDER_PACKAGE : JSX_PRELUDE_SPECIFIER;
 
 /** No newline: the prelude shares line 1 with the file's own first line, so stack traces still point at it. */
 const jsxPrelude = (factory: string): string =>
@@ -245,11 +257,14 @@ export function stylesheetOrder(a: Stylesheet, b: Stylesheet): number {
  * `.tsx` source → JS calling the server factory. Exported so the transform is testable as a pure
  * function: the plugin below is the six lines of glue that hand it a file.
  *
- * `factory` is the specifier the prelude imports `h` from: the bare package name by default, which
+ * `factory` is the specifier the prelude imports `h` from: `JSX_PRELUDE_SPECIFIER` by default, which
  * the runtime loader's `onResolve` answers with `RENDER_ENTRY`, and that PATH for a bundler, which
  * never sees the runtime hook (`tsx-build-plugin.ts`).
  */
-export function transformTsx(source: string, factory: string = RENDER_PACKAGE): string {
+export function transformTsx(
+  source: string,
+  factory: string = preludeSpecifier(RENDER_ENTRY),
+): string {
   // No newline between: the prelude shares line 1 with the file's own first line, so every stack
   // trace and every reported error still points at the line the author wrote.
   return jsxPrelude(factory) + transpiler.transformSync(source);
@@ -308,11 +323,15 @@ export function installRenderLoader(): void {
   Bun.plugin({
     name: 'ultimate-render',
     setup(build): void {
-      // Every bare `@ultimat3/render` in the process, the prelude's included, is THIS instance.
-      // Declined where the loader's frame cannot resolve (`RENDER_ENTRY`): Bun's own resolution.
-      build.onResolve({ filter: /^@ultimat3\/render$/ }, () =>
-        RENDER_ENTRY === undefined ? undefined : { path: RENDER_ENTRY },
-      );
+      // The prelude's private name, and nothing else, is THIS instance: an app's own
+      // `@ultimat3/render` resolves the normal way, beside its `@ultimat3/render/server`. Where the
+      // loader's frame cannot resolve, the prelude names the package instead (`preludeSpecifier`).
+      if (RENDER_ENTRY !== undefined) {
+        const entry = RENDER_ENTRY;
+        build.onResolve({ filter: new RegExp(`^${JSX_PRELUDE_SPECIFIER}$`) }, () => ({
+          path: entry,
+        }));
+      }
 
       // The query is admitted and then stripped. `x dev` re-imports an edited route module as
       // `<path>?x-reload=<hash>` — the only cache key Bun honours — and Bun hands this hook the

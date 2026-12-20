@@ -1,21 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-// why: Bun has no native for creating or removing a directory tree, and the only file that can
-// prove the prelude resolves is one OUTSIDE this repository — which needs a real temp directory.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os'; // why: same — no Bun native answers the platform temp root.
-import { join } from 'node:path'; // why: same — Bun.write and import() both take a joined path.
-import { h } from './jsx';
+// why: Bun has no native for joining a path — the served-from-/app case builds one from the cwd.
+import { join } from 'node:path';
 import {
   claimStylesheets,
   clearStylesheets,
-  installRenderLoader,
   loadStylesheet,
-  RENDER_ENTRY,
   registeredStylesheets,
   setStylesheetRoot,
   stylesFor,
   stylesheetsRevision,
-  transformTsx,
 } from './module-loader';
 
 const SITE = '/srv/demo/apps/web/site/page.module.scss';
@@ -30,114 +23,6 @@ const occurrences = (haystack: string, needle: string): number => haystack.split
 afterEach(() => {
   clearStylesheets();
   setStylesheetRoot(undefined);
-});
-
-describe('installRenderLoader', () => {
-  test('is idempotent, so importing the package twice installs one plugin', () => {
-    expect(() => {
-      installRenderLoader();
-      installRenderLoader();
-    }).not.toThrow();
-  });
-});
-
-describe('the JSX prelude resolves from the loader, not from the compiled file', () => {
-  /**
-   * The load-bearing case, and it only fails outside the repository: the prelude's bare
-   * `@ultimat3/render`, resolved from the IMPORTING file, dies at link time with `Cannot find
-   * module` anywhere the package is not installed above it — the loader's `onResolve` answers it
-   * (a no-op on Bun 1.4.x, oven-sh/bun#40579). A fixture under `packages/` cannot see this: the
-   * repo's own `node_modules` answers for it.
-   */
-  test('a .tsx OUTSIDE the repository compiles AND evaluates', async () => {
-    installRenderLoader();
-    const root = mkdtempSync(join(tmpdir(), 'ultimate-prelude-'));
-    try {
-      await Bun.write(
-        join(root, 'outside.tsx'),
-        // `__xh` is the prelude's own binding, in module scope by the time this line runs — which
-        // is what lets the file hand the factory back for an identity check the shape cannot make.
-        'export const A = () => <p class="x">hi</p>;\nexport const factory = __xh;\n',
-      );
-      const mod = (await import(join(root, 'outside.tsx'))) as {
-        A: () => unknown;
-        factory: unknown;
-      };
-      // Reference identity, never `toEqual` on the node: a specifier resolving to a SECOND copy of
-      // this package answers a structurally identical node, and every brand check that reads it
-      // back — `isJsxNode`, `isIslandNode` — would then reject what an out-of-tree module built.
-      expect(mod.factory).toBe(h);
-      expect(mod.A()).toEqual(h('p', { class: 'x' }, 'hi'));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  /**
-   * `x dev` re-imports an edited route module as `<path>?x-reload=<hash>` — the one cache key Bun
-   * honours — and Bun hands the plugin that path QUERY INCLUDED. An anchored `/\.tsx$/` did not
-   * match it, so the reload fell through to Bun's own loader, which compiles JSX to
-   * `React.createElement`: a `ReferenceError` on the first render of every reloaded page.
-   */
-  test("a query-suffixed .tsx import compiles through this loader, not through Bun's", async () => {
-    installRenderLoader();
-    const root = mkdtempSync(join(tmpdir(), 'ultimate-reload-'));
-    try {
-      const path = join(root, 'page.tsx');
-      await Bun.write(path, 'export const A = () => <p>one</p>;\nexport const factory = __xh;\n');
-      const first = (await import(path)) as { A: () => unknown };
-      await Bun.write(path, 'export const A = () => <p>two</p>;\nexport const factory = __xh;\n');
-      const second = (await import(`${path}?x-reload=2`)) as { A: () => unknown; factory: unknown };
-      expect(first.A()).toEqual(h('p', null, 'one'));
-      expect(second.factory).toBe(h);
-      expect(second.A()).toEqual(h('p', null, 'two'));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test('the resolved entry names the same module the package name does', async () => {
-    installRenderLoader();
-    expect(RENDER_ENTRY).toBeDefined();
-    const viaEntry = (await import(RENDER_ENTRY ?? '')) as { h: unknown };
-    const viaPackageName = (await import('@ultimat3/render')) as { h: unknown };
-    expect(viaEntry.h).toBe(viaPackageName.h);
-  });
-
-  // The prelude names no machine's directory: two checkouts compile a `.tsx` to the same bytes.
-  test('the emitted prelude is the bare package name', () => {
-    const out = transformTsx('export const A = () => <p />;');
-    expect(out).toContain('from "@ultimat3/render";');
-    expect(out).not.toContain('file:');
-  });
-});
-
-describe('transformTsx', () => {
-  test('compiles JSX to the server factory, not to React.createElement', () => {
-    const out = transformTsx('export const A = () => <main class="x">hi</main>;');
-    expect(out).toContain('__xh("main"');
-    expect(out).not.toContain('React.createElement');
-  });
-
-  test('imports the factory it emits, so the module has no free variable', () => {
-    expect(transformTsx('export const A = () => <p />;')).toContain(
-      'import { h as __xh, Fragment as __xFragment } from "@ultimat3/render";',
-    );
-  });
-
-  test('a fragment compiles to the fragment factory', () => {
-    expect(transformTsx('export const A = () => <><i/><b/></>;')).toContain('__xFragment');
-  });
-
-  test('the prelude shares line 1, so a reported line number still points at the author', () => {
-    const out = transformTsx('const a = 1;\nconst b = 2;\n');
-    expect(out.split('\n')[0]).toContain('const a = 1;');
-  });
-
-  test('types are stripped — the loader replaces the whole TS pipeline for these files', () => {
-    const out = transformTsx('import type { X } from "./x";\nexport const A = (): X => <p />;');
-    expect(out).not.toContain('import type');
-  });
 });
 
 describe('loadStylesheet', () => {

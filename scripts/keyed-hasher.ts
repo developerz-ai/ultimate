@@ -8,7 +8,9 @@
 // once. Nine shipped sites — a webhook signature, a cursor, an OAuth cookie, a TOTP code, a keyed
 // fingerprint — each threw for one request after the bad key, and `jobs`' webhook suite failed
 // only when `pwa`'s VAPID suite ran first in the same process. One helper is one place to route
-// around it, and this guard is what keeps a tenth site from being written the old way.
+// around it, and this guard is what keeps a tenth site from being written the old way. Bun 1.5
+// fixed that defect, and `hmac()` now calls the keyed hasher itself: the rule stays, because the
+// next defect in the primitive is again one file to fix.
 //
 // WHAT IT READS: `CryptoHasher(` in code (strings and comments masked, so a fixture string and a
 // scaffold template are not calls), its arguments split on top-level commas. An UNKEYED hasher
@@ -81,7 +83,7 @@ export function keyedHasherFinding(site: KeyedHasherSite): Finding {
   return {
     code: 'X_KEYED_HASHER',
     at: `${site.file}:${site.line}`,
-    cause: `${site.file}:${site.line} takes an HMAC with ${site.call}; under Bun 1.4.4 a keyed Bun.CryptoHasher throws a stale OpenSSL error once after any failed WebCrypto EC import in the process, and ${HMAC_SEAM} is the one keyed hash that routes around it`,
+    cause: `${site.file}:${site.line} takes an HMAC with ${site.call}; ${HMAC_SEAM} is the one keyed hash, so a defect in the primitive under it (Bun 1.4.4's stale OpenSSL error after a failed WebCrypto EC import was one) is fixed in one file`,
     fix: `import { hmac } from '@ultimat3/core' — then at ${site.file}:${site.line} write hmac('sha256', key, data, 'hex') (no encoding for bytes; a list of parts for several update() calls); re-read the tree with: bun run keyed-hasher --json`,
   };
 }

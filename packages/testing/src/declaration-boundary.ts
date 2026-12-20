@@ -96,6 +96,15 @@ const channelModule = (): ChannelModule | undefined => {
   return path === undefined ? undefined : (require(path) as ChannelModule);
 };
 
+interface IslandModule {
+  readonly clearDeclaredIslands: () => void;
+}
+
+const islandModule = (): IslandModule | undefined => {
+  const path = loaded('@ultimat3/render', 'island.ts');
+  return path === undefined ? undefined : (require(path) as IslandModule);
+};
+
 const routeModule = (): RouteModule | undefined => {
   const path = loaded('@ultimat3/render', 'registry.ts');
   return path === undefined ? undefined : (require(path) as RouteModule);
@@ -130,6 +139,15 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
     owner: '@ultimat3/render/registry.ts',
     capture: () => routeModule()?.routeSnapshot(),
     restore: (snapshot) => routeModule()?.restoreRoutes(snapshot as RouteSnapshot),
+  },
+  {
+    // Not a table but a queue: `island()` declarations wait for the next `defineRoute` to drain
+    // them. One left by a file's last test was the next file's first route's island
+    // (`registry-mounted.test.ts` read `islands: ['card']`, from `island.test.ts`). None outlives
+    // its file, whatever the body inherited.
+    owner: '@ultimat3/render/island.ts',
+    capture: () => (islandModule() === undefined ? undefined : true),
+    restore: () => islandModule()?.clearDeclaredIslands(),
   },
   {
     owner: '@ultimat3/ai/models.ts',

@@ -37,17 +37,10 @@ import { liveSuiteLines } from './lib/test-services-hint';
 // 1.4-only API — was tried on 2026-08-27 and refused on a measured Bun 1.3.14 shutdown hang. The
 // evidence lives in `.github/actions/setup/action.yml`; do not re-derive it, and do not lower this
 // constant without reading it.
-const REQUIRED_BUN = [1, 5, 0] as const;
+const REQUIRED_BUN = '1.5.0';
 
-const bunTooOld = (version: string): boolean => {
-  const parts = version.split('.').map((part) => Number.parseInt(part, 10) || 0);
-  for (let index = 0; index < 3; index += 1) {
-    const found = parts[index] ?? 0;
-    const required = REQUIRED_BUN[index] ?? 0;
-    if (found !== required) return found < required;
-  }
-  return false;
-};
+// Semver order: a prerelease of the floor (`1.5.0-canary.1`) predates its fixes and is too old.
+const bunTooOld = (version: string): boolean => Bun.semver.order(version, REQUIRED_BUN) < 0;
 
 const args = parseScriptArgs(Bun.argv.slice(2));
 const root = repoRoot();
@@ -59,7 +52,7 @@ if (bunTooOld(Bun.version)) {
     code: 'X_BUN_VERSION',
     // Rendered from the constant, never restated: a hardcoded number here drifts silently the next
     // time the floor moves, and this string is the only thing the contributor reads.
-    cause: `Bun ${Bun.version} is older than the required ${REQUIRED_BUN.join('.')}`,
+    cause: `Bun ${Bun.version} is older than the required ${REQUIRED_BUN}`,
     fix: 'bun upgrade',
   });
 } else {
