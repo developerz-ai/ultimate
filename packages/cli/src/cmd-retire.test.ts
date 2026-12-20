@@ -190,7 +190,7 @@ describe('unit · x retire', () => {
   test('the bound is checked after the sleep: no re-send lands at the deadline', async () => {
     let sent = 0;
     const error = await retireProcess({
-      pid: 4242,
+      pid: 1,
       wait: true,
       timeoutMs: 60,
       pollMs: 60,
@@ -206,6 +206,78 @@ describe('unit · x retire', () => {
     expect(sent).toBe(1);
   });
 
+  test('facts unreadable while the pid is alive are unknown, never a retire', async () => {
+    let reads = 0;
+    let sent = 0;
+    const error = await retireProcess({
+      pid: 4242,
+      wait: true,
+      timeoutMs: 100,
+      pollMs: 10,
+      resendMs: 10,
+      platform: 'linux',
+      kill: () => {
+        sent += 1;
+      },
+      alive: () => true,
+      // Read once at the start, then unreadable: no exit and no replacement was observed.
+      identity: async () => {
+        reads += 1;
+        return reads === 1 ? { start: '100', armed: true } : undefined;
+      },
+    }).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: 'X_RETIRE_TIMEOUT', meta: { sent: 1 } });
+    expect(sent).toBe(1);
+  });
+
+  test('with no procfs to read, a live pid other than init is refused, never signalled', async () => {
+    let sent = 0;
+    const kill = (): void => {
+      sent += 1;
+    };
+    const refused = await retireProcess({
+      pid: 4242,
+      wait: true,
+      timeoutMs: 1_000,
+      platform: 'darwin',
+      kill,
+      alive: () => true,
+      identity: async () => undefined,
+    }).catch((caught: unknown) => caught);
+    expect(refused).toMatchObject({
+      code: 'X_RETIRE_SIGNAL_REFUSED',
+      fix: 'x retire --wait --json   # inside the worker’s container, where it is PID 1: the kernel drops a signal init has no listener for, and the wait re-sends it',
+    });
+    expect(sent).toBe(0);
+    // PID 1 drops an unhandled SIGUSR2 rather than dying of it: signalled, as before.
+    let checks = 0;
+    const init = await retireProcess({
+      pid: 1,
+      wait: true,
+      timeoutMs: 1_000,
+      pollMs: 10,
+      platform: 'darwin',
+      kill,
+      alive: () => {
+        checks += 1;
+        return checks < 3;
+      },
+      identity: async () => undefined,
+    });
+    expect(init).toMatchObject({ signalled: true, retired: true });
+    // A pid already gone is still nothing to retire, procfs or not.
+    const gone = await retireProcess({
+      pid: 4242,
+      wait: true,
+      timeoutMs: 1_000,
+      platform: 'darwin',
+      kill,
+      alive: () => false,
+      identity: async () => undefined,
+    });
+    expect(gone).toMatchObject({ signalled: false, retired: true, sent: 0 });
+  });
+
   test('EPERM is X_RETIRE_SIGNAL_REFUSED, and so is Windows', async () => {
     const eperm = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
     const refused = await retireProcess({
@@ -215,6 +287,7 @@ describe('unit · x retire', () => {
       kill: () => {
         throw eperm;
       },
+      identity: async () => ({ start: '1', armed: true }),
     }).catch((caught: unknown) => caught);
     expect(refused).toBeInstanceOf(RetireSignalRefusedError);
     const windows = await retireProcess({

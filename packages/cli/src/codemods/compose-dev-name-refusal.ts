@@ -31,12 +31,20 @@ const copyStep = (volume: HeldVolume, project: string): string => {
 };
 
 /**
- * The dump, verified by pg_restore reading it back, then `down` — one `&&` chain, so a failed dump,
- * an unreadable one, or a dump directory already there stops it before the container holding the
- * anonymous Postgres volume is removed.
+ * Run in the db container as `sh -c <this>`, the dump on stdin: restored in full into a throwaway
+ * database, stopping at the first error. `pg_restore --list` reads only the table of contents a
+ * custom dump starts with, so a dump cut short in its data passed it; a full restore does not.
+ */
+export const DUMP_CHECK =
+  'dropdb -U postgres --if-exists x_dump_check && createdb -U postgres x_dump_check && pg_restore -U postgres --exit-on-error --no-owner -d x_dump_check; ok=$?; dropdb -U postgres --if-exists x_dump_check; exit $ok';
+
+/**
+ * The dump, proven by DUMP_CHECK, then `down` — one `&&` chain, so a failed dump, one that does not
+ * restore, or a dump directory already there stops it before the container holding the anonymous
+ * Postgres volume is removed.
  */
 const dumpThenDown = (): string =>
-  `(umask 077; mkdir ${DUMP} && ${OLD} exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_dump -U postgres -Fc --dbname="$POSTGRES_DB"' > ${DUMP}/dev.dump.tmp && ${OLD} exec -T db pg_restore --list < ${DUMP}/dev.dump.tmp > /dev/null && mv ${DUMP}/dev.dump.tmp ${DUMP}/dev.dump) && ${OLD} down   # never -v: the volumes are the data`;
+  `(umask 077; mkdir ${DUMP} && ${OLD} exec -T db sh -c 'test -n "$POSTGRES_DB" && exec pg_dump -U postgres -Fc --dbname="$POSTGRES_DB"' > ${DUMP}/dev.dump.tmp && ${OLD} exec -T db sh -c ${quoteArg(DUMP_CHECK)} < ${DUMP}/dev.dump.tmp && mv ${DUMP}/dev.dump.tmp ${DUMP}/dev.dump) && ${OLD} down   # never -v: the volumes are the data`;
 
 /** The 32.0.1 move, in order, with this app's project and volume names. */
 export function migrationSteps(held: Held, project: string): string {
@@ -45,7 +53,7 @@ export function migrationSteps(held: Held, project: string): string {
     '# 1. stop the app and every database writer; keep them stopped until the restore succeeds',
     ...(db
       ? [
-          `# ${DUMP}/ must not exist yet; down runs only once the dump is written and reads back`,
+          `# ${DUMP}/ must not exist yet; down runs only once the dump is written and restores in full`,
           `${OLD} start db`,
           dumpThenDown(),
         ]
@@ -85,20 +93,31 @@ const ownership = (owner: StackOwner): string =>
       ? `Its containers were started from ${owner.dirs.join(', ')}, not this checkout, so no command that stops or copies them is printed here: run x upgrade codemods there first, then rerun it here`
       : `No container says which checkout made it (every unnamed dev stack on this machine was ${OLD_DEV_PROJECT}), so no command that stops or copies it is printed: the commands below claim it for this app, or name this app without it`;
 
-/** The refusal itself: the skip below carries its code and cause, so the code is thrown where read. */
+/** The fix for a stack another checkout owns, or none places: whose it is, never `down -v`. */
+const UNOWNED_FIX =
+  "docker ps -a --filter label=com.docker.compose.project=docker --format '{{.Names}} {{.Label \"com.docker.compose.project.working_dir\"}}'   # whose the old stack is: run x upgrade codemods in that checkout first, then rerun it here; if none of it is this app's, add name: <app>-dev above services: in docker/docker-compose.dev.yml by hand";
+
+/**
+ * The refusal itself: the skip below carries its code and cause, so the code is thrown where read.
+ * `down -v` is offered only for a stack this checkout owns: another's volumes may be the same ones.
+ */
 export class DevVolumesOrphanedError extends UltimateError {
-  constructor(input: { readonly cause: string }) {
+  constructor(input: { readonly cause: string; readonly owned: boolean }) {
     super({
       code: 'X_UPGRADE_DEV_VOLUMES_ORPHANED',
       cause: input.cause,
-      fix: 'docker volume ls --filter label=com.docker.compose.project=docker; docker ps -a --filter label=com.docker.compose.project=docker   # keep the data: run the dump, down, name:, copy and restore commands the compose-dev-name skip printed (docs/changelog/32.0.1.md) — the name: <app>-dev line you add by hand is never touched again; data nobody needs: docker compose -p docker -f docker/docker-compose.dev.yml down -v, then rerun x upgrade codemods',
+      fix: input.owned
+        ? 'docker volume ls --filter label=com.docker.compose.project=docker; docker ps -a --filter label=com.docker.compose.project=docker   # keep the data: run the dump, down, name:, copy and restore commands the compose-dev-name skip printed (docs/changelog/32.0.1.md) — the name: <app>-dev line you add by hand is never touched again; data nobody needs: docker compose -p docker -f docker/docker-compose.dev.yml down -v, then rerun x upgrade codemods'
+        : UNOWNED_FIX,
     });
   }
 }
 
 export function orphanedSkip(held: Held, project: string): CodemodSkip {
+  const owned = held.owner.kind === 'this';
   const refused = new DevVolumesOrphanedError({
-    cause: `docker still holds the dev stack under the old project ${OLD_DEV_PROJECT} (volumes: ${listed(held.volumes.map((volume) => volume.name))}; containers: ${listed(held.containers.map((container) => container.name))} — Postgres keeps its data in the db container's anonymous volume). Named ${project}, the next up would start on empty volumes and leave that data unreferenced, so no name was inserted. ${ownership(held.owner)}; data nobody needs: ${OLD} down -v, then rerun x upgrade codemods`,
+    cause: `docker still holds the dev stack under the old project ${OLD_DEV_PROJECT} (volumes: ${listed(held.volumes.map((volume) => volume.name))}; containers: ${listed(held.containers.map((container) => container.name))} — Postgres keeps its data in the db container's anonymous volume). Named ${project}, the next up would start on empty volumes and leave that data unreferenced, so no name was inserted. ${ownership(held.owner)}${owned ? `; data nobody needs: ${OLD} down -v, then rerun x upgrade codemods` : ''}`,
+    owned,
   });
   return {
     path: DEV_COMPOSE_PATH,

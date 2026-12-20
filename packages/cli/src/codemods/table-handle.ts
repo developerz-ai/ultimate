@@ -1,6 +1,6 @@
 // Whether the `db`/`tx` a codemod would rewrite a call on is a framework handle: resolved by scope
-// to its binding, it is `db` imported from the app's db package (`@<app>/db`, `@ultimat3/db`) or
-// the first parameter of a `.transaction()`/`.lockKeys()` callback. Anything else — a typed
+// to its binding, it is the `db` export imported from the app's db package (`@<app>/db`) or the
+// first parameter of a `.transaction()`/`.lockKeys()` callback on a handle. Anything else — a typed
 // parameter of the app's own, a local, a member, an undeclared global — is the author's to judge.
 
 import {
@@ -14,8 +14,13 @@ import {
 
 /** `@postly/db`, `@app/db/testing`, `@ultimat3/db`: an app's db package or a subpath of it. */
 const DB_PACKAGE = /^@[^/]+\/db(\/|$)/;
-/** Calls whose callback's first parameter is the transaction handle. */
-const TX_OPENERS = new Set(['transaction', 'lockKeys']);
+/** The export the app's db package names its handle by: `import { db } from '@<app>/db'`. */
+const HANDLE_EXPORT = 'db';
+/** Calls whose callback's first parameter is the transaction handle, and where that callback sits. */
+const TX_OPENERS: ReadonlyMap<string, 'first' | 'last'> = new Map([
+  ['transaction', 'first'],
+  ['lockKeys', 'last'],
+]);
 const FUNCTIONS = new Set([
   'ArrowFunctionExpression',
   'FunctionExpression',
@@ -64,7 +69,13 @@ function inStatements(statements: readonly AstNode[], name: string): Binding {
       );
       if (local === undefined) continue;
       const from = field(child(statement, 'source') ?? statement, 'value');
-      const named = local.type === 'ImportSpecifier' && field(statement, 'importKind') !== 'type';
+      const imported = child(local, 'imported');
+      const exported = identifier(imported) ?? field(imported ?? local, 'value');
+      const named =
+        local.type === 'ImportSpecifier' &&
+        field(statement, 'importKind') !== 'type' &&
+        field(local, 'importKind') !== 'type' &&
+        exported === HANDLE_EXPORT;
       return named && typeof from === 'string' && DB_PACKAGE.test(from) ? 'handle' : 'other';
     }
     if (declares(statement, name)) return 'other';
@@ -79,10 +90,16 @@ function inParams(fn: AstNode, name: string, parents: ReadonlyMap<AstNode, AstNo
   const at = params.findIndex((param) => boundNames(param, new Set()).has(name));
   if (at === -1) return identifier(child(fn, 'id')) === name ? 'other' : undefined;
   const call = parents.get(fn);
-  const opener = memberName(child(call, 'callee'));
-  const plain = identifier(params[at]) === name;
-  const asArgument = children(call, 'arguments').includes(fn);
-  return at === 0 && plain && asArgument && TX_OPENERS.has(opener ?? '') ? 'handle' : 'other';
+  const callee = child(call, 'callee');
+  const slot = TX_OPENERS.get(memberName(callee) ?? '');
+  const args = children(call, 'arguments');
+  const placed = slot === 'first' ? args[0] === fn : slot === 'last' && args.at(-1) === fn;
+  if (at !== 0 || identifier(params[at]) !== name || !placed) return 'other';
+  // The opener's receiver is a handle too: `db.transaction(…)`, `db.posts.lockKeys(…)`, `tx.…`.
+  const receiver = child(callee, 'object');
+  const root = identifier(receiver) !== undefined ? receiver : child(receiver, 'object');
+  const verified = root !== undefined && identifier(root) !== undefined;
+  return verified && isFrameworkHandle(root, parents) ? 'handle' : 'other';
 }
 
 /**
@@ -96,7 +113,11 @@ export function isFrameworkHandle(use: AstNode, parents: ReadonlyMap<AstNode, As
     let found: Binding;
     if (FUNCTIONS.has(node.type)) found = inParams(node, name, parents);
     else if (SCOPES.has(node.type)) found = inStatements(children(node, 'body'), name);
-    else if (node.type === 'CatchClause') {
+    else if (node.type === 'SwitchStatement') {
+      // Every case shares the switch's one block scope: a `const` in any case binds in all.
+      const body = children(node, 'cases').flatMap((one) => children(one, 'consequent'));
+      found = inStatements(body, name);
+    } else if (node.type === 'CatchClause') {
       found = boundNames(child(node, 'param'), new Set()).has(name) ? 'other' : undefined;
     } else if (LOOPS.has(node.type)) {
       const head = child(node, 'init') ?? child(node, 'left');

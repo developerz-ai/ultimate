@@ -196,7 +196,12 @@ export function migrateJob(facts: DeployFacts): Json | undefined {
   return {
     apiVersion: 'batch/v1',
     kind: 'Job',
-    metadata: meta(facts, `${base}-migrate-${hash}`, 'migrate'),
+    metadata: {
+      ...meta(facts, `${base}-migrate-${hash}`, 'migrate'),
+      // Not a hook — an ordinary object in an early wave: Argo CD applies wave -1 and waits for it
+      // to be healthy (a Job: complete) before the roles' wave 0, so a refused rollback rolls none.
+      annotations: { 'argocd.argoproj.io/sync-wave': '-1' },
+    },
     spec: {
       backoffLimit: migrate.backoffLimit,
       template: {

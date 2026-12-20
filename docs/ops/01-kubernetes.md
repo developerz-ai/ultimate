@@ -15,7 +15,7 @@ multi-app cluster converges on, from an operator running exactly this stack in p
 | Best when | the cluster is yours alone, or the app is the only tenant | GitOps or plain `kubectl`, and you want the chart's exact objects without Helm | the cluster is shared, GitOps-managed, and its conventions are not the chart's |
 | Deploy | `helm upgrade --install`, or `x deploy --method helm` | re-emit, commit, then `kubectl apply -k` or a GitOps controller | `git push`, a GitOps controller applies |
 | Cost | the values file is the whole API; the diff a reviewer sees is a values diff | generated files: never hand-edited, every one a real object a reviewer can read | every file yours to keep in step with the framework |
-| Migrations | one Job, ordered before every role by helm, Argo CD or a hook-blind applier — [below](#migrations) | the same Job, hash-named, no hook annotations: the roles wait on the schema stamp | the same: one Job in an earlier sync wave than the roles; see below |
+| Migrations | one Job, ordered before every role by helm, Argo CD or a hook-blind applier — [below](#migrations) | the same Job, hash-named, no hook annotations: `data.apply` runs it alone and waits before the roles; Argo CD waits on its sync wave `-1` | the same: one Job in an earlier sync wave than the roles; see below |
 
 Pick one per app and never carry both. A repo with a chart *and* a manifest tree has two sources of
 truth for the same pod — the emitted tree is the exception only because it is a projection of the
@@ -29,11 +29,18 @@ the chart's own inputs, and applies nothing.** `As of 2026-12`
 
 ```bash
 x deploy --method kustomize --image ghcr.io/you/app:1.2.3 --emit docker/kustomize --namespace shop --json
-kubectl delete job -n shop -l "app.kubernetes.io/instance=$RELEASE,app.kubernetes.io/component=migrate" --ignore-not-found \
-  && kubectl apply -k docker/kustomize/overlays/production
+O=docker/kustomize/overlays/production
+kubectl delete job -n shop -l "app.kubernetes.io/instance=$RELEASE,app.kubernetes.io/component=migrate" \
+    --field-selector status.successful=1 --ignore-not-found \
+  && kubectl apply -k "$O" -l app.kubernetes.io/component=migrate \
+  && kubectl wait -n shop --for=condition=complete "job/$MIGRATE_JOB" --timeout=15m \
+  && kubectl apply -k "$O"
 ```
 
-`$RELEASE` is `--release` (default `app.config.ts`'s `name`); the command prints the exact line as `data.apply`.
+The command prints this line, filled in, as `data.apply` (`$RELEASE` is `--release`, `$MIGRATE_JOB`
+is `data.migrateJob`): paste that. Migrate alone first, waited on, then the roles — so a rollback the
+older build's ledger refuses stops before an older pod is submitted. Only a **succeeded** Job is
+deleted: a second apply while one runs waits on it rather than cutting a migration mid-transaction.
 
 | Flag | Default | Does |
 |---|---|---|
@@ -42,7 +49,7 @@ kubectl delete job -n shop -l "app.kubernetes.io/instance=$RELEASE,app.kubernete
 | `--namespace <ns>` | none: the applier's context | set as `namespace:` in the overlay, and nowhere else |
 | `--release <name>` | `app.config.ts`'s `name` | the release name the objects are named and labelled by, as helm's. `app.kubernetes.io/version` is the tag cut to a label's 63 characters; the image keeps it whole |
 | `--dry-run` | off | lists the files, writes none |
-| `--timeout` | — | refused (`X_CLI_BAD_FLAG`): this method waits on nothing; the applier owns the wait |
+| `--timeout` | `15m` | how long `data.apply`'s `kubectl wait` waits for the migrate Job; past it the line exits non-zero and no role is applied. Not a helm duration (`5 m`): `X_CLI_BAD_FLAG` |
 
 What it writes. A file whose object list is empty is not written:
 
@@ -60,12 +67,12 @@ What it writes. A file whose object list is empty is not written:
 | Rule | Detail |
 |---|---|
 | One set of facts | `docker/helm/values.yaml`, plus the exact `--set` pairs `x deploy --method helm` would pass: `app.config.ts`'s `drain` (grace periods, the worker retire) and `jobs.maxInFlight` (the worker HPA's target). An app with no `docker/helm` renders from the values `x new` would write. `scaffold-kustomize-parity.test.ts` holds the base equal to `helm template` object for object — and skips when no `helm` binary is on the PATH |
-| Re-emit, never edit | every file's header says `Re-run it rather than editing`: the next emit overwrites it. To move the image, re-emit with the new `--image`. **Never edit the tag in place, and never a kustomize `images:` override**: the migrate Job's name hashes the image (`<release>-migrate-<8 hex>`), so a tag moved under an unchanged name is an immutable-field refusal from the API server. The name never hashes `env` (a value there is not guessable from it), so an `env`-only change re-emits the same name over a changed pod: the apply line deletes the Job first; a GitOps controller needs `kubectl delete job <release>-migrate-<hash>` once, then a sync |
+| Re-emit, never edit | every file's header says `Re-run it rather than editing`: the next emit overwrites it. To move the image, re-emit with the new `--image`. **Never edit the tag in place, and never a kustomize `images:` override**: the migrate Job's name hashes the image (`<release>-migrate-<8 hex>`), so a tag moved under an unchanged name is an immutable-field refusal from the API server. The name never hashes `env` (a value there is not guessable from it), so an `env`-only change re-emits the same name over a changed pod: the apply line deletes the succeeded Job first; a GitOps controller needs `kubectl delete job <release>-migrate-<hash>` once, then a sync |
 | Your own overlay | anything the chart does not express (a sync-wave annotation, a patch) goes in an overlay you own beside `overlays/production`: an emit writes only the files above |
 | Kubernetes 1.30+ | web and sync carry `lifecycle.preStop.sleep` unconditionally, a field older API servers lack; the chart keeps a `semverCompare` the tree cannot |
 | Helm-only | `ServiceMonitor`, `PrometheusRule` and the Grafana dashboard `ConfigMap`. Add scrape config and alerts yourself: [`03-observability.md`](./03-observability.md). A template you add to your own chart is not projected either: the objects are the scaffolded chart's |
 | Not written | the Secret each role reads (`existingSecret`): its keys are `x env --contract --role <role> --json` ([`07-deploy-contract.md`](./07-deploy-contract.md#what-each-role-reads)) |
-| Migrations | the Job carries no helm or Argo CD hook: it is an ordinary object, and the roles wait unready on the schema stamp it leaves ([below](#migrations)). **Every apply runs it afresh**, a rollback included: the name hashes the image, so re-emitting an older image names that release's Job again, and a completed one still in the cluster would be left as it is — the older build's ledger check (`X_MIGRATION_ROLLBACK_DESTRUCTIVE`) never run. So `data.apply` deletes the release's migrate Job (`-l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=migrate`) before `kubectl apply -k`, as every `helm upgrade` reruns its hook. A GitOps controller gets the same from `prune: true`: the older Job left the tree a release ago, so it was pruned and the rollback creates it |
+| Migrations | the Job carries no helm or Argo CD hook: it is an ordinary object in sync wave `-1` ([below](#migrations)). **Every apply runs it afresh and waits on it before any role**, a rollback included. The name hashes the image, so re-emitting an older image names that release's Job again, and a completed one still in the cluster would be left as it is — the older build's ledger check (`X_MIGRATION_ROLLBACK_DESTRUCTIVE`) never run. And an older build's roles boot at once over a schema whose stamp still lists them, so the Job applied beside them gates nothing. So `data.apply` deletes the release's **succeeded** migrate Jobs, applies the Job alone (`-l app.kubernetes.io/component=migrate`), `kubectl wait`s for it to complete, then applies the roles. A failed Job is kept for `kubectl logs`: delete it (`kubectl delete job <data.migrateJob>`) once read, then rerun the line. Argo CD: the Job carries `argocd.argoproj.io/sync-wave: "-1"`, so a sync applies it and waits for it to complete before the roles' wave 0 — put the Secret it reads in wave `-2` or lower — and `prune: true` removed the older Job a release ago, so the rollback creates it. Flux's kustomize-controller has no waves: it applies the Job beside the roles, so a rollback there is gated only by `data.apply` run by hand, or by the chart under the helm-controller |
 
 Check the probes before applying: `x deploy verify --manifests docker/kustomize --json`
 ([below](#check-the-probes-before-you-apply)).
@@ -258,17 +265,19 @@ the rollback fails before any role is rolled back onto a schema it cannot read. 
 revision rendered by a 31.29+ chart: the hooks that run are the target revision's own. Argo CD gets
 the same check from the Sync hook, which runs on every sync. A hook-blind applier gets it only from a
 Job that is created: the older render names the older release's Job again, and one still in the
-cluster is left as it is, its migrate never rerun. So delete the release's migrate Job before the
-apply — `kubectl delete job -l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=migrate --ignore-not-found`,
-the first half of `x deploy --method kustomize`'s `data.apply` — or let a GitOps `prune: true`
-remove it a release earlier.
+cluster is left as it is, its migrate never rerun; and one applied beside the roles gates nothing,
+since an older build's pods boot over a stamp that still lists them. So apply the Job first and wait
+on it — `x deploy --method kustomize`'s `data.apply` deletes the release's succeeded migrate Jobs,
+applies the Job alone, `kubectl wait --for=condition=complete`s it, then applies the roles ([the
+emitted tree](#the-emitted-kustomize-tree)).
 
 A successful Job is deleted (`hook-succeeded`, which Argo honours too); a failed one stays for
 `kubectl logs job/<name>` until `migrate.ttlSecondsAfterFinished` (default `86400`, a day) collects
 it — the one cleanup an applier that ignores hooks gets. A retry of the same image replaces it
 sooner; a new image's Job has another name and never does. The emitted kustomize tree's Job has no
 TTL: a GitOps self-heal recreates a collected Job and migrates again on every cycle, so a finished
-one stays until the next release prunes it or the apply line deletes it. The name hashes the image, the
+one stays until the next release prunes it or the apply line deletes it; it sits in sync wave `-1`
+instead, which Argo CD waits on before the roles. The name hashes the image, the
 `migrate` block and the chart version, never `env` (a value there is not guessable from the name):
 under an applier that ignores hooks an `env` change alone is refused as an immutable-field change
 until the Job is deleted. An app upgraded from a chart before

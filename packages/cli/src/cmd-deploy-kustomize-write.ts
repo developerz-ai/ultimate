@@ -1,6 +1,6 @@
 // The kustomize emit's writes, each proven inside the emit directory first — lexically and through
-// every symlink on the way. `Bun.write` follows a link, so a `base/` or a file linked out of the
-// tree would overwrite whatever it points at; every path is checked before the first byte lands.
+// every symlink on the way — and each onto a file of its own. `Bun.write` follows a link, so a linked
+// `base/` or file would overwrite whatever it points at; every path is checked before a byte lands.
 
 // why: Bun has no lstat or realpath primitive; only `realpath` answers where a link really points.
 import { lstat, realpath } from 'node:fs/promises';
@@ -39,23 +39,36 @@ async function landing(path: string): Promise<string | undefined> {
   }
 }
 
-/** Every file, once each one lands inside `dir`'s real path; none written while one does not. */
+/**
+ * Every file, once each one lands inside `dir`'s real path, is no link itself and shares its real
+ * path with no other; none written while one does not.
+ */
 export async function writeContained(
   dir: string,
   files: readonly { readonly path: string; readonly contents: string | Uint8Array }[],
 ): Promise<void> {
   const base = await landing(dir);
   const planned: { readonly target: string; readonly contents: string | Uint8Array }[] = [];
+  const seen = new Set<string>();
   for (const file of files) {
     const target = resolve(dir, file.path);
     const real = await landing(target);
-    if (base === undefined || real === undefined || real === base || !inside(base, real)) {
+    // A generated file that is itself a link lands on another file — the operator's, or a second
+    // generated one, whose write it would then overwrite. Two paths one real file: the same.
+    const linked = await lstat(target).then(
+      (found) => found.isSymbolicLink(),
+      () => false,
+    );
+    const escapes =
+      base === undefined || real === undefined || real === base || !inside(base, real);
+    if (escapes || linked || seen.has(real)) {
       throw new ScaffoldPathEscapeError({
         path: file.path,
         dir,
         fix: `find ${quoteArg(dir)} -type l   # remove each symlink it lists, then re-run: x deploy --method kustomize --json`,
       });
     }
+    seen.add(real);
     planned.push({ target, contents: file.contents });
   }
   for (const { target, contents } of planned) await Bun.write(target, contents);

@@ -14,6 +14,30 @@ const ASSIGNED =
 /** `--name value`: the next word, unless it is itself a flag. */
 const FLAG_VALUE = /(?<![\w-])(--?[A-Za-z][\w-]*)([ \t]+)(?!-)(\S+)/g;
 
+/**
+ * Every `pattern` match whose name is secret-named, its value cut. A match whose name is NOT is
+ * stepped past by its name and separator only, so the scan resumes INSIDE its value: in
+ * `log: API_KEY=sk-…` the value of `log` holds the assignment that must be found.
+ */
+function cutNamed(text: string, pattern: RegExp): string {
+  const scan = new RegExp(pattern.source, pattern.flags);
+  let out = '';
+  let from = 0;
+  for (let match = scan.exec(text); match !== null; match = scan.exec(text)) {
+    const [whole, name = '', sep = ''] = match;
+    const head = match.index + name.length + sep.length;
+    if (named(name)) {
+      out += `${text.slice(from, head)}${REDACTED}`;
+      from = match.index + whole.length;
+      scan.lastIndex = from;
+    } else {
+      // Forward only: the head is past the match start, since a name holds one character at least.
+      scan.lastIndex = head;
+    }
+  }
+  return out + text.slice(from);
+}
+
 const BEARER = /\b(Bearer|Basic)([ \t]+)(?!\[redacted\])\S+/g;
 
 const named = (name: string): boolean => isRedactedKey(name.replace(/^-+/, ''));
@@ -35,14 +59,41 @@ export function redactedText(
   let out = text;
   for (const value of values) out = out.replaceAll(value, REDACTED);
   out = redactUrlPassword(out);
-  out = out.replace(ASSIGNED, (whole, name: string, sep: string) =>
-    named(name) ? `${name}${sep}${REDACTED}` : whole,
-  );
-  out = out.replace(FLAG_VALUE, (whole, name: string, gap: string) =>
-    named(name) ? `${name}${gap}${REDACTED}` : whole,
-  );
+  out = cutNamed(out, ASSIGNED);
+  out = cutNamed(out, FLAG_VALUE);
   return out.replace(BEARER, `$1$2${REDACTED}`);
 }
 
-/** An argv as one line a finding may print: joined, then cut as `redactedText` cuts. */
-export const redactedArgv = (argv: readonly string[]): string => redactedText(argv.join(' '));
+/** A flag with no `=`, whose value is therefore the next argument. */
+const BARE_FLAG = /^--?[A-Za-z][\w-]*$/;
+
+/** `--name=…` or `NAME=…` with a secret name: the whole argument after `=` is its value. */
+const ARG_ASSIGNED = /^(-{0,2}[A-Za-z_][\w.-]*=)/;
+
+/**
+ * An argv as one line a finding may print, cut per ARGUMENT before it is joined: a secret-named
+ * flag's next argument and a secret-named `NAME=` argument's value are hidden whole, however many
+ * words they hold; every other argument is cut as `redactedText` cuts.
+ */
+export function redactedArgv(argv: readonly string[]): string {
+  return argv
+    .map((arg, at) => {
+      const before = argv[at - 1];
+      if (before !== undefined && BARE_FLAG.test(before) && named(before)) return REDACTED;
+      const assigned = ARG_ASSIGNED.exec(arg)?.[1];
+      if (assigned !== undefined && named(assigned.slice(0, -1))) return `${assigned}${REDACTED}`;
+      return redactedText(arg);
+    })
+    .join(' ');
+}
+
+/**
+ * A command line as a finding may show it. NUL-separated (procfs) knows its arguments, so it is
+ * cut per argument; one `ps` line does not — `--password two words` reads as two arguments there —
+ * so only its program is shown, never text whose credentials cannot be bounded.
+ */
+export function shownCommandLine(text: string, separated: boolean): string {
+  if (separated) return redactedArgv(text.split('\0').filter((arg) => arg !== ''));
+  const program = text.trim().split(/\s+/)[0] ?? '';
+  return program === '' ? '' : `${redactedText(program)} …`;
+}

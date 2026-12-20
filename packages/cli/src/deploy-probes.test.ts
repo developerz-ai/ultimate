@@ -160,6 +160,18 @@ describe('unit · X_DEPLOY_PROBE_PATH, per probe', () => {
     ).toEqual([]);
   });
 
+  test('a repeated env name is read as Kubernetes reads it: the last entry wins', () => {
+    // values.yaml `env.PORT` lands after the chart's own PORT; the pod listens on 4000.
+    const web = workload('web', { readinessProbe: get('/readyz', 3000) }, [
+      { name: 'PORT', value: '4000' },
+    ]);
+    expect(codesOf([web])).toEqual(['readinessProbe']);
+    const moved = workload('web', { readinessProbe: get('/readyz', 4000) }, [
+      { name: 'PORT', value: '4000' },
+    ]);
+    expect(codesOf([moved])).toEqual([]);
+  });
+
   test('a ROLE or port the manifest does not state is ungraded, never guessed', () => {
     const fromSecret = { valueFrom: { secretKeyRef: { name: 's', key: 'ROLE' } } };
     // ROLE from a Secret: the port check would grade a role it cannot see.

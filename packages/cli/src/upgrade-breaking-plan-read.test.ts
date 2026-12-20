@@ -32,13 +32,16 @@ const PAGE = [
   '',
 ].join('\n');
 
-const APP = {
-  'apps/web/api/a\tb.ts': 'await db.posts.updateWhere({ id }, { title });\n',
+const APP: Readonly<Record<string, string>> = {
+  'apps/web/api/a.ts': 'await db.posts.updateWhere({ id }, { title });\n',
   'apps/web/api/c.ts': 'await db.posts.deleteWhere({ id });\nconst rows = await db.posts.all();\n',
 };
 
-async function plan(runner: Runner = exec): Promise<BreakingPlan> {
-  const root = await fixture(APP);
+async function plan(
+  runner: Runner = exec,
+  files: Readonly<Record<string, string>> = APP,
+): Promise<BreakingPlan> {
+  const root = await fixture(files);
   const wikiDir = join(root, 'wiki-shipped');
   await Bun.write(join(wikiDir, 'Upgrading.md'), PAGE);
   return readBreakingPlan({ runner, root, hop, wikiDir, codemods: [] });
@@ -47,12 +50,22 @@ async function plan(runner: Runner = exec): Promise<BreakingPlan> {
 const entry = (read: BreakingPlan, n: number) => read.entries?.find((one) => one.entry === n);
 
 describe('readBreakingPlan · the files each entry is tied to', () => {
-  // `git grep` C-quotes a path holding a tab unless asked for NUL-delimited output.
-  test('a tracked path holding a tab comes back as the path itself', async () => {
+  test('each entry is tied to the tracked files spelling its names', async () => {
     const read = await plan();
-    expect(entry(read, 1)?.files).toEqual(['apps/web/api/a\tb.ts']);
+    expect(entry(read, 1)?.files).toEqual(['apps/web/api/a.ts']);
     expect(entry(read, 2)?.files).toEqual(['apps/web/api/c.ts']);
   });
+
+  // `git grep` C-quotes a path holding a tab unless asked for NUL-delimited output. POSIX only:
+  // Windows refuses a tab in a file name, so there is no such path to write there.
+  test.skipIf(process.platform === 'win32')(
+    'a tracked path holding a tab comes back as the path itself',
+    async () => {
+      const tabbed = { 'apps/web/api/a\tb.ts': APP['apps/web/api/a.ts'] ?? '' };
+      const read = await plan(exec, tabbed);
+      expect(entry(read, 1)?.files).toEqual(['apps/web/api/a\tb.ts']);
+    },
+  );
 
   test('one git grep answers every entry: the tree is walked once, not once per entry', async () => {
     const greps: (readonly string[])[] = [];

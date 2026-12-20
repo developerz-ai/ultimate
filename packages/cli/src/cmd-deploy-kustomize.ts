@@ -8,7 +8,12 @@ import { isJsonObject } from '@ultimat3/core';
 import { loadAppConfig } from './app-config-load';
 import { planDeploy } from './cmd-deploy';
 import { readHelmDrainOverrides } from './cmd-deploy-drain';
-import { HELM_DEFAULT_TIMEOUT, readLabel, readReleaseName } from './cmd-deploy-helm';
+import {
+  HELM_DEFAULT_TIMEOUT,
+  readHelmTimeout,
+  readLabel,
+  readReleaseName,
+} from './cmd-deploy-helm';
 import { writeContained } from './cmd-deploy-kustomize-write';
 import type { CommandContext } from './command';
 import { ok } from './command';
@@ -22,6 +27,7 @@ import { names } from './templates/naming';
 import { helmFiles } from './templates/scaffold-helm';
 import { kustomizeFiles } from './templates/scaffold-kustomize';
 import { applySets, deployFacts } from './templates/scaffold-kustomize-facts';
+import { migrateJob } from './templates/scaffold-kustomize-objects';
 
 /** Beside `docker/helm`, the other projection of the same chart. */
 export const KUSTOMIZE_DEFAULT_DIR = 'docker/kustomize';
@@ -52,22 +58,50 @@ async function chartInput(
   return isJsonObject(parsed) ? parsed : {};
 }
 
+/** The release's migrate Job, as the apply line names it. */
+export interface MigrateTarget {
+  readonly release: string;
+  readonly job: string;
+}
+
 /**
- * The apply, after deleting the release's last migrate Job. The Job is named by its image, so a
- * rollback re-emits the older image's name: were that Job still there (kubectl prunes nothing),
- * the apply would leave it as it is and the older build's migrate — the ledger check a rollback
- * exists for — would never run. Deleted first, every apply migrates, as every `helm upgrade` does.
+ * The apply: migrate ALONE, waited on, then the roles. The Job is named by its image, so a rollback
+ * re-emits the older image's name, and the line deletes that release's SUCCEEDED Jobs first — a
+ * finished one left in place would be applied unchanged and never rerun the ledger check a
+ * rollback exists for. Never a running one: a second apply waits on it instead of cutting it. The
+ * roles are submitted only once the Job completes, so a refused rollback serves nothing older.
  */
 export function applyLine(
   overlay: string,
-  migrateRelease: string | undefined,
+  migrate: MigrateTarget | undefined,
   namespace: string | undefined,
+  timeout: string,
 ): string {
   const apply = `kubectl apply -k ${quoteArg(overlay)}`;
-  if (migrateRelease === undefined) return apply;
+  if (migrate === undefined) return apply;
   const ns = namespace === undefined ? '' : ` -n ${quoteArg(namespace)}`;
-  const selector = `app.kubernetes.io/instance=${migrateRelease},app.kubernetes.io/component=migrate`;
-  return `kubectl delete job${ns} -l ${quoteArg(selector)} --ignore-not-found && ${apply}`;
+  const selector = `app.kubernetes.io/instance=${migrate.release},app.kubernetes.io/component=migrate`;
+  return [
+    `kubectl delete job${ns} -l ${quoteArg(selector)} --field-selector status.successful=1 --ignore-not-found`,
+    `${apply} -l app.kubernetes.io/component=migrate`,
+    `kubectl wait${ns} --for=condition=complete ${quoteArg(`job/${migrate.job}`)} --timeout=${quoteArg(timeout)}`,
+    apply,
+  ].join(' && ');
+}
+
+/** `--timeout`: how long the apply line waits on the migrate Job, helm's own duration grammar. */
+function readWait(raw: string | undefined): string {
+  try {
+    return readHelmTimeout(raw);
+  } catch (error) {
+    if (!(error instanceof BadFlagError)) throw error;
+    throw new BadFlagError({
+      flag: 'timeout',
+      command: 'deploy',
+      reason: 'it is not a positive duration such as 15m, 900s or 1h30m, which kubectl wait reads',
+      fix: 'x deploy --method kustomize --timeout 15m --json',
+    });
+  }
 }
 
 export async function runDeployKustomize(
@@ -75,15 +109,7 @@ export async function runDeployKustomize(
   root: string,
   image: string,
 ): Promise<CommandResult> {
-  // `--timeout` is how long helm WAITS; this method runs nothing, so it would be an unread knob.
-  if (flagString(ctx.args, 'timeout') !== undefined) {
-    throw new BadFlagError({
-      flag: 'timeout',
-      command: 'deploy',
-      reason: '--method kustomize writes manifests and waits on nothing; the applier owns the wait',
-      fix: 'x deploy --method kustomize --emit docker/kustomize --json',
-    });
-  }
+  const wait = readWait(flagString(ctx.args, 'timeout'));
   const release = await readReleaseName(root, flagString(ctx.args, 'release'));
   const raw = flagString(ctx.args, 'namespace');
   const namespace = raw === undefined ? undefined : readLabel('namespace', raw);
@@ -113,7 +139,14 @@ export async function runDeployKustomize(
   const shown = posixRelative(root, dir) || '.';
   // Shown and pasted into the apply command: `/` on every OS, as `posixRelative` gave it.
   const overlay = `${shown}/overlays/production`;
-  const apply = applyLine(overlay, facts.migrate === undefined ? undefined : release, namespace);
+  const job = migrateJob(facts)?.['metadata'];
+  const name = isJsonObject(job) && typeof job['name'] === 'string' ? job['name'] : undefined;
+  const apply = applyLine(
+    overlay,
+    name === undefined ? undefined : { release, job: name },
+    namespace,
+    wait,
+  );
   return ok(
     'deploy',
     msg(dryRun ? 'cli.deploy.kustomizePlanned' : 'cli.deploy.kustomizeEmitted', {
@@ -130,6 +163,7 @@ export async function runDeployKustomize(
         written: !dryRun,
         files: files.map((file) => join(shown, file.path)),
         apply,
+        migrateJob: name ?? null,
       },
       lines: [
         ...files.map((file) => `  ${join(shown, file.path)}`),

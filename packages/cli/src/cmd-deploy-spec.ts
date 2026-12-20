@@ -53,7 +53,7 @@ export const deploySpec: CommandSpec = {
       // No `default:` — the parser would then fill it on every compose deploy too, and the refusal
       // of a helm-only flag there could not tell an operator's value from its own.
       summary:
-        'how long helm waits for the migrate hook and the rollout (default 15m); verify: the whole wait (default 10m)',
+        'how long helm waits for the migrate hook and the rollout (default 15m); kustomize: how long the printed apply line waits on the migrate Job (default 15m); verify: the whole wait (default 10m)',
     },
     {
       name: 'url',

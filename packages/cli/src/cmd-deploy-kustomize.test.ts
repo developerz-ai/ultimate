@@ -75,10 +75,15 @@ describe('unit · x deploy --method kustomize', () => {
         release: 'shop',
         namespace: 'prod',
         written: true,
-        apply:
-          'kubectl delete job -n prod -l app.kubernetes.io/instance=shop,app.kubernetes.io/component=migrate --ignore-not-found && kubectl apply -k docker/kustomize/overlays/production',
       },
     });
+    const [job] = await objects(root, `${KUSTOMIZE_DEFAULT_DIR}/base/migrate-job.yaml`);
+    expect(at(result.data, 'apply')).toBe(
+      'kubectl delete job -n prod -l app.kubernetes.io/instance=shop,app.kubernetes.io/component=migrate --field-selector status.successful=1 --ignore-not-found' +
+        ' && kubectl apply -k docker/kustomize/overlays/production -l app.kubernetes.io/component=migrate' +
+        ` && kubectl wait -n prod --for=condition=complete job/${String(at(job, 'metadata', 'name'))} --timeout=15m` +
+        ' && kubectl apply -k docker/kustomize/overlays/production',
+    );
     const overlay = await objects(
       root,
       `${KUSTOMIZE_DEFAULT_DIR}/overlays/production/kustomization.yaml`,
@@ -96,15 +101,31 @@ describe('unit · x deploy --method kustomize', () => {
     ).toBe('ghcr.io/o/shop:1.2');
   });
 
-  test('the apply line deletes the last migrate Job first, so every apply — a rollback too — migrates', async () => {
+  test('the apply line runs migrate alone and waits for it, then the roles — a rollback too', async () => {
     const root = appRoot();
-    const result = await run(IMAGE, root);
-    expect(result.data).toMatchObject({
-      apply:
-        'kubectl delete job -l app.kubernetes.io/instance=shop,app.kubernetes.io/component=migrate --ignore-not-found && kubectl apply -k docker/kustomize/overlays/production',
-    });
-    // The selector is the Job's own labels: it deletes that Job and nothing else.
+    const result = await run([...IMAGE, '--timeout', '30m'], root);
     const [job] = await objects(root, `${KUSTOMIZE_DEFAULT_DIR}/base/migrate-job.yaml`);
+    const name = String(at(job, 'metadata', 'name'));
+    const steps = String(at(result.data, 'apply')).split(' && ');
+    expect(steps).toEqual([
+      // Only a SUCCEEDED Job is deleted: one still running is never cut mid-migration.
+      'kubectl delete job -l app.kubernetes.io/instance=shop,app.kubernetes.io/component=migrate --field-selector status.successful=1 --ignore-not-found',
+      // The Job alone, from the same overlay: the roles are not submitted yet.
+      'kubectl apply -k docker/kustomize/overlays/production -l app.kubernetes.io/component=migrate',
+      // The roles wait on its success: a refused rollback ledger stops the line here.
+      `kubectl wait --for=condition=complete job/${name} --timeout=30m`,
+      'kubectl apply -k docker/kustomize/overlays/production',
+    ]);
+    expect(at(result.data, 'migrateJob')).toBe(name);
+    // Argo CD applies wave -1 and waits for it to be healthy (a Job: complete) before wave 0.
+    expect(at(job, 'metadata', 'annotations')).toEqual({ 'argocd.argoproj.io/sync-wave': '-1' });
+    // Only the Job carries the component label the second step selects on.
+    for (const file of ['deployments.yaml', 'services.yaml', 'networkpolicies.yaml']) {
+      for (const object of await objects(root, `${KUSTOMIZE_DEFAULT_DIR}/base/${file}`)) {
+        expect(at(object, 'metadata', 'labels', 'app.kubernetes.io/component')).not.toBe('migrate');
+      }
+    }
+    // The selector is the Job's own labels: it deletes that Job and nothing else.
     expect(at(job, 'metadata', 'labels')).toMatchObject({
       'app.kubernetes.io/instance': 'shop',
       'app.kubernetes.io/component': 'migrate',
@@ -121,6 +142,7 @@ describe('unit · x deploy --method kustomize', () => {
     );
     expect((await run(IMAGE, off)).data).toMatchObject({
       apply: 'kubectl apply -k docker/kustomize/overlays/production',
+      migrateJob: null,
     });
   });
 
@@ -153,7 +175,7 @@ describe('unit · x deploy --method kustomize', () => {
     expect(await Bun.file(join(root, 'out', 'base', 'kustomization.yaml')).exists()).toBe(false);
   });
 
-  test('the helm path`s refusals hold: a digest image, a --timeout nothing waits on', async () => {
+  test('the helm path`s refusals hold: a digest image, a --timeout kubectl wait would refuse', async () => {
     const root = appRoot();
     const code = (pending: Promise<unknown>) =>
       pending.then(
@@ -161,7 +183,7 @@ describe('unit · x deploy --method kustomize', () => {
         (error: unknown) => (isUltimateError(error) ? error.code : error),
       );
     expect(await code(run(['--image', 'ghcr.io/o/shop@sha256:abc'], root))).toBe('X_CLI_BAD_FLAG');
-    expect(await code(run([...IMAGE, '--timeout', '5m'], root))).toBe('X_CLI_BAD_FLAG');
+    expect(await code(run([...IMAGE, '--timeout', '5 m'], root))).toBe('X_CLI_BAD_FLAG');
   });
 
   test('a symlink under the emit tree is refused before any file is written', async () => {
@@ -190,6 +212,28 @@ describe('unit · x deploy --method kustomize', () => {
     symlinkSync(victim, join(leaf, KUSTOMIZE_DEFAULT_DIR, 'base', 'services.yaml'));
     expect(await code(run(IMAGE, leaf))).toBe('X_SCAFFOLD_PATH_ESCAPE');
     expect(await Bun.file(victim).text()).toBe('keep\n');
+    // A link INSIDE the tree: one generated file onto another, or onto a file of the operator's.
+    const inner = appRoot();
+    const base = join(inner, KUSTOMIZE_DEFAULT_DIR, 'base');
+    mkdirSync(base, { recursive: true });
+    symlinkSync(join(base, 'deployments.yaml'), join(base, 'services.yaml'));
+    expect(await code(run(IMAGE, inner))).toBe('X_SCAFFOLD_PATH_ESCAPE');
+    expect(await Bun.file(join(base, 'deployments.yaml')).exists()).toBe(false);
+    const own = appRoot();
+    const ownBase = join(own, KUSTOMIZE_DEFAULT_DIR, 'base');
+    mkdirSync(ownBase, { recursive: true });
+    writeFileSync(join(own, KUSTOMIZE_DEFAULT_DIR, 'mine.yaml'), 'keep\n');
+    symlinkSync(join(own, KUSTOMIZE_DEFAULT_DIR, 'mine.yaml'), join(ownBase, 'services.yaml'));
+    expect(await code(run(IMAGE, own))).toBe('X_SCAFFOLD_PATH_ESCAPE');
+    expect(await Bun.file(join(own, KUSTOMIZE_DEFAULT_DIR, 'mine.yaml')).text()).toBe('keep\n');
+    // A directory linked onto another of the tree's: two generated paths, one real file.
+    const folded = appRoot();
+    const tree = join(folded, KUSTOMIZE_DEFAULT_DIR);
+    mkdirSync(join(tree, 'base'), { recursive: true });
+    mkdirSync(join(tree, 'overlays'), { recursive: true });
+    symlinkSync(join(tree, 'base'), join(tree, 'overlays', 'production'));
+    expect(await code(run(IMAGE, folded))).toBe('X_SCAFFOLD_PATH_ESCAPE');
+    expect(await Bun.file(join(tree, 'base', 'kustomization.yaml')).exists()).toBe(false);
   });
 
   test('setPairs keeps only the --set words of a helm argv, in order', () => {

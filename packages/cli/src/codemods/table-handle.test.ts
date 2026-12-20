@@ -52,6 +52,31 @@ describe('unit · codemods, a db/tx receiver resolved to its binding', () => {
     ],
     ['a tx of its own', 'export function f(tx: Tx) { return tx.posts.all(); }', false],
     ['a catch binding', "import { db } from '@shop/db';\ntry {} catch (db) { db.posts; }", false],
+    [
+      'another export renamed to db',
+      "import { search as db } from '@shop/db';\nf(db.posts);",
+      false,
+    ],
+    [
+      'a transaction on a client of its own',
+      "import { search } from './search';\nsearch.transaction((tx) => tx.posts.all());",
+      false,
+    ],
+    [
+      'a lockKeys on a client of its own',
+      "import { search } from './search';\nsearch.posts.lockKeys([k], (tx) => tx.posts.all());",
+      false,
+    ],
+    [
+      'the tx in a non-callback position',
+      "import { db } from '@shop/db';\ndb.posts.lockKeys((tx) => tx.posts.all(), after);",
+      false,
+    ],
+    [
+      'shadowed in a switch case',
+      "import { db } from '@shop/db';\nswitch (k) {\n  case 1:\n    const db = search;\n    db.posts;\n}",
+      false,
+    ],
   ];
   for (const [label, source, handle] of cases) {
     test(`${label}: ${handle ? 'a handle' : 'not one'}`, async () => {

@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { StepExpiry } from './verify-deadline';
 import { stepTimeoutFinding } from './verify-stalled';
 import { stepStalledFinding } from './verify-stalled-idle';
-import { redactedText } from './verify-stalled-redact';
+import { redactedArgv, redactedText, shownCommandLine } from './verify-stalled-redact';
 
 const ENV = {
   DATABASE_URL: 'postgres://app:pw-in-env@db/app',
@@ -26,6 +26,30 @@ describe('unit · redactedText', () => {
     expect(redactedText('Authorization: Bearer eyJabc.def', {})).toBe('Authorization: [redacted]');
     expect(redactedText('header Bearer eyJabc.def sent', {})).toBe('header Bearer [redacted] sent');
     expect(redactedText('using tok-from-env now', ENV)).toBe('using [redacted] now');
+  });
+
+  test('a secret-named assignment is found anywhere in a line, inside another one’s value too', () => {
+    expect(redactedText('log: API_KEY=sk-live-123', {})).toBe('log: API_KEY=[redacted]');
+    expect(redactedText('step=seed TOKEN=abc123 done', {})).toBe('step=seed TOKEN=[redacted] done');
+  });
+
+  test('an argv is cut per argument: a value of several words is hidden whole', () => {
+    expect(redactedArgv(['tool', '--password', 'two words here', '--port', '3'])).toBe(
+      'tool --password [redacted] --port 3',
+    );
+    expect(redactedArgv(['tool', '--password=two words', 'API_KEY=a b'])).toBe(
+      'tool --password=[redacted] API_KEY=[redacted]',
+    );
+    expect(redactedArgv(['bun', 'test', './a.test.ts'])).toBe('bun test ./a.test.ts');
+  });
+
+  test('a command line with no argument boundaries is shown as its program alone', () => {
+    // procfs: NUL-separated, so each argument is known.
+    expect(shownCommandLine('tool\0--password\0two words\0', true)).toBe(
+      'tool --password [redacted]',
+    );
+    // `ps`: one line, where `--password two words` cannot be told from two arguments.
+    expect(shownCommandLine('/usr/bin/tool --password two words', false)).toBe('/usr/bin/tool …');
   });
 
   test('text with no credential is left as printed', () => {

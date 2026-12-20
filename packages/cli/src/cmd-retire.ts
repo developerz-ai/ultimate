@@ -24,6 +24,9 @@ import type { CommandResult } from './output';
 import { flagBool, flagString } from './parse';
 import { RETIRE_SIGNAL } from './serve-retire';
 
+/** A container's ENTRYPOINT: the one pid whose default action for an unhandled signal is none. */
+const INIT_PID = 1;
+
 /** How often the wait asks whether the pid has left — the chart's own one-second poll. */
 const POLL_MS = 1_000;
 
@@ -110,7 +113,9 @@ function send(pid: number, kill: (pid: number) => void): boolean {
  * ARMED the retire: unarmed, a non-init pid's default action for SIGUSR2 is to die, which a wait
  * would report as a retire — so the signal waits for the listener, and without `--wait` is refused.
  * And it must be the SAME process: a pid whose start time changed was recycled, so the original is
- * gone (retired) and the newcomer is never signalled. With no procfs the pid alone is the identity.
+ * gone (retired) and the newcomer is never signalled. With no procfs neither can be checked, so
+ * only init is signalled (it drops an unhandled SIGUSR2 rather than dying of it); any other live pid
+ * is refused. The last read and the send share one turn of the loop, with no await between them.
  */
 export async function retireProcess(input: RetireInput): Promise<RetireResult> {
   if ((input.platform ?? process.platform) === 'win32') {
@@ -134,18 +139,32 @@ export async function retireProcess(input: RetireInput): Promise<RetireResult> {
   const started = realPerformanceNow();
   const waited = (): number => Math.round(realPerformanceNow() - started);
   const origin = await identity(pid);
-  /** The original process, still running, and whether it has armed the retire yet. */
-  const state = async (): Promise<'gone' | 'unarmed' | 'armed'> => {
+  const nothing: RetireResult = { pid, signalled: false, retired: true, waitedMs: 0, sent: 0 };
+  if (origin === undefined && !alive(pid)) return nothing;
+  if (origin === undefined && pid !== INIT_PID) {
+    throw new RetireSignalRefusedError({
+      pid,
+      reason: `this host exposes no /proc/${String(pid)} to confirm its ${RETIRE_SIGNAL} listener is armed, and a process other than init with none is killed by it`,
+      fix: 'x retire --wait --json   # inside the worker’s container, where it is PID 1: the kernel drops a signal init has no listener for, and the wait re-sends it',
+    });
+  }
+  /**
+   * The original process: `gone` only when observed so — the pid ended, or another process holds
+   * it. Facts unreadable while the pid is alive are `unknown`: neither signalled nor a retire.
+   */
+  const state = async (): Promise<'gone' | 'unknown' | 'unarmed' | 'armed'> => {
     if (!alive(pid)) return 'gone';
+    // Init with no procfs: the kernel drops a signal it has no listener for, so it is safe to send.
     if (origin === undefined) return 'armed';
     const now = await identity(pid);
-    if (now === undefined || now.start !== origin.start) return 'gone';
+    if (now === undefined) return 'unknown';
+    if (now.start !== origin.start) return 'gone';
     return now.armed ? 'armed' : 'unarmed';
   };
   let sent = 0;
   let lastSend = 0;
   if (origin === undefined || origin.armed) {
-    if (!send(pid, kill)) return { pid, signalled: false, retired: true, waitedMs: 0, sent: 0 };
+    if (!send(pid, kill)) return nothing;
     sent = 1;
   } else if (!input.wait) {
     throw new RetireSignalRefusedError({

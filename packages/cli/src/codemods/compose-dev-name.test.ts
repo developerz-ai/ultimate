@@ -10,12 +10,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import type { ExecResult, Runner } from '../exec';
+import { quoteArg } from '../shell-quote';
 import { names } from '../templates/naming';
 import { docsFiles } from '../templates/scaffold-docs';
 import { memoryCodemodApp } from './codemod';
 import { composeDevName, DEV_COMPOSE_PATH } from './compose-dev-name';
 import { FROZEN_DEV_COMPOSE_SHOP } from './compose-dev-name-frozen-fixture';
-import { COPY_INTO_EMPTY } from './compose-dev-name-refusal';
+import { COPY_INTO_EMPTY, DevVolumesOrphanedError, DUMP_CHECK } from './compose-dev-name-refusal';
 
 const answer = (command: readonly string[], stdout: string, code = 0): ExecResult => ({
   command,
@@ -156,7 +157,7 @@ describe('unit · codemod compose-dev-name, the old project docker still holds',
     expect(at('pg_dump')).toBeGreaterThan(-1);
     expect(at('pg_dump')).toBeLessThanOrEqual(at(' down '));
     expect(steps).toContain('name: shop-dev');
-    expect(at('name: shop-dev')).toBeLessThan(at('pg_restore -U'));
+    expect(at('name: shop-dev')).toBeLessThan(at('pg_restore -U postgres -d'));
     expect(steps.find((line) => line.startsWith('docker run'))).toStartWith(
       'docker run --rm -v docker_s3bucket:/from -v shop-dev_s3bucket:/to alpine sh -c ',
     );
@@ -169,7 +170,7 @@ describe('unit · codemod compose-dev-name, the old project docker still holds',
     const downs = steps.filter((line) => / down\b/.test(line.split('#')[0] ?? ''));
     expect(downs).toHaveLength(1);
     const [chain = ''] = downs;
-    const order = ['mkdir dev-dump-private &&', 'pg_dump', 'pg_restore --list', 'mv ', ') && '];
+    const order = ['mkdir dev-dump-private &&', 'pg_dump', 'x_dump_check', 'mv ', ') && '];
     const at = order.map((needle) => chain.indexOf(needle));
     expect(at.every((index) => index > -1)).toBe(true);
     expect(at).toEqual([...at].sort((a, b) => a - b));
@@ -228,6 +229,36 @@ describe('unit · codemod compose-dev-name, the old project docker still holds',
     expect(steps.some((line) => /\b(down|run|pg_dump)\b/.test(line.split('#')[0] ?? ''))).toBe(
       false,
     );
+  });
+
+  test('a stack this app does not own is never offered down -v, in the cause or the fix', async () => {
+    const owners = [
+      ps('/srv/blog/docker', 'db'),
+      ps(OWN, 'db') + ps('/srv/blog/docker', 'nats'),
+      '',
+    ];
+    for (const containers of owners) {
+      const { reason, steps } = await stepsFor({ ...HELD, containers });
+      expect(reason, containers).not.toMatch(/down -v/);
+      expect(steps.join('\n'), containers).not.toMatch(/down -v/);
+    }
+    expect(new DevVolumesOrphanedError({ cause: 'c', owned: false }).fix).not.toMatch(/down -v/);
+    const own = await stepsFor(HELD);
+    expect(own.reason).toContain('down -v');
+    expect(new DevVolumesOrphanedError({ cause: 'c', owned: true }).fix).toContain('down -v');
+  });
+
+  test('the dump is proven by a full restore into a throwaway database before down', async () => {
+    const { steps } = await stepsFor(HELD);
+    const chain = steps.find((line) => line.includes('pg_dump')) ?? '';
+    expect(chain).not.toContain('pg_restore --list');
+    expect(chain).toContain(quoteArg(DUMP_CHECK));
+    expect(chain).toContain(') && ');
+    expect(chain).toContain('pg_dump');
+    const check = chain.indexOf(quoteArg(DUMP_CHECK));
+    expect(check).toBeGreaterThan(chain.indexOf('pg_dump'));
+    expect(check).toBeLessThan(chain.indexOf(') && '));
+    expect(DUMP_CHECK).toContain('pg_restore -U postgres --exit-on-error');
   });
 
   test('a db container alone (its data an anonymous volume) refuses too', async () => {

@@ -57,7 +57,10 @@ function podSpec(doc: Record<string, unknown>): Record<string, unknown> {
  * manifest cannot say — a `valueFrom`, or no entry while an `envFrom` Secret may carry it.
  */
 function envValue(container: unknown, name: string): string | undefined | null {
-  const entry = list(container, 'env').find((item) => isJsonObject(item) && item['name'] === name);
+  // The LAST entry of a name: the kubelet resolves env in order, so a later one overrides.
+  const entry = list(container, 'env').findLast(
+    (item) => isJsonObject(item) && item['name'] === name,
+  );
   if (isJsonObject(entry)) {
     if (!('value' in entry)) return null;
     const value = String(entry['value'] ?? '').trim();
