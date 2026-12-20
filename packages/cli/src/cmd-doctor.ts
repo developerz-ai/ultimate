@@ -38,6 +38,7 @@ import type { CommandResult, Finding } from './output';
 import { cliVersion } from './registry';
 import { withAppTls } from './runtime-database-ssl';
 import { quoteArg } from './shell-quote';
+import { declinedCodemods } from './upgrade-codemods-declined';
 
 // `src/index.ts` publishes the seam from here; its declaration lives in `doctor-probe.ts`.
 export type { DoctorProbe } from './doctor-probe';
@@ -255,7 +256,7 @@ export async function reportDoctor(probe: DoctorReportProbe): Promise<CommandRes
   // An `x upgrade` driven by a CLI older than the codemod engine left files it owed.
   const codemods = await inApp(
     'pending codemods',
-    (root) => pendingCodemodFindings(root, probe.release),
+    async (root) => pendingCodemodFindings(root, probe.release, await declinedCodemods(root)),
     [],
   );
   const reported = counted === undefined ? reminded : withProcessesReport(reminded, counted);

@@ -84,9 +84,16 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     fix: "retryFor(error.code) — or read error.retry, 'retryable' | 'retry-after' | 'terminal' (import { retryFor } from '@ultimat3/core'); delete the match on the error's text",
   },
   {
-    // A copied sign-in slice fetching an issuer's discovery document itself.
+    // A copied sign-in slice fetching an issuer's discovery document itself. Never a test, and
+    // never a test identity provider (#1805): one that answers the well-known route — compared,
+    // a `case` or a route key — or emits the document's `jwks_uri` plays the issuer's side.
     id: 'oidc-by-hand',
-    pattern: { code: /\.well-known\/openid-configuration/ },
+    pattern: {
+      code: /\.well-known\/openid-configuration/,
+      files: /^(?!.*\.test\.[cm]?[jt]sx?$)/,
+      unless:
+        /(?:===?|\bcase)\s*(['"`])[^'"`]*\.well-known\/openid-configuration\1|(['"`])[^'"`]*\.well-known\/openid-configuration\2\s*(?:===?|:)|\bjwks_uri['"]?\s*:\s*(?!string\b)[^\s;,}]/,
+    },
     shippedIn: '32.1.0',
     replacement: "oidcLogin(auth, { issuer, clientId, toActor }) from '@ultimat3/auth'",
     fix: "oidcLogin(auth, { issuer, clientId, toActor }) — lazy discovery and key-set refetch built in (import { oidcLogin } from '@ultimat3/auth'; x g sign-in --oidc writes the wiring); delete the copied slice",

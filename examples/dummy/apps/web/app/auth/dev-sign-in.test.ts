@@ -165,6 +165,20 @@ describe('the development sign-in', () => {
       expect(refused.headers.get('location')).toBeNull();
       expect(((await refused.json()) as { code?: unknown }).code).toBe('X_FORBIDDEN');
     }
+    // `x dev --host` from the LAN: a socket naming `localhost` itself. The mount hands the leg the
+    // caller (`request.ctx.ip`), and the package refuses it — no copy of the check lives here.
+    for (const ip of ['192.168.1.20', '10.0.0.7', 'fe80::1']) {
+      const refused = await server.pipeline.handle(
+        new Request(`${ORIGIN}${DEV_IDP_AUTHORIZE_PATH}`),
+        { role: 'web', ip },
+      );
+      expect([ip, refused.status, refused.headers.get('location')]).toEqual([ip, 403, null]);
+    }
+    const loopback = await server.pipeline.handle(
+      new Request(`${ORIGIN}${DEV_IDP_AUTHORIZE_PATH}`),
+      { role: 'web', ip: '127.0.0.1' },
+    );
+    expect(loopback.status).not.toBe(403);
     // The same leg, named as this machine, still answers (with its own refusal of a bare call).
     for (const host of [ORIGIN, 'http://127.0.0.1:3000', 'http://app.localhost:3000']) {
       const answered = await server.fetch(new Request(`${host}${DEV_IDP_AUTHORIZE_PATH}`));

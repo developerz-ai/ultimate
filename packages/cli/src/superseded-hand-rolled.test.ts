@@ -204,6 +204,58 @@ describe('unit · oidc-by-hand', () => {
     expect(ids('a.ts', '// see /.well-known/openid-configuration\nf();')).toEqual([]);
     expect(ids('README.md', 'Discovery: `/.well-known/openid-configuration`.')).toEqual([]);
   });
+
+  // #1805: a test identity provider plays the issuer's side. It answers the well-known route and
+  // serves the keys; oidcLogin replaces the client, never the provider it signs in against.
+  test('a module serving discovery is the provider, not a hand-written client', () => {
+    const routed = [
+      'export const fakeIdp = Bun.serve({ port: 0, routes: {',
+      "  '/.well-known/openid-configuration': () => Response.json(discovery),",
+      '} });',
+    ].join('\n');
+    const compared = [
+      'export function handle(request: Request): Response {',
+      '  const { pathname } = new URL(request.url);',
+      "  if (pathname === '/.well-known/openid-configuration') return Response.json(doc);",
+      "  return new Response('no', { status: 404 });",
+      '}',
+    ].join('\n');
+    const cased = [
+      'switch (pathname) {',
+      "  case '/.well-known/openid-configuration':",
+      '    return Response.json(doc);',
+      '}',
+    ].join('\n');
+    const emitted = [
+      "const at = issuer + '/.well-known/openid-configuration';",
+      "const doc = { issuer, jwks_uri: issuer + '/jwks', authorization_endpoint: issuer + '/a' };",
+    ].join('\n');
+    for (const [name, text] of [
+      ['routed', routed],
+      ['compared', compared],
+      ['cased', cased],
+      ['emitted', emitted],
+    ] as const) {
+      expect([name, ids('apps/web/app/auth/fake-idp.ts', text)]).toEqual([name, []]);
+    }
+  });
+
+  test('a test file reaching discovery is a test, not a sign-in slice', () => {
+    const text = "const res = await fetch(idp.url + '/.well-known/openid-configuration');";
+    for (const path of ['apps/web/app/auth/sso.test.ts', 'apps/web/e2e/sso.e2e.test.tsx']) {
+      expect([path, ids(path, text)]).toEqual([path, []]);
+    }
+  });
+
+  test('a client reading the key set’s address is still one', () => {
+    const text = [
+      'interface Discovery { jwks_uri: string; authorization_endpoint: string }',
+      "const res = await fetch(new URL('/.well-known/openid-configuration', issuer));",
+      'const doc = (await res.json()) as Discovery;',
+      'const keys = await fetch(doc.jwks_uri);',
+    ].join('\n');
+    expect(ids('apps/web/api/sso.ts', text)).toEqual(['oidc-by-hand']);
+  });
 });
 
 describe('unit · limiter-on-lease-store', () => {

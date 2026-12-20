@@ -125,6 +125,10 @@ describe('unit · x g sign-in --oidc signs in on a fresh clone, and guards a dep
       '...(devIdp === undefined ? [] : [thisMachineOnly(mount(devIdp.authorize))])',
     );
     expect(routes).not.toContain('[mount(devIdp.authorize)]');
+    // #1783: the mount hands every leg the caller, so the package refuses a LAN caller itself.
+    expect(routes).toContain(
+      'handler: (request) => leg.handle(request.raw, { ip: request.ctx.ip }),',
+    );
     expect(ofName('/this-machine.ts')).toContain(
       '    assertThisMachine(request);\n    return route.handler(request, ctx);',
     );

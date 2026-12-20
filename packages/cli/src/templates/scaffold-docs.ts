@@ -24,9 +24,10 @@ import { testServicesFiles } from './scaffold-test-services';
  * the default scaffold from 11,723 B to 12,843 B and the largest shape (`saas`) from 11,998 B to
  * 13,118 B. A raise, not a cut: each added row names a guard or a check the gate runs. Then
  * +620 B (plan 101 sweep 1, slice 05): the five rows naming the six promoted guards (612 B) took the
- * default to 13,455 B and `saas` to 13,730 B.
+ * default to 13,455 B and `saas` to 13,730 B. Then +160 B (33.1.0): the native-attributes row
+ * naming `legacy-jsx-attribute` (164 B) took the default to 13,605 B and `saas` to 13,880 B.
  */
-export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 13_740;
+export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 13_900;
 
 /**
  * The one convention file, under two names: `CLAUDE.md` holds it and `AGENTS.md` is a relative
@@ -77,6 +78,7 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Frame loops | \`frameLoop(tick, { el })\` from \`@ultimat3/ui/motion\`, never a bare \`requestAnimationFrame(\`; a \`// why:\` admits one | \`raw-frame-loop\` |
 | Effects | a \`<canvas>\` or WebGL context only inside \`EffectCanvas\` (\`@ultimat3/effects\`), whose \`fallback\` is required | \`effect-without-fallback\` |
 | Classes | a class a component reads off its stylesheet is one that sheet compiles | \`undefined-style-class\` |
+| Native attributes | a native JSX tag spells DOM attributes in lowercase (\`minlength\`, \`tabindex\`), never Solid 1's camelCase; reported | \`legacy-jsx-attribute\` |
 | Properties | a custom property a stylesheet reads is one the app declares | \`undeclared-custom-property\` |
 | Interaction | a click is answered by a control — never a \`<div onClick>\`, and never a \`role=\` where the native tag exists | \`semantic-interactive\` |
 | Focus | \`outline: none\` replaces the ring in the same rule or the one beside it, or it does not remove it | \`focus-visible\` |

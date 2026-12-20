@@ -15,7 +15,7 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | Rule | Detail |
 |---|---|
 | No mocks of the DB | clone a template database; `template-db.ts` is the only DB path |
-| No wall clock | `withFrozenClock` / `advanceClock`; `Date.now()` is frozen by the preload |
+| No wall clock | `withFrozenClock` / `advanceClock`; `Date.now()` is frozen by the preload; a library's own `Date` timing: `realClock()` |
 | Frozen ≠ different | `globalThis.Date` becomes a subclass; `FrozenDate[Symbol.hasInstance]` brands on the `[[DateValue]]` slot (`Date.prototype.getTime.call(value)` throws or not) |
 | No unmocked egress | `sealed-network.ts` seals `fetch`; `sealed-sockets.ts` `WebSocket`, `Bun.connect`, `node:*`, UDP (not loopback); `sealed-dns*.ts` `Bun.dns`/`node:dns` functions, named imports too, wrapped at preload, the seal flips a gate (`X_TEST_DNS_SEAL_LATE` if `node:dns` came first); `Resolver` methods swapped at seal (one bound earlier: unsealed); a miss is `X_TEST_NETWORK_SEALED` |
 | One `mockFetch`, and it grows | verbs, ordered answers, pinned dials (`mock-route.ts`), `requestLog` (`request-log.ts`) — one `mockFetch` † |
@@ -28,7 +28,7 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | A mutator's `local()` runs against `memoryLocalTx()` | `local-tx.ts`: keyed rows with the record store's rules (update invents nothing, `undefined` leaves a column, rows frozen). Never a hand-rolled table per test |
 | A page test RENDERS, with no cast | `renderRoute(module, { url, actor })` / `renderView(Component, props)` (`render-view.ts`) † |
 | `toBeUltimateError` reads THREE fields | an `X_` code plus a `cause` plus a `fix`, all through core's `stringField`. `typeof value.code === 'string'` alone passed a Node `ENOENT` |
-| One matcher WAITS, and it is `toBeVisible` | `await expect(locator).toBeVisible()` retries `isVisible()` to a budget — 5000ms every 100ms, Playwright's own default, narrowable per call. |
+| One matcher WAITS, and it is `toBeVisible` | `await expect(locator).toBeVisible()` retries `isVisible()` to a budget — 5000ms every 100ms (Playwright's), narrowable per call. |
 | The budget is counted in LOOKS, at a FIXED interval | `attemptsFor(budget)` is `1 + floor(timeout / interval)`; never a clock deadline, never a curve. Full rule: `docs/history/testing.md` |
 | A Worker-backed promise is settled by hand, never `expect(p).rejects`/`.resolves` | `expect(await p.then(() => 'passed', () => 'refused')).toBe('refused')`; why: [history](../../docs/history/testing.md#a-worker-backed-promise-is-settled-by-hand) |
 | A matcher that may throw a coded error MUST NOT be `async` | bun REPLACES an `async` matcher's thrown error with `returned a promise that rejected`, so code, cause and fix are gone. Full rule: `docs/history/testing.md` |
@@ -84,12 +84,12 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | One seam for drivers | a driver registers over a declaration with `defineFixtures` — merges, last wins. Never a second registration mechanism |
 | A driver arrives whole | `defineFixtures` holds every name `Fixtures` declares to its declared type, so a half-built `page` is a compile error at the registration |
 | Registry hygiene | the fixture registry is process-global; a test that clears it snapshots with `fixtureSnapshot()` and hands it back in `afterAll` |
-| Leaks are the file's, not the next file's | `installRegistryLeakGuard()` runs from the preload and fails the run naming the FILE that left cache tags declared or a cache tier registered after its last test (`X_TEST_REGISTRY_LEAK`). |
+| Leaks are the file's, not the next file's | `installRegistryLeakGuard()` runs from the preload and fails the run naming the FILE (`.test.tsx` too) that left cache tags declared or a cache tier registered after its last test (`X_TEST_REGISTRY_LEAK`). |
 | Reported and restored are different sets | the guard also RESTORES, at the same file boundary, the registries whose module-scope declarations a neighbour's cleanup destroys |
 | A catalog restore is a MERGE, never a replace | the other three registries are replaced with the snapshot. `registerCatalog` has no inverse, so all a file can cost its neighbour is a `resetCatalogs()` |
 | A file's policy environment is ITS import graph | at the body's start the permission set and role map narrow to names a module the file's import graph reaches declared (`import-graph.ts`, `registry-environment.ts`), plus the preload's and any first declared during this load; the body's own declarations end with the file. Framework repo only: an app keeps the union (`loadApp()` is no static edge) |
 | Noted driver stores and mounted admins end with the file | `driver-store-boundary.ts`: back to the preload's notes (a store noted at a fixture's import is no later file's); `admin-mount-boundary.ts`: back to what the body inherited. Read through the require cache / the global symbol — never an import |
-| So do channels, mcp recipes/remote servers, the authenticator, persister | `declaration-boundary.ts` (`DECLARATION_TABLES`; an app: `inApps` rows only) and `factory-persist.ts`: back to the body's start (owner unloaded then: left). `island()`'s queue: emptied in both suites. `process-registries.test.ts` ledgers each module-scope `Map`/`Set` by a `register*`/`define*` export: a new one reds till its row says restored, rerun, reported, boot or open |
+| So do channels, tool gates, mcp recipes/remote servers, the authenticator, persister | `declaration-boundary.ts` (`DECLARATION_TABLES`; an app: `inApps` rows only) and `factory-persist.ts`: back to the body's start (owner unloaded then: left). `island()`'s queue: emptied in both suites. `process-registries.test.ts` ledgers each module-scope `Map`/`Set` by a `register*`/`define*` export: a new one reds till its row says restored, rerun, reported, boot or open |
 | Permissions are still REPLACED at a file boundary, and it is measured | a dynamic `loadApp()`'s `definePermissions()` is dropped there. Open. Full rule: `docs/history/testing.md` |
 | Guarded state is boot state | the guard covers only registries that must be clean at file end — `declareTags` and `registerTier` are boot installs; "filled" and "cleared" are two questions. Full rule: `docs/history/testing.md` |
 | An empty registry is a premise you state | a test whose subject is "nothing is declared" — `x db gen` with nothing to generate — calls `isolateEntityRegistry()` and restores in a `finally`. |
@@ -113,7 +113,7 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | An island chunk counts for its source | under `ISLAND_COVERAGE_ENV` (`runCovered` sets it) `mountIsland` asks the builder for `coverage: true` and records each chunk's `map` (`fixture-island-coverage.ts`); the CLI credits the chunk's lines to the `.island.tsx` |
 | Dispose STOPS the island, then restores the globals | when `mount` resolved to a function, `[Symbol.dispose]` calls it BEFORE `restore()` |
 | The micro-DOM is the fixture's, once **for islands** | `island-dom.ts`. Full rule: `docs/history/testing.md` |
-| The micro-DOM records and does not pretend | records `style`/`classList`; the box is 0 until written; `ResizeObserver` never fires itself † |
+| The micro-DOM records and does not pretend | records `style`/`classList`; form props as Chrome (`island-dom-conformance*`); the box is 0 until written; `ResizeObserver` never fires itself † |
 | The selector grammar is SMALL and REFUSES | `island-selector.ts`: anything else is `X_TEST_ISLAND_SELECTOR_UNSUPPORTED` † |
 | A mount installs process globals | so `MountedIsland` is `Disposable` and a `mount` that THROWS restores before it rethrows. A fake `document` left installed reaches every later FILE in the run |
 | `fire`/`resize`/`scroll` drain intercepted callbacks | Solid 2 writes use `queueMicrotask`. `flush()` drains that queue synchronously. Await Promise-based work on the native queue |
@@ -130,7 +130,7 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | The island EXTENSION is not restated here | `ISLAND_EXTENSION` is `@ultimat3/render`'s |
 | A mount imports from its own temp DIRECTORY | `island-scratch.ts`, never a `data:` URL. Full rule: `docs/history/testing.md` |
 | Globals install in layers | `island-globals.ts`: a key's real DESCRIPTOR is saved by the first live mount, restored by the last, in any dispose order |
-| Which command shards | `bun test` is one process on one database — what a scaffolded app's `test` script runs |
+| Which command shards | `bun test` is one process on one database: a scaffolded app's `test` script |
 
 ## Properties and the soak never read ambient randomness
 
@@ -160,8 +160,7 @@ app's test preload makes is `installE2eDriver({ page, baseUrl })` (`e2e-driver.t
 
 **Absent by default** until `installE2eDriver`: [`docs/history/testing.md`](../../docs/history/testing.md#the-browser-backed-e2e-driver-moved-here-from-ultimat3cli-in-2200).
 
-How the raw-CDP driver behaves — the pipe, the load event, deadlines, the lossy `evaluate`, the
-refusing `update()` — is [`docs/history/testing.md`](../../docs/history/testing.md#the-e2e-driver-in-brief-moved-2026-10-01).
+The raw-CDP driver's behaviour: [`docs/history/testing.md`](../../docs/history/testing.md#the-e2e-driver-in-brief-moved-2026-10-01).
 
-The reasoning behind every rule above, verbatim, is [`docs/history/testing.md`](../../docs/history/testing.md).
+Every rule's reasoning, verbatim: [`docs/history/testing.md`](../../docs/history/testing.md).
 

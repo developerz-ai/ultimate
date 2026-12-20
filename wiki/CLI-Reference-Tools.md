@@ -237,6 +237,7 @@ Errors: `X_MAIL_PREVIEW_MISSING`, `X_MAIL_PREVIEW_INVALID`, `X_MAIL_TEMPLATE_UNK
 ```bash
 x upgrade [--to <version>] [--only <step>[,<step>…]] [--dry-run] [--plan] [--json]
 x upgrade codemods --from <version> [--to <version>] [--dry-run] [--json]
+x upgrade codemods --decline <id> --why <reason> [--json]
 ```
 
 One major per run, so each hop's gate attributes its red to that hop. `As of 30.0.0`.
@@ -291,6 +292,8 @@ A dry run refuses exactly what the real run would, then stops before step 4 — 
 | `--from` | string | required | the release the app came from (its old `@ultimat3/cli` pin); `X_CLI_BAD_FLAG` when absent or not `major.minor.patch` |
 | `--to` | string | this CLI's version | the last release whose codemods run |
 | `--dry-run` | boolean | off | report what would change; write nothing |
+| `--decline` | string | — | a codemod id whose change the app keeps out on purpose: writes one `codemodsDeclined` row per file into `x.verify.json` (`{ codemod, path, offer, why }`); the hop and `x doctor` stop owing it until the change it would make moves. `X_CLI_BAD_FLAG` for an unknown id or one that would change nothing |
+| `--why` | string | required with `--decline` | the reason, recorded in the row |
 
 `data.codemods` is the same shape as the hop's, without `source`. A second run changes nothing.
 

@@ -11,7 +11,8 @@ import type { Clock } from '@ultimat3/core';
 import { ConfigInvalidError, isLocal, liveClock, trimTrailingSlashes } from '@ultimat3/core';
 import { pkceChallenge } from './oauth';
 import type { OAuthFetch } from './oauth-exchange';
-import type { AuthRouteDescriptor } from './oauth-route';
+import type { AuthRouteCaller, AuthRouteDescriptor } from './oauth-route';
+import { devIdpCallerRefusal } from './oidc-dev-idp-caller';
 import { oidcDevStore } from './oidc-dev-store';
 import type { OidcLoginOptions } from './oidc-login';
 import { base64Url, randomToken } from './tokens';
@@ -54,7 +55,11 @@ export interface OidcDevIdp {
   readonly loginOptions: Required<
     Pick<OidcLoginOptions, 'issuer' | 'clientId' | 'fetch' | 'baseUrl' | 'secret'>
   >;
-  /** Mount it: the authorize leg, which consents at once and redirects to the callback. */
+  /**
+   * Mount it, passing the caller: `authorize.handle(request.raw, { ip: request.ctx.ip })`. The
+   * authorize leg consents at once and redirects to the callback — for this machine only: a relay
+   * header, a non-loopback caller or a foreign Host is a 403 `X_FORBIDDEN`.
+   */
   readonly authorize: AuthRouteDescriptor;
   /** Signs with a new key from now on; `publish: false` keeps it out of the key set. */
   rotateKey(options?: { readonly publish?: boolean | undefined }): Promise<void>;
@@ -223,7 +228,10 @@ export function oidcDevIdp(options: OidcDevIdpOptions): OidcDevIdp {
     return refuse('not_found', 404);
   };
 
-  const handle = async (request: Request): Promise<Response> => {
+  const handle = async (request: Request, caller?: AuthRouteCaller): Promise<Response> => {
+    // Before any code is minted: it consents for whoever asks, so only this machine may ask.
+    const refused = devIdpCallerRefusal(request, origin, caller);
+    if (refused !== undefined) return refused;
     const query = new URL(request.url).searchParams;
     const redirectUri = query.get('redirect_uri') ?? '';
     // Its own origin only: even a development IdP is not an open redirect.

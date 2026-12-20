@@ -3,9 +3,12 @@
 // code Ultimate ships — was untestable without one. `generate: 'dom'` builds every element from
 // `_$template("<button …>")`, so a stub without a parsed `<template>` cannot run one line of it.
 //
-// Two neighbours at the 500-line ceiling: `island-selector.ts` is the selector grammar `find`
-// and `all` read, and `island-observers.ts` is the `ResizeObserver` an island measures with.
+// Neighbours, split at the 500-line ceiling: `island-selector.ts` is the selector grammar `find`
+// and `all` read, `island-observers.ts` the `ResizeObserver` an island measures with,
+// `island-dom-style.ts` `style`/`classList`, `island-dom-forms.ts` the form-control properties.
 
+import { cloneFormState, formAttributeChanged, reflectFormProperties } from './island-dom-forms';
+import { FakeClassList, FakeStyle } from './island-dom-style';
 import { decodeEntities } from './island-html-entities';
 import type { FakeResizeObserver } from './island-observers';
 import { createResizeObservers, rectOf } from './island-observers';
@@ -117,88 +120,6 @@ export class FakeText extends FakeNode {
   }
 }
 
-/**
- * The three writes compiled Solid makes to `style`, over ONE declaration map: `setProperty` and
- * `removeProperty` (`setStyleProperty`, `@solidjs/web`'s, which is what the compiler
- * emits per dynamic entry of a `style={{ … }}` prop) and `cssText` (its `style()` runtime, for a
- * whole-object or string prop). It RECORDS: `<Form>`, `<Stack>`, `<Grid>` and `<Container>` each
- * set a custom property, so `style = {}` killed every one of them inside `mount`, and a no-op that
- * only stopped the crash would leave "the component set `--form-gap`" untestable instead — the
- * same shape of hole one layer down.
- */
-export class FakeStyle {
-  /** Declaration order, as `CSSStyleDeclaration` enumerates. */
-  readonly properties = new Map<string, string>();
-
-  setProperty(name: string, value: string): void {
-    this.properties.set(name, String(value));
-  }
-
-  /** The old value, as the DOM's does — Solid ignores it, a test asserting a removal need not. */
-  removeProperty(name: string): string {
-    const previous = this.properties.get(name) ?? '';
-    this.properties.delete(name);
-    return previous;
-  }
-
-  getPropertyValue(name: string): string {
-    return this.properties.get(name) ?? '';
-  }
-
-  get cssText(): string {
-    return [...this.properties].map(([name, value]) => `${name}: ${value};`).join(' ');
-  }
-
-  /** A declaration with no `:` is dropped rather than stored, which is also how Solid's own reset
-   *  lands: `style()` assigns `undefined` here to clear, and the DOM parses that to nothing. */
-  set cssText(text: string) {
-    this.properties.clear();
-    for (const declaration of String(text).split(';')) {
-      const at = declaration.indexOf(':');
-      if (at > 0) {
-        this.properties.set(declaration.slice(0, at).trim(), declaration.slice(at + 1).trim());
-      }
-    }
-  }
-}
-
-/**
- * Backed by the element's `class` ATTRIBUTE rather than a list of its own: `classList.toggle` is
- * emitted inline by the compiler for `classList={{ … }}` while `class` goes through `className`,
- * and two representations would let one element answer a test two ways. `toggle` is the call Solid
- * makes and `add` was the one this stood in for — the double implemented the method nothing calls.
- */
-export class FakeClassList {
-  constructor(private readonly element: FakeElement) {}
-
-  private get names(): string[] {
-    return this.element.className.split(/\s+/).filter((name) => name.length > 0);
-  }
-
-  private write(names: readonly string[]): void {
-    this.element.className = names.join(' ');
-  }
-
-  add(...names: readonly string[]): void {
-    this.write([...this.names, ...names.filter((name) => !this.contains(name))]);
-  }
-
-  remove(...names: readonly string[]): void {
-    this.write(this.names.filter((name) => !names.includes(name)));
-  }
-
-  contains(name: string): boolean {
-    return this.names.includes(name);
-  }
-
-  toggle(name: string, force?: boolean): boolean {
-    const next = force ?? !this.contains(name);
-    if (next) this.add(name);
-    else this.remove(name);
-    return next;
-  }
-}
-
 /** One `addEventListener` call, alive until its own `removeEventListener`. */
 interface Registration {
   readonly fn: (event: unknown) => void;
@@ -221,9 +142,16 @@ export class FakeElement extends FakeNode {
   readonly dataset: Record<string, string> = {};
   readonly classList: FakeClassList = new FakeClassList(this);
   readonly style = new FakeStyle();
-  /** Properties, not attributes: Solid assigns both of these straight onto the node. */
-  value = '';
-  checked = false;
+  // Accessors on the prototype, as the HTML spec defines each (`island-dom-forms.ts`, #1777): never
+  // a field, which would shadow them. On an element they do not belong to, an expando.
+  declare value: string;
+  declare checked: boolean;
+  declare selected: boolean;
+  declare disabled: boolean;
+  declare readOnly: boolean;
+  declare defaultValue: string;
+  declare defaultChecked: boolean;
+  declare defaultSelected: boolean;
   /** The constraint API's message: `@ultimat3/ui`'s SearchableSelect refuses a required submit. */
   validationMessage = '';
   setCustomValidity(message: string): void {
@@ -253,6 +181,7 @@ export class FakeElement extends FakeNode {
   setAttribute(name: string, value: string): void {
     if (name === 'style') this.style.cssText = String(value);
     else this.attributes.set(name, String(value));
+    formAttributeChanged(this, name, true);
   }
   getAttribute(name: string): string | null {
     if (name === 'style') return this.style.properties.size === 0 ? null : this.style.cssText;
@@ -264,6 +193,7 @@ export class FakeElement extends FakeNode {
   removeAttribute(name: string): void {
     if (name === 'style') this.style.properties.clear();
     else this.attributes.delete(name);
+    formAttributeChanged(this, name, false);
   }
   addEventListener(name: string, fn: (event: unknown) => void): void {
     let held = this.#listeners.get(name);
@@ -301,6 +231,7 @@ export class FakeElement extends FakeNode {
     // The declarations too, or a template's static `style=` survives the parse and dies at the
     // `importNode` every compiled island mounts through.
     for (const [name, value] of this.style.properties) copy.style.properties.set(name, value);
+    cloneFormState(this, copy);
     if (deep === true) for (const child of this.children) copy.appendChild(child.cloneNode(true));
     return copy;
   }
@@ -366,6 +297,8 @@ export class FakeElement extends FakeNode {
     return this.querySelectorAll(selector)[0] ?? null;
   }
 }
+
+reflectFormProperties(FakeElement.prototype);
 
 export class FakeTemplate extends FakeElement {
   content: FakeNode = new FakeNode();

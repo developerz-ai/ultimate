@@ -15,6 +15,7 @@ import { t } from '@ultimat3/schema';
 import {
   mergeOpenApiPaths,
   OpenApiMethodClashError,
+  OpenApiTemplateClashError,
   openApiArtifacts,
   openApiJson,
   openApiStaleness,
@@ -215,5 +216,46 @@ describe('mergeOpenApiPaths', () => {
   test('the fix pastes into TypeScript as written: its prose is a // comment, never a shell #', () => {
     const fix = new OpenApiMethodClashError({ path: '/x/{id}', method: 'get' }).fix;
     expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(fix)).not.toThrow();
+    const renamed = new OpenApiTemplateClashError({ paths: ['/x/{id}', '/x/{xId}'] }).fix;
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(renamed)).not.toThrow();
+  });
+
+  // #1786: OpenAPI reads `/orders/{id}` and `/orders/{orderId}` as ONE template (paths that
+  // differ only in a parameter's name MUST NOT both exist), though the map keys them apart. Merged
+  // as two keys, the spec is invalid and a generated client drops or merges one of them.
+  test('two names for one template are refused, whatever their methods', () => {
+    const clash = (): unknown =>
+      mergeOpenApiPaths(
+        { '/orders/{id}': { put: { operationId: 'updateOrder' } } },
+        { '/orders/{orderId}': { get: { operationId: 'orderById' } } },
+      );
+    expect(clash).toThrow(expect.objectContaining({ code: 'X_OPENAPI_METHOD_CLASH' }));
+    expect(clash).toThrow(
+      expect.objectContaining({
+        cause: expect.stringContaining('"/orders/{id}" and "/orders/{orderId}"'),
+        fix: expect.stringContaining("'/orders/:id'"),
+      }),
+    );
+  });
+
+  test('two actions naming one template apart are refused too', () => {
+    expect(() =>
+      mergeOpenApiPaths(
+        { '/a/{id}/b': { put: {} }, '/a/{aId}/b': { delete: {} } },
+        { '/_x/query/c': { get: {} } },
+      ),
+    ).toThrow(expect.objectContaining({ code: 'X_OPENAPI_METHOD_CLASH' }));
+  });
+
+  test('a longer path, or a literal segment, is another template', () => {
+    const merged = mergeOpenApiPaths(
+      { '/orders/{id}': { put: {} }, '/orders/{id}/summary': { post: {} } },
+      { '/orders/open': { get: {} }, '/orders/{id}': { get: {} } },
+    );
+    expect(Object.keys(merged).sort()).toEqual([
+      '/orders/open',
+      '/orders/{id}',
+      '/orders/{id}/summary',
+    ]);
   });
 });

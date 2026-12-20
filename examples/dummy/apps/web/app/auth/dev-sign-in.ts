@@ -4,15 +4,15 @@
  * handshake and the session, exactly as against a production IdP, with no client registered
  * anywhere. Development and test only: anywhere else this mounts nothing (`oidcDevIdp` would refuse,
  * because it signs in whoever asks), and never evaluates the issuer's module. Who consents is the
- * demo persona cookie, as a seeded member — asked of this machine only (`assertThisMachine`).
+ * demo persona cookie, as a seeded member — asked of this machine only: `oidcDevIdp().authorize`
+ * refuses a relay, a non-loopback caller and a foreign Host itself, given the caller by the mount.
  */
 
 import type { Auth, AuthUser, OAuthGrants, OidcLogin } from '@ultimat3/auth';
 import { normaliseEmail, oidcLogin } from '@ultimat3/auth';
 import type { OidcDevIdp, OidcDevUser } from '@ultimat3/auth/oidc-dev';
-import { isLocal, isUltimateError, peerAddressClass, readCookie } from '@ultimat3/core';
+import { isLocal, isUltimateError, readCookie } from '@ultimat3/core';
 import { seedId } from '@ultimat3/entity';
-import { callerLocality, HttpError, type UltimateRequest } from '@ultimat3/http';
 import { appOrigin } from '../../shared/app-origin';
 import { AFTER_SIGN_IN } from './sign-in-paths';
 
@@ -103,31 +103,6 @@ export interface DevSignInSeams {
   readonly auth?: () => Promise<Auth>;
   /** The origin the issuer lives on; `APP_URL` by default. */
   readonly origin?: string;
-}
-
-/** `localhost`, a `*.localhost` name (RFC 6761) or a loopback literal: a name for this machine. */
-const isLoopbackName = (hostname: string): boolean => {
-  const name = hostname.toLowerCase();
-  return (
-    name === 'localhost' || name.endsWith('.localhost') || peerAddressClass(name) === 'loopback'
-  );
-};
-
-/**
- * The issuer signs in WHOEVER asks, so it answers this machine alone. `x dev --host` binds past
- * loopback, and then a LAN device reached the consent leg and signed in as any seeded member. Both
- * halves are asked: the Host (a DNS-rebound name is not this machine) and the caller (a LAN socket
- * may name `localhost` itself, and a relay speaks for someone else) — http's `callerLocality`.
- */
-export function assertThisMachine(request: UltimateRequest): void {
-  const host = URL.parse(`http://${request.header('host') ?? request.url.host}`)?.hostname;
-  const local = callerLocality({ ip: request.ctx.ip, headers: request.headers }) === 'local';
-  if (host !== undefined && isLoopbackName(host) && local) return;
-  throw new HttpError({
-    code: 'X_FORBIDDEN',
-    cause: `${request.pathname} denied: the development issuer signs in any seeded member without a password, so it answers only a request to and from this machine (a localhost Host, a direct loopback caller) — x dev --host exposed it to the network`,
-    fix: 'curl -sS -o /dev/null -w "%{http_code}" http://localhost:3000/auth/sso/dev   # sign in from the machine x dev runs on, through localhost',
-  });
 }
 
 export interface DevSignIn {

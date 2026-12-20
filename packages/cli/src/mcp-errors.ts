@@ -403,6 +403,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
     'docker volume ls --filter label=com.docker.compose.project=docker; docker ps -a --filter label=com.docker.compose.project=docker   # keep the data: run the dump, down, name:, copy and restore commands the compose-dev-name skip printed (docs/changelog/32.0.1.md) — the name: <app>-dev line you add by hand is never touched again; data nobody needs: docker compose -p docker -f docker/docker-compose.dev.yml down -v, then rerun x upgrade codemods',
   X_DEPLOY_PROBE_PATH:
     'x deploy --method kustomize --image "$IMAGE" --json   # re-emits the probes the chart declares; a hand-written manifest: liveness /healthz, readiness /readyz, on port http (web, sync) or metrics (every other role)',
+  X_UPGRADE_GATE_QUEUED: 'x heavy status --json',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>

@@ -28,6 +28,15 @@ const testHome = (at: string): string => {
   return workspace === undefined ? 'a test/ directory' : `${workspace}/test/`;
 };
 
+/**
+ * `apps/web/app/board/testing/x.ts` → `apps/web/testing/board/x.ts`: where a per-domain kit lives
+ * outside the scan, as the `testing-kits-out-of-app` codemod moves it. Undefined for any other file.
+ */
+const kitHome = (at: string): string | undefined => {
+  const kit = /^(apps\/[^/]+\/)app\/([^/]+)\/testing\/(.+)$/.exec(at);
+  return kit === null ? undefined : `${kit[1]}testing/${kit[2]}/${kit[3]}`;
+};
+
 /** Where the cut is, and the import to look for there. */
 export interface DevOnlyCut {
   /** Its index in the steps: the last module the boot scan imports. */
@@ -53,7 +62,11 @@ export function devOnlyCut(steps: readonly ChainStep[], scanned: ReadonlySet<str
 export function devOnlyFix(at: string, cut: DevOnlyCut, specifier: string): string {
   const line = `grep -nF -- ${quoteArg(cut.into ?? specifier)} ${quoteArg(at)}`;
   // `commentSafe`: a workspace directory's name is the repository's, and a newline ends a comment.
-  return cut.into === undefined
-    ? `${line}   # test support moves to ${commentSafe(testHome(at))}, which no role loads; a module a role needs drops this import`
-    : `${line}   # it brings test support into a module a role loads: only a test imports that`;
+  if (cut.into !== undefined) {
+    return `${line}   # it brings test support into a module a role loads: only a test imports that`;
+  }
+  const kit = kitHome(at);
+  return kit !== undefined
+    ? `${line}   # this per-domain kit moves to ${commentSafe(kit)}, outside the scan, with every importer repointed: x upgrade's testing-kits-out-of-app codemod does it on the hop across 32.0.0, by hand after it`
+    : `${line}   # test support moves to ${commentSafe(testHome(at))}, which no role loads; a module a role needs drops this import`;
 }

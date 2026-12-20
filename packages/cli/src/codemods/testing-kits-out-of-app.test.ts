@@ -1,0 +1,121 @@
+// A per-domain kit under `apps/<app>/app/<domain>/testing/` moves to `apps/<app>/testing/<domain>/`,
+// outside the boot scan. Every module specifier naming it follows — relative ones recomputed, alias
+// ones re-tailed — and so do the kit's own relative imports; a kit that cannot move whole stays.
+
+import { describe, expect, test } from 'bun:test';
+import { memoryCodemodApp } from './codemod';
+import { codemod } from './testing-kits-out-of-app';
+
+const KIT = 'apps/web/app/board/testing/board.fixture.ts';
+const MOVED = 'apps/web/testing/board/board.fixture.ts';
+const KIT_SOURCE = [
+  "import '@ultimat3/testing';",
+  "import { Board } from '../board';",
+  "import { cell } from './cell';",
+  'export const board = (): Board => cell();',
+  '',
+].join('\n');
+
+const tree = (): Record<string, string> => ({
+  [KIT]: KIT_SOURCE,
+  'apps/web/app/board/testing/cell.ts': 'export const cell = () => 1;\n',
+  'apps/web/app/board/board.ts': 'export type Board = number;\n',
+  'apps/web/app/board/board.test.ts': "import { board } from './testing/board.fixture';\n",
+  'apps/web/app/other/other.test.ts': [
+    "import { board } from '../board/testing/board.fixture.ts';",
+    "mock.module('../board/testing/cell', () => ({ cell: () => 2 }));",
+    "const label = './testing/board.fixture';",
+    '',
+  ].join('\n'),
+  'apps/web/e2e/board.e2e.test.ts':
+    "import { board } from '@demo/web/app/board/testing/board.fixture';\n",
+});
+
+describe('codemod · testing-kits-out-of-app', () => {
+  test('is a codemod of the 32.0.0 hop, first carried by 33.1.0', () => {
+    expect(codemod.id).toBe('testing-kits-out-of-app');
+    expect(codemod.since).toBe('32.0.0');
+    expect(codemod.shippedIn).toBe('33.1.0');
+  });
+
+  test('moves every kit, repoints every importer and the kit itself, once', async () => {
+    const app = memoryCodemodApp(tree());
+    const result = await codemod.run(app);
+    expect(result.skipped).toEqual([]);
+    expect(app.files[KIT]).toBeUndefined();
+    expect(app.files['apps/web/testing/board/cell.ts']).toBe('export const cell = () => 1;\n');
+    expect(app.files[MOVED]).toBe(KIT_SOURCE.replace("'../board'", "'../../app/board/board'"));
+    expect(app.files['apps/web/app/board/board.test.ts']).toBe(
+      "import { board } from '../../testing/board/board.fixture';\n",
+    );
+    expect(app.files['apps/web/app/other/other.test.ts']).toBe(
+      [
+        "import { board } from '../../testing/board/board.fixture.ts';",
+        "mock.module('../../testing/board/cell', () => ({ cell: () => 2 }));",
+        "const label = './testing/board.fixture';",
+        '',
+      ].join('\n'),
+    );
+    expect(app.files['apps/web/e2e/board.e2e.test.ts']).toBe(
+      "import { board } from '@demo/web/testing/board/board.fixture';\n",
+    );
+    expect([...result.changed].sort()).toEqual(
+      [
+        KIT,
+        MOVED,
+        'apps/web/app/board/testing/cell.ts',
+        'apps/web/testing/board/cell.ts',
+        'apps/web/app/board/board.test.ts',
+        'apps/web/app/other/other.test.ts',
+        'apps/web/e2e/board.e2e.test.ts',
+      ].sort(),
+    );
+    const after = { ...app.files };
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+    expect(app.files).toEqual(after);
+  });
+
+  test('an occupied destination leaves that kit and everything naming it as it was', async () => {
+    const files: Record<string, string> = {
+      ...tree(),
+      [MOVED]: 'export const board = 2; // the author’s own\n',
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await codemod.run(app);
+    expect(result.skipped.map((skip) => skip.path)).toEqual([KIT]);
+    expect(result.skipped[0]?.reason).toContain(MOVED);
+    for (const path of [MOVED, 'apps/web/app/board/board.test.ts']) {
+      expect(app.files[path]).toBe(files[path]);
+    }
+    // Its sibling still moves, and the kit that stays is repointed to it.
+    expect(app.files['apps/web/testing/board/cell.ts']).toBeDefined();
+    expect(app.files[KIT]).toContain("from '../../../testing/board/cell'");
+  });
+
+  test('a kit whose own relative import resolves to nothing stays, reported', async () => {
+    const files = { [KIT]: "import { gone } from './gone';\n" };
+    const app = memoryCodemodApp({ ...files });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped[0]?.reason).toContain("'./gone'");
+    expect(app.files).toEqual(files);
+  });
+
+  test('a file naming a kit that will not parse keeps the kit where it is', async () => {
+    const files = {
+      [KIT]: 'export const board = 1;\n',
+      'apps/web/app/board/board.test.ts': "import { board } from './testing/board.fixture'\n<<<\n",
+    };
+    const app = memoryCodemodApp({ ...files });
+    const result = await codemod.run(app);
+    expect(result.changed).toEqual([]);
+    expect(result.skipped.map((skip) => skip.path)).toEqual([KIT]);
+    expect(result.skipped[0]?.reason).toContain('apps/web/app/board/board.test.ts');
+    expect(app.files).toEqual(files);
+  });
+
+  test('no kit means no change', async () => {
+    const app = memoryCodemodApp({ 'apps/web/testing/board/board.fixture.ts': 'export {};\n' });
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+  });
+});

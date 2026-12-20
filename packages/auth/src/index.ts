@@ -327,7 +327,12 @@ export {
   registerOAuthProvider,
   restoreOAuthProviders,
 } from './oauth-registry';
-export type { AuthRouteDescriptor, OAuthLoginOptions, OAuthLoginRoutes } from './oauth-route';
+export type {
+  AuthRouteCaller,
+  AuthRouteDescriptor,
+  OAuthLoginOptions,
+  OAuthLoginRoutes,
+} from './oauth-route';
 export { oauthLogin } from './oauth-route';
 // OIDC sign-in as wiring: `oauthLogin` over one lazily discovered issuer. The dev/test issuer is
 // `@ultimat3/auth/oidc-dev`, off this barrel: every production role imports this file.

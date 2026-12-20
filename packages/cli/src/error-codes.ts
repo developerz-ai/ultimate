@@ -21,6 +21,8 @@ import type { CliShotErrorCode } from './error-codes-shot';
 import { CLI_SHOT_ERROR_CODES, CLI_SHOT_ERROR_TITLES } from './error-codes-shot';
 import type { CliToolingErrorCode } from './error-codes-tooling';
 import { CLI_TOOLING_ERROR_CODES, CLI_TOOLING_ERROR_TITLES } from './error-codes-tooling';
+import type { CliUpgradeErrorCode } from './error-codes-upgrade';
+import { CLI_UPGRADE_ERROR_CODES, CLI_UPGRADE_ERROR_TITLES } from './error-codes-upgrade';
 import type { CliVerifyErrorCode } from './error-codes-verify';
 import { CLI_VERIFY_ERROR_CODES, CLI_VERIFY_ERROR_TITLES } from './error-codes-verify';
 
@@ -183,14 +185,6 @@ export const CLI_OWNED_ERROR_CODES = [
   'X_CATALOG_SLOT_MISMATCH',
   'X_CATALOG_UNTRANSLATED',
   'X_WORKER_QUEUE_UNKNOWN',
-  'X_UPGRADE_DIRTY_TREE',
-  'X_UPGRADE_MIXED_PINS',
-  'X_UPGRADE_HOP_TOO_WIDE',
-  'X_UPGRADE_REGISTRY_UNREACHABLE',
-  'X_UPGRADE_PIN_UNREADABLE',
-  'X_UPGRADE_VERSION_UNPUBLISHED',
-  'X_UPGRADE_INSTALL_FAILED',
-  'X_UPGRADE_GATE_UNREADABLE',
   'X_DEPLOY_BUILD_UNSTAMPED',
   'X_DEPLOY_UNSTABLE',
   'X_DEPLOY_QUEUE_UNSERVED',
@@ -237,7 +231,6 @@ export const CLI_OWNED_ERROR_CODES = [
   'X_TASK_RUN_PRODUCTION',
   'X_OPENAPI_METHOD_CLASH',
   'X_SASS_MEMBER_CLASH',
-  'X_UPGRADE_DEV_VOLUMES_ORPHANED',
   'X_DEPLOY_PROBE_PATH',
 ] as const;
 
@@ -278,6 +271,7 @@ export const CLI_ERROR_CODES = [
   ...CLI_DOCTOR_ERROR_CODES,
   ...CLI_GUARDS_ERROR_CODES,
   ...CLI_KIT_ERROR_CODES,
+  ...CLI_UPGRADE_ERROR_CODES,
   ...CLI_PACKAGE_ERROR_CODES,
   ...CLI_PROCESSES_ERROR_CODES,
   ...CLI_SHOT_ERROR_CODES,
@@ -295,6 +289,7 @@ export type CliOwnedErrorCode =
   | CliDoctorErrorCode
   | CliGuardsErrorCode
   | CliKitErrorCode
+  | CliUpgradeErrorCode
   | CliPackageErrorCode
   | CliProcessesErrorCode
   | CliShotErrorCode
@@ -410,14 +405,6 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_CATALOG_SLOT_MISMATCH: 'two locales define one key with different interpolation slots',
   X_CATALOG_UNTRANSLATED: "a locale still carries the reference locale's value",
   X_WORKER_QUEUE_UNKNOWN: 'WORKER_QUEUES names a queue no job and no jobs.queues entry declares',
-  X_UPGRADE_DIRTY_TREE: 'x upgrade refused a tree with uncommitted changes',
-  X_UPGRADE_MIXED_PINS: 'x upgrade found two @ultimat3/* versions across the workspaces',
-  X_UPGRADE_HOP_TOO_WIDE: 'x upgrade --to is outside the one hop a run may make',
-  X_UPGRADE_REGISTRY_UNREACHABLE: 'x upgrade could not read the published versions from npm',
-  X_UPGRADE_PIN_UNREADABLE: 'x upgrade found an @ultimat3/* dependency that names no version',
-  X_UPGRADE_VERSION_UNPUBLISHED: 'x upgrade --to names a version npm does not have',
-  X_UPGRADE_INSTALL_FAILED: 'bun install failed after x upgrade wrote the pins',
-  X_UPGRADE_GATE_UNREADABLE: 'the installed x verify answered with no JSON report',
   X_DEPLOY_BUILD_UNSTAMPED: 'the deployment answers with no build header',
   X_DEPLOY_UNSTABLE: 'the build answered but did not hold',
   X_DEPLOY_QUEUE_UNSERVED: 'a registered queue has no serving worker of this build',
@@ -468,9 +455,9 @@ export const CLI_ERROR_TITLES: Readonly<Record<CliListedErrorCode, string>> = {
   X_APP_MIGRATIONS_UNAPPLIED:
     'a serving role booted over a database missing migrations this build ships',
   X_TASK_RUN_PRODUCTION: 'x tasks run refused to fire a task in production unasked',
-  X_OPENAPI_METHOD_CLASH: 'an action and a query claim the same method on one path',
+  X_OPENAPI_METHOD_CLASH:
+    'two projections claim one OpenAPI path: one method twice, or one template spelled with two parameter names',
   X_SASS_MEMBER_CLASH: 'two Sass members share one name',
-  X_UPGRADE_DEV_VOLUMES_ORPHANED: 'renaming the compose project would strand the dev data volumes',
   X_DEPLOY_PROBE_PATH:
     'a deploy probe points at a path or port the app does not serve, or at /metrics for a health verdict',
 };
@@ -489,6 +476,7 @@ registerErrorCodes(
       ...CLI_PROCESSES_ERROR_TITLES,
       ...CLI_SHOT_ERROR_TITLES,
       ...CLI_KIT_ERROR_TITLES,
+      ...CLI_UPGRADE_ERROR_TITLES,
       ...CLI_TOOLING_ERROR_TITLES,
       ...CLI_VERIFY_ERROR_TITLES,
     }).map(([code, title]) => [code, { title }]),

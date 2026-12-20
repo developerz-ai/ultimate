@@ -338,6 +338,7 @@ export const createUpgradeCommand = (
         runner: ctx.runner,
         root,
         onStage: stageReached,
+        say: write,
         codemods: { from: resume === undefined ? hop.from : EVERY_RELEASE, to: hop.to },
         ...(bunMoved === undefined ? {} : { bunMoved }),
         ...(scope === undefined ? {} : { only: scope }),

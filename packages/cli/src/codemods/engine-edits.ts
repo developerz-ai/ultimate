@@ -38,13 +38,17 @@ export async function readText(app: CodemodApp, path: string): Promise<FileText 
   return source === undefined ? undefined : fileText(source);
 }
 
+/** Runs of spaces and tabs as one space: how a formatter's respacing of a line is not an edit. */
+const squash = (text: string): string => text.replace(/[ \t]+/g, ' ');
+
 /**
  * Carried across. A removal (`to` inside `from`): `from` is gone. An insert (`from` inside `to`):
- * `to` is there. A swap: `to` is there and `from` is not.
+ * `to` is there, however a formatter respaced it since (#1767: an exact match re-inserted a line
+ * whose comment had been realigned, a duplicate key). A swap: `to` is there and `from` is not.
  */
 const done = (source: string, edit: SnippetEdit): boolean => {
   if (edit.from.includes(edit.to)) return !source.includes(edit.from);
-  if (edit.to.includes(edit.from)) return source.includes(edit.to);
+  if (edit.to.includes(edit.from)) return squash(source).includes(squash(edit.to));
   return source.includes(edit.to) && !source.includes(edit.from);
 };
 

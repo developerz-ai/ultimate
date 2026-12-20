@@ -175,6 +175,8 @@ export const humanLines = (
     ),
     // The exercise's own list first: every fix it has, before the gate's verdict on the same tree.
     ...findingLines([
+      // A dump the hop could not write is said even when `--only` left `drift` to CI.
+      ...(gate?.schemaDump?.finding === undefined ? [] : [gate.schemaDump.finding]),
       ...(gate?.exercise.findings ?? []),
       ...(gate?.manifest.findings ?? []),
       ...(gate?.verify.findings ?? []),
@@ -254,6 +256,8 @@ export const report = (
     exercise: gate?.exercise ?? null,
     exerciseFloor: gate?.exerciseFloor ?? null,
     coverageRaised: gate?.coverageRaised ?? null,
+    // Absent for an app that keeps no schema, so that report is unchanged.
+    ...(gate?.schemaDump === undefined ? {} : { schemaDump: gate.schemaDump }),
     verify: gate?.verify ?? null,
     scripts,
     then,

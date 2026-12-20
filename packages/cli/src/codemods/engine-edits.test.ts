@@ -71,6 +71,15 @@ describe('unit · codemod edits, a removal and an insert', () => {
     expect(await editSnippets(app, 'a.md', [edit])).toEqual({ changed: [], skipped: [] });
     expect(app.files['a.md']).toBe('row a\nrow b\n');
   });
+
+  // #1767: a formatter respaced the inserted line's comment, so its exact text is gone; re-inserting
+  // it wrote a duplicate key. Horizontal whitespace is no part of whether an insert landed.
+  test('an insert a formatter respaced is done, never applied a second time', async () => {
+    const edit = { from: 'spec:', to: 'spec:\n  ttl: 600 # one finished job' };
+    const app = memoryCodemodApp({ 'v.yaml': 'spec:\n  ttl: 600  #  one finished job\n' });
+    expect(await editSnippets(app, 'v.yaml', [edit])).toEqual({ changed: [], skipped: [] });
+    expect(app.files['v.yaml']).toBe('spec:\n  ttl: 600  #  one finished job\n');
+  });
 });
 
 describe('unit · codemod edits, a Windows checkout', () => {

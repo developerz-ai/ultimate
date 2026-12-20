@@ -128,6 +128,8 @@ export function matchSuperseded(
   const hits: SupersededHit[] = [];
   for (const row of applies) {
     if (!('code' in row.pattern)) continue;
+    const unless = row.pattern.unless;
+    if (unless !== undefined && parts.some((part) => unless.test(part.code))) continue;
     const at = codeHit(path, parts, row.pattern.code);
     if (at !== undefined) hits.push({ id: row.id, at });
   }

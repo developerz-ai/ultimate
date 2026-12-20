@@ -65,10 +65,44 @@ export class OpenApiMethodClashError extends UltimateError {
 }
 
 /**
+ * Two OpenAPI paths that differ only in a parameter's name: one template to OpenAPI ("templated
+ * paths with the same hierarchy but different templated names MUST NOT exist"), two keys to the
+ * map. Merged as they stand, the spec is invalid and a generated client keeps one of them (#1786).
+ * The same code as a method both claim: either way two projections answer on one OpenAPI path.
+ */
+export class OpenApiTemplateClashError extends UltimateError {
+  constructor(input: { readonly paths: readonly [string, string] }) {
+    const [first, second] = input.paths;
+    const pin = first.replace(/\{([^}/]*)\}/g, ':$1');
+    super({
+      code: 'X_OPENAPI_METHOD_CLASH',
+      cause: `${renderCauseValue(first)} and ${renderCauseValue(second)} differ only in a parameter's name, so OpenAPI reads them as one path template and openapi.json cannot hold both`,
+      fix: `query({ http: { path: ${renderCauseValue(pin).replaceAll('"', "'")} } })   // one parameter name for one template: every action and query pinned at ${renderCauseValue(first)} or ${renderCauseValue(second)} spells it the same, action({ http: { path, method } }) included`,
+      meta: { paths: [first, second] },
+    });
+  }
+}
+
+/** A path as OpenAPI compares it: every `{name}` the same placeholder. */
+const templateOf = (path: string): string => path.replace(/\{[^}/]*\}/g, '{}');
+
+/** Refuses two keys of one template (`OpenApiTemplateClashError`), in key order so it is stable. */
+function refuseTemplateClash(paths: Readonly<Record<string, unknown>>): void {
+  const seen = new Map<string, string>();
+  for (const path of Object.keys(paths).sort()) {
+    const template = templateOf(path);
+    const held = seen.get(template);
+    if (held !== undefined) throw new OpenApiTemplateClashError({ paths: [held, path] });
+    seen.set(template, path);
+  }
+}
+
+/**
  * The two `paths` maps merged PER METHOD. A pinned read (`query({ http: { path: '/orders/:id' } })`)
  * and pinned actions (`PUT`/`DELETE` on the same template) share one path item; a spread per path
  * key kept the query's item whole and dropped the actions' operations from the spec and the typed
- * client. A method both claim is refused (`X_OPENAPI_METHOD_CLASH`), never silently replaced.
+ * client. A method both claim is refused (`X_OPENAPI_METHOD_CLASH`), never silently replaced; so
+ * are two keys of one template, which no spec can hold apart.
  */
 export function mergeOpenApiPaths(
   actions: Readonly<Record<string, unknown>>,
@@ -85,6 +119,7 @@ export function mergeOpenApiPaths(
     if (method !== undefined) throw new OpenApiMethodClashError({ path, method });
     merged[path] = { ...held, ...item };
   }
+  refuseTemplateClash(merged);
   return merged;
 }
 

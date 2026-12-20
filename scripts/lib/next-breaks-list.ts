@@ -98,6 +98,18 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
       { path: 'packages/cli/src/templates/guard-unzoned-date.ts', anchor: 'const ZONED = ' },
     ],
   },
+  {
+    ids: '#1769',
+    title: '`legacy-jsx-attribute` goes from `warning` to `error`',
+    change:
+      'a Solid 1 camelCase DOM attribute on a native JSX tag (X_LEGACY_JSX_ATTRIBUTE) fails the gate; rename it to its lowercase spelling, or set a row to "warning" in guards/shipped.json to keep reporting only',
+    sources: [
+      {
+        path: 'packages/cli/src/templates/guard-legacy-jsx-attribute.ts',
+        anchor: "severity: 'warning',",
+      },
+    ],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

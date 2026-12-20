@@ -93,6 +93,8 @@ export const UPGRADE_MESSAGES = {
   'cli.upgrade.then.walk':
     'review the diff and commit this hop to {to}, then re-run x upgrade --json to take the next one, {next}',
   // `upgrade-report.ts` / `cmd-upgrade-codemods.ts`: the codemods a hop applied, and what they left.
+  'cli.upgrade.codemods.declined':
+    'codemod {id}: {count} file(s) declined in x.verify.json "codemodsDeclined" — offered again only when its change moves',
   'cli.upgrade.codemods.done':
     '{count} codemod(s) after {from} up to {to}: {changed} file(s) changed, {skipped} left for you',
   'cli.upgrade.codemods.dryRun':

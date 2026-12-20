@@ -32,7 +32,8 @@
 // MOTION and EFFECTS: `motion-adapter`, `raw-frame-loop` and `effect-without-fallback` are errors
 // everywhere since major 32; the SCRIPT halves of two stylesheet rules, `raw-motion-script` and
 // `animated-layout-script`, are report-only by their own declaration, and `x new` writes their
-// `"error"` rows into `guards/shipped.json` (`STRICT_FROM_NEW`).
+// `"error"` rows into `guards/shipped.json` (`STRICT_FROM_NEW`). So is one about SOLID 2:
+// `legacy-jsx-attribute`, a camelCase DOM attribute Solid 2 no longer maps, on a native tag.
 
 import { SHIPPED_GUARD_NAMES as NAMES, type ShippedGuardName } from '../guards-shipped-names';
 import { animatedLayoutPropertyGuardFiles } from './guard-animated-layout-property';
@@ -48,6 +49,7 @@ import { imageExcludedImportGuardFiles } from './guard-image-excluded-import';
 import { internalHrefGuardFiles } from './guard-internal-href';
 import { islandMountClearsGuardFiles } from './guard-island-mount-clears';
 import { islandWithoutStatesGuardFiles } from './guard-island-without-states';
+import { legacyJsxAttributeGuardFiles } from './guard-legacy-jsx-attribute';
 import { motionAdapterGuardFiles } from './guard-motion-adapter';
 import { motionReducedGuardFiles } from './guard-motion-reduced';
 import { nativeConfirmGuardFiles } from './guard-native-confirm';
@@ -95,6 +97,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'internal-href': internalHrefGuardFiles,
   'island-mount-clears': islandMountClearsGuardFiles,
   'island-without-states': islandWithoutStatesGuardFiles,
+  'legacy-jsx-attribute': legacyJsxAttributeGuardFiles,
   'motion-adapter': motionAdapterGuardFiles,
   'motion-reduced': motionReducedGuardFiles,
   'native-confirm': nativeConfirmGuardFiles,
@@ -128,6 +131,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
  */
 const STRICT_FROM_NEW: readonly ShippedGuardName[] = [
   'animated-layout-script',
+  'legacy-jsx-attribute',
   'raw-motion-script',
 ];
 

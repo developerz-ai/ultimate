@@ -70,8 +70,8 @@ export function ssoRoutes(env: Readonly<Record<string, string | undefined>>): re
       } catch (error) {
         return unavailable(error);
       }
-      // A descriptor takes a bare `Request`; the pipeline's carries it as `raw`.
-      return leg.handle(request.raw);
+      // A descriptor takes a bare `Request` (the pipeline's carries it as `raw`) and the caller.
+      return leg.handle(request.raw, { ip: request.ctx.ip });
     },
     meta,
   });

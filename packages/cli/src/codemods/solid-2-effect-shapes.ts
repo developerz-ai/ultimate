@@ -1,0 +1,156 @@
+// Which one-function `createEffect` bodies split mechanically into Solid 2's compute and apply:
+// one sink call around ONE read (`paint(view())`), or the debounce — `const q = read();`,
+// `setTimeout(…)` statements, an optional last `onCleanup(fn)`. Anything else is the author's.
+
+// A setTimeout callback ran outside the tracking scope in Solid 1 too, so moving it into the
+// untracked apply changes nothing it tracked.
+
+import {
+  type AstNode,
+  child,
+  children,
+  field,
+  identifier,
+  isCall,
+} from './filtered-write-chain-ast';
+
+/** The split, as source text: `apply` is an expression, or a block's statements when `block`. */
+export interface EffectSplit {
+  readonly compute: string;
+  readonly param: string;
+  readonly apply: string;
+  readonly block?: { readonly statements: readonly AstNode[]; readonly cleanup?: AstNode };
+}
+
+export type EffectShape =
+  | { readonly kind: 'split'; readonly split: EffectSplit }
+  | { readonly kind: 'skip'; readonly why: string }
+  | { readonly kind: 'solid-2' };
+
+const LITERAL = new Set(['StringLiteral', 'NumericLiteral', 'BooleanLiteral', 'NullLiteral']);
+const FUNCTION = new Set(['ArrowFunctionExpression', 'FunctionExpression']);
+const text = (source: string, node: AstNode): string => source.slice(node.start, node.end);
+
+/** A read Solid 1 tracked: `view()` with an identifier callee, or a property read `props.title`. */
+function isRead(node: AstNode | undefined): boolean {
+  if (node === undefined) return false;
+  if (node.type === 'MemberExpression') return field(node, 'computed') !== true;
+  return isCall(node) && identifier(child(node, 'callee')) !== undefined && noArgs(node);
+}
+
+const noArgs = (call: AstNode): boolean => children(call, 'arguments').length === 0;
+
+/** `paint`, `localStorage.setItem` — a callee whose evaluation reads nothing reactive. */
+function plainCallee(node: AstNode | undefined): boolean {
+  if (identifier(node) !== undefined) return true;
+  if (node?.type !== 'MemberExpression' || field(node, 'computed') === true) return false;
+  return plainCallee(child(node, 'object'));
+}
+
+/** The one statement or expression a function body holds, or undefined. */
+function soleExpression(fn: AstNode): AstNode | undefined {
+  const body = child(fn, 'body');
+  if (body?.type !== 'BlockStatement') return body;
+  const statements = children(body, 'body');
+  const only = statements.length === 1 ? statements[0] : undefined;
+  return only?.type === 'ExpressionStatement' ? child(only, 'expression') : undefined;
+}
+
+function sinkSplit(source: string, call: AstNode): EffectShape {
+  if (!plainCallee(child(call, 'callee'))) {
+    return { kind: 'skip', why: 'its callee is computed, so what it reads cannot be shown' };
+  }
+  const args = children(call, 'arguments');
+  const reads = args.filter(isRead);
+  const rest = args.filter((arg) => !isRead(arg));
+  if (reads.length !== 1 || !rest.every((arg) => LITERAL.has(arg.type) || identifier(arg))) {
+    return {
+      kind: 'skip',
+      why: 'its call does not take exactly one read beside plain values, so which part computes is ambiguous',
+    };
+  }
+  const read = reads[0] as AstNode;
+  const sink = text(source, call);
+  if (/\bvalue\b/.test(sink)) {
+    return {
+      kind: 'skip',
+      why: 'it already names `value`, so the apply needs a hand-picked parameter',
+    };
+  }
+  const apply = `${source.slice(call.start, read.start)}value${source.slice(read.end, call.end)}`;
+  return { kind: 'split', split: { compute: text(source, read), param: 'value', apply } };
+}
+
+/** `setTimeout(fn, 300)` or `const id = setTimeout(fn, delay)`: deferred, so never tracked. */
+function isTimer(statement: AstNode): boolean {
+  let call: AstNode | undefined;
+  if (statement.type === 'ExpressionStatement') call = child(statement, 'expression');
+  else if (statement.type === 'VariableDeclaration' && field(statement, 'kind') === 'const') {
+    const declarations = children(statement, 'declarations');
+    call = declarations.length === 1 ? child(declarations[0], 'init') : undefined;
+  }
+  if (!isCall(call) || identifier(child(call, 'callee')) !== 'setTimeout') return false;
+  const [fn, delay, ...more] = children(call, 'arguments');
+  return (
+    more.length === 0 &&
+    FUNCTION.has(fn?.type ?? '') &&
+    (delay === undefined || delay.type === 'NumericLiteral' || identifier(delay) !== undefined)
+  );
+}
+
+/** The debounce block, or undefined when the block is some other shape. */
+function debounceSplit(source: string, body: AstNode, cleanupName: string | undefined) {
+  const [first, ...after] = children(body, 'body');
+  const declarations = first?.type === 'VariableDeclaration' ? children(first, 'declarations') : [];
+  const declared = declarations.length === 1 ? declarations[0] : undefined;
+  const param = identifier(child(declared, 'id'));
+  const read = child(declared, 'init');
+  if (field(first as AstNode, 'kind') !== 'const' || param === undefined || !isRead(read)) return;
+  const last = after.at(-1);
+  const cleanupCall = last?.type === 'ExpressionStatement' ? child(last, 'expression') : undefined;
+  const cleanupFn =
+    isCall(cleanupCall) &&
+    cleanupName !== undefined &&
+    identifier(child(cleanupCall, 'callee')) === cleanupName &&
+    children(cleanupCall, 'arguments').length === 1
+      ? children(cleanupCall, 'arguments')[0]
+      : undefined;
+  const statements = cleanupFn === undefined ? after : after.slice(0, -1);
+  if (statements.length === 0 || !statements.every(isTimer)) return;
+  const split: EffectSplit = {
+    compute: text(source, read as AstNode),
+    param,
+    apply: '',
+    block: { statements, ...(cleanupFn === undefined ? {} : { cleanup: cleanupFn }) },
+  };
+  return { kind: 'split', split } as const;
+}
+
+/** The shape of one `createEffect(…)` call; `cleanupName` is the file's local `onCleanup`. */
+export function effectShape(
+  source: string,
+  call: AstNode,
+  cleanupName: string | undefined,
+): EffectShape {
+  const args = children(call, 'arguments');
+  if (args.length >= 2) return { kind: 'solid-2' };
+  const fn = args[0];
+  if (fn === undefined || !FUNCTION.has(fn.type) || children(fn, 'params').length > 0) {
+    return { kind: 'skip', why: 'its argument is not an inline function of no parameters' };
+  }
+  if (field(fn, 'async') === true || field(fn, 'generator') === true) {
+    return { kind: 'skip', why: 'its function is async or a generator' };
+  }
+  const body = child(fn, 'body');
+  const debounce =
+    body?.type === 'BlockStatement' ? debounceSplit(source, body, cleanupName) : undefined;
+  if (debounce !== undefined) return debounce;
+  const sole = soleExpression(fn);
+  if (!isCall(sole)) {
+    return {
+      kind: 'skip',
+      why: 'its body is neither one sink call nor the debounce (a const read, setTimeout, onCleanup)',
+    };
+  }
+  return sinkSplit(source, sole);
+}

@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "decf2f97a4abd1e1",
+  "buildId": "ccca9f1a00e38c3c",
   "app": {
     "name": "@postly/root",
     "version": "0.0.1"
@@ -9588,6 +9588,10 @@
     },
     {
       "code": "X_ISLAND_WITHOUT_STATES",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_LEGACY_JSX_ATTRIBUTE",
       "package": "@ultimat3/cli"
     },
     {

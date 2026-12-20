@@ -13,6 +13,8 @@ import { msg } from './messages';
 import type { CommandResult, JsonValue } from './output';
 import { flagBool, flagString } from './parse';
 import { cliVersion } from './registry';
+import { declineCodemod } from './upgrade-codemods-decline';
+import { declinedCodemods } from './upgrade-codemods-declined';
 import { manifestSnapshot, reinstallIfMoved } from './upgrade-gate-codemods-install';
 import { releaseOf } from './upgrade-plan';
 import { codemodCounts, codemodLines } from './upgrade-report-codemods';
@@ -31,8 +33,23 @@ const release = (ctx: CommandContext, flag: 'from' | 'to'): string | undefined =
   });
 };
 
+/** `--decline <id> --why <reason>`: the rows written, and nothing else run. */
+async function decline(ctx: CommandContext, root: string, id: string): Promise<CommandResult> {
+  const to = release(ctx, 'to') ?? cliVersion();
+  const why = flagString(ctx.args, 'why') ?? '';
+  const rows = await declineCodemod({ root, codemods: CODEMODS, id, why, to });
+  return ok('upgrade', msg('cli.upgrade.codemods.declined', { id, count: rows.length }), {
+    data: { declined: rows as unknown as JsonValue },
+    lines: rows.map((row) =>
+      msg('cli.upgrade.codemod.skipped', { path: row.path, reason: row.why }),
+    ),
+  });
+}
+
 export async function runUpgradeCodemods(ctx: CommandContext): Promise<CommandResult> {
   const root = requireAppRoot('upgrade codemods', ctx.cwd).dir;
+  const declined = flagString(ctx.args, 'decline');
+  if (declined !== undefined) return decline(ctx, root, declined);
   const from = release(ctx, 'from');
   if (from === undefined) {
     throw new BadFlagError({
@@ -46,9 +63,10 @@ export async function runUpgradeCodemods(ctx: CommandContext): Promise<CommandRe
   const to = release(ctx, 'to') ?? cliVersion();
   const dryRun = flagBool(ctx.args, 'dry-run');
   const before = await manifestSnapshot(root);
+  // The app's declines first: a change it settled is neither written nor said as owed (#1771).
   const ran = await runCodemods({
     app: fsCodemodApp(root),
-    codemods: CODEMODS,
+    codemods: await declinedCodemods(root),
     from,
     to,
     dryRun,

@@ -51,6 +51,15 @@ describe('a module the boot scan imports', () => {
     ]);
   });
 
+  // #1770: a per-domain kit kept under app/<domain>/testing/ has one home outside the scan, and the
+  // codemod that moves it there with every importer: the fix names both, not only the refusal.
+  test('a kit under app/<domain>/testing/ is told where it moves, and what moves it', async () => {
+    await write('apps/web/app/board/testing/board.fixture.ts', "import '@ultimat3/testing';\n");
+    expect((await devImportFindings(root)).map((one) => one.fix)).toEqual([
+      "grep -nF -- @ultimat3/testing apps/web/app/board/testing/board.fixture.ts   # this per-domain kit moves to apps/web/testing/board/board.fixture.ts, outside the scan, with every importer repointed: x upgrade's testing-kits-out-of-app codemod does it on the hop across 32.0.0, by hand after it",
+    ]);
+  });
+
   test.each([
     ['a type', "import type { Finding } from '@ultimat3/cli';\nexport type F = Finding;\n"],
     ['an inline type', "import { type Finding } from '@ultimat3/cli';\nexport type F = Finding;\n"],

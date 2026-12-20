@@ -41,7 +41,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 34 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 9 |
-| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 253 |
+| `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 254 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
 | `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 43 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
@@ -1469,6 +1469,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_UPGRADE_FIXTURE_HAND_STEP | [scripts](Error-Codes-scripts) |
 | X_UPGRADE_FIXTURE_RED | [scripts](Error-Codes-scripts) |
 | X_UPGRADE_FIXTURE_UNBUILT | [scripts](Error-Codes-scripts) |
+| X_UPGRADE_GATE_QUEUED | [cli](Error-Codes-cli) |
 | X_UPGRADE_GATE_UNREADABLE | [cli](Error-Codes-cli) |
 | X_UPGRADE_HOP_TOO_WIDE | [cli](Error-Codes-cli) |
 | X_UPGRADE_INSTALL_FAILED | [cli](Error-Codes-cli) |

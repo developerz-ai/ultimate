@@ -33,7 +33,7 @@ type Row =
 
 const LEDGER: Readonly<Record<string, Row>> = {
   'packages/action/src/registry.ts': { rerun: true },
-  'packages/action/src/tool-gate.ts': { open: 'no restore for registered tool gates' },
+  'packages/action/src/tool-gate.ts': { restored: 'declaration-boundary.ts' },
   'packages/ai/src/agent-facts.ts': { open: 'no restore for agent facts' },
   'packages/ai/src/evals.ts': { open: 'no restore for declared evals' },
   'packages/ai/src/models.ts': { restored: 'declaration-boundary.ts' },

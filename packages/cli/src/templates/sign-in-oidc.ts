@@ -117,7 +117,7 @@ const mount = (leg: AuthRouteDescriptor): Route => ({
   method: leg.method,
   path: leg.path,
   meta: leg.meta,
-  handler: (request) => leg.handle(request.raw),
+  handler: (request) => leg.handle(request.raw, { ip: request.ctx.ip }),
 });
 
 export const signInRoutes: readonly Route[] = [
