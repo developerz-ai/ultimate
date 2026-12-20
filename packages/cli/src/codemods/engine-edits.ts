@@ -39,12 +39,90 @@ export async function readText(app: CodemodApp, path: string): Promise<FileText 
 }
 
 /**
+ * A line as a formatter may respace it and leave its meaning: trailing blanks gone, and the gap
+ * around a trailing comment one space each side. Indentation (structure) and every other gap (a
+ * quoted value's) are kept, so `ttl` under `nested:` never equals `ttl` beside it.
+ */
+const formatted = (text: string): string =>
+  text
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/, '').replace(/(\S)[ \t]+#[ \t]*(?=[^"'`]*$)/, '$1 # '))
+    .join('\n');
+
+/** Every run of spaces and tabs as one: a near match, which is reported and never written over. */
+const squash = (text: string): string => text.replace(/[ \t]+/g, ' ');
+
+const inserts = (edit: SnippetEdit): boolean =>
+  !edit.from.includes(edit.to) && edit.to.includes(edit.from);
+
+/** A `key:` line's indentation and key, quotes and the gap before the colon dropped. */
+const KEY_LINE = /^([ \t]*)(?:"([^"]+)"|'([^']+)'|([^\s:#"'][^:#]*?))[ \t]*:(?:\s|$)/;
+
+const keyOf = (line: string): { readonly indent: string; readonly key: string } | undefined => {
+  const match = KEY_LINE.exec(line);
+  const key = match?.[2] ?? match?.[3] ?? match?.[4];
+  // A list item (`- name: x`) opens a mapping of its own: its key is no sibling of another item's.
+  if (match === null || key === undefined || key.startsWith('-')) return undefined;
+  return { indent: match[1] ?? '', key };
+};
+
+const indentOf = (line: string): number => (/^[ \t]*/.exec(line)?.[0] ?? '').length;
+
+/** Whether a line is a key of the mapping at `indent`, spelled `key`; blanks and comments skipped. */
+const holds = (line: string, indent: string, key: string): boolean =>
+  line.trim() !== '' && keyOf(line)?.indent === indent && keyOf(line)?.key === key;
+
+/** Lines of the mapping at `width` from `lines`, read in order until one sits left of it. */
+const mappingLines = (lines: readonly string[], width: number): readonly string[] => {
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
+    if (indentOf(line) < width) break;
+    kept.push(line);
+  }
+  return kept;
+};
+
+/**
+ * An insert after `from` whose key the mapping it lands in already holds, in any spelling
+ * (`ttl : 600`, `"ttl": 30`): every line of that mapping at the inserted line's indentation, above
+ * the insertion point and below it, until the mapping ends either way. A second key there is a
+ * duplicate, so it is reported, never written.
+ */
+function keyAlreadyHeld(source: string, edit: SnippetEdit): boolean {
+  if (!edit.to.startsWith(edit.from)) return false;
+  const at = source.indexOf(edit.from);
+  if (at === -1) return false;
+  const lines = source.split('\n');
+  // The insertion point, as a line index: after `from`'s last line, which it may have ended.
+  const head = source.slice(0, at + edit.from.length);
+  const split = head.split('\n').length - (edit.from.endsWith('\n') ? 1 : 0);
+  const above = lines.slice(0, split).reverse();
+  const below = lines.slice(split);
+  const inserted = edit.to
+    .slice(edit.from.length)
+    .split('\n')
+    .filter((line) => line.trim() !== '' && !line.trimStart().startsWith('#'));
+  // Only the block's outermost lines land in the destination mapping; deeper ones are their children.
+  const outer = Math.min(...inserted.map(indentOf));
+  for (const line of inserted) {
+    const wanted = keyOf(line);
+    if (wanted === undefined || wanted.indent === '' || wanted.indent.length !== outer) continue;
+    const width = wanted.indent.length;
+    const mapping = [...mappingLines(above, width), ...mappingLines(below, width)];
+    if (mapping.some((line) => holds(line, wanted.indent, wanted.key))) return true;
+  }
+  return false;
+}
+
+/**
  * Carried across. A removal (`to` inside `from`): `from` is gone. An insert (`from` inside `to`):
- * `to` is there. A swap: `to` is there and `from` is not.
+ * `to` is there, however a formatter respaced it since (#1767: an exact match re-inserted a line
+ * whose comment had been realigned, a duplicate key). A swap: `to` is there and `from` is not.
  */
 const done = (source: string, edit: SnippetEdit): boolean => {
   if (edit.from.includes(edit.to)) return !source.includes(edit.from);
-  if (edit.to.includes(edit.from)) return source.includes(edit.to);
+  if (edit.to.includes(edit.from)) return formatted(source).includes(formatted(edit.to));
   return source.includes(edit.to) && !source.includes(edit.from);
 };
 
@@ -74,6 +152,18 @@ export async function editSnippets(
     changed: [],
     skipped: [{ path, reason, diff: unifiedDiff(path, wanted('from'), wanted('to')) }],
   });
+  // Only its spacing differs, inside the line or before it: a sibling for a child, a quoted value
+  // respaced; or the key it inserts is already in its mapping, spelled or valued otherwise.
+  // Neither done nor safe to insert beside — a second key — so the author decides.
+  const near = pending.find(
+    (edit) =>
+      inserts(edit) && (squash(source).includes(squash(edit.to)) || keyAlreadyHeld(source, edit)),
+  );
+  if (near !== undefined) {
+    return skip(
+      `the app's copy holds a line like the one this change inserts (${JSON.stringify(near.to.split('\n').at(-1) ?? '')}) that differs in its indentation or inside a value, or already sets the key it inserts, so it was neither inserted again nor taken as done: the diff below is the change, to check by hand`,
+    );
+  }
   const missing = pending.filter((edit) => edit.optional !== true && !source.includes(edit.from));
   if (missing.length > 0) {
     return skip(

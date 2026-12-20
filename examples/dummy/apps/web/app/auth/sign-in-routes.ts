@@ -8,12 +8,7 @@
 
 import { type Auth, oauthProviderUnknown } from '@ultimat3/auth';
 import type { RequestContext, Route, UltimateRequest } from '@ultimat3/http';
-import {
-  assertThisMachine,
-  DEV_OIDC_PROVIDER,
-  type DevSignInSeams,
-  devSignIn,
-} from './dev-sign-in';
+import { DEV_OIDC_PROVIDER, type DevSignInSeams, devSignIn } from './dev-sign-in';
 import type { PostlyLoginOptions } from './login';
 import { SSO_PROVIDER } from './sign-in-paths';
 import { ssoRoutes } from './sso-routes';
@@ -86,31 +81,30 @@ export function signInRoutes(env: Env, seams: SignInSeams = {}): readonly Route[
     }
     const legs = devLegs(request);
     return legs === undefined
-      ? await (await login()).start.handle(request.raw)
-      : await (await legs).start.handle(request.raw);
+      ? await (await login()).start.handle(request.raw, { ip: request.ctx.ip })
+      : await (await legs).start.handle(request.raw, { ip: request.ctx.ip });
   };
   const callback = async (request: UltimateRequest): Promise<Response> => {
     const legs = devLegs(request);
     return legs === undefined
-      ? await (await login()).callback.handle(request.raw)
-      : await (await legs).callback.handle(request.raw);
+      ? await (await login()).callback.handle(request.raw, { ip: request.ctx.ip })
+      : await (await legs).callback.handle(request.raw, { ip: request.ctx.ip });
   };
   return [
     { method: 'GET', path: SIGN_IN_START_PATH, handler: start, meta: SIGN_IN_START_META },
     { method: 'GET', path: SIGN_IN_CALLBACK_PATH, handler: callback, meta: OAUTH_CALLBACK_META },
     // SAML answers with a cross-site POST to the same callback path: its own method, its own meta.
     ...sso.filter((route) => route.method !== 'GET'),
-    // The development issuer's one browser leg, on this origin.
+    // The development issuer's one browser leg, on this origin. It answers this machine alone —
+    // a localhost Host (or this origin's), a direct loopback caller — so it is handed the caller.
     ...(dev === undefined
       ? []
       : [
           {
             method: 'GET' as const,
             path: DEV_IDP_AUTHORIZE_PATH,
-            handler: async (request: UltimateRequest) => {
-              assertThisMachine(request);
-              return (await dev.idp()).authorize.handle(request.raw);
-            },
+            handler: async (request: UltimateRequest) =>
+              (await dev.idp()).authorize.handle(request.raw, { ip: request.ctx.ip }),
             meta: DEV_IDP_AUTHORIZE_META,
           },
         ]),

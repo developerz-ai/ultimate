@@ -65,10 +65,60 @@ export class OpenApiMethodClashError extends UltimateError {
 }
 
 /**
+ * Two OpenAPI paths that differ only in a parameter's name: one template to OpenAPI ("templated
+ * paths with the same hierarchy but different templated names MUST NOT exist"), two keys to the
+ * map. Merged as they stand, the spec is invalid and a generated client keeps one of them (#1786).
+ * The same code as a method both claim: either way two projections answer on one OpenAPI path.
+ */
+export class OpenApiTemplateClashError extends UltimateError {
+  constructor(input: {
+    readonly paths: readonly [string, string];
+    /** A method both paths answer: one pin would then be the method clash, so one moves off. */
+    readonly shared?: string | undefined;
+  }) {
+    const [first, second] = input.paths;
+    const pin = first.replace(/\{([^}/]*)\}/g, ':$1');
+    const literal = (path: string): string => renderCauseValue(path).replaceAll('"', "'");
+    const both = `${renderCauseValue(first)} or ${renderCauseValue(second)}`;
+    super({
+      code: 'X_OPENAPI_METHOD_CLASH',
+      cause: `${renderCauseValue(first)} and ${renderCauseValue(second)} differ only in a parameter's name, so OpenAPI reads them as one path template and openapi.json cannot hold both`,
+      fix:
+        input.shared === undefined
+          ? `query({ http: { path: ${literal(pin)} } })   // one parameter name for one template: every action and query pinned at ${both} spells it the same, action({ http: { path, method } }) included`
+          : `query({ http: { path: ${literal(`${pin}/summary`)} } })   // ${both} both answer ${input.shared.toUpperCase()}, so one pin would clash on the method: move one of them off the template, or give the action another method: action({ http: { path, method: 'PUT' } })`,
+      meta: { paths: [first, second] },
+    });
+  }
+}
+
+/** A path as OpenAPI compares it: every `{name}` the same placeholder. */
+const templateOf = (path: string): string => path.replace(/\{[^}/]*\}/g, '{}');
+
+/** Refuses two keys of one template (`OpenApiTemplateClashError`), in key order so it is stable. */
+function refuseTemplateClash(paths: Readonly<Record<string, unknown>>): void {
+  const seen = new Map<string, string>();
+  for (const path of Object.keys(paths).sort()) {
+    const template = templateOf(path);
+    const held = seen.get(template);
+    if (held !== undefined) {
+      const methods = (key: string): string[] => {
+        const item = paths[key];
+        return isJsonObject(item) ? Object.keys(item).filter((name) => METHODS.has(name)) : [];
+      };
+      const shared = methods(held).find((method) => methods(path).includes(method));
+      throw new OpenApiTemplateClashError({ paths: [held, path], shared });
+    }
+    seen.set(template, path);
+  }
+}
+
+/**
  * The two `paths` maps merged PER METHOD. A pinned read (`query({ http: { path: '/orders/:id' } })`)
  * and pinned actions (`PUT`/`DELETE` on the same template) share one path item; a spread per path
  * key kept the query's item whole and dropped the actions' operations from the spec and the typed
- * client. A method both claim is refused (`X_OPENAPI_METHOD_CLASH`), never silently replaced.
+ * client. A method both claim is refused (`X_OPENAPI_METHOD_CLASH`), never silently replaced; so
+ * are two keys of one template, which no spec can hold apart.
  */
 export function mergeOpenApiPaths(
   actions: Readonly<Record<string, unknown>>,
@@ -85,6 +135,7 @@ export function mergeOpenApiPaths(
     if (method !== undefined) throw new OpenApiMethodClashError({ path, method });
     merged[path] = { ...held, ...item };
   }
+  refuseTemplateClash(merged);
   return merged;
 }
 
@@ -149,6 +200,12 @@ export async function openApiStaleness(
   manifest: Manifest,
 ): Promise<readonly Finding[]> {
   const findings: Finding[] = [];
+  // Nothing to compare: an app that keeps no openapi.json and names no mount document never asked
+  // for one, so it is never built here — building it refuses a template clash (#1811) it never had.
+  const mounted = (apiDeclaration().http?.mounts ?? []).some(
+    (mount) => mount.openapi !== undefined,
+  );
+  if (!mounted && !(await Bun.file(join(root, OPENAPI_FILE)).exists())) return findings;
   for (const artifact of openApiArtifacts(manifest)) {
     const path = join(root, artifact.file);
     const exists = await Bun.file(path).exists();

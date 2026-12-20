@@ -22,6 +22,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `harness.ts` | `describeApp()` / `testApp()` — boot an app in-process with its own database |
 | `template-db.ts` | N workers, N databases, one migrated template, `CREATE DATABASE ... TEMPLATE` |
 | `determinism.ts` | frozen clock, seeded RNG, seeded uuids, `assertDeterministic` |
+| `real-clock.ts` | `realClock()` — `using _real = realClock()` puts the engine's `Date` back until disposed or the test ends, for a library that times itself with `Date.now()` (a NATS reconnect backoff). The RNG stays seeded |
 | `stub.ts` | `stub(action \| llm() \| query \| job)` — the body answers from a script (`stub-script.ts`); see [Test doubles](#test-doubles) |
 | `swap-adapter.ts` | `swapAdapter(port, impl)` — one `ADAPTER_PORTS` port replaced for one test, through its `./adapter` installer |
 | `test-scope.ts` | when a double is put back: after its test, or at its file's end — the preload's hooks, never the file's |
@@ -90,6 +91,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `fixture-island.ts` | `mountIsland()` — build an island, import its chunk, run its `mount`. The BUILDER is a parameter |
 | `fixture-island-coverage.ts` | `ISLAND_COVERAGE_ENV` — under `x verify`'s coverage run, each mounted chunk's source map is recorded so its lines count for the island's source |
 | `island-dom.ts` | the micro-DOM `mountIsland` drives: what compiled Solid touches, and nothing else |
+| `island-dom-forms.ts` | its form-control properties as the HTML spec has them: `value`, `checked`, `selected` (dirty flags), `disabled`, `readOnly` reflected; held to real Chrome by `island-dom-conformance.e2e.test.ts` over the same cases the unit suite runs |
 | `island-selector.ts` | the selector grammar `find`/`all` read — compounds and two combinators — and the refusal for the rest |
 | `island-observers.ts` | `ResizeObserver`, recording; `deliverResize` is the test's hand on the browser's layout |
 | `island-states.ts` | the vocabulary: what a photographable island STATE is. Types and constants, importing nothing |
@@ -99,7 +101,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `island-shot-targets.ts` | the expansion — one record per PICTURE — and `islandAddress` / `parseIslandAddress`, inverses |
 | `island-states-resolve.ts` | a name a reader typed → the manifest it meant; a manifest → the island file it claims |
 | `framework-fixtures.ts` | registers both sets; the app registers only what it owns |
-| `registry-leak-guard.ts` | fails the run naming the FILE that left a process-global registry dirty, and restores the ones that can be restored at the same boundary |
+| `registry-leak-guard.ts` | REPORTS two registries: fails the run naming the FILE (`.test.ts` or `.test.tsx`, its JSX through render's `transformTsx`) that left cache tags declared or a cache tier registered (`X_TEST_REGISTRY_LEAK`). Separately RESTORES, at the same boundary and with no report, what a file's body left in the others — `@ultimat3/action`'s tool gates among them (`declaration-boundary.ts`; in an app only its `inApps` rows) |
 | `rerun-declarations.ts` | a test file loaded again in the same process (`bun test --rerun-each`, CI's `flaky` job) has what IT declared — its body, its hooks, its tests — forgotten first, so it declares afresh instead of `X_*_DUPLICATE`. A name a module first evaluated meanwhile exports (`sendMailJob`) is that module's and stays. Automatic, through the preload |
 | `rerun-registries.ts` | the registries it forgets in, each over its package's own lister + restore: jobs, services, entities, actions, queries, mails, mail layouts, OAuth providers — each only once its package is loaded |
 | `rerun-modules.ts` | which modules evaluated since the body ended, and what they export |

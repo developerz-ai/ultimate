@@ -149,6 +149,15 @@ describe('unit · advisory-lock-by-hand', () => {
     expect(ids('docs/locks.md', 'We used `pg_advisory_xact_lock` before lockKey.')).toEqual([]);
   });
 
+  // #1813: a test taking the lock by hand is a test of the lock, not the workaround.
+  test('a test file taking the advisory lock is a test, not the workaround', () => {
+    const text = 'await sql`select pg_advisory_xact_lock(1)`;';
+    for (const path of ['apps/web/api/payouts.test.ts', 'apps/web/api/lock.live.test.tsx']) {
+      expect([path, ids(path, text)]).toEqual([path, []]);
+    }
+    expect(ids('apps/web/api/payouts.ts', text)).toEqual(['advisory-lock-by-hand']);
+  });
+
   // lockKey is one blocking, exclusive, transaction-scoped lock: a session lock outlives the
   // transaction, a try-lock never waits, a shared one admits other holders. Telling those to move
   // to lockKey would change what they protect, so only the equivalent lock is the workaround.
@@ -203,6 +212,92 @@ describe('unit · oidc-by-hand', () => {
   test('a link in prose or a comment is not a sign-in slice', () => {
     expect(ids('a.ts', '// see /.well-known/openid-configuration\nf();')).toEqual([]);
     expect(ids('README.md', 'Discovery: `/.well-known/openid-configuration`.')).toEqual([]);
+  });
+
+  // #1805: a test identity provider plays the issuer's side. It answers the well-known route and
+  // serves the keys; oidcLogin replaces the client, never the provider it signs in against.
+  test('a module serving discovery is the provider, not a hand-written client', () => {
+    const routed = [
+      'export const fakeIdp = Bun.serve({ port: 0, routes: {',
+      "  '/.well-known/openid-configuration': () => Response.json(discovery),",
+      '} });',
+    ].join('\n');
+    const compared = [
+      'export function handle(request: Request): Response {',
+      '  const { pathname } = new URL(request.url);',
+      "  if (pathname === '/.well-known/openid-configuration') return Response.json(doc);",
+      "  return new Response('no', { status: 404 });",
+      '}',
+    ].join('\n');
+    const cased = [
+      'switch (pathname) {',
+      "  case '/.well-known/openid-configuration':",
+      '    return Response.json(doc);',
+      '}',
+    ].join('\n');
+    const emitted = [
+      "const at = issuer + '/.well-known/openid-configuration';",
+      "const doc = { issuer, jwks_uri: issuer + '/jwks', authorization_endpoint: issuer + '/a' };",
+    ].join('\n');
+    for (const [name, text] of [
+      ['routed', routed],
+      ['compared', compared],
+      ['cased', cased],
+      ['emitted', emitted],
+    ] as const) {
+      expect([name, ids('apps/web/app/auth/fake-idp.ts', text)]).toEqual([name, []]);
+    }
+  });
+
+  test('a provider naming the discovery path once and answering it by that name', () => {
+    const text = [
+      "import { document } from './fake-idp-document';",
+      "const discoveryPath = '/.well-known/openid-configuration';",
+      'export function handle(request: Request): Response {',
+      '  const { pathname } = new URL(request.url);',
+      '  if (pathname === discoveryPath) return Response.json(document);',
+      "  return new Response('no', { status: 404 });",
+      '}',
+    ].join('\n');
+    expect(ids('apps/web/app/auth/fake-idp.ts', text)).toEqual([]);
+    const routed = [
+      "const DISCOVERY = '/.well-known/openid-configuration';",
+      'Bun.serve({ routes: { [DISCOVERY]: () => Response.json(document) } });',
+    ].join('\n');
+    expect(ids('apps/web/app/auth/fake-idp.ts', routed)).toEqual([]);
+  });
+
+  test('a client naming the path, or renaming jwks_uri as it reads it, is still one', () => {
+    const named = [
+      "const DISCOVERY = '/.well-known/openid-configuration';",
+      'const res = await fetch(issuer + DISCOVERY);',
+    ].join('\n');
+    expect(ids('apps/web/api/sso.ts', named)).toEqual(['oidc-by-hand']);
+    for (const read of [
+      'const { jwks_uri: jwksUrl } = await res.json();',
+      'const { issuer: iss, jwks_uri: jwksUrl } = (await res.json()) as Discovery;',
+      'const keys = await res.json().then(({ jwks_uri: jwksUrl }) => fetch(jwksUrl));',
+    ]) {
+      const text = `const res = await fetch(issuer + '/.well-known/openid-configuration');\n${read}`;
+      expect([read, ids('apps/web/api/sso.ts', text)]).toEqual([read, ['oidc-by-hand']]);
+    }
+  });
+
+  test('a test file reaching discovery is a test, not a sign-in slice', () => {
+    const text = "const res = await fetch(idp.url + '/.well-known/openid-configuration');";
+    for (const path of ['apps/web/app/auth/sso.test.ts', 'apps/web/e2e/sso.e2e.test.tsx']) {
+      expect([path, ids(path, text)]).toEqual([path, []]);
+    }
+  });
+
+  test('a client reading the key set’s address is still one', () => {
+    const text = [
+      'interface Discovery { jwks_uri: string; authorization_endpoint: string }',
+      "const res = await fetch(new URL('/.well-known/openid-configuration', issuer));",
+      'const doc = (await res.json()) as Discovery;',
+      'const keys = await fetch(doc.jwks_uri);',
+    ].join('\n');
+    expect(ids('apps/web/api/sso.ts', text)).toEqual(['oidc-by-hand']);
   });
 });
 

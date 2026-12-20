@@ -15,6 +15,7 @@ import { t } from '@ultimat3/schema';
 import {
   mergeOpenApiPaths,
   OpenApiMethodClashError,
+  OpenApiTemplateClashError,
   openApiArtifacts,
   openApiJson,
   openApiStaleness,
@@ -191,6 +192,45 @@ describe('an action and a query on one path', () => {
       'put',
     ]);
   });
+
+  // An app that maintains no openapi.json never asked for the document, so a template clash in it
+  // is not this check's to raise: `x verify` stayed green on it before the refusal existed.
+  test('with no openapi.json and no mount document, a template clash is not a staleness', async () => {
+    defineApi({
+      actions: {
+        updateOrder: action({
+          input: t.object({ id: t.string, title: t.string }),
+          output: t.object({ ok: t.boolean }),
+          policy: can('order:update'),
+          http: { path: '/orders/:id', method: 'PUT' },
+          handle: () => ({ ok: true }),
+        }),
+      },
+    });
+    registerQuery(
+      'orderById',
+      query({
+        input: t.object({ orderId: t.string }),
+        policy: can('order:read'),
+        single: true,
+        http: { path: '/orders/:orderId' },
+        sql: ({ orderId }) =>
+          from<{ id: string }>('orders', []).where({ id: orderId }).orderBy('id'),
+      }),
+    );
+    const root = join(tmpdir(), `x-app-openapi-absent-${process.pid}`);
+    await rm(root, { recursive: true, force: true });
+    try {
+      expect(await openApiStaleness(root, manifest)).toEqual([]);
+      // Written on purpose, it is refused: the app maintains the document.
+      await Bun.write(join(root, 'openapi.json'), '{}');
+      await expect(openApiStaleness(root, manifest)).rejects.toMatchObject({
+        code: 'X_OPENAPI_METHOD_CLASH',
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('mergeOpenApiPaths', () => {
@@ -215,5 +255,65 @@ describe('mergeOpenApiPaths', () => {
   test('the fix pastes into TypeScript as written: its prose is a // comment, never a shell #', () => {
     const fix = new OpenApiMethodClashError({ path: '/x/{id}', method: 'get' }).fix;
     expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(fix)).not.toThrow();
+    const renamed = new OpenApiTemplateClashError({ paths: ['/x/{id}', '/x/{xId}'] }).fix;
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(renamed)).not.toThrow();
+  });
+
+  // #1786: OpenAPI reads `/orders/{id}` and `/orders/{orderId}` as ONE template (paths that
+  // differ only in a parameter's name MUST NOT both exist), though the map keys them apart. Merged
+  // as two keys, the spec is invalid and a generated client drops or merges one of them.
+  test('two names for one template are refused, whatever their methods', () => {
+    const clash = (): unknown =>
+      mergeOpenApiPaths(
+        { '/orders/{id}': { put: { operationId: 'updateOrder' } } },
+        { '/orders/{orderId}': { get: { operationId: 'orderById' } } },
+      );
+    expect(clash).toThrow(expect.objectContaining({ code: 'X_OPENAPI_METHOD_CLASH' }));
+    expect(clash).toThrow(
+      expect.objectContaining({
+        cause: expect.stringContaining('"/orders/{id}" and "/orders/{orderId}"'),
+        fix: expect.stringContaining("'/orders/:id'"),
+      }),
+    );
+  });
+
+  test('two actions naming one template apart are refused too', () => {
+    expect(() =>
+      mergeOpenApiPaths(
+        { '/a/{id}/b': { put: {} }, '/a/{aId}/b': { delete: {} } },
+        { '/_x/query/c': { get: {} } },
+      ),
+    ).toThrow(expect.objectContaining({ code: 'X_OPENAPI_METHOD_CLASH' }));
+  });
+
+  // Two operations on one verb cannot share a pin: that is the method clash. The fix moves one off
+  // the template instead of telling both to spell it alike.
+  test('a template clash on one verb moves one off the template, never onto one pin', () => {
+    const fix = (): string => {
+      try {
+        mergeOpenApiPaths(
+          { '/orders/{id}': { get: { operationId: 'orderAction' } } },
+          { '/orders/{orderId}': { get: { operationId: 'orderById' } } },
+        );
+      } catch (error) {
+        return (error as { fix: string }).fix;
+      }
+      return expect.unreachable('the clash was not refused');
+    };
+    expect(fix()).toContain("query({ http: { path: '/orders/:id/summary' } })");
+    expect(fix()).toContain('both answer GET');
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(fix())).not.toThrow();
+  });
+
+  test('a longer path, or a literal segment, is another template', () => {
+    const merged = mergeOpenApiPaths(
+      { '/orders/{id}': { put: {} }, '/orders/{id}/summary': { post: {} } },
+      { '/orders/open': { get: {} }, '/orders/{id}': { get: {} } },
+    );
+    expect(Object.keys(merged).sort()).toEqual([
+      '/orders/open',
+      '/orders/{id}',
+      '/orders/{id}/summary',
+    ]);
   });
 });

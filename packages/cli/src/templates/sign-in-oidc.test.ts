@@ -7,7 +7,10 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import type { AuthRouteDescriptor } from '@ultimat3/auth';
 import { OAUTH_BASE_PATH, OAUTH_CALLBACK_ROUTE_PATH, oauthStartPath } from '@ultimat3/auth';
+import { oidcDevIdp } from '@ultimat3/auth/oidc-dev';
+import { defineHttpConfig, httpServer, type Route } from '@ultimat3/http';
 import { exec } from '../exec';
 import { workspaceRoot } from '../scaffold-typecheck-fixture';
 import { oidcSignInFiles } from './sign-in-oidc';
@@ -100,7 +103,6 @@ describe('unit · x g sign-in --oidc is wiring over oidcLogin', () => {
     expect(naming).toEqual(['oidc.ts']);
   });
 
-  // 61: the routes import the dev issuer's this-machine gate, which lives in its own file.
   test('the wiring is under 61 generated lines, oidc.ts and its routes together', () => {
     const lines = `${ofName('/oidc.ts')}${ofName('/sign-in-routes.ts')}`.trimEnd().split('\n');
     expect(lines.length).toBeLessThan(61);
@@ -119,14 +121,16 @@ describe('unit · x g sign-in --oidc signs in on a fresh clone, and guards a dep
     expect(oidc).not.toMatch(/^import .* from '@ultimat3\/auth\/oidc-dev';$/m);
     // Spread last-but-one: the dev issuer's own client, transport, origin and handshake secret.
     expect(oidc).toContain('  ...devIdp?.loginOptions,\n');
-    // Mounted behind the this-machine gate, never bare: it consents for whoever asks.
+    // Mounted with the caller, and nothing in front of it: `oidcDevIdp().authorize` refuses a caller
+    // that is not this machine itself, at the origin the issuer was built with (#1811: a wrapper of
+    // the app's own refused `APP_URL=http://app.test:3000` before the issuer could accept it).
     const routes = ofName('/sign-in-routes.ts');
+    expect(routes).toContain('...(devIdp === undefined ? [] : [mount(devIdp.authorize)])');
+    expect(routes).not.toContain('thisMachineOnly');
+    expect([...files.keys()].filter((path) => path.endsWith('/this-machine.ts'))).toEqual([]);
+    // #1783: the mount hands every leg the caller, so the package refuses a LAN caller itself.
     expect(routes).toContain(
-      '...(devIdp === undefined ? [] : [thisMachineOnly(mount(devIdp.authorize))])',
-    );
-    expect(routes).not.toContain('[mount(devIdp.authorize)]');
-    expect(ofName('/this-machine.ts')).toContain(
-      '    assertThisMachine(request);\n    return route.handler(request, ctx);',
+      'handler: (request) => leg.handle(request.raw, { ip: request.ctx.ip }),',
     );
   });
 
@@ -136,55 +140,29 @@ describe('unit · x g sign-in --oidc signs in on a fresh clone, and guards a dep
     expect(oidc).toContain('const DEV_ORIGIN = process.env.APP_URL?.trim() || `http://localhost:');
   });
 
-  test('the dev issuer answers a localhost Host from a direct loopback caller, and no one else', async () => {
-    const root = await mkdtemp(join(workspaceRoot(), 'packages/cli/node_modules/.x-this-machine-'));
-    try {
-      await Bun.write(join(root, 'this-machine.ts'), ofName('/this-machine.ts'));
-      const { assertThisMachine } = (await import(join(root, 'this-machine.ts'))) as {
-        assertThisMachine: (request: unknown) => void;
-      };
-      const request = (host: string, ip: string, relayed = false) => ({
-        header: (name: string) => (name === 'host' ? host : null),
-        url: new URL(`http://${host}/_dev/idp/authorize`),
-        pathname: '/_dev/idp/authorize',
-        headers: new Headers(relayed ? { 'x-forwarded-for': '203.0.113.9' } : {}),
-        ctx: { ip },
-      });
-      const verdict = (input: ReturnType<typeof request>): string => {
-        try {
-          assertThisMachine(input);
-          return 'allowed';
-        } catch (error) {
-          return (error as { code?: string }).code ?? 'thrown';
-        }
-      };
-      expect(verdict(request('localhost:3000', '127.0.0.1'))).toBe('allowed');
-      expect(verdict(request('[::1]:3000', '::1'))).toBe('allowed');
-      // `x dev --host`: a LAN device on the bound address.
-      expect(verdict(request('192.168.1.20:3000', '192.168.1.7'))).toBe('X_FORBIDDEN');
-      // A LAN socket naming localhost itself, and a relay speaking for the internet.
-      expect(verdict(request('localhost:3000', '192.168.1.7'))).toBe('X_FORBIDDEN');
-      expect(verdict(request('localhost:3000', '127.0.0.1', true))).toBe('X_FORBIDDEN');
-      // A DNS-rebound name reaching this machine's loopback socket.
-      expect(verdict(request('evil.example:3000', '127.0.0.1'))).toBe('X_FORBIDDEN');
-      // The refusal's fix names the issuer's own origin: PORT, never a hardcoded 3000.
-      const saved = { PORT: process.env['PORT'], APP_URL: process.env['APP_URL'] };
-      process.env['PORT'] = '4000';
-      delete process.env['APP_URL'];
-      try {
-        assertThisMachine(request('evil.example:4000', '127.0.0.1'));
-        expect.unreachable('a rebound name was allowed');
-      } catch (error) {
-        expect((error as { fix?: string }).fix).toContain('http://localhost:4000/auth/sign-in');
-      } finally {
-        for (const [key, value] of Object.entries(saved)) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+  // The generated mount, as written, in front of the real issuer: the configured origin's Host
+  // from this machine is answered, a LAN caller naming that Host is refused.
+  test('the generated mount hands the issuer the caller: the origin from loopback, never the LAN', async () => {
+    const body = 'handler: (request) => leg.handle(request.raw, { ip: request.ctx.ip }),';
+    expect(ofName('/sign-in-routes.ts')).toContain(body);
+    const idp = oidcDevIdp({ origin: 'http://app.test:3000', env: { ULTIMATE_ENV: 'test' } });
+    const mount = (leg: AuthRouteDescriptor): Route => ({
+      method: leg.method,
+      path: leg.path,
+      meta: leg.meta,
+      handler: (request) => leg.handle(request.raw, { ip: request.ctx.ip }),
+    });
+    const server = httpServer({
+      routes: [mount(idp.authorize)],
+      config: defineHttpConfig({ rateLimit: { scope: 'process' } }),
+    });
+    const url = new URL(`http://app.test:3000${idp.authorize.path}`);
+    url.searchParams.set('client_id', idp.clientId);
+    url.searchParams.set('redirect_uri', 'http://app.test:3000/auth/sso/corp-sso/callback');
+    const from = (ip: string): Promise<Response> =>
+      server.pipeline.handle(new Request(url), { role: 'web', ip });
+    expect((await from('127.0.0.1')).status).toBe(302);
+    expect((await from('192.168.1.20')).status).toBe(403);
   });
 
   test('the boot guard judges the env it is handed, never the one oidc.ts read at import', async () => {

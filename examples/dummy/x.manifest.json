@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "decf2f97a4abd1e1",
+  "buildId": "02d544f80c87714d",
   "app": {
     "name": "@postly/root",
     "version": "0.0.1"
@@ -9591,6 +9591,10 @@
       "package": "@ultimat3/cli"
     },
     {
+      "code": "X_LEGACY_JSX_ATTRIBUTE",
+      "package": "@ultimat3/cli"
+    },
+    {
       "code": "X_MOTION_ADAPTER",
       "package": "@ultimat3/cli"
     },
@@ -9712,10 +9716,6 @@
     },
     {
       "code": "X_CONNECTION_NOT_FOUND",
-      "package": "apps/web"
-    },
-    {
-      "code": "X_FORBIDDEN",
       "package": "apps/web"
     },
     {

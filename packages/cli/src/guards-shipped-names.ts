@@ -16,6 +16,7 @@ export const SHIPPED_GUARD_NAMES = [
   'internal-href',
   'island-mount-clears',
   'island-without-states',
+  'legacy-jsx-attribute',
   'motion-adapter',
   'motion-reduced',
   'native-confirm',

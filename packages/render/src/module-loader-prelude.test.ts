@@ -27,7 +27,7 @@ describe('installRenderLoader', () => {
    * options' `target` through the prototype chain, once per registration, and a getter there
    * answering the default (`'bun'`) counts each one that names this loader.
    */
-  test('is idempotent: two calls in one process register exactly one plugin', async () => {
+  test('is idempotent, so importing the package twice installs one plugin', async () => {
     const loader = join(import.meta.dir, 'module-loader.ts');
     const script = [
       'let registered = 0;',

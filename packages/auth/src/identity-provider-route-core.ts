@@ -36,6 +36,14 @@ import { OAUTH_START_ROUTE_PATH } from './oauth-paths';
 import { samlResponseInvalid } from './saml-errors';
 import { type CallbackPath, callbackPath } from './sign-in-callback-path';
 
+/**
+ * Who sent the request, as the mount saw the socket: `@ultimat3/http`'s `request.ctx.ip` (the
+ * trusted-proxy-resolved address; `null` for an in-process call). This package cannot read one.
+ */
+export interface AuthRouteCaller {
+  readonly ip: string | null;
+}
+
 export interface SignInRouteDescriptor {
   readonly method: 'GET' | 'POST';
   /** The mount pattern, `:provider` included. The handler re-reads it off the request itself. */
@@ -45,7 +53,8 @@ export interface SignInRouteDescriptor {
   readonly auth: 'public';
   /** What a router mounts as the route's `meta`, verbatim: `meta: leg.meta`. */
   readonly meta: SignInRouteMeta;
-  handle(request: Request): Promise<Response>;
+  /** `caller` is optional; only a leg that must know the address reads it (`AuthRouteCaller`). */
+  handle(request: Request, caller?: AuthRouteCaller): Promise<Response>;
 }
 
 /**

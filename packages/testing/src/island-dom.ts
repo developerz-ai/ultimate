@@ -3,9 +3,17 @@
 // code Ultimate ships — was untestable without one. `generate: 'dom'` builds every element from
 // `_$template("<button …>")`, so a stub without a parsed `<template>` cannot run one line of it.
 //
-// Two neighbours at the 500-line ceiling: `island-selector.ts` is the selector grammar `find`
-// and `all` read, and `island-observers.ts` is the `ResizeObserver` an island measures with.
+// Neighbours, split at the 500-line ceiling: `island-selector.ts` is the selector grammar `find`
+// and `all` read, `island-observers.ts` the `ResizeObserver` an island measures with,
+// `island-dom-style.ts` `style`/`classList`, `island-dom-forms.ts` the form-control properties.
 
+import {
+  cloneFormState,
+  formAttributeChanged,
+  formPrototypes,
+  markDocumentRoot,
+} from './island-dom-forms';
+import { FakeClassList, FakeStyle } from './island-dom-style';
 import { decodeEntities } from './island-html-entities';
 import type { FakeResizeObserver } from './island-observers';
 import { createResizeObservers, rectOf } from './island-observers';
@@ -117,87 +125,9 @@ export class FakeText extends FakeNode {
   }
 }
 
-/**
- * The three writes compiled Solid makes to `style`, over ONE declaration map: `setProperty` and
- * `removeProperty` (`setStyleProperty`, `@solidjs/web`'s, which is what the compiler
- * emits per dynamic entry of a `style={{ … }}` prop) and `cssText` (its `style()` runtime, for a
- * whole-object or string prop). It RECORDS: `<Form>`, `<Stack>`, `<Grid>` and `<Container>` each
- * set a custom property, so `style = {}` killed every one of them inside `mount`, and a no-op that
- * only stopped the crash would leave "the component set `--form-gap`" untestable instead — the
- * same shape of hole one layer down.
- */
-export class FakeStyle {
-  /** Declaration order, as `CSSStyleDeclaration` enumerates. */
-  readonly properties = new Map<string, string>();
-
-  setProperty(name: string, value: string): void {
-    this.properties.set(name, String(value));
-  }
-
-  /** The old value, as the DOM's does — Solid ignores it, a test asserting a removal need not. */
-  removeProperty(name: string): string {
-    const previous = this.properties.get(name) ?? '';
-    this.properties.delete(name);
-    return previous;
-  }
-
-  getPropertyValue(name: string): string {
-    return this.properties.get(name) ?? '';
-  }
-
-  get cssText(): string {
-    return [...this.properties].map(([name, value]) => `${name}: ${value};`).join(' ');
-  }
-
-  /** A declaration with no `:` is dropped rather than stored, which is also how Solid's own reset
-   *  lands: `style()` assigns `undefined` here to clear, and the DOM parses that to nothing. */
-  set cssText(text: string) {
-    this.properties.clear();
-    for (const declaration of String(text).split(';')) {
-      const at = declaration.indexOf(':');
-      if (at > 0) {
-        this.properties.set(declaration.slice(0, at).trim(), declaration.slice(at + 1).trim());
-      }
-    }
-  }
-}
-
-/**
- * Backed by the element's `class` ATTRIBUTE rather than a list of its own: `classList.toggle` is
- * emitted inline by the compiler for `classList={{ … }}` while `class` goes through `className`,
- * and two representations would let one element answer a test two ways. `toggle` is the call Solid
- * makes and `add` was the one this stood in for — the double implemented the method nothing calls.
- */
-export class FakeClassList {
-  constructor(private readonly element: FakeElement) {}
-
-  private get names(): string[] {
-    return this.element.className.split(/\s+/).filter((name) => name.length > 0);
-  }
-
-  private write(names: readonly string[]): void {
-    this.element.className = names.join(' ');
-  }
-
-  add(...names: readonly string[]): void {
-    this.write([...this.names, ...names.filter((name) => !this.contains(name))]);
-  }
-
-  remove(...names: readonly string[]): void {
-    this.write(this.names.filter((name) => !names.includes(name)));
-  }
-
-  contains(name: string): boolean {
-    return this.names.includes(name);
-  }
-
-  toggle(name: string, force?: boolean): boolean {
-    const next = force ?? !this.contains(name);
-    if (next) this.add(name);
-    else this.remove(name);
-    return next;
-  }
-}
+const XHTML = 'http://www.w3.org/1999/xhtml';
+const SVG = 'http://www.w3.org/2000/svg';
+const MATHML = 'http://www.w3.org/1998/Math/MathML';
 
 /** One `addEventListener` call, alive until its own `removeEventListener`. */
 interface Registration {
@@ -221,16 +151,34 @@ export class FakeElement extends FakeNode {
   readonly dataset: Record<string, string> = {};
   readonly classList: FakeClassList = new FakeClassList(this);
   readonly style = new FakeStyle();
-  /** Properties, not attributes: Solid assigns both of these straight onto the node. */
-  value = '';
-  checked = false;
+  // Accessors on the control's own prototype, as the HTML spec defines each (`island-dom-forms.ts`,
+  // #1777): never a field, which would shadow them. Any other element has none: an expando.
+  declare value: string;
+  declare checked: boolean;
+  declare selected: boolean;
+  declare disabled: boolean;
+  declare readOnly: boolean;
+  declare defaultValue: string;
+  declare defaultChecked: boolean;
+  declare defaultSelected: boolean;
   /** The constraint API's message: `@ultimat3/ui`'s SearchableSelect refuses a required submit. */
   validationMessage = '';
   setCustomValidity(message: string): void {
     this.validationMessage = String(message);
   }
-  constructor(readonly tagName: string) {
+  constructor(
+    readonly tagName: string,
+    readonly namespaceURI: string = XHTML,
+  ) {
     super();
+    // `FakeTemplate` and the rest keep their class; a control takes its tag's prototype.
+    const control = namespaceURI === XHTML ? FORM_PROTOTYPES.get(tagName.toLowerCase()) : undefined;
+    if (control !== undefined && new.target === FakeElement) Object.setPrototypeOf(this, control);
+  }
+  /** An HTML element's attribute names are ASCII-case-insensitive (stored lowercase); SVG's are
+   *  not — `viewBox` stays `viewBox`. Every read, write and removal goes through this. */
+  #attributeName(name: string): string {
+    return this.namespaceURI === XHTML ? name.toLowerCase() : name;
   }
   get nodeName(): string {
     return this.tagName.toUpperCase();
@@ -251,19 +199,25 @@ export class FakeElement extends FakeNode {
    * `style.getPropertyValue` differently.
    */
   setAttribute(name: string, value: string): void {
-    if (name === 'style') this.style.cssText = String(value);
-    else this.attributes.set(name, String(value));
+    const attribute = this.#attributeName(name);
+    if (attribute === 'style') this.style.cssText = String(value);
+    else this.attributes.set(attribute, String(value));
+    formAttributeChanged(this, attribute, true);
   }
   getAttribute(name: string): string | null {
-    if (name === 'style') return this.style.properties.size === 0 ? null : this.style.cssText;
-    return this.attributes.get(name) ?? null;
+    const attribute = this.#attributeName(name);
+    if (attribute === 'style') return this.style.properties.size === 0 ? null : this.style.cssText;
+    return this.attributes.get(attribute) ?? null;
   }
   hasAttribute(name: string): boolean {
-    return name === 'style' ? this.style.properties.size > 0 : this.attributes.has(name);
+    const attribute = this.#attributeName(name);
+    return attribute === 'style' ? this.style.properties.size > 0 : this.attributes.has(attribute);
   }
   removeAttribute(name: string): void {
-    if (name === 'style') this.style.properties.clear();
-    else this.attributes.delete(name);
+    const attribute = this.#attributeName(name);
+    if (attribute === 'style') this.style.properties.clear();
+    else this.attributes.delete(attribute);
+    formAttributeChanged(this, attribute, false);
   }
   addEventListener(name: string, fn: (event: unknown) => void): void {
     let held = this.#listeners.get(name);
@@ -296,11 +250,12 @@ export class FakeElement extends FakeNode {
     };
   }
   override cloneNode(deep?: boolean): FakeElement {
-    const copy = new FakeElement(this.tagName);
+    const copy = new FakeElement(this.tagName, this.namespaceURI);
     for (const [name, value] of this.attributes) copy.attributes.set(name, value);
     // The declarations too, or a template's static `style=` survives the parse and dies at the
     // `importNode` every compiled island mounts through.
     for (const [name, value] of this.style.properties) copy.style.properties.set(name, value);
+    cloneFormState(this, copy);
     if (deep === true) for (const child of this.children) copy.appendChild(child.cloneNode(true));
     return copy;
   }
@@ -367,6 +322,9 @@ export class FakeElement extends FakeNode {
   }
 }
 
+/** Read by the constructor, so every element built after module load — all of them — has it. */
+const FORM_PROTOTYPES = formPrototypes(FakeElement.prototype);
+
 export class FakeTemplate extends FakeElement {
   content: FakeNode = new FakeNode();
   constructor() {
@@ -401,6 +359,16 @@ const TOKEN =
   /<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=/>]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)|(<!(?:--[\s\S]*?--|[^>]*)>)/g;
 const ATTRIBUTE = /([^\s=/>]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
+/** The parser's namespace: `<svg>` and `<math>` open foreign content, which their children keep —
+ *  out of it again inside `<foreignObject>`. */
+const namespaceFor = (tag: string, parent: FakeNode): string => {
+  const lower = tag.toLowerCase();
+  if (lower === 'svg') return SVG;
+  if (lower === 'math') return MATHML;
+  if (!(parent instanceof FakeElement) || parent.tagName === 'foreignObject') return XHTML;
+  return parent.namespaceURI;
+};
+
 /** Only what `@solidjs/babel-plugin` emits into a template: tags, static attributes and text. */
 export function parseHtml(html: string): FakeNode {
   const root = new FakeNode();
@@ -415,7 +383,7 @@ export function parseHtml(html: string): FakeNode {
       if (open.length > 1) open.pop();
       continue;
     }
-    const element = new FakeElement(match[2] as string);
+    const element = new FakeElement(match[2] as string, namespaceFor(match[2] as string, parent));
     for (const attr of (match[3] ?? '').matchAll(ATTRIBUTE)) {
       if (attr[1] !== undefined)
         element.setAttribute(attr[1], decodeEntities(attr[2] ?? attr[3] ?? attr[4] ?? ''));
@@ -440,6 +408,7 @@ export interface IslandDocument {
  */
 export function createIslandDocument(): IslandDocument {
   const documentElement = new FakeElement('html');
+  markDocumentRoot(documentElement);
   // Per document, for the reason the document itself is: an observer the last mount's island
   // never disconnected must not hear the next mount's `resize`.
   const { registry: resizeObservers, ResizeObserver } = createResizeObservers<FakeElement>();
@@ -447,7 +416,7 @@ export function createIslandDocument(): IslandDocument {
     documentElement,
     createElement: (tag: string): FakeElement =>
       tag === 'template' ? new FakeTemplate() : new FakeElement(tag),
-    createElementNS: (_ns: string, tag: string): FakeElement => new FakeElement(tag),
+    createElementNS: (ns: string, tag: string): FakeElement => new FakeElement(tag, ns),
     createTextNode: (text: string): FakeText => new FakeText(text),
     createComment: (): FakeText => new FakeText(''),
     importNode: (node: FakeNode, deep?: boolean): FakeNode => node.cloneNode(deep),

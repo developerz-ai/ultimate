@@ -1075,7 +1075,8 @@ const { start, callback } = oauthLogin(auth);
 const mounted = (leg: AuthRouteDescriptor): Route => ({
   method: leg.method,
   path: leg.path,
-  handler: (request) => leg.handle(request.raw),
+  // The caller: only a leg that must know the address reads it (the development issuer's).
+  handler: (request) => leg.handle(request.raw, { ip: request.ctx.ip }),
   // Verbatim: the SAML ACS (POST) declares `csrf: 'cookieless'` + `authenticate: () => null`,
   // because the IdP answers with a cross-site form. Hand-copy `name`/`auth` and it is a 403.
   meta: leg.meta,
@@ -1287,17 +1288,19 @@ const idp = oidcDevIdp({
 // loginOptions: this issuer, its client and transport, the origin and a per-process handshake
 // secret — development needs no APP_URL, no SESSION_SECRET and no client registered anywhere.
 export const oidc = oidcLogin(appAuth, { id: 'corp-sso', ...idp.loginOptions });
-// Mount idp.authorize beside the two legs (`x g sign-in --oidc` does, when no issuer is set). In a test: idp.rotateKey({ publish: false }) signs with
+// Mount idp.authorize beside the two legs, with the caller (`x g sign-in --oidc` does, when no issuer is set). In a test: idp.rotateKey({ publish: false }) signs with
 // a key the set does not hold; `user` may be a function of the authorize request (a persona).
 ```
 
-**The authorize leg answers this machine only** — the scaffold's guard, not this package's: it
-consents for whoever asks, so a generated `x g sign-in --oidc` app mounts it behind
-`thisMachineOnly` (`auth/this-machine.ts`, written beside the routes). A request passes only with
-a localhost `Host` (`localhost`, `*.localhost`, a loopback literal — a DNS-rebound name fails) AND a
-direct loopback caller (`callerLocality` is `'local'`: not `x dev --host` reached from the LAN,
-not a relay). Anything else is `X_FORBIDDEN` (403), its `fix:` signing in through localhost. An app
-that mounts `idp.authorize` by hand wraps it the same way.
+**The authorize leg answers this machine only**, refused in the package itself: it consents for
+whoever asks. Mount it with the caller — `idp.authorize.handle(request.raw, { ip: request.ctx.ip })`
+(`AuthRouteCaller`; the descriptor's `handle` takes it as an optional second argument, which every
+other leg ignores). It refuses `X_FORBIDDEN` (403, before any code is minted) a request carrying a
+relay header (`x-forwarded-for`, `forwarded`, `x-real-ip`), a caller address that is not loopback
+(`x dev --host` reached from the LAN; `ip: null` is this process calling itself), and a `Host`
+that is neither loopback (`localhost`, `*.localhost`, a loopback literal) nor the `origin` the
+issuer was built with — a DNS-rebound name. A mount that passes no caller keeps the `Host` and
+relay checks; the address check needs the caller, so pass it.
 
 ## SSO: one IdentityProvider port, OIDC and SAML
 
