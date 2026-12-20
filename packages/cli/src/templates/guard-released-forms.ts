@@ -44,6 +44,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'fixture-in-image': [
     ['1dl9wb8xfgcjw', 'warning'],
+    ['1snvvy8ee5r8z', 'warning'],
     ['20ynd8n93evh7', 'warning'],
     ['397h5up3efgcq', 'warning'],
     ['8wsv06h7qobr', 'warning'],

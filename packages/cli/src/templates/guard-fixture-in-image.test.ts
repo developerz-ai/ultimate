@@ -29,6 +29,20 @@ describe('unit · shipped guard · fixture-in-image', () => {
     expect(report.warnings[0]?.fix).toContain('docker/Dockerfile.dockerignore');
   });
 
+  test('a shipped file already named as a test is told only to add the dockerignore rule', async () => {
+    const report = await shippedGuardReport('fixture-in-image', {
+      'docker/Dockerfile.dockerignore': 'docs\n',
+      'package.json': IMAGE['package.json'],
+      'apps/web/app/a.test.ts': "import { expect } from '@ultimat3/testing';\n",
+      'apps/web/app/b.ts': "import { expect } from '@ultimat3/testing';\n",
+    });
+    const fixes = Object.fromEntries(report.warnings.map((finding) => [finding.at, finding.fix]));
+    expect(Object.keys(fixes).sort()).toEqual(['apps/web/app/a.test.ts:1', 'apps/web/app/b.ts:1']);
+    expect(fixes['apps/web/app/a.test.ts:1']).toContain('**/*.test.ts');
+    expect(fixes['apps/web/app/a.test.ts:1']).not.toContain('rename');
+    expect(fixes['apps/web/app/b.ts:1']).toContain('rename it to *.test.ts');
+  });
+
   test('a dropped file, a tool input, a type import and a dependency are silent', async () => {
     const report = await shippedGuardReport('fixture-in-image', {
       ...IMAGE,
