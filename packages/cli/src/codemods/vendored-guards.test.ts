@@ -67,6 +67,39 @@ describe('unit · codemod vendored-guards', () => {
     expect(kept?.diff).toContain("+const CODE = 'X_VENDOR_CALL';");
   });
 
+  test('every other guard importing a renamed copy follows it, static and dynamic', async () => {
+    const edited = rule('raw-fetch').replace(
+      "const CODE = 'X_RAW_FETCH';",
+      "const CODE = 'X_VENDOR_CALL';",
+    );
+    const app = memoryCodemodApp({
+      ...vendoredTree(),
+      'guards/raw-fetch.ts': edited,
+      'guards/mine.ts': "import { guard } from './raw-fetch';\nexport { guard };\n",
+      'guards/mine.test.ts': 'const load = () => import("./raw-fetch.ts");\nexport { load };\n',
+      'guards/near.ts': "import { x } from './raw-fetch-extra';\nexport { x };\n",
+    });
+    const result = await codemod.run(app);
+    expect(app.files['guards/mine.ts']).toContain("from './app-raw-fetch'");
+    expect(app.files['guards/mine.test.ts']).toContain('import("./app-raw-fetch.ts")');
+    // A longer name that merely starts with the renamed one is another module.
+    expect(app.files['guards/near.ts']).toContain("from './raw-fetch-extra'");
+    expect(result.changed).toContain('guards/mine.ts');
+    expect(result.changed).toContain('guards/mine.test.ts');
+    expect(result.changed).not.toContain('guards/near.ts');
+  });
+
+  test('a guard importing a copy this run deleted is reported, never left silently broken', async () => {
+    const app = memoryCodemodApp({
+      ...vendoredTree(),
+      'guards/mine.ts': "import { guard } from './raw-fetch';\nexport { guard };\n",
+    });
+    const result = await codemod.run(app);
+    expect(app.files['guards/raw-fetch.ts']).toBeUndefined();
+    const note = result.skipped.find((entry) => entry.path === 'guards/mine.ts');
+    expect(note?.reason).toContain('./raw-fetch');
+  });
+
   test('a copy edited only to report becomes a "warning" row, and is deleted', async () => {
     const reportOnly = rule('raw-fetch').replace(
       'export const guard: Guard = {\n',
