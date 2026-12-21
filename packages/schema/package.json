@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/schema",
-  "version": "33.1.2",
+  "version": "33.1.3",
   "description": "Ultimate's validation seam: Standard Schema interface, the t namespace, JSON Schema output",
   "keywords": [
     "ultimate",
