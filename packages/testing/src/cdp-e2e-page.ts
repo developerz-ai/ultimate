@@ -13,7 +13,7 @@ import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { tabEmulation } from './cdp-e2e-emulation';
-import { DROPPED_REPLY, frameLoaderOf, navigateReply } from './cdp-e2e-navigate';
+import { droppedReply, frameLoaderOf, navigateReply } from './cdp-e2e-navigate';
 import { keyEvents } from './cdp-key-press';
 import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
@@ -330,11 +330,12 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         sessionId,
         options.loadTimeoutMs,
       );
+      // The frame's loader BEFORE the send, pipelined: what a silent budget is compared against.
+      const frame = (): Promise<unknown> =>
+        send('Page.getFrameTree', {}, sessionId).then(frameLoaderOf, () => undefined);
+      const before = frame();
       // `cdp-e2e-navigate.ts`: what the reply is read for, and why a dropped one is no fragment.
-      const answered = send('Page.navigate', { url }, sessionId).then(
-        navigateReply,
-        () => DROPPED_REPLY,
-      );
+      const answered = send('Page.navigate', { url }, sessionId).then(navigateReply, droppedReply);
       // `undefined` when the waiter answered first. A refusal is thrown at once: it loads nothing.
       const raced = await Promise.race([loaded.then(() => undefined), answered]);
       if (raced?.failed !== undefined) {
@@ -351,12 +352,17 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         if (reply.failed !== undefined) {
           throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: reply.failed });
         }
-        const frame = frameLoaderOf(await send('Page.getFrameTree', {}, sessionId));
-        if (reply.loader !== undefined && frame !== reply.loader) {
-          throw new CdpTimeoutError({
-            method: `Page.navigate to ${url}`,
-            timeoutMs: options.loadTimeoutMs,
-          });
+        const now = await frame();
+        const committed =
+          reply.loader !== undefined ? now === reply.loader : now !== (await before);
+        if (!committed) {
+          throw (
+            reply.error ??
+            new CdpTimeoutError({
+              method: `Page.navigate to ${url}`,
+              timeoutMs: options.loadTimeoutMs,
+            })
+          );
         }
       }
       current = url;

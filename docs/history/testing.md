@@ -180,9 +180,11 @@ that names a new document is then awaited on that same waiter before `settle()`,
 that never came back at all: a dropped frame cannot say which it was, and the swap that drops it is
 the navigation that does fire a load. Only a fragment jump skips that waiter, because it fires no
 load event; it still runs `settle()`, which waits on a document that is itself still loading. No load
-inside the budget is a slow page, the app's business, once the frame holds the document the reply
-named (`Page.getFrameTree`'s `loaderId`); a frame still on the old one is `X_CDP_TIMEOUT`, since
-settling there would pass on the page being left. A reply still out when the waiter gives up is
+inside the budget is a slow page, the app's business, once something committed: the frame
+(`Page.getFrameTree`'s `loaderId`) holds the document the reply named, or, when the reply was dropped
+and named none, a loader other than the one read just BEFORE the send (pipelined, so no wait). A
+frame still on the old document throws, since settling there would pass on the page being left: the
+dropped reply's own rejection, else `X_CDP_TIMEOUT`. A reply still out when the waiter gives up is
 waited out too, and its `errorText` thrown.
 
 **A CDP call is deadlined and a close settles every call in flight.** Without that, a suite whose

@@ -11,9 +11,15 @@ export interface NavigateReply {
   readonly failed: string | undefined;
   /** The new document's loader, when the reply named one. */
   readonly loader?: string;
+  /** Why a dropped reply never came: thrown if nothing committed either. */
+  readonly error?: unknown;
 }
 
-export const DROPPED_REPLY: NavigateReply = { kind: 'dropped', failed: undefined };
+export const droppedReply = (error: unknown): NavigateReply => ({
+  kind: 'dropped',
+  failed: undefined,
+  error,
+});
 
 export function navigateReply(answer: CdpResult): NavigateReply {
   const failed = answer.result?.['errorText'];

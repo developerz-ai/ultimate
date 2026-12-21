@@ -40,8 +40,8 @@ const fakeConnection = (
     readonly dropReply?: boolean;
     /** The reply is held until the test answers it: `navigate.resolve(...)`, or never. */
     readonly holdReply?: boolean;
-    /** What `Page.getFrameTree` says the main frame holds. */
-    readonly frameLoader?: string;
+    /** What `Page.getFrameTree` says the main frame holds: before the navigation, then after. */
+    readonly frameLoaders?: readonly [string, string];
   } = {},
 ) => {
   const calls: Call[] = [];
@@ -51,9 +51,9 @@ const fakeConnection = (
     send(method, params = {}): Promise<CdpResult> {
       calls.push({ method, params });
       if (method === 'Page.getFrameTree') {
-        return Promise.resolve({
-          result: { frameTree: { frame: { loaderId: options.frameLoader } } },
-        });
+        const reads = calls.filter((call) => call.method === method).length;
+        const loaderId = options.frameLoaders?.[reads === 1 ? 0 : 1];
+        return Promise.resolve({ result: { frameTree: { frame: { loaderId } } } });
       }
       if (options.holdReply === true && method === 'Page.navigate') return navigate.promise;
       if (options.dropReply === true && method === 'Page.navigate') {
@@ -94,7 +94,7 @@ describe('cdpE2eTab · goto waits for the document the reply named', () => {
     await settled();
     // The reply has arrived and named a new document; the load event has not fired yet.
     expect(returned).toBe(false);
-    expect(calls.map((call) => call.method)).toEqual(['Page.navigate']);
+    expect(calls.map((call) => call.method)).toEqual(['Page.getFrameTree', 'Page.navigate']);
 
     load.resolve(true);
     await going;
@@ -155,7 +155,7 @@ describe('cdpE2eTab · goto when no load fires inside the budget', () => {
   test('the named document never committed: X_CDP_TIMEOUT, never a pass on the old page', async () => {
     const { connection, load } = fakeConnection(
       { loaderId: 'loader-2' },
-      { frameLoader: 'loader-1' },
+      { frameLoaders: ['loader-1', 'loader-1'] },
     );
     const going = tabOn(connection).goto('http://app.test/next');
     load.resolve(false);
@@ -171,7 +171,7 @@ describe('cdpE2eTab · goto when no load fires inside the budget', () => {
   test('the named document committed and is only slow: goto settles, as for any slow page', async () => {
     const { connection, calls, load } = fakeConnection(
       { loaderId: 'loader-2' },
-      { frameLoader: 'loader-2' },
+      { frameLoaders: ['loader-1', 'loader-2'] },
     );
     const going = tabOn(connection).goto('http://app.test/next');
     load.resolve(false);
@@ -193,5 +193,34 @@ describe('cdpE2eTab · goto when no load fires inside the budget', () => {
     );
     expect(thrown).toBeInstanceOf(CdpCallFailedError);
     expect((thrown as CdpCallFailedError).cause).toContain('ERR_NAME_NOT_RESOLVED');
+  });
+
+  test('a dropped reply and a frame still on the old document: the drop is thrown', async () => {
+    // Nothing named a loader, so the frame BEFORE the send is the only comparison there is.
+    const { connection, load } = fakeConnection(
+      {},
+      { dropReply: true, frameLoaders: ['loader-1', 'loader-1'] },
+    );
+    const going = tabOn(connection).goto('http://app.test/next');
+    load.resolve(false);
+
+    const thrown = await going.then(
+      () => 'returned',
+      (error: unknown) => error,
+    );
+    expect(thrown).toBeInstanceOf(CdpCallFailedError);
+    expect((thrown as CdpCallFailedError).cause).toContain('swapped the render process');
+  });
+
+  test('a dropped reply and a frame that moved on: a slow page, so goto settles', async () => {
+    const { connection, calls, load } = fakeConnection(
+      {},
+      { dropReply: true, frameLoaders: ['loader-1', 'loader-2'] },
+    );
+    const going = tabOn(connection).goto('http://app.test/next');
+    load.resolve(false);
+
+    await going;
+    expect(calls.map((call) => call.method)).toContain('Runtime.evaluate');
   });
 });
