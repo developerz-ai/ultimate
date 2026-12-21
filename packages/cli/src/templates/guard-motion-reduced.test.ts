@@ -70,6 +70,17 @@ describe('unit · shipped guard · motion-reduced', () => {
     ]);
   });
 
+  test('a quoted argument of a call in the value is never a keyframe name', async () => {
+    const report = await shippedGuardReport('motion-reduced', {
+      [SHEET]: [
+        '@keyframes pulse { 50% { opacity: 0.35; } }',
+        ".dot { animation: pulse calc(#{tokens.duration('slower')} * 4) tokens.easing('in-out') infinite; }",
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings).toEqual([]);
+  });
+
   test('an or condition is not understood, so its block is not aware', async () => {
     const report = await shippedGuardReport('motion-reduced', {
       [SHEET]: [
