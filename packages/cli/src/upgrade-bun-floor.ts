@@ -1,10 +1,12 @@
-// The Bun floor, as a plain text edit per pin site: `engines.bun`, `.bun-version`, `packageManager`,
-// `setup-bun`, `oven/bun:` tags. Pure over one file's text. Text and not a parse, because the rest of
-// the file is the author's to the byte. A site is only ever raised; one this cannot read is listed.
+// The Bun floor, as a plain text edit per pin site: `engines.bun`, `.bun-version`, `.tool-versions`,
+// `packageManager`, `setup-bun`, `oven/bun:` tags. Pure over one file's text. Text and not a parse,
+// because the rest of the file is the author's to the byte. A site is only ever raised; one this
+// cannot read is listed.
 
 // why: Bun exposes no basename primitive.
 import { basename } from 'node:path';
 import { scaffoldDigestPatch } from './templates/bun-image';
+import { editToolVersions } from './upgrade-bun-tool-versions';
 
 export interface BunEdit {
   readonly path: string;
@@ -37,7 +39,11 @@ const isPackageManifest = (name: string): boolean => name === 'package.json';
 export const isBunSite = (path: string): boolean => {
   const name = basename(path);
   return (
-    name === '.bun-version' || isPackageManifest(name) || YAML.test(name) || DOCKERFILE.test(name)
+    name === '.bun-version' ||
+    name === '.tool-versions' ||
+    isPackageManifest(name) ||
+    YAML.test(name) ||
+    DOCKERFILE.test(name)
   );
 };
 
@@ -224,6 +230,7 @@ const editLines = (path: string, source: string, floor: string): BunFileEdit => 
 export function editBunSites(path: string, source: string, floor: string): BunFileEdit {
   const name = basename(path);
   if (name === '.bun-version') return editVersionFile(path, source, floor);
+  if (name === '.tool-versions') return editToolVersions(path, source, floor);
   if (isPackageManifest(name)) return editManifest(path, source, floor);
   return editLines(path, source, floor);
 }

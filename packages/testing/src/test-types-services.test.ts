@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   missingServices,
+  SCAFFOLD_STARTED_SERVICES,
   serviceSkipReason,
   TEST_SERVICE_ENV,
   TEST_SERVICES_START,
@@ -100,5 +101,34 @@ test('a blank variable is unset, and the reason is a paste that starts the servi
     'TEST_DATABASE_URL',
     'TEST_REDIS_URL',
     'TEST_NATS_URL',
+    'TEST_SMTP_URL',
   ]);
+});
+
+// `x new` writes a test stack of postgres, redis and nats. A service it starts no server for is one
+// the app adds itself, so the start command would leave the test skipped: the reason says so.
+const SMTP_REASON =
+  'needs smtp (TEST_SMTP_URL) unset: the docker/docker-compose.test.yml `x new` writes starts no ' +
+  'SMTP server — add one (mailpit, for instance) to it and set TEST_SMTP_URL in docker/test-services.env';
+
+test('a service the scaffold starts no server for is named with what to add, never the start command', () => {
+  expect(serviceSkipReason(['smtp'], {})).toBe(SMTP_REASON);
+  expect(serviceSkipReason(['smtp'], { TEST_SMTP_URL: 'smtp://h:1' })).toBeUndefined();
+  // Both kinds missing: the started one keeps its paste, the added one its instruction.
+  expect(serviceSkipReason(['postgres', 'smtp', 'nats'], {})).toBe(
+    `needs postgres (TEST_DATABASE_URL), nats (TEST_NATS_URL) unset: ${TEST_SERVICES_START}; ${SMTP_REASON}`,
+  );
+});
+
+test('the started set is the services the scaffold env file points at, and only those', async () => {
+  // Read as TEXT: testing is below cli, so the template is a file here, never an import.
+  const template = await Bun.file(
+    join(import.meta.dir, '../../cli/src/templates/scaffold-test-services.ts'),
+  ).text();
+  const written: string[] = Object.values(TEST_SERVICE_ENV).filter((key) =>
+    new RegExp(`^${key}=`, 'm').test(template),
+  );
+  expect(written.length).toBeGreaterThan(0);
+  const started: string[] = SCAFFOLD_STARTED_SERVICES.map((service) => TEST_SERVICE_ENV[service]);
+  expect(started).toEqual(written);
 });

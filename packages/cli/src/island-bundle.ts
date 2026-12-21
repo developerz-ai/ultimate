@@ -60,8 +60,7 @@ import { nodeEnv, solidDedupePlugin } from './island-solid-dedupe';
 import type { SourcePaths } from './island-sources';
 import type { IslandStyles } from './island-styles';
 import { islandStylesPlugin, stylesheetsOf } from './island-styles';
-import type { Vendors } from './island-vendor';
-import { loadingVendor, vendorBuilder, vendorExternalPlugin, vendorShared } from './island-vendor';
+import type { VendorStage } from './island-vendor-link';
 import { hasPathSegment } from './path-segments';
 import { posixRelative } from './posix-path';
 import { islandCompiler, solidJsxCoveragePlugin, solidJsxPlugin } from './solid-loader';
@@ -181,7 +180,6 @@ async function buildAll(
   const follows = new Set(files.filter((_, index) => realtime[index] === 'follows'));
   const kinds = new Map(files.map((file, index) => [file, realtime[index]]));
   const runtime = live[0] === undefined ? undefined : await runtimes(live[0]);
-  const vendor = context.vendors === undefined ? undefined : await context.vendors();
   const entrypoints = files.map((file, index) =>
     realtime[index] !== undefined ? realtimeIslandEntry(file) : join(root, file),
   );
@@ -219,8 +217,9 @@ async function buildAll(
       // gets the same rule (`island-package-dedupe.ts`): a nested copy is a second module where no
       // symlink folds it, which is every `file:` install on Windows.
       plugins: [
-        // Ahead of everything: Solid itself is never read into an island (`island-vendor.ts`).
-        ...(vendor === undefined ? [] : [vendorExternalPlugin(vendor)]),
+        // Ahead of everything: Solid itself is never read into an island, only named by a
+        // placeholder the vendor is linked in for once every group is built (`island-vendor-link.ts`).
+        ...(context.vendor === undefined ? [] : [context.vendor.plugin]),
         ...(runtime === undefined
           ? []
           : [islandRealtimePlugin(root, runtime, follows, live.length === files.length)]),
@@ -278,21 +277,16 @@ async function buildAll(
     },
   );
   const shared = sharedChunks(entries, linked, sources);
-  const chunks = loadingVendor(entries, shared, vendor);
   const read = Object.keys(built.metafile.inputs);
   const stylesheets = stylesheetsOf(read);
-  // The bundler's inputs, the runtime's, the vendor's, and every Sass partial a sheet `@use`s: a
-  // partial moves the sheet's class hashes and is read by the Sass compiler, never by the bundler.
+  // The bundler's inputs, the runtime's, and every Sass partial a sheet `@use`s: a partial moves
+  // the sheet's class hashes and is read by the Sass compiler, never by the bundler. Not the
+  // vendor's: a group's bytes name only its placeholder, so Solid's own files never move them.
   const partials = context.styles.dependenciesOf(stylesheets);
-  const readFiles = [
-    ...(await inputFiles(read)),
-    ...(runtime?.inputs ?? []),
-    ...(vendor?.inputs ?? []),
-    ...partials,
-  ];
+  const readFiles = [...(await inputFiles(read)), ...(runtime?.inputs ?? []), ...partials];
   return {
-    chunks,
-    shared: [...shared, ...runtimeShared(runtime, live), ...vendorShared(vendor, chunks)],
+    chunks: entries,
+    shared: [...shared, ...runtimeShared(runtime, live)],
     inputs: [...new Set(readFiles)].sort(),
     stylesheets,
   };
@@ -330,8 +324,8 @@ interface BuildContext {
   readonly styles: IslandStyles;
   /** One realpath per file per call, however many groups' metafiles name it. */
   readonly io: ModuleIdentityIo;
-  /** Solid as one shared output (`island-vendor.ts`); `undefined` bundles it into each build. */
-  readonly vendors: Vendors | undefined;
+  /** Solid as one shared output (`island-vendor-link.ts`); `undefined` bundles it into each build. */
+  readonly vendor: VendorStage | undefined;
   /** `BuildIslandsOptions.coverage`. */
   readonly coverage: boolean;
   /** `BuildIslandsOptions.development`: Solid's development build in every chunk. */
@@ -376,7 +370,9 @@ export async function buildIslands(
     runtimes: runtimeBuilder(root, ISLAND_BASE_PATH),
     styles: islandStylesPlugin(),
     io: memoizedIo(hostIo()),
-    vendors: vendorSolid ? vendorBuilder(root, ISLAND_BASE_PATH, development) : undefined,
+    vendor: vendorSolid
+      ? (await import('./island-vendor-link')).vendorStage(root, ISLAND_BASE_PATH, development)
+      : undefined,
     coverage: options.coverage === true,
     development,
   };
@@ -447,7 +443,11 @@ export async function buildIslands(
           navigator.hardwareConcurrency,
           (await import('./concurrency-budget')).poolWidths().bundler,
         );
-  const [chunks, shared] = mergeBuilds(await boundedMap(groups, width, build));
+  const built = await boundedMap(groups, width, build);
+  // The vendor's second pass: what every group imports of Solid, as one file each group links to.
+  const [chunks, shared] = mergeBuilds(
+    context.vendor === undefined ? built : await context.vendor.link(built),
+  );
   // Over the MERGED bundle: groups come from a cache or a fresh build, the runtime and the vendor
   // from builds of their own, so this is the one place every link of the page's files is in view.
   refuseUnboundImports([...chunks, ...shared.map((one) => ({ ...one, file: one.importers[0] }))]);

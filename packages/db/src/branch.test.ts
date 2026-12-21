@@ -1,33 +1,70 @@
-// Single responsibility: `createBranch` and `reapBranches` against a recording client — no live
-// Postgres needed, since neither statement's *result* depends on a real server, only its text and
-// the caller-visible `now` default.
+// Single responsibility: `createBranch`, `listBranches`, `dropBranch` and `reapBranches` against
+// the real embedded database (issue #1781) — `create database … template`, the comment marker and
+// `pg_database` are Postgres', so each case asks the catalog what is actually there afterwards.
+// The session is on `postgres`, so "this database" is `postgres` throughout.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { createBranch, dropBranch, listBranches, reapBranches } from './branch';
-import { recordingClient } from './fake';
+import { pgliteClient } from './pglite';
+import { identifier, literal, sql } from './sql';
+
+// A WASM compile plus an initdb, against bun's 5s default — a hang detector, not a budget.
+const PGLITE_BOOT_MS = 30_000;
+const client = pgliteClient();
 
 /** The marker as it is written now: the base this clone came from, then the instant, in UTC. */
 const marker = (base: string, createdAt: string): string => `ultimate:branch:${base}:${createdAt}`;
 
 const staleIso = (): string => new Date(Date.now() - 10_000).toISOString();
 
-describe('createBranch', () => {
-  test('omitting `now` still stamps createdAt with a valid, current timestamp', async () => {
-    const client = recordingClient();
-    const before = Date.now();
-    const info = await createBranch('feature_x', { client, base: 'postgres' });
-    const after = Date.now();
+/** A database made by hand, carrying `comment` — how a branch looks to every reader after it. */
+async function database(name: string, comment?: string): Promise<void> {
+  await client.execute(sql`create database ${identifier(name)}`);
+  if (comment !== undefined) {
+    await client.execute(sql`comment on database ${identifier(name)} is ${literal(comment)}`);
+  }
+}
 
-    const createdAtMs = Date.parse(info.createdAt ?? '');
-    expect(Number.isNaN(createdAtMs)).toBe(false);
-    expect(createdAtMs).toBeGreaterThanOrEqual(before);
-    expect(createdAtMs).toBeLessThanOrEqual(after);
-  });
+/** Every database on the server that is not one initdb made. */
+async function databases(): Promise<readonly string[]> {
+  const rows = await client.query<{ name: string }>(sql`
+    select datname as name from pg_database
+    where datname not in ('postgres', 'template0', 'template1') order by datname
+  `);
+  return rows.map((row) => row.name);
+}
+
+afterAll(async () => {
+  await client.close();
+});
+
+afterEach(async () => {
+  for (const name of await databases()) {
+    await client.execute(sql`drop database ${identifier(name)}`);
+  }
+});
+
+describe('createBranch', () => {
+  test(
+    'omitting `now` still stamps createdAt with a valid, current timestamp',
+    async () => {
+      const before = Date.now();
+      const info = await createBranch('feature_x', { client, base: 'postgres' });
+      const after = Date.now();
+
+      const createdAtMs = Date.parse(info.createdAt ?? '');
+      expect(Number.isNaN(createdAtMs)).toBe(false);
+      expect(createdAtMs).toBeGreaterThanOrEqual(before);
+      expect(createdAtMs).toBeLessThanOrEqual(after);
+      expect(await databases()).toEqual(['feature_x']);
+    },
+    PGLITE_BOOT_MS,
+  );
 
   test('the comment records what the branch was cloned FROM, and so does the answer', async () => {
     // `pg_database` records no template lineage and `datdba` is shared when both apps use one
     // role, so the base is written down at creation or it is not knowable afterwards at all.
-    const client = recordingClient();
+    await database('shop');
     const info = await createBranch('feature_x', {
       client,
       base: 'shop',
@@ -35,53 +72,41 @@ describe('createBranch', () => {
     });
 
     expect(info.base).toBe('shop');
-    expect(
-      client.texts.some((text) => text.includes(`'ultimate:branch:shop:2026-08-19T10:00:00.000Z'`)),
-    ).toBe(true);
+    const comment = await client.one<{ comment: string }>(sql`
+      select shobj_description(oid, 'pg_database') as comment
+      from pg_database where datname = 'feature_x'
+    `);
+    expect(comment?.comment).toBe('ultimate:branch:shop:2026-08-19T10:00:00.000Z');
   });
 });
 
 describe('listBranches', () => {
   test('reads the two segments apart, and an old one-segment comment as no base', async () => {
-    const client = recordingClient();
-    client.on('pg_database', {
-      rows: [
-        { name: 'new', comment: marker('shop', '2026-08-19T10:00:00.000Z'), size_bytes: 0 },
-        { name: 'old', comment: 'ultimate:branch:2026-08-19T10:00:00.000Z', size_bytes: 0 },
-      ],
-    });
+    await database('new', marker('shop', '2026-08-19T10:00:00.000Z'));
+    await database('old', 'ultimate:branch:2026-08-19T10:00:00.000Z');
+    // Not a branch at all: no marker, so not listed.
+    await database('unrelated', 'a database someone commented');
 
     // The date survives on a pre-4.x branch — `x db branch list` still shows it — and the base
     // does not, because nothing ever wrote one. Unknown, never guessed at.
-    expect(await listBranches({ client })).toEqual([
-      {
-        name: 'new',
-        base: 'shop',
-        createdAt: '2026-08-19T10:00:00.000Z',
-        sizeBytes: 0,
-      },
-      {
-        name: 'old',
-        base: null,
-        createdAt: '2026-08-19T10:00:00.000Z',
-        sizeBytes: 0,
-      },
+    const branches = await listBranches({ client });
+    expect(branches.map(({ sizeBytes: _, ...branch }) => branch)).toEqual([
+      { name: 'new', base: 'shop', createdAt: '2026-08-19T10:00:00.000Z' },
+      { name: 'old', base: null, createdAt: '2026-08-19T10:00:00.000Z' },
     ]);
+    // `pg_database_size` answers a bigint; it arrives as a number, and a cloned database has pages.
+    for (const branch of branches) expect(branch.sizeBytes).toBeGreaterThan(0);
   });
 });
 
 describe('reapBranches', () => {
   test('omitting `now` still measures age against the current time, not the epoch', async () => {
-    const client = recordingClient();
-    const oldIso = new Date(Date.now() - 10_000).toISOString();
-    client.on('pg_database', {
-      rows: [{ name: 'stale', comment: marker('postgres', oldIso), size_bytes: 0 }],
-    });
+    await database('stale', marker('postgres', staleIso()));
 
-    // maxAgeMs is well under the 10s the stubbed branch claims to be, so a `now` default that
-    // silently fell back to something other than "now" (e.g. the epoch) would drop nothing.
-    const dropped = await reapBranches({ client, maxAgeMs: 1_000 });
-    expect(dropped).toEqual(['stale']);
+    // maxAgeMs is well under the 10s the branch claims to be, so a `now` default that silently
+    // fell back to something other than "now" (e.g. the epoch) would drop nothing.
+    expect(await reapBranches({ client, maxAgeMs: 1_000 })).toEqual(['stale']);
+    expect(await databases()).toEqual([]);
   });
 
   /**
@@ -91,21 +116,12 @@ describe('reapBranches', () => {
    * next nightly sweep, `maxAgeMs` notwithstanding. An age nothing can read is not an old age.
    */
   test('an unparseable createdAt is skipped, not read as infinitely old', async () => {
-    const client = recordingClient();
-    client.on('pg_database', {
-      rows: [
-        { name: 'truncated', comment: marker('postgres', '2026-01-0'), size_bytes: 0 },
-        { name: 'empty', comment: marker('postgres', ''), size_bytes: 0 },
-        { name: 'stale', comment: marker('postgres', staleIso()), size_bytes: 0 },
-      ],
-    });
+    await database('truncated', marker('postgres', '2026-01-0'));
+    await database('empty', marker('postgres', ''));
+    await database('stale', marker('postgres', staleIso()));
 
-    const dropped = await reapBranches({ client, maxAgeMs: 1_000 });
-
-    expect(dropped).toEqual(['stale']);
-    expect(
-      client.texts.some((text) => text.includes('drop database') && text.includes('truncated')),
-    ).toBe(false);
+    expect(await reapBranches({ client, maxAgeMs: 1_000 })).toEqual(['stale']);
+    expect(await databases()).toEqual(['empty', 'truncated']);
   });
 
   /**
@@ -116,24 +132,14 @@ describe('reapBranches', () => {
    * the reaper leaves it alone rather than acting on a date nobody wrote.
    */
   test('a finite but non-canonical createdAt is skipped too, not reaped on a date nobody wrote', async () => {
-    const client = recordingClient();
-    client.on('pg_database', {
-      rows: [
-        // Both parse, both are finite, and both are far older than the cutoff — so the finite
-        // check alone drops them, and only the round trip spares them.
-        { name: 'truncated_local', comment: marker('postgres', '2020-01-01T00:00'), size_bytes: 0 },
-        { name: 'no_millis', comment: marker('postgres', '2020-01-01T00:00:00Z'), size_bytes: 0 },
-        { name: 'stale', comment: marker('postgres', staleIso()), size_bytes: 0 },
-      ],
-    });
+    // Both parse, both are finite, and both are far older than the cutoff — so the finite check
+    // alone drops them, and only the round trip spares them.
+    await database('truncated_local', marker('postgres', '2020-01-01T00:00'));
+    await database('no_millis', marker('postgres', '2020-01-01T00:00:00Z'));
+    await database('stale', marker('postgres', staleIso()));
 
-    const dropped = await reapBranches({ client, maxAgeMs: 1_000 });
-
-    expect(dropped).toEqual(['stale']);
-    expect(client.texts.some((text) => text.includes('drop database'))).toBe(true);
-    expect(
-      client.texts.some((text) => text.includes('drop database') && !text.includes('"stale"')),
-    ).toBe(false);
+    expect(await reapBranches({ client, maxAgeMs: 1_000 })).toEqual(['stale']);
+    expect(await databases()).toEqual(['no_millis', 'truncated_local']);
   });
 });
 
@@ -144,19 +150,11 @@ describe('reapBranches is a sweep of THIS database, not of the server', () => {
    * app's branches dropped — a `DROP DATABASE` nothing recovers from and nobody asked for.
    */
   test('a branch of another database on the same server is never dropped', async () => {
-    const client = recordingClient();
-    client.on('current_database', { rows: [{ name: 'shop' }] });
-    client.on('pg_database', {
-      rows: [
-        { name: 'shop_branch_feat', comment: marker('shop', staleIso()), size_bytes: 0 },
-        { name: 'analytics_branch_feat', comment: marker('analytics', staleIso()), size_bytes: 0 },
-      ],
-    });
+    await database('postgres_branch_feat', marker('postgres', staleIso()));
+    await database('analytics_branch_feat', marker('analytics', staleIso()));
 
-    const dropped = await reapBranches({ client, maxAgeMs: 1_000 });
-
-    expect(dropped).toEqual(['shop_branch_feat']);
-    expect(client.texts.some((text) => text.includes('analytics_branch_feat'))).toBe(false);
+    expect(await reapBranches({ client, maxAgeMs: 1_000 })).toEqual(['postgres_branch_feat']);
+    expect(await databases()).toEqual(['analytics_branch_feat']);
   });
 
   /**
@@ -165,14 +163,10 @@ describe('reapBranches is a sweep of THIS database, not of the server', () => {
    * branch of this database. The next `x db branch create` writes the two-segment form.
    */
   test('a pre-4.x one-segment marker is skipped, never dropped', async () => {
-    const client = recordingClient();
-    client.on('current_database', { rows: [{ name: 'shop' }] });
-    client.on('pg_database', {
-      rows: [{ name: 'legacy', comment: `ultimate:branch:${staleIso()}`, size_bytes: 0 }],
-    });
+    await database('legacy', `ultimate:branch:${staleIso()}`);
 
     expect(await reapBranches({ client, maxAgeMs: 1_000 })).toEqual([]);
-    expect(client.texts.some((text) => text.includes('drop database'))).toBe(false);
+    expect(await databases()).toEqual(['legacy']);
   });
 });
 
@@ -183,17 +177,12 @@ describe('reapBranches is a sweep of THIS database, not of the server', () => {
  */
 describe('dropBranch', () => {
   test('a branch that existed answers true; a name that was never a database answers false', async () => {
-    const client = recordingClient();
-    client.on('current_database', { rows: [{ name: 'postgres' }] });
+    await database('feature_x');
 
-    client.on('from pg_database where datname', { rows: [{ ok: 1 }] });
     expect(await dropBranch('feature_x', { client })).toBe(true);
-
-    client.on('from pg_database where datname', { rows: [] });
+    expect(await databases()).toEqual([]);
+    // `if exists` is what makes the second call safe: it is sent, and it refuses nothing.
     expect(await dropBranch('feature_x', { client })).toBe(false);
-
-    // The statement still went out both times: `if exists` is what makes the second call safe.
-    expect(client.texts.filter((text) => text.includes('drop database'))).toHaveLength(2);
   });
 });
 
@@ -201,15 +190,12 @@ describe('reapBranches refuses a maxAgeMs that bounds nothing', () => {
   // `now - NaN` is NaN, and `createdAtMs > NaN` is false — the "old enough" answer — so
   // `maxAgeMs: NaN` (an unset env var through `Number(…)`) dropped EVERY branch of this database.
   for (const maxAgeMs of [Number.NaN, -1, Number.POSITIVE_INFINITY, 1.5]) {
-    test(`maxAgeMs ${String(maxAgeMs)} throws, and no drop database is issued`, async () => {
-      const client = recordingClient();
-      client.on('pg_database', {
-        rows: [{ name: 'fresh', comment: marker('postgres', staleIso()), size_bytes: 0 }],
-      });
+    test(`maxAgeMs ${String(maxAgeMs)} throws, and no database is dropped`, async () => {
+      await database('fresh', marker('postgres', staleIso()));
       await expect(reapBranches({ client, maxAgeMs })).rejects.toMatchObject({
         code: 'X_INVARIANT',
       });
-      expect(client.statements.some((s) => /drop database/i.test(s.text))).toBe(false);
+      expect(await databases()).toEqual(['fresh']);
     });
   }
 });

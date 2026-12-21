@@ -26,6 +26,7 @@ import { applyAgentsLink, planAgentsLink } from './upgrade-agents-link';
 import { readBreakingPlan, withPlan } from './upgrade-breaking-plan-read';
 import type { BunEdit, BunManual } from './upgrade-bun-floor';
 import { editBunSites, floorOf, isBunSite } from './upgrade-bun-floor';
+import { inheritedSites, isInherited, isOutsideApp } from './upgrade-bun-inherited';
 import { settledManual } from './upgrade-bun-settled';
 import { requireCleanTree } from './upgrade-clean-tree';
 import { repoScripts, runHopGate, runRepoScripts } from './upgrade-gate';
@@ -79,11 +80,18 @@ async function planWrites(input: {
   const manual: BunManual[] = [];
   for (const path of tracked.stdout.split('\n').filter(isBunSite)) {
     const absolute = join(top, path);
+    // Paths as the app reads them: a report's `path` is one its agent opens from the app root.
+    const shown = posixRelative(root, absolute);
+    // An app in a subfolder owns only its own root (#1812): what it inherits is listed, never written.
+    const outside = isOutsideApp(shown);
+    if (outside && !isInherited(shown, path)) continue;
     // Tracked and absent is a sparse checkout: a site this tree does not hold is not this run's.
     if (!files.has(absolute) && !(await Bun.file(absolute).exists())) continue;
     const source = files.get(absolute) ?? (await Bun.file(absolute).text());
-    // Paths as the app reads them: a report's `path` is one its agent opens from the app root.
-    const shown = posixRelative(root, absolute);
+    if (outside) {
+      manual.push(...inheritedSites(shown, source, floor));
+      continue;
+    }
     const edit = editBunSites(shown, source, floor);
     edited.push(...edit.edited);
     manual.push(...edit.manual);

@@ -1,23 +1,33 @@
-// Single responsibility: issue #340's exact shape, end to end — a managed Postgres carrying an
-// extension in `public` must produce ZERO drift findings, while a table nobody declared must STILL
-// be reported. Split from `drift.test.ts` for the line ceiling; it is the only file here that
-// drives `introspectSchema()` and `diffSchema()` together, because the fix is in the first and the
-// symptom was in the second.
+// Single responsibility: issue #340's exact shape, end to end — a database carrying an extension
+// in `public` must produce ZERO drift findings, while a table nobody declared must STILL be
+// reported. The only file here that drives `introspectSchema()` and `diffSchema()` together,
+// because the fix is in the first and the symptom was in the second; on the real embedded catalog
+// since issue #1781, because canned rows could not say whether Postgres agrees.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { appTables, diffSchema } from './drift';
-import { recordingClient } from './fake';
 import { introspectSchema, type SchemaDescription } from './introspect';
+import { pgliteClient } from './pglite';
+import { raw } from './sql';
+import { statementsOf } from './statement-split';
 
-/** One column row, the only shape `information_schema.columns` contributes to a table's identity. */
-const column = (table: string, name: string) => ({
-  table_name: table,
-  column_name: name,
-  data_type: 'text',
-  is_nullable: 'YES',
-  column_default: null,
-  ordinal_position: 1,
-});
+// A WASM compile plus an initdb, against bun's 5s default — a hang detector, not a budget.
+const PGLITE_BOOT_MS = 30_000;
+const client = pgliteClient({ extensions: ['pg_stat_statements'] });
+const apply = async (script: string): Promise<void> => {
+  for (const statement of statementsOf(script)) await client.execute(raw(statement));
+};
+
+/**
+ * The exact row `create extension` writes for a relation it owns. By hand because no bundle PGlite
+ * ships installs a TABLE — `postgis`' `spatial_ref_sys` is the real one — and a table is the kind
+ * only the ownership rule can exclude. `plpgsql` is the extension every database already has.
+ */
+const ownedByExtension = (table: string): string => `
+  insert into pg_depend (classid, objid, objsubid, refclassid, refobjid, refobjsubid, deptype)
+  select 'pg_class'::regclass, '${table}'::regclass, 0, 'pg_extension'::regclass,
+         (select oid from pg_extension where extname = 'plpgsql'), 0, 'e';
+`;
 
 /** What the newest migration's snapshot declares: one app table, nothing else. */
 const DECLARED: SchemaDescription = {
@@ -33,44 +43,48 @@ const DECLARED: SchemaDescription = {
   ],
 };
 
+afterAll(async () => {
+  await client.close();
+});
+
+afterEach(async () => {
+  // The real extension drops its own members; the hand-written row goes before its table, because
+  // `drop table` on an extension member is refused while the row stands.
+  await apply(`
+    drop extension if exists pg_stat_statements;
+    delete from pg_depend where deptype = 'e' and classid = 'pg_class'::regclass
+      and objid in (select oid from pg_class where relname = 'spatial_ref_sys');
+    drop table if exists posts, scratch, spatial_ref_sys;
+  `);
+});
+
 describe('drift against a database carrying an extension in `public` (issue #340)', () => {
-  test('an extension-owned relation is invisible to the audit, so the deploy is not refused', async () => {
-    const client = recordingClient();
-    // The CNPG/RDS/Supabase shape: `create extension pg_stat_statements` in `public`, so the
-    // extension's view and its companion table sit beside the app's tables in every database.
-    client.on(/information_schema\.columns/, {
-      rows: [
-        column('posts', 'id'),
-        column('pg_stat_statements', 'query'),
-        column('pg_stat_statements_info', 'dealloc'),
-      ],
-    });
-    client.on(/pg_index/, { rows: [] });
-    client.on(/pg_constraint/, { rows: [] });
-    // What `pg_depend` answers: both relations carry a `deptype = 'e'` row. The companion table is
-    // a real `relkind = 'r'` table, so only the ownership rule can exclude it — which is why a
-    // "views are not app schema" rule alone would still refuse every `postgis` deploy.
-    client.on(/pg_depend/, {
-      rows: [{ name: 'pg_stat_statements' }, { name: 'pg_stat_statements_info' }],
-    });
+  test(
+    'an extension-owned relation is invisible to the audit, so the deploy is not refused',
+    async () => {
+      // The CNPG/RDS/Supabase shape: `create extension pg_stat_statements` in `public`, so the
+      // extension's relations sit beside the app's tables in every database — and a table an
+      // extension owns too, which no "views are not app schema" rule alone would exclude.
+      await apply(`
+        create table posts (id text);
+        create extension pg_stat_statements schema public;
+        create table spatial_ref_sys (srid int primary key);
+        ${ownedByExtension('spatial_ref_sys')}
+      `);
 
-    const live = await introspectSchema({ client });
-    const report = diffSchema(appTables(live), DECLARED);
+      const live = await introspectSchema({ client });
+      const report = diffSchema(appTables(live), DECLARED);
 
-    expect(live.tables.map((t) => t.name)).toEqual(['posts']);
-    expect(report.differences).toEqual([]);
-    expect(report.ok).toBe(true);
-  });
+      expect(live.tables.map((t) => t.name)).toEqual(['posts']);
+      expect(report.differences).toEqual([]);
+      expect(report.ok).toBe(true);
+    },
+    PGLITE_BOOT_MS,
+  );
 
   test('a table nobody declared is still `unexpected-table` — the audit keeps its teeth', async () => {
-    const client = recordingClient();
-    client.on(/information_schema\.columns/, {
-      rows: [column('posts', 'id'), column('scratch', 'id')],
-    });
-    client.on(/pg_index/, { rows: [] });
-    client.on(/pg_constraint/, { rows: [] });
-    // `scratch` was created by hand: no extension owns it, so it is not on this list.
-    client.on(/pg_depend/, { rows: [] });
+    // `scratch` was created by hand: no extension owns it.
+    await apply('create table posts (id text); create table scratch (id text);');
 
     const live = await introspectSchema({ client });
     const report = diffSchema(appTables(live), DECLARED);
@@ -88,13 +102,11 @@ describe('drift against a database carrying an extension in `public` (issue #340
   });
 
   test('an explicit `exclude` cannot bring an extension-owned relation back into the audit', async () => {
-    const client = recordingClient();
-    client.on(/information_schema\.columns/, {
-      rows: [column('posts', 'id'), column('spatial_ref_sys', 'srid')],
-    });
-    client.on(/pg_index/, { rows: [] });
-    client.on(/pg_constraint/, { rows: [] });
-    client.on(/pg_depend/, { rows: [{ name: 'spatial_ref_sys' }] });
+    await apply(`
+      create table posts (id text);
+      create table spatial_ref_sys (srid int primary key);
+      ${ownedByExtension('spatial_ref_sys')}
+    `);
 
     // The caller replaces the `x_migrations` default; the derived set is never a caller's to
     // override, because an extension's relation is not app schema in any deployment.

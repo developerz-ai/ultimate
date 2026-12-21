@@ -92,12 +92,11 @@ describe('vendorSolid', () => {
     expect(plain?.imports).toEqual([]);
   });
 
-  test('the vendor exports DEV, which two star exports of one name would drop', async () => {
+  test('the vendor re-exports exactly the Solid names the islands import, and nothing else', () => {
     const vendor = on.shared.find((one) => isVendorChunk(one.url));
     const scanned = new Bun.Transpiler({ loader: 'js' }).scan(vendor?.code ?? '');
-    expect(scanned.exports).toContain('DEV');
-    expect(scanned.exports).toContain('render');
-    expect(scanned.exports).toContain('createStore');
+    // Tree-shaken to the islands' union (#1773): a whole-package vendor was 180 kB on Solid 2.
+    expect([...scanned.exports].sort()).toEqual(['createSignal', 'render']);
   });
 
   test('off by default: each island carries its own tree-shaken Solid and no vendor ships', () => {
@@ -107,6 +106,115 @@ describe('vendorSolid', () => {
       expect(chunk.code).toContain(SOLID_INTERNAL);
     }
   });
+});
+
+describe('the vendor across builds', () => {
+  const ROOT2 = processRoot(join(import.meta.dir, '..', '.island-fixture', 'vendor-solid-grow'));
+  const first = 'apps/web/app/one/first.island.tsx';
+
+  afterAll(async () => {
+    await rm(ROOT2, { recursive: true, force: true });
+  });
+
+  test('a cached group links to the vendor of THIS build, never the one it was cached beside', async () => {
+    await rm(ROOT2, { recursive: true, force: true });
+    await Bun.write(join(ROOT2, 'package.json'), JSON.stringify({ name: 'vendor-grow-fixture' }));
+    await Bun.write(join(ROOT2, first), counter('first'));
+    const before = await buildIslands(ROOT2, { vendorSolid: true });
+    // A second island, built apart, importing a Solid name the first does not: the vendor grows
+    // and is renamed, while the first island's group is read back from the cache unchanged.
+    await Bun.write(
+      join(ROOT2, 'apps/web/app/two/memo.island.tsx'),
+      `import { createMemo } from 'solid-js';
+import { render } from '@solidjs/web';
+export function mount(el: HTMLElement): () => void {
+  const doubled = createMemo(() => 2);
+  return render(() => String(doubled()), el);
+}
+`,
+    );
+    const after = await buildIslands(ROOT2, { vendorSolid: true });
+    const vendorOf = (bundle: IslandBundle) => bundle.shared.find((one) => isVendorChunk(one.url));
+    expect(vendorOf(after)?.url).not.toBe(vendorOf(before)?.url);
+    const entry = after.chunks.find((chunk) => chunk.file === first);
+    expect(entry?.imports).toEqual([vendorOf(after)?.url ?? '']);
+    expect(entry?.code).toContain(`"./${vendorOf(after)?.url.split('/').at(-1)}"`);
+    expect(entry?.url).not.toBe(before.chunks.find((chunk) => chunk.file === first)?.url);
+    using mounted = await mountIsland({ build: async () => after, root: ROOT2, file: first });
+    expect(mounted.el.textContent).toBe('first0');
+  }, 30_000);
+
+  test('a name both packages export links once, through solid-js', async () => {
+    await Bun.write(
+      join(ROOT2, 'apps/web/app/three/both.island.tsx'),
+      `import { Show, createSignal } from 'solid-js';
+import { Show as WebShow, render } from '@solidjs/web';
+export function mount(el: HTMLElement): () => void {
+  const [on] = createSignal(true);
+  return render(() => <Show when={on()}><WebShow when={on()}>both</WebShow></Show>, el);
+}
+`,
+    );
+    const bundle = await buildIslands(ROOT2, { vendorSolid: true, reuse: false });
+    using mounted = await mountIsland({
+      build: async () => bundle,
+      root: ROOT2,
+      file: 'apps/web/app/three/both.island.tsx',
+    });
+    expect(mounted.el.textContent).toBe('both');
+  }, 30_000);
+});
+
+describe('a group of islands one page renders together', () => {
+  const ROOT3 = processRoot(join(import.meta.dir, '..', '.island-fixture', 'vendor-solid-group'));
+
+  afterAll(async () => {
+    await rm(ROOT3, { recursive: true, force: true });
+  });
+
+  test('its shared chunk is renamed by its linked bytes and both entries boot', async () => {
+    await rm(ROOT3, { recursive: true, force: true });
+    const write = (path: string, source: string) => Bun.write(join(ROOT3, path), source);
+    await write('package.json', JSON.stringify({ name: 'vendor-group-fixture' }));
+    await write(
+      'apps/web/app/pair/page.tsx',
+      "const A = island({ src: './a.island.tsx' });\nconst B = island({ src: './b.island.tsx' });\n",
+    );
+    // A helper both import, itself importing Solid: the shared chunk holds a placeholder too.
+    await write(
+      'apps/web/app/pair/label.ts',
+      `import { createSignal } from 'solid-js';
+export const label = (text: string) => { const [value] = createSignal(text); return value; };
+`,
+    );
+    for (const name of ['a', 'b']) {
+      await write(
+        `apps/web/app/pair/${name}.island.tsx`,
+        `import { render } from '@solidjs/web';
+import { label } from './label';
+export function mount(el: HTMLElement): () => void {
+  const value = label('${name}');
+  return render(() => value(), el);
+}
+`,
+      );
+    }
+    const bundle = await buildIslands(ROOT3, { vendorSolid: true, reuse: false });
+    const vendor = bundle.shared.find((one) => isVendorChunk(one.url));
+    const chunk = bundle.shared.find((one) => /\/chunk-[0-9a-z]+\.js$/.test(one.url));
+    expect(chunk?.url).toBe(`/islands/chunk-${contentHash(chunk?.code ?? '')}.js`);
+    expect(chunk?.code).toContain(`"./${vendor?.url.split('/').at(-1)}"`);
+    for (const entry of bundle.chunks) {
+      expect(entry.imports).toEqual([chunk?.url ?? '', vendor?.url ?? ''].sort());
+      expect(entry.url).toBe(`/islands/${entry.moduleId}-${contentHash(entry.code)}.js`);
+      using mounted = await mountIsland({
+        build: async () => bundle,
+        root: ROOT3,
+        file: entry.file,
+      });
+      expect(mounted.el.textContent).toBe(entry.moduleId);
+    }
+  }, 30_000);
 });
 
 describe('islands.vendorSolid in app.config.ts', () => {

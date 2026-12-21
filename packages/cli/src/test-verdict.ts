@@ -3,9 +3,11 @@
 // `test-shards.ts`, which spends the files; this file only reads what came back.
 
 import { errorDocsUrl } from '@ultimat3/core';
+import type { TestService } from '@ultimat3/testing';
 import { TEST_SERVICE_ENV, TEST_SERVICES_START } from '@ultimat3/testing';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
+import { TEST_PORTS } from './templates/scaffold-test-services';
 
 /** Bun prints `<path>:` above a file's own lines, and only for a file that printed something. */
 const HEADER = /^(\S.*):$/;
@@ -37,9 +39,20 @@ export function failingFiles(output: string, files: readonly string[]): readonly
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** The service variables the children ran without: a test that `needs` one skips over it. */
+/**
+ * The services `TEST_SERVICES_START` starts in every app: those `x new`'s test stack runs a server
+ * for. A service it ships none for (`smtp`) is one an app adds itself, so an unset variable for it
+ * is never named here: every app would be told to start a server its compose file does not hold.
+ */
+export const STARTED_SERVICES: readonly TestService[] = (
+  Object.keys(TEST_SERVICE_ENV) as TestService[]
+).filter((service) => Object.hasOwn(TEST_PORTS, service));
+
+/** The started services' variables the children ran without: a test that `needs` one skips. */
 const unsetServices = (env: Env): readonly string[] =>
-  Object.values(TEST_SERVICE_ENV).filter((key) => (env[key]?.trim() ?? '') === '');
+  STARTED_SERVICES.map((service) => TEST_SERVICE_ENV[service]).filter(
+    (key) => (env[key]?.trim() ?? '') === '',
+  );
 
 const SHOWN_FILES = 3;
 

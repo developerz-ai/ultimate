@@ -7,6 +7,7 @@
 import { join } from 'node:path';
 import type { BunManual } from './upgrade-bun-floor';
 import { editBunSites } from './upgrade-bun-floor';
+import { isOutsideApp } from './upgrade-bun-inherited';
 
 /**
  * The sites the files `manual` names still hold below `floor`, re-scanned in `manual`'s file order.
@@ -21,6 +22,11 @@ export async function settledManual(
   if (floor === undefined || manual.length === 0) return manual;
   const owed: BunManual[] = [];
   for (const path of new Set(manual.map((site) => site.path))) {
+    // A site outside the app root was listed, never written, and no codemod reaches it: still owed.
+    if (isOutsideApp(path)) {
+      owed.push(...manual.filter((site) => site.path === path));
+      continue;
+    }
     const file = Bun.file(join(root, path));
     // A file the gate removed holds no site.
     if (await file.exists()) owed.push(...editBunSites(path, await file.text(), floor).manual);

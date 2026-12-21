@@ -80,7 +80,7 @@ export function groupKey(parts: {
   readonly persists: boolean | undefined;
   /** `islandCompiler()`: the compiler and Babel, by installed version. */
   readonly compiler: string;
-  /** Solid as one shared output (`island-vendor.ts`): other bytes, so another entry. */
+  /** Solid as one shared output (`island-vendor-link.ts`): other bytes, so another entry. */
   readonly vendor?: boolean;
   /** Solid's development build (`BuildIslandsOptions.development`): other bytes, another entry. */
   readonly development?: boolean;
@@ -96,8 +96,10 @@ export function groupKey(parts: {
       parts.group,
       parts.splitting,
       parts.persists ?? null,
-      // Appended only when on, so every entry written before the vendor existed keeps its key.
-      ...(parts.vendor === true ? ['vendor-solid'] : []),
+      // Appended only when on, so every entry written before the vendor existed keeps its key. Its
+      // bytes import Solid through a placeholder, never a vendor hash (`island-vendor-link.ts`):
+      // an entry written when they named `vendor-solid.<hash>.js` itself is another key.
+      ...(parts.vendor === true ? ['vendor-solid-placeholder'] : []),
       ...(parts.development === true ? ['solid-development'] : []),
     ]),
   );

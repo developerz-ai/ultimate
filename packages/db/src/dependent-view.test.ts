@@ -1,14 +1,17 @@
 // Which columns a script retypes, read off the SQL — the input to the view preflight, and the half
 // that runs with no database. Both directions are pinned: a target MISSED is the server's own
 // `0A000` one statement later (which is what happened before the preflight existed), and a target
-// INVENTED is a catalog read and a refusal on a migration that would have applied.
+// INVENTED is a catalog read and a refusal on a migration that would have applied. The fix line
+// is read off a refusal the real embedded catalog raised (issue #1781): canned rows hid the
+// spelling `pg_get_viewdef` actually answers.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
 import { refuseDependentViews, retypeTargets } from './dependent-view';
 import type { ColumnDescriptionLike, EntityDescriptionLike } from './entity-shape';
-import { recordingClient } from './fake';
 import { generateMigration, snapshotOf } from './generate';
+import { pgliteClient } from './pglite';
+import { raw, sql } from './sql';
 
 const column = (
   name: string,
@@ -121,15 +124,30 @@ describe('the fix line', () => {
     now: new Date(0),
   }).up;
 
-  /** The refusal `refuseDependentViews` raises for one catalog row, with nothing real connected. */
+  // A WASM compile plus an initdb, against bun's 5s default — a hang detector, not a budget.
+  const PGLITE_BOOT_MS = 30_000;
+  const client = pgliteClient();
+  // The boot is paid here, so no one case carries it.
+  beforeAll(() => client.ping(), PGLITE_BOOT_MS);
+  afterAll(async () => {
+    await client.close();
+  });
+
+  /**
+   * The refusal `refuseDependentViews` raises once `select` is compiled into a view named `view` over
+   * the column the migration retypes — `pg_get_viewdef` spells the definition, not this file.
+   */
   const refuse = async (
-    definition: string,
+    select: string,
     view = 'docs_published',
-    relkind = 'v',
+    kind: 'view' | 'materialized view' = 'view',
   ): Promise<UltimateError> => {
-    const client = recordingClient().on(/pg_depend/, {
-      rows: [{ view_name: view, table_name: 'docs', column_name: 'rank', definition, relkind }],
-    });
+    await client.execute(sql`drop table if exists docs cascade`);
+    await client.execute(sql`create table docs (id uuid, rank integer, status text)`);
+    // `identifier()` refuses a quote or a space, both legal in a quoted name — and those names are
+    // what two of these cases are about, so the name is quoted here by Postgres' own rule.
+    const name = `"${view.replaceAll('"', '""')}"`;
+    await client.execute(raw(`create ${kind} ${name} as ${select}`));
     const failure = await refuseDependentViews(client, up).then(
       () => undefined,
       (error: unknown) => error,
@@ -155,7 +173,7 @@ describe('the fix line', () => {
   // `#` is not a comment in Postgres, so psql read the whole line and failed on it; a shell read
   // `drop` as a program that does not exist. Runnable by neither reader is axiom 4 unmet.
   test('both halves are psql invocations, never bare DDL', async () => {
-    const error = await refuse('SELECT id, rank FROM docs;');
+    const error = await refuse('select id, rank from docs');
     expect(error.fix).toStartWith('psql "$DATABASE_URL" -c ');
     expect(error.fix).toContain(`psql "$DATABASE_URL" -c 'drop view "docs_published"'`);
     expect(error.fix).toContain(
@@ -167,26 +185,27 @@ describe('the fix line', () => {
     expect(error.cause).toContain('rank');
   });
 
-  // `pg_get_viewdef` pretty-prints across lines and ends in a `;`; a `fix:` is read as a command.
+  // `pg_get_viewdef` pretty-prints across lines and ends in a `;` (` SELECT id,\n    rank\n   FROM
+  // docs;`, measured on PGlite); a `fix:` is read as a command.
   test('the recovered definition is collapsed onto one line', async () => {
-    const error = await refuse(' SELECT id,\n    rank\n   FROM docs;');
+    const error = await refuse('select id, rank from docs');
     expect(error.fix).toContain(`create view "docs_published" as SELECT id, rank FROM docs'`);
     expect(error.fix).not.toContain('\n');
   });
 
   // The half a hand-written escape gets wrong. A view definition carries the server's own text,
-  // and `where status = 'published'` is a quote inside the word the shell is being handed.
+  // and `where status = 'published'` is a quote inside the word the shell is being handed — two,
+  // once the server has spelled the literal's cast (`'published'::text`).
   test("a ' in the definition survives the shell, so the statement arrives whole", async () => {
-    const definition = `SELECT id, rank FROM docs WHERE status = 'published';`;
-    const error = await refuse(definition);
+    const error = await refuse(`select id, rank from docs where status = 'published'`);
     const create = error.fix.slice(error.fix.lastIndexOf('psql "$DATABASE_URL" -c '));
     expect(await shellReads(create)).toBe(
-      `create view "docs_published" as SELECT id, rank FROM docs WHERE status = 'published'`,
+      `create view "docs_published" as SELECT id, rank FROM docs WHERE status = 'published'::text`,
     );
   });
 
   test('the drop half survives the same shell, one argv word', async () => {
-    const error = await refuse('SELECT id, rank FROM docs;');
+    const error = await refuse('select id, rank from docs');
     const drop = error.fix.slice(0, error.fix.indexOf('   #'));
     expect(await shellReads(drop)).toBe('drop view "docs_published"');
   });
@@ -195,7 +214,7 @@ describe('the fix line', () => {
   // a quoted Postgres name — and a `fix:` may not throw. The degraded line still LEADS with a
   // command that runs, and still carries the definition, so nothing has to be reconstructed.
   test('a name identifier() refuses degrades to a session, never to an exception', async () => {
-    const error = await refuse('SELECT id, rank FROM docs;', 'my "odd" view');
+    const error = await refuse('select id, rank from docs', 'my "odd" view');
     expect(error.fix).toStartWith('psql "$DATABASE_URL"');
     expect(error.fix).toContain('my \\"odd\\" view');
     expect(error.fix).toContain('SELECT id, rank FROM docs');
@@ -208,7 +227,7 @@ describe('the fix line', () => {
    * query went out of its way to include was the one whose fix could not run.
    */
   test('a MATERIALISED view gets materialized-view DDL, both halves', async () => {
-    const failure = await refuse('SELECT id, rank FROM docs', 'docs_ranked', 'm');
+    const failure = await refuse('select id, rank from docs', 'docs_ranked', 'materialized view');
     expect(failure.fix).toContain('drop materialized view "docs_ranked"');
     expect(failure.fix).toContain('create materialized view "docs_ranked" as');
     // Never the plain spelling anywhere in the line — a stray `drop view` is the bug returning.
@@ -216,19 +235,19 @@ describe('the fix line', () => {
   });
 
   test('a matview fix says its indexes are not carried — the recreate is not complete', async () => {
-    const failure = await refuse('SELECT id, rank FROM docs', 'docs_ranked', 'm');
+    const failure = await refuse('select id, rank from docs', 'docs_ranked', 'materialized view');
     expect(failure.fix).toContain('re-create its indexes');
   });
 
   test('an ordinary view is unchanged by the matview branch', async () => {
-    const failure = await refuse('SELECT id, rank FROM docs', 'docs_published', 'v');
+    const failure = await refuse('select id, rank from docs', 'docs_published', 'view');
     expect(failure.fix).toContain('drop view "docs_published"');
     expect(failure.fix).not.toContain('materialized');
     expect(failure.fix).not.toContain('re-create its indexes');
   });
 
   test('the quoted-name fallback carries the kind too', async () => {
-    const failure = await refuse('SELECT id FROM docs', 'has space', 'm');
+    const failure = await refuse('select id, rank from docs', 'has space', 'materialized view');
     expect(failure.fix).toContain('drop materialized view <name>');
     expect(failure.fix).toContain('create materialized view <name> as');
   });
