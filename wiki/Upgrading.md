@@ -105,6 +105,7 @@ moves with CI's (`scripts/bun-pin.test.ts`). The framework drops three 1.4.x wor
 | `bun test` sets `import.meta.env` (`DEV`, `MODE: 'test'`) | code that branches on it takes a different path under test | branch on your own env value |
 | fake timers: `advanceTimersByTime` no longer drains microtasks, and `Date.now` is faked | a test that awaited a timer's promise inside the advance hangs or reads a moved clock | `await` between advances; read time through your `Clock` |
 | ICU data: es-CO abbreviates September `sep` (was `sept`) | a snapshot of a formatted date changes | update the expected string |
+| `mock.module` re-runs every already-loaded module that imports the mocked one, even indirectly | in one test process, a module that registers on load (`defineMail`, `defineJob`, …) registers twice and throws its duplicate code (`X_MAIL_DUPLICATE`) | test the export directly instead of mocking a dependency of a module that registers on load |
 
 ### Entry by entry
 

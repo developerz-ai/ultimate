@@ -33,11 +33,15 @@ export interface BuildIslandsOptions {
    */
   readonly persists?: () => Promise<boolean | undefined>;
   /**
-   * Solid as ONE shared output every island imports (`island-vendor.ts`), off by default. Measured
-   * As of 2026-11-12 (Bun 1.4.4, solid-js 1.9.17): each island inlines a tree-shaken ~14 kB of
-   * Solid, the whole vendor is 48,083 B, so every Solid route of the three tracked apps grew
-   * +33,572…+38,769 B with it on; it pays only where a page renders four or more Solid islands
-   * that are built apart.
+   * Solid as shared output every Solid-importing island loads instead of inlining its own
+   * (`island-vendor-link.ts`), off by default; an island importing no Solid loads none. Named
+   * imports make ONE file re-exporting only those names (#1773); a namespace, default, dynamic or
+   * star import needs its package whole, and then each package is its own file over one shared
+   * chunk, so each namespace holds exactly its package's exports. Measured on examples/dummy, As of
+   * 2026-12-21 (Bun 1.5.0, solid-js 2.0.5): the vendor is 51,678 B where each island inlines a
+   * tree-shaken ~36–41 kB, so every Solid route that renders ONE Solid island grew +10,576…+15,867 B
+   * with it on; it pays on a route rendering two or more Solid islands built apart (a layout
+   * island beside a page island), and on every route after the first through the browser cache.
    */
   readonly vendorSolid?: boolean;
   /**

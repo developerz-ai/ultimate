@@ -38,6 +38,8 @@ export interface SmtpTarget {
   /** Implicit TLS (`smtps://`, usually port 465). `false` starts the session in the clear. */
   readonly tls: boolean;
   readonly timeoutMs: number;
+  /** PEM roots the server's certificate is verified against, in place of the system's. */
+  readonly ca?: string | undefined;
 }
 
 export type SmtpConnector = (target: SmtpTarget) => Promise<SmtpStream>;

@@ -22,7 +22,7 @@
 #     docker/docker-compose.test.yml up postgres`.
 #
 # Every published port binds loopback (127.0.0.1; `postgres-tls` adds 127.0.0.2) — the credentials
-# are in this file. The host ports are deliberately off the defaults (15xxx/16xxx/19xxx): a fresh
+# are in this file. The host ports are deliberately off the defaults (11xxx/14xxx-16xxx/19xxx): a fresh
 # checkout must bring this stack up beside an active run that already holds 5432, 6379, 9000 and
 # the other defaults. Container-side ports stay at their defaults; only the host side moves.
 
@@ -293,6 +293,31 @@ services:
     ports: ['127.0.0.1:19000:9000']
     healthcheck:
       test: ['CMD', 'nc', '-z', '127.0.0.1', '9000']
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # The SMTP server `mail-driver-conformance-smtp.live.test.ts` drives over STARTTLS and AUTH — a
+  # real one, because the driver's own tests only ever meet a server written beside it (#1778).
+  # STARTTLS is REQUIRED and AUTH is only advertised once it has run, so a send that lands proved
+  # both. The certificate is Mailpit's own self-signed one (`sans:`), minted at start, so the
+  # service mounts no volume; the suite reads it off the handshake and trusts exactly that. The
+  # message store is the tmpfs; the web UI and its API are published nowhere.
+  mailpit:
+    <<: *silent
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_SMTP_TLS_CERT: sans:localhost,127.0.0.1
+      MP_SMTP_TLS_KEY: sans:localhost,127.0.0.1
+      MP_SMTP_REQUIRE_STARTTLS: 'true'
+      MP_SMTP_AUTH: ultimate:ultimate-smtp
+      MP_DISABLE_VERSION_CHECK: 'true'
+      MP_QUIET: 'true'
+    tmpfs: [/data]
+    ports: ['127.0.0.1:11025:1025']
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
       interval: 1s
       timeout: 3s
       retries: 30
