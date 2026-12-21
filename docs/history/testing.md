@@ -174,7 +174,18 @@ ordinary one there is — loads the page, hits the server and answers a later `R
 the new document, and the navigate frame **never comes back at all**. A driver that awaited the
 reply waited out its full deadline on every first navigation. So `cdpConnect().once()` registers a
 `Page.loadEventFired` waiter BEFORE the send, and the reply is raced against it — still read, but
-only for `errorText`, which is the one place a refused navigation is named.
+for `errorText`, which is the one place a refused navigation is named, and for `loaderId`, which
+tells a new document (it has one) from a fragment jump inside the page on screen (none). A reply
+that names a new document is then awaited on that same waiter before `settle()`, and so is a reply
+that never came back at all: a dropped frame cannot say which it was, and the swap that drops it is
+the navigation that does fire a load. Only a fragment jump skips that waiter, because it fires no
+load event; it still runs `settle()`, which waits on a document that is itself still loading. No load
+inside the budget is a slow page, the app's business, once something committed: the frame
+(`Page.getFrameTree`'s `loaderId`) holds the document the reply named, or, when the reply was dropped
+and named none, a loader other than the one read just BEFORE the send (pipelined, so no wait). A
+frame still on the old document throws, since settling there would pass on the page being left: the
+dropped reply's own rejection, else `X_CDP_TIMEOUT`. A reply still out when the waiter gives up is
+waited out too, and its `errorText` thrown.
 
 **A CDP call is deadlined and a close settles every call in flight.** Without that, a suite whose
 browser died waits out one full deadline per call and reports a timeout, where the true fault is a
@@ -215,7 +226,10 @@ the event's `sessionId` (`CdpEventListener`), so a subscriber owning one page ig
 
 **The load EVENT is the completion signal, never `Page.navigate`'s reply** — Chrome drops the reply
 when a navigation swaps the render process. The waiter goes up before the send; the reply is read
-only for `errorText`.
+for `errorText` and for `loaderId` — a reply naming a new document (it has a `loaderId`) is awaited
+on the waiter already up, a reply that never arrived is awaited too (a dropped frame is no evidence
+of a fragment jump), and only one with no `loaderId` is a fragment jump: it skips the waiter and
+still runs `settle()`. No load in the budget with the named document uncommitted is `X_CDP_TIMEOUT`.
 
 **Every call is deadlined, and a close settles every call in flight.** Four codes, four repairs:
 `X_CDP_BROWSER_MISSING` (install one), `X_CDP_LAUNCH_FAILED` (read its stderr, in the cause),

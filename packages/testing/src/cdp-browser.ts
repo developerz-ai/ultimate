@@ -51,13 +51,14 @@ export const E2E_BROWSER_OPEN_MS =
 
 /**
  * Sequential deadlines one `tab.goto()` spends: the load event raced against `Page.navigate`'s
- * reply (one deadline, two waiters), the two reads of the document (`cdp-e2e-page.ts`), then the
+ * reply (one deadline, two waiters; the frame read before it is pipelined and rides it), one frame
+ * read when no load fired inside it, the two reads of the document (`cdp-e2e-page.ts`), then the
  * accessibility audit's three reads — the settle (the probe rides it), the tree, and the re-read
  * that proves no other document committed under them (`e2e-a11y-settle.ts`). A page still loading
  * at the settle spends more of the audit's own budget; a finding's description is three more
  * calls, on a test already red. Held to the method by `cdp-browser.test.ts` over a fake connection.
  */
-export const GOTO_DEADLINES = 6;
+export const GOTO_DEADLINES = 7;
 
 /** The longest one `tab.goto()` is designed to take, at the default per-call deadline. */
 export const E2E_GOTO_MS = GOTO_DEADLINES * DEFAULT_CDP_TIMEOUT_MS;

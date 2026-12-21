@@ -115,7 +115,7 @@ describe('the open budget a browser hook is given', () => {
     expect(browserCalls.length - SESSION_SETUP_DEADLINES + 1).toBe(TAB_OPEN_DEADLINES);
   });
 
-  test('a goto spends GOTO_DEADLINES sequential calls: the navigate (raced by the load event), two reads, the audit’s three', async () => {
+  test('a goto spends GOTO_DEADLINES sequential calls: the navigate (raced by the load event), a frame read on a silent budget, two reads, the audit’s three', async () => {
     const { connection, tabCalls } = fakeBrowser();
     const session = await cdpE2eSession({ connection, loadTimeoutMs: 1_000 });
     const tab = await session.newTab();
@@ -124,6 +124,8 @@ describe('the open budget a browser hook is given', () => {
     await tab.goto('http://localhost:4000/');
 
     expect(tabCalls.slice(before)).toEqual([
+      // Pipelined BEFORE the navigate and never awaited ahead of it: it rides the navigate's deadline.
+      'Page.getFrameTree',
       'Page.navigate',
       'Runtime.evaluate',
       'Runtime.evaluate',
@@ -132,6 +134,8 @@ describe('the open budget a browser hook is given', () => {
       FULL_AX_TREE,
       'Runtime.evaluate',
     ]);
+    // Here the load fired, so no frame read followed the race: the pre-read overlapped the
+    // navigate, and the silent-budget read is the one this path did not pay. Same count, by design.
     expect(tabCalls.length - before).toBe(GOTO_DEADLINES);
     expect(E2E_GOTO_MS).toBe(GOTO_DEADLINES * DEFAULT_CDP_TIMEOUT_MS);
   });
