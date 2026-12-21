@@ -15,6 +15,7 @@ import type { VendorChunk, Vendors } from './island-vendor';
 import { loadingVendor, vendorBuilder, vendorShared } from './island-vendor';
 import {
   holdsVendorSpecifier,
+  newVendorNonce,
   swapVendorSpecifiers,
   vendorNeedsOf,
   vendorPlaceholderPlugin,
@@ -23,24 +24,30 @@ import {
 export interface VendorGroup {
   readonly chunks: readonly IslandChunk[];
   readonly shared: readonly SharedChunk[];
+  /**
+   * The nonce its placeholders carry (`vendorPlaceholder`): the call's, or the one a cache entry
+   * was written under. Absent, the group was built with Solid bundled in and holds none.
+   */
+  readonly vendorNonce?: string;
 }
-
-const swapped = (code: string, vendor: VendorChunk): string =>
-  swapVendorSpecifiers(code, (pkg) => vendor.specifierOf(pkg));
 
 /** One group with the vendor swapped in, every output renamed by its new bytes. */
 function relinkGroup(group: VendorGroup, vendor: VendorChunk): VendorGroup {
+  const nonce = group.vendorNonce;
+  if (nonce === undefined) return group;
+  const swapped = (code: string): string =>
+    swapVendorSpecifiers(code, nonce, (pkg) => vendor.specifierOf(pkg));
   const [runtime, own] = [
     group.shared.filter((one) => isRuntimeChunk(one.url)),
     group.shared.filter((one) => !isRuntimeChunk(one.url)),
   ];
-  if (![...group.chunks, ...own].some((one) => holdsVendorSpecifier(one.code))) return group;
+  if (![...group.chunks, ...own].some((one) => holdsVendorSpecifier(one.code, nonce))) return group;
   const outputs: BuiltOutput[] = [
-    ...own.map((one) => ({ path: posix.basename(one.url), code: swapped(one.code, vendor) })),
+    ...own.map((one) => ({ path: posix.basename(one.url), code: swapped(one.code) })),
     ...group.chunks.map((one) => ({
       path: posix.basename(one.url),
       file: one.file,
-      code: swapped(one.code, vendor),
+      code: swapped(one.code),
     })),
   ];
   const linked = new Map(linkOutputs(outputs).map((one) => [one.path, one]));
@@ -74,7 +81,13 @@ export async function linkVendor(
   groups: readonly VendorGroup[],
   vendors: Vendors,
 ): Promise<readonly VendorGroup[]> {
-  const needs = vendorNeedsOf(groups.flatMap((group) => [...group.chunks, ...group.shared]));
+  const needs = vendorNeedsOf(
+    groups.flatMap(({ chunks, shared, vendorNonce }) =>
+      vendorNonce === undefined
+        ? []
+        : [...chunks, ...shared].map(({ code }) => ({ code, nonce: vendorNonce })),
+    ),
+  );
   if (needs === undefined) return groups;
   const vendor = await vendors(needs);
   const linked = groups.map((group) => relinkGroup(group, vendor));
@@ -92,6 +105,8 @@ export async function linkVendor(
 
 /** What a vendored `buildIslands` call holds: the plugin every group builds with, then the link. */
 export interface VendorStage {
+  /** This call's nonce: every group it builds carries it, and its cache entry stores it. */
+  readonly nonce: string;
   readonly plugin: BunPlugin;
   link(groups: readonly VendorGroup[]): Promise<readonly VendorGroup[]>;
 }
@@ -102,5 +117,10 @@ export interface VendorStage {
  */
 export function vendorStage(root: string, basePath: string, development: boolean): VendorStage {
   const vendors = vendorBuilder(root, basePath, development);
-  return { plugin: vendorPlaceholderPlugin(), link: (groups) => linkVendor(groups, vendors) };
+  const nonce = newVendorNonce();
+  return {
+    nonce,
+    plugin: vendorPlaceholderPlugin(nonce),
+    link: (groups) => linkVendor(groups, vendors),
+  };
 }

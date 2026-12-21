@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   emptyVendorNeeds,
   holdsVendorSpecifier,
+  newVendorNonce,
   readVendorImports,
   swapVendorSpecifiers,
   vendorEntries,
@@ -13,8 +14,9 @@ import {
   vendorPlaceholder,
 } from './island-vendor-imports';
 
-const SOLID = JSON.stringify(vendorPlaceholder('solid-js'));
-const WEB = JSON.stringify(vendorPlaceholder('@solidjs/web'));
+const NONCE = newVendorNonce();
+const SOLID = JSON.stringify(vendorPlaceholder('solid-js', NONCE));
+const WEB = JSON.stringify(vendorPlaceholder('@solidjs/web', NONCE));
 
 describe('readVendorImports', () => {
   test('a minified named import, aliased or not, names what it imports', () => {
@@ -22,6 +24,7 @@ describe('readVendorImports', () => {
     readVendorImports(
       `import{createSignal as a,For}from${SOLID};import{template as t,insert as i}from${WEB};`,
       needs,
+      NONCE,
     );
     expect([...needs['solid-js'].names].sort()).toEqual(['For', 'createSignal']);
     expect([...needs['@solidjs/web'].names].sort()).toEqual(['insert', 'template']);
@@ -33,13 +36,14 @@ describe('readVendorImports', () => {
     readVendorImports(
       `import {\n  createMemo as m\n} from ${SOLID};\nexport { Show } from ${SOLID};`,
       needs,
+      NONCE,
     );
     expect([...needs['solid-js'].names].sort()).toEqual(['Show', 'createMemo']);
   });
 
   test('a side-effect import adds no name, needs nothing whole, and still imports the package', () => {
     const needs = emptyVendorNeeds();
-    readVendorImports(`import${SOLID};`, needs);
+    readVendorImports(`import${SOLID};`, needs, NONCE);
     expect(needs['solid-js']).toEqual({ names: new Set(), whole: false, imported: true });
   });
 
@@ -51,7 +55,7 @@ describe('readVendorImports', () => {
       `import d,{createSignal}from${SOLID};`,
     ]) {
       const needs = emptyVendorNeeds();
-      readVendorImports(code, needs);
+      readVendorImports(code, needs, NONCE);
       const which = code.includes(WEB) ? '@solidjs/web' : 'solid-js';
       expect({ code, whole: needs[which].whole }).toEqual({ code, whole: true });
     }
@@ -59,42 +63,55 @@ describe('readVendorImports', () => {
 
   test('code that imports no vendor placeholder changes nothing', () => {
     const needs = emptyVendorNeeds();
-    readVendorImports(`import{a}from"./chunk-abc.js";const s="solid-js";`, needs);
+    readVendorImports(`import{a}from"./chunk-abc.js";const s="solid-js";`, needs, NONCE);
     expect(needs).toEqual(emptyVendorNeeds());
   });
 
   test('the placeholder as a plain string is no import: not read, not swapped', () => {
     const code = `el.textContent=${SOLID};const o={k:${WEB}};`;
     const needs = emptyVendorNeeds();
-    readVendorImports(code, needs);
+    readVendorImports(code, needs, NONCE);
     expect(needs).toEqual(emptyVendorNeeds());
-    expect(holdsVendorSpecifier(code)).toBe(false);
-    expect(swapVendorSpecifiers(code, () => './vendor-solid.abc.js')).toBe(code);
+    expect(holdsVendorSpecifier(code, NONCE)).toBe(false);
+    expect(swapVendorSpecifiers(code, NONCE, () => './vendor-solid.abc.js')).toBe(code);
+  });
+
+  test('a specifier under another nonce, or none, is text: not read, not swapped', () => {
+    const other = JSON.stringify(vendorPlaceholder('solid-js', newVendorNonce()));
+    const code = `const t=\`import(${other}) from"x-vendor-solid:solid-js" import("x-vendor-solid:@solidjs/web")\`;`;
+    const needs = emptyVendorNeeds();
+    readVendorImports(code, needs, NONCE);
+    expect(needs).toEqual(emptyVendorNeeds());
+    expect(swapVendorSpecifiers(code, NONCE, () => './vendor-solid.abc.js')).toBe(code);
   });
 
   test('vendorNeedsOf unions every output, and answers undefined when none imports Solid', () => {
-    expect(vendorNeedsOf([{ code: 'export const a=1;' }])).toBeUndefined();
+    expect(vendorNeedsOf([{ code: 'export const a=1;', nonce: NONCE }])).toBeUndefined();
     const needs = vendorNeedsOf([
-      { code: `import{createSignal}from${SOLID};` },
-      { code: `import{createEffect}from${SOLID};import{render}from${WEB};` },
+      { code: `import{createSignal}from${SOLID};`, nonce: NONCE },
+      { code: `import{createEffect}from${SOLID};import{render}from${WEB};`, nonce: NONCE },
     ]);
     expect([...(needs?.['solid-js'].names ?? [])].sort()).toEqual(['createEffect', 'createSignal']);
     expect([...(needs?.['@solidjs/web'].names ?? [])]).toEqual(['render']);
   });
 
   test('vendorNeedsOf answers a vendor for an output whose only Solid import is a bare one', () => {
-    expect(vendorNeedsOf([{ code: `import${SOLID};export const a=1;` }])).toBeDefined();
+    expect(
+      vendorNeedsOf([{ code: `import${SOLID};export const a=1;`, nonce: NONCE }]),
+    ).toBeDefined();
   });
 });
 
 describe('swapVendorSpecifiers', () => {
   test('rewrites every specifier position, each package to its own file', () => {
     const code = `import{a}from${SOLID};import${WEB};const w=import(${WEB});export*from${SOLID};`;
-    const out = swapVendorSpecifiers(code, (pkg) => (pkg === 'solid-js' ? './s.js' : './w.js'));
+    const out = swapVendorSpecifiers(code, NONCE, (pkg) =>
+      pkg === 'solid-js' ? './s.js' : './w.js',
+    );
     expect(out).toBe(
       'import{a}from"./s.js";import"./w.js";const w=import("./w.js");export*from"./s.js";',
     );
-    expect(holdsVendorSpecifier(out)).toBe(false);
+    expect(holdsVendorSpecifier(out, NONCE)).toBe(false);
   });
 });
 

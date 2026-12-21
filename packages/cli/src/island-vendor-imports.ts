@@ -1,7 +1,7 @@
-// The first pass of the Solid vendor (#1773): which `solid-js` and `@solidjs/web` names the island
-// outputs import, read off their code, and the vendor entry that re-exports exactly those. A group
-// builds Solid as an external PLACEHOLDER, so its cached bytes name no vendor hash; the hash only
-// exists once every group has said what it imports (`island-vendor-link.ts` swaps it in).
+// The Solid vendor's first pass (#1773): the `solid-js` / `@solidjs/web` names island outputs
+// import, and the vendor entry re-exporting exactly those. Groups build Solid as an external
+// placeholder (no vendor hash in cached bytes; `island-vendor-link.ts` swaps it in), carrying a
+// per-build nonce so no island's own text can spell one and be rewritten.
 
 import type { BunPlugin } from 'bun';
 
@@ -18,10 +18,15 @@ export const VENDOR_SPECIFIER = /^(?:solid-js|@solidjs\/web)$/;
 export type VendorPackage = (typeof VENDOR_PACKAGES)[number];
 
 /**
- * The specifier an island output imports `pkg` through until it is linked. A scheme no resolver
- * answers and no program text spells, so swapping its quoted literal is exact.
+ * The specifier an island output imports `pkg` through until it is linked: a scheme no resolver
+ * answers, holding `nonce` — drawn at random by the build that wrote it and stored beside its
+ * output — so no program text can spell it, and swapping its quoted literal is exact.
  */
-export const vendorPlaceholder = (pkg: string): string => `x-vendor-solid:${pkg}`;
+export const vendorPlaceholder = (pkg: string, nonce: string): string =>
+  `x-vendor-solid-${nonce}:${pkg}`;
+
+/** A fresh nonce: one per `buildIslands` call, never derived from anything an island can read. */
+export const newVendorNonce = (): string => crypto.randomUUID().replaceAll('-', '');
 
 /** What the islands of one build need of one package: named bindings, or all of it. */
 export interface PackageNeeds {
@@ -46,12 +51,12 @@ export function emptyVendorNeeds(): VendorNeeds {
  * external as its placeholder. Installed FIRST, ahead of the Solid dedupe, so no Solid file is
  * ever read into an island chunk.
  */
-export function vendorPlaceholderPlugin(): BunPlugin {
+export function vendorPlaceholderPlugin(nonce: string): BunPlugin {
   return {
     name: 'ultimate-vendor-solid-external',
     setup(build) {
       build.onResolve({ filter: VENDOR_SPECIFIER }, (args) => ({
-        path: vendorPlaceholder(args.path),
+        path: vendorPlaceholder(args.path, nonce),
         external: true,
       }));
     },
@@ -60,31 +65,28 @@ export function vendorPlaceholderPlugin(): BunPlugin {
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
-/**
- * The quoted placeholder where a module specifier stands: after `from`, `import` or `import(`.
- * The same string anywhere else — `el.textContent="x-vendor-solid:solid-js"` — is a value, never
- * read and never swapped.
- */
-const specifierAt = (pkg: string): RegExp =>
+/** The quoted placeholder where a module specifier stands: after `from`, `import` or `import(`. */
+const specifierAt = (pkg: string, nonce: string): RegExp =>
   new RegExp(
-    `(\\bfrom\\s*|\\bimport\\s*(?:\\(\\s*)?)${escaped(JSON.stringify(vendorPlaceholder(pkg)))}`,
+    `(\\bfrom\\s*|\\bimport\\s*(?:\\(\\s*)?)${escaped(JSON.stringify(vendorPlaceholder(pkg, nonce)))}`,
     'g',
   );
 
-/** Whether `code` still imports Solid through a placeholder. */
-export function holdsVendorSpecifier(code: string): boolean {
-  return VENDOR_PACKAGES.some((pkg) => specifierAt(pkg).test(code));
+/** Whether `code` still imports Solid through a placeholder of `nonce`. */
+export function holdsVendorSpecifier(code: string, nonce: string): boolean {
+  return VENDOR_PACKAGES.some((pkg) => specifierAt(pkg, nonce).test(code));
 }
 
 /** `code` with every placeholder specifier swapped for the vendor file of its package. */
 export function swapVendorSpecifiers(
   code: string,
+  nonce: string,
   specifierOf: (pkg: VendorPackage) => string,
 ): string {
   let out = code;
   for (const pkg of VENDOR_PACKAGES) {
     out = out.replace(
-      specifierAt(pkg),
+      specifierAt(pkg, nonce),
       (_, lead: string) => `${lead}${JSON.stringify(specifierOf(pkg))}`,
     );
   }
@@ -105,12 +107,12 @@ const importedNames = (clause: string): readonly string[] =>
  * default, `import()`, `export*` — marks the package whole, so an unread form costs bytes, never a
  * missing binding.
  */
-export function readVendorImports(code: string, needs: VendorNeeds): void {
+export function readVendorImports(code: string, needs: VendorNeeds, nonce: string): void {
   for (const pkg of VENDOR_PACKAGES) {
-    const occurrences = [...code.matchAll(specifierAt(pkg))].length;
+    const occurrences = [...code.matchAll(specifierAt(pkg, nonce))].length;
     if (occurrences === 0) continue;
     needs[pkg].imported = true;
-    const spec = escaped(JSON.stringify(vendorPlaceholder(pkg)));
+    const spec = escaped(JSON.stringify(vendorPlaceholder(pkg, nonce)));
     let read = 0;
     for (const match of code.matchAll(
       new RegExp(`\\b(?:import|export)\\s*\\{([^}]*)\\}\\s*from\\s*${spec}`, 'g'),
@@ -123,12 +125,15 @@ export function readVendorImports(code: string, needs: VendorNeeds): void {
   }
 }
 
-/** The union of what every output imports, or `undefined` when none imports Solid at all. */
+/**
+ * The union of what every output imports, each read under the nonce its group was built with, or
+ * `undefined` when none imports Solid at all.
+ */
 export function vendorNeedsOf(
-  outputs: readonly { readonly code: string }[],
+  outputs: readonly { readonly code: string; readonly nonce: string }[],
 ): VendorNeeds | undefined {
   const needs = emptyVendorNeeds();
-  for (const one of outputs) readVendorImports(one.code, needs);
+  for (const one of outputs) readVendorImports(one.code, needs, one.nonce);
   return VENDOR_PACKAGES.some((pkg) => needs[pkg].imported) ? needs : undefined;
 }
 

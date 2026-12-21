@@ -47,6 +47,11 @@ export interface GroupOutput {
   readonly inputs: readonly string[];
   /** Every stylesheet the build registered, absolute — registered again on a hit. */
   readonly stylesheets: readonly string[];
+  /**
+   * The random nonce a vendored build's Solid placeholders carry (`island-vendor-imports.ts`),
+   * stored so a hit is linked under the nonce its bytes hold; absent on an unvendored build.
+   */
+  readonly vendorNonce?: string;
 }
 
 interface Stamp {
@@ -65,6 +70,7 @@ interface Entry {
   /** Directory listings, digested: a file added where a resolver looks is a miss. */
   readonly dirs: readonly Stamp[];
   readonly stylesheets: readonly string[];
+  readonly vendorNonce?: string;
 }
 
 /**
@@ -97,9 +103,9 @@ export function groupKey(parts: {
       parts.splitting,
       parts.persists ?? null,
       // Appended only when on, so every entry written before the vendor existed keeps its key. Its
-      // bytes import Solid through a placeholder, never a vendor hash (`island-vendor-link.ts`):
-      // an entry written when they named `vendor-solid.<hash>.js` itself is another key.
-      ...(parts.vendor === true ? ['vendor-solid-placeholder'] : []),
+      // bytes import Solid through a nonce'd placeholder, never a vendor hash
+      // (`island-vendor-link.ts`): an entry written under an older placeholder is another key.
+      ...(parts.vendor === true ? ['vendor-solid-nonce'] : []),
       ...(parts.development === true ? ['solid-development'] : []),
     ]),
   );
@@ -168,6 +174,10 @@ function parseEntry(value: unknown, key: string): Entry | undefined {
   if (!(chunks as unknown[]).every(isChunk) || !(shared as unknown[]).every(isShared)) {
     return undefined;
   }
+  const nonce = entry['vendorNonce'];
+  if (nonce !== undefined && (typeof nonce !== 'string' || !/^[0-9a-f]{32}$/.test(nonce))) {
+    return undefined;
+  }
   const recorded = new Set((stamps as readonly Stamp[]).map((stamp) => stamp.path));
   const sheetOk = (sheet: unknown): boolean =>
     typeof sheet === 'string' &&
@@ -194,9 +204,7 @@ export async function readGroup(
   key: string,
   digestOf: InputDigester,
   listingOf: InputDigester = listingDigester(),
-): Promise<
-  { readonly chunks: readonly IslandChunk[]; readonly shared: readonly SharedChunk[] } | undefined
-> {
+): Promise<Pick<GroupOutput, 'chunks' | 'shared' | 'vendorNonce'> | undefined> {
   const path = entryPath(root, key);
   const file = Bun.file(path);
   if (!(await file.exists())) return undefined;
@@ -220,7 +228,11 @@ export async function readGroup(
     ...one,
     ...stableChunk(one.url, identityOf(one.url), one.code),
   }));
-  return { chunks, shared };
+  return {
+    chunks,
+    shared,
+    ...(entry.vendorNonce === undefined ? {} : { vendorNonce: entry.vendorNonce }),
+  };
 }
 
 /**
@@ -265,6 +277,7 @@ export async function writeGroup(
     inputs,
     dirs,
     stylesheets: output.stylesheets,
+    ...(output.vendorNonce === undefined ? {} : { vendorNonce: output.vendorNonce }),
   };
   const path = entryPath(root, key);
   await mkdir(dirname(path), { recursive: true });

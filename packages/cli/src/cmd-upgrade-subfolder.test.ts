@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 // why: Bun has no symlink primitive; a tracked symlink is the case under test.
-import { symlink } from 'node:fs/promises';
+import { chmod, symlink } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import {
@@ -113,5 +113,42 @@ describe('unit · x upgrade, an app in a subfolder of a larger repository', () =
     const dir = await monorepo({ 'console/café/.tool-versions': 'bun 1.3.14\n' });
     const { output } = await run(join(dir, 'console'), recording().runner);
     expect(output.data?.bun.edited.map((edit) => edit.path)).toContain('café/.tool-versions');
+  });
+
+  // A tracked link out of the checkout is never read: its line was copied into `bun.manual`.
+  test('a symlink whose target is outside the checkout is listed by path, never opened', async () => {
+    const elsewhere = emptyFixture();
+    const secret = join(elsewhere, 'private.yml');
+    await Bun.write(secret, 'password: hunter2-secret\nimage: oven/bun:1.3-alpine\n');
+    // Unreadable: a read of it throws, so a green run proves it was never opened.
+    await chmod(secret, 0o000);
+    const dir = emptyFixture();
+    const files = Object.entries({ ...OUTSIDE, ...APP });
+    await Promise.all(files.map(([path, text]) => Bun.write(join(dir, path), text)));
+    await symlink(secret, join(dir, 'console/deploy.yml'));
+    await symlink(secret, join(dir, '.github/workflows/leak.yml'));
+    await git(dir, 'init', '-q');
+    await git(dir, 'add', '-A');
+    await git(dir, 'commit', '-qm', 'init');
+    try {
+      const { output } = await run(join(dir, 'console'), recording().runner, ['--dry-run']);
+      const linked = (output.data?.bun.manual ?? []).filter((site) =>
+        ['deploy.yml', '../.github/workflows/leak.yml'].includes(site.path),
+      );
+      expect(linked.map((site) => site.path).sort()).toEqual([
+        '../.github/workflows/leak.yml',
+        'deploy.yml',
+      ]);
+      for (const site of linked) {
+        expect(JSON.stringify(site)).not.toContain('hunter2');
+        expect(site.why).toContain('outside the checkout');
+      }
+      // The hop itself, gate and settled report included, reads it no more than the plan did.
+      const { code, lines } = await run(join(dir, 'console'), recording().runner);
+      expect(lines.join('\n')).not.toContain('hunter2');
+      expect(code).toBe(0);
+    } finally {
+      await chmod(secret, 0o600);
+    }
   });
 });

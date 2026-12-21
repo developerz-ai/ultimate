@@ -212,6 +212,15 @@ export function mount(el: HTMLElement): void {
 }
 `,
     );
+    await write(
+      'apps/web/app/text/text.island.tsx',
+      `import { createSignal } from 'solid-js';
+export function mount(el: HTMLElement): void {
+  const [text] = createSignal(String.raw${'`'}import("x-vendor-solid:solid-js") from"x-vendor-solid:@solidjs/web"${'`'});
+  el.textContent = text();
+}
+`,
+    );
     bundle = await buildIslands(ROOT4, { vendorSolid: true, reuse: false });
   });
 
@@ -230,6 +239,17 @@ export function mount(el: HTMLElement): void {
     for (const url of entry?.imports ?? []) expect(served.has(url)).toBe(true);
     using mounted = await mountIsland({ build: async () => alone, root: ROOT4, file });
     expect(mounted.el.textContent).toBe('bare');
+  }, 30_000);
+
+  test('text spelling a placeholder import is text: kept as written, and the island links', async () => {
+    using mounted = await mountIsland({
+      build: async () => bundle,
+      root: ROOT4,
+      file: 'apps/web/app/text/text.island.tsx',
+    });
+    expect(mounted.el.textContent).toBe(
+      'import("x-vendor-solid:solid-js") from"x-vendor-solid:@solidjs/web"',
+    );
   }, 30_000);
 
   test("each package's namespace is its own: heldRead through web, no render in solid-js", async () => {

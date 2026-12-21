@@ -32,6 +32,7 @@ import {
   inheritedSites,
   isInherited,
   isOutsideApp,
+  linkedOutside,
   resolvesOutside,
 } from './upgrade-bun-inherited';
 import { settledManual } from './upgrade-bun-settled';
@@ -85,6 +86,7 @@ async function planWrites(input: {
   // NUL-delimited: by default git quotes a non-ASCII path, and a quoted name matched no pin site.
   const tracked = await runner(['git', 'ls-files', '-z'], { cwd: top });
   const realRoot = await realpath(root);
+  const realTop = await realpath(top);
   const edited: BunEdit[] = [];
   const manual: BunManual[] = [];
   for (const path of tracked.stdout.split('\0').filter(isBunSite)) {
@@ -96,6 +98,12 @@ async function planWrites(input: {
     if (outside && !isInherited(shown, path)) continue;
     // Tracked and absent is a sparse checkout: a site this tree does not hold is not this run's.
     if (!files.has(absolute) && !(await Bun.file(absolute).exists())) continue;
+    // Resolved BEFORE any read: a tracked link out of the checkout may name a private file, and its
+    // matching line would be copied into the report. Listed by its path alone, never opened.
+    if (await resolvesOutside(realTop, absolute)) {
+      manual.push(linkedOutside(shown));
+      continue;
+    }
     const source = files.get(absolute) ?? (await Bun.file(absolute).text());
     // A symlink under the root whose target is not: written through, it moved the shared pin.
     if (outside || (await resolvesOutside(realRoot, absolute))) {

@@ -289,6 +289,7 @@ async function buildAll(
     shared: [...shared, ...runtimeShared(runtime, live)],
     inputs: [...new Set(readFiles)].sort(),
     stylesheets,
+    ...(context.vendor === undefined ? {} : { vendorNonce: context.vendor.nonce }),
   };
 }
 
@@ -454,7 +455,7 @@ export async function buildIslands(
   return islandBundle(chunks, shared);
 }
 
-type GroupBuild = Pick<GroupOutput, 'chunks' | 'shared'>;
+type GroupBuild = Pick<GroupOutput, 'chunks' | 'shared' | 'vendorNonce'>;
 
 export function islandBundle(
   chunks: readonly IslandChunk[],

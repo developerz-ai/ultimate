@@ -12,7 +12,18 @@ import { editBunSites } from './upgrade-bun-floor';
 /** A path as the app reads it (`posixRelative(root, …)`) that leaves the app root. */
 export const isOutsideApp = (shown: string): boolean => shown === '..' || shown.startsWith('../');
 
-/** Whether `absolute`, under the app root by its path, is a link to a file outside `realRoot`. */
+/**
+ * A tracked symlink whose target is outside the checkout: listed by its path alone, with no line and
+ * no text, because the target was never read — it may be any private file the link points at.
+ */
+export const linkedOutside = (shown: string): BunManual => ({
+  path: shown,
+  line: 0,
+  text: '',
+  why: 'a symlink to a file outside the checkout, so x upgrade never reads it: if it pins Bun for this app, raise that pin where the file lives',
+});
+
+/** Whether `absolute`, under `realRoot` by its path, is a link to a file outside it. */
 export async function resolvesOutside(realRoot: string, absolute: string): Promise<boolean> {
   return isOutsideApp(posixRelative(realRoot, await realpath(absolute)));
 }
