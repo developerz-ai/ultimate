@@ -365,8 +365,11 @@ describe('x build --target static · records the installed @ultimat3 packages', 
     await install('ui', '0.0.2-fixture');
     await prerenderSite({ root: root, out: join(root, 'static'), origin: 'https://example.test' });
     const after = (await readBuildStats(root))?.frameworkVersions?.split(',') ?? [];
-    expect(after).toContain('@ultimat3/core@0.0.1-fixture');
-    expect(after).toContain('@ultimat3/ui@0.0.2-fixture');
-    expect(after).not.toContain('@ultimat3/ui@0.0.1-fixture');
+    // The fixture root sits under this checkout, whose own `@ultimat3` scope is legitimately
+    // recorded too; so the record is held to differ from the first by exactly the one upgrade.
+    const upgraded = before.map((entry) =>
+      entry === '@ultimat3/ui@0.0.1-fixture' ? '@ultimat3/ui@0.0.2-fixture' : entry,
+    );
+    expect(after).toEqual(upgraded);
   });
 });
