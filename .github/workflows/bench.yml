@@ -43,32 +43,58 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
 
+      # A schedule can fire minutes after a publish (GitHub ran the Monday cron 7.5 h late, at
+      # 2026-12-21T12:20Z, right after 33.1.3): `bun x create-ultimate@latest` then pins an `@ultimat3/cli`
+      # the registry's install metadata does not list yet, and five failed scaffolds were published as
+      # the figure. Wait, bounded, until the version resolves the way Bun's installer reads it.
+      # The version is resolved INSIDE the loop (a 503 on `latest` is one more poll, not ten empty
+      # ones) and handed to the first hour, so `latest` moving mid-job cannot swap what is measured.
+      - name: wait until the latest release resolves on the registry
+        id: registry
+        run: |
+          for _ in $(seq 1 30); do
+            # `|| v=''`: Actions runs bash -e with pipefail, so a failed fetch or parse ends the step.
+            v="$(curl -sf https://registry.npmjs.org/create-ultimate/latest | jq -r '.version // empty')" || v=''
+            if [ -n "$v" ] && curl -sfH 'Accept: application/vnd.npm.install-v1+json' \
+              https://registry.npmjs.org/@ultimat3/cli | jq -e --arg v "$v" '.versions[$v]' >/dev/null; then
+              echo "@ultimat3/cli@$v resolves"
+              echo "version=$v" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error title=Release not resolvable::create-ultimate@latest's @ultimat3/cli is not in the registry's install metadata after 10 min. fix: gh workflow run bench.yml --ref main   # once npm serves it"
+          exit 1
+
       - name: first hour, five clean runs of the published create-ultimate
-        run: bun run scripts/bench/first-hour.ts --runs 5 --out scripts/bench/results/first-hour.json
+        env:
+          VERSION: ${{ steps.registry.outputs.version }}
+        run: bun run scripts/bench/first-hour.ts --version "$VERSION" --runs 5 --out scripts/bench/results/first-hour.json
 
       # The last run's scaffold, already set up: `x dev` on embedded Postgres. `always()` here and
       # below: a red first hour is itself the figure to publish, so the JSON still reaches a pull
-      # request — and the job stays red, which is the alarm.
+      # request — and the job stays red, which is the alarm. Never past a red registry wait, though: no
+      # first hour ran, and the results file on disk is last week's, not a figure from this job.
       # The scaffold's rate limiter answers one client 429 past a 120-request burst at 2/s — correct
       # for an app, and a 429 is `X_BENCH_RUN_FAILED`, never a figure. Raised here, and only here,
       # for the `default` bucket in the app's own `configureHttp()` (`auth` and `mutation` keep the
       # shipped values; the map replaces whole), so the run measures the pipeline, not the limiter.
       - name: raise the scaffold's read bucket for the load runs
-        if: ${{ always() }}
+        if: ${{ always() && steps.registry.outcome == 'success' }}
         run: |
           APP="$(jq -r '.runs[-1].work' scripts/bench/results/first-hour.json)/firsthour"
           sed -i 's|  cors: { origins: \[\] },|  cors: { origins: [] },\n  rateLimit: { buckets: { default: { capacity: 1000000, refillPerSecond: 1000000 }, auth: { capacity: 10, refillPerSecond: 0.2 }, mutation: { capacity: 30, refillPerSecond: 1 } } },|' "$APP/apps/web/app/http.ts"
           grep -q 'capacity: 1000000' "$APP/apps/web/app/http.ts"
 
       - name: requests per second, scaffold /
-        if: ${{ always() }}
+        if: ${{ always() && steps.registry.outcome == 'success' }}
         run: |
           APP="$(jq -r '.runs[-1].work' scripts/bench/results/first-hour.json)/firsthour"
           bun run scripts/bench/http-hello.ts --url http://localhost:3000/ --seconds 30 --runs 5 \
             --start 'bunx x dev' --cwd "$APP" --out scripts/bench/results/http-hello.json
 
       - name: requests per second, a typed read through the full pipeline
-        if: ${{ always() }}
+        if: ${{ always() && steps.registry.outcome == 'success' }}
         run: |
           APP="$(jq -r '.runs[-1].work' scripts/bench/results/first-hour.json)/firsthour"
           bun run scripts/bench/http-hello.ts --url 'http://localhost:3000/_x/query/post-list?limit=10' \
@@ -76,7 +102,7 @@ jobs:
             --out scripts/bench/results/http-hello-query.json
 
       - name: open a pull request with the new figures
-        if: ${{ always() }}
+        if: ${{ always() && steps.registry.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

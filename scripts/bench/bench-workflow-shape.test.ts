@@ -8,9 +8,11 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from '../lib/run';
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 interface Step {
+  readonly id?: string;
   readonly name?: string;
   readonly if?: string;
   readonly run?: string;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 interface Workflow {
@@ -67,7 +69,7 @@ describe('unit · a new measurement supersedes the last one', () => {
 
 describe('unit · a refused pull request names what it needs and what that costs', () => {
   test('gh pr create is guarded, and its failure prints the exact fix and fails the run', () => {
-    expect(pr?.if).toBe(`\${{ always() }}`);
+    expect(pr?.if).toBe(`\${{ always() && steps.registry.outcome == 'success' }}`);
     expect(prShell).toContain('if ! gh pr create');
     expect(prShell).toContain('::error::');
     expect(prShell).toContain('needs GitHub Actions allowed to create pull requests');
@@ -78,5 +80,32 @@ describe('unit · a refused pull request names what it needs and what that costs
     expect(prShell).not.toContain('can_approve_pull_request_reviews');
     expect(prShell).toContain('exit 1');
     expect(prShell).not.toContain('|| true');
+  });
+});
+
+describe('unit · a first hour measures a release the registry already serves', () => {
+  const registry = steps.find((step) => step.id === 'registry');
+  const firstHour = steps.find((step) => step.run?.includes('scripts/bench/first-hour.ts'));
+
+  test('the wait comes before the first hour and hands it the version it checked', () => {
+    const waitAt = steps.indexOf(registry as Step);
+    const firstHourAt = steps.indexOf(firstHour as Step);
+    expect(waitAt).toBeGreaterThanOrEqual(0);
+    expect(firstHourAt).toBeGreaterThanOrEqual(0);
+    expect(waitAt).toBeLessThan(firstHourAt);
+    expect(registry?.run).toContain('application/vnd.npm.install-v1+json');
+    // bash -e with pipefail: a lookup that fails must be one more poll, never the step's end.
+    expect(registry?.run).toMatch(/v="\$\(curl [^\n]*\)" \|\| v=''/);
+    expect(registry?.run).toContain('>> "$GITHUB_OUTPUT"');
+    expect(firstHour?.env?.['VERSION']).toBe(`\${{ steps.registry.outputs.version }}`);
+    expect(firstHour?.run).toContain('--version "$VERSION"');
+  });
+
+  test('no always() step runs past a red wait, on a results file this job did not write', () => {
+    const always = steps.filter((step) => step.if?.includes('always()'));
+    expect(always.length).toBeGreaterThan(0);
+    for (const step of always) {
+      expect(step.if).toBe(`\${{ always() && steps.registry.outcome == 'success' }}`);
+    }
   });
 });
