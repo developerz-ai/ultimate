@@ -129,7 +129,7 @@ $tones: (neutral, accent, success, warning, danger, info);
 /// `rgb()` wrapper so components never touch the raw channel list.
 @function role($name, $alpha: 1) {
   @if map.has-key($aliases, $name) {
-    @return rgb(var(--color-#{$name}, var(--color-#{map.get($aliases, $name)})) / #{$alpha});
+    @return rgb(var(--color-#{$name}, var(--color-#{map.get($aliases, $name)})) / $alpha);
   }
-  @return rgb(var(--color-#{$name}) / #{$alpha});
+  @return rgb(var(--color-#{$name}) / $alpha);
 }
