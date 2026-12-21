@@ -181,7 +181,7 @@ function registerPages(): void {
         {},
         h(Press, {}, h('button', { id: 'press', type: 'button' }, 'press me')),
         h('a', { id: 'back', href: '/before' }, 'back'),
-        h('a', { id: 'held', href: '/before?hold' }, 'held'),
+        h('a', { id: 'held', href: '/before?hold', 'data-x-no-prefetch': '' }, 'held'),
         // Taller than the viewport: a fragment inside the hole is somewhere to scroll to.
         ...Array.from({ length: 120 }, (_, i) => h('p', {}, `line ${String(i)}`)),
         h(
@@ -297,7 +297,15 @@ export function useStreamHole(): () => StreamHoleRun {
     async () => {
       registerPages();
       const pipeline = await pipelineFor();
-      server = Bun.serve({ port: 0, fetch: (request) => serve(pipeline, request) });
+      // `?hold` parks a request until the test releases it; the release can come after several
+      // bounded waits. Bun's default 10 s idle timeout closes that socket underneath the test, so
+      // the held visit never settles and the wait reports a timeout instead. Keep the socket past
+      // the suite's own deadline, which is the bound on how long a hold can legitimately be kept.
+      server = Bun.serve({
+        port: 0,
+        idleTimeout: Math.ceil(TIMEOUT_MS / 1_000) + 5,
+        fetch: (request) => serve(pipeline, request),
+      });
       lease = leaseE2eBrowser('cli:stream-hole', () =>
         required ? openE2eBrowser() : openE2eBrowserIfAvailable(),
       );

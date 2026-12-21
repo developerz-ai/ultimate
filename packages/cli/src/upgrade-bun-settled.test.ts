@@ -62,6 +62,13 @@ describe('settledManual', () => {
     expect(await settledManual(dir, [], floor)).toEqual([]);
   });
 
+  // A rescan finds a raisable pin as an edit, not a listing: an outside site would vanish (#1812).
+  test('a site outside the app root stays owed as listed, never re-scanned', async () => {
+    const dir = await app(dockerfile(SCAFFOLD_BUN_IMAGE.ref, SCAFFOLD_BUN_IMAGE.ref));
+    const outside = { path: '../.bun-version', line: 1, text: '1.3.14', why: 'outside' };
+    expect(await settledManual(dir, [...listed, outside], floor)).toEqual([outside]);
+  });
+
   test('a file the gate removed owes nothing', async () => {
     root = await mkdtemp(join(tmpdir(), 'bun-settled-'));
     expect(await settledManual(root, listed, floor)).toEqual([]);

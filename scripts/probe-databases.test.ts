@@ -153,8 +153,9 @@ describe('the real tree', () => {
     // Non-vacuity: the suites #705 migrated create databases, and the scan has to SEE them.
     expect(creates).toBeGreaterThan(10);
     expect(fixed).toEqual([]);
-    // Every create in the tree today is one the rule can follow; a new unjudged one is a choice
-    // to state here, not a silent pass.
-    expect(unjudged).toEqual([]);
+    // Every create in the tree today is one the rule can follow, but one: a new unjudged one is a
+    // choice to state here, not a silent pass. `branch.test.ts` creates on its own in-process
+    // PGlite (#1781), a server no other run can reach, so its names need not be per-run.
+    expect(unjudged.map((site) => site.file)).toEqual(['packages/db/src/branch.test.ts']);
   });
 });

@@ -160,7 +160,7 @@ Commands: `bun test ./packages/cli/` (repo root: the preload),
 | `page-navigation.ts` | the client router for `navigation.client` surfaces, built once for every target † |
 | `page-speculation.ts` | Speculation Rules for documents without the router (`navigation.speculation`) ‡ † |
 | `static-document.ts` | a served `static` page: `304` on `If-None-Match`; container keeps the document (never `x dev`) † |
-| `island-{bundle,groups,outputs,build-pool,group-cache,cache-inputs,store,sources,runtime}.ts` / `island-realtime*.ts` / `solid-loader.ts` | islands, named by their final bytes: one `Bun.build` per route group, cached in `.x/cache/islands/` † |
+| `island-{bundle,groups,outputs,build-pool,group-cache,cache-inputs,store,sources,runtime}.ts` / `island-vendor{,-imports,-link}.ts` / `island-realtime*.ts` / `solid-loader.ts` | islands, named by their final bytes: one `Bun.build` per route group, cached in `.x/cache/islands/` † |
 | `local-cli.ts` / `local-cli-handoff.ts` | a global `x` hands over to the app's own CLI † |
 | `serve-prebuilt.ts` / `serve-prebuilt-paths.ts` | the image's prebuilt store; a boot that built anything logs `X_IMAGE_NOT_PREBUILT` † |
 | `dev-*.ts` | `x dev` only: dashboard sources, traces, the N+1 ledger, watcher, reload, lock, port |

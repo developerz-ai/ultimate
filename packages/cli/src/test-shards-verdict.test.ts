@@ -2,6 +2,13 @@
 // itself is not a pass, and a failure's fix narrows to a file that failed instead of rerunning all.
 
 import { describe, expect, test } from 'bun:test';
+// why: Bun has no mkdtemp or recursive removal; the run reads the files from a real root.
+import { mkdtempSync, rmSync } from 'node:fs';
+// why: the scratch root lives under the OS temp directory, which only node:os names.
+import { tmpdir } from 'node:os';
+// why: Bun ships no path-join primitive.
+import { join } from 'node:path';
+import { TEST_SERVICES_START } from '@ultimat3/testing';
 import type { Runner } from './exec';
 import type { TestFile } from './test-select';
 import { runShards } from './test-shards';
@@ -33,6 +40,31 @@ describe('unit · x test over a run that ran nothing', () => {
     expect(finding?.code).toBe('X_TEST_FAILED');
     expect(finding?.cause).toContain('TEST_DATABASE_URL');
     expect(finding?.fix).toContain('&& x test live --workers 1   # ');
+  });
+
+  // The files say what they need: an SMTP-only suite is never told to start Postgres, Redis and NATS.
+  test('the services the skipped files declare are the ones named', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'shards-needs-'));
+    try {
+      await Bun.write(
+        join(root, 'apps/web/mail.live.test.ts'),
+        "liveTest('sends', fn, { needs: ['smtp'] });\n",
+      );
+      const result = await runShards({
+        root,
+        runner: answering(' 0 pass\n 2 skip\n 0 fail\nRan 2 tests across 1 file.\n'),
+        files: files('apps/web/mail.live.test.ts'),
+        workers: 1,
+        type: 'live',
+        env: {},
+      });
+      const [finding] = findingsOf(result);
+      expect(finding?.cause).toContain('TEST_SMTP_URL');
+      expect(finding?.cause).not.toContain('TEST_DATABASE_URL');
+      expect(finding?.fix).not.toContain(TEST_SERVICES_START);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('a run that executed a test stays a pass, skips beside it or not', async () => {

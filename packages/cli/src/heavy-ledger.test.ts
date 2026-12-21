@@ -79,7 +79,9 @@ function reserver(plan: ChildPlan) {
       pollMs: 5, ...cpu, onWait: (w) => console.log(w.cpu === undefined ? 'waiting' : 'waiting cpu') });
     log('+ ${plan.mb} ${plan.label}');
     console.log('held');
-    ${plan.body ?? 'setInterval(() => {}, 1 << 30); await new Promise(() => {});'}
+    // A settled sleep loop, never an unsettled top-level await: from Bun 1.5 that TLA drops the
+    // process's flock, so a holder stops holding and waiters are admitted without ever waiting.
+    ${plan.body ?? 'for (;;) await Bun.sleep(1_000);'}
     log('- ${plan.mb} ${plan.label}');
     held.release();
     process.exit(0);`;
@@ -199,7 +201,7 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
       mb: 10,
       label: 'holder',
       body: `const kid = Bun.spawn(['sleep', '30'], { stdio: ['ignore', 'ignore', 'ignore'] });
-             console.log('kid ' + kid.pid + ' .'); await new Promise(() => {});`,
+             console.log('kid ' + kid.pid + ' .'); for (;;) await Bun.sleep(1_000);`,
     });
     await holder.until(' .');
     holder.child.kill('SIGKILL');
@@ -216,7 +218,7 @@ describe.skipIf(NO_FLOCK)('reserve', () => {
       label: 'holder',
       body: `const kid = Bun.spawn(['sleep', '30'], {
                stdio: ['ignore', 'ignore', 'ignore', held.fd] });
-             console.log('kid ' + kid.pid + ' .'); await new Promise(() => {});`,
+             console.log('kid ' + kid.pid + ' .'); for (;;) await Bun.sleep(1_000);`,
     });
     await holder.until(' .');
     const pid = Number(/kid (\d+) \./.exec(holder.output())?.[1]);

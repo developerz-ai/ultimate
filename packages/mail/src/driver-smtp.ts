@@ -44,6 +44,11 @@ export interface SmtpDriverOptions {
   readonly clientName?: string | undefined;
   /** Speak to a server that offers no STARTTLS. Off by default: mail and password in the clear. */
   readonly allowInsecure?: boolean | undefined;
+  /**
+   * PEM root certificate(s) the server's certificate is verified against, IN PLACE of the system
+   * roots — a relay behind a private CA. Verification stays on; unset, the system roots decide.
+   */
+  readonly ca?: string | undefined;
   readonly clock?: Clock | undefined;
   /** Keep the exact MIME of every accepted send on `SendResult.mime` and hand it to `onRetained`. */
   readonly retainMime?: RetainMimeOptions | undefined;
@@ -181,7 +186,13 @@ export function smtpMailDriver(options: SmtpDriverOptions): MailDriver {
     ...(target.user === undefined ? {} : { user: target.user }),
     ...(target.password === undefined ? {} : { password: target.password }),
   };
-  const dial: SmtpTarget = { host: target.host, port: target.port, tls: target.tls, timeoutMs };
+  const dial: SmtpTarget = {
+    host: target.host,
+    port: target.port,
+    tls: target.tls,
+    timeoutMs,
+    ...(options.ca === undefined ? {} : { ca: options.ca }),
+  };
   // `smtps://` is encrypted from the first byte; a submission port has to be told to upgrade, or
   // the probe named in the fix lines below opens a socket and then waits forever for a handshake.
   // Screened once: both probe fixes below splice it, and a fix is pasted into a shell.

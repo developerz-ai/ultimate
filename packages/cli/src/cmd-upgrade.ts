@@ -3,6 +3,8 @@
 // a hop is one reviewable commit. No `await import()` anywhere below — `bun install` replaces this
 // very file under the running process when the app's own CLI is the one that was run.
 
+// why: Bun has no realpath primitive; a pin file's real place decides whether the hop may write it.
+import { realpath } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive; the git root and the app root are joined with paths.
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
@@ -26,6 +28,7 @@ import { applyAgentsLink, planAgentsLink } from './upgrade-agents-link';
 import { readBreakingPlan, withPlan } from './upgrade-breaking-plan-read';
 import type { BunEdit, BunManual } from './upgrade-bun-floor';
 import { editBunSites, floorOf, isBunSite } from './upgrade-bun-floor';
+import { inheritedSites, isInherited, isOutsideApp, linkedOutside } from './upgrade-bun-inherited';
 import { settledManual } from './upgrade-bun-settled';
 import { requireCleanTree } from './upgrade-clean-tree';
 import { repoScripts, runHopGate, runRepoScripts } from './upgrade-gate';
@@ -74,16 +77,35 @@ async function planWrites(input: {
   }
   if (floor === undefined) return { files, edited: [], manual: [] };
 
-  const tracked = await runner(['git', 'ls-files'], { cwd: top });
+  // NUL-delimited: by default git quotes a non-ASCII path, and a quoted name matched no pin site.
+  const tracked = await runner(['git', 'ls-files', '-z'], { cwd: top });
+  const realRoot = await realpath(root);
+  const realTop = await realpath(top);
   const edited: BunEdit[] = [];
   const manual: BunManual[] = [];
-  for (const path of tracked.stdout.split('\n').filter(isBunSite)) {
+  for (const path of tracked.stdout.split('\0').filter(isBunSite)) {
     const absolute = join(top, path);
-    // Tracked and absent is a sparse checkout: a site this tree does not hold is not this run's.
-    if (!files.has(absolute) && !(await Bun.file(absolute).exists())) continue;
-    const source = files.get(absolute) ?? (await Bun.file(absolute).text());
     // Paths as the app reads them: a report's `path` is one its agent opens from the app root.
     const shown = posixRelative(root, absolute);
+    // An app in a subfolder owns only its own root (#1812): what it inherits is listed, never written.
+    const outside = isOutsideApp(shown);
+    if (outside && !isInherited(shown, path)) continue;
+    // Tracked and absent is a sparse checkout: a site this tree does not hold is not this run's.
+    if (!files.has(absolute) && !(await Bun.file(absolute).exists())) continue;
+    // Resolved ONCE, before any read: a tracked link out of the checkout may name a private file,
+    // whose matching line would be copied into the report — listed by its path alone, never opened.
+    // The checked target is what is read, so a link retargeted after the check is never followed.
+    const real = await realpath(absolute);
+    if (isOutsideApp(posixRelative(realTop, real))) {
+      manual.push(linkedOutside(shown));
+      continue;
+    }
+    const source = files.get(absolute) ?? (await Bun.file(real).text());
+    // A symlink under the root whose target is not: written through, it moved the shared pin.
+    if (outside || isOutsideApp(posixRelative(realRoot, real))) {
+      manual.push(...inheritedSites(shown, source, floor));
+      continue;
+    }
     const edit = editBunSites(shown, source, floor);
     edited.push(...edit.edited);
     manual.push(...edit.manual);

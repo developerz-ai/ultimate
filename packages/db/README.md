@@ -94,7 +94,7 @@ await withTransaction(async (tx) => {
 | `expectedQueryLoop()` / `expectedQueryLoopReason()` | `As of 2026-08`: the one way to declare a loop of queries deliberate — the reason rides on every statement it issues as `DbStatementEvent.expected` |
 | `withStatementAttribution()` / `statementAttribution()` | `As of 2026-08`: the `{ entity, op }` pair on `DbStatementEvent.attribution`, scoped exactly like `expectedQueryLoop()` — `@ultimat3/entity`'s `postgresRepo` is the one producer |
 | `statementFingerprint()` / `statementKind()` / `statementVerb()` | `As of 2026-08`: what shape a statement is — `entity.op` when attributed else its own collapsed text, read or write from the leading verb. One rule, so two detectors group identically |
-| `recordingClient()` | in-memory `DbClient` that records SQL, for tests |
+| `recordingClient()` | **test-only** in-memory `DbClient`: records SQL text, executes none — pins what is sent; a case whose verdict is the database's answer runs on `pgliteClient()` |
 
 ### `@ultimat3/db/adapter`
 

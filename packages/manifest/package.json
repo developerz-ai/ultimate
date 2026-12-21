@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/manifest",
-  "version": "33.0.0",
+  "version": "33.1.2",
   "description": "x.manifest.json: deterministic generated facts, contract diff, AGENTS.md budget",
   "keywords": [
     "ultimate",
@@ -43,12 +43,12 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/action": "33.0.0",
-    "@ultimat3/core": "33.0.0",
-    "@ultimat3/entity": "33.0.0",
-    "@ultimat3/jobs": "33.0.0",
-    "@ultimat3/query": "33.0.0",
-    "@ultimat3/realtime": "33.0.0",
-    "@ultimat3/schema": "33.0.0"
+    "@ultimat3/action": "33.1.2",
+    "@ultimat3/core": "33.1.2",
+    "@ultimat3/entity": "33.1.2",
+    "@ultimat3/jobs": "33.1.2",
+    "@ultimat3/query": "33.1.2",
+    "@ultimat3/realtime": "33.1.2",
+    "@ultimat3/schema": "33.1.2"
   }
 }

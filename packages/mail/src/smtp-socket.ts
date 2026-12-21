@@ -11,7 +11,7 @@ export interface SocketLike {
   write(data: Uint8Array): number;
   end(): void;
   upgradeTLS(options: {
-    readonly tls: { readonly serverName: string };
+    readonly tls: { readonly serverName: string; readonly ca?: string };
     readonly socket: SocketHandlers;
   }): readonly SocketLike[];
 }
@@ -28,7 +28,7 @@ export interface BunConnect {
   connect(options: {
     readonly hostname: string;
     readonly port: number;
-    readonly tls: boolean;
+    readonly tls: boolean | { readonly serverName: string; readonly ca: string };
     readonly socket: SocketHandlers;
   }): Promise<SocketLike>;
 }
@@ -217,7 +217,11 @@ export function smtpStreamOver(runtime: BunConnect, target: SmtpTarget): Promise
     runtime.connect({
       hostname: target.host,
       port: target.port,
-      tls: target.tls,
+      // A private root replaces the system's for this socket only; without one, `true` keeps them.
+      tls:
+        target.tls && target.ca !== undefined
+          ? { serverName: target.host, ca: target.ca }
+          : target.tls,
       socket: handlers,
     }),
     target,
@@ -280,7 +284,10 @@ export function smtpStreamOver(runtime: BunConnect, target: SmtpTarget): Promise
         // upgraded socket gets its OWN handlers — the raw socket keeps its registered set, which
         // goes deaf above, because Bun keeps feeding it ciphertext and lifecycle events.
         const tls = socket.upgradeTLS({
-          tls: { serverName: target.host },
+          tls:
+            target.ca === undefined
+              ? { serverName: target.host }
+              : { serverName: target.host, ca: target.ca },
           socket: tlsHandlers,
         })[1];
         if (tls === undefined) {
