@@ -125,6 +125,7 @@ with STARTTLS. Credentials are percent-decoded, so a password with `@` or `/` wo
 | Rule | Why |
 |---|---|
 | A server offering no STARTTLS is refused | the message *and* the password would cross in the clear. `allowInsecure: true` is the explicit opt-out |
+| A relay behind a private CA is trusted by `ca`, never by switching verification off | `smtpMailDriver({ url, from, ca })`: PEM root(s) that REPLACE the system roots for that server's handshake, implicit TLS and STARTTLS alike. STARTTLS is proved against a real SMTP server (Mailpit) by `mail-driver-conformance-smtp.live.test.ts` (`@ultimat3/testing`); implicit TLS against a real `Bun.listen` TLS listener by `smtp-implicit-tls-ca.test.ts`. Both refuse an unrelated root |
 | Capabilities are re-read after STARTTLS | most servers only advertise `AUTH` once encrypted, and a cleartext EHLO can be stripped in flight |
 | Any rejected recipient fails the send | delivering to three of four addresses and reporting success is the one outcome a caller cannot detect |
 | `poolSize` (default 4) caps concurrent connections | a burst of sends queues instead of opening one socket each |

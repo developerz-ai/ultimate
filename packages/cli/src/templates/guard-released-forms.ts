@@ -93,6 +93,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'motion-reduced': [
     ['10vw2vghmow20', 'warning'],
+    ['2868j7xyqzwa3', 'warning'],
     ['3ioaod5qkygzj', 'warning'],
     ['ljlwh6kyu2gx', 'warning'],
   ],

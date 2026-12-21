@@ -56,6 +56,17 @@ function mirror(record: Readonly<Record<string, string>>): Record<string, string
 }
 
 describe('SCSS <-> TS token parity', () => {
+  test('role() hands rgb() its alpha as a number, never an interpolated string', async () => {
+    // Sass 2 checks rgb()'s channels and refuses `/ #{$alpha}` (a string): every app compiling
+    // the tokens with Sass 2 failed. The pinned Sass 1 prints both alike, so the source holds it.
+    const source = await scss('_colors.scss');
+    const role = source.slice(source.indexOf('@function role('));
+    const body = role.slice(0, role.indexOf('\n}\n'));
+    // Both returns — the alias branch and the plain one — carry the caller's alpha.
+    expect(body.match(/@return rgb\(.*\/ \$alpha\);/g)).toHaveLength(2);
+    expect(body).not.toContain('#{$alpha}');
+  });
+
   test('colour roles and channels match _colors.scss exactly', async () => {
     const source = await scss('_colors.scss');
     expect(parseScssMap(source, 'light')).toEqual(mirror(colorTokens.light));

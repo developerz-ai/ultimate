@@ -2,9 +2,12 @@
 // per-file headers, and the finding for a run in which every test skipped itself.
 
 import { describe, expect, test } from 'bun:test';
-import { TEST_SERVICES_START } from '@ultimat3/testing';
+import type { TestService } from '@ultimat3/testing';
+import { TEST_SERVICE_ENV, TEST_SERVICES_START } from '@ultimat3/testing';
+import { names } from './templates/naming';
+import { TEST_ENV_PATH, testServicesFiles } from './templates/scaffold-test-services';
 import { reproduceWords } from './test-reproduce';
-import { allSkippedFinding, failingFiles } from './test-verdict';
+import { allSkippedFinding, failingFiles, STARTED_SERVICES } from './test-verdict';
 
 /** Bun 1.4's own output, `--parallel=2`, one failing file, one load error, one that only logged. */
 const BUN_OUTPUT = [
@@ -72,12 +75,98 @@ describe('unit · allSkippedFinding', () => {
         TEST_DATABASE_URL: 'postgres://x',
         TEST_REDIS_URL: 'redis://x',
         TEST_NATS_URL: 'nats://x',
+        TEST_SMTP_URL: 'smtp://x',
       },
       rerun: ['test', '--workers', '1'],
     });
     expect(finding.cause).not.toContain('TEST_DATABASE_URL');
     expect(finding.fix.startsWith('grep -nE ')).toBe(true);
     expect(finding.fix).toContain('apps/web/a.test.ts');
+  });
+});
+
+// An app never told to start what its test stack does not ship: `x new`'s compose has no SMTP
+// server, so an unset TEST_SMTP_URL beside every shipped service set is no reason to start it.
+describe('unit · allSkippedFinding names only the services the start command starts', () => {
+  const shipped = {
+    TEST_DATABASE_URL: 'postgres://x',
+    TEST_REDIS_URL: 'redis://x',
+    TEST_NATS_URL: 'nats://x',
+  };
+
+  test('an unset service the scaffold ships no server for is not named, nor started', () => {
+    const finding = allSkippedFinding({
+      skipped: 1,
+      files: ['apps/web/a.test.ts'],
+      env: shipped,
+      rerun: ['test', '--workers', '1'],
+    });
+    expect(finding.cause).not.toContain('TEST_SMTP_URL');
+    expect(finding.fix).not.toContain(TEST_SERVICES_START);
+    expect(finding.fix.startsWith('grep -nE ')).toBe(true);
+  });
+
+  test('with nothing set, only the shipped services are named', () => {
+    const finding = allSkippedFinding({
+      skipped: 1,
+      files: ['apps/web/a.test.ts'],
+      env: {},
+      rerun: ['test', '--workers', '1'],
+    });
+    expect(finding.cause).toContain('TEST_DATABASE_URL, TEST_REDIS_URL, TEST_NATS_URL unset');
+    expect(finding.cause).not.toContain('TEST_SMTP_URL');
+  });
+
+  test('each service it names is one the scaffold env file points at, and only those', () => {
+    const file = testServicesFiles(names('shop')).find((each) => each.path === TEST_ENV_PATH);
+    const env = typeof file?.contents === 'string' ? file.contents : '';
+    const written = Object.values(TEST_SERVICE_ENV).filter((key) =>
+      new RegExp(`^${key}=`, 'm').test(env),
+    );
+    expect(written.length).toBeGreaterThan(0);
+    expect(STARTED_SERVICES.map((service) => TEST_SERVICE_ENV[service])).toEqual(written);
+  });
+});
+
+// What the skipped files declared, when it could be read: only those services are named, and a
+// service no scaffold starts is told what to add, never handed a start command that skips again.
+describe('unit · allSkippedFinding over the services the files declared', () => {
+  const finding = (declared: readonly TestService[], env = {}) =>
+    allSkippedFinding({
+      type: 'live',
+      skipped: 2,
+      files: ['apps/web/mail.live.test.ts'],
+      env,
+      rerun: ['test', 'live', '--workers', '1'],
+      declared,
+    });
+
+  test('an SMTP-only run names TEST_SMTP_URL alone, and says to add the server', () => {
+    const smtp = finding(['smtp']);
+    expect(smtp.cause).toContain('TEST_SMTP_URL');
+    expect(smtp.cause).not.toContain('TEST_DATABASE_URL');
+    expect(smtp.fix).not.toContain(TEST_SERVICES_START);
+    expect(smtp.fix).toContain('docker/docker-compose.test.yml');
+    expect(smtp.fix).toContain('x new');
+    expect(smtp.fix).toContain('x test live --workers 1');
+  });
+
+  test('a declared started service alone is named, and the fix starts the stack', () => {
+    const pg = finding(['postgres']);
+    expect(pg.cause).toContain('TEST_DATABASE_URL unset');
+    expect(pg.cause).not.toContain('TEST_REDIS_URL');
+    expect(pg.fix).toStartWith(`${TEST_SERVICES_START} && x test live --workers 1   # `);
+  });
+
+  test('both kinds: start the stack, and the comment says what to add for SMTP', () => {
+    const both = finding(['postgres', 'smtp']);
+    expect(both.fix).toStartWith(`${TEST_SERVICES_START} && x test live --workers 1   # `);
+    expect(both.fix).toContain('TEST_SMTP_URL');
+  });
+
+  test('declared and all set, or none declared: the grep over each skip condition', () => {
+    expect(finding(['smtp'], { TEST_SMTP_URL: 'smtp://x' }).fix).toStartWith('grep -nE ');
+    expect(finding([]).fix).toStartWith('grep -nE ');
   });
 });
 

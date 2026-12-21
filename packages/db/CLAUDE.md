@@ -258,7 +258,7 @@ Gotchas:
 
 - `exactOptionalPropertyTypes` — declare optional fields as `x?: T | undefined`.
 - `noUncheckedIndexedAccess` — array reads are `T | undefined`; `chunks[i] ?? ''` everywhere.
-- Tests use `recordingClient()` + `setDbClient()`; no test needs a live database.
+- `recordingClient()` is test-only, checks SQL text: a verdict on Postgres' answer runs on `pgliteClient()`.
 - A test that must prove a pin came back uses `reservableOver()` (`fake-reservable.ts`), never a copy.
 - `ALTER DEFAULT PRIVILEGES` is scoped to an object's creator, so layer 1 covers future tables only for
   the roles in `creators` (default: the connected user).

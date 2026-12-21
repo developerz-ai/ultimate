@@ -11,8 +11,8 @@
     "typecheck": "tsc --noEmit -p ../../tsconfig.json"
   },
   "dependencies": {
-    "@ultimat3/core": "33.0.0",
-    "@ultimat3/manifest": "33.0.0",
-    "@ultimat3/seo": "33.0.0"
+    "@ultimat3/core": "33.1.1",
+    "@ultimat3/manifest": "33.1.1",
+    "@ultimat3/seo": "33.1.1"
   }
 }

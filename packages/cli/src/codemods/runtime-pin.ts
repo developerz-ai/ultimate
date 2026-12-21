@@ -1,7 +1,7 @@
-// Carries an older app's Bun pins to the ones `x new` writes now: every Dockerfile's `FROM oven/bun:`
-// onto the scaffold's digest, every workflow's `setup-bun` onto its commit pin and `bun-version:`
-// onto the CLI's floor, and `engines.bun` / `.bun-version` / `packageManager` up to that floor.
-// A file holding a pin the app chose itself is left whole, reported with the diff it would take.
+// Carries an older app's Bun pins to the ones `x new` writes: Dockerfile `FROM oven/bun:` onto the
+// scaffold's digest, `setup-bun` onto its commit pin and the CLI's floor, `engines.bun` /
+// `.bun-version` / `.tool-versions` / `packageManager` up to it, `@types/bun` onto `x new`'s pin.
+// A pin the app chose itself is left whole, reported with the diff it would take.
 
 import { REQUIRED_BUN } from '../app-root';
 import { SCAFFOLD_BUN_IMAGE } from '../templates/bun-image';
@@ -10,6 +10,7 @@ import type { Codemod, CodemodApp, CodemodResult } from './codemod';
 import { unifiedDiff } from './engine-diff';
 import { mergeResults, readText } from './engine-edits';
 import { dockerfileLine, type LineVerdict, recordedLine, workflowLine } from './runtime-pin-lines';
+import { carryBunTypes } from './runtime-pin-types';
 
 const NOTHING: CodemodResult = { changed: [], skipped: [] };
 
@@ -25,7 +26,9 @@ const WORKFLOWS = [
   '.github/actions/**/action.yml',
   '.github/actions/**/action.yaml',
 ];
-const MANIFESTS = ['package.json', '.bun-version'];
+const MANIFESTS = ['package.json', '.bun-version', '.tool-versions'];
+/** A workspace's manifest: its `@types/bun` is carried; its `engines.bun` is `x upgrade`'s to raise. */
+const WORKSPACE_MANIFESTS = ['apps/*/package.json', 'packages/*/package.json'];
 
 /** Every path the patterns match, once, in order: two globs can name one file. */
 async function pathsOf(app: CodemodApp, patterns: readonly string[]): Promise<readonly string[]> {
@@ -64,11 +67,24 @@ async function migrateLines(
   return { changed: [path], skipped: [] };
 }
 
-/** `engines.bun`, `packageManager` and `.bun-version`, raised by the one floor editor `x upgrade` has. */
-async function migrateManifest(app: CodemodApp, path: string): Promise<CodemodResult> {
+/**
+ * `engines.bun`, `packageManager`, `.bun-version` and `.tool-versions`, raised by the one floor
+ * editor `x upgrade` has; a package.json's `@types/bun` carried to the scaffold's exact pin. A
+ * workspace manifest (`floor: false`) has only its `@types/bun` carried.
+ */
+async function migrateManifest(
+  app: CodemodApp,
+  path: string,
+  options: { readonly floor: boolean } = { floor: true },
+): Promise<CodemodResult> {
   const source = await app.read(path);
   if (source === undefined) return NOTHING;
-  const { text, manual } = editBunSites(path, source, REQUIRED_BUN);
+  const floor = options.floor
+    ? editBunSites(path, source, REQUIRED_BUN)
+    : { text: source, edited: [], manual: [] };
+  const types = path.endsWith('package.json') ? carryBunTypes(path, floor.text) : undefined;
+  const text = types?.text ?? floor.text;
+  const manual = [...floor.manual, ...(types?.manual ?? [])];
   if (manual.length > 0) {
     const why = manual.map((site) => `${site.path}:${String(site.line)}: ${site.why}`).join('; ');
     const diff = unifiedDiff(path, source, text);
@@ -112,6 +128,8 @@ export const codemod: Codemod = {
       results.push(await migrateLines(app, path, workflowLine));
     for (const path of await pathsOf(app, MANIFESTS))
       results.push(await migrateManifest(app, path));
+    for (const path of await pathsOf(app, WORKSPACE_MANIFESTS))
+      results.push(await migrateManifest(app, path, { floor: false }));
     return mergeResults(results);
   },
 };

@@ -142,8 +142,8 @@ jobs:
           PARTS: '9'
           DATABASE_SERVICES: postgres
           DATABASE_URLS: TEST_DATABASE_URL
-          ALL_SERVICES: postgres postgres-standby postgres-tls pooler redis nats s3
-          ALL_URLS: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL
+          ALL_SERVICES: postgres postgres-standby postgres-tls pooler redis nats s3 mailpit
+          ALL_URLS: TEST_DATABASE_URL|TEST_STANDBY_URL|TEST_POOLER_URL|TEST_REPLICATION_URL|TEST_TLS_REPLICATION_URL|TEST_TLS_ROOT_CERT|TEST_REDIS_URL|TEST_NATS_URL|TEST_S3_URL|TEST_SMTP_URL
         run: |
           set -euo pipefail
           bun run x -- verify plan --parts "$PARTS" --json > "$RUNNER_TEMP/plan.json"
