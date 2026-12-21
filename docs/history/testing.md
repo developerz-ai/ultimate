@@ -174,7 +174,12 @@ ordinary one there is — loads the page, hits the server and answers a later `R
 the new document, and the navigate frame **never comes back at all**. A driver that awaited the
 reply waited out its full deadline on every first navigation. So `cdpConnect().once()` registers a
 `Page.loadEventFired` waiter BEFORE the send, and the reply is raced against it — still read, but
-only for `errorText`, which is the one place a refused navigation is named.
+for `errorText`, which is the one place a refused navigation is named, and for `loaderId`, which
+tells a new document (it has one) from a fragment jump inside the page on screen (none). A reply
+that names a new document is then awaited on that same waiter before `settle()`, and so is a reply
+that never came back at all: a dropped frame cannot say which it was, and the swap that drops it is
+the navigation that does fire a load. Only a fragment jump returns at once, because it fires no load
+event.
 
 **A CDP call is deadlined and a close settles every call in flight.** Without that, a suite whose
 browser died waits out one full deadline per call and reports a timeout, where the true fault is a
@@ -215,7 +220,9 @@ the event's `sessionId` (`CdpEventListener`), so a subscriber owning one page ig
 
 **The load EVENT is the completion signal, never `Page.navigate`'s reply** — Chrome drops the reply
 when a navigation swaps the render process. The waiter goes up before the send; the reply is read
-only for `errorText`.
+for `errorText` and for `loaderId` — a reply naming a new document (it has a `loaderId`) is awaited
+on the waiter already up, a reply that never arrived is awaited too (a dropped frame is no evidence
+of a fragment jump), and only one with no `loaderId` is a fragment jump and returns at once.
 
 **Every call is deadlined, and a close settles every call in flight.** Four codes, four repairs:
 `X_CDP_BROWSER_MISSING` (install one), `X_CDP_LAUNCH_FAILED` (read its stderr, in the cause),

@@ -329,20 +329,45 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         sessionId,
         options.loadTimeoutMs,
       );
-      // A dropped reply is expected, so its rejection is answered rather than thrown: what the
-      // reply is still worth reading for is `errorText`, which is the ONLY place a refused
-      // navigation is named — an unreachable host loads no page and fires no load event.
+      // A dropped reply is expected, so its rejection is answered rather than thrown. What the
+      // reply is worth reading for is `errorText`, which is the ONLY place a refused navigation is
+      // named (an unreachable host loads no page and fires no load event), and `loaderId`, which
+      // tells a new document (it has one, and fires the load event) from a fragment jump inside the
+      // page on screen (which has neither).
+      //
+      // A reply that never ARRIVED is neither of those, and must not be read as one: the ordinary
+      // navigation this waiter exists for is the render-process swap, which drops the navigate
+      // frame and loads the page anyway. Taking the absent reply for "no `loaderId`, so a fragment
+      // jump" returned on the page being left (the very bug this waits out) on the case measured
+      // first.
+      type NavigateReply = {
+        readonly kind: 'new-document' | 'fragment' | 'dropped';
+        readonly failed: string | undefined;
+      };
       const answered = send('Page.navigate', { url }, sessionId).then(
-        (answer) => {
+        (answer): NavigateReply => {
           const failed = answer.result?.['errorText'];
-          return typeof failed === 'string' && failed !== '' ? failed : undefined;
+          const loader = answer.result?.['loaderId'];
+          return {
+            kind: typeof loader === 'string' && loader !== '' ? 'new-document' : 'fragment',
+            failed: typeof failed === 'string' && failed !== '' ? failed : undefined,
+          };
         },
-        () => undefined,
+        (): NavigateReply => ({ kind: 'dropped', failed: undefined }),
       );
-      const failed = await Promise.race([loaded.then(() => undefined), answered]);
-      if (failed !== undefined) {
-        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: failed });
+      // `undefined` when the load event won the race: the document is already there, and the
+      // waiter is already answered.
+      const reply = await Promise.race([loaded.then(() => undefined), answered]);
+      if (reply !== undefined && reply.failed !== undefined) {
+        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: reply.failed });
       }
+      // The reply lands BEFORE the new document commits — measured: a `Runtime.evaluate` sent on
+      // its heels answers the OLD document with `readyState: complete`, and the frame commits
+      // 8-20 ms later. Returning on the reply alone let the waits after `goto` pass on the page
+      // being left, and a hover then belonged to the wrong document. The waiter is already up, so a
+      // new document is waited for — and so is a dropped reply, which cannot say which it is; a
+      // fragment jump is the one that fires no load event, so only it returns at once.
+      if (reply?.kind !== 'fragment') await loaded;
       current = url;
       await settle();
       return undefined;
