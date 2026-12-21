@@ -4,101 +4,101 @@
   "concurrency": 16,
   "box": {
     "os": "linux-x64",
-    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
     "cores": 4,
     "memoryGb": 16,
-    "bun": "1.4.4",
+    "bun": "1.5.0",
     "runner": "ubuntu26"
   },
-  "coldStartMs": 1477,
-  "rssMb": 642,
+  "coldStartMs": 2251,
+  "rssMb": 589,
   "spread": {
     "rps": {
-      "min": 1281.71,
-      "median": 1323.71,
+      "min": 910.13,
+      "median": 956.94,
       "n": 5
     },
     "p50Ms": {
-      "min": 10.48,
-      "median": 10.75,
+      "min": 15.34,
+      "median": 15.46,
       "n": 5
     },
     "p99Ms": {
-      "min": 25.22,
-      "median": 26.08,
+      "min": 34.26,
+      "median": 35.14,
       "n": 5
     }
   },
   "runs": [
     {
-      "requests": 38464,
-      "ok": 38464,
+      "requests": 27322,
+      "ok": 27322,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 38464
+        "200": 27322
       },
-      "durationMs": 30010,
-      "rps": 1281.71,
-      "p50Ms": 11.17,
-      "p99Ms": 27.29,
-      "bytes": 159202496
+      "durationMs": 30020.04,
+      "rps": 910.13,
+      "p50Ms": 15.85,
+      "p99Ms": 40.31,
+      "bytes": 113085758
     },
     {
-      "requests": 40014,
-      "ok": 40014,
+      "requests": 28729,
+      "ok": 28729,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 40014
+        "200": 28729
       },
-      "durationMs": 30009.44,
-      "rps": 1333.38,
-      "p50Ms": 10.75,
-      "p99Ms": 25.22,
-      "bytes": 165617946
+      "durationMs": 30021.62,
+      "rps": 956.94,
+      "p50Ms": 15.46,
+      "p99Ms": 35.14,
+      "bytes": 118909331
     },
     {
-      "requests": 39500,
-      "ok": 39500,
+      "requests": 29173,
+      "ok": 29173,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 39500
+        "200": 29173
       },
-      "durationMs": 30009.84,
-      "rps": 1316.24,
-      "p50Ms": 10.75,
-      "p99Ms": 26.42,
-      "bytes": 163490500
+      "durationMs": 30014.61,
+      "rps": 971.96,
+      "p50Ms": 15.34,
+      "p99Ms": 34.26,
+      "bytes": 120747047
     },
     {
-      "requests": 40397,
-      "ok": 40397,
+      "requests": 28978,
+      "ok": 28978,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 40397
+        "200": 28978
       },
-      "durationMs": 30009.61,
-      "rps": 1346.14,
-      "p50Ms": 10.56,
-      "p99Ms": 25.45,
-      "bytes": 167203183
+      "durationMs": 30015.02,
+      "rps": 965.45,
+      "p50Ms": 15.36,
+      "p99Ms": 34.65,
+      "bytes": 119939942
     },
     {
-      "requests": 39726,
-      "ok": 39726,
+      "requests": 28725,
+      "ok": 28725,
       "non2xx": 0,
       "errors": 0,
       "statuses": {
-        "200": 39726
+        "200": 28725
       },
-      "durationMs": 30011.17,
-      "rps": 1323.71,
-      "p50Ms": 10.48,
-      "p99Ms": 26.08,
-      "bytes": 164425914
+      "durationMs": 30017.84,
+      "rps": 956.93,
+      "p50Ms": 15.58,
+      "p99Ms": 35.15,
+      "bytes": 118892775
     }
   ]
 }
