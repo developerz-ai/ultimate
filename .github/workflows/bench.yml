@@ -43,6 +43,22 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
 
+      # A schedule can fire minutes after a publish (GitHub ran the Monday cron 7.5 h late, at
+      # 2026-12-21T12:20Z, right after 33.1.3): `bun x create-ultimate@latest` then pins an `@ultimat3/cli`
+      # the registry's install metadata does not list yet, and five failed scaffolds were published as
+      # the figure. Wait, bounded, until the version resolves the way Bun's installer reads it.
+      - name: wait until the latest release resolves on the registry
+        run: |
+          v="$(curl -sf https://registry.npmjs.org/create-ultimate/latest | jq -r .version)"
+          for _ in $(seq 1 30); do
+            curl -sfH 'Accept: application/vnd.npm.install-v1+json' \
+              https://registry.npmjs.org/@ultimat3/cli | jq -e --arg v "$v" '.versions[$v]' >/dev/null \
+              && { echo "@ultimat3/cli@$v resolves"; exit 0; }
+            sleep 20
+          done
+          echo "::error title=Release not resolvable::@ultimat3/cli@$v is not in the registry's install metadata after 10 min. fix: gh workflow run bench.yml --ref main   # once npm serves it"
+          exit 1
+
       - name: first hour, five clean runs of the published create-ultimate
         run: bun run scripts/bench/first-hour.ts --runs 5 --out scripts/bench/results/first-hour.json
 
