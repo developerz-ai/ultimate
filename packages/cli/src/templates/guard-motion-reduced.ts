@@ -233,14 +233,17 @@ export function keyframeMotion(files: readonly StyleFile[]): ReadonlyMap<string,
   return moves;
 }
 
-/** Every call — \`tokens.duration('fast')\`, \`cubic-bezier(…)\`, \`var(--x)\` — removed from a value. */
-/** Every call (\`tokens.easing('in-out')\`, \`calc(…)\`) blanked to as many spaces: offsets hold. */
+/**
+ * Every call (\`tokens.easing('in-out')\`, \`calc(…)\`) blanked to as many spaces, so offsets hold.
+ * Innermost first, until none is left: nesting has no fixed depth.
+ */
 const withoutCalls = (value: string): string => {
   let out = value;
-  for (let pass = 0; pass < 4; pass += 1) {
-    out = out.replaceAll(/[\\w.-]*\\([^()]*\\)/g, (call) => ' '.repeat(call.length));
+  for (;;) {
+    const next = out.replaceAll(/[\\w.-]*\\([^()]*\\)/g, (call) => ' '.repeat(call.length));
+    if (next === out) return out;
+    out = next;
   }
-  return out;
 };
 
 const IDENTIFIER = /^-?[a-z_][\\w-]*$/i;

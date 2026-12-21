@@ -62,7 +62,8 @@ describe('SCSS <-> TS token parity', () => {
     const source = await scss('_colors.scss');
     const role = source.slice(source.indexOf('@function role('));
     const body = role.slice(0, role.indexOf('\n}\n'));
-    expect(body).toContain('/ $alpha)');
+    // Both returns — the alias branch and the plain one — carry the caller's alpha.
+    expect(body.match(/@return rgb\(.*\/ \$alpha\);/g)).toHaveLength(2);
     expect(body).not.toContain('#{$alpha}');
   });
 

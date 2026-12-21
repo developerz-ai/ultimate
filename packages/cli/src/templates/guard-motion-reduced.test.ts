@@ -81,6 +81,32 @@ describe('unit · shipped guard · motion-reduced', () => {
     expect(report.warnings).toEqual([]);
   });
 
+  test('calls nested past any fixed depth are masked whole', async () => {
+    const report = await shippedGuardReport('motion-reduced', {
+      [SHEET]: [
+        '@keyframes pulse { 50% { opacity: 0.35; } }',
+        ".dot { animation: pulse 1s pick('in-out', calc(min(max(clamp(0, 1, 2), 1), 2))); }",
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings).toEqual([]);
+  });
+
+  test('a quoted name after a masked call is still read at its own offset', async () => {
+    const report = await shippedGuardReport('motion-reduced', {
+      [SHEET]: [
+        '@keyframes pulse { 50% { opacity: 0.35; } }',
+        '@keyframes spin { to { transform: rotate(1turn); } }',
+        `.calm { animation: tokens.duration('slower') "pulse"; }`,
+        `.busy { animation: tokens.duration('slower') "spin"; }`,
+        '',
+      ].join('\n'),
+    });
+    expect(report.warnings.map((finding) => [finding.at, finding.cause])).toEqual([
+      [`${SHEET}:4`, expect.stringContaining('plays @keyframes spin')],
+    ]);
+  });
+
   test('an or condition is not understood, so its block is not aware', async () => {
     const report = await shippedGuardReport('motion-reduced', {
       [SHEET]: [
