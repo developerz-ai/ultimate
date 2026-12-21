@@ -33,7 +33,7 @@ const MARKER = 'SECOND_SOLID_COPY';
 /** The app's own copy: a controlled literal that survives any bundler, unlike a library symbol. */
 const APP_MARKER = 'APP_SOLID_COPY';
 
-/** A `solid-js` that is not solid-js: a marker is all the assertion needs. */
+/** A `solid-js` that is not solid-js: a signal tuple whose accessor answers its marker. */
 const FAKE_SOLID_MANIFEST = JSON.stringify({
   name: 'solid-js',
   type: 'module',
@@ -50,10 +50,10 @@ const FAKE_SOLID_MANIFEST = JSON.stringify({
  * raw, so escape all three before splicing the value into the fake module's source text.
  */
 const fakeSolidSource = (marker: string): string =>
-  `export const createSignal = () => ${JSON.stringify(marker)
+  `export const createSignal = () => [() => ${JSON.stringify(marker)
     .replaceAll('<', '\\u003c')
     .replaceAll('\u2028', '\\u2028')
-    .replaceAll('\u2029', '\\u2029')};\n`;
+    .replaceAll('\u2029', '\\u2029')}, () => undefined];\n`;
 
 async function writeFixture(): Promise<void> {
   await rm(ROOT, { recursive: true, force: true });
@@ -72,7 +72,7 @@ async function writeFixture(): Promise<void> {
   // once the JSX transform has run on it.
   await Bun.write(
     join(DEP, 'helper.ts'),
-    "import { createSignal } from 'solid-js';\nexport const helper = (): unknown => createSignal(0);\n",
+    "import { createSignal } from 'solid-js';\nexport const helper = (): unknown => createSignal(0)[0]();\n",
   );
   await Bun.write(join(DEP, 'node_modules', 'solid-js', 'package.json'), FAKE_SOLID_MANIFEST);
   await Bun.write(join(DEP, 'node_modules', 'solid-js', 'index.js'), fakeSolidSource(MARKER));

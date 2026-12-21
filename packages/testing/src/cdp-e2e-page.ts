@@ -13,6 +13,7 @@ import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { tabEmulation } from './cdp-e2e-emulation';
+import { DROPPED_REPLY, frameLoaderOf, navigateReply } from './cdp-e2e-navigate';
 import { keyEvents } from './cdp-key-press';
 import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
@@ -329,41 +330,35 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         sessionId,
         options.loadTimeoutMs,
       );
-      // A dropped reply is expected, so its rejection is answered rather than thrown. What the
-      // reply is worth reading for is `errorText`, which is the ONLY place a refused navigation is
-      // named (an unreachable host loads no page and fires no load event), and `loaderId`, which
-      // tells a new document (it has one, and fires the load event) from a fragment jump inside the
-      // page on screen (which has neither).
-      // A reply that never ARRIVED is neither: the render-process swap drops the frame and loads
-      // the page anyway (`docs/history/testing.md`), so it is never read as a fragment jump.
-      type NavigateReply = {
-        readonly kind: 'new-document' | 'fragment' | 'dropped';
-        readonly failed: string | undefined;
-      };
+      // `cdp-e2e-navigate.ts`: what the reply is read for, and why a dropped one is no fragment.
       const answered = send('Page.navigate', { url }, sessionId).then(
-        (answer): NavigateReply => {
-          const failed = answer.result?.['errorText'];
-          const loader = answer.result?.['loaderId'];
-          return {
-            kind: typeof loader === 'string' && loader !== '' ? 'new-document' : 'fragment',
-            failed: typeof failed === 'string' && failed !== '' ? failed : undefined,
-          };
-        },
-        (): NavigateReply => ({ kind: 'dropped', failed: undefined }),
+        navigateReply,
+        () => DROPPED_REPLY,
       );
-      // `undefined` when the load event won the race: the document is already there, and the
-      // waiter is already answered.
-      const reply = await Promise.race([loaded.then(() => undefined), answered]);
-      if (reply !== undefined && reply.failed !== undefined) {
-        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: reply.failed });
+      // `undefined` when the waiter answered first. A refusal is thrown at once: it loads nothing.
+      const raced = await Promise.race([loaded.then(() => undefined), answered]);
+      if (raced?.failed !== undefined) {
+        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: raced.failed });
       }
-      // The reply lands BEFORE the new document commits — measured: a `Runtime.evaluate` sent on
-      // its heels answers the OLD document with `readyState: complete`, and the frame commits
-      // 8-20 ms later. Returning on the reply alone let the waits after `goto` pass on the page
-      // being left, and a hover then belonged to the wrong document. The waiter is already up, so a
-      // new document is waited for — and so is a dropped reply, which cannot say which it is; a
-      // fragment jump is the one that fires no load event, so only it returns at once.
-      if (reply?.kind !== 'fragment') await loaded;
+      // The reply lands BEFORE the new document commits (measured: 8-20 ms), so returning on it
+      // read the page being left. A new document and a dropped reply wait for the load; only a
+      // fragment jump, which fires none, returns at once.
+      if (raced?.kind !== 'fragment' && !(await loaded)) {
+        // No load inside the budget: the reply is the one witness left, so it is waited out too.
+        // A refusal is thrown; a named document the frame never committed is a timeout, since
+        // settling would pass on the page being left; a committed one is a slow page (`settle()`).
+        const reply = raced ?? (await answered);
+        if (reply.failed !== undefined) {
+          throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: reply.failed });
+        }
+        const frame = frameLoaderOf(await send('Page.getFrameTree', {}, sessionId));
+        if (reply.loader !== undefined && frame !== reply.loader) {
+          throw new CdpTimeoutError({
+            method: `Page.navigate to ${url}`,
+            timeoutMs: options.loadTimeoutMs,
+          });
+        }
+      }
       current = url;
       await settle();
       return undefined;

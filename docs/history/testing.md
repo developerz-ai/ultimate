@@ -178,8 +178,12 @@ for `errorText`, which is the one place a refused navigation is named, and for `
 tells a new document (it has one) from a fragment jump inside the page on screen (none). A reply
 that names a new document is then awaited on that same waiter before `settle()`, and so is a reply
 that never came back at all: a dropped frame cannot say which it was, and the swap that drops it is
-the navigation that does fire a load. Only a fragment jump returns at once, because it fires no load
-event.
+the navigation that does fire a load. Only a fragment jump skips that waiter, because it fires no
+load event; it still runs `settle()`, which waits on a document that is itself still loading. No load
+inside the budget is a slow page, the app's business, once the frame holds the document the reply
+named (`Page.getFrameTree`'s `loaderId`); a frame still on the old one is `X_CDP_TIMEOUT`, since
+settling there would pass on the page being left. A reply still out when the waiter gives up is
+waited out too, and its `errorText` thrown.
 
 **A CDP call is deadlined and a close settles every call in flight.** Without that, a suite whose
 browser died waits out one full deadline per call and reports a timeout, where the true fault is a
@@ -222,7 +226,8 @@ the event's `sessionId` (`CdpEventListener`), so a subscriber owning one page ig
 when a navigation swaps the render process. The waiter goes up before the send; the reply is read
 for `errorText` and for `loaderId` — a reply naming a new document (it has a `loaderId`) is awaited
 on the waiter already up, a reply that never arrived is awaited too (a dropped frame is no evidence
-of a fragment jump), and only one with no `loaderId` is a fragment jump and returns at once.
+of a fragment jump), and only one with no `loaderId` is a fragment jump: it skips the waiter and
+still runs `settle()`. No load in the budget with the named document uncommitted is `X_CDP_TIMEOUT`.
 
 **Every call is deadlined, and a close settles every call in flight.** Four codes, four repairs:
 `X_CDP_BROWSER_MISSING` (install one), `X_CDP_LAUNCH_FAILED` (read its stderr, in the cause),

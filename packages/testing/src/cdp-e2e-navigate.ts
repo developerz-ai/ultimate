@@ -1,0 +1,31 @@
+// What a tab's `goto` reads off CDP: the `Page.navigate` reply, and the main frame's loader.
+// A dropped reply is expected, so it is answered rather than thrown. The reply is worth reading for
+// `errorText` (the ONLY place a refused navigation is named) and for `loaderId`, which tells a new
+// document (it has one, and fires the load event) from a fragment jump inside the page on screen.
+
+import type { CdpResult } from '@ultimat3/scraping/cdp';
+
+/** A reply that never ARRIVED is neither kind: a render-process swap drops it and loads anyway. */
+export interface NavigateReply {
+  readonly kind: 'new-document' | 'fragment' | 'dropped';
+  readonly failed: string | undefined;
+  /** The new document's loader, when the reply named one. */
+  readonly loader?: string;
+}
+
+export const DROPPED_REPLY: NavigateReply = { kind: 'dropped', failed: undefined };
+
+export function navigateReply(answer: CdpResult): NavigateReply {
+  const failed = answer.result?.['errorText'];
+  const loader = answer.result?.['loaderId'];
+  const failedText = typeof failed === 'string' && failed !== '' ? failed : undefined;
+  return typeof loader === 'string' && loader !== ''
+    ? { kind: 'new-document', failed: failedText, loader }
+    : { kind: 'fragment', failed: failedText };
+}
+
+/** `Page.getFrameTree`'s answer → the loader of the document the main frame holds now. */
+export function frameLoaderOf(tree: CdpResult): unknown {
+  const root = tree.result?.['frameTree'];
+  return (root as { frame?: { loaderId?: unknown } } | undefined)?.frame?.loaderId;
+}

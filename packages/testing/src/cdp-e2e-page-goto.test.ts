@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { CdpConnection, CdpResult } from '@ultimat3/scraping/cdp';
-import { CdpCallFailedError } from '@ultimat3/scraping/cdp';
+import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
 import { cdpE2eTab } from './cdp-e2e-page';
 
 interface Call {
@@ -36,13 +36,26 @@ const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resol
  */
 const fakeConnection = (
   reply: Record<string, unknown>,
-  options: { readonly dropReply?: boolean } = {},
+  options: {
+    readonly dropReply?: boolean;
+    /** The reply is held until the test answers it: `navigate.resolve(...)`, or never. */
+    readonly holdReply?: boolean;
+    /** What `Page.getFrameTree` says the main frame holds. */
+    readonly frameLoader?: string;
+  } = {},
 ) => {
   const calls: Call[] = [];
   const load = deferred<boolean>();
+  const navigate = deferred<CdpResult>();
   const connection: CdpConnection = {
     send(method, params = {}): Promise<CdpResult> {
       calls.push({ method, params });
+      if (method === 'Page.getFrameTree') {
+        return Promise.resolve({
+          result: { frameTree: { frame: { loaderId: options.frameLoader } } },
+        });
+      }
+      if (options.holdReply === true && method === 'Page.navigate') return navigate.promise;
       if (options.dropReply === true && method === 'Page.navigate') {
         return Promise.reject(
           new CdpCallFailedError({
@@ -57,7 +70,7 @@ const fakeConnection = (
     on: () => () => undefined,
     close: () => undefined,
   };
-  return { connection, calls, load };
+  return { connection, calls, load, navigate };
 };
 
 const tabOn = (connection: CdpConnection) =>
@@ -120,5 +133,65 @@ describe('cdpE2eTab · goto waits for the document the reply named', () => {
     load.resolve(true);
     await going;
     expect(returned).toBe(true);
+  });
+
+  test('a reply still pending when the load fires does not hold goto', async () => {
+    // A rejection answers at once, so it cannot tell "raced" from "awaited the reply first":
+    // only a reply that is still out when the load fires can.
+    const { connection, load } = fakeConnection({}, { holdReply: true });
+    const page = tabOn(connection);
+
+    let returned = false;
+    const going = page.goto('http://app.test/next').then(() => {
+      returned = true;
+    });
+    load.resolve(true);
+    await going;
+    expect(returned).toBe(true);
+  });
+});
+
+describe('cdpE2eTab · goto when no load fires inside the budget', () => {
+  test('the named document never committed: X_CDP_TIMEOUT, never a pass on the old page', async () => {
+    const { connection, load } = fakeConnection(
+      { loaderId: 'loader-2' },
+      { frameLoader: 'loader-1' },
+    );
+    const going = tabOn(connection).goto('http://app.test/next');
+    load.resolve(false);
+
+    expect(
+      await going.then(
+        () => 'returned',
+        (error: unknown) => error,
+      ),
+    ).toBeInstanceOf(CdpTimeoutError);
+  });
+
+  test('the named document committed and is only slow: goto settles, as for any slow page', async () => {
+    const { connection, calls, load } = fakeConnection(
+      { loaderId: 'loader-2' },
+      { frameLoader: 'loader-2' },
+    );
+    const going = tabOn(connection).goto('http://app.test/next');
+    load.resolve(false);
+
+    await going;
+    expect(calls.map((call) => call.method)).toContain('Runtime.evaluate');
+  });
+
+  test('the waiter gave up before the reply came: the reply is still read, its refusal thrown', async () => {
+    const { connection, load, navigate } = fakeConnection({}, { holdReply: true });
+    const going = tabOn(connection).goto('http://unreachable.test/');
+    load.resolve(false);
+    await settled();
+    navigate.resolve({ result: { errorText: 'net::ERR_NAME_NOT_RESOLVED' } });
+
+    const thrown = await going.then(
+      () => 'returned',
+      (error: unknown) => error,
+    );
+    expect(thrown).toBeInstanceOf(CdpCallFailedError);
+    expect((thrown as CdpCallFailedError).cause).toContain('ERR_NAME_NOT_RESOLVED');
   });
 });
