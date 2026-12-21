@@ -28,13 +28,7 @@ import { applyAgentsLink, planAgentsLink } from './upgrade-agents-link';
 import { readBreakingPlan, withPlan } from './upgrade-breaking-plan-read';
 import type { BunEdit, BunManual } from './upgrade-bun-floor';
 import { editBunSites, floorOf, isBunSite } from './upgrade-bun-floor';
-import {
-  inheritedSites,
-  isInherited,
-  isOutsideApp,
-  linkedOutside,
-  resolvesOutside,
-} from './upgrade-bun-inherited';
+import { inheritedSites, isInherited, isOutsideApp, linkedOutside } from './upgrade-bun-inherited';
 import { settledManual } from './upgrade-bun-settled';
 import { requireCleanTree } from './upgrade-clean-tree';
 import { repoScripts, runHopGate, runRepoScripts } from './upgrade-gate';
@@ -98,15 +92,17 @@ async function planWrites(input: {
     if (outside && !isInherited(shown, path)) continue;
     // Tracked and absent is a sparse checkout: a site this tree does not hold is not this run's.
     if (!files.has(absolute) && !(await Bun.file(absolute).exists())) continue;
-    // Resolved BEFORE any read: a tracked link out of the checkout may name a private file, and its
-    // matching line would be copied into the report. Listed by its path alone, never opened.
-    if (await resolvesOutside(realTop, absolute)) {
+    // Resolved ONCE, before any read: a tracked link out of the checkout may name a private file,
+    // whose matching line would be copied into the report — listed by its path alone, never opened.
+    // The checked target is what is read, so a link retargeted after the check is never followed.
+    const real = await realpath(absolute);
+    if (isOutsideApp(posixRelative(realTop, real))) {
       manual.push(linkedOutside(shown));
       continue;
     }
-    const source = files.get(absolute) ?? (await Bun.file(absolute).text());
+    const source = files.get(absolute) ?? (await Bun.file(real).text());
     // A symlink under the root whose target is not: written through, it moved the shared pin.
-    if (outside || (await resolvesOutside(realRoot, absolute))) {
+    if (outside || isOutsideApp(posixRelative(realRoot, real))) {
       manual.push(...inheritedSites(shown, source, floor));
       continue;
     }
