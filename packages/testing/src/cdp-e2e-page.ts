@@ -459,7 +459,16 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
     },
     async close(): Promise<void> {
       consoleCapture.stop();
-      await send('Target.closeTarget', { targetId: options.targetId });
+      // A browser that died on its own has already abandoned every call; closing the tab is still
+      // cleanup, not a second failure. The primary fault stays the test's own timeout.
+      try {
+        await send('Target.closeTarget', { targetId: options.targetId });
+      } catch (error) {
+        // Only the dead-connection refusal is cleanup. Any other browser refusal is a real fault.
+        if (!(error instanceof CdpCallFailedError) || !error.cause.includes('already closed')) {
+          throw error;
+        }
+      }
       options.audit?.closed();
     },
   };
