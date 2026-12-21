@@ -334,12 +334,8 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
       // named (an unreachable host loads no page and fires no load event), and `loaderId`, which
       // tells a new document (it has one, and fires the load event) from a fragment jump inside the
       // page on screen (which has neither).
-      //
-      // A reply that never ARRIVED is neither of those, and must not be read as one: the ordinary
-      // navigation this waiter exists for is the render-process swap, which drops the navigate
-      // frame and loads the page anyway. Taking the absent reply for "no `loaderId`, so a fragment
-      // jump" returned on the page being left (the very bug this waits out) on the case measured
-      // first.
+      // A reply that never ARRIVED is neither: the render-process swap drops the frame and loads
+      // the page anyway (`docs/history/testing.md`), so it is never read as a fragment jump.
       type NavigateReply = {
         readonly kind: 'new-document' | 'fragment' | 'dropped';
         readonly failed: string | undefined;
