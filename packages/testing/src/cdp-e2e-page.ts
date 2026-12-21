@@ -13,7 +13,7 @@ import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
 import { tabEmulation } from './cdp-e2e-emulation';
-import { droppedReply, frameLoaderOf, navigateReply } from './cdp-e2e-navigate';
+import { committedSince, droppedReply, frameLoaderOf, navigateReply } from './cdp-e2e-navigate';
 import { keyEvents } from './cdp-key-press';
 import { pointerClickOn } from './cdp-pointer-click';
 import { registerTabPort } from './cdp-ports';
@@ -352,10 +352,7 @@ export function cdpE2eTab(options: CdpE2eTabOptions): E2eTab {
         if (reply.failed !== undefined) {
           throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: reply.failed });
         }
-        const now = await frame();
-        const committed =
-          reply.loader !== undefined ? now === reply.loader : now !== (await before);
-        if (!committed) {
+        if (!committedSince(reply, await before, await frame())) {
           throw (
             reply.error ??
             new CdpTimeoutError({

@@ -35,3 +35,14 @@ export function frameLoaderOf(tree: CdpResult): unknown {
   const root = tree.result?.['frameTree'];
   return (root as { frame?: { loaderId?: unknown } } | undefined)?.frame?.loaderId;
 }
+
+/**
+ * Whether the navigation COMMITTED, judged after a budget with no load: the frame holds the loader
+ * the reply named, or (a reply that named none) a loader other than the one read before the send.
+ * A frame read that failed is no loader, and no proof: both sides must be real ids to differ.
+ */
+export function committedSince(reply: NavigateReply, before: unknown, now: unknown): boolean {
+  if (typeof now !== 'string' || now === '') return false;
+  if (reply.loader !== undefined) return now === reply.loader;
+  return typeof before === 'string' && before !== '' && now !== before;
+}
