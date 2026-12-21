@@ -88,8 +88,11 @@ describe('unit · a first hour measures a release the registry already serves', 
   const firstHour = steps.find((step) => step.run?.includes('scripts/bench/first-hour.ts'));
 
   test('the wait comes before the first hour and hands it the version it checked', () => {
-    expect(registry).toBeDefined();
-    expect(steps.indexOf(registry as Step)).toBeLessThan(steps.indexOf(firstHour as Step));
+    const waitAt = steps.indexOf(registry as Step);
+    const firstHourAt = steps.indexOf(firstHour as Step);
+    expect(waitAt).toBeGreaterThanOrEqual(0);
+    expect(firstHourAt).toBeGreaterThanOrEqual(0);
+    expect(waitAt).toBeLessThan(firstHourAt);
     expect(registry?.run).toContain('application/vnd.npm.install-v1+json');
     expect(registry?.run).toContain('>> "$GITHUB_OUTPUT"');
     expect(firstHour?.env?.['VERSION']).toBe(`\${{ steps.registry.outputs.version }}`);
