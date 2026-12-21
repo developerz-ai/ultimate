@@ -14,9 +14,9 @@ import { isRuntimeChunk } from './island-runtime';
 import type { VendorChunk, Vendors } from './island-vendor';
 import { loadingVendor, vendorBuilder, vendorShared } from './island-vendor';
 import {
-  VENDOR_PACKAGES,
+  holdsVendorSpecifier,
+  swapVendorSpecifiers,
   vendorNeedsOf,
-  vendorPlaceholder,
   vendorPlaceholderPlugin,
 } from './island-vendor-imports';
 
@@ -25,17 +25,8 @@ export interface VendorGroup {
   readonly shared: readonly SharedChunk[];
 }
 
-/** `code` with every quoted placeholder swapped for the vendor's relative name. */
-function swapped(code: string, vendor: VendorChunk): string {
-  let out = code;
-  for (const pkg of VENDOR_PACKAGES) {
-    out = out.split(JSON.stringify(vendorPlaceholder(pkg))).join(JSON.stringify(vendor.specifier));
-  }
-  return out;
-}
-
-const holdsPlaceholder = (code: string): boolean =>
-  VENDOR_PACKAGES.some((pkg) => code.includes(JSON.stringify(vendorPlaceholder(pkg))));
+const swapped = (code: string, vendor: VendorChunk): string =>
+  swapVendorSpecifiers(code, (pkg) => vendor.specifierOf(pkg));
 
 /** One group with the vendor swapped in, every output renamed by its new bytes. */
 function relinkGroup(group: VendorGroup, vendor: VendorChunk): VendorGroup {
@@ -43,7 +34,7 @@ function relinkGroup(group: VendorGroup, vendor: VendorChunk): VendorGroup {
     group.shared.filter((one) => isRuntimeChunk(one.url)),
     group.shared.filter((one) => !isRuntimeChunk(one.url)),
   ];
-  if (![...group.chunks, ...own].some((one) => holdsPlaceholder(one.code))) return group;
+  if (![...group.chunks, ...own].some((one) => holdsVendorSpecifier(one.code))) return group;
   const outputs: BuiltOutput[] = [
     ...own.map((one) => ({ path: posix.basename(one.url), code: swapped(one.code, vendor) })),
     ...group.chunks.map((one) => ({

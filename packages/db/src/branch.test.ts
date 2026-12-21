@@ -102,11 +102,14 @@ describe('listBranches', () => {
 describe('reapBranches', () => {
   test('omitting `now` still measures age against the current time, not the epoch', async () => {
     await database('stale', marker('postgres', staleIso()));
+    // Younger than the cutoff: a reaper that ignored `maxAgeMs` would drop every branch it owns.
+    await database('fresh', marker('postgres', new Date().toISOString()));
 
-    // maxAgeMs is well under the 10s the branch claims to be, so a `now` default that silently
-    // fell back to something other than "now" (e.g. the epoch) would drop nothing.
-    expect(await reapBranches({ client, maxAgeMs: 1_000 })).toEqual(['stale']);
-    expect(await databases()).toEqual([]);
+    // maxAgeMs is well under the 10s the stale branch claims to be, so a `now` default that
+    // silently fell back to something other than "now" (e.g. the epoch) would drop nothing; and
+    // well over the time `fresh` takes to reach the reap, on a loaded machine too.
+    expect(await reapBranches({ client, maxAgeMs: 5_000 })).toEqual(['stale']);
+    expect(await databases()).toEqual(['fresh']);
   });
 
   /**

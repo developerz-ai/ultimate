@@ -10,69 +10,27 @@
 import { expect } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { smtpMailDriver } from '@ultimat3/mail';
+// A test-only fixture core does not export: one minter for every TLS test, not a copy per package.
+import { selfSignedCert } from '../../core/src/tls-cert-fixture';
 import { conformanceMail, MAIL_DRIVER_CHECKS } from './mail-driver-conformance';
 import { FIXTURE_FROM } from './mail-driver-conformance-fixture';
+import { presentedCertificate } from './mail-driver-conformance-smtp-fixture';
 import { liveTest } from './test-types';
 
 const OPTIONS = { needs: ['smtp'], timeoutMs: 30_000 } as const;
 
 const urlOf = (): string => Bun.env['TEST_SMTP_URL'] ?? '';
 
-const decoder = new TextDecoder();
-
-/**
- * The certificate the server presents after STARTTLS, as PEM — read with verification OFF, once,
- * so the driver's own handshake can then trust exactly it and nothing else. Mailpit mints a fresh
- * self-signed one per start (`sans:`), so there is no file on the host to read it from.
- */
-async function presentedCertificate(url: string): Promise<string> {
-  const { hostname, port } = new URL(url);
-  const done = Promise.withResolvers<Uint8Array>();
-  let said = '';
-  let stage: 'greeting' | 'ehlo' | 'starttls' | 'tls' = 'greeting';
-  const fail = (_: unknown, error: Error): void => done.reject(error);
-  await Bun.connect({
-    hostname,
-    port: Number(port),
-    socket: {
-      data(socket, chunk) {
-        said += decoder.decode(chunk);
-        // A reply is whole once a line has a space after its code: `250 ` ends a multi-line one.
-        if (!/^\d{3} [^\n]*\r\n/m.test(said)) return;
-        said = '';
-        if (stage === 'greeting') {
-          stage = 'ehlo';
-          socket.write('EHLO probe.test\r\n');
-        } else if (stage === 'ehlo') {
-          stage = 'starttls';
-          socket.write('STARTTLS\r\n');
-        } else if (stage === 'starttls') {
-          stage = 'tls';
-          socket.upgradeTLS({
-            tls: { rejectUnauthorized: false, serverName: hostname },
-            socket: {
-              handshake(tls) {
-                const raw = tls.getPeerCertificate()?.raw;
-                if (raw === undefined) done.reject(new TypeError('no peer certificate'));
-                else done.resolve(new Uint8Array(raw));
-                tls.end();
-              },
-              data: () => undefined,
-              error: fail,
-            },
-          });
-        }
-      },
-      error: fail,
-    },
-  });
-  const der = (await done.promise).toBase64();
-  return `-----BEGIN CERTIFICATE-----\n${der.match(/.{1,64}/g)?.join('\n') ?? ''}\n-----END CERTIFICATE-----\n`;
-}
+/** One probe for the whole file: the server presents the same certificate to every session. */
+let presented: Promise<string> | undefined;
+const serverCertificate = (): Promise<string> => {
+  presented ??= presentedCertificate(urlOf());
+  return presented;
+};
 
 /** The driver as an app builds it, over `Bun.connect`, trusting the server's certificate. */
 const driverFor = async (url = urlOf()) =>
-  smtpMailDriver({ url, from: FIXTURE_FROM, ca: await presentedCertificate(urlOf()) });
+  smtpMailDriver({ url, from: FIXTURE_FROM, ca: await serverCertificate() });
 
 const codeAndStage = async (send: Promise<unknown>): Promise<readonly unknown[]> => {
   try {
@@ -130,6 +88,21 @@ liveTest(
     expect(await codeAndStage(driver.send(conformanceMail()))).toEqual([
       'X_MAIL_SEND_FAILED',
       'from',
+    ]);
+  },
+  OPTIONS,
+);
+
+liveTest(
+  'the handshake is verified against the GIVEN root: an unrelated valid one is refused',
+  async () => {
+    // A well-formed root for the very name the server's certificate carries, that signed nothing
+    // the server presents: a `ca` path that accepted any certificate would send.
+    const unrelated = await selfSignedCert('localhost');
+    const driver = smtpMailDriver({ url: urlOf(), from: FIXTURE_FROM, ca: unrelated.cert });
+    expect(await codeAndStage(driver.send(conformanceMail()))).toEqual([
+      'X_MAIL_SEND_FAILED',
+      'starttls',
     ]);
   },
   OPTIONS,

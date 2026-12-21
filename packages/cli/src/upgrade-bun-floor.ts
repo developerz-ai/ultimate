@@ -6,6 +6,7 @@
 // why: Bun exposes no basename primitive.
 import { basename } from 'node:path';
 import { scaffoldDigestPatch } from './templates/bun-image';
+import { isBelow } from './upgrade-bun-order';
 import { editToolVersions } from './upgrade-bun-tool-versions';
 
 export interface BunEdit {
@@ -50,20 +51,6 @@ export const isBunSite = (path: string): boolean => {
 /** The version in an `engines.bun` range, or undefined for one that names none. */
 export const floorOf = (range: string | undefined): string | undefined =>
   range === undefined ? undefined : VERSION_TEXT.exec(range)?.[0];
-
-const numbers = (version: string): readonly number[] => version.split('.').map(Number);
-
-/** Below the floor, read at the version's own precision: `1.4` floats, so it reaches `1.4.4`. */
-const isBelow = (version: string, floor: string): boolean => {
-  const held = numbers(version);
-  const wanted = numbers(floor);
-  for (let at = 0; at < held.length; at += 1) {
-    const left = held[at] ?? 0;
-    const right = wanted[at] ?? 0;
-    if (left !== right) return left < right;
-  }
-  return false;
-};
 
 /** The floor at the version's precision, so `1.3-alpine` becomes `1.4-alpine` and still floats. */
 const atPrecision = (version: string, floor: string): string =>

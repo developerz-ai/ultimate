@@ -53,8 +53,9 @@ export const missingServices = (needs: readonly TestService[], env: Env): readon
 
 /**
  * The suffix a skipped test's name carries: each missing service and the variable it is read from,
- * then the command that starts it — or, for a service the scaffold starts no server for, the server
- * to add, since that command would leave the test skipped. `undefined` when nothing is missing.
+ * then the command that starts it — or, for a service the scaffold starts no server for, to start the
+ * one the stack defines and, where it defines none, to add one: that command alone would skip
+ * again. `undefined` when nothing is missing.
  */
 export function serviceSkipReason(needs: readonly TestService[], env: Env): string | undefined {
   const missing = missingServices(needs, env);
@@ -70,10 +71,11 @@ export function serviceSkipReason(needs: readonly TestService[], env: Env): stri
     const variable = TEST_SERVICE_ENV[service];
     // `missing` minus the started set is exactly the record's keys; the cast states that.
     const { server, example } = SERVER_TO_ADD[service as keyof typeof SERVER_TO_ADD];
+    // Start first: a stack that already defines the server (this repo's) needs no edit.
     reasons.push(
-      `needs ${service} (${variable}) unset: the docker/docker-compose.test.yml \`x new\` writes ` +
-        `starts no ${server} — add one (${example}, for instance) to it and set ${variable} in ` +
-        'docker/test-services.env',
+      `needs ${service} (${variable}) unset: start the ${server} docker/docker-compose.test.yml ` +
+        `defines and set ${variable} in docker/test-services.env — the stack \`x new\` writes ` +
+        `defines none: add one (${example}, for instance) first`,
     );
   }
   return reasons.join('; ');

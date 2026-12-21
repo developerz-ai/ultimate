@@ -107,9 +107,12 @@ test('a blank variable is unset, and the reason is a paste that starts the servi
 
 // `x new` writes a test stack of postgres, redis and nats. A service it starts no server for is one
 // the app adds itself, so the start command would leave the test skipped: the reason says so.
+// Start-first: a checkout whose stack already defines the server (this repo's does) is told to
+// start it, and only an `x new` stack, which defines none, is told to add one.
 const SMTP_REASON =
-  'needs smtp (TEST_SMTP_URL) unset: the docker/docker-compose.test.yml `x new` writes starts no ' +
-  'SMTP server — add one (mailpit, for instance) to it and set TEST_SMTP_URL in docker/test-services.env';
+  'needs smtp (TEST_SMTP_URL) unset: start the SMTP server docker/docker-compose.test.yml defines ' +
+  'and set TEST_SMTP_URL in docker/test-services.env — the stack `x new` writes defines none: add ' +
+  'one (mailpit, for instance) first';
 
 test('a service the scaffold starts no server for is named with what to add, never the start command', () => {
   expect(serviceSkipReason(['smtp'], {})).toBe(SMTP_REASON);

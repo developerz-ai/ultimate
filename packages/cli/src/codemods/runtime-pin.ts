@@ -27,6 +27,8 @@ const WORKFLOWS = [
   '.github/actions/**/action.yaml',
 ];
 const MANIFESTS = ['package.json', '.bun-version', '.tool-versions'];
+/** A workspace's manifest: its `@types/bun` is carried; its `engines.bun` is `x upgrade`'s to raise. */
+const WORKSPACE_MANIFESTS = ['apps/*/package.json', 'packages/*/package.json'];
 
 /** Every path the patterns match, once, in order: two globs can name one file. */
 async function pathsOf(app: CodemodApp, patterns: readonly string[]): Promise<readonly string[]> {
@@ -67,13 +69,20 @@ async function migrateLines(
 
 /**
  * `engines.bun`, `packageManager`, `.bun-version` and `.tool-versions`, raised by the one floor
- * editor `x upgrade` has; a package.json's `@types/bun` carried to the scaffold's exact pin.
+ * editor `x upgrade` has; a package.json's `@types/bun` carried to the scaffold's exact pin. A
+ * workspace manifest (`floor: false`) has only its `@types/bun` carried.
  */
-async function migrateManifest(app: CodemodApp, path: string): Promise<CodemodResult> {
+async function migrateManifest(
+  app: CodemodApp,
+  path: string,
+  options: { readonly floor: boolean } = { floor: true },
+): Promise<CodemodResult> {
   const source = await app.read(path);
   if (source === undefined) return NOTHING;
-  const floor = editBunSites(path, source, REQUIRED_BUN);
-  const types = path === 'package.json' ? carryBunTypes(path, floor.text) : undefined;
+  const floor = options.floor
+    ? editBunSites(path, source, REQUIRED_BUN)
+    : { text: source, edited: [], manual: [] };
+  const types = path.endsWith('package.json') ? carryBunTypes(path, floor.text) : undefined;
   const text = types?.text ?? floor.text;
   const manual = [...floor.manual, ...(types?.manual ?? [])];
   if (manual.length > 0) {
@@ -119,6 +128,8 @@ export const codemod: Codemod = {
       results.push(await migrateLines(app, path, workflowLine));
     for (const path of await pathsOf(app, MANIFESTS))
       results.push(await migrateManifest(app, path));
+    for (const path of await pathsOf(app, WORKSPACE_MANIFESTS))
+      results.push(await migrateManifest(app, path, { floor: false }));
     return mergeResults(results);
   },
 };

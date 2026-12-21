@@ -48,19 +48,31 @@ export const STARTED_SERVICES: readonly TestService[] = (
   Object.keys(TEST_SERVICE_ENV) as TestService[]
 ).filter((service) => Object.hasOwn(TEST_PORTS, service));
 
-/** The started services' variables the children ran without: a test that `needs` one skips. */
-const unsetServices = (env: Env): readonly string[] =>
-  STARTED_SERVICES.map((service) => TEST_SERVICE_ENV[service]).filter(
-    (key) => (env[key]?.trim() ?? '') === '',
+const isUnset = (env: Env, service: TestService): boolean =>
+  (env[TEST_SERVICE_ENV[service]]?.trim() ?? '') === '';
+
+/**
+ * A service the scaffold starts no server for, as `@ultimat3/testing`'s `serviceSkipReason` words
+ * it: the start command alone would leave the test skipped, so it says what to add.
+ */
+const toAdd = (service: TestService): string => {
+  const variable = TEST_SERVICE_ENV[service];
+  return (
+    `needs ${service} (${variable}) unset: start the server docker/docker-compose.test.yml defines ` +
+    `for it and set ${variable} in docker/test-services.env — the stack \`x new\` writes defines ` +
+    'none: add one first'
   );
+};
 
 const SHOWN_FILES = 3;
+/** Points this shell at the env file alone: for a server the app adds itself, nothing to start. */
+const LOAD_ENV = 'set -a && . docker/test-services.env && set +a';
 
 /**
  * A run whose every test skipped itself executed nothing, and `bun test` still exits 0 over it —
  * so "passed" would be the one answer that is certainly wrong. `X_TEST_FAILED`: the type ran no
- * check. The cause names what the children lacked; the fix starts it, or shows each skip's
- * condition when nothing the framework knows of was missing.
+ * check. The cause names what the children lacked; the fix starts it, says what to add for a
+ * service no scaffold starts, or shows each skip's condition when nothing known was missing.
  */
 export function allSkippedFinding(input: {
   readonly type?: string;
@@ -70,23 +82,36 @@ export function allSkippedFinding(input: {
   readonly env: Env;
   /** `reproduceWords`: the selection's words after `x`, every selector kept, quoted here. */
   readonly rerun: readonly string[];
+  /**
+   * The services the skipped files declare (`declaredNeeds`); undefined when that could not be
+   * read, and then every service the scaffold starts is checked instead.
+   */
+  readonly declared?: readonly TestService[];
 }): Finding {
-  const missing = unsetServices(input.env);
+  const missing = (input.declared ?? STARTED_SERVICES).filter((service) =>
+    isUnset(input.env, service),
+  );
+  const started = missing.filter((service) => STARTED_SERVICES.includes(service));
+  const added = missing.filter((service) => !STARTED_SERVICES.includes(service)).map(toAdd);
   const label = input.type ?? 'test';
+  const variables = missing.map((service) => TEST_SERVICE_ENV[service]);
   const why =
     missing.length === 0
       ? 'each skip is its own condition in the file (a skipIf, a test.skip, a needs: whose service is unset)'
-      : `the run's environment leaves ${missing.join(', ')} unset, and a test that needs that service skips without it`;
+      : `the run's environment leaves ${variables.join(', ')} unset, and a test that needs that service skips without it`;
   const shown = input.files.slice(0, SHOWN_FILES).map(quoteArg).join(' ');
+  // The reproduce line, whole (`input.rerun`): `--affected`, `--sample` and a passthrough decide
+  // the selection, and a rebuilt `x test <type> --filter` reran a broader one.
+  const fix =
+    missing.length === 0
+      ? `grep -nE 'skip|needs:' ${shown}   # set what each skip waits for, then: x ${quoteArg(input.rerun)}`
+      : started.length > 0
+        ? `${TEST_SERVICES_START} && x ${quoteArg(input.rerun)}   # this selection, now with the services${added.length > 0 ? `; ${added.join('; ')}` : ''}`
+        : `${LOAD_ENV} && x ${quoteArg(input.rerun)}   # ${added.join('; ')}`;
   return {
     code: 'X_TEST_FAILED',
     cause: `${label} run executed 0 of ${input.skipped} test(s): every one skipped itself, so nothing was checked — ${why}`,
-    fix:
-      missing.length === 0
-        ? `grep -nE 'skip|needs:' ${shown}   # set what each skip waits for, then: x ${quoteArg(input.rerun)}`
-        : // The reproduce line, whole: `--affected`, `--sample` and a passthrough decide the
-          // selection, and a rebuilt `x test <type> --filter` reran a broader one.
-          `${TEST_SERVICES_START} && x ${quoteArg(input.rerun)}   # this selection, now with the services`,
+    fix,
     docs: errorDocsUrl('X_TEST_FAILED'),
   };
 }

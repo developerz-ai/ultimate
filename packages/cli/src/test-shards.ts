@@ -66,6 +66,7 @@ import { type ReproduceOptions, reproduceFor, reproduceWords } from './test-repr
 import type { TestFile } from './test-select';
 import { loadTimings, SLOWEST_KEPT, slowestOf } from './test-timings';
 import { allSkippedFinding, failingFiles } from './test-verdict';
+import { skippedNeeds } from './test-verdict-needs';
 import { BATCH_FILES_PER_WORKER, SHARED_BATCH_FILES_PER_WORKER } from './test-workers';
 import { appE2eRun, drivesBrowser, type E2eRun, isAppRoot } from './verify-e2e';
 import type { TestType } from './verify-tests';
@@ -395,12 +396,15 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
   const counts = countsOf(results);
   const skippedOnly = ok && !watching && counts.ran === 0 && counts.skipped > 0;
   if (skippedOnly) {
+    const paths = options.files.map((file) => file.path);
+    const declared = await skippedNeeds(options.root, paths);
     const finding = allSkippedFinding({
       ...(options.type === undefined ? {} : { type: options.type }),
       skipped: counts.skipped,
-      files: options.files.map((file) => file.path),
+      files: paths,
       env: childEnv(options.env ?? Bun.env, envOverrides),
       rerun: reproduceWords(plan),
+      ...(declared === undefined ? {} : { declared }),
     });
     timedSteps = timedSteps.map((step) => ({
       ...step,

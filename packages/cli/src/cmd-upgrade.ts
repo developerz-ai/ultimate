@@ -3,6 +3,8 @@
 // a hop is one reviewable commit. No `await import()` anywhere below — `bun install` replaces this
 // very file under the running process when the app's own CLI is the one that was run.
 
+// why: Bun has no realpath primitive; a pin file's real place decides whether the hop may write it.
+import { realpath } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive; the git root and the app root are joined with paths.
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
@@ -26,7 +28,12 @@ import { applyAgentsLink, planAgentsLink } from './upgrade-agents-link';
 import { readBreakingPlan, withPlan } from './upgrade-breaking-plan-read';
 import type { BunEdit, BunManual } from './upgrade-bun-floor';
 import { editBunSites, floorOf, isBunSite } from './upgrade-bun-floor';
-import { inheritedSites, isInherited, isOutsideApp } from './upgrade-bun-inherited';
+import {
+  inheritedSites,
+  isInherited,
+  isOutsideApp,
+  resolvesOutside,
+} from './upgrade-bun-inherited';
 import { settledManual } from './upgrade-bun-settled';
 import { requireCleanTree } from './upgrade-clean-tree';
 import { repoScripts, runHopGate, runRepoScripts } from './upgrade-gate';
@@ -75,10 +82,12 @@ async function planWrites(input: {
   }
   if (floor === undefined) return { files, edited: [], manual: [] };
 
-  const tracked = await runner(['git', 'ls-files'], { cwd: top });
+  // NUL-delimited: by default git quotes a non-ASCII path, and a quoted name matched no pin site.
+  const tracked = await runner(['git', 'ls-files', '-z'], { cwd: top });
+  const realRoot = await realpath(root);
   const edited: BunEdit[] = [];
   const manual: BunManual[] = [];
-  for (const path of tracked.stdout.split('\n').filter(isBunSite)) {
+  for (const path of tracked.stdout.split('\0').filter(isBunSite)) {
     const absolute = join(top, path);
     // Paths as the app reads them: a report's `path` is one its agent opens from the app root.
     const shown = posixRelative(root, absolute);
@@ -88,7 +97,8 @@ async function planWrites(input: {
     // Tracked and absent is a sparse checkout: a site this tree does not hold is not this run's.
     if (!files.has(absolute) && !(await Bun.file(absolute).exists())) continue;
     const source = files.get(absolute) ?? (await Bun.file(absolute).text());
-    if (outside) {
+    // A symlink under the root whose target is not: written through, it moved the shared pin.
+    if (outside || (await resolvesOutside(realRoot, absolute))) {
       manual.push(...inheritedSites(shown, source, floor));
       continue;
     }

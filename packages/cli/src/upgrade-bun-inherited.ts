@@ -3,11 +3,19 @@
 // or the repository's workflows may build it, so a stale pin there is listed by hand; a sibling
 // stack's file is another app's, so it is neither edited nor named.
 
+// why: Bun has no realpath primitive; a symlink's target decides whose pin it is.
+import { realpath } from 'node:fs/promises';
+import { posixRelative } from './posix-path';
 import type { BunManual } from './upgrade-bun-floor';
 import { editBunSites } from './upgrade-bun-floor';
 
 /** A path as the app reads it (`posixRelative(root, …)`) that leaves the app root. */
 export const isOutsideApp = (shown: string): boolean => shown === '..' || shown.startsWith('../');
+
+/** Whether `absolute`, under the app root by its path, is a link to a file outside `realRoot`. */
+export async function resolvesOutside(realRoot: string, absolute: string): Promise<boolean> {
+  return isOutsideApp(posixRelative(realRoot, await realpath(absolute)));
+}
 
 /**
  * Whether a pin file outside the app root is one the app inherits: a file directly in an ancestor

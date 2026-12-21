@@ -3,22 +3,11 @@
 // stay the author's to the byte; a version spelled so no text edit can raise it is listed (#1814).
 
 import type { BunEdit, BunFileEdit, BunManual } from './upgrade-bun-floor';
+import { isBelow } from './upgrade-bun-order';
 
 const BUN_LINE = /^(\s*bun\s+)(\S+)(.*)$/;
 const VERSION = /^\d+\.\d+(?:\.\d+)?$/;
 const EXACT = /^\d+\.\d+\.\d+$/;
-
-/** Below the floor, read at the version's own precision: `1.5` floats, so it reaches `1.5.0`. */
-const isBelow = (version: string, floor: string): boolean => {
-  const held = version.split('.').map(Number);
-  const wanted = floor.split('.').map(Number);
-  for (let at = 0; at < held.length; at += 1) {
-    const left = held[at] ?? 0;
-    const right = wanted[at] ?? 0;
-    if (left !== right) return left < right;
-  }
-  return false;
-};
 
 /** `.tool-versions`' `bun` line raised to `floor`; `latest`, `ref:` and `path:` name no version. */
 export function editToolVersions(path: string, source: string, floor: string): BunFileEdit {

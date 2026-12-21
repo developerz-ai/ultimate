@@ -2,7 +2,7 @@
 // from what Postgres answers. Split from introspect.test.ts, which keeps buildSchema over literal
 // rows. Canned rows until issue #1781 — a catalog query Postgres answers differently passed.
 
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { DbStatementEvent } from '@ultimat3/core';
 import { resetInstrumentation, subscribe } from '@ultimat3/core';
 import { setDbClient } from './client';
@@ -18,6 +18,9 @@ const apply = async (script: string): Promise<void> => {
   for (const statement of statementsOf(script)) await client.execute(raw(statement));
 };
 let seen: DbStatementEvent[] = [];
+
+// The boot is paid here, under its own timeout: the first statement of a `beforeEach` gets 5 s.
+beforeAll(() => client.ping(), PGLITE_BOOT_MS);
 
 afterAll(async () => {
   await client.close();
@@ -116,6 +119,8 @@ describe('introspect', () => {
     expect(posts?.schema).toBe('tenant_a');
     // `public.posts` has one column: two means the tenant's table, and only it, was read.
     expect(posts?.columns.map((column) => column.name)).toEqual(['id', 'title']);
+    // All eight reads first: `every` over no events at all is `true`.
+    expect(seen).toHaveLength(8);
     expect(seen.every((event) => event.values.includes('tenant_a'))).toBe(true);
   });
 

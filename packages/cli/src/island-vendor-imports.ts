@@ -28,14 +28,16 @@ export interface PackageNeeds {
   readonly names: Set<string>;
   /** A namespace, dynamic or default import, or a star re-export: every export is reachable. */
   whole: boolean;
+  /** Imported at all — a bare `import'solid-js'` names nothing and still needs the package run. */
+  imported: boolean;
 }
 
 export type VendorNeeds = Readonly<Record<VendorPackage, PackageNeeds>>;
 
 export function emptyVendorNeeds(): VendorNeeds {
   return {
-    'solid-js': { names: new Set(), whole: false },
-    '@solidjs/web': { names: new Set(), whole: false },
+    'solid-js': { names: new Set(), whole: false, imported: false },
+    '@solidjs/web': { names: new Set(), whole: false, imported: false },
   };
 }
 
@@ -58,6 +60,37 @@ export function vendorPlaceholderPlugin(): BunPlugin {
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 
+/**
+ * The quoted placeholder where a module specifier stands: after `from`, `import` or `import(`.
+ * The same string anywhere else — `el.textContent="x-vendor-solid:solid-js"` — is a value, never
+ * read and never swapped.
+ */
+const specifierAt = (pkg: string): RegExp =>
+  new RegExp(
+    `(\\bfrom\\s*|\\bimport\\s*(?:\\(\\s*)?)${escaped(JSON.stringify(vendorPlaceholder(pkg)))}`,
+    'g',
+  );
+
+/** Whether `code` still imports Solid through a placeholder. */
+export function holdsVendorSpecifier(code: string): boolean {
+  return VENDOR_PACKAGES.some((pkg) => specifierAt(pkg).test(code));
+}
+
+/** `code` with every placeholder specifier swapped for the vendor file of its package. */
+export function swapVendorSpecifiers(
+  code: string,
+  specifierOf: (pkg: VendorPackage) => string,
+): string {
+  let out = code;
+  for (const pkg of VENDOR_PACKAGES) {
+    out = out.replace(
+      specifierAt(pkg),
+      (_, lead: string) => `${lead}${JSON.stringify(specifierOf(pkg))}`,
+    );
+  }
+  return out;
+}
+
 /** `{a as b, "c" as d}` → `a`, `c`: the name the package must export. */
 const importedNames = (clause: string): readonly string[] =>
   clause
@@ -68,16 +101,16 @@ const importedNames = (clause: string): readonly string[] =>
 
 /**
  * Adds what `code` imports through each placeholder to `needs`. A named import or re-export and a
- * bare `import"…"` are read; every other occurrence of the quoted placeholder — a namespace, a
+ * bare `import"…"` are read; every other specifier naming the placeholder — a namespace, a
  * default, `import()`, `export*` — marks the package whole, so an unread form costs bytes, never a
  * missing binding.
  */
 export function readVendorImports(code: string, needs: VendorNeeds): void {
   for (const pkg of VENDOR_PACKAGES) {
-    const literal = JSON.stringify(vendorPlaceholder(pkg));
-    const occurrences = code.split(literal).length - 1;
+    const occurrences = [...code.matchAll(specifierAt(pkg))].length;
     if (occurrences === 0) continue;
-    const spec = escaped(literal);
+    needs[pkg].imported = true;
+    const spec = escaped(JSON.stringify(vendorPlaceholder(pkg)));
     let read = 0;
     for (const match of code.matchAll(
       new RegExp(`\\b(?:import|export)\\s*\\{([^}]*)\\}\\s*from\\s*${spec}`, 'g'),
@@ -96,28 +129,51 @@ export function vendorNeedsOf(
 ): VendorNeeds | undefined {
   const needs = emptyVendorNeeds();
   for (const one of outputs) readVendorImports(one.code, needs);
-  const any = VENDOR_PACKAGES.some((pkg) => needs[pkg].whole || needs[pkg].names.size > 0);
-  return any ? needs : undefined;
+  return VENDOR_PACKAGES.some((pkg) => needs[pkg].imported) ? needs : undefined;
 }
 
 const sorted = (names: Iterable<string>): readonly string[] =>
   [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
+/** One file of the vendor: the packages whose placeholders it answers, and its entry source. */
+export interface VendorEntry {
+  /** `vendor-solid` or `vendor-solid-web`: the served name before its `.<identity>.js`. */
+  readonly name: string;
+  readonly packages: readonly VendorPackage[];
+  readonly source: string;
+}
+
+/** One package's own entry: the star, or its names, or only its side effects. */
+function packageSource(pkg: VendorPackage, needs: PackageNeeds): string {
+  if (needs.whole) return `export * from '${pkg}';\n`;
+  if (needs.names.size === 0) return `import '${pkg}';\n`;
+  return `export { ${sorted(needs.names).join(', ')} } from '${pkg}';\n`;
+}
+
 /**
- * The vendor entry: each named binding re-exported once, from `solid-js` where both packages are
- * asked for it — `@solidjs/web`'s `For`, `Show`, `heldRead` and the rest are re-exports of
- * `solid-js`'s own, so one binding. A package needed whole is a star; two stars drop every name
- * both export as ambiguous, so the named ones (and `DEV`, `solid-js`'s alone) stay explicit.
+ * The vendor's entries. Named imports only: ONE entry, each binding re-exported once, from
+ * `solid-js` where both packages are asked for it — `@solidjs/web`'s `For`, `Show`, `heldRead`
+ * and the rest are re-exports of `solid-js`'s own, so one binding, and a named import sees no
+ * namespace. A package needed whole: one entry PER package, built as one split build so they share
+ * the implementation, and each namespace holds exactly its package's exports — one star per entry,
+ * none made ambiguous by the other's.
  */
-export function vendorSource(needs: VendorNeeds): string {
-  const lines: string[] = [];
-  for (const pkg of VENDOR_PACKAGES) {
-    if (needs[pkg].whole) lines.push(`export * from '${pkg}';`);
+export function vendorEntries(needs: VendorNeeds): readonly VendorEntry[] {
+  const imported = VENDOR_PACKAGES.filter((pkg) => needs[pkg].imported);
+  if (imported.some((pkg) => needs[pkg].whole)) {
+    return imported.map((pkg) => ({
+      name: pkg === 'solid-js' ? 'vendor-solid' : 'vendor-solid-web',
+      packages: [pkg],
+      source: packageSource(pkg, needs[pkg]),
+    }));
   }
-  const solid = new Set(needs['solid-js'].names);
-  if (needs['solid-js'].whole && needs['@solidjs/web'].whole) solid.add('DEV');
+  const solid = needs['solid-js'].names;
   const web = sorted(needs['@solidjs/web'].names).filter((name) => !solid.has(name));
+  const lines: string[] = [];
   if (solid.size > 0) lines.push(`export { ${sorted(solid).join(', ')} } from 'solid-js';`);
+  else if (needs['solid-js'].imported) lines.push(`import 'solid-js';`);
   if (web.length > 0) lines.push(`export { ${web.join(', ')} } from '@solidjs/web';`);
-  return [...lines, ''].join('\n');
+  // Its names all taken from `solid-js`, the package still runs: what it does on load is kept.
+  else if (needs['@solidjs/web'].imported) lines.push(`import '@solidjs/web';`);
+  return [{ name: 'vendor-solid', packages: imported, source: [...lines, ''].join('\n') }];
 }

@@ -4,23 +4,16 @@
 
 import { BUN_TYPES_VERSION } from '../templates/scaffold-repo';
 import type { BunManual } from '../upgrade-bun-floor';
+import { isBelow } from '../upgrade-bun-order';
 
+/** The dependency blocks a pin is read in: never `overrides` or `resolutions`, the app's own say. */
+const BLOCK =
+  /("(?:dependencies|devDependencies|optionalDependencies|peerDependencies)"\s*:\s*\{)([^}]*)\}/g;
 const TYPES = /("@types\/bun"\s*:\s*")([^"]*)(")/g;
 /** One comparator over one exact version: the spellings older scaffolds wrote. */
 const PLAIN = /^(?:\^|~|>=)?\s*(\d+\.\d+\.\d+)$/;
 /** A dist-tag or wildcard: it typechecks against whatever was published the day of the install. */
 const FLOATING = /^(?:latest|next|\*|x|)$/;
-
-const isBelow = (version: string, target: string): boolean => {
-  const held = version.split('.').map(Number);
-  const wanted = target.split('.').map(Number);
-  for (let at = 0; at < wanted.length; at += 1) {
-    const left = held[at] ?? 0;
-    const right = wanted[at] ?? 0;
-    if (left !== right) return left < right;
-  }
-  return false;
-};
 
 const lineAt = (text: string, offset: number): number => text.slice(0, offset).split('\n').length;
 
@@ -30,9 +23,9 @@ export function carryBunTypes(
   source: string,
 ): { readonly text: string; readonly manual: readonly BunManual[] } {
   const manual: BunManual[] = [];
-  const text = source.replace(
-    TYPES,
-    (whole, head: string, value: string, tail: string, offset: number) => {
+  const entry =
+    (at: number) =>
+    (whole: string, head: string, value: string, tail: string, offset: number): string => {
       const version = PLAIN.exec(value.trim())?.[1];
       if (version !== undefined) {
         return isBelow(version, BUN_TYPES_VERSION) ? `${head}${BUN_TYPES_VERSION}${tail}` : whole;
@@ -41,7 +34,7 @@ export function carryBunTypes(
       if (FLOATING.test(value.trim())) {
         manual.push({
           path,
-          line: lineAt(source, offset),
+          line: lineAt(source, at + offset),
           text: `"@types/bun": "${value}"`,
           why: `@types/bun ${value || '(empty)'} floats: x new pins it exactly, at ${BUN_TYPES_VERSION}`,
         });
@@ -49,7 +42,11 @@ export function carryBunTypes(
       }
       // `workspace:`, `catalog:`, `npm:` and a git URL resolve elsewhere: theirs to move.
       return whole;
-    },
+    };
+  const text = source.replace(
+    BLOCK,
+    (_whole, open: string, body: string, offset: number) =>
+      `${open}${body.replace(TYPES, entry(offset + open.length))}}`,
   );
   return { text, manual };
 }

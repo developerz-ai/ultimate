@@ -3,6 +3,8 @@
 // reported by hand; a sibling stack's pin is not this app's at all, so it is neither edited nor named.
 
 import { afterEach, describe, expect, test } from 'bun:test';
+// why: Bun has no symlink primitive; a tracked symlink is the case under test.
+import { symlink } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import {
@@ -38,9 +40,9 @@ const APP: Readonly<Record<string, string>> = {
   'console/docker/Dockerfile': 'FROM oven/bun:1.3-alpine AS deps\n',
 };
 
-async function monorepo(): Promise<string> {
+async function monorepo(extra: Readonly<Record<string, string>> = {}): Promise<string> {
   const dir = emptyFixture();
-  const files = Object.entries({ ...OUTSIDE, ...APP });
+  const files = Object.entries({ ...OUTSIDE, ...APP, ...extra });
   await Promise.all(files.map(([path, text]) => Bun.write(join(dir, path), text)));
   await git(dir, 'init', '-q');
   await git(dir, 'add', '-A');
@@ -83,5 +85,33 @@ describe('unit · x upgrade, an app in a subfolder of a larger repository', () =
       '../.github/workflows/ci.yml',
     ]);
     expect(await git(dir, 'status', '--porcelain')).toBe('');
+  });
+
+  // A symlink inside the app passes the lexical check: written through, it moved the shared pin.
+  test('a tracked symlink whose target is outside the app root is listed, never written', async () => {
+    const app = Object.fromEntries(
+      Object.entries(APP).filter(([path]) => path !== 'console/.bun-version'),
+    );
+    const dir = emptyFixture();
+    const files = Object.entries({ ...OUTSIDE, ...app });
+    await Promise.all(files.map(([path, text]) => Bun.write(join(dir, path), text)));
+    await symlink('../.bun-version', join(dir, 'console/.bun-version'));
+    await git(dir, 'init', '-q');
+    await git(dir, 'add', '-A');
+    await git(dir, 'commit', '-qm', 'init');
+    const { output } = await run(join(dir, 'console'), recording().runner);
+    expect(await Bun.file(join(dir, '.bun-version')).text()).toBe(OUTSIDE['.bun-version'] ?? '');
+    expect(output.data?.bun.edited.map((edit) => edit.path)).not.toContain('.bun-version');
+    const manual = output.data?.bun.manual ?? [];
+    expect(manual.filter((site) => site.path === '.bun-version')).toMatchObject([
+      { line: 1, why: expect.stringContaining('outside the app root') },
+    ]);
+  });
+
+  // Git quotes a non-ASCII path by default (`"caf\303\251/..."`): read raw, the site was skipped.
+  test('a pin file under a non-ASCII folder is edited', async () => {
+    const dir = await monorepo({ 'console/café/.tool-versions': 'bun 1.3.14\n' });
+    const { output } = await run(join(dir, 'console'), recording().runner);
+    expect(output.data?.bun.edited.map((edit) => edit.path)).toContain('café/.tool-versions');
   });
 });

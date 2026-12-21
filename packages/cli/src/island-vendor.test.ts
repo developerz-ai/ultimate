@@ -2,16 +2,17 @@
 // with `vendorSolid` both import `vendor-solid.<hash>.js` and neither inlines Solid; off (the
 // default) each is self-contained, byte for byte what it was.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-// why: Bun ships no recursive delete; `rm(…, { force: true })` removes a root that may not exist.
-import { rm } from 'node:fs/promises';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+// why: Bun ships no recursive delete or utimes; `rm(…, { force: true })` removes a root that may
+// not exist, and `utimes` backdates a fixture so the cache's mtime race guard lets it be written.
+import { readdir, rm, utimes } from 'node:fs/promises';
 // why: Bun exposes no path API — nothing native joins a directory to a file.
 import { join } from 'node:path';
 import { contentHash } from '@ultimat3/render/server';
 import { mountIsland } from '@ultimat3/testing';
 import type { IslandBundle } from './island-bundle';
 import { buildIslands } from './island-bundle';
-import { groupKey } from './island-group-cache';
+import { groupKey, ISLAND_CACHE_DIR } from './island-group-cache';
 import { clearIslandChunkCache } from './island-identity';
 import { isVendorChunk, VENDOR_SPECIFIER } from './island-vendor';
 import { processRoot } from './process-root-fixture';
@@ -29,6 +30,15 @@ export function mount(el: HTMLElement): () => void {
   return render(() => '${label}' + String(count()), el);
 }
 `;
+/** Every file and directory under `root` an hour old: written well before any build started. */
+async function backdate(root: string): Promise<void> {
+  const old = new Date(Date.now() - 3_600_000);
+  for await (const path of new Bun.Glob('**').scan({ cwd: root, onlyFiles: false, dot: true })) {
+    await utimes(join(root, path), old, old);
+  }
+  await utimes(root, old, old);
+}
+
 const PLAIN = `export function mount(el: { textContent: string }): void { el.textContent = 'plain'; }\n`;
 
 let on: IslandBundle;
@@ -120,7 +130,9 @@ describe('the vendor across builds', () => {
     await rm(ROOT2, { recursive: true, force: true });
     await Bun.write(join(ROOT2, 'package.json'), JSON.stringify({ name: 'vendor-grow-fixture' }));
     await Bun.write(join(ROOT2, first), counter('first'));
+    await backdate(ROOT2);
     const before = await buildIslands(ROOT2, { vendorSolid: true });
+    expect(await readdir(join(ROOT2, ISLAND_CACHE_DIR))).toHaveLength(1);
     // A second island, built apart, importing a Solid name the first does not: the vendor grows
     // and is renamed, while the first island's group is read back from the cache unchanged.
     await Bun.write(
@@ -133,7 +145,19 @@ export function mount(el: HTMLElement): () => void {
 }
 `,
     );
-    const after = await buildIslands(ROOT2, { vendorSolid: true });
+    const builds = spyOn(Bun, 'build');
+    let after: IslandBundle;
+    let entries: readonly string[];
+    try {
+      after = await buildIslands(ROOT2, { vendorSolid: true });
+      // Read before the restore, which clears what the spy recorded.
+      entries = builds.mock.calls.flatMap(([config]) => config.entrypoints);
+    } finally {
+      builds.mockRestore();
+    }
+    // A hit, proven: no bundler run of this build had the first island as an entry point.
+    expect(entries.some((one) => one.endsWith('first.island.tsx'))).toBe(false);
+    expect(entries.some((one) => one.endsWith('memo.island.tsx'))).toBe(true);
     const vendorOf = (bundle: IslandBundle) => bundle.shared.find((one) => isVendorChunk(one.url));
     expect(vendorOf(after)?.url).not.toBe(vendorOf(before)?.url);
     const entry = after.chunks.find((chunk) => chunk.file === first);
@@ -162,6 +186,59 @@ export function mount(el: HTMLElement): () => void {
       file: 'apps/web/app/three/both.island.tsx',
     });
     expect(mounted.el.textContent).toBe('both');
+  }, 30_000);
+});
+
+describe('imports the vendor cannot name', () => {
+  const ROOT4 = processRoot(join(import.meta.dir, '..', '.island-fixture', 'vendor-solid-forms'));
+  let bundle: IslandBundle;
+
+  beforeAll(async () => {
+    await rm(ROOT4, { recursive: true, force: true });
+    const write = (path: string, source: string) => Bun.write(join(ROOT4, path), source);
+    await write('package.json', JSON.stringify({ name: 'vendor-forms-fixture' }));
+    await write(
+      'apps/web/app/bare/bare.island.tsx',
+      `import 'solid-js';
+export function mount(el: HTMLElement): void { el.textContent = 'bare'; }
+`,
+    );
+    await write(
+      'apps/web/app/ns/ns.island.tsx',
+      `import * as solid from 'solid-js';
+import * as web from '@solidjs/web';
+export function mount(el: HTMLElement): void {
+  el.textContent = [typeof web.heldRead, 'render' in solid, typeof solid.createSignal].join(',');
+}
+`,
+    );
+    bundle = await buildIslands(ROOT4, { vendorSolid: true, reuse: false });
+  });
+
+  afterAll(async () => {
+    await rm(ROOT4, { recursive: true, force: true });
+  });
+
+  test('a bare import links to an emitted vendor file, never a placeholder', async () => {
+    // Built alone: no other island's names make a vendor for it.
+    const file = 'apps/web/app/bare/bare.island.tsx';
+    const alone = await buildIslands(ROOT4, { vendorSolid: true, reuse: false, only: file });
+    const entry = alone.chunks.find((chunk) => chunk.file === file);
+    expect(entry?.code).not.toContain('x-vendor-solid:');
+    const served = new Set(alone.shared.map((one) => one.url));
+    expect(entry?.imports.length).toBeGreaterThan(0);
+    for (const url of entry?.imports ?? []) expect(served.has(url)).toBe(true);
+    using mounted = await mountIsland({ build: async () => alone, root: ROOT4, file });
+    expect(mounted.el.textContent).toBe('bare');
+  }, 30_000);
+
+  test("each package's namespace is its own: heldRead through web, no render in solid-js", async () => {
+    using mounted = await mountIsland({
+      build: async () => bundle,
+      root: ROOT4,
+      file: 'apps/web/app/ns/ns.island.tsx',
+    });
+    expect(mounted.el.textContent).toBe('function,false,function');
   }, 30_000);
 });
 

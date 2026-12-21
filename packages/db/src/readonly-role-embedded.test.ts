@@ -61,15 +61,27 @@ describe('grantReadOnlySql · the real embedded database', () => {
   });
 
   test('the default creator is the connected user — a table it creates LATER is readable', async () => {
-    await apply('create schema ro_default; create sequence ro_default.before_seq;');
+    // Sequence USAGE granted BEFORE the DDL, both on what exists and by default on what comes, so
+    // only the DDL's two revokes can take it away again.
+    await apply(`
+      create schema ro_default;
+      create sequence ro_default.before_seq;
+      create role ro_default_role nologin noinherit;
+      grant usage on sequence ro_default.before_seq to ro_default_role;
+      alter default privileges in schema ro_default grant usage on sequences to ro_default_role;
+    `);
+    expect(
+      await holds(`has_sequence_privilege('ro_default_role', 'ro_default.before_seq', 'USAGE')`),
+    ).toBe(true);
     await run(grantReadOnlySql({ role: 'ro_default_role', schema: 'ro_default' }));
     await apply(`
       create table ro_default.later (id int);
       create sequence ro_default.later_seq;
     `);
 
-    // `"CURRENT_USER"` quoted would name a role called current_user, and the pair would reach
-    // nobody's tables: `later` unreadable, with no error anywhere.
+    // `"CURRENT_USER"` quoted names a role literally called CURRENT_USER, which does not exist:
+    // `ALTER DEFAULT PRIVILEGES` answers `42704`, and `ensureReadOnlyRole` turns that into `null`
+    // — layer 1 missing at boot, reported as unavailable rather than thrown.
     expect(await defaultCreators('ro_default', 'ro_default_role')).toEqual(['postgres']);
     expect(
       await holds(`has_table_privilege('ro_default_role', 'ro_default.later', 'SELECT')`),
@@ -126,9 +138,19 @@ describe('grantReadOnlySql · the real embedded database', () => {
 
 describe('ensureReadOnlyRole · the real embedded database', () => {
   test('returns the default role name, assumable, reading what exists and not its sequences', async () => {
-    await apply('create table ro_existing (id serial primary key);');
+    // As above: USAGE seeded on an existing sequence and by default, so the revokes are what clear it.
+    await apply(`
+      create table ro_existing (id serial primary key);
+      create role ${READONLY_ROLE} nologin noinherit;
+      grant usage on sequence ro_existing_id_seq to ${READONLY_ROLE};
+      alter default privileges in schema public grant usage on sequences to ${READONLY_ROLE};
+    `);
+    expect(
+      await holds(`has_sequence_privilege('${READONLY_ROLE}', 'ro_existing_id_seq', 'USAGE')`),
+    ).toBe(true);
 
     expect(await ensureReadOnlyRole(client)).toBe(READONLY_ROLE);
+    await apply('create sequence ro_later_seq;');
 
     // `GRANT … TO CURRENT_USER` is what lets `readOnlyQuery` `SET ROLE` into it. Read off
     // `pg_auth_members`, not `pg_has_role`: PGlite's user is a superuser, a member of everything.
@@ -139,9 +161,11 @@ describe('ensureReadOnlyRole · the real embedded database', () => {
     expect(await holds(`has_table_privilege('${READONLY_ROLE}', 'ro_existing', 'SELECT')`)).toBe(
       true,
     );
-    expect(
-      await holds(`has_sequence_privilege('${READONLY_ROLE}', 'ro_existing_id_seq', 'USAGE')`),
-    ).toBe(false);
+    for (const sequence of ['ro_existing_id_seq', 'ro_later_seq']) {
+      expect(
+        await holds(`has_sequence_privilege('${READONLY_ROLE}', '${sequence}', 'USAGE')`),
+      ).toBe(false);
+    }
     expect(await defaultCreators('public', READONLY_ROLE)).toEqual(['postgres']);
   });
 });

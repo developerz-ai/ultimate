@@ -2,7 +2,7 @@
 // Postgres itself says are not app schema. A recording client pinned only the predicate's TEXT
 // (issue #1781); every case here builds the relation and asks the catalog it reads.
 
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { DbStatementEvent } from '@ultimat3/core';
 import { resetInstrumentation, subscribe } from '@ultimat3/core';
 import { nonAppRelations } from './app-relation';
@@ -28,6 +28,9 @@ const ownedByExtension = (table: string): string => `
   select 'pg_class'::regclass, '${table}'::regclass, 0, 'pg_extension'::regclass,
          (select oid from pg_extension where extname = 'plpgsql'), 0, 'e';
 `;
+
+// The boot is paid here, under its own timeout: the first statement of a `beforeEach` gets 5 s.
+beforeAll(() => client.ping(), PGLITE_BOOT_MS);
 
 afterAll(async () => {
   await client.close();
@@ -122,14 +125,17 @@ describe('nonAppRelations · the real embedded catalog', () => {
     expect(await nonAppRelations(client, 'ar')).toEqual(['imported', 'ranked', 'recent']);
   });
 
-  // Its parent is what migrations declare; counted, every partition was `unexpected-table`.
+  // Its parent is what migrations declare; counted, every partition was `unexpected-table`. The
+  // partitions carry no date in their names and an ordinary table does, so a rule reading the name
+  // (`_2026_11`, a parent's prefix) instead of `relispartition` answers the wrong set.
   test('a partition is disqualified by the catalog, a sub-partition too, the parent never', async () => {
     await apply(`
       create table events (at date not null, kind text not null) partition by range (at);
-      create table events_2026_11 partition of events
+      create table hot partition of events
         for values from ('2026-11-01') to ('2026-12-01') partition by list (kind);
-      create table events_2026_11_click partition of events_2026_11 for values in ('click');
+      create table clicks partition of hot for values in ('click');
+      create table events_2026_10 (at date not null);
     `);
-    expect(await nonAppRelations(client, 'ar')).toEqual(['events_2026_11', 'events_2026_11_click']);
+    expect(await nonAppRelations(client, 'ar')).toEqual(['clicks', 'hot']);
   });
 });

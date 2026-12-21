@@ -1,14 +1,16 @@
-// The Solid names a build's outputs import through the vendor placeholder, and the vendor entry
+// The Solid names a build's outputs import through the vendor placeholder, and the vendor entries
 // those names make: every form Bun writes, and every form it cannot read falling back to the whole
 // package rather than a vendor missing a binding.
 
 import { describe, expect, test } from 'bun:test';
 import {
   emptyVendorNeeds,
+  holdsVendorSpecifier,
   readVendorImports,
+  swapVendorSpecifiers,
+  vendorEntries,
   vendorNeedsOf,
   vendorPlaceholder,
-  vendorSource,
 } from './island-vendor-imports';
 
 const SOLID = JSON.stringify(vendorPlaceholder('solid-js'));
@@ -35,10 +37,10 @@ describe('readVendorImports', () => {
     expect([...needs['solid-js'].names].sort()).toEqual(['Show', 'createMemo']);
   });
 
-  test('a side-effect import adds no name and needs nothing whole', () => {
+  test('a side-effect import adds no name, needs nothing whole, and still imports the package', () => {
     const needs = emptyVendorNeeds();
     readVendorImports(`import${SOLID};`, needs);
-    expect(needs['solid-js']).toEqual({ names: new Set(), whole: false });
+    expect(needs['solid-js']).toEqual({ names: new Set(), whole: false, imported: true });
   });
 
   test('a namespace import, a dynamic import and a star re-export need the whole package', () => {
@@ -61,6 +63,15 @@ describe('readVendorImports', () => {
     expect(needs).toEqual(emptyVendorNeeds());
   });
 
+  test('the placeholder as a plain string is no import: not read, not swapped', () => {
+    const code = `el.textContent=${SOLID};const o={k:${WEB}};`;
+    const needs = emptyVendorNeeds();
+    readVendorImports(code, needs);
+    expect(needs).toEqual(emptyVendorNeeds());
+    expect(holdsVendorSpecifier(code)).toBe(false);
+    expect(swapVendorSpecifiers(code, () => './vendor-solid.abc.js')).toBe(code);
+  });
+
   test('vendorNeedsOf unions every output, and answers undefined when none imports Solid', () => {
     expect(vendorNeedsOf([{ code: 'export const a=1;' }])).toBeUndefined();
     const needs = vendorNeedsOf([
@@ -70,37 +81,70 @@ describe('readVendorImports', () => {
     expect([...(needs?.['solid-js'].names ?? [])].sort()).toEqual(['createEffect', 'createSignal']);
     expect([...(needs?.['@solidjs/web'].names ?? [])]).toEqual(['render']);
   });
+
+  test('vendorNeedsOf answers a vendor for an output whose only Solid import is a bare one', () => {
+    expect(vendorNeedsOf([{ code: `import${SOLID};export const a=1;` }])).toBeDefined();
+  });
 });
 
-describe('vendorSource', () => {
-  test('re-exports exactly the names asked for, sorted, each once', () => {
+describe('swapVendorSpecifiers', () => {
+  test('rewrites every specifier position, each package to its own file', () => {
+    const code = `import{a}from${SOLID};import${WEB};const w=import(${WEB});export*from${SOLID};`;
+    const out = swapVendorSpecifiers(code, (pkg) => (pkg === 'solid-js' ? './s.js' : './w.js'));
+    expect(out).toBe(
+      'import{a}from"./s.js";import"./w.js";const w=import("./w.js");export*from"./s.js";',
+    );
+    expect(holdsVendorSpecifier(out)).toBe(false);
+  });
+});
+
+describe('vendorEntries', () => {
+  test('named imports only: ONE merged entry, each name once, solid-js first', () => {
     const needs = emptyVendorNeeds();
     needs['solid-js'].names.add('createSignal').add('For');
     needs['@solidjs/web'].names.add('render').add('For');
-    expect(vendorSource(needs)).toBe(
-      [
-        `export { For, createSignal } from 'solid-js';`,
-        // `For` is `@solidjs/web`'s re-export of `solid-js`'s: one binding, exported once.
-        `export { render } from '@solidjs/web';`,
-        '',
-      ].join('\n'),
-    );
+    needs['solid-js'].imported = true;
+    needs['@solidjs/web'].imported = true;
+    expect(vendorEntries(needs)).toEqual([
+      {
+        name: 'vendor-solid',
+        packages: ['solid-js', '@solidjs/web'],
+        source: [
+          `export { For, createSignal } from 'solid-js';`,
+          // `For` is `@solidjs/web`'s re-export of `solid-js`'s: one binding, exported once.
+          `export { render } from '@solidjs/web';`,
+          '',
+        ].join('\n'),
+      },
+    ]);
   });
 
-  test('a package needed whole is a star, and the named ones stay explicit beside it', () => {
+  test('a package imported only for its side effects is imported by the entry', () => {
     const needs = emptyVendorNeeds();
-    needs['solid-js'].whole = true;
+    needs['solid-js'].imported = true;
+    expect(vendorEntries(needs)).toEqual([
+      { name: 'vendor-solid', packages: ['solid-js'], source: `import 'solid-js';\n` },
+    ]);
+  });
+
+  test('a package needed whole: one entry PER package, so each namespace is its own', () => {
+    const needs = emptyVendorNeeds();
+    needs['solid-js'].names.add('createSignal');
+    needs['solid-js'].imported = true;
     needs['@solidjs/web'].whole = true;
-    needs['@solidjs/web'].names.add('heldRead');
-    expect(vendorSource(needs)).toBe(
-      [
-        `export * from 'solid-js';`,
-        `export * from '@solidjs/web';`,
-        // Two stars exporting one name drop it as ambiguous: every name an island named is pinned.
-        `export { DEV } from 'solid-js';`,
-        `export { heldRead } from '@solidjs/web';`,
-        '',
-      ].join('\n'),
-    );
+    needs['@solidjs/web'].imported = true;
+    expect(vendorEntries(needs)).toEqual([
+      {
+        name: 'vendor-solid',
+        packages: ['solid-js'],
+        source: `export { createSignal } from 'solid-js';\n`,
+      },
+      // One star per entry: no second star to make `heldRead` ambiguous.
+      {
+        name: 'vendor-solid-web',
+        packages: ['@solidjs/web'],
+        source: `export * from '@solidjs/web';\n`,
+      },
+    ]);
   });
 });

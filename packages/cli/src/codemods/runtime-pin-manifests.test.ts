@@ -57,4 +57,33 @@ describe('codemod · runtime-pin, @types/bun', () => {
     expect(result.skipped[0]?.reason).toContain('package.json:7');
     expect(result.skipped[0]?.diff).toContain(`+    "@types/bun": "${BUN_TYPES_VERSION}",`);
   });
+
+  // A resolution override is the app's statement about its tree, not a dependency the scaffold wrote.
+  test('overrides and resolutions are left whole; only a dependency entry moves', async () => {
+    const source = `{\n  "devDependencies": {\n    "@types/bun": "1.4.4"\n  },\n  "overrides": {\n    "@types/bun": "1.4.4"\n  },\n  "resolutions": {\n    "@types/bun": "1.4.4"\n  }\n}\n`;
+    const app = memoryCodemodApp({ 'package.json': source });
+    await codemod.run(app);
+    expect(app.files['package.json']).toBe(
+      source.replace('"@types/bun": "1.4.4"', `"@types/bun": "${BUN_TYPES_VERSION}"`),
+    );
+  });
+
+  test('an override alone is never edited nor reported', async () => {
+    const source = `{\n  "overrides": {\n    "@types/bun": "latest"\n  }\n}\n`;
+    const app = memoryCodemodApp({ 'package.json': source });
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+  });
+
+  test('a workspace manifest’s pin moves too, and only its @types/bun', async () => {
+    const web = `{\n  "name": "web",\n  "engines": {\n    "bun": ">=1.3.0"\n  },\n  "devDependencies": {\n    "@types/bun": "1.4.4"\n  }\n}\n`;
+    const app = memoryCodemodApp({ 'apps/web/package.json': web, 'packages/db/package.json': web });
+    const result = await codemod.run(app);
+    expect([...result.changed].sort()).toEqual([
+      'apps/web/package.json',
+      'packages/db/package.json',
+    ]);
+    const carried = web.replace('"1.4.4"', `"${BUN_TYPES_VERSION}"`);
+    expect(app.files['apps/web/package.json']).toBe(carried);
+    expect(app.files['packages/db/package.json']).toBe(carried);
+  });
 });
