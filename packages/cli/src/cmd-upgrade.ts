@@ -11,6 +11,7 @@ import { runUpgradeCodemods } from './cmd-upgrade-codemods';
 import { upgradeSpec } from './cmd-upgrade-spec';
 import type { CliCommand, CommandContext } from './command';
 import { failed, ok } from './command';
+import { wikiSource } from './docs-sources';
 import { staleTransitiveFloors } from './doctor-advisory-floors';
 import { supersededFindings } from './doctor-superseded';
 import { BadFlagError, BunVersionError } from './errors';
@@ -22,8 +23,10 @@ import { flagBool, flagString } from './parse';
 import { posixRelative } from './posix-path';
 import { typescriptLags } from './typescript-floor';
 import { applyAgentsLink, planAgentsLink } from './upgrade-agents-link';
+import { readBreakingPlan, withPlan } from './upgrade-breaking-plan-read';
 import type { BunEdit, BunManual } from './upgrade-bun-floor';
 import { editBunSites, floorOf, isBunSite } from './upgrade-bun-floor';
+import { settledManual } from './upgrade-bun-settled';
 import { requireCleanTree } from './upgrade-clean-tree';
 import { repoScripts, runHopGate, runRepoScripts } from './upgrade-gate';
 import { EVERY_RELEASE, previewCodemods } from './upgrade-gate-codemods';
@@ -174,7 +177,9 @@ export const createUpgradeCommand = (
     to: string | undefined,
     scope: GateScope | undefined,
   ): Promise<CommandResult> {
-    const dryRun = flagBool(ctx.args, 'dry-run');
+    // `--plan` is a dry run that also lists the hop's breaking entries: never a write.
+    const plan = flagBool(ctx.args, 'plan');
+    const dryRun = plan || flagBool(ctx.args, 'dry-run');
     const unfinished = await readUnfinished(root);
     const top = await requireCleanTree(ctx.runner, root, unfinished);
     const manifests = await readManifests(root);
@@ -188,6 +193,15 @@ export const createUpgradeCommand = (
     // already carried) — rather than answered done.
     const resume = resumable(unfinished, planned, dryRun);
     const hop = resume === undefined ? planned : { ...planned, from: resume.from, atTarget: false };
+    const withEntries = async (result: CommandResult): Promise<CommandResult> => {
+      if (!plan) return result;
+      const wikiDir = (await wikiSource())?.dir;
+      return withPlan(
+        result,
+        hop,
+        await readBreakingPlan({ runner: ctx.runner, root, hop, wikiDir }),
+      );
+    };
 
     if (hop.atTarget) {
       // A record for some other target is a hop since undone (`git stash`): nothing left to finish.
@@ -199,7 +213,7 @@ export const createUpgradeCommand = (
         hop.next === null
           ? msg('cli.upgrade.atLatest', { version: hop.to })
           : msg('cli.upgrade.atTarget', { version: hop.to, next: hop.next });
-      return ok('upgrade', summary, {
+      const atTarget = ok('upgrade', summary, {
         data: report({
           hop,
           done: true,
@@ -220,6 +234,7 @@ export const createUpgradeCommand = (
           msg('cli.upgrade.then', { then }),
         ],
       });
+      return withEntries(atTarget);
     }
 
     const bunRange =
@@ -263,7 +278,7 @@ export const createUpgradeCommand = (
       const then = thenLine({ hop, dryRun: true, app, gate: undefined, scripts: named });
       // This CLI's list, written nowhere: the hop itself applies the installed release's.
       const preview = app ? await previewCodemods(root, hop.from, hop.to) : undefined;
-      return ok('upgrade', msg('cli.upgrade.dryRun', { from: hop.from, to: hop.to }), {
+      const dry = ok('upgrade', msg('cli.upgrade.dryRun', { from: hop.from, to: hop.to }), {
         data: report({
           ...shared,
           done: false,
@@ -284,6 +299,7 @@ export const createUpgradeCommand = (
           ...preview,
         }),
       });
+      return withEntries(dry);
     }
 
     // From the first pin written until the gate returns: a stopped hop is told apart from a done one.
@@ -322,6 +338,7 @@ export const createUpgradeCommand = (
         runner: ctx.runner,
         root,
         onStage: stageReached,
+        say: write,
         codemods: { from: resume === undefined ? hop.from : EVERY_RELEASE, to: hop.to },
         ...(bunMoved === undefined ? {} : { bunMoved }),
         ...(scope === undefined ? {} : { only: scope }),
@@ -337,9 +354,11 @@ export const createUpgradeCommand = (
         ? gate.verify.ok && gate.codemods?.failure === undefined
         : scripts.length > 0 && redScripts.length === 0;
     const then = thenLine({ hop, dryRun: false, app, gate, scripts });
+    // The gate's codemods may have moved a site the floor edit listed: report what is still owed.
+    const owed = { ...writes, manual: await settledManual(root, writes.manual, floor) };
     const extra = {
-      data: report({ ...shared, done, dryRun: false, gate, scripts, then }),
-      lines: humanLines({ hop, writes, gate, scripts, then, agentsMd, typescript }),
+      data: report({ ...shared, writes: owed, done, dryRun: false, gate, scripts, then }),
+      lines: humanLines({ hop, writes: owed, gate, scripts, then, agentsMd, typescript }),
     };
     const span = { from: hop.from, to: hop.to };
     if (gate !== undefined) {
@@ -382,6 +401,15 @@ export const createUpgradeCommand = (
           reason:
             '--no-dry-run is refused: a hop is what a bare x upgrade is, so there is nothing to negate',
           fix: 'x upgrade --dry-run --json   # or, to move the pins: x upgrade --json',
+        });
+      }
+      if (ctx.args.flags.get('plan') === false) {
+        throw new BadFlagError({
+          flag: 'plan',
+          command: 'upgrade',
+          reason:
+            '--no-plan is refused: --plan only adds a read to a dry run, so there is nothing to negate',
+          fix: 'x upgrade --plan --json   # or, to move the pins: x upgrade --json',
         });
       }
       if (ctx.args.subcommand === 'codemods') return runUpgradeCodemods(ctx);

@@ -11,6 +11,7 @@ import { GATE_MESSAGES } from './messages-gate';
 import { OPS_MESSAGES } from './messages-ops';
 import { PROCESSES_MESSAGES } from './messages-processes';
 import { REPRO_MESSAGES } from './messages-repro';
+import { RETIRE_MESSAGES } from './messages-retire';
 import { SHOT_MESSAGES } from './messages-shot';
 import { STATUS_MESSAGES } from './messages-status';
 import { UPGRADE_MESSAGES } from './messages-upgrade';
@@ -335,6 +336,7 @@ const CATALOG = {
   ...PROCESSES_MESSAGES,
   ...FLOOR_MESSAGES,
   ...STATUS_MESSAGES,
+  ...RETIRE_MESSAGES,
   'cli.heavy.waiting':
     'heavy: {label} waits for {need} MB, position {position} of {queued}; {used} of {capacity} MB held by {holders} — leave it running; it starts by itself (bunx x heavy status)',
   'cli.heavy.waitingAdmission':

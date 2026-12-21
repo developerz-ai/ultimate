@@ -62,28 +62,32 @@ describe('the overview', () => {
     expect(page).toContain('Updated at ');
   });
 
-  test('the "updated at" stamp is read in the zone it is given, not the host’s', async () => {
-    // 03:04:05 UTC is 12:04:05 in Tokyo: the stamp states the reader's zone, never an ambient one.
-    const nowMs = Date.UTC(2026, 0, 2, 3, 4, 5);
+  test('the "updated at" stamp states its date and time in the zone it is given', async () => {
+    // 20:04:05 UTC on 1 January is 05:04:05 on 2 January in Tokyo: one instant, two zones, two
+    // stamps, so a formatter that drops `timeZone` fails on any host; the date makes yesterday's
+    // counts read as yesterday's on a page left open overnight.
+    const nowMs = Date.UTC(2026, 0, 1, 20, 4, 5);
     const data = await overviewData('24h', nowMs);
-    const page = await runWithContext(ctxOf({ locale: 'en', tz: 'Asia/Tokyo' }), () =>
-      renderToHtml(
-        JobsOverview({
-          data,
-          range: '24h',
-          nowMs,
-          locale: 'en',
-          timeZone: 'Asia/Tokyo',
-          hrefs: {
-            state: () => '#',
-            name: () => '#',
-            workers: '#',
-            range: (range) => `/ops/jobs?range=${range}`,
-          },
-        }),
-      ),
-    );
-    expect(page).toMatch(/Updated at 12:04:05\sPM/);
+    const stamp = (timeZone: string): Promise<string> =>
+      runWithContext(ctxOf({ locale: 'en', tz: timeZone }), () =>
+        renderToHtml(
+          JobsOverview({
+            data,
+            range: '24h',
+            nowMs,
+            locale: 'en',
+            timeZone,
+            hrefs: {
+              state: () => '#',
+              name: () => '#',
+              workers: '#',
+              range: (range) => `/ops/jobs?range=${range}`,
+            },
+          }),
+        ),
+      );
+    expect(await stamp('Asia/Tokyo')).toMatch(/Updated at Jan 2, 2026, 5:04:05\sAM/);
+    expect(await stamp('UTC')).toMatch(/Updated at Jan 1, 2026, 8:04:05\sPM/);
   });
 
   test('the chart stacks done under failed, and the per-name table reads the counters', async () => {

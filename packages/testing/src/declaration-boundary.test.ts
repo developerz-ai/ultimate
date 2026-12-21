@@ -1,6 +1,6 @@
 // What the guard restores of the tables `declaration-boundary.ts` lists, across files in one
-// process: a channel, a served recipe and a declared remote server a file's body added are gone
-// before the next file evaluates. Each pair is identical but for a name, so either order.
+// process: a channel, a served recipe, a declared remote server or an undrained island a file's
+// body added is gone before the next file evaluates. Each pair is identical but for a name.
 
 import { describe, expect, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
@@ -34,6 +34,19 @@ restoreDeclaredMcpServers(new Map([...declaredMcpServers(), ['server-${name}', {
 test('${name} sees its own recipe and server, and no other file’s', () => {
   expect([...servedRecipes()]).toEqual(['recipe-${name}']);
   expect([...declaredMcpServers().keys()]).toEqual(['server-${name}']);
+});
+`;
+
+const ACTION = join(PACKAGES, 'action', 'src', 'index.ts');
+
+/** What `mcpConfirmations` does, minus the server: a gate on a name, and the name noted. */
+const toolGater = (name: string): string => `import { expect, test } from 'bun:test';
+import { gatedToolNames, knownToolNames, noteToolNames, registerToolGate } from '${ACTION}';
+
+test('${name} starts with no tool gated, and leaves one gate behind', () => {
+  expect({ gated: gatedToolNames(), known: knownToolNames() }).toEqual({ gated: [], known: [] });
+  registerToolGate(['refund-${name}'], async (_call, run) => run());
+  noteToolNames(['refund-${name}']);
 });
 `;
 
@@ -104,7 +117,39 @@ test('${name} holds its own route and model, and no other file’s', () => {
 });
 `;
 
+/** Defines a route first, then leaves an island declared with no route after it to drain it. */
+const islandLeaver = (name: string): string => `import { expect, test } from 'bun:test';
+import { defineRoute, island } from '${RENDER}';
+
+const route = defineRoute({ render: 'static', offline: 'precache', hydrate: 'never',
+  meta: () => ({ title: 'T', description: 'd'.repeat(60) }) });
+
+test('${name} starts with no island declared, and leaves one waiting for a route', () => {
+  expect(route.islands).toEqual([]);
+  island({ src: './left-${name}.island.tsx' });
+});
+`;
+
 describe('module-scope declaration tables, in one process', () => {
+  test("an island a file's last test left undrained is not the next file's route's", async () => {
+    const { output, exitCode } = await runFixtures({
+      'one.test.ts': islandLeaver('one'),
+      'two.test.ts': islandLeaver('two'),
+    });
+    expect(output).toContain('2 pass');
+    expect(exitCode).toBe(0);
+  }, 30_000);
+
+  test('inside an app too, an undrained island is not the next file’s route’s', async () => {
+    const { output, exitCode } = await runFixtures({
+      'app.config.ts': 'export {};\n',
+      'one.test.ts': islandLeaver('one'),
+      'two.test.ts': islandLeaver('two'),
+    });
+    expect(output).toContain('2 pass');
+    expect(exitCode).toBe(0);
+  }, 30_000);
+
   test('a route and a model one file declared are gone before the next file declares its own', async () => {
     const { output, exitCode } = await runFixtures({
       'one.test.ts': routeDeclarer('one'),
@@ -150,6 +195,15 @@ describe('module-scope declaration tables, in one process', () => {
       'two.test.ts': channelDeclarer('two'),
     });
     expect(output).not.toContain('X_CHANNEL_DECLARATION_INVALID');
+    expect(output).toContain('2 pass');
+    expect(exitCode).toBe(0);
+  }, 30_000);
+
+  test('a tool gate one file registered is gone before the next file starts (#1787)', async () => {
+    const { output, exitCode } = await runFixtures({
+      'one.test.ts': toolGater('one'),
+      'two.test.ts': toolGater('two'),
+    });
     expect(output).toContain('2 pass');
     expect(exitCode).toBe(0);
   }, 30_000);

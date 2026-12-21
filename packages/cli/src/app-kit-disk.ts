@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import type { KitDisk, KitVerdict } from './app-kit';
 import { judgeKit } from './app-kit';
 import { appName } from './codemods/agents-dev-mcp';
+import { formatAsApp } from './kit/managed';
 import type { KitFile } from './kit/registry';
 import { kitFiles } from './kit/registry';
 import { names } from './templates/naming';
@@ -28,9 +29,12 @@ export async function kitAppName(root: string): Promise<string> {
   return (manifest === undefined ? undefined : appName(manifest)) ?? basename(root);
 }
 
-/** Every managed file rendered for the app at `root`. */
+/**
+ * Every managed file rendered for the app at `root`, in the app's own format: the writer and the
+ * drift judge compare these bytes.
+ */
 export async function managedKit(root: string): Promise<readonly KitFile[]> {
-  return kitFiles(names(await kitAppName(root)));
+  return formatAsApp(root, kitFiles(names(await kitAppName(root))));
 }
 
 /** The gate's, `x doctor`'s and `x upgrade`'s one question about an app. */

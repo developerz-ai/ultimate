@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/auth",
-  "version": "32.1.1",
+  "version": "33.0.0",
   "description": "Sessions, passwords, OAuth, MFA and api keys — resolved to one Actor",
   "keywords": [
     "ultimate",
@@ -44,15 +44,15 @@
     "LICENSE"
   ],
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "32.1.1",
-    "@ultimat3/db": "32.1.1",
-    "@ultimat3/schema": "32.1.1"
+    "@ultimat3/core": "33.0.0",
+    "@ultimat3/db": "33.0.0",
+    "@ultimat3/schema": "33.0.0"
   }
 }

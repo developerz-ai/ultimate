@@ -78,7 +78,7 @@ updates:
       # volume written by 17 needs pg_upgrade (#655, closed 2026-10-07). Minors still flow.
       - dependency-name: postgres
         update-types: ['version-update:semver-major']
-      # The `oven/bun:1.4-*` tags float to each new Bun patch, so a digest bump IS a Bun raise: it
+      # The `oven/bun:1.5-*` tags float to each new Bun patch, so a digest bump IS a Bun raise: it
       # moves with every pin site, the scaffold template's digest included, on `next`
       # (docs/ops/08-raise-bun.md). Per-directory bumps were red (#1677, #1679, #1680).
       - dependency-name: oven/bun

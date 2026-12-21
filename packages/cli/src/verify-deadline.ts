@@ -10,6 +10,7 @@ import type { ProcessEnviron } from './process-listing';
 import { PS_TIMEOUT_MS, procfsProcesses, psProcesses } from './process-listing';
 import type { FailedRuns } from './verify-failed-runs';
 import { failedRunsTally } from './verify-failed-runs';
+import { redactedArgv, shownCommandLine } from './verify-stalled-redact';
 import { gateStops } from './verify-worker-stops';
 
 /** Carried by every process a step starts, and inherited by everything those start in turn. */
@@ -84,9 +85,25 @@ const isTestWorker = (command: string): boolean => command.includes(' --test-wor
 /** How long a coordinator gets to say what its workers were holding before it is killed too. */
 const CRASH_REPORT_MS = 1_500;
 
+/** What a step's children are doing now — read by the idle limit (`verify-stalled-idle.ts`). */
+export interface StepActivity {
+  /** On the unfreezable clock: the last time a child started, printed or settled. */
+  readonly lastAt: number;
+  /** The pids of the children still running — the roots whose trees' CPU the idle limit reads. */
+  readonly pids: readonly number[];
+  /** Runs still in flight, spawned or not. */
+  readonly inFlight: number;
+  /** The children's latest output, both streams, its last `TAIL_CHARS`: where the last line is. */
+  readonly tail: string;
+}
+
+const TAIL_CHARS = 2_048;
+
 export interface StepGuard {
   /** `runner`, with every child tagged — and refusing to start one once the step has expired. */
   readonly runner: Runner;
+  /** What the children are doing now: when they last did anything, and what they last printed. */
+  activity(): StepActivity;
   /** Stop the step: no further child starts, every tagged process is killed, and what was in flight is told. */
   expire(): Promise<StepExpiry>;
 }
@@ -116,6 +133,9 @@ export function guardStep(
   // progress.
   let finished = { runs: 0, slowestMs: 0 };
   const failed = failedRunsTally();
+  // real-clock: the idle limit judges a child's silence on the clock a test cannot pin.
+  let lastAt = realPerformanceNow();
+  let tail = '';
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
   // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
@@ -143,11 +163,14 @@ export function guardStep(
         env: { ...options.env, [STEP_TAG_ENV]: value },
         onSpawn: (spawnedPid) => {
           pid = spawnedPid;
+          lastAt = realPerformanceNow();
           spawned.set(spawnedPid, command);
           options.onSpawn?.(spawnedPid);
         },
         onOutput: (stream, text) => {
           printed[stream] += text.length;
+          lastAt = realPerformanceNow();
+          tail = (tail + text).slice(-TAIL_CHARS);
           options.onOutput?.(stream, text);
         },
       });
@@ -169,9 +192,16 @@ export function guardStep(
         return result;
       } finally {
         inFlight.delete(run);
+        lastAt = realPerformanceNow();
         if (pid !== undefined) spawned.delete(pid);
       }
     },
+    activity: (): StepActivity => ({
+      lastAt,
+      pids: [...spawned.keys()],
+      inFlight: inFlight.size,
+      tail,
+    }),
     async expire(): Promise<StepExpiry> {
       expired = true;
       const red = failed.read();
@@ -299,11 +329,8 @@ export async function killTrees(
   const killed: KilledProcess[] = [];
   for (const [pid, command] of spawned) {
     if (pid === process.pid || !(await killTree(pid))) continue;
-    const line = command.join(' ');
-    killed.push({
-      pid,
-      command: line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS)}…` : line,
-    });
+    // Cut per argument, before the join: a joined line cannot tell where a secret value ends.
+    killed.push({ pid, command: clipped(redactedArgv(command)) });
   }
   return killed;
 }
@@ -329,30 +356,42 @@ const SWEEPS = 5;
 
 const COMMAND_CHARS = 240;
 
+/** Cut to `COMMAND_CHARS`, marked when it was. */
+const clipped = (line: string): string =>
+  line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS)}…` : line;
+
+/** A process's command line twice: as matched (`only`), and as a finding may show it. */
+interface CommandLine {
+  readonly raw: string;
+  readonly shown: string;
+}
+
 /**
  * A process's argv, read BEFORE it is killed — afterwards there is nothing to read. procfs where
- * there is one, `ps` otherwise; a process that is already gone is named by its pid alone.
+ * there is one (NUL-separated, so cut per argument), `ps` otherwise (one line, shown as its
+ * program only: `verify-stalled-redact.ts`); a process that is already gone is its pid alone.
  */
-async function commandOf(pid: number): Promise<string> {
-  let text = await Bun.file(`/proc/${String(pid)}/cmdline`)
+async function commandOf(pid: number): Promise<CommandLine> {
+  const proc = await Bun.file(`/proc/${String(pid)}/cmdline`)
     .text()
     .catch(() => '');
-  if (text === '') {
-    try {
-      const ps = Bun.spawn(['ps', '-ww', '-o', 'command=', '-p', String(pid)], {
-        stdout: 'pipe',
-        stderr: 'ignore',
-        timeout: PS_TIMEOUT_MS,
-        killSignal: 'SIGKILL',
-      });
-      text = await new Response(ps.stdout).text();
-      await ps.exited;
-    } catch {
-      text = '';
-    }
+  if (proc !== '') {
+    return { raw: proc.split('\0').join(' ').trim(), shown: clipped(shownCommandLine(proc, true)) };
   }
-  const line = text.split('\0').join(' ').trim();
-  return line.length > COMMAND_CHARS ? `${line.slice(0, COMMAND_CHARS)}…` : line;
+  let text = '';
+  try {
+    const ps = Bun.spawn(['ps', '-ww', '-o', 'command=', '-p', String(pid)], {
+      stdout: 'pipe',
+      stderr: 'ignore',
+      timeout: PS_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    });
+    text = await new Response(ps.stdout).text();
+    await ps.exited;
+  } catch {
+    text = '';
+  }
+  return { raw: text.trim(), shown: clipped(shownCommandLine(text, false)) };
 }
 
 /**
@@ -373,7 +412,7 @@ export async function killTagged(
   const killed = new Map<number, KilledProcess>();
   // Read once per pid and BEFORE the first signal: a worker exits on its own the moment its
   // coordinator dies, and one read between two kills would find it already gone.
-  const commands = new Map<number, string>();
+  const commands = new Map<number, CommandLine>();
   // From the listing itself, never a lookup per pid between it and the signal.
   const parents = new Map<number, number>();
   for (let sweep = 0; sweep < SWEEPS; sweep += 1) {
@@ -386,7 +425,7 @@ export async function killTagged(
       if (!commands.has(pid)) commands.set(pid, await commandOf(pid));
     }
     const found =
-      only === undefined ? tagged : tagged.filter((pid) => only(commands.get(pid) ?? ''));
+      only === undefined ? tagged : tagged.filter((pid) => only(commands.get(pid)?.raw ?? ''));
     const fresh = found.filter((pid) => !killed.has(pid));
     if (found.length === 0) break;
     if (killed.size === 0) signalling?.();
@@ -395,7 +434,7 @@ export async function killTagged(
       try {
         process.kill(pid, 'SIGKILL');
         if (!killed.has(pid)) {
-          const one = { pid, command: commands.get(pid) ?? '' };
+          const one = { pid, command: commands.get(pid)?.shown ?? '' };
           killed.set(pid, parent === undefined ? one : { ...one, parent });
         }
       } catch {

@@ -5,6 +5,7 @@
 import { TEMPLATE_CODEMOD_ROWS_31_40 } from './template-codemods-rows-31.40';
 import { TEMPLATE_CODEMOD_ROWS_31_64 } from './template-codemods-rows-31.64';
 import { TEMPLATE_CODEMOD_ROWS_32 } from './template-codemods-rows-32';
+import { TEMPLATE_CODEMOD_ROWS_33 } from './template-codemods-rows-33';
 import { TEMPLATE_CODEMOD_HISTORY } from './template-codemods-rows-history';
 
 export type TemplateCodemodRow =
@@ -36,6 +37,7 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...TEMPLATE_CODEMOD_HISTORY,
   ...TEMPLATE_CODEMOD_ROWS_31_64,
   ...TEMPLATE_CODEMOD_ROWS_32,
+  ...TEMPLATE_CODEMOD_ROWS_33,
   {
     template: 'biome.json',
     since: '31.57.0',
@@ -81,6 +83,8 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
     '.claude/skills/feature/SKILL.md',
     '.claude/skills/planx/SKILL.md',
   ].map((template) => ({ template, since: '31.53.1', none: KIT_MANAGED_WHY })),
+  // `paths:` above `allowed-tools:`, so Biome's Markdown formatter cannot read the list on (32.2.0).
+  { template: '.claude/skills/design-research/SKILL.md', since: '32.2.0', none: KIT_MANAGED_WHY },
   { template: '.claude/README.md', since: '31.53.0', codemod: 'agent-kit' },
   ...['apps/web/DESIGN.md', 'packages/cli/src/templates/scaffold-design.ts'].map((template) => ({
     template,

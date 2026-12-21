@@ -71,6 +71,60 @@ describe('unit · codemod edits, a removal and an insert', () => {
     expect(await editSnippets(app, 'a.md', [edit])).toEqual({ changed: [], skipped: [] });
     expect(app.files['a.md']).toBe('row a\nrow b\n');
   });
+
+  // #1767: a formatter respaced the inserted line's comment, so its exact text is gone; re-inserting
+  // it wrote a duplicate key. Horizontal whitespace is no part of whether an insert landed.
+  test('an insert a formatter respaced is done, never applied a second time', async () => {
+    const edit = { from: 'spec:', to: 'spec:\n  ttl: 600 # one finished job' };
+    const app = memoryCodemodApp({ 'v.yaml': 'spec:\n  ttl: 600  #  one finished job\n' });
+    expect(await editSnippets(app, 'v.yaml', [edit])).toEqual({ changed: [], skipped: [] });
+    expect(app.files['v.yaml']).toBe('spec:\n  ttl: 600  #  one finished job\n');
+  });
+
+  // Indentation is structure and a quoted scalar is a value: neither is a formatter's respacing, so
+  // a near match is neither done nor written over — it is reported, with the change to make.
+  const near = {
+    'a sibling where the insert is a child': [
+      { from: 'nested:', to: 'nested:\n    ttl: 600' },
+      'spec:\n  nested:\n  ttl: 600\n',
+    ],
+    'the key already there, spaced before its colon': [
+      { from: 'spec:', to: 'spec:\n  ttl: 600' },
+      'spec:\n  ttl : 600\n',
+    ],
+    'the key already there, right below a from that ends its line': [
+      { from: 'spec:\n', to: 'spec:\n  ttl: 600\n' },
+      'spec:\n  ttl : 600\n',
+    ],
+    'the key already there, above the line the insert follows': [
+      { from: '  name: a', to: '  name: a\n  ttl: 600' },
+      'spec:\n  ttl: 30\n  name: a\n',
+    ],
+    'the key already there, further down its mapping': [
+      { from: 'spec:', to: 'spec:\n  ttl: 600' },
+      'spec:\n  name: a\n  ttl: 30\n',
+    ],
+    'a quoted value spaced differently': [
+      { from: 'spec:', to: 'spec:\n  label: "a b"' },
+      'spec:\n  label: "a  b"\n',
+    ],
+  } as const;
+  test('the same key in another mapping is no reason to skip: the insert lands', async () => {
+    const edit = { from: 'spec:', to: 'spec:\n  ttl: 600' };
+    const app = memoryCodemodApp({ 'v.yaml': 'spec:\n  name: a\nother:\n  ttl: 30\n' });
+    expect((await editSnippets(app, 'v.yaml', [edit])).changed).toEqual(['v.yaml']);
+    expect(app.files['v.yaml']).toBe('spec:\n  ttl: 600\n  name: a\nother:\n  ttl: 30\n');
+  });
+
+  for (const [shape, [edit, text]] of Object.entries(near)) {
+    test(`an insert near a line it does not equal is reported, never done or doubled: ${shape}`, async () => {
+      const app = memoryCodemodApp({ 'v.yaml': text });
+      const result = await editSnippets(app, 'v.yaml', [edit]);
+      expect(result.changed).toEqual([]);
+      expect(result.skipped.map((skip) => skip.path)).toEqual(['v.yaml']);
+      expect(app.files['v.yaml']).toBe(text);
+    });
+  }
 });
 
 describe('unit · codemod edits, a Windows checkout', () => {

@@ -1,5 +1,5 @@
-// The `x token`, `x config`, `x logs`, `x cache` and `x explain` rows of the CLI catalog
-// (`messages.ts` composes them): what each operator command found or did. Data only.
+// The `x token`, `x config`, `x logs`, `x cache`, `x explain` and `x deploy` kustomize/probe rows
+// of the CLI catalog (`messages.ts` composes them): what each operator command did. Data only.
 
 export const OPS_MESSAGES = {
   'cli.token.created': 'issued {prefix} with {count} scope(s) — the token is printed once, below',
@@ -29,4 +29,13 @@ export const OPS_MESSAGES = {
     '{query}: sent no statement — its rows come from memory or a provider that reads no table',
   'cli.explain.exempt': '  may scan: {reason}',
   'cli.explain.refused': '  not planned: {reason}',
+  'cli.deploy.kustomizeEmitted':
+    'wrote {count} kustomize file(s) under {dir}, from the helm chart values',
+  'cli.deploy.kustomizePlanned':
+    'would write {count} kustomize file(s) under {dir}; nothing written',
+  'cli.deploy.kustomizeApply': '  apply with: {command}',
+  'cli.deploy.probesChecked':
+    '{probes} probe(s) in {files} manifest file(s) read: {count} warning(s)',
+  'cli.deploy.probeWarnings': '{count} probe warning(s) — not in the verdict until the next major:',
+  'cli.deploy.probeWarning': '  {code}: {cause} — fix: {fix}',
 } as const;

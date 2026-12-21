@@ -44,6 +44,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'fixture-in-image': [
     ['1dl9wb8xfgcjw', 'warning'],
+    ['1snvvy8ee5r8z', 'warning'],
     ['20ynd8n93evh7', 'warning'],
     ['397h5up3efgcq', 'warning'],
     ['8wsv06h7qobr', 'warning'],
@@ -84,6 +85,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['31gjhz3nyf0gz', 'error'],
     ['3sv7cz0ucwkq5', 'error'],
   ],
+  'legacy-jsx-attribute': [['25z4c3cfwi3g3', 'warning']],
   'motion-adapter': [
     ['1ou8j67cpnjdw', 'error'],
     ['1xwu8j0vup1kd', 'warning'],
@@ -95,6 +97,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['ljlwh6kyu2gx', 'warning'],
   ],
   'native-confirm': [
+    ['11vzei2q8wcxc', 'error'],
     ['1bgxhi1rr73up', 'error'],
     ['1f7eh34hj085a', 'error'],
     ['1quhr24u88aeh', 'error'],
@@ -119,6 +122,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'raw-fetch': [
     ['17xdeprvzx5v2', 'error'],
+    ['1gpw491l9rr6b', 'error'],
     ['1hgdwthi7j353', 'error'],
     ['21v2jbczhqz8k', 'error'],
     ['3qp7spsgzc019', 'error'],
@@ -136,6 +140,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['3qu74px1wei5s', 'error'],
     ['jv1uw7r14p4', 'error'],
     ['ll7h7zpr075u', 'error'],
+    ['vn6hca3u52kd', 'error'],
   ],
   'raw-length': [
     ['19by09okc9bse', 'error'],
@@ -189,6 +194,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['amtu83kkgb78', 'error'],
   ],
   'runtime-pin': [
+    ['1qvuo0olqj1e2', 'error'],
     ['28ffbpwy4q2ji', 'error'],
     ['2xr2x2hjhyo1n', 'error'],
   ],
@@ -276,6 +282,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'internal-href': ['30yj6m7mukl4i'],
   'island-mount-clears': ['2jkeu60fnvtdg'],
   'island-without-states': ['vls0ujdd16gw'],
+  'legacy-jsx-attribute': ['23ua16feudc7a'],
   'motion-adapter': ['2y1k1zjt99ndz'],
   'motion-reduced': ['2aqs5sn0pffwy'],
   'native-confirm': ['1c7vps5wn37uv', 'qwyn1mzn9ace'],
@@ -292,7 +299,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'repo-await-in-loop': ['2axgbb82wldt4'],
   'repo-raw-sql': ['1wxenxatjt885', 'c5pfl8w3qj94', 'f19j7irkta44', 'r5zdgp6klgst'],
   'repo-unbounded': ['98ncw525gpmo'],
-  'runtime-pin': ['dy20fh65qziz'],
+  'runtime-pin': ['1ayuqwad7apqt', 'dy20fh65qziz'],
   'semantic-interactive': ['2uh0p6xoh996t', '393msxyy1bz36'],
   'state-colour': ['24wvtwvrvmiq2'],
   'unbounded-fanout': ['key86lol3wnh'],

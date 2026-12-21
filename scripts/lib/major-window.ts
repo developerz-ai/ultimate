@@ -81,16 +81,23 @@ export const recordedException = (changelog: Changelog, version: string): string
   return section === undefined ? undefined : RECORDED.exec(section.body)?.[1];
 };
 
-/** The owner's early release ruling covers the Solid 2 release alone. */
-const SOLID_2_RELEASE = '32.0.0';
-const SOLID_2_RELEASE_RULING =
-  '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).';
+/**
+ * The owner's early release rulings (wiki/Stability.md), one major each: a ruling excuses its own
+ * version alone, and only while its line stands in that version's section (or `[Unreleased]`
+ * before the bump), so the record ships with the release it excused.
+ */
+const OWNER_RELEASE_RULINGS: ReadonlyMap<string, string> = new Map([
+  ['32.0.0', '> **Owner release exception:** Ship Ultimate 32.0.0 for Solid 2 (2026-12-08).'],
+  ['33.0.0', '> **Owner release exception:** Ship Ultimate 33.0.0 for Bun 1.5.0 (2026-12-20).'],
+]);
 
-const solid2ReleaseApproved = (changelog: Changelog): boolean => {
+const ownerRuled = (version: string, changelog: Changelog): boolean => {
+  const ruling = OWNER_RELEASE_RULINGS.get(version);
+  if (ruling === undefined) return false;
   const section =
-    changelog.find((one) => one.version === SOLID_2_RELEASE) ??
+    changelog.find((one) => one.version === version) ??
     changelog.find((one) => one.version === UNRELEASED);
-  return section?.body.split('\n').includes(SOLID_2_RELEASE_RULING) ?? false;
+  return section?.body.split('\n').includes(ruling) ?? false;
 };
 
 /** The newest major from the opener on, and the day the next one may ship. Undefined before it. */
@@ -129,7 +136,7 @@ export function majorWindowFindings(input: {
   const major = lineOf(input.version);
   if (major === undefined || major <= WINDOW_OPENS_AT_MAJOR) return [];
   if (!opensMajorLine(input.version, input.changelog)) return [];
-  if (input.version === SOLID_2_RELEASE && solid2ReleaseApproved(input.changelog)) return [];
+  if (ownerRuled(input.version, input.changelog)) return [];
   const all = majors(input.changelog);
   const own = all.find((one) => one.version === input.version);
   const date = own?.date ?? input.today;

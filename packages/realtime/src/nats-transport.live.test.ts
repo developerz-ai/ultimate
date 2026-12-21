@@ -135,7 +135,9 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
       bucket: BUCKET,
       app: APP,
       // Zero, and it has to be: the library redials a server once `lastConnect + wait <= Date.now()`,
-      // and the test preload freezes `Date.now()` — any positive wait is never reached.
+      // and the test preload freezes `Date.now()` — any positive wait is never reached. The
+      // PRODUCTION backoff is proved under `realClock()` in `@ultimat3/testing`'s
+      // `nats-reconnect-real-clock.live.test.ts` (#1780): a tier-3 test cannot import that package.
       backoff: { base: 0, max: 0, factor: 1, jitter: 'none' },
       onError: () => undefined,
     });
@@ -184,7 +186,8 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
       url: throughRelay(url ?? '', relay.port),
       bucket: BUCKET,
       app: APP,
-      // One attempt, so the budget is spent in milliseconds; zero wait for the frozen `Date.now()`.
+      // One attempt, so the budget is spent in milliseconds; zero wait for the frozen `Date.now()`
+      // (the production backoff: `nats-reconnect-real-clock.live.test.ts`, `@ultimat3/testing`).
       maxReconnectAttempts: 1,
       backoff: { base: 0, max: 0, factor: 1, jitter: 'none' },
       onError: (error) => reported.push(String(error)),

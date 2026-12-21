@@ -7,6 +7,7 @@
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { KEEP_GLOBAL_CLI_ENV } from '../packages/cli/src/local-cli';
 import { TEMP_TREE_GIT_ENV, tempTree } from '../packages/testing/src/temp-tree';
 import { LONG_RUN_TIMEOUT_MS, run } from './lib/run';
 import { adoptInto } from './upgrade-fixtures-cache';
@@ -217,8 +218,10 @@ export async function runFixture(input: FixtureInput, admin?: AdminStatement): P
     const now = serveScope({ kind: 'head', packed: input.packed }, packuments);
     try {
       await Bun.write(join(dir, '.npmrc'), scopeLine(now.url));
-      // This checkout's CLI, as `bunx @ultimat3/cli@latest upgrade` would run it: the app's own older
-      // CLI does not answer `upgrade` for it (`local-cli.ts`, OUTLIVES_THE_APP_CLI).
+      // This checkout's CLI, as `bunx @ultimat3/cli@latest upgrade` would run it. The app's own CLI
+      // hands over only when it is not older (`local-cli.ts`, OUTLIVES_THE_APP_CLI), and a fixture
+      // at HEAD's stamp is not: before a major is stamped, HEAD still carries the version it hops
+      // from. Kept global, so the hop is HEAD's and never the fixture's own.
       const hop = await run(
         [
           process.execPath,
@@ -228,7 +231,7 @@ export async function runFixture(input: FixtureInput, admin?: AdminStatement): P
           input.head,
           '--json',
         ],
-        { cwd: dir, env, timeoutMs: HOP_TIMEOUT_MS },
+        { cwd: dir, env: { ...env, [KEEP_GLOBAL_CLI_ENV]: '1' }, timeoutMs: HOP_TIMEOUT_MS },
       );
       lap('hop');
       const reading = readHop(commandDocument(hop.output, 'upgrade'));

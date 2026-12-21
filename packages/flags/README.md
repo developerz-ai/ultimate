@@ -203,6 +203,24 @@ in the manifest and no MCP tool, and this file claimed all three until 12.0.0. T
 consumer it can ever have — a manifest is derived from source and this reads a registry an app's own
 imports fill at runtime — so the one reachable surface is a CLI command, which loads the app first.
 
+## Every export
+
+`src/index.ts`, explicit. As of 2026-12.
+
+| Export | Is |
+|---|---|
+| `defineFlag(def): Flag` | declare one flag; a second declaration of a key is `X_FLAG_DUPLICATE` |
+| `isEnabled(key, actor, subjects?): boolean` | the one way to ask; synchronous; `actor` may be `null` |
+| `applyFlagSnapshot(snapshot): SnapshotResult` | land a store's targeting, `{ applied, unknown }` — `unknown` lists keys this build does not declare |
+| `flagsReport(): FlagsReport` | `{ flags: FlagFacts[], expired: string[] }`, sorted by key |
+| `configureFlags({ reportEveryMs? })` | the per-flag report interval; `FlagsRuntimeOptions` |
+| `BUCKETS` | `100`: the rollout's modulus, `fnv1a(key + ':' + subjectId) % BUCKETS` |
+| `FlagsError` · `FlagsErrorCode` | the package's error class and its code union |
+| `flagExpiryInvalid(key, given)` | builds the `X_FLAG_EXPIRY_INVALID` refusal `defineFlag` throws — same cause, same `fix:` |
+| `Flag` · `FlagDef` · `PermanentFlagDef` · `TemporaryFlagDef` · `FlagKind` | the declaration union and its normalised form |
+| `FlagTargeting` · `FlagSubjects` | the targeting table above; the call site's `{ <kind>: id }` map |
+| `FlagFacts` · `FlagsReport` · `SnapshotResult` | the projection's and the snapshot's shapes |
+
 ## What it owns
 
 | Module | Owns |
@@ -219,7 +237,7 @@ imports fill at runtime — so the one reachable surface is a CLI command, which
 
 ## Boundary
 
-Tier 1. May import tiers 0-0 only — enforced by `bun run scripts/boundaries.ts`.
+Tier 1. Imports `@ultimat3/core` alone (tier 0) — enforced by `bun run boundaries`.
 
 ## Errors
 
@@ -233,4 +251,4 @@ a job boundary the class is gone and the `code` is what survives — match on th
 
 | Class | Code | Declared in |
 |---|---|---|
-| `FlagsError` | any `FlagsErrorCode` — `FLAGS_ERROR_CODES` | `src/errors.ts` |
+| `FlagsError` | any `FlagsErrorCode` — the six codes above (`FLAGS_ERROR_CODES`, not exported) | `src/errors.ts` |

@@ -5,7 +5,6 @@
 // why: Bun exposes no path-join primitive; the installed bin is assembled from the app root.
 import { join } from 'node:path';
 import { t } from '@ultimat3/schema';
-import { CODEMODS } from './codemods';
 import type { CodemodsReport } from './codemods/engine';
 import { runCodemods } from './codemods/engine';
 import { fsCodemodApp } from './codemods/engine-fs';
@@ -13,6 +12,7 @@ import { supersededFindings } from './doctor-superseded';
 import type { ExecResult, Runner } from './exec';
 import { LOCAL_CLI_BIN } from './local-cli';
 import type { Finding } from './output';
+import { declinedCodemods } from './upgrade-codemods-declined';
 import { documentIn } from './upgrade-document';
 import { manifestSnapshot, reinstallIfMoved } from './upgrade-gate-codemods-install';
 import { installMergeDrivers } from './upgrade-merge-drivers';
@@ -100,7 +100,7 @@ export async function applyHopCodemods(input: {
       : {
           ...(await runCodemods({
             app: fsCodemodApp(root),
-            codemods: CODEMODS,
+            codemods: await declinedCodemods(root),
             from,
             to,
             dryRun: false,
@@ -124,7 +124,7 @@ export async function previewCodemods(
 ): Promise<{ readonly codemods: HopCodemods; readonly superseded: readonly Finding[] }> {
   const own = await runCodemods({
     app: fsCodemodApp(root),
-    codemods: CODEMODS,
+    codemods: await declinedCodemods(root),
     from,
     to,
     dryRun: true,

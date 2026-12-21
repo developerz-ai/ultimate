@@ -9,16 +9,21 @@ bunx create-ultimate myapp && cd myapp && bun run setup && bun run dev
 Guide: [Getting started](https://github.com/developerz-ai/ultimate/wiki/Getting-Started).
 
 `bun run setup` is the scaffold's own script (`bin/setup.ts`, run by Bun — the same command in
-PowerShell, cmd and bash) and it is not optional: `x new` writes files and installs nothing, so
-`x dev` on the tree it just wrote fails with `X_BUILD_FAILED`. The script installs the dependencies, writes `.env.development.local`, generates and applies the first migration, seeds,
-and writes `x.manifest.json` — six commands, idempotent, so it is safe to re-run after every pull.
+PowerShell, cmd and bash) and it is not optional: `x new` writes files and installs nothing (no
+`node_modules`), so `x dev` on the tree it just wrote fails with `X_BUILD_FAILED`. As of 2026-12 it
+runs six commands — `bun install`, `x merge-driver install`, `x db gen initial` (only while
+`packages/db/migrations/` holds no `.sql`), `x db migrate`, `x db seed`, `x manifest` — and writes
+`.env.development.local` when absent. Idempotent: safe to re-run after every pull. Source:
+`packages/cli/src/templates/scaffold-bin.ts`.
 
-Thin wrapper over `x new` — same templates, same flags, no second code path.
+Thin wrapper over `x new` — same templates, same flags, no second code path. Every `fix:` it
+prints names `bunx create-ultimate …`, the command you typed. The name must match
+`^[a-z][a-z0-9-]{1,63}$` (`defineConfig`'s rule): `bunx create-ultimate a` is `X_CLI_BAD_FLAG`.
 
 | Flag | Does |
 |---|---|
 | `--dir <path>` | parent directory (default: cwd) |
-| `--shape <shape>` | start from an app shape — `api`, `blog` ([Shapes](https://github.com/developerz-ai/ultimate/wiki/Shapes)); never with `--no-example` |
+| `--shape <shape>` | start from an app shape — `api`, `blog`, `dashboard`, `saas`, `agent`, `realtime`, `content`, `offline` ([Shapes](https://github.com/developerz-ai/ultimate/wiki/Shapes)); never with `--no-example`. Default: none — the dashboard and the example slice |
 | `--no-example` | skip the example feature slice |
 | `--no-git` | leave a bare directory; do not `git init` and commit |
 | `--dry-run` | print the file list, write nothing |
@@ -41,6 +46,9 @@ every `@ultimat3/*` is a `file:` override onto its source. `repro` with no file 
 It takes `--dir` (the parent, default cwd), `--framework` (the checkout to link; none found → the
 registry) and `--json` — kept out of the table above, which is `x new`'s flags and nothing else.
 
-What you get: `apps/web/{site,app,api,shared}`, `apps/admin` with MCP on, `apps/{mobile,desktop}`
-placeholders, `packages/{domain,db,i18n,ui,mcp}`, `bin/`, `docker/`, `app.config.ts` — a landing
-page at 0kb JS, a streaming authed dashboard, a seeded database and `x verify` green.
+What you get (`--dry-run --json` lists every file, `data.files`): `apps/web/{site,app,api,shared}`,
+`apps/admin` with MCP on, `apps/{mobile,desktop}` placeholders, `packages/{domain,db,i18n,ui,mcp}`,
+`bin/setup.ts`, `docker/` (Dockerfile, compose files, Helm chart), `guards/`, `.github/workflows/`,
+`.claude/` (agents, skills, hooks), `CLAUDE.md` + `AGENTS.md`, `app.config.ts`, `x.verify.json` — a
+landing page at 0kb JS, a streaming authed dashboard, and after `bun run setup` a seeded database and
+`x verify` green.

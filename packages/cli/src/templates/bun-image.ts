@@ -17,8 +17,8 @@ export interface BunImage {
 
 const series = REQUIRED_BUN.split('.').slice(0, 2).join('.');
 const variant = 'alpine';
-// `docker buildx imagetools inspect oven/bun:1.4.4-alpine` — moved together with REQUIRED_BUN.
-const digest = 'sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a';
+// `docker buildx imagetools inspect oven/bun:1.5.0-alpine` — moved together with REQUIRED_BUN.
+const digest = 'sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645';
 
 export const SCAFFOLD_BUN_IMAGE: BunImage = {
   patch: REQUIRED_BUN,
@@ -39,7 +39,9 @@ const DIGEST_PATCHES: Readonly<Record<string, string>> = {
   'sha256:d888c0ae6c86d7866ff10c5aafdd9077b36aee6455b33dd270fb93c0dd5cef6f': '1.4.2',
   // 28.0.0
   'sha256:629e17411f1f129dbec3af78d5af9c9f2a937435c80349437206c6b0b7422373': '1.4.3',
-  // 29.0.0 onward
+  // 29.0.0 through 32.x
+  'sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a': '1.4.4',
+  // the major that moves the floor to 1.5.0, onward
   [digest]: REQUIRED_BUN,
 };
 

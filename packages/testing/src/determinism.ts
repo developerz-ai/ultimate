@@ -109,6 +109,9 @@ const FrozenDate = new Proxy(FrozenClassDate, {
   apply: (): string => new RealDate(frozenAt).toString(),
 });
 
+/** The engine's own `Date`, captured before any install: what `realClock()` hands a live test. */
+export const RealDateConstructor: DateConstructor = RealDate;
+
 /**
  * The unfreezable monotonic clock, in milliseconds. Use it for elapsed-time budgets that must keep
  * working when a test pins `performance.now` locally. The harness leaves that clock live;

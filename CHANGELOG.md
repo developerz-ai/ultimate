@@ -16,6 +16,9 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
+| [33.0.0](docs/changelog/33.0.0.md) | 2026-12-20 | Bun 1.5.0 is the floor: CI, the release job, the framework image and every scaffold run it, and `x` refuses Bun 1.4.x. |
+| [32.2.1](docs/changelog/32.2.1.md) | 2026-12-20 | The `vendored-guards` codemod moves every import of a guard copy it renames, and reports a guard that imports a copy it deleted. An app with interdependent vendored guards no longer upgrades into a red typecheck. |
+| [32.2.0](docs/changelog/32.2.0.md) | 2026-12-20 | `x upgrade --plan --json` previews every breaking entry a hop carries, marked codemod or manual. Four new codemods ship: `filtered-write-chain`, `all-bounded`, `on-mount` and `dependabot-group`. |
 | [32.1.1](docs/changelog/32.1.1.md) | 2026-12-19 | Each e2e test file runs in its own browser context, so cookies, sign-ins, service workers and offline state no longer leak into the next file. |
 | [32.1.0](docs/changelog/32.1.0.md) | 2026-12-19 | Each app's NATS traffic moves to its own subjects. A best-effort bridge carries rolling deploys; isolation is complete once every app is upgraded and the bridge is off (`NATS_LEGACY_SUBJECTS=0`). |
 | [32.0.1](docs/changelog/32.0.1.md) | 2026-12-14 | `x new` and `x upgrade` name development Docker Compose projects `<app>-dev`, so apps with distinct Compose project names do not take over each other's containers. |

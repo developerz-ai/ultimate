@@ -11,7 +11,7 @@ export const upgradeSpec: CommandSpec = {
   summary:
     'move every @ultimat3/* one major in lockstep, raise the Bun floor, install, apply codemods, gate — and name the section to read',
   usage:
-    'x upgrade [--to <version>] [--only <step>[,<step>…]] [--dry-run] [--json] · x upgrade codemods --from <version> [--to <version>] [--dry-run] [--json]',
+    'x upgrade [--to <version>] [--only <step>[,<step>…]] [--dry-run] [--plan] [--json] · x upgrade codemods --from <version> [--to <version>] [--dry-run] [--json] · x upgrade codemods --decline <id> --why <reason> [--json]',
   // The one command a repository with pins and no `app.config.ts` can still use: `upgrade-root.ts`
   // finds its root, and its report says which check it could run. `codemods` needs the app.
   subcommands: UPGRADE_SUBCOMMANDS,
@@ -31,6 +31,19 @@ export const upgradeSpec: CommandSpec = {
         'the release the app came from: the codemods whose version lies after it, up to --to, run',
     },
     {
+      name: 'decline',
+      type: 'string',
+      subcommands: ['codemods'],
+      summary:
+        "settle a codemod's change the app keeps its own version of: writes one x.verify.json codemodsDeclined row per file it would change (needs --why); offered again only when the codemod's change moves",
+    },
+    {
+      name: 'why',
+      type: 'string',
+      subcommands: ['codemods'],
+      summary: 'with --decline: the reason the app keeps its own version, written into each row',
+    },
+    {
       name: 'only',
       type: 'string',
       subcommands: ['run'],
@@ -42,6 +55,13 @@ export const upgradeSpec: CommandSpec = {
       type: 'boolean',
       summary:
         'report the pins, the Bun floor edits, the codemods and the section; write nothing, run no gate',
+    },
+    {
+      name: 'plan',
+      type: 'boolean',
+      subcommands: ['run'],
+      summary:
+        "a dry run plus data.plan: every breaking entry of the hop's walkthrough, each marked codemod (the one carrying it) or manual (the hand step), with the app's tracked files that spell its names",
     },
   ],
 };

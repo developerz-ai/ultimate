@@ -396,9 +396,14 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_KIT_SHADOWED: 'bunx x kit',
   X_TYPECHECK_REFERENCE_INCOMPLETE: 'x verify --only typecheck --json',
   X_OPENAPI_METHOD_CLASH:
-    "query({ http: { path: '/orders/:id/summary' } })   // pin the read off the path the cause names, or give the action another method: action({ http: { path, method: 'PUT' } })",
+    "query({ http: { path: '/orders/:id/summary' } })   // one method twice: pin the read off the path the cause names, or give the action another method: action({ http: { path, method: 'PUT' } }); one template, two parameter names: spell it with one parameter name on every pin at that template, query({ http: { path: '/orders/:id' } }), or move one off the template when both answer one method",
   X_SASS_MEMBER_CLASH:
     'x build --target static --json   # after adding hide <member> to the app @forward of @ultimat3/ui/tokens the cause names, or renaming the app member; `@use` takes no hide',
+  X_UPGRADE_DEV_VOLUMES_ORPHANED:
+    'docker volume ls --filter label=com.docker.compose.project=docker; docker ps -a --filter label=com.docker.compose.project=docker   # keep the data: run the dump, down, name:, copy and restore commands the compose-dev-name skip printed (docs/changelog/32.0.1.md) — the name: <app>-dev line you add by hand is never touched again; data nobody needs: docker compose -p docker -f docker/docker-compose.dev.yml down -v, then rerun x upgrade codemods',
+  X_DEPLOY_PROBE_PATH:
+    'x deploy --method kustomize --image "$IMAGE" --json   # re-emits the probes the chart declares; a hand-written manifest: liveness /healthz, readiness /readyz, on port http (web, sync) or metrics (every other role)',
+  X_UPGRADE_GATE_QUEUED: 'x heavy status --json',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>

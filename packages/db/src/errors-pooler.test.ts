@@ -126,7 +126,7 @@ describe('the two pooler refusals built by hand', () => {
  */
 describe('every pooler fix is a command a shell runs', () => {
   const parses = (fix: string): number =>
-    Bun.spawnSync(['bash', '-n', '-c', fix], { stderr: 'pipe', timeout: 10_000 }).exitCode;
+    Bun.spawnSync(['bash', '-n', '-c', fix], { stderr: 'pipe', timeout: 10_000 }).exitCode ?? -1;
   const commandOf = (fix: string): string => fix.split('   #')[0] ?? '';
   const refused = (parameter: string) =>
     driverError(

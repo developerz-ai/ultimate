@@ -10,6 +10,7 @@ export const designResearchSkill = (app: NameSet): string => `---
 name: design-research
 description: Make a page of ${app.kebab} look and move like a reference site — measure it with x design research, record its licence posture, write apps/web/DESIGN.md and a token proposal, build it through the web agent on @ultimat3/ui/motion and @ultimat3/effects, then compare with x shot --against. Use when a request names a site, a screenshot or a style to match, or asks to make the UI look better.
 argument-hint: <reference url…>
+paths: apps/web/site/**, packages/ui/**, **/*.scss
 allowed-tools:
   - Read
   - Write
@@ -18,7 +19,6 @@ allowed-tools:
   - Grep
   - Bash(bunx x design research:*)
   - Bash(bunx x shot:*)
-paths: apps/web/site/**, packages/ui/**, **/*.scss
 ---
 
 ${managedNote('skill', 'design-research')}

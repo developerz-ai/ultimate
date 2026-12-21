@@ -181,9 +181,10 @@ describe('the island bundler ships one solid-js', () => {
     expect(chunk).toBeDefined();
     // The marker is the dependency's private copy: present, and the chunk carries two runtimes.
     expect(chunk?.code).not.toContain(MARKER);
-    // And the app's copy IS there: real solid-js names its hydration context's symbol, minified
-    // or tree-shaken to one `createSignal`, and the fake never spells it.
-    expect(chunk?.code).toContain('NoHydrateContext');
+    // And the app's copy IS there: real solid-js's signal core keeps this property name, minified
+    // or tree-shaken to one `createSignal`, and the fake never spells it. Not `NoHydrateContext`:
+    // Bun 1.5 shakes that context out of a chunk that hydrates nothing.
+    expect(chunk?.code).toContain('loadingValue');
   });
 
   test('without the plugin the same graph carries the second copy, which is the defect', async () => {

@@ -223,6 +223,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `oauth-errors.ts` | the OAuth refusals more than one OAuth module raises, and `restartAt`. A refusal with one thrower lives beside it; declares no code and registers nothing |
 | `oauth-route.ts` | `oauthLogin(auth)`, the OAuth policy over the sign-in route core |
 | `oidc-discovery.ts` / `oidc-login.ts` / `oidc-dev-idp.ts` / `oidc-dev-store.ts` | one issuer discovered once on first use; `oidcLogin`, the wiring over `oauthLogin` (legs mountable before discovery; a pre-leg refusal is `oauthLoginRefusal`); the in-process dev/test issuer (ES256, PKCE-bound codes); its capped, expiring memory |
+| `oidc-dev-idp-caller.ts` | the dev issuer's authorize leg answers this machine alone: relay header, non-loopback `caller.ip` (`AuthRouteCaller`, passed by the mount), foreign `Host` → 403 `X_FORBIDDEN` |
 | `kdf-gate.ts` | the one bound on concurrent argon2 work: core's `flightGate`, auth's `X_OVERLOADED` |
 | `email.ts` | `normaliseEmail` — the one normalisation an address gets before it is an identity key |
 | `json.ts` | reading untrusted JSON: `isRecord`, and a base64url JWT segment as an object or `null` |

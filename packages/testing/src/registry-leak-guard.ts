@@ -54,6 +54,7 @@ import { frameworkDeclarationRegistries } from './rerun-registries';
  *   | tasks | `restoreTasks` | `@ultimat3/jobs` | yes (22.7) |
  *   | measurement actor | `resetMeasurementActor` | `@ultimat3/core` | yes |
  *   | actions | `resetActions` | `@ultimat3/action` | **no** |
+ *   | tool gates | `clearToolGates` | `@ultimat3/action` | yes — `declaration-boundary.ts` (#1787) |
  *   | queries | `resetQueries` | `@ultimat3/query` | **no** |
  *   | models / prompts / agents | `resetModels` / `resetPrompts` / `resetAgents` | `@ultimat3/ai` | **no** |
  *   | mails | `resetMails` | `@ultimat3/mail` | **no** |
@@ -154,9 +155,9 @@ let installed = false;
  *
  * Under `--isolate` each file gets its own module registry, so the guard judges that one file and
  * no REGISTRY state carries across — which is correct, not a hole: a file that leaks is still
- * reported against itself. MEMORY does carry across: on Bun 1.4.0 the plugin this registers keeps
- * every finished file's global object alive for the life of the worker (~57 MB per file measured).
- * `isolated-plugins.ts` clears the plugins after each isolated file.
+ * reported against itself. MEMORY did carry across through Bun 1.4.5: the plugin this registers
+ * kept every finished file's global object alive for the life of the worker (~57 MB per file
+ * measured). Bun 1.5.0, the floor, frees it at the swap (`isolated-plugins.test.ts` measures it).
  */
 export function installRegistryLeakGuard(): void {
   if (installed) return;
@@ -239,10 +240,10 @@ export function installRegistryLeakGuard(): void {
     // whose drift step then read its fixture app as "a store that owns its own schema".
     restoreDriverStores(preloadStores);
     restoreAdminMounts(current.admins);
-    // The framework repository's own suites only: in an app these tables hold what `loadApp()`
+    // In an app, only the tables marked `inApps` (the island queue): the rest hold what `loadApp()`
     // registered once for the worker's life (routes, the authenticator, storage, channels), and a
     // module the cache will not evaluate again cannot put them back for the next file.
-    if (!inApp) restoreDeclarationTables(current.tables);
+    restoreDeclarationTables(current.tables, inApp);
     // A preload's `usePersister` is in every body's start; a file's own `factoryWorld()` is not.
     swapPersister(current.persister);
     accumulated = mergeSnapshots(accumulated, restored);
@@ -310,14 +311,13 @@ export function installRegistryLeakGuard(): void {
   Bun.plugin({
     name: 'ultimate-registry-leak-guard',
     setup(build) {
-      // `.test.ts` only, never `.test.tsx`. A load handler that answered `loader: 'tsx'` would
-      // compile JSX with Bun's own transform — the one `@ultimat3/render`'s loader exists to
-      // replace, a link-time `jsxDEV` error from Bun 1.4.3 (issue #883) — and, because the first
-      // matching handler wins and this one is registered from the preload, it would shadow
-      // render's transform for that file. Zero `.test.tsx` files exist and the convention is
-      // `<file>.test.ts`, so the narrower filter costs nothing today; a `.test.tsx` added later is
-      // unguarded rather than mis-compiled.
-      build.onLoad({ filter: /\.test\.ts$/ }, async (args: OnLoadArgs) => {
+      // `.test.tsx` too (#1786): unguarded, such a file was no boundary at all — no per-file
+      // database deadline, no restore of the file before it. Its JSX compiles with render's own
+      // `transformTsx`, never `loader: 'tsx'`: that is Bun's transform, the one render's loader
+      // exists to replace (a link-time `jsxDEV` error from Bun 1.4.3, issue #883), and the first
+      // matching handler wins — this one, registered from the preload before render's. Render is
+      // loaded only when a `.test.tsx` is, so a pure `.test.ts` run never pays for its graph.
+      build.onLoad({ filter: /\.test\.tsx?$/ }, async (args: OnLoadArgs) => {
         // Before the registry restore: an island disposed here still needs its fake DOM.
         runFileBoundary();
         close();
@@ -326,9 +326,14 @@ export function installRegistryLeakGuard(): void {
         graph = inApp ? undefined : await graphOf(args.path);
         // `loading` closes the previous file's window first (`fileEnd`).
         reruns.loading(args.path);
+        const source = await Bun.file(args.path).text();
+        if (!args.path.endsWith('.tsx')) {
+          return { contents: `${SAMPLE_BODY_START}${source}${SAMPLE_BASELINE}`, loader: 'ts' };
+        }
+        const { transformTsx } = await import('@ultimat3/render/server');
         return {
-          contents: `${SAMPLE_BODY_START}${await Bun.file(args.path).text()}${SAMPLE_BASELINE}`,
-          loader: 'ts',
+          contents: `${SAMPLE_BODY_START}${transformTsx(source)}${SAMPLE_BASELINE}`,
+          loader: 'js',
         };
       });
     },

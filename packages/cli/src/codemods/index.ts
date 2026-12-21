@@ -7,6 +7,7 @@ import { codemod as agentWorktreesGitignore } from './agent-worktrees-gitignore'
 import { codemod as agentsDevMcp } from './agents-dev-mcp';
 import { codemod as agentsMdBudget } from './agents-md-budget';
 import { codemod as agentsMdBudgetPromoted } from './agents-md-budget-promoted';
+import { codemod as allBounded } from './all-bounded';
 import { codemod as authenticatorSessionRefusal } from './authenticator-session-refusal';
 import { codemod as biomeNoDefaultExport } from './biome-no-default-export';
 import { codemod as bunfigIslandCoverage } from './bunfig-island-coverage';
@@ -19,6 +20,7 @@ import { codemod as ciWeeklySchedule } from './ci-weekly-schedule';
 import type { Codemod } from './codemod';
 import { codemod as composeDevName } from './compose-dev-name';
 import { codemod as defineErrorLeaf } from './define-error-leaf';
+import { codemod as dependabotGroup } from './dependabot-group';
 import { codemod as docsCiParts } from './docs-ci-parts';
 import { codemod as docsEnvGuard } from './docs-env-guard';
 import { codemod as docsGateProse } from './docs-gate-prose';
@@ -40,11 +42,14 @@ import { codemod as mergeDrivers } from './merge-drivers';
 import { codemod as metricsProbeHealthz } from './metrics-probe-healthz';
 import { codemod as migrateJobOrdered } from './migrate-job-ordered';
 import { codemod as motionGuardsError } from './motion-guards-error';
+import { codemod as onMount } from './on-mount';
 import { codemod as repoUnboundedError } from './repo-unbounded-error';
 import { codemod as reproGitignore } from './repro-gitignore';
 import { codemod as runtimePin } from './runtime-pin';
 import { codemod as settingsKitAllow } from './settings-kit-allow';
+import { codemod as solid2AttributeCase } from './solid-2-attribute-case';
 import { codemod as solid2Budgets } from './solid-2-budgets';
+import { codemod as solid2EffectSplit } from './solid-2-effect-split';
 import { codemod as solid2Imports } from './solid-2-imports';
 import { codemod as solid2OfflineE2e } from './solid-2-offline-e2e';
 import { codemod as solid2Pins } from './solid-2-pins';
@@ -53,6 +58,7 @@ import { codemod as solidFloor } from './solid-floor';
 import { codemod as testPorts } from './test-ports';
 import { codemod as testServices } from './test-services';
 import { codemod as testSuites } from './test-suites';
+import { codemod as testingKitsOutOfApp } from './testing-kits-out-of-app';
 import { codemod as themeToggleMountOver } from './theme-toggle-mount-over';
 import { codemod as vendoredGuards } from './vendored-guards';
 import { codemod as verifyFloorRoadmap } from './verify-floor-roadmap';
@@ -80,7 +86,6 @@ export const CODEMODS: readonly Codemod[] = [
   docsShippedGuards,
   formatEditedHook,
   reproGitignore,
-  runtimePin,
   solidFloor,
   vendoredGuards,
   verifyFloorSteps,
@@ -102,17 +107,24 @@ export const CODEMODS: readonly Codemod[] = [
   settingsKitAllow,
   agentWorktreesGitignore,
   helmAlertsDescriptions,
+  allBounded,
   filteredWriteChain,
   motionGuardsError,
+  onMount,
   repoUnboundedError,
+  solid2AttributeCase,
   solid2Budgets,
+  solid2EffectSplit,
   solid2Imports,
   solid2OfflineE2e,
   solid2Pins,
   solid2RuntimeOwner,
+  testingKitsOutOfApp,
   composeDevName,
   agentsMdBudgetPromoted,
   docsShippedGuardsPromoted,
   guardForkConverge,
   verifyFloorRoadmap,
+  dependabotGroup,
+  runtimePin,
 ];
