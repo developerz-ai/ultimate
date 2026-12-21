@@ -53,7 +53,8 @@ jobs:
         id: registry
         run: |
           for _ in $(seq 1 30); do
-            v="$(curl -sf https://registry.npmjs.org/create-ultimate/latest | jq -r '.version // empty')"
+            # `|| v=''`: Actions runs bash -e with pipefail, so a failed fetch or parse ends the step.
+            v="$(curl -sf https://registry.npmjs.org/create-ultimate/latest | jq -r '.version // empty')" || v=''
             if [ -n "$v" ] && curl -sfH 'Accept: application/vnd.npm.install-v1+json' \
               https://registry.npmjs.org/@ultimat3/cli | jq -e --arg v "$v" '.versions[$v]' >/dev/null; then
               echo "@ultimat3/cli@$v resolves"

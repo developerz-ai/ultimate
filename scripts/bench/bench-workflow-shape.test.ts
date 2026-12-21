@@ -94,6 +94,8 @@ describe('unit · a first hour measures a release the registry already serves', 
     expect(firstHourAt).toBeGreaterThanOrEqual(0);
     expect(waitAt).toBeLessThan(firstHourAt);
     expect(registry?.run).toContain('application/vnd.npm.install-v1+json');
+    // bash -e with pipefail: a lookup that fails must be one more poll, never the step's end.
+    expect(registry?.run).toMatch(/v="\$\(curl [^\n]*\)" \|\| v=''/);
     expect(registry?.run).toContain('>> "$GITHUB_OUTPUT"');
     expect(firstHour?.env?.['VERSION']).toBe(`\${{ steps.registry.outputs.version }}`);
     expect(firstHour?.run).toContain('--version "$VERSION"');
