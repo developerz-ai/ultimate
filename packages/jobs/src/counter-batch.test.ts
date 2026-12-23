@@ -94,6 +94,23 @@ describe('counterBatch', () => {
     expect(armed()).toHaveLength(0);
   });
 
+  test('a tick or a stop whose write fails is said, with what is lost, and never thrown', async () => {
+    const warns = spyOn(logger, 'warn').mockImplementation(() => undefined);
+    try {
+      const { batch, timers } = harness(() => true);
+      batch.add('mail', 'done', 1, T0);
+      timers[0]?.tick();
+      await batch.flush().catch(() => undefined);
+      await batch.stop();
+      const said = warns.mock.calls.filter(([event]) => event === 'jobs.counters.flush-failed');
+      expect(said).toHaveLength(2);
+      expect(said[0]?.[1]).toEqual({ error: expect.stringContaining('pool closed') });
+      expect(said[1]?.[1]).toMatchObject({ lost: 1 });
+    } finally {
+      warns.mockRestore();
+    }
+  });
+
   test('stop flushes what is pending and disarms the timer', async () => {
     const { batch, writes, armed } = harness();
     batch.add('mail', 'retried', 4, T0);
