@@ -5,6 +5,7 @@ import {
   CursorInvalidError,
   decodeCursor,
   encodeCursor,
+  NotImplementedError,
   type Page,
   pageOf,
   renderCauseValue,
@@ -12,7 +13,6 @@ import {
 import type { ApiKeyListing, ApiKeyPage, AuthApiKeyRecord } from './adapter';
 import { type ApiKeySummary, describeApiKey } from './api-keys';
 import type { Auth } from './auth';
-import { AuthError } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
 
 export const DEFAULT_API_KEY_PAGE = 50;
@@ -36,9 +36,8 @@ export interface ListOrgApiKeysOptions {
 }
 
 /** An adapter written before `listApiKeysByOrg`: the member is optional, so it is asked per call. */
-const listingUnsupported = (adapter: string): AuthError =>
-  new AuthError({
-    code: 'X_NOT_IMPLEMENTED',
+const listingUnsupported = (adapter: string): NotImplementedError =>
+  new NotImplementedError({
     cause: `the auth adapter ${renderCauseValue(adapter)} has no listApiKeysByOrg method, so an org's api keys cannot be listed`,
     fix: 'defineAuth({ adapter: postgresAuthAdapter() })   // or memoryAuthAdapter(); an adapter of your own implements listApiKeysByOrg(orgId, { after, limit }), held by authAdapterConformance',
     meta: { adapter },

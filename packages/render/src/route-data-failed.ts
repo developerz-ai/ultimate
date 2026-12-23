@@ -23,7 +23,7 @@ const POSITION = /:(\d+):(\d+)$/;
  */
 const frameworkRoot = (): string => {
   try {
-    return decodeURIComponent(new URL('../../', import.meta.url).pathname);
+    return Bun.fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/');
   } catch {
     return '/';
   }

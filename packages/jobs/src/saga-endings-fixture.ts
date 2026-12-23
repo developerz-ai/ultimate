@@ -94,11 +94,13 @@ const down = (): never => {
 const UNDONE = ['release', 'refund'] as const;
 
 /** What the attempt that ended the row answers. A cancel is said beside the outcome, never by one. */
-const ANSWERED: Readonly<Record<Ending['state'], Pick<JobExecution, 'outcome' | 'cancelled'>>> = {
-  dead: { outcome: 'dead-lettered' },
-  failed: { outcome: 'dropped' },
-  cancelled: { outcome: 'interrupted', cancelled: true },
-};
+const ANSWERED: ReadonlyMap<Ending['state'], Pick<JobExecution, 'outcome' | 'cancelled'>> = new Map(
+  [
+    ['dead', { outcome: 'dead-lettered' }],
+    ['failed', { outcome: 'dropped' }],
+    ['cancelled', { outcome: 'interrupted', cancelled: true }],
+  ],
+);
 
 const ENDINGS: readonly Ending[] = [
   {
@@ -436,7 +438,7 @@ export function sagaEndings(label: string, harness: EndingsHarness): void {
         effects: [...ending.effects],
         state: ending.state,
         tenants: [ORG],
-        last: ANSWERED[ending.state],
+        last: ANSWERED.get(ending.state),
       });
     });
   }
@@ -446,7 +448,7 @@ export function sagaEndings(label: string, harness: EndingsHarness): void {
         effects: [...ending.effects],
         state: ending.state,
         tenants: [ORG],
-        last: ANSWERED[ending.state],
+        last: ANSWERED.get(ending.state),
       });
     });
   }

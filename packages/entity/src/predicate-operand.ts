@@ -13,7 +13,7 @@ import { instantCrosses, instantMicros } from './instant';
 import { isNullish as isNull } from './is-null';
 import { danglingEscape, endsInEscape } from './like';
 import { beyondRange, equalsNoValue, INTEGER_TEXT, spelledOperand } from './operand-value';
-import { isStorableText } from './storable-text';
+import { asStored, hasNul } from './storable-text';
 import type { Predicate } from './tenancy';
 import type { ColumnKind } from './types';
 
@@ -316,7 +316,8 @@ export const operandFor = <Row>(entity: EntityCore<Row>, predicate: Predicate): 
     if (predicate.op === 'like' && endsInEscape(predicate.value)) {
       throw danglingEscape(entity.$name);
     }
-    return isStorableText(predicate.value) ? predicate : noRow(predicate);
+    if (hasNul(predicate.value)) return noRow(predicate);
+    return { ...predicate, value: asStored(predicate.value) };
   }
   if (!COMPARING.has(predicate.op)) return predicate;
   if (predicate.op === 'in' && Array.isArray(predicate.value)) {

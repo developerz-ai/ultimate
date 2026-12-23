@@ -2,22 +2,22 @@
 // ordering both adapters must share is `authAdapterConformance`'s; real Postgres is the live file's.
 
 import { describe, expect, test } from 'bun:test';
-import { frozenClock } from '@ultimat3/core';
+import type { UltimateError } from '@ultimat3/core';
+import { frozenClock, isUltimateError } from '@ultimat3/core';
 import { listOrgApiKeys, MAX_API_KEY_PAGE } from './api-key-listing';
 import { apiKeyActor, describeApiKey, issueApiKey, revokeApiKey, verifyApiKey } from './api-keys';
 import { defineAuth } from './auth';
 import { API_KEY_NAME_MAX } from './display-name';
-import { AuthError } from './errors';
 import { MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
 
 const START = 1_700_000_000_000;
 const SCOPES = ['post:read'];
 
-const refused = async (attempt: () => unknown): Promise<AuthError> => {
+const refused = async (attempt: () => unknown): Promise<UltimateError> => {
   try {
     await attempt();
   } catch (error) {
-    if (error instanceof AuthError) return error;
+    if (isUltimateError(error)) return error;
     throw error;
   }
   return expect.unreachable('expected a refusal');

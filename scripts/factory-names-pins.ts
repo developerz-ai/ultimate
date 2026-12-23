@@ -24,6 +24,9 @@ export const FACTORY_NAME_PINS: FactoryNamePins = {
     // why: a deliberate exception, its reason the row's own sentence — a verb's input, not a factory's
     '@ultimat3/auth CreateUserInput':
       "the input of AuthAdapter's createUser METHOD, a verb that writes the user row beside updateUser — a method is not an exported value, so the rule's create<Verb> exemption cannot see it",
+    // why: a deliberate exception, its reason the row's own sentence — a setting, not a factory
+    '@ultimat3/entity setMemoryParity':
+      'a setting, not a factory: it says whether the memory driver warns or refuses where Postgres would have refused, and answers the previous setting',
     // why: a deliberate exception, its reason the row's own sentence — the verb is the product's name
     'create-ultimate createApp':
       "the package IS `bun create ultimate`: createApp scaffolds an app on disk and answers an exit code — the verb is the product's name",

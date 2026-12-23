@@ -19,7 +19,7 @@ import {
   makeColumn,
   makeTimestamp,
 } from './column';
-import { got, oneOf, refuseUnstorable } from './column-values';
+import { got, oneOf, textValue } from './column-values';
 import { assertInstantsCross } from './instant-range';
 import { refuseColumn } from './refuse';
 import type {
@@ -124,7 +124,7 @@ export const url = (): Column<string> =>
       if (typeof value === 'string') {
         // Before the parse, outside its `catch`: WHATWG percent-encodes a NUL in a path, so
         // `new URL` accepts it, and the value stored is the caller's — NUL included.
-        refuseUnstorable(value);
+        const stored = textValue(value);
         try {
           const parsed = new URL(value);
           // The scheme is stored in its canonical LOWER case: the CHECK is `~ '^https?://'`, so
@@ -134,8 +134,8 @@ export const url = (): Column<string> =>
           // embedded tabs and mends `https:/a.b` before `protocol` is read, while the column keeps
           // the caller's bytes — which the CHECK then refused as a raw 23514.
           const http = parsed.protocol === 'http:' || parsed.protocol === 'https:';
-          if (http && STORED_HTTP.test(value)) {
-            return value.replace(/^https?(?=:)/i, (scheme) => scheme.toLowerCase());
+          if (http && STORED_HTTP.test(stored)) {
+            return stored.replace(/^https?(?=:)/i, (scheme) => scheme.toLowerCase());
           }
         } catch {
           // fall through to the shared rejection so the error names the rule

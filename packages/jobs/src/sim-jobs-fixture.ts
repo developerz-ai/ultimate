@@ -3,7 +3,7 @@
 // reads its signal between steps, because an app's does not have to.
 
 import type { Ctx } from '@ultimat3/core';
-import { UltimateError } from '@ultimat3/core';
+import { NotImplementedError } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { AnyJobHandle, JobRunArgs } from './job';
 import { job } from './job';
@@ -42,8 +42,7 @@ const RETRY_AFTER_SECONDS = 2;
 
 const failureOf = (outcome: Exclude<SimOutcome, 'ok' | 'hang'>, name: string): Error => {
   if (outcome === 'terminal') {
-    return new UltimateError({
-      code: 'X_NOT_IMPLEMENTED',
+    return new NotImplementedError({
       cause: `simulated: ${name} can never work`,
       fix: 'x jobs show <id>   # a scripted failure of the jobs simulator',
     });

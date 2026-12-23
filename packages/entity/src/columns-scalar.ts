@@ -4,7 +4,7 @@
 
 import { charCount } from '@ultimat3/schema';
 import { BARE, column } from './column';
-import { got, refuseUnstorable } from './column-values';
+import { got, textValue } from './column-values';
 import { refuseColumn } from './refuse';
 import { makeTextColumn } from './sealed-column';
 import type { Column, TextColumn } from './types';
@@ -50,7 +50,7 @@ export const text = (options: TextOptions = {}): TextColumn => {
           `text({ max: ${charCount(value)} })   // widen the column, then run x db gen "widen the text" — or truncate at the call site`,
         );
       }
-      return refuseUnstorable(value);
+      return textValue(value);
     },
     false,
   );

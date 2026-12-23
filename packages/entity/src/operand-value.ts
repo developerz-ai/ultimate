@@ -6,7 +6,7 @@
 import { INT4_MAX, INT4_MIN } from './columns-scalar';
 import { isNullish as isNull } from './is-null';
 import { canonicalDecimal } from './numeric-compare';
-import { isStorableText } from './storable-text';
+import { asStored, hasNul } from './storable-text';
 import type { ColumnKind } from './types';
 import { canonicalUuid } from './uuid-text';
 
@@ -100,7 +100,8 @@ const read = (kind: ColumnKind | undefined, value: unknown): unknown => {
       return dateOf(value);
     case 'text':
     case 'char':
-      return typeof value === 'string' && !isStorableText(value) ? NO_VALUE : value;
+      if (typeof value !== 'string') return value;
+      return hasNul(value) ? NO_VALUE : asStored(value);
     default:
       return value;
   }
