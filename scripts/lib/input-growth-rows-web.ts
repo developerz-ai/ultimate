@@ -87,13 +87,6 @@ const reports = clientErrorsRoutes(clientErrors).find(({ method }) => method ===
 const answer = (cacheControl: string): Response =>
   new Response(null, { headers: { 'cache-control': cacheControl } });
 
-/** `n` characters of names, no two alike. */
-const names = (n: number): string => {
-  let list = '';
-  for (let at = 0; list.length < n; at += 1) list += `k${at.toString(36)},`;
-  return list;
-};
-
 const form = t.object({ title: t.string, size: t.number, address: t.object({ city: t.string }) });
 const MULTIPART = 'multipart/form-data; boundary=b';
 const PART = '--b\r\ncontent-disposition: form-data; name="a"\r\n\r\n';
@@ -174,11 +167,6 @@ export const WEB_ROWS: readonly InputRow[] = [
       dropVary(response, 'accept-language');
     },
     pumps: ['accept-language,', ', '],
-    known: {
-      skip: /1, 2, 3/,
-      still: names,
-      why: 'packages/http/src/response.ts keeps Vary as a list and looks each name up in it; a handler names a handful, and no request reaches it',
-    },
   },
   {
     name: 'Range header',

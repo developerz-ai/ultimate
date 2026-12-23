@@ -102,6 +102,17 @@ const freshFinding = (row: InputRow, why: string): Finding => ({
   fix: `grep -rnF ${quoteArg(row.name)} scripts/lib   # delete its known: entry`,
 });
 
+/** A busy machine can hide one slow reading, never three: an excuse goes only on the third. */
+const STALE_READINGS = 3;
+
+async function stillSlow(row: InputRow, known: NonNullable<InputRow['known']>): Promise<boolean> {
+  const shape = { label: known.why, build: known.still };
+  for (let reading = 0; reading < STALE_READINGS; reading += 1) {
+    if ((await measureGrowth(row.run, [shape], { limit: row.limit })).found.length > 0) return true;
+  }
+  return false;
+}
+
 export interface SweptRow {
   readonly name: string;
   readonly shapes: number;
@@ -120,11 +131,8 @@ export async function sweepRow(row: InputRow, files: readonly CorpusFile[]): Pro
   const { found } = await measureGrowth(row.run, held, { limit });
   const findings: Finding[] = [];
   if (found[0] !== undefined) findings.push(slowFinding(row, found[0], own));
-  if (known !== undefined) {
-    const still = await measureGrowth(row.run, [{ label: known.why, build: known.still }], {
-      limit,
-    });
-    if (still.found.length === 0) findings.push(freshFinding(row, known.why));
+  if (known !== undefined && !(await stillSlow(row, known))) {
+    findings.push(freshFinding(row, known.why));
   }
   return { name: row.name, shapes: shapes.length, cpuMs: threadCpu() - from, findings };
 }
