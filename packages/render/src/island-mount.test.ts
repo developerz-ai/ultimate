@@ -34,6 +34,17 @@ describe('mountOver', () => {
     expect(disposed).toBe(1);
   });
 
+  // What an app's own tests hand it: the two members an island with no server markup ever needed.
+  test('an empty wrapper is asked for its children and its text, and nothing else', () => {
+    const host = { textContent: 'server shell', childNodes: [] };
+    const drawn = mountOver(host as unknown as HTMLElement, () => () => undefined);
+    expect(host.textContent).toBe('');
+    expect(drawn()).toBeUndefined();
+    const failing = () =>
+      mountOver(host as unknown as HTMLElement, () => expect.unreachable('draw'));
+    expect(failing).toThrow('draw');
+  });
+
   test('the draw receives an EMPTY wrapper: Solid appends, so a kept shell would show twice', () => {
     const { el } = serverIsland();
     let seen = -1;

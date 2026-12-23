@@ -227,7 +227,9 @@ function visitorState(root: HTMLElement): Step {
  */
 export function mountOver(el: HTMLElement, draw: IslandDraw): () => void {
   const server = Array.from(el.childNodes);
-  const restore = visitorState(el);
+  // An empty wrapper holds nothing a visitor could have touched, so it is asked for nothing more: a
+  // test that mounts over a stand-in of `childNodes` and `textContent` alone did pass before this.
+  const restore = server.length > 0 ? visitorState(el) : () => {};
   el.textContent = '';
   let dispose: () => void;
   try {
