@@ -84,7 +84,8 @@ const pipeline = httpPipeline({
     }),
     route('/throws', () => {
       assertInRequest('test').headers.set('cache-control', 'public, s-maxage=3600');
-      throw new TypeError('handed to the pipeline: any throw will do');
+      // A malformed escape: the runtime throws, as a handler's own bug would.
+      return html(decodeURIComponent('%'));
     }),
     route('/own-private', () => {
       setCookie('cart', 'one-visitor');
