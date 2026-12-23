@@ -163,6 +163,15 @@ describe('a tool that throws a framework error', () => {
     ]);
   });
 
+  test('a deadline of the tool’s own is its failure: the caller is still there', async () => {
+    const live = new AbortController();
+    const late = new UltimateError({ code: 'X_ABORTED', cause: 'past 20 ms', fix: 'x logs' });
+    await callTool(late, live.signal);
+    expect(lines.map((line) => [line['msg'], line['level'], line['code']])).toEqual([
+      ['mcp.tool-call.failed', 'error', 'X_ABORTED'],
+    ]);
+  });
+
   test('a real failure while the caller hangs up is still an error', async () => {
     const gone = new AbortController();
     gone.abort();

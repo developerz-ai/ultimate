@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { clearRoutes } from '@ultimat3/render';
 import { probe } from './cmd-doctor-fixture';
 import { planNewApp } from './cmd-new';
-import { signInFindings, signInProbe } from './doctor-sign-in';
+import { signInFindings, signInProbe, usesDevViewer } from './doctor-sign-in';
 import { doctorWarnings } from './doctor-warnings';
 
 describe('unit · doctor · a wall with no door', () => {
@@ -78,21 +78,27 @@ describe('unit · doctor · the facts, read off an app', () => {
   });
 
   // What `x new` wrote warned on its own first `x doctor`, over a page the app does not have yet.
-  test('on the development viewer there is no page to name; with a sign-in of its own there is', async () => {
+  const VIEWER = "import { viewer } from './dev-actor';\nexport const authenticate = viewer;\n";
+  test.each([
+    ['on the development viewer there is no page to name', VIEWER, undefined, undefined],
+    ['nor to one whose page is no sign-in', VIEWER, 'plugin', undefined],
+    ['a door of its own beside the viewer', VIEWER, 'login', ['/feed']],
+    ['a sign-in of its own', '// import { viewer } from "./dev-actor";\n', undefined, ['/feed']],
+  ])('%s', async (_name, authenticator, door, gated) => {
     const dir = await mkdtemp(join(tmpdir(), 'doctor-sign-in-'));
     dirs.push(dir);
-    await Bun.write(
-      join(dir, 'apps/web/app/feed/page.tsx'),
-      page(" policy: { permission: 'feed:read' },"),
-    );
-    const path = 'apps/web/app/auth/authenticator.ts';
-    const scaffolded = planNewApp({ name: 'sign-in-demo', example: true }).find((file) =>
-      file.path.endsWith(path),
-    )?.contents;
-    await Bun.write(join(dir, path), String(scaffolded));
-    expect(await signInProbe(dir)).toEqual({ signInPath: null, gated: undefined });
+    const app = (file: string, text: string) => Bun.write(join(dir, 'apps/web/app', file), text);
+    await app('feed/page.tsx', page(" policy: { permission: 'feed:read' },"));
+    if (door !== undefined) await app(`${door}/page.tsx`, page(''));
+    await app('auth/dev-actor.ts', 'export const viewer = () => null;\n');
+    await app('auth/authenticator.ts', authenticator);
+    expect(await signInProbe(dir)).toEqual({ signInPath: null, gated });
+  });
 
-    await Bun.write(join(dir, path), "// import { devAuthenticate } from './dev-actor';\n");
-    expect(await signInProbe(dir)).toEqual({ signInPath: null, gated: ['/feed'] });
+  test('what `x new` writes is on the viewer, as the check reads it', () => {
+    const path = 'apps/web/app/auth/authenticator.ts';
+    const files = planNewApp({ name: 'sign-in-demo', example: true });
+    const text = files.find((file) => file.path.endsWith(path))?.contents;
+    expect(usesDevViewer(String(text))).toBe(true);
   });
 });

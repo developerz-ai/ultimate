@@ -71,6 +71,8 @@ const ctxOf = (root: string, runner: Runner, only?: VerifyContext['only']): Veri
   ...(only === undefined ? {} : { only }),
 });
 
+const DOWN = 'docker compose -f docker/docker-compose.test.yml down';
+
 describe('the live step starts the test database it needs', () => {
   test('floor holds live, nothing answers: compose starts first, the suite sees its env', async () => {
     const root = await fixtureApp(['live']);
@@ -128,7 +130,6 @@ describe('the live step starts the test database it needs', () => {
 });
 
 describe("the 'left running' warning follows what compose started, not the Postgres verdict", () => {
-  const DOWN = 'docker compose -f docker/docker-compose.test.yml down';
   const reachable = (): VerifyStep =>
     withTestServices(
       bareTestStep('live'),
@@ -162,8 +163,11 @@ test('the gate itself wires the live step through the wrap', () => {
 });
 
 describe('one line says which stack the suites got', () => {
-  async function run(state: 'up' | 'cold') {
+  const redis = (root: string): string => psLine('shop-test', 'redis', root);
+
+  async function run(state: 'up' | 'cold' | 'shared') {
     const root = await fixtureApp(['live']);
+    const other = state === 'shared' ? await fixtureApp(['live']) : root;
     let started = state === 'up';
     const runner: Runner = async (command) => {
       const line = command.join(' ');
@@ -177,11 +181,17 @@ describe('one line says which stack the suites got', () => {
         stdout:
           command[0] === 'bun'
             ? ' 1 pass\n 0 fail\nRan 1 test across 1 file. [1.00ms]\n'
-            : listed && started
-              ? psLine('shop-test', 'postgres', root)
-              : running
-                ? 'postgres\n'
-                : '',
+            : command[0] === 'git'
+              ? 'samefirstcommit\n'
+              : state === 'shared' && listed
+                ? [psLine('shop-test', 'postgres', other), started ? redis(root) : ''].join('\n')
+                : state === 'shared' && command.includes('--status')
+                  ? `postgres\n${started ? 'redis\n' : ''}`
+                  : listed && started
+                    ? psLine('shop-test', 'postgres', root)
+                    : running
+                      ? 'postgres\n'
+                      : '',
         stderr: '',
         durationMs: 0,
       };
@@ -189,13 +199,20 @@ describe('one line says which stack the suites got', () => {
     const said: string[] = [];
     const step = withTestServices(
       bareTestStep('live'),
-      async () => state === 'up',
+      async () => state !== 'cold',
       async () => 'ok',
       (line) => said.push(line),
     );
     const { warnings = [] } = await step.run(ctxOf(root, runner));
     return { said, warnings };
   }
+
+  test('a service started into another checkout’s stack is still a warning: the line names no stop', async () => {
+    const { said, warnings } = await run('shared');
+    expect(said[0]).toStartWith('services: shared shop-test');
+    expect(warnings.join('\n')).toContain('redis');
+    expect(warnings.join('\n')).toContain(DOWN);
+  });
 
   test('a stack already up is reported as reused, with how to stop it', async () => {
     const { said } = await run('up');

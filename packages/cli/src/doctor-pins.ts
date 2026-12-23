@@ -9,7 +9,7 @@ import { errorDocsUrl } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { Finding } from './output';
 import { readManifests, readPins } from './upgrade-pins';
-import { compareVersions, pinVersion, type UpgradePin } from './upgrade-plan';
+import { pinVersion, type UpgradePin } from './upgrade-plan';
 
 export const PIN_RANGE = 'X_FRAMEWORK_PIN_RANGE';
 /** What `x i18n check` and the permission step name the same install by (`duplicate-packages.ts`). */
@@ -91,11 +91,11 @@ export function pinMixedFindings(fact: PinFact): readonly Finding[] {
   });
   const newest = exact
     .map((one) => one.version)
-    .sort(compareVersions)
+    .sort(Bun.semver.order)
     .at(-1);
   if (newest === undefined) return [];
   const older = new Map<string, (typeof exact)[number][]>();
-  for (const one of exact.filter(({ version }) => compareVersions(version, newest) < 0)) {
+  for (const one of exact.filter(({ version }) => Bun.semver.order(version, newest) < 0)) {
     older.set(one.pin.file, [...(older.get(one.pin.file) ?? []), one]);
   }
   return [...older].map(([file, pins]) => {

@@ -10,7 +10,7 @@
 import type { LogFields, Logger } from '@ultimat3/core';
 import { logger } from '@ultimat3/core';
 import type { Thrown } from './failure-report';
-import { causeFields } from './failure-report';
+import { callerLeft, causeFields } from './failure-report';
 import type { McpCaller } from './registry';
 
 /** What happened to one `tools/call`. The three security outcomes, plus the two that are not. */
@@ -167,12 +167,10 @@ const LEVEL: ReadonlyMap<McpOutcome, 'info' | 'warn' | 'error'> = new Map([
 ]);
 // An outcome is a closed union, so the `Map` is total; `?? 'error'` is the type's witness, not a
 // reachable branch — a `Map` rather than a literal because the key is data (`proto-index`).
-const levelOf = (entry: {
-  readonly outcome: McpOutcome;
-  readonly code?: string;
-}): 'info' | 'warn' | 'error' =>
-  // The caller hung up (`asCallerLeft`): nothing failed here, so no alert is owed.
-  entry.code === CALLER_LEFT ? 'info' : (LEVEL.get(entry.outcome) ?? 'error');
+const levelOf = (outcome: McpOutcome, thrown: Thrown | undefined): 'info' | 'warn' | 'error' =>
+  // The caller hung up: nothing failed here, so no alert is owed. Read off the throw and never off
+  // `X_ABORTED`: a tool past a deadline of its own carries that code too, and did fail.
+  thrown !== undefined && callerLeft(thrown.error) ? 'info' : (LEVEL.get(outcome) ?? 'error');
 
 /**
  * Audit one call. `log` is a parameter so a test can read the line it produced; production
@@ -192,7 +190,7 @@ export function auditToolCall(
 ): void {
   // `<subsystem>.<event>.<outcome>`, matching every other structured line in the framework,
   // so `x logs --json | grep mcp.tool-call.hidden` is the whole enumeration alert.
-  log[levelOf(entry)](`mcp.tool-call.${entry.outcome}`, {
+  log[levelOf(entry.outcome, thrown)](`mcp.tool-call.${entry.outcome}`, {
     tool: entry.tool,
     ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),
@@ -220,7 +218,7 @@ export function auditResourceRead(
   log: Logger = logger,
   thrown?: Thrown | undefined,
 ): void {
-  log[levelOf(entry)](`mcp.resource-read.${entry.outcome}`, {
+  log[levelOf(entry.outcome, thrown)](`mcp.resource-read.${entry.outcome}`, {
     resource: entry.uri,
     ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),

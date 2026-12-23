@@ -98,9 +98,11 @@ export function withTestServices(
       const outcome = reached(await step.run(withEnv(ctx, verdict.env)));
       // Whatever this run's `up` started, by compose's answer — a reachable Postgres beside a
       // freshly started Redis still leaves containers running; a stack already up says nothing.
-      // Nor does one the line above named, with its stop command: a first green run ended on
+      // Nor does one the `started` line named, with its stop command: a first green run ended on
       // "with 1 warning(s)" over containers it had already spoken of, and no warning to act on.
-      if (verdict.stack !== undefined || verdict.startedServices.length === 0) return outcome;
+      // The lines of a reused and a shared stack name neither, so what was added to one is said.
+      const told = verdict.stack?.state === 'started';
+      if (told || verdict.startedServices.length === 0) return outcome;
       return withWarning(
         outcome,
         msg('cli.verify.services.started', {

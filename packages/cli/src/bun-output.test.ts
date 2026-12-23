@@ -24,7 +24,22 @@ const FILES = {
   'load.test.ts': `${BUN}throw new Error('at load');\n`,
   'skips.test.ts': `${BUN}test.skip('s', () => {});\ntest.todo('later');\n`,
   'empty.test.ts': 'export {};\n',
+  'group.test.ts': `import { describe, expect, test } from 'bun:test';
+describe('group', () => {
+  test('holds', () => {});
+  test('breaks', () => expect(1).toBe(2));
+  test.skip('waits', () => {});
+});
+`,
   'leaves.test.ts': `${BUN}test('first', () => {});\ntest('leaves', () => process.exit(0));\n`,
+  // A colour cut by `slice()`, a link nobody closed, and a red mark of the program's own.
+  'cut.test.ts': `${BUN}import { afterAll } from 'bun:test';
+const cut = () => console.error('\\u001b[31mred'.slice(0, 4));
+test('cut colour', cut);
+test('open link', () => console.error('\\u001b]8;;https://a.example/x'));
+test('own mark', () => console.error('\\u001b[1m\\u001b[31m✗\\u001b[39m\\u001b[22m deploy refused'));
+afterAll(cut);
+`,
 };
 type Name = keyof typeof FILES;
 
@@ -69,6 +84,21 @@ describe.each([
     expect(countsOf([result])).toEqual({ ran: 1, skipped: 2 });
   });
 
+  // A strip over the whole text took an unfinished escape for one that ends lines later, with every
+  // line of bun's between: a green run read as cut short, and a red one named nobody.
+  test('what a test leaves unfinished takes no line of bun’s with it', async () => {
+    const green = await run(['cut.test.ts', 'fine.test.ts']);
+    expect(green.result.code).toBe(0);
+    expect(hasBunSummary(green.output)).toBe(true);
+    expect(countsOf([green.result])).toEqual({ ran: 4, skipped: 0 });
+    const red = await run(['cut.test.ts', 'red.test.ts']);
+    expect(failingFiles(red.output, red.files)).toEqual(['red.test.ts']);
+    const failures = testFailures();
+    failures.scan(red.output);
+    expect(failures.read()).toMatchObject({ count: 1, files: ['red.test.ts'] });
+    expect(testRunOf(red.result).failures.map((one) => one.test)).toEqual(['red']);
+  });
+
   test('each file has its section, and the red ones are named', async () => {
     const all = ['fine', 'red', 'load', 'skips', 'empty'].map((name) => `${name}.test.ts` as Name);
     const { result, files, output } = await run(all);
@@ -84,6 +114,19 @@ describe.each([
     failures.scan(output);
     expect(failures.read()).toMatchObject({ count: 1, files: ['red.test.ts'] });
     expect(failures.read().lines[0]).toStartWith('(fail) red');
+  });
+
+  test('in a describe, each line is read with its group', async () => {
+    const { result, files, output } = await run(['group.test.ts', 'fine.test.ts']);
+    const lines = plainBunOutput(output);
+    expect(lines).toMatch(/^\(pass\) group > holds/m);
+    expect(lines).toMatch(/^\(fail\) group > breaks/m);
+    expect(lines).toMatch(/^\(skip\) group > waits/m);
+    expect(failingFiles(output, files)).toEqual(['group.test.ts']);
+    const failures = testFailures();
+    failures.scan(output);
+    expect(failures.read()).toMatchObject({ count: 1, files: ['group.test.ts'] });
+    expect(testRunOf(result).failures.map((one) => one.test)).toEqual(['group > breaks']);
   });
 
   test('a run cut short has no summary, and the file it stopped in is the last one named', async () => {

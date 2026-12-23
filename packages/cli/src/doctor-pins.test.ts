@@ -60,6 +60,20 @@ describe('unit · x doctor on two exact versions in one app', () => {
     expect(findings[1]?.fix).toContain('"@ultimat3/ui": "npm:@ultimat3/ui@33.1.10"');
   });
 
+  test.each([
+    ['33.1.4', '34.0.0-rc.1', '34.0.0-rc.1'],
+    ['34.0.0-rc.2', '34.0.0-rc.10', '34.0.0-rc.10'],
+    ['34.0.0-rc.1', '34.0.0', '34.0.0'],
+  ])('%s beside %s: the newer one is %s, as semver orders a prerelease', (older, newer, write) => {
+    const pins = [
+      pin('package.json', '@ultimat3/core', older),
+      pin('apps/web/package.json', '@ultimat3/http', newer),
+    ];
+    const findings = pinMixedFindings({ pins, installed: new Map() });
+    expect(findings.map((finding) => finding.at)).toEqual(['package.json']);
+    expect(findings[0]?.fix).toContain(`"@ultimat3/core": "${write}"`);
+  });
+
   test('one version everywhere, a range and a local link are not a mixed set', () => {
     const pins = [
       pin('package.json', '@ultimat3/core', '33.1.4'),

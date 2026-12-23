@@ -5,10 +5,19 @@
 const ESC = String.fromCharCode(27);
 const CODE = `${ESC}\\[[\\d;]*m`;
 /**
- * A coloured test line opens with its mark, then two escapes or more and a space. A crashed worker's
- * `✗ a.test.ts (worker crashed…)` has one: it is no test, and keeps its mark as in a bare run.
+ * A coloured test line, to the byte: a reset, one colour, the mark, an escape; then more of them and
+ * the name, or in a `describe` a space, a reset and `group > name`. A crashed worker's
+ * `✗ a.test.ts (worker crashed…)` has bold after that space: it is no test, and keeps its mark as in
+ * a bare run. So does a red mark the program under test printed: bun opens that line with a reset
+ * and a colour too, and the program's own colour comes after them.
  */
-const MARKED = new RegExp(`^(?:${CODE})+([✓✗»✎])(?=(?:${CODE}){2,} )`, 'gm');
+const RESET = `${ESC}\\[0m`;
+const MARKED = new RegExp(`^${RESET}${CODE}([✓✗»✎])${CODE}(?=(?:${CODE})+ | ${RESET})`, 'gm');
+/**
+ * The colours bun writes and no other escape. `Bun.stripANSI` reads on from one a test left
+ * unfinished, a colour cut by `slice()`, to whatever ends it lines later, bun's own among them.
+ */
+const COLOUR = new RegExp(CODE, 'g');
 const WORDS: ReadonlyMap<string, string> = new Map([
   ['✓', '(pass)'],
   ['✗', '(fail)'],
@@ -19,7 +28,7 @@ const WORDS: ReadonlyMap<string, string> = new Map([
 /** `output` as bun prints it to a file with no colour asked for: what the readers are written over. */
 export const plainBunOutput = (output: string): string =>
   output.includes(ESC)
-    ? Bun.stripANSI(output.replace(MARKED, (_line, mark: string) => WORDS.get(mark) ?? mark))
+    ? output.replace(MARKED, (_line, mark: string) => WORDS.get(mark) ?? mark).replace(COLOUR, '')
     : output;
 
 /** Bun prints `<path>:` before it loads a file, `(run #2)` after it under `--rerun-each`. */
