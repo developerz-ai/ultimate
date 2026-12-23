@@ -183,7 +183,7 @@ describe('an earlier build, read through the routes that missed it', () => {
     expect((await get(server, '/styles/0d0d0d0d.css')).status).toBe(404);
     expect(counted.lists.length).toBe(listed);
 
-    clock.advance(5_000);
+    clock.advance(1_000);
     expect((await get(server, later.url)).status).toBe(200);
   });
 });

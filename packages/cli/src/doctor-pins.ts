@@ -94,10 +94,10 @@ export function pinMixedFindings(fact: PinFact): readonly Finding[] {
     .sort(compareVersions)
     .at(-1);
   if (newest === undefined) return [];
-  const older = Map.groupBy(
-    exact.filter((one) => compareVersions(one.version, newest) < 0),
-    (one) => one.pin.file,
-  );
+  const older = new Map<string, (typeof exact)[number][]>();
+  for (const one of exact.filter(({ version }) => compareVersions(version, newest) < 0)) {
+    older.set(one.pin.file, [...(older.get(one.pin.file) ?? []), one]);
+  }
   return [...older].map(([file, pins]) => {
     const line = fact.lines?.get(file)?.get(pins[0]?.pin.name ?? '') ?? 1;
     const write = pins.map((one) => `"${one.pin.name}": "${one.prefix}${newest}"`).join(', ');

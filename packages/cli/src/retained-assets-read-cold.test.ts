@@ -135,6 +135,17 @@ describe('a reader that has read nothing yet', () => {
     expect(lists).toEqual([]);
   });
 
+  test('a build published right after this pod primed is read at its first request', async () => {
+    const clock = frozenClock('2026-12-20T00:00:00Z');
+    const memory = memoryStorageDriver({ clock });
+    await publish(memory, clock, 'earlier', CHUNKS);
+    const reader = reading(memory, clock);
+    await reader.prime();
+    await publish(memory, clock, 'later', ['/islands/c-later.js']);
+
+    expect((await reader.read(requestFor('/islands/c-later.js')))?.status).toBe(200);
+  });
+
   test('a first listing that failed is not remembered as "nothing is retained"', async () => {
     const clock = frozenClock('2026-12-20T00:00:00Z');
     const memory = memoryStorageDriver({ clock });

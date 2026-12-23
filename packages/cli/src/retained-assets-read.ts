@@ -20,8 +20,13 @@ import { readManifests, retainedFileKey } from './retained-assets-layout';
  * How often an unnamed URL may make the reader list the manifests again. A new build's pods
  * publish after this one booted, and its URLs must become readable here (a new document reaching
  * an old pod); a URL nobody ever published must not cost a listing per request.
+ *
+ * Shorter than a new pod takes from its publish to its first request: it publishes, binds, and is
+ * probed ready before a balancer sends it anyone. So a page from a new build asks this pod for a
+ * file only after a listing older than the publish has run out. At 5 s it had not, and the page
+ * drew unstyled. A refresh is one listing: a manifest already read is not read again.
  */
-export const RETAINED_REFRESH_MS = 5_000;
+export const RETAINED_REFRESH_MS = 1_000;
 /** After a listing that failed, the soonest another is asked for: a disk away is asked once a second. */
 const RETRY_MS = 1_000;
 /**
@@ -101,8 +106,11 @@ export function retainedAssets(options: RetainedAssetsOptions): RetainedAssets {
   let nextAt = Number.NEGATIVE_INFINITY;
   let refreshing: Promise<void> | undefined;
 
-  /** One listing at a time, whoever asks. Never rejects: a failure is said here, once. */
-  const refresh = (): Promise<void> => {
+  /**
+   * One listing at a time, whoever asks. Never rejects: a failure is said here, once. `holdMs` is
+   * how long its answer stands for a URL it does not name.
+   */
+  const refresh = (holdMs = refreshMs): Promise<void> => {
     refreshing ??= (async () => {
       const startedAt = clock.now().getTime();
       try {
@@ -111,7 +119,7 @@ export function retainedAssets(options: RetainedAssetsOptions): RetainedAssets {
         if (manifests !== undefined) {
           named = new Set(manifests.flatMap(({ manifest }) => manifest.urls));
         }
-        nextAt = startedAt + refreshMs;
+        nextAt = startedAt + holdMs;
         outage.recovered();
       } catch (error) {
         nextAt = clock.now().getTime() + Math.min(RETRY_MS, refreshMs);
@@ -133,7 +141,9 @@ export function retainedAssets(options: RetainedAssetsOptions): RetainedAssets {
   };
 
   return {
-    prime: refresh,
+    // It answers what the disk held at boot and says nothing of a build published since: no hold, so
+    // the first URL it does not name lists again.
+    prime: () => refresh(0),
     async read(request: UltimateRequest): Promise<Response | undefined> {
       const { pathname } = request;
       try {
