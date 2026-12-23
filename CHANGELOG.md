@@ -8,6 +8,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
+Nothing yet.
+
+## 30.9.2 - 2026-12-23
+
 ### Highlights
 
 - Live updates over NATS: in an app whose tenant column is free text and whose tenant ids come from somebody the app does not trust, one tenant could interrupt or alter the live updates of others. Upgrade; no code change needed. Tenant columns declared `uuid()`, which `x g entity` writes, are not affected.
@@ -16,6 +20,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 - `@ultimat3/realtime`: a tenant id is encoded before it becomes part of a bus subject. Affected: an app that runs NATS, declares its tenant column as free text (`text()`), and takes tenant ids from somebody it does not trust (a sign-up form, an unchecked sign-in claim). For ordinary tenants nothing changes on the wire (a uuid, a slug or a dotted name of up to 256 characters), so processes on 30.9.1 and 30.9.2 can run side by side during a deploy.
 - `@ultimat3/realtime`: a channel topic over 2,048 characters is refused with `X_TOPIC_FORBIDDEN` before it reaches the bus. Affected: server code that passes a visitor's text to `publishChannelEvent` without a length limit.
+
+### Commits
+
+- fix(realtime): tenant ids and long topics are safe in a bus subject (30.x) (#1850)
 
 ## 30.9.1 - 2026-12-23
 
