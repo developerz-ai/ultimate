@@ -20,6 +20,14 @@ const CHART_LABELS_WHY =
 const CHART_MIGRATE_FENCE_WHY =
   "a new chart fences the migrate Job with a NetworkPolicy of its own (templates/migrate-networkpolicy.yaml, a hook ahead of the Job; the values and networkpolicy.yaml comments name it); an existing chart's Job migrates as it did, unfenced, and which policies a cluster gets is the app's decision — copying that one file out of a fresh scaffold adds it — so x upgrade leaves the chart alone";
 
+/** The splice reads the author's file by its syntax; what it writes is what it wrote. */
+const RUNTIME_SPLICE_WHY =
+  "x g sign-in finds its place in an apps/web/runtime.ts of any style (quotes, semicolons, indentation) and still knows x new's own test there; what it writes over the untouched scaffold is byte-identical, and the reader ships in the CLI, so x upgrade has no file to change";
+
+/** One property access, spelled as the scaffold's own linter asks. */
+const HOOK_SPELLING_WHY =
+  "the format hook reads process.env.CLAUDE_PROJECT_DIR with a dot, as Biome's useLiteralKeys hints in a fresh app; the hook an app has reads the same variable the same way and a hint fails no lint, so x upgrade leaves it alone";
+
 const CLI_TEMPLATES = 'packages/cli/src/templates';
 const POST = 'apps/web/app/post';
 
@@ -236,4 +244,12 @@ export const TEMPLATE_CODEMOD_ROWS_33: readonly TemplateCodemodRow[] = [
     since: '33.2.0',
     none: "the new app's exercise.ts says its own health action reads nothing, which the gate now warns about; an app's exercise.ts is its own answers, and the warning prints the entry to paste",
   })),
+  {
+    template: `${CLI_TEMPLATES}/sign-in-runtime.ts`,
+    since: '33.2.0',
+    none: RUNTIME_SPLICE_WHY,
+  },
+  ...['.claude/hooks/format-edited.ts', `${CLI_TEMPLATES}/scaffold-claude-hook.ts`].map(
+    (template) => ({ template, since: '33.2.0', none: HOOK_SPELLING_WHY }),
+  ),
 ];

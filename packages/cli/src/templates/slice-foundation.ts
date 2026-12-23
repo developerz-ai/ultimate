@@ -4,6 +4,8 @@
 // none of them, so each emitted TS2307 in any slice a resource had not been run in first.
 
 import { stripComments } from '@ultimat3/core';
+import { entitiesIn } from '../entity-source';
+import { layoutFree } from '../source-layout';
 import { adminCatalogFiles } from './admin-catalog';
 import type { FeatureTarget } from './entity';
 import { entityFiles } from './entity';
@@ -105,11 +107,13 @@ export interface DeclaredEntity {
 
 /** Every entity a slice's `entity.ts` exports, in source order, comments masked. */
 export const declaredEntities = (source: string): readonly DeclaredEntity[] =>
-  [
-    ...stripComments(source).matchAll(
-      /\bexport\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*entity\(\s*['"]([^'"]+)['"]/g,
-    ),
-  ].map((match) => ({ binding: match[1] ?? '', table: match[2] ?? '' }));
+  entitiesIn(source).flatMap(({ binding, table }) =>
+    binding === undefined || table === undefined ? [] : [{ binding, table }],
+  );
+
+/** Every table an `entity.ts` names, exported or not: what a refusal lists. */
+export const declaredTables = (source: string): readonly string[] =>
+  entitiesIn(source).flatMap(({ table }) => (table === undefined ? [] : [table]));
 
 /**
  * The entity a slice's `entity.ts` declares when it is NOT the one this generator would write for
@@ -140,7 +144,7 @@ export function foreignSliceEntity(
 export function sliceHasNoTenant(sliceEntity: string | undefined): boolean {
   if (sliceEntity === undefined) return false;
   const code = stripComments(sliceEntity);
-  if (/\btenant\s*:\s*'none'/.test(code)) return true;
+  if (/\btenant\s*:\s*(['"`])none\1/.test(code)) return true;
   return !/\btenant\s*:|\.tenant\(|\borgId\s*:/.test(code);
 }
 
@@ -243,11 +247,8 @@ function nestedPattern(code: string): boolean {
   return false;
 }
 
-/** A module's code, comments and layout aside: what two spellings of one declaration share. */
-const codeOf = (source: string): string =>
-  stripComments(source)
-    .replace(/\s+/g, '')
-    .replace(/,(?=[)\]}])/g, '');
+/** A module's code, comments and the formatter's choices aside: what two spellings share. */
+const codeOf = (source: string): string => layoutFree(stripComments(source));
 
 /**
  * The row a generated TEST may store in this slice, or `undefined`: its entity declares columns this
@@ -264,7 +265,7 @@ export function sliceRowShape(
 ): RowShape | undefined {
   if (sliceEntity === undefined) return undefined;
   if (sliceRepo !== undefined && !sliceExports(sliceRepo, 'insert')) return undefined;
-  const shape = readRowShape(sliceEntity);
+  const shape = readRowShape(sliceEntity, names(target.feature).table);
   if (shape === undefined) return undefined;
   if (isDefaultColumns(shape.columns)) return { ...shape, columns: DEFAULT_COLUMNS };
   const written = entityFiles(target.feature, { ...target, ...shape }).find((file) =>
@@ -304,11 +305,14 @@ export function writesOrgRule(source: string, name: string): boolean {
   return grantPattern(name, 'org').test(stripComments(source));
 }
 
+/** A `;`, or the end of a line nothing continues: `can('a').and(…)` is another rule. */
+const STATEMENT_END = '\\s*(?:;|(?=\\n\\s*(?:export|const|import|type|//|/\\*)|\\s*$))';
+
 function grantPattern(name: string, form: 'literal' | 'org'): RegExp {
   const head = `\\bexport\\s+const\\s+${name}\\s*=\\s*can(?:<[A-Za-z0-9_]+>)?\\(\\s*(['"\`])([A-Za-z0-9_.*:-]+)\\1`;
   return form === 'literal'
-    ? new RegExp(`${head}\\s*\\)\\s*;`)
-    : new RegExp(`${head}\\s*,\\s*${ORG_WRITE_RULE_PATTERN}\\s*,?\\s*\\)\\s*;`);
+    ? new RegExp(`${head}\\s*,?\\s*\\)${STATEMENT_END}`)
+    : new RegExp(`${head}\\s*,\\s*${ORG_WRITE_RULE_PATTERN}\\s*,?\\s*\\)${STATEMENT_END}`);
 }
 
 /** `ORG_WRITE_RULE` with every run of whitespace free, so a formatter's line breaks still match. */

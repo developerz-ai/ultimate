@@ -6,6 +6,7 @@
 // the two lines.
 
 import { errorDocsUrl, stripComments } from '@ultimat3/core';
+import { entitiesIn } from './entity-source';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
 import type { Finding } from './output';
@@ -31,7 +32,6 @@ export const DB_WORKSPACE = 'packages/db';
 const WEB_WORKSPACE = 'apps/web';
 const INDEX_FILE = `${DB_WORKSPACE}/src/index.ts`;
 
-const ENTITY_EXPORT = /\bexport const ([A-Za-z_$][\w$]*) = entity\(/;
 const IDENTIFIER = '[A-Za-z_$][\\w$]*';
 
 /** The `@<app>/db` a generated `repo.ts` imports the handle from; absent when the app names none. */
@@ -111,7 +111,7 @@ export function insertHandleEntries(
 /** The entry an `entity.ts` implies, named by what the file exports; `undefined` for any other path. */
 function entryOf(path: string, source: string, webModule: string): HandleEntry | undefined {
   const module = entityModuleIn(path, WEB_WORKSPACE);
-  const binding = ENTITY_EXPORT.exec(source)?.[1];
+  const binding = entitiesIn(source).find((one) => one.binding !== undefined)?.binding;
   if (module === undefined || binding === undefined) return undefined;
   return { key: plural(binding), binding, specifier: `${webModule}/${module}` };
 }
@@ -158,7 +158,8 @@ export interface HandleRegistration {
   readonly findings: readonly Finding[];
 }
 
-const exportsHandle = (index: string): boolean => /from\s+'\.\/client'/.test(stripComments(index));
+const exportsHandle = (index: string): boolean =>
+  /from\s*(['"])\.\/client\1/.test(stripComments(index));
 
 /**
  * The db package is the app's OWN: it has an index, no handle, and exports none. A handle written

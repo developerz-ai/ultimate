@@ -2,13 +2,13 @@
 // primitive, so it inherits .enqueue(), the retry policy, the cancellation and the manifest row.
 // One live run per name: a second enqueue while the pass is going is the same pass.
 
-import { stripComments, UltimateError } from '@ultimat3/core';
+import { UltimateError } from '@ultimat3/core';
 import type { FeatureTarget } from './entity';
 import { sortedImports } from './imports';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
 import { PLACEHOLDER_DB_MODULE } from './scaffold-db-client';
-import { sliceFoundation, sliceTakesScaffoldRow } from './slice-foundation';
+import { declaredTables, sliceFoundation, sliceTakesScaffoldRow } from './slice-foundation';
 import { wrapImport } from './wrap';
 
 /**
@@ -223,12 +223,6 @@ export interface BackfillOptions extends FeatureTarget {
   /** The slice's `repo.ts` as it stands on disk, absent alongside `sliceEntity`. */
   readonly sliceRepo?: string;
 }
-
-/** Every table an `entity.ts` declares, in source order: `entity('court_closures', …)`. */
-const declaredTables = (source: string): readonly string[] =>
-  [...stripComments(source).matchAll(/\bentity\(\s*['"]([^'"]+)['"]/g)].map(
-    (match) => match[1] ?? '',
-  );
 
 /**
  * Declared beside its one thrower: `errors.ts` sits at its ceiling. The sweep this generator writes

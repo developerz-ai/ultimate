@@ -35,6 +35,11 @@ const shapeTest = (name: NameSet, feature: NameSet, isMutator: boolean): string 
   expect(target.describe().invalidates).toContain(${feature.camel}Tag.entity);
 });`;
 
+/** `, title: 'before'`: the label column of an object literal, or nothing when none is known. */
+const textOf = (label: string | undefined, text: string): string =>
+  label === undefined ? '' : `, ${label}: '${text}'`;
+const titleOf = (label: string | undefined): string => textOf(label, 'a title');
+
 /**
  * The contract test's preamble. Everything but the target rides only where it is USED: the
  * scaffolded app lints with `noUnusedVariables: error`, so an actor or an input the file never
@@ -51,7 +56,7 @@ const preamble = (
   importsActor = outsider,
   /** A contract suite's import of `apps/web/exercise.ts`, the one home of its exercise. */
   exerciseImport?: string,
-  label = 'title',
+  label?: string,
 ): string => `${importsActor ? "import { testActor } from '@ultimat3/policy';\n" : ''}import { ${wrappers} } from '@ultimat3/testing';
 ${exerciseImport === undefined ? '' : `${exerciseImport}\n`}import { ${name.camel} } from './${name.kebab}';
 ${
@@ -59,7 +64,7 @@ ${
     ? `
 const id = '${ID}';
 const orgId = '${ORG}';
-const input = { id, orgId${isMutator ? `, ${label}: 'a title'` : ''} };
+const input = { id, orgId${isMutator ? titleOf(label) : ''} };
 `
     : ''
 }
@@ -87,8 +92,8 @@ export interface HandlerShape {
   readonly lookup: boolean;
   /** The row the test may store in this slice (`sliceRowShape`), absent when it can spell none. */
   readonly row: RowShape | undefined;
-  /** The text column the answer carries, and a mutator sets. */
-  readonly label: string;
+  /** The text column the answer carries, and a mutator sets. Absent: none is known. */
+  readonly label: string | undefined;
   readonly dbModule: string;
   /**
    * The permission the writer is granted — `<feature>:write` for the policy this generator wrote,
@@ -105,12 +110,12 @@ export interface HandlerShape {
  * on every rebase, so the two facts worth failing on are the row one application leaves and that a
  * second leaves the same one — and that a row the store never held is not invented.
  */
-const localTwinTests = (label: string): string => `
+const localTwinTests = (label: string | undefined): string => `
 unitTest('the local twin marks the row pending, and a replay lands in the same place', () => {
-  const store = memoryLocalTx({ [TABLE]: { [id]: { id, ${label}: 'before', pending: false } } });
+  const store = memoryLocalTx({ [TABLE]: { [id]: { id${textOf(label, 'before')}, pending: false } } });
   target.local(store.tx, input);
   const once = store.rows(TABLE);
-  expect(once).toEqual({ [id]: { id, ${label}: 'a title', pending: true } });
+  expect(once).toEqual({ [id]: { id${titleOf(label)}, pending: true } });
   // A rebase replays the queued write: twice through must equal once through.
   target.local(store.tx, input);
   expect(store.rows(TABLE)).toEqual(once);
@@ -151,7 +156,7 @@ unitTest('the handler refuses a writer${shape.org ? ' in the org' : ''} until it
 `;
   }
   const call = shape.isMutator
-    ? `{ id: row.id, orgId, ${shape.label}: 'a title' }`
+    ? `{ id: row.id, orgId${titleOf(shape.label)} }`
     : '{ id: row.id, orgId }';
   return `
 unitTest('the handler refuses an id nothing holds', async () => {
@@ -206,7 +211,7 @@ ${sortedImports([
 import { ${name.camel} } from './${name.kebab}';
 
 const id = '${ID}';
-${shape.org ? `const orgId = '${ORG}';\n` : ''}const input = { id${shape.org ? ', orgId' : ''}${shape.isMutator ? `, ${shape.label}: 'a title'` : ''} };
+${shape.org ? `const orgId = '${ORG}';\n` : ''}const input = { id${shape.org ? ', orgId' : ''}${shape.isMutator ? titleOf(shape.label) : ''} };
 ${shape.isMutator ? `\n// The client store's table: the entity's own, so the twin and the server row share one key.\nconst TABLE = '${feature.table}';\n` : ''}
 // Named here because every projection needs a stable name and this file does not boot the app.
 // At boot \`defineApi\` stamps the same name onto the same object, so each projection of it
@@ -249,8 +254,8 @@ export const actionContractTest = (
   orgRule = scaffoldPolicy,
   /** The line importing `apps/web/exercise.ts`'s export, relative to this test (`action-exercise.ts`). */
   exerciseImport = "import { exercise } from '../../../exercise';",
-  /** A mutator's input names the text column it sets. */
-  label = 'title',
+  /** A mutator's input names the text column it sets, when one is known. */
+  label?: string,
 ): string => `// ${name.camel}: the contract every action owes, and the foreign-org actor it denies before the
 // handler runs. One declaration, every surface.
 ${preamble(name, feature, isMutator, 'contractTest, expect', orgRule, orgRule, exerciseImport, label)}

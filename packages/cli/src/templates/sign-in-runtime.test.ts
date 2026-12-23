@@ -121,6 +121,19 @@ describe('unit · the sign-in runtime test splice', () => {
     });
   });
 
+  test("the scaffold test in the app's own style is still the scaffold test", () => {
+    // Kept, its `toEqual({})` is false the moment the routes are mounted.
+    const restyled = baseRuntimeTest()
+      .replaceAll("'", '"')
+      .replaceAll(';', '')
+      .replaceAll('  ', '\t');
+    const whole = { kind: 'spliced', source: signInRuntimeTest(OIDC_RUNTIME_ROUTES) } as const;
+    expect(spliceSignInRuntimeTest(restyled, OIDC_RUNTIME_ROUTES)).toEqual(whole);
+    // One comment of the author's makes it theirs.
+    const noted = restyled.replace('unitTest("', '// Ours: keep.\nunitTest("');
+    expect(spliceSignInRuntimeTest(noted, OIDC_RUNTIME_ROUTES)).not.toEqual(whole);
+  });
+
   const authored = `// The author's own runtime test.
 import { expect, unitTest } from '@ultimat3/testing';
 import { runtime } from './runtime';

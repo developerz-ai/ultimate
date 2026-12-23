@@ -274,12 +274,14 @@ What a group still shares, because its islands are one Solid:
 **An island's `mount` draws through `mountOver`** (`@ultimat3/render/client`): it clears the
 server's markup for the live render — Solid's `render` APPENDS — and puts that markup back when
 the render throws, then rethrows. The hydration runtime still marks the root `data-x-failed`, and
-`clientErrors` still reports it once. A visitor sees the server's HTML, never an empty box. 2.3 kB
+`clientErrors` still reports it once. A visitor sees the server's HTML, never an empty box. 2.4 kB
 in a chunk; framework-neutral (the caller hands in the draw).
 
 **What the visitor did before the mount is kept** (`As of 2026-12`): typed text, a pick, a tick, focus
 and caret, an open popover, a scroll. A field put back fires `input` and one `change`, a tick one
-`click`, so an island that saves on `change` saves that edit once. An untouched field fires nothing.
+`click`, so an island that saves on `change` saves that edit once. Only a field a person was heard to
+edit is carried: a value the browser put back on Back or a reload is not, and the island hears nothing
+of it, so a colleague's newer value stands. Text typed before the page's own script ran is lost.
 A password and a file input are never carried, nor a `contenteditable` ([known gap](Known-Gaps#open)).
 
 ```tsx

@@ -3,6 +3,7 @@
 // or a string is prose), printed the way Biome leaves them, each import in Biome's order. A file
 // it cannot read that way is refused with the reason, never guessed at; a named entry is the app's.
 
+import { bindingImports, boundBy, withImportLine } from './source-imports';
 import { maskOf, readList, readProperties } from './source-list-edit';
 import { exerciseFiles } from './templates/scaffold-exercise';
 import { wrapImport } from './templates/wrap';
@@ -124,10 +125,6 @@ function insertRows(
   return `${head}\n${[...kept, ...rows].join('\n')}\n${outer}${source.slice(list.close)}`;
 }
 
-/** Every top-level `import … from '<x>';` of the source: where it spans and what it names. */
-const IMPORT = /^import\s+(type\s+)?\{([^}]*)\}\s*from\s*'([^']+)';[^\S\n]*$/gm;
-const ANY_IMPORT = /^import\s[^;]*?from\s*'([^']+)';/gm;
-
 /** Biome's groups, coarsely: builtins, then packages, then relative paths. */
 const rank = (from: string): number =>
   /^(?:bun|node):/.test(from) ? 0 : from.startsWith('.') ? 2 : 1;
@@ -138,24 +135,23 @@ const before = (left: string, right: string): boolean =>
 function withImports(source: string, wanted: readonly ExerciseImport[]): string {
   let next = source;
   for (const want of wanted) {
-    const masked = maskOf(next);
-    const statements = [...next.matchAll(IMPORT)].filter((m) => masked[m.index] === 'i');
-    const named = statements.find((m) => m[1] === undefined && m[3] === want.from);
-    if (named !== undefined) {
-      const names = (named[2] ?? '')
-        .split(',')
-        .map((name) => name.trim())
-        .filter(Boolean);
-      if (names.includes(want.name)) continue;
-      const line = wrapImport([...names, want.name], want.from);
-      next = `${next.slice(0, named.index)}${line}${next.slice(named.index + named[0].length)}`;
+    const statements = bindingImports(next);
+    const named = statements.find(
+      (one) =>
+        one.specifier === want.from &&
+        !one.typeOnly &&
+        one.named !== undefined &&
+        one.defaultName === undefined,
+    );
+    if (named === undefined) {
+      const line = wrapImport([want.name], want.from);
+      next = withImportLine(next, line, statements, (from) => before(want.from, from));
       continue;
     }
-    const all = [...next.matchAll(ANY_IMPORT)].filter((m) => masked[m.index] === 'i');
-    const after = all.find((m) => before(want.from, m[1] ?? ''));
-    const last = all.at(-1);
-    const at = after?.index ?? (last === undefined ? 0 : last.index + last[0].length + 1);
-    next = `${next.slice(0, at)}${wrapImport([want.name], want.from)}\n${next.slice(at)}`;
+    if (boundBy(named).includes(want.name)) continue;
+    const names = (named.named ?? []).map((name) => name.text);
+    const line = wrapImport([...names, want.name], want.from);
+    next = `${next.slice(0, named.start)}${line}${next.slice(named.end)}`;
   }
   return next;
 }

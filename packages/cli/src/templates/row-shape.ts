@@ -4,6 +4,8 @@
 // test's draft — reads it here, so a column is stated once instead of in nineteen files.
 
 import { stripComments } from '@ultimat3/core';
+import type { EntityDeclaration } from '../entity-source';
+import { entitiesIn } from '../entity-source';
 import type { NameSet } from './naming';
 
 /**
@@ -137,8 +139,14 @@ export const rowTypeImport = (shape: RowShape, feature: NameSet, from: string): 
     ? `\nimport type { ${feature.pascal} } from '${from}';`
     : '';
 
-/** `    title: text({ max: 200 }),` — one column of an `entity.ts`, as this generator prints it. */
-const COLUMN_LINE = /^ {4}([A-Za-z_$][\w$]*): ([A-Za-z_$][\w$]*)\((.*)$/gm;
+/**
+ * The entity a slice is about: the one named `table` where the file declares several, else the
+ * first. `table` is the slice's own (`names(feature).table`).
+ */
+const sliceEntityIn = (source: string, table?: string): EntityDeclaration | undefined => {
+  const declared = entitiesIn(source);
+  return declared.find((one) => one.table === table) ?? declared[0];
+};
 
 /** The columns every scaffolded entity declares beside the ones a caller names. */
 const FIXED: Readonly<Record<string, string>> = {
@@ -148,21 +156,22 @@ const FIXED: Readonly<Record<string, string>> = {
 };
 
 /**
- * The shape an `entity.ts` on disk declares, or `undefined` when a column in it is none this
- * generator writes: then its row cannot be spelled here, and no generated test stores one.
+ * The shape an `entity.ts` on disk declares, or `undefined` when its columns cannot be read, one of
+ * them is none this generator writes, or none names a row: then its row cannot be spelled here, and
+ * no generated test stores one.
  */
-export function readRowShape(entitySource: string): RowShape | undefined {
-  const lines = [...stripComments(entitySource).matchAll(COLUMN_LINE)];
-  const seen = new Map(lines.map((line) => [line[1] ?? '', line[2] ?? '']));
+export function readRowShape(entitySource: string, table?: string): RowShape | undefined {
+  const declared = sliceEntityIn(entitySource, table)?.columns ?? [];
+  const seen = new Map(declared.map((column) => [column.name, column.builder]));
   if (Object.entries(FIXED).some(([name, builder]) => seen.get(name) !== builder)) return undefined;
   const columns: ScaffoldColumn[] = [];
-  for (const line of lines) {
-    const [name = '', builder = '', rest = ''] = line.slice(1);
+  for (const { name, builder, nullable } of declared) {
     if (Object.hasOwn(FIXED, name) || (name === 'archivedAt' && builder === 'timestamp')) continue;
     const type = COLUMN_TYPES.find((one) => one === builder);
     if (type === undefined) return undefined;
-    columns.push({ name, type, nullable: rest.includes('.nullable()') });
+    columns.push({ name, type, nullable });
   }
+  if (!columns.some((column) => column.type === 'text' && !column.nullable)) return undefined;
   return { columns, archivable: seen.has('archivedAt') };
 }
 
@@ -173,18 +182,60 @@ export const isDefaultColumns = (columns: readonly ScaffoldColumn[]): boolean =>
     (column, index) => columns[index]?.name === column.name && columns[index]?.type === column.type,
   );
 
-/**
- * The text column a slice on disk sorts its list by. Its own `repo.ts` says so (`ListSort`); a repo
- * that does not is answered from the entity: `title`, which every slice had before columns could be
- * named, else the first required text.
- */
-export function labelColumnOf(entitySource?: string, repoSource?: string): string {
-  const listed = /\bListSort\s*=\s*'createdAt'\s*\|\s*'([A-Za-z_$][\w$]*)'/.exec(
-    repoSource ?? '',
+/** The columns a slice's own `repo.ts` says its list sorts by: `ListSort`, in its order. */
+const listSortsOf = (repoSource: string): readonly string[] => {
+  const union = /\bListSort\s*=\s*((?:\|?\s*(?:'[\w$]+'|"[\w$]+")\s*)+)/.exec(
+    stripComments(repoSource),
   )?.[1];
-  if (listed !== undefined) return listed;
-  const texts = [...stripComments(entitySource ?? '').matchAll(COLUMN_LINE)]
-    .filter((line) => line[2] === 'text' && !(line[3] ?? '').includes('.nullable()'))
-    .map((line) => line[1] ?? '');
-  return texts.includes('title') ? 'title' : (texts[0] ?? 'title');
+  return [...(union ?? '').matchAll(/['"]([\w$]+)['"]/g)].map((match) => match[1] ?? '');
+};
+
+/** What a caller reads a slice's row by, or why the generator names no column for it. */
+export type RowLabel =
+  | { readonly column: string; readonly why?: undefined }
+  | { readonly column?: undefined; readonly why: string };
+
+/**
+ * The text column that names a row of the slice on disk: the one its list sorts by, else `title`,
+ * which every slice had before columns could be named, else the first required text. Columns that
+ * cannot be read answer why, never `title`: a guess is a field the table does not have.
+ */
+export function rowLabelOf(entitySource?: string, repoSource?: string, table?: string): RowLabel {
+  // No entity: this run writes the default one, or a body that reads no row.
+  if (entitySource === undefined) return { column: labelOf(shapeOf({})) };
+  const columns = sliceEntityIn(entitySource, table)?.columns;
+  if (columns === undefined) {
+    return { why: 'the columns ../entity declares could not be read when this was generated' };
+  }
+  const texts = columns
+    .filter((column) => column.builder === 'text' && !column.nullable)
+    .map((column) => column.name);
+  const column =
+    listSortsOf(repoSource ?? '').find((sort) => texts.includes(sort)) ??
+    texts.find((text) => text === 'title') ??
+    texts[0];
+  return column === undefined
+    ? { why: '../entity declares no required text column to name a row by' }
+    : { column };
+}
+
+/**
+ * The columns a read over the slice may sort by, the default first: what `repo.ts` takes, else the
+ * newest-first instant and the label where the entity has them, else the key alone.
+ */
+export function rowSortsOf(
+  entitySource?: string,
+  repoSource?: string,
+  table?: string,
+): readonly string[] {
+  const taken = listSortsOf(repoSource ?? '');
+  if (taken.length > 0) return taken;
+  if (entitySource === undefined) return ['createdAt', labelOf(shapeOf({}))];
+  const columns = sliceEntityIn(entitySource, table)?.columns ?? [];
+  const label = rowLabelOf(entitySource, undefined, table).column;
+  const known = [
+    ...columns.filter((column) => column.name === 'createdAt').map((column) => column.name),
+    ...(label === undefined ? [] : [label]),
+  ];
+  return known.length > 0 ? known : ['id'];
 }

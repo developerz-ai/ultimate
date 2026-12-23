@@ -7,10 +7,18 @@
 // three permissions `defineAdmin()` derives from the table's own name. They are declared in the
 // role map and granted to `admin`, or the role that runs the admin is refused its newest screen.
 
+import { tableIn } from './entity-source';
 import type { GenerateDisk } from './generate-disk';
 import { appDisk } from './generate-disk';
 import { rolesFileOf } from './generate-roles-file';
-import { absentFrom, appendToList, maskOf, readList, readProperties } from './source-list-edit';
+import {
+  absentFrom,
+  appendToList,
+  literalValue,
+  maskOf,
+  readList,
+  readProperties,
+} from './source-list-edit';
 import { isEntityModule } from './templates/entity-module';
 
 /** One permission to add to one role's `grants`. */
@@ -47,10 +55,9 @@ const grantFor = (permission: string): RoleGrant => ({
 
 /** The string literals of the `definePermissions([...])` list opening at `open`. */
 const literalsAt = (source: string, masked: string, open: number): readonly string[] =>
-  (readList(source, masked, open)?.entries ?? []).flatMap((entry) => {
-    const literal = /^'([^']+)'$/.exec(entry.text.trim())?.[1];
-    return literal === undefined ? [] : [literal];
-  });
+  (readList(source, masked, open)?.entries ?? []).flatMap(
+    (entry) => literalValue(entry.text) || [],
+  );
 
 /** Every permission a policy's `definePermissions([...])` calls declare, comments masked. */
 export function declaredPermissions(source: string): readonly string[] {
@@ -88,9 +95,6 @@ export async function policyGrantsFor(
   return grants;
 }
 
-/** `entity('widgets', {` — the name the admin's permissions are spelled with. */
-const ENTITY_NAME = /\bentity\(\s*'([^']+)'/;
-
 /**
  * What the admin asks for one table, granted to the role that runs it. The verbs are
  * `@ultimat3/admin`'s `entityPermissionFor` — `read` to list, open and search, `write` to create
@@ -120,7 +124,7 @@ function roleObject(source: string, masked: string, name: string): number | unde
     );
     return role !== undefined && masked[role.value] === '{' ? role.value : undefined;
   }
-  const row = new RegExp(`\\n  ${escapeRegExp(name)}: \\{`).exec(masked);
+  const row = new RegExp(`\\n[ \\t]+${escapeRegExp(name)}\\s*:\\s*\\{`).exec(masked);
   return row === null ? undefined : row.index + row[0].length - 1;
 }
 
@@ -194,7 +198,7 @@ export async function writtenTables(
 ): Promise<readonly string[]> {
   const tables: string[] = [];
   for (const path of written.filter(isEntityModule)) {
-    const table = ENTITY_NAME.exec((await disk.read(path)) ?? '')?.[1];
+    const table = tableIn((await disk.read(path)) ?? '');
     if (table !== undefined) tables.push(table);
   }
   return tables;

@@ -88,7 +88,7 @@ ${wrapper}('${name.camel} is bounded and TOTALLY ordered', async () => {
   const { sql } = source.toSQL();
   const text = sql.toLowerCase();
   // Newest first, as \`repo.list\` — the in-memory half of this same read — returns them.
-  expect(text).toContain('order by "createdat" desc');
+  expect(text).toContain('order by "${defaultSort(shape).toLowerCase()}" desc');
   expect(text).toContain('limit');
   // "ordered" is not enough. Dropping the id tiebreak still leaves an ORDER BY, so asserting on
   // its presence alone would keep passing while the read went non-deterministic under ties.
@@ -100,15 +100,15 @@ ${wrapper}('the read sorts by the column it is asked for, either way', async () 
   // and the id tiebreak follows the direction, as the handle's does.
   const reason = 'a scaffolded test asserts the SQL text; the policy is asserted separately';
   const sqlFor = async (dir: 'asc' | 'desc') => {
-    const input = { limit: 50, sort: '${shape.label}' as const, dir };
+    const input = { limit: 50, sort: '${otherSort(shape)}' as const, dir };
     const source = await sourceFor(target, input, { actor: null, unenforced: reason });
     return source.toSQL().sql.toLowerCase();
   };
   const asc = await sqlFor('asc');
-  expect(asc).toContain('order by "${shape.label.toLowerCase()}" asc');
+  expect(asc).toContain('order by "${otherSort(shape).toLowerCase()}" asc');
   expect(asc).toContain('"id" asc');
   const desc = await sqlFor('desc');
-  expect(desc).toContain('order by "${shape.label.toLowerCase()}" desc');
+  expect(desc).toContain('order by "${otherSort(shape).toLowerCase()}" desc');
   expect(desc).toContain('"id" desc');
 });
 
@@ -231,13 +231,20 @@ const orgId = '${ORG}';
 const OTHER_ORG = '00000000-0000-4000-8000-000000000009';
 const ZERO = "{ minor: 0, currency: 'USD' }";
 
+/** The order a call that names no sort gets, and the other one a caller may ask for. */
+export const defaultSort = (shape: Pick<ReadShape, 'sorts'>): string => shape.sorts[0] ?? 'id';
+const otherSort = (shape: ReadShape): string => shape.sorts[1] ?? defaultSort(shape);
+
 /** What the read test may do with the slice the query reads. */
 export interface ReadShape {
   readonly live: boolean;
   /** The row the test may store in this slice (`sliceRowShape`), absent when it can spell none. */
   readonly row: RowShape | undefined;
-  /** The text column the slice's list sorts by, beside `createdAt`. */
-  readonly label: string;
+  /** The text column that names a row (`rowLabelOf`). Absent: none is known, and `why` says so. */
+  readonly label: string | undefined;
+  readonly why: string | undefined;
+  /** The columns the read may sort by, its default first (`rowSortsOf`). Never empty. */
+  readonly sorts: readonly string[];
   /** The rows are the ones not archived: the entity has `archivedAt` and `repo.list` filters it. */
   readonly archivable: boolean;
   /** The read answers through the slice's `<Feature>View` (`readsThroughView`). */

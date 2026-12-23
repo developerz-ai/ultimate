@@ -9,7 +9,7 @@ import type { GenerateOptions } from '../generate-files';
 import { generate } from '../generate-files';
 import { buildIslands } from '../island-bundle';
 import { fixtureAppRoot } from './island-fixture';
-import { labelColumnOf, readRowShape } from './row-shape';
+import { readRowShape, rowLabelOf, rowSortsOf } from './row-shape';
 import { sliceRowShape, sliceTakesScaffoldRow } from './slice-foundation';
 
 // Every type, one of them nullable per kind that allows it, and the two names a naive form breaks
@@ -188,11 +188,41 @@ describe('unit · a generator writing into such a slice follows its columns', ()
   });
 
   test('the label column of a slice on disk is the one its repo sorts by', () => {
-    expect(labelColumnOf(sliceEntity, sliceRepo)).toBe('number');
+    expect(rowLabelOf(sliceEntity, sliceRepo).column).toBe('number');
     // No `ListSort` to read: `title` where there is one, else the first required text.
-    expect(labelColumnOf('    slug: text(),\n    title: text(),\n')).toBe('title');
-    expect(labelColumnOf('    note: text().nullable(),\n    slug: text(),\n')).toBe('slug');
-    expect(labelColumnOf()).toBe('title');
+    const entityOf = (columns: string) => `export const x = entity('xs', { columns: ${columns} });`;
+    expect(rowLabelOf(entityOf('{ slug: text(), title: text() }')).column).toBe('title');
+    expect(rowLabelOf(entityOf('{ note: text().nullable(), slug: text() }')).column).toBe('slug');
+    expect(rowLabelOf().column).toBe('title');
+  });
+
+  test('columns nobody can read, or none that names a row, are said and never guessed', () => {
+    const spread =
+      "export const invoice = entity('invoices', { columns: { ...base, note: text() } });";
+    const held = "export const invoice = entity('invoices', { columns });";
+    const wordless =
+      "export const invoice = entity('invoices', { columns: { id: uuid(), n: integer() } });";
+    for (const source of [spread, held, wordless]) {
+      expect(rowLabelOf(source).column).toBeUndefined();
+      expect(rowLabelOf(source).why).toContain('../entity');
+      expect(rowSortsOf(source)).toEqual(['id']);
+    }
+    // Every generated file of such a slice reads `id` alone, and says why.
+    const errors = 'export class InvoiceNotFoundError extends UltimateError {}\n';
+    const repo = 'export async function byId(id: string) {}\n';
+    const slice = { feature: 'invoice', sliceEntity: spread, sliceRepo: repo, sliceErrors: errors };
+    const written = (kind: 'action' | 'mutator' | 'query', path: string) =>
+      fileOf(run({ kind, name: 'close', ...slice }), path);
+    const action = written('action', 'actions/close.ts');
+    expect(action).toContain('output: t.object({ id: t.uuid }),');
+    const mutator = written('mutator', 'actions/close.ts');
+    expect(mutator).toContain('output: t.object({ id: t.uuid }),');
+    const query = written('query', 'queries/close.ts');
+    expect(query).toContain("export const closeSorts = ['id'] as const;");
+    for (const source of [action, mutator, query]) {
+      expect(source).not.toContain('title');
+      expect(source).toContain('could not be read');
+    }
   });
 });
 

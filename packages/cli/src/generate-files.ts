@@ -177,7 +177,9 @@ export function generate(options: GenerateOptions): readonly GeneratedFile[] {
     ...(options.dbModule === undefined ? {} : { dbModule: options.dbModule }),
     // The slice's own columns where one is on disk, so a planted test or admin label is about the
     // table that is there and never about the default one.
-    ...(options.sliceEntity === undefined ? {} : readRowShape(options.sliceEntity)),
+    ...(options.sliceEntity === undefined
+      ? {}
+      : readRowShape(options.sliceEntity, names(feature).table)),
     ...(options.columns === undefined ? {} : { columns: options.columns }),
   };
   switch (options.kind) {

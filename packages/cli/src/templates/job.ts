@@ -229,7 +229,9 @@ export function isTenantScopedSlice(
   sliceRepo: string | undefined,
 ): boolean {
   if (sliceEntity === undefined) return false;
-  const declaresTenant = /\btenant\s*:\s*'(?!none')[^']+'/.test(stripComments(sliceEntity));
+  const declaresTenant = /\btenant\s*:\s*(['"`])(?!none\1)[^'"`]+\1/.test(
+    stripComments(sliceEntity),
+  );
   if (!declaresTenant) return false;
   if (sliceRepo === undefined) return true;
   return sliceExports(sliceRepo, 'byId');

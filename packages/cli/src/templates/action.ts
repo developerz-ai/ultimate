@@ -8,7 +8,8 @@ import { actionContractTest, actionUnitTest } from './action-tests';
 import type { FeatureTarget } from './entity';
 import type { GeneratedFile, NameSet } from './naming';
 import { names } from './naming';
-import { labelColumnOf } from './row-shape';
+import type { RowLabel } from './row-shape';
+import { rowLabelOf } from './row-shape';
 import { PLACEHOLDER_DB_MODULE } from './scaffold-db-client';
 import type { DeclaredEntity, SliceModule } from './slice-foundation';
 import {
@@ -59,6 +60,18 @@ const errorsLine = (feature: NameSet, lookup: boolean): string =>
     : `  // The refusals a caller may branch on: add each code the handler comes to throw.
   errors: [],`;
 
+/** `, title: t.string`, or nothing when no column names a row. */
+const fieldOf = ({ column }: RowLabel): string =>
+  column === undefined ? '' : `, ${column}: t.string`;
+
+/** Said where the author reads it: the shape below is what is known, and why it is no more. */
+const onlyTheId = (label: RowLabel, does: string): string =>
+  label.why === undefined
+    ? ''
+    : `  // It ${does} \`id\` alone: ${label.why}.
+  // Add the columns a caller needs.
+`;
+
 const actionSource = (
   file: string,
   name: NameSet,
@@ -67,8 +80,8 @@ const actionSource = (
   entity: boolean,
   org: boolean,
   foreign: DeclaredEntity | undefined,
-  /** The text column a caller reads a row by (`labelColumnOf`): what the answer carries. */
-  label: string,
+  /** The text column a caller reads a row by (`rowLabelOf`): what the answer carries. */
+  label: RowLabel,
 ): string => `// ${name.camel}: one mutation, server-authoritative. Input is validated before the handler runs
 // and the policy is the same object the MCP tool and the HTTP route evaluate.
 // \`t\` comes from @ultimat3/action, not @ultimat3/schema.
@@ -87,7 +100,7 @@ ${
   input: t.object({ id: t.uuid, orgId: t.uuid }),`
     : '  input: t.object({ id: t.uuid }),'
 }
-  output: t.object({ id: t.uuid${lookup ? `, ${label}: t.string` : ''} }),
+${lookup ? onlyTheId(label, 'answers') : ''}  output: t.object({ id: t.uuid${lookup ? fieldOf(label) : ''} }),
   policy: can${feature.pascal}Write,
   cache: { invalidates: [${feature.camel}Tag] },
 ${errorsLine(feature, lookup)}
@@ -115,7 +128,7 @@ const mutatorSource = (
   org: boolean,
   foreign: DeclaredEntity | undefined,
   /** The text column this write sets: the one the slice's list is sorted by. */
-  label: string,
+  label: RowLabel,
 ): string => `// ${name.camel}: an action with an optimistic local twin. The local half runs against the client
 // store immediately; the server half is authoritative and reconciles on conflict.
 
@@ -125,13 +138,12 @@ ${lookup ? `import { ${feature.pascal}NotFoundError } from '../errors';\n` : ''}
 ${lookup ? "import * as repo from '../repo';\n" : ''}
 interface Local${feature.pascal} {
   readonly id: string;
-  readonly ${label}: string;
-  readonly pending: boolean;
+${label.column === undefined ? '' : `  readonly ${label.column}: string;\n`}  readonly pending: boolean;
 }
 
 export const ${name.camel} = mutator({
-  input: t.object({ id: t.uuid,${org ? ' orgId: t.uuid,' : ''} ${label}: t.string }),
-  output: t.object({ id: t.uuid, ${label}: t.string }),
+${onlyTheId(label, 'takes')}  input: t.object({ id: t.uuid${org ? ', orgId: t.uuid' : ''}${fieldOf(label)} }),
+  output: t.object({ id: t.uuid${fieldOf(label)} }),
   policy: can${feature.pascal}Write,
   // Required on a mutator (X_MUTATOR_NOT_IDEMPOTENT): the client replays this write under one
   // Idempotency-Key after a dropped response, and the replay answers the first result.
@@ -143,8 +155,7 @@ ${errorsLine(feature, lookup)}
   // entity's snake_case table, so the local twin and the server row live under one key.
   local(tx, input) {
     tx.table<Local${feature.pascal}>('${foreign?.table ?? feature.table}').update(input.id, {
-      ${label}: input.${label},
-      pending: true,
+${label.column === undefined ? '' : `      ${label.column}: input.${label.column},\n`}      pending: true,
     });
   },
   async server(${lookup ? '_ctx, input' : ''}) {
@@ -193,7 +204,7 @@ export function actionFiles(rawName: string, target: ActionOptions): readonly Ge
   const file = `${dir}/${name.kebab}.ts`;
   const isMutator = target.mutator === true;
   const entity = target.sliceEntity !== undefined;
-  const label = labelColumnOf(target.sliceEntity, target.sliceRepo);
+  const label = rowLabelOf(target.sliceEntity, target.sliceRepo, feature.table);
   // Another table under this slice's name: nothing is planted around it, and no row is read.
   const foreign = foreignSliceEntity(target.feature, target.sliceEntity);
   // `job`'s reason: which shape fits is a fact about THIS slice's `entity.ts`, and the comment in
@@ -255,7 +266,7 @@ export function actionFiles(rawName: string, target: ActionOptions): readonly Ge
         isMutator,
         lookup,
         row: sliceRowShape(target, target.sliceEntity, target.sliceRepo),
-        label,
+        label: label.column,
         dbModule: target.dbModule ?? PLACEHOLDER_DB_MODULE,
         org,
         grant,
@@ -270,7 +281,7 @@ export function actionFiles(rawName: string, target: ActionOptions): readonly Ge
         target.slicePolicy === undefined,
         orgRule,
         exerciseImportLine(dir),
-        label,
+        label.column,
       ),
       // Who its handler runs as, declared once in apps/web/exercise.ts — the file this test reads
       // and `x exercise` reads. A hand-written policy's one literal grant: an actor holding it.

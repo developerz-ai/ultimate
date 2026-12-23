@@ -13,8 +13,8 @@ import {
   withoutOwnedTests,
 } from './query-slice';
 import type { ReadShape } from './query-tests';
-import { liveReadTest, queryTest, readCases } from './query-tests';
-import { labelColumnOf } from './row-shape';
+import { defaultSort, liveReadTest, queryTest, readCases } from './query-tests';
+import { rowLabelOf, rowSortsOf } from './row-shape';
 import { PLACEHOLDER_DB_MODULE } from './scaffold-db-client';
 import { foreignSliceEntity, sliceFoundation, sliceRowShape } from './slice-foundation';
 import { wrapImport } from './wrap';
@@ -73,7 +73,7 @@ ${wrapImport(
 import * as repo from '../repo';
 ${shape.view ? viewProjection(feature) : ''}
 /** The columns this read sorts by: \`repo.ListSort\`, and what a page's \`listUrl\` offers. */
-export const ${name.camel}Sorts = ['createdAt', '${shape.label}'] as const;
+${shape.why === undefined ? '' : `// Only what is known: ${shape.why}.\n`}export const ${name.camel}Sorts = [${shape.sorts.map((sort) => `'${sort}'`).join(', ')}] as const;
 
 // No \`orgId\` in the input, and none in the policy: \`repo.list\` reads through the typed handle,
 // which scopes every read to the ACTOR's org, and a live window is keyed by the subscriber's
@@ -84,7 +84,7 @@ export const ${name.camel} = query({
     // Bounded above, so no request reads the whole table — at the scaffold dashboard's ROW_LIMIT,
     // its one caller past the default; a closed set, so a sort is a column this read has an order
     // for, never a caller's string.
-    sort: t.enum(${name.camel}Sorts).default('createdAt'),
+    sort: t.enum(${name.camel}Sorts).default('${defaultSort(shape)}'),
     dir: t.enum(['asc', 'desc']).default('desc'),
   }),
   policy: can${feature.pascal}Read,
@@ -148,15 +148,18 @@ export function queryFiles(rawName: string, target: QueryOptions): readonly Gene
     throw new QuerySliceEntityError({ path: `${dir}/${name.kebab}.ts`, ...foreign });
   }
   assertSliceExports(target, feature, live);
-  const label = labelColumnOf(target.sliceEntity, target.sliceRepo);
+  const label = rowLabelOf(target.sliceEntity, target.sliceRepo, feature.table);
+  const sorts = rowSortsOf(target.sliceEntity, target.sliceRepo, feature.table);
   const archivable = readsUnarchived(target);
   const filtered = archivable ? ['archivedAt'] : [];
   const shape: ReadShape = {
     live,
     row: sliceRowShape(target, target.sliceEntity, target.sliceRepo),
-    label,
+    label: label.column,
+    why: label.why,
+    sorts,
     archivable,
-    view: readsThroughView(feature, target.sliceEntity, ['id', label, 'createdAt', ...filtered]),
+    view: readsThroughView(feature, target.sliceEntity, ['id', ...sorts, ...filtered]),
     dbModule: target.dbModule ?? PLACEHOLDER_DB_MODULE,
   };
   return [
