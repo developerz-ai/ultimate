@@ -214,6 +214,7 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['aj8yi82hdw3', 'warning'],
     ['tfab0ymn6v51', 'warning'],
   ],
+  'unawaited-enqueue': [['21up8uskrj5a6', 'warning']],
   'unbounded-fanout': [
     ['27m870avd47et', 'error'],
     ['3117my0i0gm2c', 'error'],
@@ -305,6 +306,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'runtime-pin': ['1ayuqwad7apqt', 'dy20fh65qziz'],
   'semantic-interactive': ['2uh0p6xoh996t', '393msxyy1bz36'],
   'state-colour': ['24wvtwvrvmiq2', 'kuo59xybqync'],
+  'unawaited-enqueue': ['1clotv9unsovd'],
   'unbounded-fanout': ['key86lol3wnh'],
   'undeclared-custom-property': ['30bi2v92swukf', 'svuf8sm14fm8'],
   'undeclared-env': ['38run3rew6y0c', '8xdp7gp7hol7'],

@@ -99,11 +99,15 @@ describe('unit · loadApp re-imports a route module whose source changed', () =>
     expect(routeFor('/hello')?.component).toBe(settled);
   });
 
-  test('a save that will not parse is a finding at the file, and the last good page stays up', async () => {
+  test('a save that will not parse is a finding where the parser stopped, and the last good page stays up', async () => {
     await firstScan();
-    await Bun.write(PAGE, 'export const config = defineRoute({');
+    const broken = 'export const config = defineRoute({';
+    await Bun.write(PAGE, broken);
     const loaded = await loadApp(root);
-    expect(loaded.findings.map((finding) => finding.at)).toEqual(['apps/web/app/hello/page.tsx']);
+    expect(loaded.findings.map((finding) => finding.at)).toEqual([
+      `apps/web/app/hello/page.tsx:1:${String(broken.length)}`,
+    ]);
+    expect(loaded.findings[0]?.frame?.[0]).toBe(`> 1 | ${broken}`);
     expect(await rendered()).toContain('one');
     // Not sticky, unlike a registration failure: the next save is tried again.
     await Bun.write(PAGE, page('three'));

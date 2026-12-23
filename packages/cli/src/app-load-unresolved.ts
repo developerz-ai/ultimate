@@ -261,6 +261,14 @@ export interface CompileFault extends SourcePlace {
 }
 
 /**
+ * What `@ultimat3/render`'s `.tsx` loader writes ahead of a module's first line, on that same line
+ * so that no line number moves: its pragmas and the factory's import. A column counts it, and the
+ * author's file does not hold it.
+ */
+const JSX_PRELUDE =
+  /^\/\*\* @jsxRuntime classic \*\/.*?\bfrom "(?:ultimate:render-jsx|@ultimat3\/render)";/;
+
+/**
  * `place` as a fault, or nothing: a line of 0 is Bun's for an error a plugin threw, which says where
  * nothing is. `given` is the file whose TEXT the compiler was handed — it names that `input.tsx`,
  * which no disk holds and no reader can be sent to.
@@ -273,7 +281,8 @@ function faultIn(place: unknown, textKey: string, given?: string): CompileFault 
   const text = stringField(place, textKey);
   if (file === undefined || text === undefined) return undefined;
   if (typeof line !== 'number' || typeof column !== 'number' || line < 1) return undefined;
-  return { file, line, column, text };
+  const ahead = line === 1 ? (JSX_PRELUDE.exec(text)?.[0].length ?? 0) : 0;
+  return { file, line, column: Math.max(1, column - ahead), text: text.slice(ahead) };
 }
 
 /** Bun packs one entry per fault into an `AggregateError`, and rejects with a lone one bare. */

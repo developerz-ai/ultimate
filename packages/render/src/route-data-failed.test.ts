@@ -18,6 +18,8 @@ const CTX = { params: { id: '7' }, url: 'http://localhost/posts/7' } as const;
 const PAGE = 'apps/web/app/(board)/posts/[id]/load.ts';
 
 let root = '';
+/** A place in the fixture app as a message spells one: `/` on every platform, Windows included. */
+const placeOf = (path: string): string => join(root, path).replaceAll('\\', '/');
 let app: { load: () => never; later: () => Promise<never>; text: () => never; parsed: () => never };
 
 beforeAll(async () => {
@@ -64,7 +66,7 @@ const failureOf = async (load: () => unknown): Promise<UltimateError> => {
 
 describe('X_ROUTE_LOAD_FAILED', () => {
   test('cause and fix name the file and line that threw, in the service the load called', async () => {
-    const at = `${join(root, 'apps/web/app/(board)/posts/service.ts')}:2`;
+    const at = `${placeOf('apps/web/app/(board)/posts/service.ts')}:2`;
     const error = await failureOf(app.load);
     expect(error.code).toBe('X_ROUTE_LOAD_FAILED');
     expect(error.cause).toMatch(
@@ -84,8 +86,9 @@ describe('X_ROUTE_LOAD_FAILED', () => {
 
   test('a throw inside a package is reported at the app line that called it', async () => {
     const error = await failureOf(app.later);
-    expect(error.cause).toContain(`${join(root, PAGE)}:8:`);
-    expect(error.stack).toContain('node_modules/lib/index.ts');
+    expect(error.cause).toContain(`${placeOf(PAGE)}:8:`);
+    // The stack is the runtime's own text, so its separators are the platform's.
+    expect(error.stack?.replaceAll('\\', '/')).toContain('node_modules/lib/index.ts');
   });
 
   test('a thrown value with no stack keeps the message that names the route', async () => {

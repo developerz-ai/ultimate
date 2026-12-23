@@ -96,6 +96,21 @@ describe('the app load', () => {
     ]);
   });
 
+  test('a fault on the first line of a .tsx is at the author’s column, over the author’s text', async () => {
+    fresh();
+    // The `.tsx` loader writes its JSX import ahead of line 1, on that line: neither the column nor
+    // the printed line may count it, or an editor opens past the end of what is there.
+    const source = 'export function Card( {';
+    await write('apps/web/app/card.tsx', source);
+    await write('apps/web/app/card.ts', source);
+    const [ts, tsx] = await load();
+    // It stops at the last character there is.
+    expect(ts?.at).toBe(`apps/web/app/card.ts:1:${String(source.length)}`);
+    expect(tsx?.at).toBe(`apps/web/app/card.tsx:1:${String(source.length)}`);
+    expect(tsx?.frame).toEqual(ts?.frame ?? []);
+    expect(tsx?.frame?.[0]).toBe(`> 1 | ${source}`);
+  });
+
   test('two errors in one module: the first is the finding, the second is in its cause', async () => {
     fresh();
     await write(
