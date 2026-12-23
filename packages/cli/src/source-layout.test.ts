@@ -13,16 +13,24 @@ export const actorOf = (request) => {
 
 describe('unit · a restyled file is the one that was written', () => {
   test.each([
-    ['tabs and double quotes', WRITTEN.replaceAll("'", '"').replaceAll('  ', '\t')],
-    ['no semicolons, bare arrow', WRITTEN.replaceAll(';', '').replace('(request)', 'request')],
-    ['wrapped', WRITTEN.replace("pick(names, 'dev')", "pick(\n    names,\n    'dev',\n  )")],
+    ['tabs and double quotes', WRITTEN.replaceAll("'", '"').replaceAll('  ', '\t'), WRITTEN],
+    [
+      'no semicolons, bare arrow',
+      WRITTEN.replaceAll(';', '').replace('(request)', 'request'),
+      WRITTEN,
+    ],
+    [
+      'wrapped',
+      WRITTEN.replace("pick(names, 'dev')", "pick(\n    names,\n    'dev',\n  )"),
+      WRITTEN,
+    ],
     [
       'a conditional body, wrapped',
       `${WRITTEN}const kind = { of: (id) => id === 'dev' ? 1\n : 2 };\n`,
       `${WRITTEN}const kind = { of: (id) => (id === 'dev' ? 1 : 2) };\n`,
     ],
-    ['CRLF', WRITTEN.replaceAll('\n', '\r\n')],
-  ])('%s', (_name, now, written = WRITTEN) => {
+    ['CRLF', WRITTEN.replaceAll('\n', '\r\n'), WRITTEN],
+  ])('%s', (_name, now, written) => {
     expect(now).not.toBe(written);
     expect(onlyRestyled(now, written)).toBe(true);
   });
