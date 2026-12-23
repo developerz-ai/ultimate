@@ -219,7 +219,12 @@ export const config = defineRoute({
   // signal alone costs ~24 kB minified in 2.0, every island pays that floor. Raised 113kb → 139kb.
   // measured: 142,657 B (2026-12-09; bunx x build --target static; +430 B) — why: Solid 2
   // review fixes for reactive locale and translator context. Raised 139kb → 140kb.
-  budget: { js: '140kb' },
+  // measured: 149,968 B (2026-12-23; x build --target static; main built the same way: 142,554) —
+  // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
+  // refused one keeps what was typed, and Back keeps an unsent draft; the settings island +2,394 B,
+  // which keeps what was typed, picked or focused before it mounted (`mountOver`), and the inline
+  // runtime +135 B. Raised 140kb → 147kb.
+  budget: { js: '147kb' },
   meta: ({ t }) => ({ title: t('app.settings.metaTitle'), robots: { index: false } }),
 });
 

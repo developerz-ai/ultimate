@@ -535,6 +535,10 @@
           "conversationId": {
             "format": "uuid",
             "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
           }
         },
         "required": [

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "f7fc210bd71b7969e2c640c37a41d8ca367801800b09bcb807119413a9be45d4",
+  "buildId": "c1bcfe21896be23e280dcdc0a7d80be0aa9f805dc5a5c8289ff9f9e85a8e84e2",
   "tiers": {
     "0": [
       "core",
@@ -454,7 +454,7 @@
     {
       "code": "X_ADVISORY_UNFLOORABLE",
       "owner": "scripts",
-      "at": "scripts/advisory-floors.ts"
+      "at": "scripts/lib/advisory-ack-findings.ts"
     },
     {
       "code": "X_ADVISORY_UNREACHABLE",
@@ -1707,6 +1707,11 @@
       "at": "packages/cli/src/error-codes.ts"
     },
     {
+      "code": "X_DEPLOY_PRESTOP_INLINE",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
+    },
+    {
       "code": "X_DEPLOY_PROBE_PATH",
       "owner": "cli",
       "at": "packages/cli/src/error-codes.ts"
@@ -2572,6 +2577,11 @@
       "at": "scripts/finite-bounds.ts"
     },
     {
+      "code": "X_FIX_CALL_UNKNOWN",
+      "owner": "scripts",
+      "at": "scripts/fix-calls.ts"
+    },
+    {
       "code": "X_FIX_PROSE",
       "owner": "scripts",
       "at": "scripts/fix-prose.ts"
@@ -2590,6 +2600,11 @@
       "code": "X_FIX_PROSE_UNSCANNED",
       "owner": "scripts",
       "at": "scripts/fix-prose.ts"
+    },
+    {
+      "code": "X_FIX_RECEIVER_UNREAD",
+      "owner": "scripts",
+      "at": "scripts/fix-calls.ts"
     },
     {
       "code": "X_FIX_SHELL_ARG_PIN_STALE",
@@ -3060,6 +3075,21 @@
       "code": "X_INDEX_ORDER_UNSCANNED",
       "owner": "scripts",
       "at": "scripts/index-of-order.ts"
+    },
+    {
+      "code": "X_INPUT_GROWTH_STALE",
+      "owner": "scripts",
+      "at": "scripts/input-growth.ts"
+    },
+    {
+      "code": "X_INPUT_GROWTH_SUPERLINEAR",
+      "owner": "scripts",
+      "at": "scripts/input-growth.ts"
+    },
+    {
+      "code": "X_INPUT_GROWTH_UNLISTED",
+      "owner": "scripts",
+      "at": "scripts/input-growth.ts"
     },
     {
       "code": "X_INPUT_INVALID",
@@ -4187,6 +4217,11 @@
       "at": "scripts/lib/next-breaks-tags.ts"
     },
     {
+      "code": "X_NEXT_SYNC_BLOCKED",
+      "owner": "scripts",
+      "at": "scripts/next-sync.ts"
+    },
+    {
       "code": "X_NO_CONTEXT",
       "owner": "core",
       "at": "packages/core/src/core-error-codes.ts"
@@ -4587,6 +4622,11 @@
       "at": "packages/policy/src/errors.ts"
     },
     {
+      "code": "X_POLICY_PREDICATE_NON_ANSWER",
+      "owner": "policy",
+      "at": "packages/policy/src/errors.ts"
+    },
+    {
       "code": "X_POLICY_SURFACE_UNKNOWN",
       "owner": "policy",
       "at": "packages/policy/src/errors.ts"
@@ -4972,6 +5012,11 @@
       "at": "packages/query/src/errors.ts"
     },
     {
+      "code": "X_QUERY_REF_DRIFT",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
+    },
+    {
       "code": "X_QUERY_SCALES_WITH_ROWS",
       "owner": "testing",
       "at": "packages/testing/src/errors.ts"
@@ -5195,6 +5240,21 @@
       "code": "X_REGISTRY_VERSION_BEHIND",
       "owner": "scripts",
       "at": "scripts/registry-audit.ts"
+    },
+    {
+      "code": "X_REHEARSAL_HOP_FAILED",
+      "owner": "scripts",
+      "at": "scripts/lib/rehearsal-report.ts"
+    },
+    {
+      "code": "X_REHEARSAL_REGRESSED",
+      "owner": "scripts",
+      "at": "scripts/lib/rehearsal-report.ts"
+    },
+    {
+      "code": "X_REHEARSAL_UNBUILT",
+      "owner": "scripts",
+      "at": "scripts/lib/rehearsal-app.ts"
     },
     {
       "code": "X_RELATIVE_PATH_NOT_POSIX",
@@ -5422,6 +5482,11 @@
       "at": "packages/render/src/errors.ts"
     },
     {
+      "code": "X_ROUTE_EXPOSED",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
+    },
+    {
       "code": "X_ROUTE_FILE_INVALID",
       "owner": "render",
       "at": "packages/render/src/errors.ts"
@@ -5460,6 +5525,11 @@
       "code": "X_ROUTE_OFFLINE_MISSING",
       "owner": "render",
       "at": "packages/render/src/errors.ts"
+    },
+    {
+      "code": "X_ROUTE_PARAM_UNKNOWN",
+      "owner": "cli",
+      "at": "packages/cli/src/error-codes.ts"
     },
     {
       "code": "X_ROUTE_POST_INVALID",

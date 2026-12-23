@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "buildId": "5f5827cea079c9d1",
+  "buildId": "c0f6ae429cbdc71a",
   "app": {
     "name": "docs-site",
     "version": "0.1.0"
@@ -15,7 +15,9 @@
       "surface": "site",
       "budget": {
         "js": "0kb"
-      }
+      },
+      "permissions": "public",
+      "cache": "shared"
     },
     {
       "url": "/:page",
@@ -26,7 +28,9 @@
       "surface": "site",
       "budget": {
         "js": "0kb"
-      }
+      },
+      "permissions": "public",
+      "cache": "shared"
     },
     {
       "url": "/admin",
@@ -34,7 +38,11 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/audit",
@@ -42,7 +50,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "audit:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs",
@@ -50,7 +63,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/queues",
@@ -58,7 +76,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/queues/:id",
@@ -66,7 +89,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/queues/lookup",
@@ -74,7 +102,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/runs",
@@ -82,7 +115,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/runs/:id",
@@ -90,7 +128,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/runs/lookup",
@@ -98,7 +141,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/tasks",
@@ -106,7 +154,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/tasks/:id",
@@ -114,7 +167,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/tasks/lookup",
@@ -122,7 +180,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/workers",
@@ -130,7 +193,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/workers/:id",
@@ -138,7 +206,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/jobs/workers/lookup",
@@ -146,7 +219,12 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read",
+        "job:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/admin/search",
@@ -154,7 +232,11 @@
       "offline": "network-only",
       "hydrate": "never",
       "revalidateTags": [],
-      "surface": "app"
+      "surface": "app",
+      "permissions": [
+        "admin:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/dashboard",
@@ -165,7 +247,11 @@
       "surface": "app",
       "budget": {
         "js": "60kb"
-      }
+      },
+      "permissions": [
+        "dashboard:read"
+      ],
+      "cache": "no-store"
     },
     {
       "url": "/errors/:code",
@@ -176,7 +262,9 @@
       "surface": "site",
       "budget": {
         "js": "0kb"
-      }
+      },
+      "permissions": "public",
+      "cache": "shared"
     },
     {
       "url": "/offline",
@@ -187,7 +275,9 @@
       "surface": "site",
       "budget": {
         "js": "0kb"
-      }
+      },
+      "permissions": "public",
+      "cache": "shared"
     },
     {
       "url": "/search",
@@ -198,7 +288,9 @@
       "surface": "site",
       "budget": {
         "js": "19kb"
-      }
+      },
+      "permissions": "public",
+      "cache": "shared"
     },
     {
       "url": "/upgrading/:major",
@@ -209,7 +301,9 @@
       "surface": "site",
       "budget": {
         "js": "0kb"
-      }
+      },
+      "permissions": "public",
+      "cache": "shared"
     }
   ],
   "entities": [],
@@ -1134,6 +1228,10 @@
     },
     {
       "code": "X_STATE_COLOUR",
+      "package": "@ultimat3/cli"
+    },
+    {
+      "code": "X_UNAWAITED_ENQUEUE",
       "package": "@ultimat3/cli"
     },
     {

@@ -251,7 +251,13 @@ export const config = defineRoute({
   // `ownedRef` (a ref's teardown owned by the body: Solid 2's development build refuses
   // `onCleanup` in a ref) in the split pane and the tables, and `listenOutsidePress`, the popover
   // ignoring the press that opened it. Raised 280kb → 281kb.
-  budget: { js: '281kb' },
+  // measured: 296,162 B (2026-12-23; x build --target static; main built the same way: 286,626) —
+  // why: the client router +4,885 B (33,981 → 38,866): a form is submitted without a page load, a
+  // refused one keeps what was typed, and Back keeps an unsent draft; the run console +2,343 B,
+  // which keeps what was typed, picked or focused before it mounted (`mountOver`); the page boot
+  // +2,173 B (85,134 → 87,307), a refused realtime session that heals and a change feed no one
+  // tenant can stop, and the inline runtime +135 B. Raised 281kb → 290kb.
+  budget: { js: '290kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await memberQueries.runConnections({ orgId: useActor().orgId }),
