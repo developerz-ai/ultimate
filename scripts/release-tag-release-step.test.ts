@@ -3,6 +3,7 @@
 // that prints its arguments, so the step's own shell decides.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+// why: Bun has no mkdtemp, chmod or recursive remove.
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 // why: Bun has no temp-directory or path-join primitive.
 import { tmpdir } from 'node:os';

@@ -71,6 +71,7 @@ import { allSkippedFinding, failingFiles } from './test-verdict';
 import { skippedNeeds } from './test-verdict-needs';
 import { BATCH_FILES_PER_WORKER, SHARED_BATCH_FILES_PER_WORKER } from './test-workers';
 import { appE2eRun, drivesBrowser, type E2eRun, isAppRoot } from './verify-e2e';
+import { neverRanIn, withNeverRan } from './verify-summary';
 import { everyFileEnv, forReader, readableTestOutput } from './verify-test-output';
 import type { TestType } from './verify-tests';
 
@@ -315,6 +316,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
             files: result.files[at] ?? [],
           })),
           plan,
+          env,
         });
     const passed = result.ok && (finished?.findings.length ?? 0) === 0;
     const shown = forReader(result.output, env);
@@ -338,6 +340,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
         ...(finished?.findings ?? []),
       ],
       ...((finished?.warnings.length ?? 0) === 0 ? {} : { warnings: finished?.warnings ?? [] }),
+      ...(finished?.neverRan === undefined ? {} : { neverRan: finished.neverRan }),
       output: passed ? shown : readableTestOutput(shown),
     });
     spent.push({
@@ -422,23 +425,29 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     exitCode,
     reproduce: reproduceFor(plan),
   };
+  // Named by suite: a step's own name here carries its width and file count.
+  const unproven = steps.map(({ neverRan }, index) => ({
+    name: passes[index]?.type ?? type ?? 'test',
+    ...(neverRan === undefined ? {} : { neverRan }),
+  }));
+  const summary = skippedOnly
+    ? msg('cli.test.allSkipped', { label: type ?? 'test', skipped: counts.skipped })
+    : ok
+      ? msg(type === undefined ? 'cli.test.pass' : 'cli.test.type.pass', {
+          ...typeParam,
+          files: fileCount - neverRanIn(steps),
+          workers: Math.min(peak, workers),
+          ms: durationMs,
+        })
+      : msg(type === undefined ? 'cli.test.fail' : 'cli.test.type.fail', {
+          ...typeParam,
+          failed: steps.filter((step) => !step.ok).length,
+          workers,
+        });
   return {
     ok,
     command: 'test',
-    summary: skippedOnly
-      ? msg('cli.test.allSkipped', { label: type ?? 'test', skipped: counts.skipped })
-      : ok
-        ? msg(type === undefined ? 'cli.test.pass' : 'cli.test.type.pass', {
-            ...typeParam,
-            files: fileCount,
-            workers: Math.min(peak, workers),
-            ms: durationMs,
-          })
-        : msg(type === undefined ? 'cli.test.fail' : 'cli.test.type.fail', {
-            ...typeParam,
-            failed: steps.filter((step) => !step.ok).length,
-            workers,
-          }),
+    summary: withNeverRan(summary, unproven),
     steps: timedSteps,
     ...(sample === undefined
       ? {}

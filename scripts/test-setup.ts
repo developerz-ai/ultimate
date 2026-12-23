@@ -22,7 +22,12 @@ import { installModuleMockBoundary } from '../packages/testing/src/module-mock-b
 import { installPerTestReset } from '../packages/testing/src/per-test-reset';
 import { installRegistryLeakGuard } from '../packages/testing/src/registry-leak-guard';
 import { sealNetwork } from '../packages/testing/src/sealed-network';
+import { TEST_PROOF_ENV } from '../packages/testing/src/test-proof';
 import { installTestSealKey } from '../packages/testing/src/test-seal-key';
+
+// A green test that proved nothing is red here today, and in an app from the next major. Set, never
+// overwritten: a test of the warning starts its child with the other value.
+Bun.env[TEST_PROOF_ENV] ??= 'strict';
 
 // The same throwaway seal key an app's preload installs: no test over a `.sealed()` column has to
 // mint one, and none is `X_SEAL_KEY_MISSING` on a clone with no `.secrets.key`. A test whose

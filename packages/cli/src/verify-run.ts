@@ -401,6 +401,7 @@ async function runStep(
       findings: [...outcome.findings, ...vanished, ...strict, ...skips.findings],
       ...(outcome.output === undefined ? {} : { output: outcome.output }),
       ...(warnings.length === 0 ? {} : { warnings }),
+      ...(outcome.neverRan === undefined ? {} : { neverRan: outcome.neverRan }),
       ...(outcome.workers === undefined ? {} : { workers: outcome.workers }),
       ...(outcome.widthReason === undefined ? {} : { widthReason: outcome.widthReason }),
       ...(outcome.slowest === undefined || outcome.slowest.length === 0

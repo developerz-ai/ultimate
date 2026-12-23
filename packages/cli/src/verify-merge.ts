@@ -382,6 +382,7 @@ function mergeStep(
   const warnings = [
     ...new Set([...steps.flatMap((step) => step.warnings ?? []), ...skips.warnings, ...staleWhy]),
   ];
+  const neverRan = steps.reduce((sum, step) => sum + (step.neverRan ?? 0), 0);
   const skipped =
     sharded.length > 0
       ? nothingRan && !required && strict.length === 0
@@ -401,6 +402,7 @@ function mergeStep(
     findings,
     ...(output.length === 0 ? {} : { output }),
     ...(warnings.length === 0 ? {} : { warnings }),
+    ...(neverRan === 0 ? {} : { neverRan }),
     ...(tests === undefined ? {} : { tests }),
   };
 }

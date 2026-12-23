@@ -4,6 +4,7 @@
 
 import type { Runner } from '@ultimat3/cli';
 import { MEMORY_BUDGET_ENV, PARENT_RESERVE_BYTES } from '../../packages/cli/src/test-workers';
+import { TEST_PROOF_ENV } from '../../packages/testing/src/test-proof';
 
 /**
  * What one app's gate occupies while it runs: its own `x verify` parent, a `tsc`, biome, a static
@@ -55,6 +56,22 @@ export function appChildRunner(run: Runner, availableBytes: number, jobs: number
       env: { ...options.env, [MEMORY_BUDGET_ENV]: String(grant) },
     });
 }
+
+/** What every build and gate of a tracked app runs under, over the grant `appChildRunner` gave it. */
+export const trackedAppChild =
+  (run: Runner): Runner =>
+  (command, { env, ...options }) =>
+    run(command, {
+      ...options,
+      env: {
+        ...env,
+        ULTIMATE_APP_GATE_CHILD: '1',
+        // Non-test pools inherit the same per-app grant as the test workers.
+        ULTIMATE_LANE_BYTES: env?.[MEMORY_BUDGET_ENV],
+        // Held to what every app meets from the next major (`packages/testing/src/test-proof.ts`).
+        [TEST_PROOF_ENV]: 'strict',
+      },
+    });
 
 /**
  * The service URLs set in `env`, of `keys` (`coverage-schedule.ts`'s `serviceKeys`: every line of

@@ -1009,6 +1009,13 @@ back from a run's output. `As of 2026-12-23`; each is a failure from the next ma
 | the memory mail driver kept a recipient that is not one address | a mail server refuses it for good, and the job dead-letters |
 | the memory entity driver took a write Postgres refuses, or left rows Postgres would change | `entity.memory.parity`; `setMemoryParity('strict')` in the preload makes it the failure itself |
 | `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
+| `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
+| `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
+| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+
+† `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
+too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files
+after it that never ran). The default is `warn`; the next major's is `strict`.
 
 ## An N+1 fails the test it happened in
 

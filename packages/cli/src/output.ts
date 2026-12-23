@@ -89,6 +89,12 @@ export interface StepResult {
    * until it has become the failure it warns about. One line of text per warning.
    */
   readonly warnings?: readonly string[];
+  /**
+   * How many test files never ran to their end: a `process.exit(0)` cut the run short, or bun loaded
+   * fewer files than it was handed. Set on a green step too, whose warnings are then printed whole,
+   * and the run's last line opens with it. Absent at 0.
+   */
+  readonly neverRan?: number;
   /** Worker processes the step used; `1` means it ran serially. Absent for a non-test step. */
   readonly workers?: number;
   /** Why the width is what it is — `4 workers (budget 4.0 GB)`. */
@@ -344,8 +350,10 @@ export function renderHuman(
       out.push(`      ${msg('cli.verify.slowest', { files })}`);
     }
     const warnings = (step.warnings ?? []).map((warning) => warningForReader(warning, reader));
-    if (verbose) for (const warning of warnings) out.push(`      ! ${singleLine(warning)}`);
-    else if (warnings.length > 0) {
+    // A step whose files never ran is not advice: a count there is a green gate nobody reads.
+    if (verbose || step.neverRan !== undefined) {
+      for (const warning of warnings) out.push(`      ! ${singleLine(warning)}`);
+    } else if (warnings.length > 0) {
       out.push(`      ! ${msg('cli.verify.warnings', { count: warnings.length })}`);
     }
     // NOT escaped, and that is the one exception: `output` is this process's own captured
@@ -384,6 +392,7 @@ export function renderJson(
     ...(step.warnings === undefined || step.warnings.length === 0
       ? {}
       : { warnings: step.warnings.map((warning) => warningForReader(warning, reader)) }),
+    ...(step.neverRan === undefined ? {} : { neverRan: step.neverRan }),
     ...(step.workers === undefined ? {} : { workers: step.workers }),
     ...(step.widthReason === undefined ? {} : { widthReason: step.widthReason }),
     ...(step.slowest === undefined || step.slowest.length === 0

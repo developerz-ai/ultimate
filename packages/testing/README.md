@@ -74,6 +74,7 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `auth-request.ts` | `authRequest()` — the two arguments an app's authenticator is handed, built for real |
 | `island-state-mount.ts` | `describeIslandState()` / `mountIslandState()` — one declared island state, mounted, with the setup and teardown a mount owes |
 | `matchers.ts` | `toBeUltimateError` `toDenyPolicy` `toEmitSteps` `toMatchOpenApi` `toBeWithinBudget` `toRejectInput` `toAcceptInput` `toEqualRow` `toBeVisible` |
+| `test-proof.ts` | `isStrictProof`, `TEST_PROOF_ENV` — whether a green test that proved nothing [is red or only says so](#a-warning-on-a-green-test) |
 | `test-warning.ts` | `testWarningsIn` — [the line a green test may print](#a-warning-on-a-green-test); `network-owner.ts` says whose a mock was |
 | `matchers-steps.ts` | `recordSteps` — behind `toEmitSteps`: the job's real arguments (a worker `ctx`, ambient too, `attempt` 1, `progress`, `runId`), a never-aborted signal per step body; `waitForEvent` is a recorded step that times out (`undefined`, or `X_JOB_TIMEOUT` when `required`); `sleep` returns at once and is no step |
 | `matcher-row.ts` | `toEqualRow` — equality over every OWN property, so a `.sealed()` column (not enumerable on a repository row) is compared; a server-only difference is named, never printed |
@@ -367,7 +368,7 @@ there is no flag on the fixture and no code to silence.
 | `liveTest` | exactly what each subscriber receives | `live` |
 | `jobTest` | step sequence, retries, idempotency | `job` |
 | `e2eTest` | a browser driver; with none registered it SKIPS, and a step that ran nothing is reported SKIPPED, never passed; with `e2e` in `x.verify.json` it is red — `X_VERIFY_E2E_BROWSER_MISSING`, whose fix installs a browser, when this machine has none. `hasE2eDriver()` says which state a harness is in. Every one audits the page's accessibility tree; the only exception is `{ a11y: { allow: [{ role, selector, because }] } }` ([Testing](https://github.com/developerz-ai/ultimate/wiki/Testing#the-accessibility-audit)) | `e2e` |
-| `evalTest` | LLM output scoring against a threshold; no cases, or a threshold that is no number, is `X_INVARIANT`, and a score that is no number is below any threshold | `eval` |
+| `evalTest` | LLM output scoring against a threshold. No cases, or a threshold or a score that is no number, judges nothing: [a warning](#a-warning-on-a-green-test), red from the next major | `eval` |
 
 Each takes an optional `{ timeoutMs }` after the body — `unitTest(name, body, { timeoutMs: 30_000 })`,
 and `test` takes the same; `evalTest` reads it off its options — handed to `bun:test` as that
@@ -620,7 +621,7 @@ is meant to FAIL it. The subject is called once per test.
 | `IdentityProvider` (auth) | `behavesLike(identityProviderConformance, () => ({ provider, callbackUrl, clock, answer, tamper }))` — the harness plays the IdP: `answer(redirect)` is a consenting user's callback params, `tamper(params)` alters their proof. Not an `ADAPTER_PORTS` row: an app holds several providers at once |
 | `ImageTransformDriver` (seo) | `behavesLike(imageTransformDriverConformance, () => ({ driver, src }))` — `src` reads as `IMAGE_CONFORMANCE_SOURCE` (64×32 PNG) |
 | `IsrStore` (render) | `behavesLike(isrStoreConformance, () => store)` — the tag-fence check runs only when `store.tagFence` exists |
-| `JobDriver` (jobs) | `behavesLike(jobDriverConformance, () => driver)` |
+| `JobDriver` (jobs) | `behavesLike(jobDriverConformance, () => driver)` — a rule added since the last major is [a warning](#a-warning-on-a-green-test) until the next |
 | `LeaseStore` (jobs) | `behavesLike(leaseStoreConformance, () => ({ store, elapse }))` — every grant needs a `fence` greater than every earlier one, takeovers included (`withLock`'s token) |
 | `MailDriver` (mail) | `behavesLike(mailDriverConformance, () => driver)` |
 | `McpConfirmationStore` (mcp) | `behavesLike(mcpConfirmationStoreConformance, () => store)` |
@@ -1517,6 +1518,13 @@ back from a run's output. `As of 2026-12-23`; each is a failure from the next ma
 | the memory mail driver kept a recipient that is not one address | a mail server refuses it for good, and the job dead-letters |
 | the memory entity driver took a write Postgres refuses, or left rows Postgres would change | `entity.memory.parity`; `setMemoryParity('strict')` in the preload makes it the failure itself |
 | `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
+| `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
+| `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
+| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+
+† `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
+too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files
+after it that never ran). The default is `warn`; the next major's is `strict`.
 
 A lower package says one by logging a warning named `fake.*` or `eval.*` (or `entity.memory.parity`) with a `cause` and a `fix`,
 under `isLocal({ fallback: 'production' })`; every other log line still follows the table above.

@@ -285,6 +285,9 @@ const CATALOG = {
     '{label} — 0 test(s) ran: all {skipped} skipped themselves, so nothing was checked',
   'cli.test.focused':
     '.only in {files}: every other test there did not run, and no count says so — fix: remove .only',
+  // The last line of a run a `process.exit(0)` cut short, in front of whatever else it says.
+  'cli.test.neverRan':
+    '{count} test file(s) NEVER RAN to the end ({names}), so this run does not prove them — {summary}',
   'cli.test.noneRegistered':
     'no test registered by {files}: it is loaded, and checks nothing — fix: write its test, or delete the file',
   'cli.test.bunfigIgnored':

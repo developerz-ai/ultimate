@@ -104,6 +104,13 @@ names beside `data.failed`. `all {n} steps passed` is printed only when nothing 
 `— with 1 finding(s), 2 warning(s): contract-diff, unit`, the steps that hold them. Nothing there
 fails the gate; `steps[].findings` and `steps[].warnings` are the text.
 
+**Files that never ran open the last line** (`As of 2026-12`). A `process.exit(0)` in a test, or in code
+it calls, ends `bun test` as a pass with no summary, and every file after it is skipped in silence. The
+step warns `X_TEST_FAILED` with where it stopped, what never ran and the re-run, `steps[].neverRan` is
+the count, and the verdict reads `✓ 3 test file(s) NEVER RAN to the end (unit), so this run does not
+prove them — all 21 steps passed …`. Same in every suite, `x verify merge` and `x test`. Exit 0 until the
+next major; `ULTIMATE_TEST_PROOF=strict` makes it red now.
+
 Every step that ran no check — a skip, a vanished suite, a strict refusal — is printed under the
 table as `skipped: <step> — <reason>` (`no *.e2e.test.ts file in this tree`, `found 3 test(s) and
 every one skipped itself`) and carried in `data.skipReasons` as `{ "<step>": "<reason>" }`,
@@ -492,7 +499,7 @@ x test [unit|contract|live|job|e2e|eval] [--filter path[,path…]] [--allow-empt
 
 The type rule is `x verify`'s, not a second one — so `x test contract` runs exactly what the gate's `contract` step runs. A selection that matches no files is `X_TEST_NO_FILES` (green with `--allow-empty`); an unknown type is `X_CLI_BAD_FLAG` naming the six and suggesting the nearest.
 
-**Exit codes, `As of 2026-11-19`.** `0`: at least one test ran and none failed. `1`: a test failed — `X_TEST_FAILED`, its cause naming the failing files (up to 5) and its fix rerunning the first one alone (`x test <type> --filter <file> --workers 1`; the whole reproduce line only when bun named no file; `data.reproduce` unchanged). **`1` too when every test the run selected skipped itself** (`ran 0`, `skipped N`): `bun test` exits 0 there, but nothing was checked. The summary reads `live — 0 test(s) ran: all 1 skipped themselves, so nothing was checked`; the finding is `X_TEST_FAILED`, its cause naming any unset `TEST_DATABASE_URL`, `TEST_REDIS_URL` or `TEST_NATS_URL` and its fix starting the test services, then the same selection — or, with nothing unset, a `grep -nE 'skip|needs:'` over the files. `x verify` is unaffected: its steps do not go through this verdict.
+**Exit codes, `As of 2026-11-19`.** `0`: at least one test ran and none failed. `1`: a test failed — `X_TEST_FAILED`, its cause naming the failing files (up to 5) and its fix rerunning the first one alone (`x test <type> --filter <file> --workers 1`; the whole reproduce line only when bun named no file; `data.reproduce` unchanged). **`1` too when every test the run selected skipped itself** (`ran 0`, `skipped N`): `bun test` exits 0 there, but nothing was checked. The summary reads `live — 0 test(s) ran: all 1 skipped themselves, so nothing was checked`; the finding is `X_TEST_FAILED`, its cause naming any unset `TEST_DATABASE_URL`, `TEST_REDIS_URL` or `TEST_NATS_URL` and its fix starting the test services, then the same selection — or, with nothing unset, a `grep -nE 'skip|needs:'` over the files. `x verify` is unaffected: its steps do not go through this verdict. **`0` with files that never ran**: the summary opens `N test file(s) NEVER RAN to the end`, and `ULTIMATE_TEST_PROOF=strict` makes it `1` ([why](#x-verify)).
 
 **In an app root `--affected` narrows by import closure, `As of 2026-11`** — every slice shares the `apps/web` workspace, so the workspace answer ran the whole app. The rule is `x affected`'s `data.tests`, never a second one: a test runs when its imports reach a changed file, transitively; a changed file the import graph cannot speak for (`app.config.ts`, `package.json`, a catalog, anything outside the app) runs every test; a discovered test outside the scanned globs always runs. `data.affected.tests` carries `{ app, all, reason, forcing, files: [{ path, why }] }` — `reason` is `closure: N changed file(s)` or `all: <forcing files>`, `why` is `closure`, `all` or `unmapped`. Outside an app root, `data.affected` has no `tests` and the workspace scope is unchanged.
 

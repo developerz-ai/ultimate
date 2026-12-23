@@ -1,7 +1,7 @@
 // A `bun test` process that exits 0 before it finishes: `process.exit(0)` in one test, and every
 // test after it, in that file and in the rest of the process's files, never runs. Real processes
 // over real files, through each runner that spawns them: `unit`'s slices, the serial suites, the
-// parallel ones and `x test`.
+// parallel ones and `x test`. Red here; an app is told, on every one of them, until the next major.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive and no recursive delete.
@@ -10,9 +10,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
+import { TEST_PROOF_ENV } from '@ultimat3/testing';
 import type { ExecResult, Runner } from './exec';
 import { exec } from './exec';
-import type { Finding } from './output';
+import type { CommandResult, Finding, StepResult } from './output';
 import { judgeFinished } from './test-finished';
 import { runShards } from './test-shards';
 import { runCovered } from './verify-coverage-run';
@@ -46,65 +47,120 @@ const READERS = [
   ['an agent', { CLAUDECODE: '1' }],
 ] as const;
 
+const listedIn = () =>
+  ['a', 'b', 'c'].map((name) => ({ path: `apps/web/app/${name}.test.ts`, bytes: 1 }));
+
 const theOne = (findings: readonly Finding[]): Finding => {
   expect(findings.map((finding) => finding.code)).toEqual(['X_TEST_FAILED']);
   return findings[0] as Finding;
 };
 
-/** Red, naming the file it stopped in and the one it never reached; never the file that ran. */
-const expectNamed = (finding: Finding, suffix = ''): void => {
-  expect(finding.cause).toContain('exited 0 before it finished');
-  expect(finding.cause).toContain(`stopped in apps/web/app/b${suffix}.test.ts`);
-  expect(finding.cause).toContain(`every file after it never ran: apps/web/app/c${suffix}.test.ts`);
-  expect(finding.cause).not.toContain(`a${suffix}.test.ts`);
-  expect(finding.fix).toContain(`--filter apps/web/app/b${suffix}.test.ts`);
+/** Names the file it stopped in and the one it never reached; never the file that ran. */
+const expectNamed = (said: string, fix: string, suffix = ''): void => {
+  expect(said).toContain('exited 0 before it finished');
+  expect(said).toContain(`stopped in apps/web/app/b${suffix}.test.ts`);
+  expect(said).toContain(`every file after it never ran: apps/web/app/c${suffix}.test.ts`);
+  expect(said).not.toContain(`a${suffix}.test.ts`);
+  expect(fix).toContain(`--filter apps/web/app/b${suffix}.test.ts`);
 };
 
-describe.each(READERS)('process.exit(0) in one test, read by %s', (_reader, reader) => {
+type Judged = Pick<StepResult, 'ok' | 'findings' | 'warnings' | 'neverRan'>;
+/** `b` stopped partway and `c` was never reached. */
+const UNPROVEN = 2;
+
+/** The one verdict, in the shape its mode gives it: a finding, or the same words as a warning. */
+const expectJudged = (proof: 'strict' | 'warn', step: Judged, suffix = ''): void => {
+  expect(step.neverRan).toBe(UNPROVEN);
+  if (proof === 'strict') {
+    expect(step.ok).toBe(false);
+    const finding = theOne(step.findings);
+    expectNamed(finding.cause, finding.fix, suffix);
+    return;
+  }
+  expect([step.ok, step.findings]).toEqual([true, []]);
+  expect(step.warnings).toHaveLength(1);
+  const [said = ''] = step.warnings ?? [];
+  expect(said).toStartWith('X_TEST_FAILED ');
+  const [cause = '', fix = ''] = said.split(' — fix: ');
+  expectNamed(cause, fix, suffix);
+};
+
+const stepOf = (result: CommandResult): StepResult => {
+  expect(result.steps).toHaveLength(1);
+  return result.steps?.[0] ?? expect.unreachable('x test reported no step');
+};
+
+describe.each([
+  [...READERS[0], 'strict'],
+  [...READERS[1], 'strict'],
+  [...READERS[0], 'warn'],
+  [...READERS[1], 'warn'],
+] as const)('process.exit(0) in one test, read by %s', (_reader, reader, proof) => {
   // `0`: these runs are milliseconds, and never wait in the machine's queue of heavy ones.
-  const env = { ...Bun.env, ...reader, ULTIMATE_HEAVY_MEMORY: '0' };
+  const env = { ...Bun.env, ...reader, ULTIMATE_HEAVY_MEMORY: '0', [TEST_PROOF_ENV]: proof };
   /** What the child inherits is this process's environment, so the reader is laid over it. */
   const spawn: Runner = (command, options) =>
     exec(command, { ...options, env: { ...reader, ...options.env } });
 
-  test('unit: the slice is red and names what never ran', async () => {
+  test(`unit, ${proof}: the slice names what never ran`, async () => {
     const root = await app();
     const files = ['a', 'b', 'c'].map((name) => `apps/web/app/${name}.test.ts`);
-    const outcome = await runCovered({ root, runner: spawn, files, workers: 1, env });
-    expect(outcome.ok).toBe(false);
-    expectNamed(theOne(outcome.findings));
+    expectJudged(proof, await runCovered({ root, runner: spawn, files, workers: 1, env }));
   });
 
-  test.each(['live', 'e2e'] as const)('%s: the serial suite is red the same way', async (type) => {
+  // `job` runs on several workers by default, where bun reports the crash itself (below).
+  test.each([
+    ['live', {}],
+    ['e2e', {}],
+    ['job', { workers: 1 }],
+  ] as const)(`%s, ${proof}: so does a suite in one process`, async (type, width) => {
     const root = await app(`.${type}`);
     resetTestDiscovery();
-    const outcome = await bareTestStep(type).run({ root, runner: spawn, env });
-    expect(outcome.ok).toBe(false);
-    expectNamed(theOne(outcome.findings), `.${type}`);
+    const outcome = await bareTestStep(type).run({ root, runner: spawn, env, ...width });
+    expectJudged(proof, outcome, `.${type}`);
   });
 
-  test('a parallel suite: bun calls it a crash, and the cause names the file', async () => {
+  test(`contract, ${proof}: so does a parallel suite on one worker`, async () => {
     const root = await app();
-    const files = ['a', 'b', 'c'].map((name) => ({
-      path: `apps/web/app/${name}.test.ts`,
-      bytes: 1,
-    }));
-    const run = { root, runner: spawn, files, workers: 2, type: 'contract', env } as const;
-    const finding = theOne((await runParallel(run)).findings);
+    const run = {
+      root,
+      runner: spawn,
+      files: listedIn(),
+      workers: 1,
+      type: 'contract',
+      env,
+    } as const;
+    expectJudged(proof, await runParallel(run));
+  });
+
+  test(`a parallel suite on two, ${proof}: bun itself calls it a crash, so it is red`, async () => {
+    const root = await app();
+    const run = {
+      root,
+      runner: spawn,
+      files: listedIn(),
+      workers: 2,
+      type: 'contract',
+      env,
+    } as const;
+    const outcome = await runParallel(run);
+    expect(outcome.ok).toBe(false);
+    const finding = theOne(outcome.findings);
     expect(finding.cause).toContain('failing: apps/web/app/b.test.ts');
     expect(finding.fix).toContain('--filter apps/web/app/b.test.ts');
   });
 
-  test('x test: the run is red, exit 1, and says the same', async () => {
+  test(`x test, ${proof}: says the same, and its last line that they never ran`, async () => {
     const root = await app();
-    const files = ['a', 'b', 'c'].map((name) => ({
-      path: `apps/web/app/${name}.test.ts`,
-      bytes: 1,
-    }));
     // One worker is one plain process; two or more, and bun itself reports the crash.
-    const result = await runShards({ root, runner: spawn, files, workers: 1, type: 'unit', env });
-    expect([result.ok, result.exitCode]).toEqual([false, 1]);
-    expectNamed(theOne(result.steps?.flatMap((step) => [...step.findings]) ?? []));
+    const run = { root, runner: spawn, files: listedIn(), workers: 1, type: 'unit', env } as const;
+    const result = await runShards(run);
+    const red = proof === 'strict';
+    expect([result.ok, result.exitCode]).toEqual([!red, red ? 1 : 0]);
+    expectJudged(proof, stepOf(result));
+    expect(result.summary).toStartWith('2 test file(s) NEVER RAN to the end');
+    // What it does claim is the one file that finished.
+    if (!red) expect(result.summary).toContain('1 test file(s) on 1 worker(s) passed');
   });
 });
 
@@ -154,22 +210,30 @@ describe('a warning a test process printed is the step’s', () => {
 });
 
 describe('a file bun never loaded', () => {
-  const run = async (root: string, names: readonly string[]) =>
+  const run = async (root: string, names: readonly string[], proof = 'strict') =>
     runParallel({
       root,
       runner: exec,
       files: names.map((name) => ({ path: `apps/web/app/${name}.test.ts`, bytes: 1 })),
       workers: 1,
       type: 'contract',
-      env: { ...Bun.env, CLAUDECODE: '1' },
+      env: { ...Bun.env, CLAUDECODE: '1', [TEST_PROOF_ENV]: proof },
     });
 
   test('gone since it was listed: red, by name', async () => {
     const outcome = await run(await app(), ['a', 'c', 'gone']);
-    expect(outcome.ok).toBe(false);
+    expect([outcome.ok, outcome.neverRan]).toEqual([false, 1]);
     const finding = theOne(outcome.findings);
     expect(finding.cause).toContain('never ran: apps/web/app/gone.test.ts');
     expect(finding.cause).not.toContain('a.test.ts');
+  });
+
+  test('in an app until the next major: a warning, by the same name', async () => {
+    const outcome = await run(await app(), ['a', 'c', 'gone'], 'warn');
+    expect([outcome.ok, outcome.findings, outcome.neverRan]).toEqual([true, [], 1]);
+    expect(outcome.warnings).toEqual([
+      expect.stringMatching(/^X_TEST_FAILED .*never ran: apps\/web\/app\/gone\.test\.ts — fix: ./),
+    ]);
   });
 
   test('left out by the app’s own bunfig.toml: its choice, so a warning', async () => {
@@ -187,7 +251,7 @@ describe('a file bun never loaded', () => {
   test('a suite that finished says nothing, a file with no test in it included', async () => {
     const root = await app('', { 'apps/web/app/empty.test.ts': 'export {};\n' });
     const outcome = await run(root, ['a', 'c', 'empty']);
-    expect([outcome.ok, outcome.findings]).toEqual([true, []]);
+    expect([outcome.ok, outcome.findings, outcome.neverRan]).toEqual([true, [], undefined]);
     expect((await run(await app(), ['a', 'c'])).warnings).toBeUndefined();
   });
 });
@@ -202,6 +266,7 @@ test('a red run is its own finding: nothing is added over a non-zero exit', asyn
     durationMs: 1,
   };
   const processes = [{ result, files: ['a.test.ts'] }];
-  const verdict = await judgeFinished({ root: '/', processes, plan: { workers: 1, type: 'unit' } });
+  const plan = { workers: 1, type: 'unit' } as const;
+  const verdict = await judgeFinished({ root: '/', processes, plan, env: {} });
   expect(verdict.findings).toEqual([]);
 });

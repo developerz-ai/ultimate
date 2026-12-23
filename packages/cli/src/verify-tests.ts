@@ -182,6 +182,7 @@ const runSerial = async (
     root: ctx.root,
     processes: [{ result, files: ran }],
     plan: { workers: 1, type },
+    env: hostEnv,
   });
   const exited = fromExec(
     result,
@@ -200,6 +201,7 @@ const runSerial = async (
     ok,
     findings: [...exited.findings, ...finished.findings],
     ...(finished.warnings.length === 0 ? {} : { warnings: finished.warnings }),
+    ...(finished.neverRan === undefined ? {} : { neverRan: finished.neverRan }),
     output: ok ? shown : readableTestOutput(shown),
     workers: 1,
     tests: countsOf([result]),

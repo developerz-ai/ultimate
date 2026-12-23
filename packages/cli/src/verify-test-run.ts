@@ -111,6 +111,7 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
     root: options.root,
     processes: result.results.map((one, at) => ({ result: one, files: result.files[at] ?? [] })),
     plan,
+    env,
   });
   const findings = [
     ...(result.ok
@@ -127,6 +128,7 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
     ok: findings.length === 0,
     findings,
     ...(finished.warnings.length === 0 ? {} : { warnings: finished.warnings }),
+    ...(finished.neverRan === undefined ? {} : { neverRan: finished.neverRan }),
     workers: reached,
     ...(options.widthReason === undefined
       ? {}

@@ -2,7 +2,7 @@
 // instead of persisting outputs. The body gets the arguments the worker hands it (`execute.ts`),
 // so a job written against the documented surface runs here exactly as it reads.
 
-import { ctxOf, runWithContext } from '@ultimat3/core';
+import { ctxOf, runWithContext, stringField } from '@ultimat3/core';
 import type { JobRunArgs, RetryPolicy, StepApi, StepOutput } from '@ultimat3/jobs';
 import {
   isFinalAttempt,
@@ -13,6 +13,8 @@ import {
 } from '@ultimat3/jobs';
 import { TestJobExpectedError } from './errors';
 import { PRELOAD_CLOCK } from './fixture-jobs';
+import { isStrictProof } from './test-proof';
+import { warnTest } from './test-warning';
 
 /** A `job()` handle, structurally: `retry` is absent only on a hand-written look-alike. */
 export interface JobLike {
@@ -57,8 +59,16 @@ type Duration = Parameters<StepApi['sleep']>[0];
  */
 function stepNames(jobName: string) {
   const runner = stepRunner({ runId: `step-names:${jobName}`, jobName, store: memoryStepStore() });
+  /** Strict, the worker's refusal is the test's; until the next major it is said (`test-proof.ts`). */
+  const refused = (error: unknown): void => {
+    const [cause, fix] = [stringField(error, 'cause'), stringField(error, 'fix')];
+    if (isStrictProof() || cause === undefined || fix === undefined) throw error;
+    warnTest({ cause: `toEmitSteps passed on a job a worker refuses to run: ${cause}`, fix });
+  };
   return {
-    take: (name: string) => runner.step.run(name, () => null),
+    take: async (name: string): Promise<void> => {
+      await runner.step.run(name, () => null).catch(refused);
+    },
     /** A sleep suspends a real run; here its name is all that is wanted. */
     sleep: async (...args: readonly [string | Duration, Duration?]): Promise<void> => {
       const [first, duration] = args;
@@ -67,7 +77,7 @@ function stepNames(jobName: string) {
           ? runner.step.sleep(first as Duration)
           : runner.step.sleep(String(first), duration);
       await slept.catch((error: unknown) => {
-        if (!isStepSuspension(error)) throw error;
+        if (!isStepSuspension(error)) refused(error);
       });
     },
   };

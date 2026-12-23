@@ -542,6 +542,7 @@ export {
 export type { TenantProofFinding } from './tenant-proof-report';
 export { tenantFindingLines, tenantProofFindings } from './tenant-proof-report';
 // `x exercise` is a test process too: it hands itself the same key, judged by the same rule.
+export { isStrictProof, TEST_PROOF_ENV } from './test-proof';
 export { testSealKeyEnv } from './test-seal-key';
 export type {
   E2eBody,

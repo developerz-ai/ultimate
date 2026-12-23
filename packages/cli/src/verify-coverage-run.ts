@@ -220,6 +220,7 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
     root: options.root,
     processes: results.map((result, index) => ({ result, files: slices[index] ?? [] })),
     plan,
+    env,
   });
   const first = results.find((result) => !result.ok);
   const output = results
@@ -247,6 +248,7 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
     ok: findings.length === 0,
     findings,
     ...(finished.warnings.length === 0 ? {} : { warnings: finished.warnings }),
+    ...(finished.neverRan === undefined ? {} : { neverRan: finished.neverRan }),
     workers: width,
     ...(options.widthReason === undefined
       ? {}
