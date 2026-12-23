@@ -4,10 +4,12 @@
 
 import { logger } from '@ultimat3/core';
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 export const hasNul = (value: string): boolean => value.includes('\u0000');
 
 /** The text as the row holds it. Never of a value `hasNul` refuses. */
-export const asStored = (value: string): string => value.toWellFormed();
+export const asStored = (value: string): string => value.replace(LONE_SURROGATE, '\uFFFD');
 
 let told = false;
 

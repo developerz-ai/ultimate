@@ -8,7 +8,7 @@ import { memoryDriver } from './database';
 import { entity } from './entity';
 import { database } from './index';
 import { clearRegistry } from './registry';
-import { hasNul, resetHalfCharacterNotice } from './storable-text';
+import { asStored, hasNul, resetHalfCharacterNotice } from './storable-text';
 
 beforeEach(() => resetHalfCharacterNotice());
 afterAll(() => {
@@ -60,7 +60,17 @@ test('whole pairs, joiners and every other character are text', () => {
 
 test('the wire refuses what a column refuses or would store as another string', () => {
   for (const value of ['ok', '😀', 'a\u0000', '\ud83d', 'x\ude00', '\ud83d\ud83d\ude00']) {
-    const asSent = !hasNul(value) && value.isWellFormed();
+    const asSent = !hasNul(value) && asStored(value) === value;
     expect([value, asSent]).toEqual([value, t.string.safeParse(value).issues === undefined]);
   }
+});
+
+test('what is stored is what the encoder makes of it, the bytes that reach the server', () => {
+  const units = ['a', '\ud83d', '\ude00', '\uFFFD', '👋'];
+  for (const first of units)
+    for (const second of units)
+      for (const third of units) {
+        const value = `${first}${second}${third}`;
+        expect(asStored(value)).toBe(new TextDecoder().decode(new TextEncoder().encode(value)));
+      }
 });
