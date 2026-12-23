@@ -100,10 +100,12 @@ describe('the compress stage, in the lifecycle', () => {
     expect(new TextDecoder().decode(Bun.gunzipSync(await coded.bytes()))).toBe(MARKUP);
   });
 
-  test('two cookies are still two lines', async () => {
-    const coded = await get(pipelineFor(null), '/cookied');
-    expect(coded.headers.get('content-encoding')).toBe('gzip');
-    expect(coded.headers.getSetCookie().length).toBe(2);
+  test('two cookies are still two lines, on a private answer left identity', async () => {
+    const cookied = await get(pipelineFor(null), '/cookied');
+    expect(cookied.headers.getSetCookie().length).toBe(2);
+    expect(cookied.headers.get('cache-control')).toContain('private');
+    expect(cookied.headers.get('content-encoding')).toBeNull();
+    expect(await cookied.text()).toBe(MARKUP);
   });
 
   test('a signed-in document is identity, the anonymous one beside it is not', async () => {
