@@ -173,18 +173,20 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
     );
   });
 
-  test('a bump branch named like a maintenance line is refused', async () => {
+  test("a bump branch named like an older major's line is refused", async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
     const { result, codes } = await release(tree.path, ['--bump', 'minor'], {
       ...CLEAN,
       branch: 'release/1.3.0',
     });
-    expect(result.summary).toBe('refusing to release: the branch is named like a maintenance line');
+    expect(result.summary).toBe(
+      "refusing to release: the branch is named like an older major's line",
+    );
     expect(codes).toEqual(['X_RELEASE_BRANCH_NAME']);
   });
 
-  test('a minor on a maintenance lane is refused: the lane ships patches only', async () => {
+  test("a minor on an older major's line is refused", async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
     const { result, codes } = await release(tree.path, ['--bump', 'minor'], {
@@ -192,9 +194,7 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
       branch: 'fix/thing',
       upstream: 'origin/release/1.x',
     });
-    expect(result.summary).toBe(
-      'refusing to release: release/1.x ships patches of its own major only',
-    );
+    expect(result.summary).toBe("refusing to release: release/1.x is an older major's line");
     expect(codes).toEqual(['X_RELEASE_LANE_PATCH_ONLY']);
   });
 

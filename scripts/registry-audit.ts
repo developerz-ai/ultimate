@@ -63,8 +63,6 @@ export interface PublishState extends AuditTarget {
    */
   readonly tag?: string;
   readonly served?: string;
-  /** Every `maint-*` tag the packument carries, and whether its version is attested. */
-  readonly maint?: readonly MaintTag[];
   /** `_npmUser` on the stamped version — `GitHub Actions` for a workflow publish. */
   readonly publishedBy?: string;
   /** `dist.tarball` on the stamped version: what `tarballsServed` HEADs. */
@@ -133,12 +131,6 @@ export function ordinalLabel(n: number): string {
   const teens = n % 100;
   if (teens >= 11 && teens <= 13) return `${n}th`;
   return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
-}
-
-export interface MaintTag {
-  readonly tag: string;
-  readonly version: string;
-  readonly attested: boolean;
 }
 
 interface VersionRecord {
@@ -212,11 +204,6 @@ export function classify(
   const publishedBy = publisherOf(record);
   const expected = servingTag(target.version, latest);
   const served = tags[expected];
-  const maint = Object.entries(tags).flatMap(([name, version]) =>
-    /^maint-\d+$/.test(name) && typeof version === 'string'
-      ? [{ tag: name, version, attested: isAttested(found.packument.versions?.[version]) }]
-      : [],
-  );
   return {
     ...base,
     kind: isAttested(record) ? 'ok' : 'unattested',
@@ -224,7 +211,6 @@ export function classify(
     ...(expected === 'latest'
       ? {}
       : { tag: expected, ...(typeof served === 'string' ? { served } : {}) }),
-    ...(maint.length === 0 ? {} : { maint }),
     ...(publishedBy === undefined ? {} : { publishedBy }),
     ...(typeof record.dist?.tarball === 'string' ? { tarball: record.dist.tarball } : {}),
   };
@@ -327,36 +313,8 @@ const servingTagFinding = (state: PublishState, tag: string): Finding | undefine
         code: 'X_REGISTRY_LATEST_DRIFT',
         at: state.name,
         cause: `${state.name}@${state.version} is on the registry and attested, but its dist-tag ${tag} names ${state.served ?? 'nothing'} — so npm install ${state.name}@${tag} resolves something other than the version this tree stamps`,
-        fix: `npm dist-tag add ${quoteArg(state.name)}@${quoteArg(state.version)} ${quoteArg(tag)}   # wiki/Stability.md: a release of an older major publishes under maint-MAJOR, never latest`,
+        fix: `npm dist-tag add ${quoteArg(state.name)}@${quoteArg(state.version)} ${quoteArg(tag)}   # wiki/Stability.md: an older major is served under maint-MAJOR, never latest`,
       };
-
-/**
- * Each `maint-<major>` tag beside the stamped version: it names a release of that major, and one
- * the workflow published. A maintenance line is a promise to the users still on it.
- */
-const maintFindings = (state: PublishState): readonly Finding[] =>
-  (state.maint ?? []).flatMap((one): readonly Finding[] => {
-    const major = one.tag.slice('maint-'.length);
-    if (one.version.split('.')[0] !== major) {
-      return [
-        {
-          code: 'X_REGISTRY_LATEST_DRIFT',
-          at: state.name,
-          cause: `${state.name}'s dist-tag ${one.tag} names ${one.version}, which is not a ${major}.x release`,
-          fix: `npm view ${quoteArg(`${state.name}@${major}`)} version --json   # the newest ${major}.x is the last entry: npm dist-tag add it as ${one.tag}`,
-        },
-      ];
-    }
-    if (one.attested) return [];
-    return [
-      {
-        code: 'X_REGISTRY_UNATTESTED',
-        at: state.name,
-        cause: `${state.name}@${one.version}, which ${one.tag} names, has no dist.attestations — the maintenance line's users install a tarball nothing proves was built from this repo`,
-        fix: `bun run scripts/trust-publishers.ts --json   # then release the next ${major}.x patch through the workflow from release/${major}.x`,
-      },
-    ];
-  });
 
 /** One builder per kind; its `undefined` IS the verdict that the shape is clean, not a hole. */
 type FindingBuilder = (state: PublishState) => Finding | undefined;
@@ -378,7 +336,7 @@ export const findingFor = (state: PublishState): Finding | undefined =>
 export const registryFindings = (states: readonly PublishState[]): readonly Finding[] =>
   states.flatMap((state) => {
     const finding = findingFor(state);
-    return [...(finding === undefined ? [] : [finding]), ...maintFindings(state)];
+    return finding === undefined ? [] : [finding];
   });
 
 /**

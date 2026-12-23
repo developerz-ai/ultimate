@@ -76,7 +76,7 @@ describe('unit · a release refuses a working tree with changes in it', () => {
   });
 });
 
-describe('unit · a bump never runs on a release/* branch that is not a maintenance line', () => {
+describe('unit · a bump never runs on a release/* branch other than release/<major>.x', () => {
   // release-tag.yml and ci.yml run on `release/<major>.x`, so a bump branch named `release/31.1.0`
   // got CI on push and v31.1.0 was tagged on the PR head instead of main's merge commit (#1054).
   test('release/31.1.0 is refused, and the fix switches to chore/release-<version>', () => {
@@ -95,7 +95,7 @@ describe('unit · a bump never runs on a release/* branch that is not a maintena
     }
   });
 
-  test('a maintenance line, a chore/release-* branch, main and a detached HEAD are allowed', () => {
+  test('release/<major>.x, a chore/release-* branch, main and a detached HEAD are allowed', () => {
     for (const branch of ['release/31.x', 'release/7.x', 'chore/release-31.1.0', 'main', '']) {
       expect(branchNameFindings(branch, '31.1.0')).toEqual([]);
     }

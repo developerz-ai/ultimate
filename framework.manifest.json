@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "c1bcfe21896be23e280dcdc0a7d80be0aa9f805dc5a5c8289ff9f9e85a8e84e2",
+  "buildId": "ad6bc4240f679acd88e190e59ffe8a1cd251b38a319798dbd7d41246b1856858",
   "tiers": {
     "0": [
       "core",
@@ -3635,26 +3635,6 @@
       "code": "X_MAIL_TRANSFORM_FAILED",
       "owner": "mail",
       "at": "packages/mail/src/errors.ts"
-    },
-    {
-      "code": "X_MAINT_LANE_ABSENT",
-      "owner": "scripts",
-      "at": "scripts/lib/health-maint.ts"
-    },
-    {
-      "code": "X_MAINT_LANE_EXPIRED",
-      "owner": "scripts",
-      "at": "scripts/lib/health-maint.ts"
-    },
-    {
-      "code": "X_MAINT_LANE_REFUSED",
-      "owner": "scripts",
-      "at": "scripts/release-maint.ts"
-    },
-    {
-      "code": "X_MAINT_LANE_WRITE_FAILED",
-      "owner": "scripts",
-      "at": "scripts/release-maint.ts"
     },
     {
       "code": "X_MANIFEST_BREAKING",

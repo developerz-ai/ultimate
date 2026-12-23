@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Print the npm dist-tag a release publishes under, read against what the registry's `latest`
-// names now. `.github/workflows/release.yml` passes it to `npm publish --tag`, so a maintenance
-// release of an older major never moves `latest` (wiki/Stability.md).
+// names now. `.github/workflows/release.yml` passes it to `npm publish --tag`, so a release of an
+// older major never moves `latest` (wiki/Stability.md).
 //
 //   bun run scripts/dist-tag.ts --version 29.4.1 [--json]     (--json: the tag is .data.tag)
 

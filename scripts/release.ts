@@ -200,10 +200,10 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     });
   }
 
-  // Under `--dry-run` too. `release/*` is the maintenance lines' namespace, and both workflows run
-  // on `release/<major>.x`: a bump branch named like one is how v31.1.0 got tagged off main (#1054).
+  // Under `--dry-run` too. `release/*` names an older major's line, and both workflows run on
+  // `release/<major>.x`: a bump branch named like one is how v31.1.0 got tagged off main (#1054).
   // A detached HEAD prints nothing and names no branch; a git that could not run refuses nothing.
-  // On a `release/<major>.x` line the bump is a patch of that major, or nothing (SECURITY.md).
+  // On a `release/<major>.x` line a bump wider than a patch of it could take npm's `latest`.
   const branch = await run(['git', 'branch', '--show-current'], { cwd: root });
   const branchName = branch.ok ? branch.output.trim() : undefined;
   const upstream = await run(['git', 'rev-parse', '--abbrev-ref', '@{upstream}'], { cwd: root });
@@ -213,8 +213,8 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   if (misnamed.length > 0) {
     return refusal(
       lane.length > 0
-        ? `refusing to release: ${line} ships patches of its own major only`
-        : 'refusing to release: the branch is named like a maintenance line',
+        ? `refusing to release: ${line} is an older major's line`
+        : "refusing to release: the branch is named like an older major's line",
       misnamed,
       { version, current, dryRun },
     );

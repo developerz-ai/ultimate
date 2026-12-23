@@ -1,5 +1,5 @@
-// `finished-lanes.ts`: the lanes row over injected `gh` and `npm` fixtures — every lane present,
-// each one missing, a maint tag off its line, and an unreadable answer.
+// `finished-lanes.ts`: the lanes row over an injected `gh` — `next` present, missing, only a branch
+// sharing its prefix, and an unreadable answer. The previous major is never asked about.
 
 import { describe, expect, test } from 'bun:test';
 import { lanesRow } from './finished-lanes';
@@ -15,50 +15,34 @@ const answer = (output: string, ok = true): RunResult => ({
   timedOut: false,
 });
 const refs =
-  (present: readonly string[]): Runner =>
+  (present: readonly string[], asked: string[] = []): Runner =>
   async (args) => {
+    asked.push(args[1] ?? '');
     const prefix = (args[1] ?? '').replace('repos/{owner}/{repo}/git/matching-refs/', 'refs/');
     return answer(present.filter((ref) => ref.startsWith(prefix)).join('\n'));
   };
-const tags =
-  (doc: Record<string, string>): Runner =>
-  async () =>
-    answer(JSON.stringify(doc));
-const ALL = ['refs/heads/next', 'refs/heads/release/30.x'];
 
 describe('finished · lanes-exist', () => {
-  test('next, release/<prev>.x and maint-<prev> on its line: green', async () => {
-    const row = await lanesRow('31.36.0', '/', {
-      gh: refs(ALL),
-      npm: tags({ 'maint-30': '30.9.0' }),
-    });
+  test('next alone is green, and nothing else is asked for', async () => {
+    const asked: string[] = [];
+    const row = await lanesRow('/', refs(['refs/heads/next'], asked));
     expect(row.verdict).toBe('green');
+    expect(asked).toEqual(['repos/{owner}/{repo}/git/matching-refs/heads/next']);
   });
 
-  test('each missing lane is its own red finding', async () => {
-    const row = await lanesRow('31.36.0', '/', { gh: refs([]), npm: tags({}) });
+  test('no next is red, and the fix creates it', async () => {
+    const row = await lanesRow('/', refs([]));
     expect(row.verdict).toBe('red');
-    expect(row.findings.map((one) => one.code)).toEqual([
-      'X_FINISHED_LANE_ABSENT',
-      'X_FINISHED_LANE_ABSENT',
-      'X_FINISHED_LANE_ABSENT',
-    ]);
-    // A dry run alone never turns the row green: the fix names the command that cuts the lane too.
-    for (const one of row.findings.slice(1)) {
-      expect(one.fix).toContain(
-        'NPM_CONFIG_OTP=<code> bun run scripts/release-maint.ts --major 30 --json',
-      );
-    }
+    expect(row.findings.map((one) => one.code)).toEqual(['X_FINISHED_LANE_ABSENT']);
+    expect(row.findings[0]?.fix).toStartWith('git push origin origin/main:refs/heads/next ');
   });
 
-  test('a branch that only shares the prefix, or a maint tag off the line, is absent', async () => {
-    const gh = refs(['refs/heads/next', 'refs/heads/release/30.xyz']);
-    const row = await lanesRow('31.0.0', '/', { gh, npm: tags({ 'maint-30': '31.0.0' }) });
-    expect(row.findings).toHaveLength(2);
+  test('a branch that only shares the prefix is not next', async () => {
+    expect((await lanesRow('/', refs(['refs/heads/next-sync-tmp']))).verdict).toBe('red');
   });
 
-  test('an npm that answers no document is unverdicted', async () => {
-    const npm: Runner = async () => answer('npm error 404', false);
-    expect((await lanesRow('31.0.0', '/', { gh: refs(ALL), npm })).verdict).toBe('unverdicted');
+  test('a gh that answers nothing is unverdicted, never green', async () => {
+    const gh: Runner = async () => answer('gh: not logged in', false);
+    expect((await lanesRow('/', gh)).verdict).toBe('unverdicted');
   });
 });

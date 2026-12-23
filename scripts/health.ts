@@ -14,11 +14,6 @@ import { COMPAT_COMMAND, judgeCompat } from './lib/health-compat';
 import { DOCS_ORIGIN_COMMAND, judgeDocsOrigin } from './lib/health-docs-origin';
 import { FLAKE_HUNT_COMMAND, judgeFlakeHunt } from './lib/health-flake-hunt';
 import {
-  judgeMaintLane,
-  MAINT_BRANCHES_COMMAND,
-  MAINT_DIST_TAGS_COMMAND,
-} from './lib/health-maint';
-import {
   narrowAudit,
   narrowChildDoc,
   narrowCiDoc,
@@ -112,7 +107,6 @@ export const ROW_COMMANDS: Readonly<Record<RowId, string>> = Object.assign(Objec
   bench: BENCH_COMMAND,
   compat: COMPAT_COMMAND,
   'next-sync': NEXT_SYNC_COMMAND,
-  'maint-lane': `${MAINT_BRANCHES_COMMAND}; ${MAINT_DIST_TAGS_COMMAND}`,
   'registry-trust': TRUST_COMMAND,
   'private-names-secret': SECRET_COMMAND,
   'docs-site-origin': DOCS_ORIGIN_COMMAND,
@@ -340,9 +334,6 @@ export const healthAt = async (
   await judge('bench', readers.bench, (read) => judgeBench(read, nowMs));
   await judge('compat', readers.compat, (read) => judgeCompat(read, nowMs));
   await judge('next-sync', readers['next-sync'], (read) => judgeNextSync(read, nowMs));
-  // The maintenance windows are calendar dates in UTC, as SECURITY.md states them.
-  const today = new Date(nowMs).toISOString().slice(0, 10);
-  await judge('maint-lane', readers['maint-lane'], (read) => judgeMaintLane(read, today));
   await judge('registry-trust', readers['registry-trust'], judgeTrust);
   await judge('private-names-secret', readers['private-names-secret'], judgeSecret);
   await judge('docs-site-origin', readers['docs-site-origin'], (read) =>

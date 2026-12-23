@@ -37,6 +37,8 @@ Each row is a read of the repository or of GitHub; each red one is an `X_FINISHE
 | `one-ledger` | one ledger | at most one `docs/plans/**/status.yml` reading `in_progress`; every `wiki/Known-Gaps.md` table row under `## Open by decision` or `## Closed`, or with a Decision cell of `deferred` or `rejected` | `X_FINISHED_LEDGER_OPEN` |
 | `loop-closed` | the loop is closed | the newest merged `chore: release` PR, and the PR that turned the newest red `ci.yml` push to `main` green, both opened by `app/developerz-ai` | `X_FINISHED_LOOP_OPEN` |
 
+`As of 2026-12-23` fixes ship on the latest major only (owner's decision, [`SECURITY.md`](../../SECURITY.md)): maintenance lanes are gone, and `lanes-exist` reads `next` alone.
+
 Two readings are decisions, flagged so a later plan can overturn them in one constant each:
 `FRAMEWORK_ONLY_STEPS` (`scripts/finished-gate.ts`) holds `roadmap` alone, so a tracked app's skip
 of any other step — `dummy/docs-site`'s `job` included — is red; and `DECIDED_HEADINGS` /

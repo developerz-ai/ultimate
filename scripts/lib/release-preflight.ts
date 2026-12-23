@@ -1,5 +1,5 @@
 // What `scripts/release.ts` refuses before it rewrites a single file: a working tree with changes
-// in it, a `release/*` branch that is not a maintenance line, and a version that does not move
+// in it, a `release/*` branch that is not `release/<major>.x`, and a version that does not move
 // forward. Plus the one tag command it prints, so every tag this repo tells a reader to cut is
 // annotated. Pure — release.ts does the one `git status` and the one `git branch --show-current`.
 
@@ -72,7 +72,7 @@ export function treeDirtyFindings(
 export const MAINTENANCE_BRANCH_GLOB = 'release/[0-9]+.x';
 
 /**
- * A bump branch named `release/X.Y.Z` is refused. `release/*` reads as a maintenance line to a
+ * A bump branch named `release/X.Y.Z` is refused. `release/*` reads as an older major's line to a
  * human, and was one to the workflows until #1054: ci.yml ran on the bump branch's push and
  * release-tag.yml tagged v31.1.0 on the PR head, off main's history. `undefined` or `''` is a
  * detached HEAD (CI's checkout), which names no branch to refuse.
@@ -91,7 +91,7 @@ export function branchNameFindings(
   return [
     {
       code: 'X_RELEASE_BRANCH_NAME',
-      cause: `the bump is on branch ${JSON.stringify(branch)}; \`release/*\` is reserved for \`release/<major>.x\` maintenance lines, and a bump branch named like one is tagged off main's history`,
+      cause: `the bump is on branch ${JSON.stringify(branch)}; \`release/*\` names an older major's line (\`release/<major>.x\`), and a bump branch named like one is tagged off main's history`,
       fix: `git switch -c ${renderFixShellArg(bumpBranch(version), 'chore/release-<version>')}   # then rerun the bump there; a bump PR's branch is chore/release-<version>`,
       at: 'scripts/release.ts',
     },

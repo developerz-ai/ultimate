@@ -138,10 +138,10 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: bun run scripts/release.ts --check "$VERSION" --json
 
-      # The npm dist-tag this version earns (wiki/Stability.md): the current major is `latest`, a
-      # patch to the previous one is `maint-<major>`, a prerelease is `next`. `npm publish` with no
-      # `--tag` moves `latest` to whatever it publishes, so a 29.x patch after 30.0.0 would have
-      # handed every install the older major. Fails closed when the registry does not answer.
+      # The npm dist-tag this version earns (wiki/Stability.md): the current major is `latest`, an
+      # older one is `maint-<major>`, a prerelease is `next`. `npm publish` with no `--tag` moves
+      # `latest` to whatever it publishes, so a 29.x patch after 30.0.0 would have handed every
+      # install the older major. Fails closed when the registry does not answer.
       - name: the dist-tag this version publishes under
         id: dist_tag
         env:

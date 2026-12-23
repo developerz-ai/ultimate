@@ -1,6 +1,6 @@
-// The registry audit across a support window (wiki/Stability.md): a tree stamped at an older
-// major is audited against its `maint-<major>` tag, never `latest`, and every `maint-*` tag the
-// packument carries must name its own major, attested. Split from `registry-audit.test.ts`.
+// The registry audit over a tree stamped at an older major (wiki/Stability.md): it is audited
+// against its `maint-<major>` tag, so no fix line ever moves `latest` back to it. The current tree
+// is audited against `latest` alone. Split from `registry-audit.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
 import {
@@ -14,7 +14,6 @@ const attested = {
   dist: { attestations: { url: 'https://x/att' } },
   _npmUser: { name: 'GitHub Actions' },
 };
-const handPublished = { dist: {}, _npmUser: { name: 'someone' } };
 
 const serve =
   (tags: Record<string, string>, versions: Record<string, unknown>): RegistryFetch =>
@@ -45,28 +44,14 @@ describe('unit · registry-audit · maint-29 beside latest', () => {
     const [finding, ...rest] = await audit('29.4.1', fetcher);
     expect(rest).toEqual([]);
     expect(finding?.code).toBe('X_REGISTRY_LATEST_DRIFT');
-    expect(finding?.fix).toContain('npm dist-tag add @ultimat3/core@29.4.1 maint-29');
+    expect(finding?.fix).toStartWith('npm dist-tag add @ultimat3/core@29.4.1 maint-29 ');
   });
 
-  test('the current tree audits latest, and each maint-* tag beside it', async () => {
-    const clean = serve(
+  test('the current tree asks about latest alone: an older major gets no fix to audit', async () => {
+    const fetcher = serve(
       { latest: '30.2.0', 'maint-29': '29.4.1' },
-      { '29.4.1': attested, '30.2.0': attested },
+      { '29.4.1': { dist: {} }, '30.2.0': attested },
     );
-    expect(await audit('30.2.0', clean)).toEqual([]);
-    const wrongMajor = serve(
-      { latest: '30.2.0', 'maint-29': '30.1.0' },
-      { '30.1.0': attested, '30.2.0': attested },
-    );
-    expect((await audit('30.2.0', wrongMajor)).map((finding) => finding.code)).toEqual([
-      'X_REGISTRY_LATEST_DRIFT',
-    ]);
-    const unattested = serve(
-      { latest: '30.2.0', 'maint-29': '29.4.1' },
-      { '29.4.1': handPublished, '30.2.0': attested },
-    );
-    const [finding] = await audit('30.2.0', unattested);
-    expect(finding?.code).toBe('X_REGISTRY_UNATTESTED');
-    expect(finding?.cause).toContain('29.4.1');
+    expect(await audit('30.2.0', fetcher)).toEqual([]);
   });
 });

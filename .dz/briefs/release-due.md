@@ -71,19 +71,6 @@ maintainer carrying `data.nextLane.prTitle` and `data.nextLane.steps`, unless an
 request already says so. On every other `data.nextLane.reason` do nothing; `no_next` also files one
 raw task saying the lane has no `next` branch. `cannot_tell` is never read as green.
 
-## A superseded major's lane: every run, release or not
-
-```bash
-bun run scripts/release-maint.ts --check --json
-```
-
-Each major superseded in the last six months keeps `release/<N>.x` and npm's `maint-<N>`
-(`SECURITY.md`). No workflow cuts one: npm's publishing identity moves no dist-tag, so a person with
-npm 2FA does. After 33.0.0 nobody was told. On `X_MAINT_LANE_ABSENT` or `X_MAINT_LANE_EXPIRED` file one
-raw task for a maintainer, titled `Maintenance lane: <N>.x`, carrying the findings and
-`docs/ops/maintainer-runbooks/superseded-major-lane.md`, unless an open issue already says so. Any
-other code is an unread answer: report it, file nothing.
-
 ## Cut the release, when one is needed
 
 1. Bump PR already open? `curl` the open pulls (`/pulls?state=open&per_page=100`; 100 rows back is a
