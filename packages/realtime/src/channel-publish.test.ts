@@ -4,6 +4,7 @@ import { ChannelHub } from './channel';
 import { channel } from './channel-decl';
 import { installChannelTransport, publishChannelEvent } from './channel-publish';
 import { clearChannels } from './channel-registry';
+import { subscribeChannelEvents } from './channel-subscribe';
 import { InProcessTransport } from './fanout';
 import { SocketRegistry, SyncSocket, type WsLike } from './socket';
 import { decode, type Frame } from './sync-protocol';
@@ -165,5 +166,23 @@ describe('publishChannelEvent', () => {
     await expect(publishChannelEvent(feed, { orgId: 'o1.>' }, { n: 1 })).rejects.toMatchObject({
       code: 'X_TOPIC_FORBIDDEN',
     });
+  });
+
+  test('a topic over 2,048 characters refuses before the bus is asked', async () => {
+    const bus = new InProcessTransport();
+    install(bus);
+    const heard: string[] = [];
+    await bus.subscribe('x.channel.>', (_payload, subject) => heard.push(subject));
+    const longest = 'a'.repeat(2_048 - 'feed.'.length);
+
+    await publishChannelEvent(feed, { orgId: longest }, { n: 1 });
+    await expect(
+      publishChannelEvent(feed, { orgId: `${longest}a` }, { n: 2 }),
+    ).rejects.toMatchObject({ code: 'X_TOPIC_FORBIDDEN' });
+    await expect(
+      subscribeChannelEvents(feed, { orgId: `${longest}a` }, () => undefined),
+    ).rejects.toMatchObject({ code: 'X_TOPIC_FORBIDDEN' });
+
+    expect(heard).toEqual([`x.channel.feed.${longest}`]);
   });
 });
