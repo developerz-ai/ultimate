@@ -21,6 +21,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 - `@ultimat3/http`: a `cache-control` a handler writes on the request context is reviewed like one it writes on its response, and directives addressed to a CDN (`CDN-Cache-Control`, `Surrogate-Control`) are dropped from an answer that is private.
 - `@ultimat3/storage`: XML that names an entity it does not declare under a document type is refused as a page. A browser that ships the document type's entities could read a namespace there that the content-type check did not.
 
+### Fixed
+
+- `@ultimat3/core`: a fresh install typechecks again. The scaffold's `^1.4.0` for `@types/bun` admits 1.5.0 (2026-12-19), which types the exit code of a killed `Bun.spawnSync` as `null`, so every new app was red on the framework's own source. A killed `icacls` run is now reported as exit -1.
+
 ## 30.9.0 - 2026-11-09
 
 ### Highlights
