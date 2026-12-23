@@ -8,6 +8,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ## [Unreleased]
 
+Nothing yet.
+
+## 30.9.1 - 2026-12-23
+
 ### Highlights
 
 - Untrusted Markdown, highlighted code and SVG sizes are read in one pass: a crafted input of tens of kilobytes could hold the process for seconds. Upgrade; no code change needed.
@@ -24,6 +28,10 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 ### Fixed
 
 - `@ultimat3/core`: a fresh install typechecks again. The scaffold's `^1.4.0` for `@types/bun` admits 1.5.0 (2026-12-19), which types the exit code of a killed `Bun.spawnSync` as `null`, so every new app was red on the framework's own source. A killed `icacls` run is now reported as exit -1.
+
+### Commits
+
+- fix: read untrusted content in one pass (30.x) (#1834)
 
 ## 30.9.0 - 2026-11-09
 
