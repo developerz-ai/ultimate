@@ -32,10 +32,14 @@ export interface Conflict {
 
 /** The invocation split at the name, so a fix can hand the same run back under another one. */
 function runOf(invocation: string, name: string | undefined) {
-  const [, head, kind, rest] = /^(.*? (?:g|generate)) (\S+) (.*)$/.exec(invocation) ?? [];
-  if (name === undefined || head === undefined || kind === undefined || rest === undefined) {
-    return undefined;
-  }
+  const verb = / (?:g|generate) /.exec(invocation);
+  if (name === undefined || verb === null) return undefined;
+  const from = verb.index + verb[0].length;
+  const space = invocation.indexOf(' ', from);
+  if (space <= from) return undefined;
+  const head = invocation.slice(0, from - 1);
+  const kind = invocation.slice(from, space);
+  const rest = invocation.slice(space + 1);
   const [named = '', ...flags] = [quoteArg(name), rest.slice(quoteArg(name).length)];
   const tail = flags.join('');
   // `x g sign-in --password`: an app has one, so no name is on the line to change.

@@ -65,17 +65,14 @@ const scaffoldBiome = (): Record<string, unknown> => {
 
 /** The scaffold's config with one shape's settings over it: what that app's own file holds. */
 function configOf(shape: string): Record<string, unknown> {
-  const config = structuredClone(scaffoldBiome());
-  const merge = (into: Record<string, unknown>, from: Record<string, unknown>): void => {
-    for (const [key, value] of Object.entries(from)) {
-      const held = into[key];
-      if (typeof held === 'object' && held !== null && typeof value === 'object') {
-        merge(held as Record<string, unknown>, value as Record<string, unknown>);
-      } else into[key] = value;
-    }
-  };
-  merge(config, { ...APP_SHAPES[shape]?.biome });
-  return config;
+  const over = (held: unknown, set: unknown): unknown =>
+    typeof held === 'object' && held !== null && typeof set === 'object' && set !== null
+      ? Object.fromEntries([
+          ...Object.entries(held),
+          ...Object.entries(set).map(([key, value]) => [key, over(Reflect.get(held, key), value)]),
+        ])
+      : set;
+  return over(scaffoldBiome(), { ...APP_SHAPES[shape]?.biome }) as Record<string, unknown>;
 }
 
 async function hop(codemod: Codemod, files: Files) {

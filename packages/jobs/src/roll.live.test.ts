@@ -10,7 +10,8 @@ const url = Bun.env['TEST_REDIS_URL'] ?? '';
 const HOUR = '3600000';
 
 describe.skipIf(url === '')('a roll beside 33.1.4 workers, on Redis', () => {
-  const client = new Bun.RedisClient(url);
+  // A skipped `describe` still runs its body, and an empty URL is a throw.
+  const client = new Bun.RedisClient(url === '' ? undefined : url);
   const suite = `xlive-roll-${crypto.randomUUID()}`;
   let opened = 0;
 

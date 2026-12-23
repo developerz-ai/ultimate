@@ -26,7 +26,7 @@ test('a trusted `input` or `change` marks its field, once per tab; a dispatched 
     heard.push([type, listener, capture]);
   };
   const html = hydrateRuntime([{ islandId: 'x1', strategy: 'visible', entry: '/x1.js' }]);
-  const body = html.replace(/^<script[^>]*>|<\/script>$/g, '');
+  const body = html.replace(/^<script[^>]*>|<\/script>$/gi, '');
   // Twice, as the client router runs it over every body it swaps in.
   for (const run of [1, 2]) {
     await import(`data:text/javascript,${encodeURIComponent(`${body}\n// ${String(run)}`)}`);
