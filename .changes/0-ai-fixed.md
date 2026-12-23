@@ -7,3 +7,4 @@
 - `@ultimat3/ai`: a code fence inside a JSON string no longer refuses a structured answer, and an answer declared as a string is kept whole.
 - `@ultimat3/ai`: a cache read that fails is a logged miss, and an empty answer is not cached.
 - `@ultimat3/mcp`: a failing tool, resource or prompt logs its cause and reports to the error monitor.
+- `@ultimat3/mcp`: a caller that hangs up is logged as `X_ABORTED` at info, for tools and resources; it read as an uncoded failure at error.

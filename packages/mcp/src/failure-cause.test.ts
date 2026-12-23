@@ -157,6 +157,20 @@ describe('a tool that throws a framework error', () => {
     gone.abort();
     await callTool(gone.signal.reason, gone.signal);
     expect(monitor.events).toHaveLength(0);
+    // Named as HTTP names it, and below every alert's level: it read as an uncoded bug.
+    expect(lines.map((line) => [line['msg'], line['level'], line['code']])).toEqual([
+      ['mcp.tool-call.failed', 'info', 'X_ABORTED'],
+    ]);
+  });
+
+  test('a real failure while the caller hangs up is still an error', async () => {
+    const gone = new AbortController();
+    gone.abort();
+    await callTool(new TypeError('cannot read rows of undefined'), gone.signal);
+    expect(failures().map((line) => [line['msg'], line['code']])).toEqual([
+      ['mcp.tool-call.failed', undefined],
+    ]);
+    expect(monitor.events).toHaveLength(1);
   });
 });
 

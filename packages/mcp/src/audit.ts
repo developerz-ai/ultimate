@@ -140,6 +140,9 @@ export interface McpResourceAuditEntry {
   readonly code?: string;
 }
 
+/** Core's code for a request its own caller ended, as HTTP answers one (499). */
+export const CALLER_LEFT = 'X_ABORTED';
+
 /**
  * Severity per outcome. Every refusal a prober can drive is `warn` so one alert rule covers
  * the whole enumeration surface; `invalid-args` is a well-behaved client misreading a schema,
@@ -158,7 +161,12 @@ const LEVEL: ReadonlyMap<McpOutcome, 'info' | 'warn' | 'error'> = new Map([
 ]);
 // An outcome is a closed union, so the `Map` is total; `?? 'error'` is the type's witness, not a
 // reachable branch — a `Map` rather than a literal because the key is data (`proto-index`).
-const levelOf = (outcome: McpOutcome): 'info' | 'warn' | 'error' => LEVEL.get(outcome) ?? 'error';
+const levelOf = (entry: {
+  readonly outcome: McpOutcome;
+  readonly code?: string;
+}): 'info' | 'warn' | 'error' =>
+  // The caller hung up (`audit-hook.ts` names it): nothing failed here, so no alert is owed.
+  entry.code === CALLER_LEFT ? 'info' : (LEVEL.get(entry.outcome) ?? 'error');
 
 /**
  * Audit one call. `log` is a parameter so a test can read the line it produced; production
@@ -178,7 +186,7 @@ export function auditToolCall(
 ): void {
   // `<subsystem>.<event>.<outcome>`, matching every other structured line in the framework,
   // so `x logs --json | grep mcp.tool-call.hidden` is the whole enumeration alert.
-  log[levelOf(entry.outcome)](`mcp.tool-call.${entry.outcome}`, {
+  log[levelOf(entry)](`mcp.tool-call.${entry.outcome}`, {
     tool: entry.tool,
     ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),
@@ -206,7 +214,7 @@ export function auditResourceRead(
   log: Logger = logger,
   thrown?: Thrown | undefined,
 ): void {
-  log[levelOf(entry.outcome)](`mcp.resource-read.${entry.outcome}`, {
+  log[levelOf(entry)](`mcp.resource-read.${entry.outcome}`, {
     resource: entry.uri,
     ...(entry.outcome === 'failed' ? causeFields(thrown) : {}),
     ...callerFields(entry),

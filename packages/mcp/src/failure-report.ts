@@ -26,13 +26,18 @@ export interface Thrown {
 export const causeFields = (thrown: Thrown | undefined): LogFields =>
   thrown === undefined ? {} : failureFields(thrown.error);
 
+/** Whether the throw is only this request's own caller hanging up: nobody's fault, and no 5xx. */
+export function callerLeft(error: unknown): boolean {
+  const signal = tryUseContext()?.signal;
+  return signal !== undefined && isCallerAbort(error, signal);
+}
+
 /**
  * This server's fault, by the rule `@ultimat3/http` reports by: a 5xx, or a throw with no code.
  * A denial or a 4xx is the caller's, and a client that hung up is nobody's.
  */
 function isServerFault(error: unknown, code: string | undefined): boolean {
-  const signal = tryUseContext()?.signal;
-  if (signal !== undefined && isCallerAbort(error, signal)) return false;
+  if (callerLeft(error)) return false;
   return code === undefined || statusFor(code) >= 500;
 }
 

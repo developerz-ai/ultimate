@@ -9,9 +9,9 @@ import type { Clock, Logger } from '@ultimat3/core';
 import { addressNetwork, logger, stringField, systemClock } from '@ultimat3/core';
 import type { RequestFacts as McpRequestFacts } from '@ultimat3/http';
 import type { McpAuditEntry, McpResourceAuditEntry } from './audit';
-import { auditResourceRead, auditToolCall } from './audit';
+import { auditResourceRead, auditToolCall, CALLER_LEFT } from './audit';
 import type { Thrown } from './failure-report';
-import { reportServerFault } from './failure-report';
+import { callerLeft, reportServerFault } from './failure-report';
 
 /** Why the transport refused before a caller existed. The 429 is `throttled` whichever came first. */
 /** `origin-refused`: a cross-origin `Origin`, refused 403 before the token is read. */
@@ -59,12 +59,17 @@ export interface McpAuditorInput {
   readonly log?: Logger | undefined;
 }
 
+/** A caller's hang-up arrives as an uncoded throw: named, so it reads as one and not as a bug. */
+const named = <E extends { readonly code?: string }>(entry: E, thrown: Thrown | undefined): E =>
+  thrown !== undefined && callerLeft(thrown.error) ? { ...entry, code: CALLER_LEFT } : entry;
+
 export function mcpAuditor(input: McpAuditorInput = {}): McpAuditor {
   const log = input.log ?? logger;
   const clock = input.clock ?? systemClock;
   const hook = input.onAudit;
   return {
-    toolCall(entry, thrown) {
+    toolCall(said, thrown) {
+      const entry = named(said, thrown);
       auditToolCall(entry, log, thrown);
       if (thrown !== undefined && entry.outcome === 'failed') {
         const { caller, code, tool } = entry;
@@ -72,7 +77,8 @@ export function mcpAuditor(input: McpAuditorInput = {}): McpAuditor {
       }
       if (hook !== undefined) deliver(hook, { kind: 'tool-call', at: clock.now(), ...entry }, log);
     },
-    resourceRead(entry, thrown) {
+    resourceRead(said, thrown) {
+      const entry = named(said, thrown);
       auditResourceRead(entry, log, thrown);
       if (thrown !== undefined && entry.outcome === 'failed') {
         const { caller, code, uri: resource } = entry;
