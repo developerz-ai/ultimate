@@ -34,7 +34,7 @@ export interface ExposureReport {
 /** `exposed` is `ManifestDiff.exposed`. Call after `loadApp`: the files are the route table's. */
 export async function exposureReport(
   root: string,
-  exposed: readonly ManifestChange[],
+  exposed: readonly ManifestChange[] = [],
 ): Promise<ExposureReport> {
   if (exposed.length === 0) return { findings: [], warnings: [] };
   const routes = new Map(describePages().map((route) => [route.path, route]));

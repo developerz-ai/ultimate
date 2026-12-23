@@ -39,7 +39,7 @@ const DAY_MS = 86_400_000;
 /** A summary as JSON: dates as ISO-8601 UTC strings, `null` kept. */
 const summaryJson = (key: ApiKeySummary): JsonValue => ({
   id: key.id,
-  name: key.name,
+  name: key.name ?? null,
   prefix: key.prefix,
   scopes: [...key.scopes],
   lastUsedAt: key.lastUsedAt?.toISOString() ?? null,

@@ -1,12 +1,15 @@
 // Whether a changed declaration still compiles every caller the recorded one did, by shape kind.
-// Interfaces and functions: `public-api-compat-rules.ts`. Output-only kinds — a literal set that
-// only grew, a `const` object, a class instance or a namespace that only gained members — are
-// compatible; a `declaration` is judged by its own text and the shapes of its locals. The rest is
-// a break.
+// Interfaces and functions: `public-api-compat-rules.ts`. A `declaration` is judged by its own text
+// and the shapes of its locals; anything not listed below is a break.
+//
+// Output-only kinds are compatible when a literal set only grew, a `const` object, a class instance
+// or a namespace only gained members, a numeric `const` holds another number, and a type only gained
+// optional members inside it (`public-api-leaner.ts`).
 
 import { timingSafeEqual } from '../../packages/core/src/timing-safe-equal';
 import type { ApiChange, ApiSymbol } from './public-api-compat-rules';
-import { bare, breaks, members, optional, own, params } from './public-api-compat-rules';
+import { bare, breaks, members, optional, own, params, quoted } from './public-api-compat-rules';
+import { addedInside, textDigest } from './public-api-leaner';
 import type { ApiShape, MemberCode } from './public-api-shape';
 
 export type { ApiChange, ApiSymbol } from './public-api-compat-rules';
@@ -113,12 +116,16 @@ function declarationChange(
   ) {
     return namespaceChange(was.exports, now.exports);
   }
-  if (was.keyword !== now.keyword || was.head !== now.head) {
+  const inside =
+    was.keyword === now.keyword && was.head !== now.head
+      ? addedInside(now.leaner, (words) => timingSafeEqual(textDigest(words), was.head))
+      : undefined;
+  if (was.keyword !== now.keyword || (was.head !== now.head && inside === undefined)) {
     return breaks(
       `its ${was.keyword} declaration changed, and one of this form is judged by its text`,
     );
   }
-  const whys: string[] = [];
+  const whys: string[] = inside === undefined ? [] : [`optional ${quoted(inside)} added inside it`];
   for (const [name, local] of Object.entries(was.locals ?? {})) {
     const next = own(now.locals, name);
     if (next === undefined) return breaks(`the local type \`${name}\` it names was removed`);
@@ -202,7 +209,11 @@ export function classify(before: ApiSymbol, after: ApiSymbol, consumedOnly = fal
       consumedOnly,
       now.shorter,
       now.narrowed,
+      now.leaner,
     );
+  }
+  if (was.kind === 'number' && now.kind === 'number') {
+    return compatible('its number changed, and it is still a number');
   }
   if (was.kind === 'function' && now.kind === 'function') {
     if (was.returns !== now.returns) return breaks('its return type changed');

@@ -4,3 +4,4 @@
 - `@ultimat3/cli`: every codemod keeps CRLF and the BOM, `on-mount` keeps the formatter's width, and `testing-kits-out-of-app` leaves a kit that reads its own directory or that `bunfig.toml` names.
 - `@ultimat3/cli`: an empty `match` in `guards/shipped.json` no longer hangs the guard scan, and `x upgrade --plan` skips binary files.
 - `@ultimat3/render`, `@ultimat3/cli`: after an upgrade, stylesheets and cached islands are built against the installed packages. The old version's were served until `.x/cache` was deleted.
+- `@ultimat3/cli`: `x doctor`'s `oidc-by-hand` no longer flags a message or a `fix:` naming the discovery path, and finds a helper that reads `jwks_uri` itself.

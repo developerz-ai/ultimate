@@ -7,7 +7,8 @@ describe('islands — default, merge and refusal', () => {
   test('off by default: every island is its own self-contained chunk', () => {
     expect(defineConfig({ name: 'app' }).islands).toEqual({
       sharedChunks: false,
-      vendorSolid: undefined,
+      vendorSolid: false,
+      vendorSolidAuto: true,
     });
   });
 
@@ -26,13 +27,24 @@ describe('islands — default, merge and refusal', () => {
     expect(cause).toContain('islands.sharedChunks must be true or false, not');
   });
 
-  test('vendorSolid nobody said stays unsaid, through a second merge too: it is not a `false`', () => {
+  test('vendorSolid nobody said reads `false` and says so, through a second merge too', () => {
     const config = defineConfig({ name: 'app', islands: { sharedChunks: true } });
-    expect(config.islands.vendorSolid).toBeUndefined();
-    expect(defineConfig(config).islands.vendorSolid).toBeUndefined();
-    expect(defineConfig({ name: 'app', islands: { vendorSolid: false } }).islands.vendorSolid).toBe(
-      false,
-    );
+    const auto = { sharedChunks: true, vendorSolid: false, vendorSolidAuto: true } as const;
+    expect(config.islands).toEqual(auto);
+    expect(defineConfig(config).islands).toEqual(auto);
+    // Read as it always was: a boolean, never `undefined`.
+    const read: boolean = config.islands.vendorSolid;
+    expect(read).toBe(false);
+  });
+
+  test('an app’s own `false` is not the default’s, and outlives a layer nobody chose in', () => {
+    const own = { sharedChunks: false, vendorSolid: false };
+    const said = defineConfig({ name: 'app', islands: { vendorSolid: false } });
+    expect(said.islands).toEqual(own);
+    expect(defineConfig(said).islands).toEqual(own);
+    const unsaid = defineConfig({ name: 'app' });
+    expect(defineConfig(said, unsaid).islands).toEqual(own);
+    expect(defineConfig(unsaid, said).islands).toEqual(own);
   });
 
   test('vendorSolid: merged per layer, refused when not a boolean', () => {

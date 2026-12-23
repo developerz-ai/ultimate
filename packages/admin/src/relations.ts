@@ -34,15 +34,21 @@ export const LOOKUP_SELECT_MAX = 50;
  */
 const MAX_LABEL_IDS = 200;
 
+/** A whole resource knows which of its fields are `sensitive`; the two names a caller picked do not. */
+const hasFields = (resource: object): resource is Pick<AdminResource, 'fields'> =>
+  'fields' in resource && Array.isArray(resource.fields);
+
 /**
  * The row's label-field value when it is text, else its id — never a blank cell, and never a
  * `sensitive` value: a label is drawn on every screen that references the row.
  */
 export function labelOf(
   row: AdminRow,
-  resource: Pick<AdminResource, 'labelField' | 'idField'> & Partial<Pick<AdminResource, 'fields'>>,
+  resource: Pick<AdminResource, 'labelField' | 'idField'>,
 ): string {
-  const field = resource.fields?.find((one) => one.name === resource.labelField);
+  const field = hasFields(resource)
+    ? resource.fields.find((one) => one.name === resource.labelField)
+    : undefined;
   if (field?.sensitive === true) return rowId(row, resource.idField);
   const value = row[resource.labelField];
   if (typeof value === 'string' && value !== '') return value;

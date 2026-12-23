@@ -35,9 +35,10 @@ export interface ManifestDiff {
   /**
    * The changes that open a page: its gate gone or loosened, or one visitor's page a shared cache
    * may now keep. Never breaking — nothing that worked stops — and so listed apart, for a caller
-   * that has to say it louder than the additive change it is.
+   * that has to say it louder than the additive change it is. `diffManifest` always lists them,
+   * empty or not; optional for a diff written by hand.
    */
-  readonly exposed: readonly ManifestChange[];
+  readonly exposed?: readonly ManifestChange[];
   readonly hasBreaking: boolean;
 }
 

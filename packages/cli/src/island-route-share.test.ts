@@ -283,6 +283,22 @@ describe('what the app declared', () => {
     expect(opened.sort()).toEqual([own('feed'), BELL].sort());
   });
 
+  // The resolved config reads `vendorSolid: false` when nobody chose, and that is no app's `false`.
+  test('an app.config.ts that says nothing of vendorSolid shares as no config does', async () => {
+    const config = join(ROOT, 'app.config.ts');
+    await Bun.write(
+      config,
+      "import { defineConfig } from '@ultimat3/core';\nexport const config = defineConfig({ name: 'route-share-fixture' });\n",
+    );
+    try {
+      const configured = await buildIslands(ROOT, { reuse: false });
+      expect(vendorsOf(configured, 'feed')).toHaveLength(1);
+      expect(entriesOf(configured, 'feed')).toEqual(entriesOf(shared, 'feed'));
+    } finally {
+      await rm(config, { force: true });
+    }
+  }, 60_000);
+
   test('vendorSolid: true is one vendor for every route; false is none', async () => {
     const all = await buildIslands(ROOT, { reuse: false, vendorSolid: true });
     expect(vendorsOf(all, 'solo').length).toBeGreaterThan(0);

@@ -3,14 +3,14 @@
 // request's age is set on its context rather than slept, so the test pins the decision, not a clock.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { instrument, runWithContext, structuredLogger } from '@ultimat3/core';
-import { defineHttpConfig, type HttpConfigInput } from './config';
+import { defineHttpConfig, type HttpConfig, type HttpConfigInput } from './config';
 import { asCtx, type RequestContext, requestContext } from './context';
 import { UltimateRequest } from './request';
 import { subscribeRequestTimings } from './request-timings';
 import { textResponse } from './response';
 import { httpRouter } from './router';
 import { httpServer } from './server';
-import { SLOW_REQUEST_MESSAGE } from './slow-request-log';
+import { SLOW_REQUEST_MESSAGE, slowThresholdMs } from './slow-request-log';
 import { stageRunners } from './stages';
 
 const never = (): never => expect.unreachable('the limiter is not consulted by these stages');
@@ -130,6 +130,15 @@ describe('the slow-request line', () => {
     );
     expect(line?.['thresholdMs']).toBe(500);
     expect(Number(line?.['handlerMs'])).toBeGreaterThan(0);
+  });
+
+  test('a config written by hand without the field serves, judged by the shared figure', () => {
+    const { slowRequestMsByRoute: _absent, ...byHand } = defineHttpConfig({
+      rateLimit: { scope: 'process' },
+    });
+    const config: HttpConfig = byHand;
+    expect(slowThresholdMs(config, '/report')).toBe(config.slowRequestMs);
+    expect(() => httpServer({ routes: [], role: 'web', config })).not.toThrow();
   });
 
   test('a figure that is not a whole number of milliseconds is refused by route', () => {

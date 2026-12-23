@@ -31,10 +31,12 @@ export interface SlowRequestInput {
 export const slowThresholdMs = (
   config: Pick<HttpConfig, 'slowRequestMs' | 'slowRequestMsByRoute'>,
   route: string,
-): number =>
-  Object.hasOwn(config.slowRequestMsByRoute, route)
-    ? (config.slowRequestMsByRoute[route] ?? config.slowRequestMs)
-    : config.slowRequestMs;
+): number => {
+  const { slowRequestMs, slowRequestMsByRoute = {} } = config;
+  return Object.hasOwn(slowRequestMsByRoute, route)
+    ? (slowRequestMsByRoute[route] ?? slowRequestMs)
+    : slowRequestMs;
+};
 
 /** `slowRequestMsByRoute` naming a pattern this server mounts no route at: a figure nothing reads. */
 const slowRouteUnmounted = (pattern: string, mounted: readonly string[]): HttpError => {
@@ -57,7 +59,7 @@ const slowRouteUnmounted = (pattern: string, mounted: readonly string[]): HttpEr
  */
 export const assertSlowRoutesMounted = (config: HttpConfig, routes: readonly Route[]): void => {
   const mounted = new Set(routes.map((route) => route.path));
-  for (const pattern of Object.keys(config.slowRequestMsByRoute)) {
+  for (const pattern of Object.keys(config.slowRequestMsByRoute ?? {})) {
     if (!mounted.has(pattern)) throw slowRouteUnmounted(pattern, [...mounted]);
   }
 };

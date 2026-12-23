@@ -1,5 +1,5 @@
 // The superseded-workaround matcher, pure over one file's text: its comment blocks (`//` or `#`, by
-// path), which table rows one of them names, and which code rows its code holds (`superseded.ts`).
+// path), which table rows one of them names, and which its code holds (`superseded.ts`).
 // No I/O — `doctor-superseded.ts` walks the app.
 
 import type { SupersededWorkaround } from './superseded';
@@ -127,6 +127,12 @@ export function matchSuperseded(
   const applies = rows.filter((row) => row.pattern.files?.test(path) ?? true);
   const hits: SupersededHit[] = [];
   for (const row of applies) {
+    if ('script' in row.pattern) {
+      const index = row.pattern.script(text);
+      if (index === undefined) continue;
+      hits.push({ id: row.id, at: `${path}:${String(text.slice(0, index).split('\n').length)}` });
+      continue;
+    }
     if (!('code' in row.pattern)) continue;
     const unless = row.pattern.unless;
     if (unless?.(parts.map((part) => part.code).join('\n')) === true) continue;

@@ -43,6 +43,8 @@ describe('unit · a sensitive field', () => {
     const row = { id: 'c_1', email: 'ann@example.test', city: 'Cluj' };
     expect(labelOf(row, marked)).toBe('c_1');
     expect(labelOf(row, adminResource(contact))).toBe('ann@example.test');
+    // The two names alone, as 33.1 took them: nothing there says which field is sensitive.
+    expect(labelOf(row, { labelField: 'email', idField: 'id' })).toBe('ann@example.test');
   });
 
   test('the same column, not sensitive, stays a filter and a sort key', () => {

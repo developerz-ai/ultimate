@@ -113,9 +113,10 @@ export interface HttpConfig {
   /**
    * The same figure for ONE route, by its pattern as the line's `http.route` names it, in place of
    * `slowRequestMs`: `{ '/v1/events': 0 }` for a long poll, which waits on purpose and was 99.8 %
-   * of one app's warnings. A pattern the server does not mount is `X_CONFIG_INVALID`.
+   * of one app's warnings. A pattern the server does not mount is `X_CONFIG_INVALID`. Absent only
+   * from a config written by hand, which `createServer({ config })` takes: no route has its own.
    */
-  readonly slowRequestMsByRoute: Readonly<Record<string, number>>;
+  readonly slowRequestMsByRoute?: Readonly<Record<string, number>>;
   readonly locale: LocaleConfig;
   readonly tz: TimeZoneConfig;
   readonly cors: CorsConfig;

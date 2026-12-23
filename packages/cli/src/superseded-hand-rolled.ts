@@ -3,41 +3,12 @@
 // `superseded.ts`; each row's own match test is `superseded-hand-rolled.test.ts`.
 
 import type { SupersededWorkaround } from './superseded';
+import { discoveryByHand } from './superseded-oidc';
 
 /** Any test file: what it does by hand is the test's subject, never a workaround in the app. */
 const NOT_A_TEST = /^(?!.*\.test\.[cm]?[jt]sx?$)/;
-
-const DISCOVERY = String.raw`\.well-known\/openid-configuration`;
-const PATH = new RegExp(DISCOVERY);
-/** The two legs `oidcLogin` returns, wired by hand over a discovered provider. */
-const LOGIN = /\boauthLogin\s*\(/;
-
-/** `{ jwks_uri: jwksUrl } =` and `({ jwks_uri: jwksUrl }) =>`: a client READING the field. */
-const DESTRUCTURED = /\{[^{}]*\}\s*(?:=(?![=>])|\)\s*=>)/g;
-
-/**
- * Code that SERVES discovery (#1805): the path answered — compared, a `case`, a route key — as a
- * literal or by a constant naming it, or a key set address emitted as a value (`jwks_uri: …`,
- * never a destructured read or a `string` type member). A test identity provider does this.
- */
-function servesDiscovery(code: string): boolean {
-  const answered = new RegExp(
-    `(?:===?|\\bcase)\\s*(['"\`])[^'"\`]*${DISCOVERY}\\1|(['"\`])[^'"\`]*${DISCOVERY}\\2\\s*(?:===?|:)`,
-  );
-  if (answered.test(code)) return true;
-  const read = code.replace(DESTRUCTURED, '');
-  if (/\bjwks_uri['"]?\s*:\s*(?!string\b)[^\s;,}]/.test(read)) return true;
-  const named = new RegExp(
-    `\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*(['"\`])[^'"\`]*${DISCOVERY}\\2`,
-    'g',
-  );
-  return [...code.matchAll(named)].some(([, name]) => {
-    const id = (name ?? '').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-    return new RegExp(
-      `(?:===?|\\bcase)\\s*${id}\\b|\\b${id}\\s*===?|\\[\\s*${id}\\s*\\]\\s*:`,
-    ).test(code);
-  });
-}
+/** TypeScript or JavaScript that is no test: a shell probe of an issuer is no sign-in slice. */
+const SCRIPT = /^(?!.*\.test\.[cm]?[jt]sx?$).*\.[cm]?[jt]sx?$/;
 
 export const HAND_ROLLED: readonly SupersededWorkaround[] = [
   {
@@ -152,18 +123,13 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     fix: "retryFor(error.code) — or read error.retry, 'retryable' | 'retry-after' | 'terminal' (import { retryFor } from '@ultimat3/core'); delete the match on the error's text",
   },
   {
-    // A copied sign-in slice reaching an issuer's discovery document itself: by its path, or by
-    // `discoverOAuthProvider` feeding an `oauthLogin` of its own. Never a test, and never a test
-    // identity provider (#1805): `servesDiscovery` plays the issuer's side.
+    // A copied sign-in slice reaching an issuer's discovery document itself, or a helper of one
+    // reading the key set's address off it. Never a test, and never a test identity provider.
     id: 'oidc-by-hand',
-    pattern: {
-      code: /\.well-known\/openid-configuration|\bdiscoverOAuthProvider\s*\(/,
-      files: NOT_A_TEST,
-      unless: (code) => servesDiscovery(code) || !(PATH.test(code) || LOGIN.test(code)),
-    },
+    pattern: { script: discoveryByHand, files: SCRIPT },
     shippedIn: '32.1.0',
     replacement: "oidcLogin(auth, { issuer, clientId, toActor }) from '@ultimat3/auth'",
-    fix: "oidcLogin(auth, { issuer, clientId, toActor }) — lazy discovery and key-set refetch built in (import { oidcLogin } from '@ultimat3/auth'; x g sign-in --oidc writes the wiring); delete the copied slice",
+    fix: "oidcLogin(auth, { issuer, clientId, toActor }) — lazy discovery and key-set refetch built in (import { oidcLogin } from '@ultimat3/auth'; x g sign-in --oidc writes the wiring); delete the copied slice. A key set read only to check bearer tokens: providerJwks(await discoverOAuthProvider({ id, issuer })), from the same package",
   },
   {
     // A fleet-wide limit built from lease slots: `withLimiter` spends a declared limiter anywhere.

@@ -33,7 +33,16 @@ export interface CodePattern {
   readonly unless?: (code: string) => boolean;
 }
 
-export type WorkaroundPattern = CommentPattern | CodePattern;
+/**
+ * A construct no one line shows: `script` reads the whole TypeScript file, comments and strings
+ * included, and answers the index of the workaround in it. Once per file, as a `code` row.
+ */
+export interface ScriptPattern {
+  readonly script: (text: string) => number | undefined;
+  readonly files: RegExp;
+}
+
+export type WorkaroundPattern = CommentPattern | CodePattern | ScriptPattern;
 
 export interface SupersededWorkaround {
   /** Stable, kebab-case: a CHANGELOG line names it (`retires the workaround \`<id>\``). */

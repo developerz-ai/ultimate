@@ -352,12 +352,22 @@ interface BuildContext {
   readonly development: boolean;
 }
 
-/** What `app.config.ts` says about the island build, off the one loader; nothing with no file. */
-async function loadIslandsConfig(
-  root: string,
-): Promise<Partial<IslandsConfig> & { readonly routed: readonly string[] }> {
+/**
+ * What `app.config.ts` says about the island build, off the one loader; nothing with no file.
+ * `vendorSolid` absent is the app not having said, whatever the resolved config reads as.
+ */
+async function loadIslandsConfig(root: string): Promise<{
+  readonly sharedChunks?: boolean | undefined;
+  readonly vendorSolid?: boolean | undefined;
+  readonly routed: readonly string[];
+}> {
   const config = await loadAppConfig(root);
-  return { ...config?.islands, routed: config?.navigation.client ?? [] };
+  const islands: Partial<IslandsConfig> = config?.islands ?? {};
+  return {
+    sharedChunks: islands.sharedChunks,
+    vendorSolid: islands.vendorSolidAuto === true ? undefined : islands.vendorSolid,
+    routed: config?.navigation.client ?? [],
+  };
 }
 
 /**
