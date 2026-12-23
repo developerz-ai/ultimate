@@ -107,3 +107,9 @@ export const CLIENT_NAVIGATION_LOCATION_HEADER = 'x-ultimate-location';
  * person typed for that form. A success carries none: its form starts empty.
  */
 export const CLIENT_NAVIGATION_REFUSED_HEADER = 'x-ultimate-refused';
+
+/**
+ * The query parameter `@ultimat3/action` puts on a native answer's redirect: the submission's id.
+ * Said here because the router reads past it: the page after an answer is the page before it.
+ */
+export const ACTION_ANSWER_PARAM = 'x_answer';

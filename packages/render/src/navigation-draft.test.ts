@@ -2,7 +2,7 @@
 // back, and what is never kept at all. Real controls and real page loads are
 // `packages/cli/e2e/client-navigation-submit.e2e.test.ts`'s.
 import { describe, expect, test } from 'bun:test';
-import { ACTION_ANSWER_PARAM } from '../../action/src/action-answer';
+import { ACTION_ANSWER_PARAM } from '@ultimat3/core/page';
 import { type FakeElement, type FakeForm, h } from './navigation-dom-fixture';
 import {
   AT,

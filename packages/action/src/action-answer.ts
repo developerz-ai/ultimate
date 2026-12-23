@@ -3,6 +3,7 @@
 // submission id, so concurrent tabs read their own answers. Both halves share one wire shape here.
 
 import { isJsonObject, isRedactedKey, readCookies } from '@ultimat3/core';
+import { ACTION_ANSWER_PARAM } from '@ultimat3/core/page';
 import {
   deleteCookie,
   hasRequest,
@@ -21,9 +22,6 @@ import { actionName } from './invoke';
  * answer through `useActionAnswer`, never by name.
  */
 export const ACTION_ANSWER_COOKIE = 'x_action_answer';
-
-/** The query parameter a native answer's redirect carries: the submission's id. */
-export const ACTION_ANSWER_PARAM = 'x_answer';
 
 /**
  * The shape of a submission id: 12 base64url characters. Minted from 72 random bits, so a page

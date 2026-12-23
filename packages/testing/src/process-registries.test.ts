@@ -55,6 +55,7 @@ const LEDGER: Readonly<Record<string, Row>> = {
   'packages/core/src/registrar.ts': { boot: 'one registrar per primitive kind, framework-wide' },
   'packages/core/src/service.ts': { rerun: true },
   'packages/entity/src/driver-registry.ts': { restored: 'driver-store-boundary.ts' },
+  'packages/entity/src/memory-parity.ts': { open: 'no restore for divergences already said' },
   'packages/entity/src/registry.ts': { rerun: true },
   'packages/flags/src/registry.ts': { open: 'no restore for flags' },
   'packages/i18n/src/context.ts': { restored: 'registry-snapshot.ts' },

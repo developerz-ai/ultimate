@@ -68,6 +68,7 @@ export { isJsonObject } from './json-object';
 export type { OutboxDrainMessage } from './outbox-drain';
 export { OUTBOX_DRAIN_MESSAGE } from './outbox-drain';
 export {
+  ACTION_ANSWER_PARAM,
   APP_UPDATE_MESSAGE,
   CLIENT_BUILD_META,
   CLIENT_NAVIGATION_HEADER,

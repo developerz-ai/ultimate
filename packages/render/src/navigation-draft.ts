@@ -13,7 +13,7 @@
  * marked `autocomplete="off"`, field or form — the browser's own rule for what it restores on Back.
  */
 
-import { CLIENT_SCOPE_META } from '@ultimat3/core/page';
+import { ACTION_ANSWER_PARAM, CLIENT_SCOPE_META } from '@ultimat3/core/page';
 import {
   controls,
   fillable,
@@ -75,7 +75,7 @@ export function drafts(win: Window): Drafts {
   /** Without the fragment, and without the id every answer adds (`@ultimat3/action`'s). */
   const bare = (url: string, base = win.location.href): string => {
     const at = new URL(url, base);
-    at.searchParams.delete('x_answer');
+    at.searchParams.delete(ACTION_ANSWER_PARAM);
     at.hash = '';
     return at.href;
   };
