@@ -213,13 +213,15 @@ jobs:
         if: steps.tag.outputs.created == 'true'
         env:
           NOTES: ${{ needs.prepare.outputs.notes }}
+          # Said either way: GitHub's default marks the newest Release latest, a 32.x patch too.
+          LATEST: ${{ github.event.workflow_run.head_branch == 'main' }}
         run: |
           set -euo pipefail
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
-          gh release create "v${VERSION}" --verify-tag --title "v${VERSION}" \
+          gh release create "v${VERSION}" --verify-tag --title "v${VERSION}" --latest="${LATEST}" \
             --notes-file "$RUNNER_TEMP/notes.md" || {
             # A re-run would find the tag and stop, so the rest of the cut is named here.
-            echo "::error::v${VERSION} is tagged but has no Release. Finish by hand: bun run scripts/release-notes.ts --version ${VERSION} --json | jq -r .data.notes > notes.md && gh release create v${VERSION} --verify-tag --title v${VERSION} --notes-file notes.md && gh workflow run release.yml --ref v${VERSION} -f version=${VERSION}"
+            echo "::error::v${VERSION} is tagged but has no Release. Finish by hand: bun run scripts/release-notes.ts --version ${VERSION} --json | jq -r .data.notes > notes.md && gh release create v${VERSION} --verify-tag --title v${VERSION} --latest=${LATEST} --notes-file notes.md && gh workflow run release.yml --ref v${VERSION} -f version=${VERSION}"
             exit 1
           }
 
@@ -255,3 +257,20 @@ jobs:
           else
             echo "::notice::no open ask titled exactly '${TITLE}' — open one with: bun run scripts/release-due.ts --json"
           fi
+
+      # A major's first release starts the previous line's six-month lane (SECURITY.md). npm's OIDC
+      # identity publishes and moves no dist-tag, so a person with npm 2FA cuts it: asked for here,
+      # because after 33.0.0 nothing said so and 32.x had no lane. Never red: the release is out.
+      - name: ask for the superseded major's maintenance lane
+        if: steps.tag.outputs.created == 'true' && endsWith(needs.prepare.outputs.version, '.0.0')
+        env:
+          # Text for the issue. This job runs no repository code.
+          CUT: NPM_CONFIG_OTP=<code> bun run scripts/release-maint.ts --json --major
+        run: |
+          set -euo pipefail
+          prev=$(( ${VERSION%%.*} - 1 ))
+          fix="${CUT} ${prev}"
+          gh issue create --title "Maintenance lane: ${prev}.x" \
+            --body "v${VERSION} superseded ${prev}.x, which SECURITY.md promises six months of security patches from release/${prev}.x under maint-${prev}. Cut it: \`${fix}\`. Runbook: docs/ops/maintainer-runbooks/superseded-major-lane.md" || {
+            echo "::warning::no lane issue was filed for ${prev}.x: run ${fix}"
+          }
