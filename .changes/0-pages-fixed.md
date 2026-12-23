@@ -8,3 +8,4 @@
 - `@ultimat3/http`: a signed-out visitor who posts a form comes back after signing in to the page the form was on, not to the form's own URL.
 - `@ultimat3/http`: a browser navigation whose `Accept` names no type gets the page, not a problem document.
 - `@ultimat3/render`: CSS modules rename correctly around quoted `url()`, `@scope`, escapes and `:global()` lists.
+- `@ultimat3/render`: a click made the moment a modal closes opens the next one. The browser's `hashchange`, a task after its `popstate`, closed the new frame and dropped the click.

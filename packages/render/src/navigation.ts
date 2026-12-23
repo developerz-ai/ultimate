@@ -419,9 +419,11 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
    * hash address, so a stale one degrades), kept, or dismissed. On start, on Back/Forward, on a
    * typed hash, and after every page swap — a Back onto a modal's entry swaps its page first.
    */
-  function reconcile(): void {
+  function reconcile(late?: Event): void {
     // Until that Back lands, the hash still names the modal just left: it would be opened again.
-    if (backing) return;
+    // `hashchange` (`late`) trails the `popstate` that already came here, by a task a click fits in:
+    // what is on its way since is newer, and closing its frame lost that click for good.
+    if (backing || (late !== undefined && inflight !== undefined)) return;
     const at = win.location.href;
     if (withoutFragment(at) !== rendered) return;
     const wanted = modalAddress(new URL(at).hash, at);

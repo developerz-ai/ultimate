@@ -39,7 +39,7 @@ export function interceptNavigation(
   prefetch: (url: string) => void,
   /** A Back/Forward landed: the router's own Back is no longer traversing. */
   popped: () => void,
-  reconcile: () => void,
+  reconcile: (late?: Event) => void,
   /** A form's POST is leaving: what was typed into it is kept (`navigation-draft.ts`). */
   keep: (form: HTMLFormElement, url: string) => void,
   /** The tab was handed to the browser, which is loading a document over the page on screen. */
