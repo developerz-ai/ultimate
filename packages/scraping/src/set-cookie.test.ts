@@ -108,7 +108,7 @@ describe('unit · the header a jar earns', () => {
 });
 
 test('unit · the fake browser keeps a jar the way a real one does', async () => {
-  const browser = fakeCdpBrowser({ url: 'https://shop.test/', html: '', pages: {} });
+  const browser = fakeCdpBrowser({ url: 'https://shop.test/', html: '' });
   const base = { domain: 'shop.test', path: '/', httpOnly: false, secure: false };
   await browser.setCookie({ name: 'a', value: '1', ...base }, { name: 'b', value: '1', ...base });
   await browser.setCookie({ name: 'a', value: '2', ...base });

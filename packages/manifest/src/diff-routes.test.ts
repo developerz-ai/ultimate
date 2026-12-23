@@ -169,7 +169,7 @@ describe('route access', () => {
       },
     ]);
     expect(diff.hasBreaking).toBe(false);
-    expect(accessOf(gated, open)).toEqual([...diff.exposed]);
+    expect(accessOf(gated, open)).toEqual([...(diff.exposed ?? [])]);
     expect(accessOf(gated, { ...open, cache: 'no-store' })[0]?.detail).toBe(
       'gate removed org:read -> public; everyone is served',
     );

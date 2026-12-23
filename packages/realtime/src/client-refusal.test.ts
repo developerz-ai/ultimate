@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Clock } from '@ultimat3/core';
 import { LiveClient } from './client';
 import type { ClientSocket } from './client-contract';
-import { cursorsChannel } from './client-harness-fixture';
+import { cursorsChannel, harness } from './client-harness-fixture';
 import { makeCursor } from './cursor';
 import { SocketEngine } from './socket-engine';
 import { openHost } from './socket-host';
@@ -31,11 +31,7 @@ function virtualTime() {
       if (index >= 0) due.splice(index, 1);
     };
   };
-  const clock: Clock = {
-    now: () => new Date(now),
-    monotonic: () => now,
-    sleep: () => Promise.resolve(),
-  };
+  const clock: Clock = { now: () => new Date(now), monotonic: () => now };
   const to = (ms: number): void => {
     for (;;) {
       const [next] = due.sort((a, b) => a.at - b.at || a.order - b.order);
@@ -49,9 +45,13 @@ function virtualTime() {
   return { schedule, clock, to, now: () => now };
 }
 
-/** A node 20 ms away: it refuses as `refusedAtOpen` does, and admits as `sync-frames.ts` does. */
+/**
+ * A node 20 ms away: it refuses as `refusedAtOpen` does, 5 ms after the open, and admits as
+ * `sync-frames.ts` does. `drop()` ends the connection it holds, as a restart or an expiry would.
+ */
 function node(time: ReturnType<typeof virtualTime>, valid: (now: number) => boolean) {
   const dials: number[] = [];
+  let drop = (): void => undefined;
   const dial = (): ClientSocket => {
     dials.push(time.now());
     let open = (): void => undefined;
@@ -66,10 +66,17 @@ function node(time: ReturnType<typeof virtualTime>, valid: (now: number) => bool
       open();
       if (valid(time.now())) return;
       const error = { code: 'X_SOCKET_UNAUTHENTICATED', cause: 'nobody', fix: 'authenticate()' };
-      say({ type: 'ack', v: V, ref: 'socket', lsn: null, error });
+      time.schedule(() => {
+        say({ type: 'ack', v: V, ref: 'socket', lsn: null, error });
+        end();
+      }, 5);
+    }, 20);
+    const end = (): void => {
+      if (!live) return;
       live = false;
       closed(1008);
-    }, 20);
+    };
+    drop = end;
     return {
       send: (data) => {
         const frame = decode(data);
@@ -101,7 +108,7 @@ function node(time: ReturnType<typeof virtualTime>, valid: (now: number) => bool
       },
     };
   };
-  return { dial, dials };
+  return { dial, dials, drop: () => drop() };
 }
 
 type Path = 'its own socket' | 'the shared engine';
@@ -109,7 +116,7 @@ const PATHS: readonly Path[] = ['its own socket', 'the shared engine'];
 
 function page(path: Path, valid: (now: number) => boolean, rng: () => number = () => 0.5) {
   const time = virtualTime();
-  const { dial, dials } = node(time, valid);
+  const { dial, dials, drop } = node(time, valid);
   const said: unknown[] = [];
   const connected: boolean[] = [];
   let connect = dial;
@@ -139,7 +146,7 @@ function page(path: Path, valid: (now: number) => boolean, rng: () => number = (
   const feed = client.subscribeLive({ name: 'feed' }, null);
   const room = client.holdChannel(cursorsChannel, { orgId: 'o1' });
   client.connect();
-  return { client, feed, room, said, dials, connected, time };
+  return { client, feed, room, said, dials, connected, time, drop };
 }
 
 /** A tab's end of the port, each message a task of its own, as a `MessagePort` posts them. */
@@ -189,9 +196,9 @@ for (const path of PATHS) {
       );
       time.to(60_000);
       const waits = dials.slice(1).map((at, index) => at - (dials[index] ?? 0));
-      // The curve's own 500, 1000, 2000, 4000, and the 20 ms the node takes to answer each.
-      expect(waits.slice(0, 5)).toEqual([520, 1_020, 2_020, 4_020, 4_020]);
-      expect(Math.min(...waits.slice(3))).toBe(4_020);
+      // The curve's own 500, 1000, 2000, 4000, and the 25 ms the node takes to answer each.
+      expect(waits.slice(0, 5)).toEqual([525, 1_025, 2_025, 4_025, 4_025]);
+      expect(Math.min(...waits.slice(3))).toBe(4_025);
     });
 
     test('refused for half a minute, every read and channel is `failed` with the code, said once', () => {
@@ -216,6 +223,42 @@ for (const path of PATHS) {
       expect(dials.length - asked).toBeLessThanOrEqual(2);
       expect([client.connected, feed.state(), room.state()]).toEqual([true, 'live', 'live']);
       expect([feed.error(), room.error()]).toEqual([undefined, undefined]);
+    });
+
+    test('a live page whose session ends is no different, and is told again the next time', () => {
+      let session = true;
+      const { client, feed, dials, said, connected, time, drop } = page(path, () => session);
+      time.to(10_000);
+      expect(client.connected).toBe(true);
+      for (const round of [1, 2]) {
+        session = false;
+        const [asked, moves, began] = [dials.length, connected.length, time.now()];
+        drop();
+        time.to(began + 60_000);
+        expect([feed.state(), said.length]).toEqual(['failed', round]);
+        // Down, and once more up and down for the first dial that was refused.
+        expect([dials.length - asked < 25, connected.length - moves]).toEqual([true, 3]);
+        session = true;
+        time.to(began + 70_000);
+        expect(client.connected).toBe(true);
+        expect(client.subscribeLive({ name: 'feed' }, { round }).state()).toBe('loading');
+        time.to(began + 71_000);
+        expect(feed.state()).toBe('live');
+      }
+    });
+
+    test('once let in the curve starts over: a drop after it is dialled at the base wait', () => {
+      const { client, dials, time, drop } = page(
+        path,
+        (now) => now >= 20_000,
+        () => 1,
+      );
+      time.to(40_000);
+      expect(client.connected).toBe(true);
+      const asked = dials.length;
+      drop();
+      time.to(41_000);
+      expect(dials.slice(asked)).toEqual([40_500]);
     });
 
     test('opened after the refusal, a read and a channel read as the others do, and heal with them', () => {
@@ -246,6 +289,24 @@ for (const path of PATHS) {
     });
   });
 }
+
+test('after a refusal an open socket is asked for nothing, a beat included, before the node speaks', () => {
+  const { client, timers, sockets } = harness({ heartbeatMs: 1_000 });
+  client.connect();
+  sockets[0]?.open();
+  const error = { code: 'X_SOCKET_UNAUTHENTICATED', cause: 'nobody', fix: 'authenticate()' };
+  sockets[0]?.deliver({ type: 'ack', v: V, ref: 'socket', lsn: null, error });
+  sockets[0]?.disconnect(1008);
+  client.holdChannel(cursorsChannel, { orgId: 'o1' });
+  timers.fire();
+  const [, socket] = sockets;
+  const sent = () => socket?.frames().map((frame) => frame.type);
+  socket?.open();
+  timers.fire();
+  expect([client.connected, sent()]).toEqual([false, ['hello', 'hello']]);
+  socket?.deliver({ type: 'hello', v: V, buildId: 'build-1', sessionId: 's', actorId: null });
+  expect([client.connected, sent()]).toEqual([true, ['hello', 'hello', 'subscribe']]);
+});
 
 test('a retry and a return to the tab each dial now, not at the end of the wait', () => {
   const { client, feed, dials, time } = page('its own socket', () => false);
