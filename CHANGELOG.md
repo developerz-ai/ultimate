@@ -15,7 +15,7 @@ Semver applies from 1.0.0. A breaking change to a documented API needs a major â
 
 ### Security
 
-- `@ultimat3/ui`: `<Markdown>` parses headings, list items, fences, table delimiters and bare addresses in one pass, and one body can add at most 16,384 empty cells filling short table rows. The YAML and HTML highlighters read a long run once. A crafted body of tens of kilobytes could hold the process for seconds.
+- `@ultimat3/ui`: `<Markdown>` parses headings, list items, fences, table delimiters and bare addresses in one pass, and one body can add at most 16,384 empty cells filling short table rows. The YAML and HTML highlighters read a long run once. A crafted body of tens of kilobytes could hold the process for seconds. Images nested thousands deep in one another (`![![â€¦`) no longer overflow the stack and break the page that shows the text: past the nesting cap the inner markup is the alt text.
 - `@ultimat3/core`: `probeImage` reads an SVG's `width` and `height` in one pass. A 60 KB file could hold the process for seconds.
 - `@ultimat3/http`: a response that sets a cookie is `private`, whatever its route declared. An anonymous request that started a session was offered to shared caches with its cookie. Like every private response, it is sent uncompressed.
 - `@ultimat3/http`: a `cache-control` a handler writes on the request context is reviewed like one it writes on its response, and directives addressed to a CDN (`CDN-Cache-Control`, `Surrogate-Control`) are dropped from an answer that is private.
