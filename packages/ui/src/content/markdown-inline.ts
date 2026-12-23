@@ -203,11 +203,16 @@ const BARE = /(?:https?:\/\/|www\.)[^\s<]{1,2048}/y;
 function trimBare(url: string): string {
   let end = url.length;
   while (end > 0 && /[.,:;!?"'*_~]/.test(url[end - 1] ?? '')) end -= 1;
-  let out = url.slice(0, end);
-  while (out.endsWith(')') && (out.match(/\)/g)?.length ?? 0) > (out.match(/\(/g)?.length ?? 0)) {
-    out = out.slice(0, -1);
+  let unbalanced = 0;
+  for (let i = 0; i < end; i += 1) {
+    if (url[i] === ')') unbalanced += 1;
+    else if (url[i] === '(') unbalanced -= 1;
   }
-  return out;
+  while (unbalanced > 0 && url[end - 1] === ')') {
+    end -= 1;
+    unbalanced -= 1;
+  }
+  return url.slice(0, end);
 }
 
 export const plainText = (nodes: readonly MarkdownInline[]): string =>

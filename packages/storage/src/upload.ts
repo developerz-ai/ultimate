@@ -208,6 +208,9 @@ const decodeCharacterReferences = (text: string): string =>
   });
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const DOCTYPE = /<!doctype/i;
+/** A named reference that is not one of XML's own five. Bounded: no DTD names one this long. */
+const NAMED_REFERENCE = /&(?!(?:amp|lt|gt|quot|apos);|#)[^;\s&<]{1,64};/;
 /** XHTML elements and XSLT output are pages; a DTD's entities can assemble either out of parts. */
 const PAGE_MARKERS = [
   'http://www.w3.org/1999/xhtml',
@@ -226,6 +229,9 @@ const PAGE_MARKERS = [
  * A data document — a namespace of its own, no DTD, no stylesheet — stays plain text.
  */
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
+  // A DOCTYPE naming a DTD the browser ships (XHTML's) defines entities, so `&colon;` is `:` with no
+  // `<!ENTITY>` in sight, and the namespace it spells is one the scan below cannot see.
+  if (NAMED_REFERENCE.test(text) && DOCTYPE.test(text)) return 'text/html';
   const scanned = decodeCharacterReferences(text).toLowerCase();
   if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
   return scanned.includes(SVG_NAMESPACE) ? 'image/svg+xml' : undefined;

@@ -4,7 +4,7 @@
  * resolver whose answer cannot be written into an attribute.
  */
 
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
 import { DEFAULT_REPLAY_EVENTS } from './hydrate';
 import type { IslandSpec } from './island';
@@ -39,9 +39,8 @@ const thrownBy = (run: () => unknown): UltimateError => {
 
 // `island()` pushes onto a module-global list that only `defineRoute` drains, so a file that
 // declares one and never defines a route would hand it to whatever runs next.
-beforeEach(() => {
-  clearDeclaredIslands();
-});
+beforeEach(clearDeclaredIslands);
+afterEach(clearDeclaredIslands);
 
 describe('islandCollector · record', () => {
   test('numbers the instances per module, so two of one island get two ids and one entry', () => {

@@ -71,6 +71,30 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
     expect(upload(body)).toBe('X_STORAGE_TYPE_REJECTED');
   });
 
+  // What the browser reads is not what the text shows: a document type naming a DTD the browser ships
+  // defines entities with no `<!ENTITY>` in sight. Chrome ran the script in each.
+  const XHTML_DTD = '<!DOCTYPE d PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "x">';
+  test.each([
+    [
+      'the SVG namespace',
+      `${XHTML_DTD}<d><script xmlns="http&colon;//www.w3.org/2000/svg">alert(1)</script></d>`,
+    ],
+    [
+      'the XHTML namespace',
+      `${XHTML_DTD}<d><script xmlns="http&colon;//www.w3.org/1999/xhtml">alert(1)</script></d>`,
+    ],
+  ])('an entity of a DTD the browser ships cannot hide %s', (_label, body) => {
+    expect(sniffContentType(bytesOf(body))).toBe('text/html');
+    expect(upload(body)).toBe('X_STORAGE_TYPE_REJECTED');
+  });
+
+  test('a document type with only its own five entities is still data', () => {
+    const body =
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist><string>a &amp; b &#38; c</string></plist>';
+    expect(sniffContentType(bytesOf(body))).toBe('text/plain');
+    expect(upload(body)).toBe('no-error-thrown');
+  });
+
   // Zero padding is legal in an XML character reference and a browser decodes it, so a scan that
   // capped the digit count read `&#x000000003a;` as text while the parser read `:`.
   test.each([
