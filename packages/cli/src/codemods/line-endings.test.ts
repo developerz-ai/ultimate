@@ -27,6 +27,41 @@ describe('unit · codemod line endings', () => {
     }
   });
 
+  // Biome's own default is a tab, and every JSON writer here prints two spaces: one key added to
+  // x.verify.json re-indented all of it, and the app's lint was red on the file.
+  test.each([
+    ['a tab', '\t'],
+    ['four spaces', '    '],
+  ])(
+    'a JSON file indented by %s is read in two spaces and written back in its own',
+    async (_, unit) => {
+      const held = `${JSON.stringify({ a: { b: ['x'] }, c: '  y' }, null, unit)}\n`;
+      const app = memoryCodemodApp({
+        'x.json': held.replaceAll('\n', '\r\n'),
+        'a.md': `${unit}a\n`,
+      });
+      for (const view of [lineEndingView(app), lineEndingView(lineEndingView(app))]) {
+        const read = (await view.read('x.json')) ?? '';
+        expect(read).toBe(`${JSON.stringify(JSON.parse(held), null, 2)}\n`);
+        await view.write('x.json', read);
+        expect(app.files['x.json']).toBe(held.replaceAll('\n', '\r\n'));
+        const more = { ...JSON.parse(read), d: { e: 1 } };
+        const written = `${JSON.stringify(more, null, unit)}\n`.replaceAll('\n', '\r\n');
+        expect(await view.stored?.('x.json', `${JSON.stringify(more, null, 2)}\n`)).toBe(written);
+        // Only JSON: a leading space elsewhere may be the text itself.
+        expect(await view.read('a.md')).toBe(`${unit}a\n`);
+      }
+    },
+  );
+
+  test('a JSON file of mixed indentation is read as it stands: no byte could be put back', async () => {
+    const mixed = '{\n\t"a": {\n    "b": 1\n\t}\n}\n';
+    const app = memoryCodemodApp({ 'x.json': mixed });
+    expect(await lineEndingView(app).read('x.json')).toBe(mixed);
+    await lineEndingView(app).write('x.json', mixed.replace('1', '2'));
+    expect(app.files['x.json']).toBe(mixed.replace('1', '2'));
+  });
+
   // The gate reads the file's bytes: 200 CRLF lines are 200 bytes the LF text does not show.
   test('a brief that only fits its budget as LF is refused the row on a CRLF checkout', async () => {
     const table = '| One way | generators, not hand-rolled files: `x` | review |\n';

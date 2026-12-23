@@ -1,12 +1,16 @@
 // One app per codemod that the codemod changes: what `every-codemod.test.ts` runs the whole list
 // over. Each is the smallest text its codemod rewrites, or a template with that codemod's own edits
-// run backwards. A codemod with no row fails that test by name.
+// run backwards. A codemod with no row fails that test by name. `APP_SHAPES` is how else an app may
+// have written the same text, so a codemod added here is held to those too, with nothing to write.
 
 import type { Runner } from '../exec';
 import { SHIPPED_GUARD_CONFIG } from '../guards-built-in';
 import { CI_WORKFLOW_PATH } from '../templates/github/ci.yml';
 import { DEPENDABOT_PATH } from '../templates/github/dependabot.yml';
+import type { GeneratedFile } from '../templates/naming';
 import { names } from '../templates/naming';
+import { authFiles } from '../templates/scaffold-auth';
+import { claudeFiles } from '../templates/scaffold-claude';
 import { shippedGuardSource } from '../templates/scaffold-guards';
 import { DEPLOY_ALERTS } from '../templates/scaffold-helm-alert-deploy';
 import { helmMonitoringFiles } from '../templates/scaffold-helm-alerts';
@@ -21,10 +25,18 @@ import { composeDevName, DEV_COMPOSE_PATH } from './compose-dev-name';
 import { FROZEN_DEV_COMPOSE_SHOP } from './compose-dev-name-frozen-fixture';
 import { DOCS_ENV_GUARD_EDITS } from './docs-env-guard';
 import { MANY_AGENTS_ROW } from './docs-many-agents';
+import {
+  type AstNode,
+  applyEdits,
+  child,
+  children,
+  parseSource,
+  walk,
+} from './filtered-write-chain-ast';
 import { FORMAT_HOOK_EDITS } from './format-edited-hook';
 import { RULES_FILE } from './helm-alerts-deploy';
 import { MIGRATE_JOB_31_28_LINES } from './migrate-job-stock';
-import { before314 } from './scaffold-prose-fixture';
+import { before314, undo } from './scaffold-prose-fixture';
 
 type Files = Readonly<Record<string, string>>;
 
@@ -33,6 +45,10 @@ const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 /** What a list of snippet edits was made from, a blank line between two so none touch. */
 const older = (edits: readonly { readonly from: string }[]): string =>
   `${edits.map((edit) => edit.from).join('\n\n')}\n`;
+
+/** One file of a template, as `x new` writes it now. */
+const today = (files: readonly GeneratedFile[], path: string): string =>
+  String(files.find((file) => file.path === path)?.contents);
 
 const FLOOR = 'x.verify.json';
 const BRIEF = 'CLAUDE.md';
@@ -122,15 +138,16 @@ const OWN: Readonly<Record<string, () => Files>> = {
     Object.fromEntries(
       Object.entries(AUTHENTICATOR_EDITS.scaffold).map(([path, edits]) => [
         path,
-        `// sessionAuthenticator\n${older(edits)}`,
+        undo(today(authFiles(names('shop')), path), edits),
       ]),
     ),
   'test-ports': oldTestEnv,
   'test-suites': () => ({ 'packages/db/src/index.ts': 'export {};\n', ...SITE }),
   'verify-floor-skips': () => ({ [FLOOR]: json({ steps: ['typecheck'] }), ...SITE }),
-  'format-edited-hook': () => ({
-    '.claude/settings.json': older(FORMAT_HOOK_EDITS['.claude/settings.json']),
-  }),
+  'format-edited-hook': () => {
+    const path = '.claude/settings.json';
+    return { [path]: undo(today(claudeFiles(names('shop')), path), FORMAT_HOOK_EDITS[path]) };
+  },
   'repro-gitignore': () => ({ '.gitignore': 'node_modules/\n.x/\n' }),
   'solid-floor': () => ({ 'package.json': json({ dependencies: { 'solid-js': '1.9.9' } }) }),
   'vendored-guards': () => ({
@@ -178,7 +195,9 @@ const OWN: Readonly<Record<string, () => Files>> = {
       '# The gate for shop: one job per part.\non:\n  push:\n  pull_request:\n',
       'concurrency:\n  group: ci-$',
       "{{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.sha || github.ref }}\n",
+      'jobs:\n  verify:\n',
       "    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository\n",
+      '    steps:\n',
       '      - run: bun run verify merge "$RUNNER_TEMP"/parts/*.json\n',
     ].join(''),
   }),
@@ -262,8 +281,12 @@ const OWN: Readonly<Record<string, () => Files>> = {
     ].join('\n')}\n}\n`,
   }),
   'solid-2-imports': () => ({
-    [PAGE]:
-      "import type { Component, JSX } from 'solid-js';\nimport { render } from 'solid-js/web';\n",
+    [PAGE]: lines(
+      "import type { Component, JSX } from 'solid-js';",
+      "import { render } from 'solid-js/web';",
+      '',
+      'export const mount = (View: Component, el: HTMLElement): JSX.Element => render(View, el);',
+    ),
   }),
   'solid-2-offline-e2e': () => ({ [WRITE_E2E]: offlineSuite() }),
   'solid-2-pins': () => ({ 'package.json': json({ dependencies: { 'solid-js': '1.9.18' } }) }),
@@ -351,3 +374,71 @@ const noDocker: Runner = async (command) => ({
 /** The codemod as the list holds it, off the machine's own docker. */
 export const offline = (codemod: Codemod): Codemod =>
   codemod.id === 'compose-dev-name' ? composeDevName(noDocker) : codemod;
+
+/** Moved, not rewritten: the new path is the old file, so it keeps the old file's form. */
+export const MOVED: Readonly<Record<string, readonly string[]>> = {
+  'agent-kit': ['.claude/commands/app-verify.md', '.claude/agents/app-web.md'],
+  'vendored-guards': ['guards/app-raw-fetch.ts'],
+  'testing-kits-out-of-app': ['apps/web/testing/board/board.fixture.ts'],
+};
+
+/** One TypeScript file written another way, as one text or as several that each move one thing. */
+type Rewrite = (source: string, program: AstNode) => readonly string[];
+
+/** A module's own statements in a function's body; what only stands at the top level stays there. */
+const inFunction: Rewrite = (source, program) => {
+  const top: string[] = [];
+  const body: string[] = [];
+  let from = 0;
+  for (const one of children(program, 'body')) {
+    const exported = one.type === 'ExportNamedDeclaration' ? child(one, 'declaration') : undefined;
+    // From the last statement's end: a comment above this one is part of its shape.
+    const above = source.slice(from, one.start);
+    if (/^(?:Import|Export)/.test(one.type) && exported === undefined) {
+      top.push(above + source.slice(one.start, one.end));
+    } else body.push(above + source.slice((exported ?? one).start, one.end));
+    from = one.end;
+  }
+  if (body.length === 0) return [];
+  return [
+    `${top.join('')}\n\nasync function shaped() {\n${body.join('')}${source.slice(from)}\n}\nawait shaped();\n`,
+  ];
+};
+
+/** One text per statement, that one alone behind a condition: `if (!skip) go();`. */
+const behindCondition: Rewrite = (source, program) => {
+  const texts: string[] = [];
+  walk(program, ({ node: { type, start } }) => {
+    if (type !== 'ExpressionStatement' && type !== 'ReturnStatement') return;
+    texts.push(applyEdits(source, [{ start, end: start, text: 'if (!skip) ' }]));
+  });
+  return texts;
+};
+
+export interface AppShape {
+  /** What of the app's `biome.json` differs from the one `x new` writes. */
+  readonly biome?: Readonly<Record<string, unknown>>;
+  readonly rewrite?: Rewrite;
+}
+
+/** How an app may hold the text a codemod edits, each of which Biome accepts as it stands. */
+export const APP_SHAPES: Readonly<Record<string, AppShape>> = {
+  'as x new writes it': {},
+  'in a function': { rewrite: inFunction },
+  'behind a condition': { rewrite: behindCondition },
+  'with tabs': { biome: { formatter: { indentStyle: 'tab' } } },
+  'with double quotes': { biome: { javascript: { formatter: { quoteStyle: 'double' } } } },
+  'with CRLF': { biome: { formatter: { lineEnding: 'crlf' } } },
+};
+
+/** `source` in `shape`, before Biome has laid it out; none when the shape has nothing to move. */
+export async function shaped(
+  shape: AppShape,
+  path: string,
+  source: string,
+): Promise<readonly string[]> {
+  if (shape.rewrite === undefined) return [source];
+  if (!/\.tsx?$/.test(path)) return [];
+  const program = child(await parseSource(source, path), 'program');
+  return program === undefined ? [] : shape.rewrite(source, program);
+}

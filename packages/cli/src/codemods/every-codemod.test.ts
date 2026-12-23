@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { type Codemod, memoryCodemodApp } from './codemod';
 import { runCodemods } from './engine';
-import { appFor, offline } from './every-codemod-fixture';
+import { appFor, MOVED, offline } from './every-codemod-fixture';
 import { CODEMODS } from './index';
 
 const windows = (text: string): string => `\uFEFF${text.replaceAll('\n', '\r\n')}`;
@@ -26,13 +26,6 @@ async function hop(codemod: Codemod, files: Readonly<Record<string, string>>) {
   const after = { ...app.files };
   return { changed, after, again: await run() };
 }
-
-/** Moved, not rewritten: the new path is the old file, so it keeps the old file's form. */
-const MOVED: Readonly<Record<string, readonly string[]>> = {
-  'agent-kit': ['.claude/commands/app-verify.md', '.claude/agents/app-web.md'],
-  'vendored-guards': ['guards/app-raw-fetch.ts'],
-  'testing-kits-out-of-app': ['apps/web/testing/board/board.fixture.ts'],
-};
 
 describe('unit · every codemod, on a Windows checkout', () => {
   test('each one has an app it changes', () => {
@@ -57,6 +50,14 @@ describe('unit · every codemod, on a Windows checkout', () => {
       expect(Object.keys(crlf.after).sort()).toEqual(Object.keys(lf.after).sort());
       const moved = MOVED[id] ?? [];
       expect(moved.filter((path) => crlf.after[path] === undefined)).toEqual([]);
+      // A Helm template is no YAML until it is rendered; every other workflow or values file is.
+      for (const path of lf.changed.filter((one) =>
+        /(?<!helm\/templates\/[^/]*)\.ya?ml$/.test(one),
+      )) {
+        expect(() => Bun.YAML.parse(files[path] ?? '')).not.toThrow();
+        expect(() => Bun.YAML.parse(lf.after[path] ?? '')).not.toThrow();
+        expect(() => Bun.YAML.parse(crlf.after[path] ?? '')).not.toThrow();
+      }
       for (const [path, text] of Object.entries(lf.after)) {
         // A file no checkout held before is written as the template spells it.
         const kept = path in files || moved.includes(path);

@@ -81,13 +81,13 @@ export const codemod: Codemod = {
           reason: `"strict": false recorded, once: ${unnamed.join(', ')} is in neither "steps" nor "skip", so strict would be red where those run nothing. Run x verify --json, give each its place, then set "strict": true`,
           diff: unifiedDiff(
             VERIFY_FLOOR_FILE,
-            renderFloor(next),
-            renderFloor(withStrict(next, true)),
+            await renderFloor(app, next),
+            await renderFloor(app, withStrict(next, true)),
           ),
         });
       }
     }
-    const text = renderFloor(next);
+    const text = await renderFloor(app, next);
     if (text === source) return { changed: [], skipped };
     await app.write(VERIFY_FLOOR_FILE, text);
     return { changed: [VERIFY_FLOOR_FILE], skipped };

@@ -3,8 +3,9 @@
 // Every migration is one `codemods/<id>.ts` exporting `const codemod: Codemod`; `index.ts` lists them.
 
 /**
- * The app a codemod sees. Paths are app-root relative, posix separators. The engine hands it LF text
- * and keeps each file's own line ending and BOM (`line-endings.ts`): a codemod handles neither.
+ * The app a codemod sees. Paths are app-root relative, posix separators. The engine hands it LF text,
+ * JSON in two spaces, and keeps each file's own line ending, BOM and JSON indentation
+ * (`line-endings.ts`): a codemod handles none of them.
  */
 export interface CodemodApp {
   readonly root: string;

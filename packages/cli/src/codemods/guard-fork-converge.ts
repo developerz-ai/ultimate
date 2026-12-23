@@ -16,6 +16,7 @@ import { VERIFY_FLOOR_FILE } from '../verify-floor';
 import { GUARD_BASELINE_FIELD } from '../verify-guard-baseline';
 import type { Codemod, CodemodApp, CodemodResult, CodemodSkip } from './codemod';
 import { readCache } from './codemod-read-cache';
+import { appLineWidth } from './filtered-write-chain-ast';
 import {
   classifyFork,
   type ForkExclusion,
@@ -24,6 +25,7 @@ import {
 import { guardScripts, scriptsReferencingGuard } from './guard-project-scripts';
 import { importersOf, shippedTest } from './guards-lift';
 import { guardAliases } from './guards-lift-imports';
+import { printJson } from './json-layout';
 
 /** The reason written for an exclusion the fork never explained: true, and visibly a placeholder. */
 export const carriedWhy = (name: string): string =>
@@ -66,7 +68,7 @@ async function moveBaseline(app: CodemodApp, names: readonly string[]): Promise<
   }
   await app.write(
     VERIFY_FLOOR_FILE,
-    `${JSON.stringify({ ...floor, [GUARD_BASELINE_FIELD]: moved }, null, 2)}\n`,
+    printJson({ ...floor, [GUARD_BASELINE_FIELD]: moved }, await appLineWidth(app)),
   );
   return true;
 }
@@ -211,14 +213,13 @@ export async function convergeForks(
   if (converged.length === 0) return { changed, skipped };
   await app.write(
     SHIPPED_GUARD_CONFIG,
-    `${JSON.stringify(
+    printJson(
       {
         [SHIPPED_SEVERITY_FIELD]: Object.fromEntries(severity),
         ...(allow.size === 0 ? {} : { [SHIPPED_ALLOW_FIELD]: Object.fromEntries(allow) }),
       },
-      null,
-      2,
-    )}\n`,
+      await appLineWidth(app),
+    ),
   );
   changed.push(SHIPPED_GUARD_CONFIG);
   if (await moveBaseline(app, converged)) changed.push(VERIFY_FLOOR_FILE);

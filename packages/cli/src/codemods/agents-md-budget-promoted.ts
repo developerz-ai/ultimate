@@ -6,6 +6,8 @@ import { AGENTS_MD_MAX_BYTES } from '@ultimat3/manifest';
 import { VERIFY_FLOOR_FILE } from '../verify-floor';
 import { AGENTS_MD_BUDGET_31_53 } from './agents-md-budget';
 import type { Codemod } from './codemod';
+import { appLineWidth } from './filtered-write-chain-ast';
+import { printJson } from './json-layout';
 
 /** The scaffold's budget as of 32.1.0, which this hop writes: frozen, as every hop's figure is. */
 export const AGENTS_MD_BUDGET_32_1 = 13_740;
@@ -46,7 +48,7 @@ export const codemod: Codemod = {
     }
     await app.write(
       VERIFY_FLOOR_FILE,
-      `${JSON.stringify({ ...floor, agentsMdMaxBytes: AGENTS_MD_BUDGET_32_1 }, null, 2)}\n`,
+      printJson({ ...floor, agentsMdMaxBytes: AGENTS_MD_BUDGET_32_1 }, await appLineWidth(app)),
     );
     return { changed: [VERIFY_FLOOR_FILE], skipped: [] };
   },

@@ -41,6 +41,65 @@ describe('unit · codemod ci-frozen-install', () => {
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 
+  // The declaration it writes is legal between statements and nowhere else: after `if (…)` the file
+  // no longer parsed, and in a function its lines landed at column 0, which the app's lint refuses.
+  test.each([
+    ['behind a condition', `if (!skip) ${FROZEN_SETUP_EDIT.from}`],
+    ['in a function', `async function main() {\n  ${FROZEN_SETUP_EDIT.from}}\nawait main();\n`],
+    ['after a condition on the line above', `if (!skip)\n  ${FROZEN_SETUP_EDIT.from}`],
+    ['twice', FROZEN_SETUP_EDIT.from.repeat(2)],
+    ['in the app’s own quotes', 'await bun("install");\n'],
+    ['without its semicolon', "await bun('install')\n"],
+    ['in a file that does not parse', `const = 1;\n${FROZEN_SETUP_EDIT.from}`],
+  ])('an install %s is left, with the lines to paste', async (_shape, source) => {
+    const app = memoryCodemodApp({ [SETUP]: source });
+    const { changed, skipped } = await codemod.run(app);
+    expect(changed).toEqual([]);
+    expect(app.files[SETUP]).toBe(source);
+    expect(skipped.map((one) => one.path)).toEqual([SETUP]);
+    // Both lines are legal where the reason puts them, whatever stands around the install.
+    const paste = FROZEN_SETUP_EDIT.to.trimEnd().split('\n').slice(-2);
+    for (const line of paste) expect(skipped[0]?.reason).toContain(line);
+  });
+
+  test.each([
+    ["await bun(...(process.env.CI ? ['install', '--frozen-lockfile'] : ['install']));\n"],
+    ["await bun('install', ...(process.env.CI ? ['--frozen-lockfile'] : []));\n"],
+    [
+      "const flags = process.env.CI ? ['--frozen-lockfile'] : [];\nawait bun('install', ...flags);\n",
+    ],
+    [
+      "if (process.env.CI) await bun('install', '--frozen-lockfile');\nelse await bun('install');\n",
+    ],
+    ["if (process.env.CI) await bun('ci');\nelse await bun('install');\n"],
+    ["await (Bun.env.CI ? $`bun install --frozen-lockfile` : bun('install'));\n"],
+    [FROZEN_SETUP_EDIT.to.replace('process.env.CI', "process.env['CI']")],
+  ])('an install frozen in the app’s own words is not touched or listed: %j', async (source) => {
+    const app = memoryCodemodApp({ [SETUP]: source });
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+    expect(app.files[SETUP]).toBe(source);
+  });
+
+  test('a comment that names the flag freezes nothing', async () => {
+    const note = '// --frozen-lockfile, one day\n';
+    const app = memoryCodemodApp({ [SETUP]: `${note}${FROZEN_SETUP_EDIT.from}` });
+    expect((await codemod.run(app)).changed).toEqual([SETUP]);
+    expect(app.files[SETUP]).toBe(`${note}${FROZEN_SETUP_EDIT.to}`);
+  });
+
+  test('an install named in a string alone is no install', async () => {
+    const doc = `const doc = \`\n${FROZEN_SETUP_EDIT.from}\`;\n`;
+    const app = memoryCodemodApp({ [SETUP]: doc });
+    expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
+    expect(app.files[SETUP]).toBe(doc);
+  });
+
+  test('a last line with no newline after it is edited, and gains none', async () => {
+    const app = memoryCodemodApp({ [SETUP]: FROZEN_SETUP_EDIT.from.trimEnd() });
+    expect((await codemod.run(app)).changed).toEqual([SETUP]);
+    expect(app.files[SETUP]).toBe(FROZEN_SETUP_EDIT.to.trimEnd());
+  });
+
   test('a setup of the app’s own is left alone, and one that binds onCi is told what to write', async () => {
     const mine = "await bun('install', '--frozen-lockfile');\n";
     const app = memoryCodemodApp({ [SETUP]: mine });
