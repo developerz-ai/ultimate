@@ -1,6 +1,7 @@
-// How much slower a reader gets as its input grows. CPU time of this thread, never the wall clock:
-// a runner that gives the core to another process charges it nothing here. Every verdict is a RATIO
-// between two sizes 16 apart, so a slow machine moves both sides and the answer stays.
+// How much slower a reader gets as its input grows. CPU time of this thread, not the wall clock (but
+// on Windows, `cpuClockOf`): a runner that gives the core to another process charges it nothing here.
+// Every verdict is a RATIO between two sizes 16 apart, so a slow machine moves both sides and the
+// answer stays.
 
 /** `n` characters or a little more, whole pumps only. */
 export type Build = (n: number) => string;
@@ -15,7 +16,7 @@ export type Run = (text: string) => unknown;
 /** The CPU this thread has used, in milliseconds. A seam, so a test can count steps instead. */
 export type CpuClock = () => number;
 
-export const threadCpu: CpuClock = () => {
+const kernelCpu: CpuClock = () => {
   // The kernel adds a running thread's time up at its tick, so on its own the next line answers in
   // steps of 1 to 4 ms. Asking for the whole process first makes it add this thread's up to now:
   // 0.04 ms of work read 0 or 1 without this line, and 0.040 to 0.061 with it.
@@ -23,6 +24,16 @@ export const threadCpu: CpuClock = () => {
   const { user, system } = process.threadCpuUsage();
   return (user + system) / 1000;
 };
+
+/**
+ * Windows adds a thread's time up at its tick too, and nothing here makes it do so sooner: 0.05 ms of
+ * work read 0 on CI. The elapsed clock stands in, and it also counts what other processes took: on a
+ * busy Windows machine a slow reader can be missed, so the verdict to trust is another platform's.
+ */
+export const cpuClockOf = (platform: string): CpuClock =>
+  platform === 'win32' ? () => performance.now() : kernelCpu;
+
+export const threadCpu: CpuClock = cpuClockOf(process.platform);
 
 /** Two sizes this far apart decide. */
 export const SPAN = 16;

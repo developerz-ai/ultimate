@@ -10,6 +10,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isStrictProof, testWarningsIn } from '@ultimat3/testing';
+import { plainBunOutput } from './bun-output';
 import type { ExecResult } from './exec';
 import { execOutput } from './exec';
 import { hasBunSummary } from './mcp-test-output';
@@ -116,7 +117,7 @@ export async function judgeFinished(input: {
   const skipped = new Set<string>();
   for (const [index, run] of input.processes.entries()) {
     if (!run.result.ok || run.files.length === 0) continue;
-    const output = execOutput(run.result);
+    const output = plainBunOutput(execOutput(run.result));
     if (!hasBunSummary(output) && !NONE_MATCHED.test(output)) {
       unproven.push(leftEarly(run, input.plan));
       unfinished.add(index);

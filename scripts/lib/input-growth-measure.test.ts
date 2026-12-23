@@ -2,7 +2,7 @@
 // step count, so each case is exact and the same on every machine.
 
 import { describe, expect, test } from 'bun:test';
-import { measureGrowth, type Shape, threadCpu } from './input-growth-measure';
+import { cpuClockOf, measureGrowth, type Shape, threadCpu } from './input-growth-measure';
 
 const STEPS_PER_MS = 100_000;
 const LIMIT = 1_048_576;
@@ -169,12 +169,20 @@ describe('how far it reads', () => {
   });
 });
 
-test('the real clock never reads work as nothing, though the kernel adds it up in milliseconds', () => {
-  const readings = Array.from({ length: 50 }, () => {
-    const from = threadCpu();
-    let sum = 0;
-    for (let at = 0; at < 50_000; at += 1) sum = (sum * 31 + at) | 0;
-    return sum === 1 ? 0 : threadCpu() - from;
-  });
-  expect(Math.min(...readings)).toBeGreaterThan(0);
-});
+// Each platform's clock where it runs, and the one Windows gets everywhere: its own counter moves
+// 15.6 ms at a time, so every reading of a short text was 0 there and no ratio could be taken.
+test.each([
+  ['this platform’s', threadCpu],
+  ['Windows’', cpuClockOf('win32')],
+])(
+  '%s real clock never reads work as nothing, though a kernel adds it up in ticks',
+  (_name, clock) => {
+    const readings = Array.from({ length: 50 }, () => {
+      const from = clock();
+      let sum = 0;
+      for (let at = 0; at < 50_000; at += 1) sum = (sum * 31 + at) | 0;
+      return sum === 1 ? 0 : clock() - from;
+    });
+    expect(Math.min(...readings)).toBeGreaterThan(0);
+  },
+);

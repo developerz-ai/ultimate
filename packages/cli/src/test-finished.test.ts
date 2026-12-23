@@ -41,10 +41,20 @@ async function app(suffix = '', files: Readonly<Record<string, string>> = {}): P
   return root;
 }
 
-/** Both readers: bun prints every file for a person, and for an agent only the red ones. */
+/** Whatever runs this file, each reader below is exactly who it says. */
+const NOBODY = {
+  CLAUDECODE: undefined,
+  AGENT: undefined,
+  REPL_ID: undefined,
+  GITHUB_ACTIONS: undefined,
+  FORCE_COLOR: undefined,
+};
+/** Bun prints every file for a person, only the red ones for an agent, and groups them on GitHub. */
 const READERS = [
-  ['a person', { CLAUDECODE: undefined, AGENT: undefined, REPL_ID: undefined }],
-  ['an agent', { CLAUDECODE: '1' }],
+  ['a person', NOBODY],
+  ['an agent', { ...NOBODY, CLAUDECODE: '1' }],
+  ['a GitHub Actions log', { ...NOBODY, GITHUB_ACTIONS: 'true' }],
+  ['a coloured GitHub Actions log', { ...NOBODY, GITHUB_ACTIONS: 'true', FORCE_COLOR: '1' }],
 ] as const;
 
 const listedIn = () =>
@@ -90,12 +100,11 @@ const stepOf = (result: CommandResult): StepResult => {
   return result.steps?.[0] ?? expect.unreachable('x test reported no step');
 };
 
-describe.each([
-  [...READERS[0], 'strict'],
-  [...READERS[1], 'strict'],
-  [...READERS[0], 'warn'],
-  [...READERS[1], 'warn'],
-] as const)('process.exit(0) in one test, read by %s', (_reader, reader, proof) => {
+describe.each(
+  READERS.flatMap(([who, reader]) =>
+    (['strict', 'warn'] as const).map((p) => [who, reader, p] as const),
+  ),
+)('process.exit(0) in one test, read by %s', (_reader, reader, proof) => {
   // `0`: these runs are milliseconds, and never wait in the machine's queue of heavy ones.
   const env = { ...Bun.env, ...reader, ULTIMATE_HEAVY_MEMORY: '0', [TEST_PROOF_ENV]: proof };
   /** What the child inherits is this process's environment, so the reader is laid over it. */
@@ -106,6 +115,13 @@ describe.each([
     const root = await app();
     const files = ['a', 'b', 'c'].map((name) => `apps/web/app/${name}.test.ts`);
     expectJudged(proof, await runCovered({ root, runner: spawn, files, workers: 1, env }));
+  });
+
+  test(`a run that finished, ${proof}: nothing is said of it`, async () => {
+    const root = await app();
+    const files = ['a', 'c'].map((name) => `apps/web/app/${name}.test.ts`);
+    const unit = await runCovered({ root, runner: spawn, files, workers: 1, env });
+    expect([unit.ok, unit.neverRan, unit.warnings]).toEqual([true, undefined, undefined]);
   });
 
   // `job` runs on several workers by default, where bun reports the crash itself (below).

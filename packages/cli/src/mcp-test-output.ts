@@ -3,6 +3,7 @@
 // report a crashed runner as a green run, is worth pinning on its own.
 
 import type { TestRun } from '@ultimat3/mcp';
+import { plainBunOutput } from './bun-output';
 
 const TAIL_LINES = 20;
 const FAIL_LINE = /^\(fail\)\s+(.*?)(?:\s+\[[\d.]+\s*m?s\])?$/;
@@ -17,8 +18,10 @@ const lastCount = (output: string, label: string): number | undefined => {
 };
 
 /** Whether bun got as far as its own counts: a process that exits early prints none. */
-export const hasBunSummary = (output: string): boolean =>
-  lastCount(output, 'pass') !== undefined || lastCount(output, 'fail') !== undefined;
+export function hasBunSummary(output: string): boolean {
+  const plain = plainBunOutput(output);
+  return lastCount(plain, 'pass') !== undefined || lastCount(plain, 'fail') !== undefined;
+}
 
 const tailOf = (output: string): string => {
   const lines = output.split('\n').filter((line) => line.trim().length > 0);
@@ -30,7 +33,8 @@ const tailOf = (output: string): string => {
  * it cannot recognise is reported as a FAILED run carrying the raw tail: returning zeros there
  * would turn a runner that crashed before it started into a green run.
  */
-export function parseBunTest(output: string, durationMs: number): TestRun {
+export function parseBunTest(printed: string, durationMs: number): TestRun {
+  const output = plainBunOutput(printed);
   const passed = lastCount(output, 'pass');
   const failed = lastCount(output, 'fail');
   if (!hasBunSummary(output)) {

@@ -5,12 +5,11 @@
 import { errorDocsUrl } from '@ultimat3/core';
 import type { TestService } from '@ultimat3/testing';
 import { TEST_SERVICE_ENV, TEST_SERVICES_START } from '@ultimat3/testing';
+import { headerPath, plainBunOutput } from './bun-output';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import { TEST_PORTS } from './templates/scaffold-test-services';
 
-/** Bun prints `<path>:` before it loads a file, `(run #2)` after it under `--rerun-each`. */
-const HEADER = /^(\S.*):(?: \(run #\d+\))?$/;
 /**
  * What makes a file's section a failure: a failed test, an error outside any test, or the worker
  * that ran it gone (`✗ a.test.ts (worker crashed: exit code 0)`, a `process.exit()` in a test).
@@ -32,8 +31,8 @@ export function fileSections(
   const known = new Set(files.map(normalPath));
   const sections = new Map<string, string[]>();
   let current: string[] | undefined;
-  for (const line of output.split('\n')) {
-    const path = HEADER.exec(line.trimEnd())?.[1];
+  for (const line of plainBunOutput(output).split('\n')) {
+    const path = headerPath(line);
     if (path !== undefined && known.has(normalPath(path))) {
       current = sections.get(normalPath(path)) ?? [];
       sections.set(normalPath(path), current);

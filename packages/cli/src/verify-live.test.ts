@@ -50,7 +50,9 @@ function recording(dockerCode = 0, running = { before: '', after: 'postgres\n' }
     const ps = command.includes('ps');
     if (command.includes('up')) upped = true;
     const code = command[0] === 'docker' && !ps ? dockerCode : 0;
-    const stdout = ps ? (upped ? running.after : running.before) : '';
+    // A `bun test` that finished says so: with no summary it reads as one cut short.
+    const summary = command[0] === 'bun' ? ' 1 pass\n 0 fail\nRan 1 test across 1 file.\n' : '';
+    const stdout = ps ? (upped ? running.after : running.before) : summary;
     return { command, code, ok: code === 0, stdout, stderr: '', durationMs: 0 };
   };
   return { calls, runner };

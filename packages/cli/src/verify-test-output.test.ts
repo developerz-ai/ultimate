@@ -80,7 +80,7 @@ describe('forReader', () => {
       const printed = async (reader: Record<string, string | undefined>): Promise<string> => {
         const none = { CLAUDECODE: undefined, AGENT: undefined, REPL_ID: undefined };
         const files = Object.keys(FILES).map((name) => `./${name}`);
-        const env = { ...none, GITHUB_ACTIONS: undefined, ...reader };
+        const env = { ...none, GITHUB_ACTIONS: undefined, FORCE_COLOR: undefined, ...reader };
         return execOutput(await exec(['bun', 'test', ...files], { cwd: root, env }));
       };
       // Durations differ from run to run; blank lines are layout.

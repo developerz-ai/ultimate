@@ -25,27 +25,41 @@ const FILES = {
   'apps/web/app/skipped.test.ts': `${BUN}test.skip('waits', () => {});\n`,
 };
 const files = Object.keys(FILES);
-const env = { ...Bun.env, CI: undefined, CLAUDECODE: '1' };
+/** A developer's shell: bun takes `CI` and `GITHUB_ACTIONS` alike for a CI, and refuses `.only`. */
+const HERE = { CI: undefined, GITHUB_ACTIONS: undefined };
+/** What a green run is printed as: `FORCE_COLOR` is a developer's own terminal, piped. */
+const SHAPES = { bare: { FORCE_COLOR: undefined }, coloured: { FORCE_COLOR: '1' } } as const;
+type Shape = keyof typeof SHAPES;
+
+const envOf = (shape: Shape) => ({ ...Bun.env, ...HERE, ...SHAPES[shape], CLAUDECODE: '1' });
+const runnerOf =
+  (shape: Shape): typeof exec =>
+  (command, options) =>
+    exec(command, { ...options, env: { ...HERE, ...SHAPES[shape], ...options.env } });
 
 const run = {
-  unit: () => runCovered({ root, runner, files, workers: 1, env }),
-  contract: () =>
+  unit: (shape: Shape) =>
+    runCovered({ root, runner: runnerOf(shape), files, workers: 1, env: envOf(shape) }),
+  contract: (shape: Shape) =>
     runParallel({
       root,
-      runner,
+      runner: runnerOf(shape),
       files: files.map((path) => ({ path, bytes: 1 })),
       workers: 2,
       type: 'contract',
-      env,
+      env: envOf(shape),
     }),
 };
-const runner: typeof exec = (command, options) =>
-  exec(command, { ...options, env: { CI: undefined, ...options.env } });
 
-describe.each(['unit', 'contract'] as const)('%s, over a focused file and an empty one', (type) => {
+describe.each([
+  ['unit', 'bare'],
+  ['unit', 'coloured'],
+  ['contract', 'bare'],
+  ['contract', 'coloured'],
+] as const)('%s, %s, over a focused file and an empty one', (type, shape) => {
   test('stays green and names each, never the file whose tests only skipped', async () => {
     for (const [path, text] of Object.entries(FILES)) await Bun.write(join(root, path), text);
-    const outcome = await run[type]();
+    const outcome = await run[type](shape);
     expect([outcome.ok, outcome.findings]).toEqual([true, []]);
     expect(outcome.warnings).toEqual([
       expect.stringContaining('.only in apps/web/app/only.test.ts:'),

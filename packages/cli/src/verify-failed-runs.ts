@@ -3,8 +3,7 @@
 // by file, the lines themselves capped. A coverage step with hundreds of red slices holds no more
 // than that, and another program's `(fail)` is never read as a failing test.
 
-/** Bun's per-file header — `::group::`-prefixed on GitHub Actions. A serial run prints it at START. */
-export const FILE_LINE = /^(?:::group::)?(\S.*\.test\.[cm]?[jt]sx?):$/;
+import { plainBunOutput, testFileHeader } from './bun-output';
 
 /** How much of the step's output a timed-out step keeps: what a reader of a red step looks at first. */
 export const OUTPUT_TAIL_CHARS = 4_000;
@@ -50,9 +49,9 @@ export function testFailures(from?: FailedTests): TestFailures {
   return {
     scan(text) {
       let file: string | undefined;
-      for (const raw of text.split('\n')) {
-        const line = Bun.stripANSI(raw).trimEnd();
-        const header = FILE_LINE.exec(line)?.[1];
+      for (const raw of plainBunOutput(text).split('\n')) {
+        const line = raw.trimEnd();
+        const header = testFileHeader(line);
         if (header !== undefined) file = header;
         else if (/^\s*\(fail\)/.test(line)) {
           count += 1;
