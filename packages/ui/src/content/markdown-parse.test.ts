@@ -246,6 +246,8 @@ describe('unit · a body is read in time linear in its length', () => {
       { kind: 'heading', level: 2, children: [{ kind: 'text', text: 'a#' }] },
     ]);
     expect(parseMarkdown('####### a')[0]?.kind).toBe('paragraph');
+    // Only a newline ends a line, so a line separator inside a heading is part of it.
+    expect(parseMarkdown('# a\u2028b')[0]?.kind).toBe('heading');
   });
 
   test('a short row is filled to the header, until one body has added its share of cells', () => {

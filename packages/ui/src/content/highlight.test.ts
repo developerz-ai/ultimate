@@ -109,4 +109,15 @@ describe('highlight', () => {
     ).toBe(text);
     expect(performance.now() - started).toBeLessThan(4_000);
   });
+
+  test.each([
+    ['yaml', ': 1', 'property'],
+    ['html', '="1"', 'attribute'],
+  ] as const)('a %s key is coloured as one up to 128 characters', (name, rest, kind) => {
+    const language = findLanguage(name, allLanguages);
+    if (language === undefined) expect.unreachable(`no ${name} language`);
+    const first = (length: number) => highlight(`${'k'.repeat(length)}${rest}`, language)[0];
+    expect(first(128)).toEqual({ kind, text: 'k'.repeat(128) });
+    expect(first(400)?.kind).toBe('plain');
+  });
 });

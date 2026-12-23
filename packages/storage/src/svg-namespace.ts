@@ -41,7 +41,7 @@ export function readsUnlikeItsText(text: string): boolean {
   return encoding !== undefined && !ASCII_TRANSPARENT.test(encoding.trim()) && NON_ASCII.test(text);
 }
 
-/** Constructs that hold no attributes: `[opening, closing]`, longest opening first. */
+/** Constructs that hold no attributes: `[opening, closing]`. No opening starts another. */
 const SKIPPED = [
   ['<!--', '-->'],
   ['<![CDATA[', ']]>'],
