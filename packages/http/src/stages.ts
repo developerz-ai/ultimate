@@ -10,7 +10,7 @@ import { BUILD_ID_HEADER, isAnonymous } from '@ultimat3/core';
 import { admitRequest } from './admit-stage';
 import { signInRedirect } from './auth-redirect';
 import { authenticatedActor } from './authenticated-actor';
-import { finalizeCacheHeaders } from './cache-stage';
+import { finalizeCacheHeaders, withholdCookieResponse } from './cache-stage';
 import { compressResponse } from './compress';
 import { type HttpConfig, stripBasePath } from './config';
 import { elapsedMs, type RequestContext } from './context';
@@ -398,8 +398,11 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
       // last cookie only, and dropped any the handler had put on its own Response.
       for (const [name, value] of ctx.headers) {
         if (name === 'set-cookie') response.headers.append(name, value);
-        else response.headers.set(name, value);
+        // The `cache-headers` stage took and reviewed it. Still here, it was written for an answer
+        // that then threw, and a refusal keeps its own.
+        else if (name !== 'cache-control') response.headers.set(name, value);
       }
+      withholdCookieResponse(response);
       for (const [name, value] of Object.entries(
         corsHeaders(config.cors, request.header('origin')),
       )) {

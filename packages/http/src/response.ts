@@ -243,6 +243,16 @@ export const addVary = (response: Response, values: readonly string[]): Response
  */
 export const SHARED_CACHE_VARY: readonly string[] = ['accept-language', 'cookie', TIMEZONE_HEADER];
 
+/**
+ * Each outranks `cache-control` at the CDN it addresses (RFC 9213; Fastly's `Surrogate-Control`), so
+ * one left beside `private` is the shared offer that answer just took back.
+ */
+export const dropCdnDirectives = (headers: Headers): void => {
+  headers.delete('cdn-cache-control');
+  headers.delete('cloudflare-cdn-cache-control');
+  headers.delete('surrogate-control');
+};
+
 /** Mutates the response headers in place — responses are per-request, never shared. */
 export const applyCacheHeaders = (response: Response, hint: CacheHint): Response => {
   response.headers.set('cache-control', cacheControl(hint));
@@ -262,6 +272,7 @@ export const applyCacheHeaders = (response: Response, hint: CacheHint): Response
   if (!shared) {
     response.headers.delete('surrogate-key');
     response.headers.delete('cache-tag');
+    dropCdnDirectives(response.headers);
   }
   // `cookie` is not optional on the shared path. A `public` response is stored by a CDN under the
   // URL, and every session in this framework travels in a cookie — so without it the first
