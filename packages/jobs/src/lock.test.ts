@@ -1,8 +1,8 @@
 // `withLock()` on the memory lease store and a frozen clock: one winner, a bounded wait that
 // refuses with the holder named, a TTL expiry that hands the key over and aborts the stale holder.
 
-import { afterEach, describe, expect, test } from 'bun:test';
-import { frozenClock, isUltimateError } from '@ultimat3/core';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { frozenClock, isUltimateError, logger } from '@ultimat3/core';
 import { installJobDriver, resetJobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { memoryLeaseStore } from './leases';
@@ -74,6 +74,30 @@ describe('withLock', () => {
     gate.resolve();
     expect(await holding).toBe('a');
     expect(await store.held(lockLeaseKey('invoice:1'))).toBe(0);
+  });
+
+  test('a release the store refuses is said, and costs neither the answer nor the error', async () => {
+    const warns = spyOn(logger, 'warn').mockImplementation(() => undefined);
+    try {
+      const clock = frozenClock('2026-11-09T00:00:00Z');
+      const memory = memoryLeaseStore({ clock });
+      const store: typeof memory = {
+        ...memory,
+        release: () => Promise.reject(new TypeError('connection reset')),
+      };
+      const options = { ttl: '1h', store, clock, schedule: manualSchedule().schedule } as const;
+      expect(await withLock('paid', () => 'a', options)).toBe('a');
+      const failed = await withLock('unpaid', () => Promise.reject(new RangeError('no')), options)
+        .then(() => 'resolved')
+        .catch((error: unknown) => error);
+      expect(failed).toBeInstanceOf(RangeError);
+      expect(warns.mock.calls.map(([event, fields]) => [event, fields?.['key']])).toEqual([
+        ['jobs.lock.release_failed', 'paid'],
+        ['jobs.lock.release_failed', 'unpaid'],
+      ]);
+    } finally {
+      warns.mockRestore();
+    }
   });
 
   test('a waiter takes the key once the holder releases, with a greater token', async () => {
