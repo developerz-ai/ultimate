@@ -317,6 +317,13 @@ describe('probeImage / svg', () => {
     });
   });
 
+  test('a digit run that is not a size is read once, not once per digit', () => {
+    const started = performance.now();
+    const svg = `<svg width="${'0'.repeat(60_000)}!" height="1" viewBox="0 0 3 4"></svg>`;
+    expect(probeSvgText(svg)).toEqual({ width: 3, height: 4 });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   test('a percentage is not a pixel size, so the viewBox wins', () => {
     const svg = '<svg width="50%" viewBox="0 0 300 150"></svg>';
     expect(probeSvgText(svg)).toEqual({ width: 300, height: 150 });

@@ -363,5 +363,6 @@
  * `MIGRATE_CEILING`'s raise of the same day.
  * raised 1838 → 1839, measured 1839 (2026-12-20, plan 101 sweep 3): the one on
  * `SERVING_ROLE_CEILING` (`cli/src/messages-retire.ts`).
+ * raised 1839 → 1840, measured 1840 (2026-12-23): the one on `SERVING_ROLE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 1839;
+export const WEB_ROLE_CEILING = 1840;

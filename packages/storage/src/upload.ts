@@ -21,6 +21,7 @@ import {
 import { leadingWhitespacePastLimit, xmlBodyPastWindow } from './errors-sniff';
 import { HEIF_CONTAINER, ISO_BMFF_CONTAINER, ISO_BMFF_TYPES, sniffIsoBmff } from './iso-bmff';
 import { assertSafeKey } from './path';
+import { decodeCharacterReferences, hasSvgNamespace, readsUnlikeItsText } from './svg-namespace';
 
 export const DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -192,41 +193,6 @@ function sniffText(bytes: Uint8Array, truncated: boolean): string | undefined {
   return 'text/plain';
 }
 
-/**
- * `&#58;` and `&#x3a;` are `:` to an XML parser, so they are `:` to the scan below too. The digit
- * run is UNBOUNDED because XML puts no cap on leading zeros (`&#x000000003a;` is `:`); the range is
- * checked on the value instead, and a reference past U+10FFFF stays as written, as it is not a
- * character a parser would produce.
- */
-const decodeCharacterReferences = (text: string): string =>
-  text.replace(/&#(x[0-9a-f]+|[0-9]+);/gi, (whole, ref: string) => {
-    const hex = ref[0] === 'x' || ref[0] === 'X';
-    const digits = (hex ? ref.slice(1) : ref).replace(/^0+(?=.)/, '');
-    if (digits.length > (hex ? 6 : 7)) return whole;
-    const code = Number.parseInt(digits, hex ? 16 : 10);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-  });
-
-const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
-/** Scan actual start-tag attributes, not text inside comments or another attribute's value. */
-function hasSvgNamespace(text: string): boolean {
-  // XML whitespace is only space, tab, CR and LF. JavaScript's \s also includes valid name
-  // characters such as U+FEFF. The delimiter prevents backtracking through an unterminated name.
-  const markup =
-    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<![^>]*>|<\/[^>]*>|<[^ \t\r\n/!?<>]+(?=[ \t\r\n/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/g;
-  for (const tag of text.matchAll(markup)) {
-    if (tag[1] === undefined) continue;
-    const attributes = /[ \t\r\n]+([^ \t\r\n=/>]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/g;
-    for (const attribute of tag[1].matchAll(attributes)) {
-      const name = decodeCharacterReferences(attribute[1] ?? '');
-      const value = decodeCharacterReferences(attribute[2] ?? attribute[3] ?? '');
-      if ((name === 'xmlns' || /^xmlns:[^ \t\r\n:]+$/u.test(name)) && value === SVG_NAMESPACE) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
 /** XHTML elements and XSLT output are pages; a DTD's entities can assemble either out of parts. */
 const PAGE_MARKERS = [
   'http://www.w3.org/1999/xhtml',
@@ -245,9 +211,11 @@ const PAGE_MARKERS = [
  * A data document — a namespace of its own, no DTD, no stylesheet — stays plain text.
  */
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
-  const scanned = decodeCharacterReferences(text).toLowerCase();
+  if (readsUnlikeItsText(text)) return 'text/html';
+  const decoded = decodeCharacterReferences(text);
+  const scanned = decoded.toLowerCase();
   if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
-  return hasSvgNamespace(text) ? 'image/svg+xml' : undefined;
+  return hasSvgNamespace(text, decoded) ? 'image/svg+xml' : undefined;
 }
 
 function sniffBytes(bytes: Uint8Array, truncated: boolean): string | undefined {
