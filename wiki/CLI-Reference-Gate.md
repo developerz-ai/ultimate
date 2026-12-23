@@ -100,6 +100,10 @@ every reader sees:
 `--json` carries the same fact twice: `steps[].skipped` per step, and `data.skipped` as the list of
 names beside `data.failed`. `all {n} steps passed` is printed only when nothing was skipped.
 
+**A green run says what it left standing** (`As of 2026-12`): the same line ends
+`— with 1 finding(s), 2 warning(s): contract-diff, unit`, the steps that hold them. Nothing there
+fails the gate; `steps[].findings` and `steps[].warnings` are the text.
+
 Every step that ran no check — a skip, a vanished suite, a strict refusal — is printed under the
 table as `skipped: <step> — <reason>` (`no *.e2e.test.ts file in this tree`, `found 3 test(s) and
 every one skipped itself`) and carried in `data.skipReasons` as `{ "<step>": "<reason>" }`,

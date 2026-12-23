@@ -499,6 +499,7 @@ The container codes a public text answer of 1 KiB to 256 KiB with a declared len
 |---|---|
 | a proxy or CDN in front | changes nothing: a coded response is not re-coded, and `vary: accept-encoding` keys its copies |
 | a private answer (`private`, `no-store`, `no-cache`), and any signed-in answer that is not `immutable` | identity, always. BREACH: a coded length would measure a secret beside attacker input |
+| a response that sets a cookie | identity, always: it is private, whatever the route declared (`As of 2026-12`) |
 | a handler streaming public text it must not buffer | sets `cache-control: no-transform`, or declares no `content-length` |
 | a `stream()` body | never read: it declares no length |
 | an action's `text/event-stream` answer (`stream:`, `llm()`, `agent()`) | never coded or buffered: the type is off the list, it is `no-store`, and it sends `x-accel-buffering: no` for an nginx in front |

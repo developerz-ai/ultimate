@@ -1,7 +1,7 @@
 ### Highlights
 
-- Pages keep what a visitor did. Text typed before an island loads stays, one failing island no longer stops the others, and with client navigation a double click submits a form once.
-- `x routes` prints the permission each page asks for, and `x verify` says when a page stops asking for one.
-- An AI agent on your admin no longer sees a column you marked `sensitive` or `hidden`. An action that answers with part of another table's row names it in `output`.
-- A job that declares how to undo its steps (`compensates: true`) is undone however it ends: a timeout, a cancel or a crash included.
-- `x g resource invoice number:text amount:money due:date:nullable` writes the entity, form, table and tests for those columns.
+- **Set `emailDomains` on every company sign-in you registered (OpenID Connect).** Without it, a first sign-in is refused when its address belongs to an account of another organisation or another provider.
+- **Run `x manifest` and commit it.** `x routes` now prints the permission each page asks for, and `x verify` says when a page stops asking for one.
+- **A page over its JavaScript budget may need a measured raise.** Pages now keep what a visitor typed, send a form once and survive one failing island, which costs a few kilobytes.
+- **A gate that was green over tests that never ran is now red**, and names the files. Fix what they report.
+- An AI agent on your admin no longer sees a column you marked `sensitive` or `hidden`, and a job with `compensates: true` is undone however it ends.

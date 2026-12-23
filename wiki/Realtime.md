@@ -198,6 +198,12 @@ holds **ids**; the rows come from the page's one `RecordStore`, so a write to a 
 any path re-renders every list showing it. A non-live query uses the same hook: drop `live`, and
 name its entity (`{ name, entity: 'post' }`) so its rows are store records too.
 
+**A session the sync node refuses reaches the page** (`As of 2026-12`). After three refused dials in a
+row every live read and channel is `failed` with `X_SOCKET_UNAUTHENTICATED`, said once in the
+console, in place of a skeleton for ever: render the `failed` state with a sign-in link. Nothing
+redials until a `retry()`, a return to the tab or a new sign-in. A node that is away or draining
+is still retried. A refused **origin** is not reported this way ([known gap](Known-Gaps#open)).
+
 **Two limits, `As of 2026-09-22`.** `x build` sees realtime only in the island's **own** graph. An
 island that reaches it through a package, rather than importing it, calls
 `installRealtime({ signal: createSignal, cleanup: onCleanup })` in `mount` itself, or throws
@@ -464,6 +470,12 @@ With `NATS_URL` set every role holds a connection, and only two cannot work with
 | `/readyz` | 200 in both `health.readiness` modes, `checks.transport: 'degraded'` |
 | `/readyz?deep=1` | 503 — the reading a monitor alerts on |
 | the log | the boot line `{"msg":"ultimate started",…,"bus":"nats(connecting)"}` (`nats(up)` when it already is, `in-process` with no NATS); `{"msg":"ultimate bus","bus":"nats(up)"}` when the dial lands, and again after every recovery. Everything else is [one outage, said rarely](#what-an-outage-logs) |
+
+**A value larger than the bus accepts holds nothing back** (`As of 2026-12`). Over the server's own
+`max_payload` (1 MiB unless you raised it) a changed **row** goes out without its largest values, every
+node reads the affected windows again, and the replicator logs `realtime.change_oversized` once per
+table with the columns. A channel event or a presence value is refused to its caller with the size:
+publish an id and let the page re-read.
 
 ### A bus outage, seen from an open page
 

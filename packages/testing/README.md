@@ -1504,7 +1504,7 @@ what was named), and installs the filter. It is the preload's first import for t
 ## A warning on a green test
 
 A test that passes on something production would not do prints one line on stderr, once per run,
-whatever `LOG_LEVEL` is: `x test warning: <cause> — fix: <fix>`. `testWarningsIn(output)` reads them
+whatever `LOG_LEVEL` is, marked `test warning: <cause> — fix: <fix>`. `testWarningsIn(output)` reads them
 back from a run's output. `As of 2026-12-23`; each is a failure from the next major.
 
 | The line says | Because |

@@ -11,3 +11,4 @@
 - `@ultimat3/action`: a page POST binding coerces the values in its URL, so one-click unsubscribe with a numeric id works.
 - `@ultimat3/action`: a streamed action is no longer cut while it is quiet under a short `requestTimeoutMs`.
 - `@ultimat3/schema`: a generated sample for a date pattern is a day that exists.
+- `@ultimat3/db`: the read-only SQL check reads a long run of name characters once.

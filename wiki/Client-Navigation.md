@@ -69,7 +69,9 @@ An opted-in document (every page of the surface except a `'document'` one) carri
 | `<script src="/_x/assets/navigation/<hash>.js" defer>` | the router: one classic script, content-addressed, `immutable`, `'self'` under the default CSP. `x dev`, the container and `x build --target static` all serve or write it |
 | `<meta name="ultimate-modals" content='{"routes":[…],"close":"…","loading":"…"}'>` | only on a surface with a `'modal'` route: the modal patterns, most specific first, with `!<pattern>` for a page that outranks one (`/runs/new/peek` over `/runs/:id/peek`), the frame's two words in the document's locale (`ui.close`, `ui.loading` — override them in the app's catalog), and `"reserve":{"<pattern>":"30rem"}` only when a modal declared one. What lets a click open the dialog before the answer ([Modals](#opening-on-the-click)) |
 
-**Budget:** the router is 33,584 B minified `As of 2026-11-30` — 33,090 B before a modal's
+**Budget:** the router is 38,155 B minified (13,811 B gzip) `As of 2026-12-23`: +4,174 B over 33.1.x for
+[one submission, one write](#a-form-is-sent-once-and-its-text-is-kept) and the text a form keeps. It was
+33,584 B `As of 2026-11-30` — 33,090 B before a modal's
 reserved loading height (+494 B); 32,699 B (11,809 B gzip) earlier in 2026-11; 31,904 B (11,507 B
 gzip) before a stream's late fragment, its recovery and keep-alive frames were handled (+795 B);
 29,955 B (10,817 B gzip) before a soft visit read as it streams (+1,949 B); 27,845 B (10,094 B gzip) at 29.1.0, 24,448 B (9,028 B
@@ -146,20 +148,37 @@ honoured. A GET query and a url-encoded body carry every line break as CRLF, as 
 | Failure | Result |
 |---|---|
 | a GET fails on the network | the browser loads it (its own offline page) |
-| a POST fails on the network, or its answer cannot be read | **never re-sent.** `ultimate:navigation-error` on `document` (cancelable, `detail: { url, method, reason }`); its default is a GET load of the page the visitor is on, which shows what the server actually has |
+| a POST nobody answered (the network failed, or the deadline passed) | **never re-sent.** `ultimate:navigation-error` on `document` (cancelable, `detail: { url, method, reason }`); its default keeps the page, and the form gains `<p role="alert" data-x-unsent>` saying it may not have been sent (`ui.unsent`, `As of 2026-12`). A document with no words for it is loaded again |
+| a POST whose answer cannot be read | never re-sent. The same event; its default is a GET load of the page the visitor is on, which shows what the server actually has |
 | the swap throws part-way, or the answer's body cannot be read | a real load of the page (GET), or `ultimate:navigation-error` (POST) — never a half-replaced page |
 
 **A failed swap or body read loads a GET for real, so its route runs a second time.** That is why a
 page whose GET records anything must be `navigation: 'document'`: the server then never runs it for
 a soft request at all.
 
-**A failed POST's default is a GET reload of the current page.** On a page where reloading has an
+**An unreadable answer to a POST reloads the current page with a GET.** On a page where reloading has an
 effect of its own (it is itself a `'document'` page, or its GET records something), put
 `data-x-reload` on its forms — the browser then submits them natively — or cancel
 `ultimate:navigation-error` and show the failure in place.
 
 A navigation started while another is in flight aborts the older one; the slower answer is never
 swapped in over the newer page.
+
+### A form is sent once, and its text is kept
+
+`As of 2026-12`. The router's own work on every form it takes; nothing to declare.
+
+| Moment | What the router does |
+|---|---|
+| a second submit of a form whose POST is on its way: a double click, a repeated Enter, its other button | ignores it. The form is `aria-busy`, its submit buttons `aria-disabled`, until the answer is in |
+| the form is refused, the session ended and the visitor signs in again, an error page is left with Back, the network failed, a modal is closed by a key nobody meant | puts what was typed back into the same form on the same page, once, and moves focus to the field marked `aria-invalid`, else to the first one |
+| the server took it | forgets the text |
+
+Kept in `sessionStorage`, for this tab and this member alone; a sign-out empties it. Never kept: a
+password, a card number, a one-time code, a file, a hidden field, a field with `autocomplete="off"`.
+Without the router the page puts the text back itself, from the fields
+[`native.echo`](Actions#native-forms-native) names. A double click without the router is still two
+requests: give the row an id minted when the page renders.
 
 ## The swap
 
@@ -452,7 +471,7 @@ again.
 | a redirect to the page beneath (`303 /runs`) | the modal closes and the page is fetched and swapped in — its content refreshed — through Back, so the spent form's entry is not left to reopen |
 | a redirect anywhere else | the target swaps in, in place of the modal's entry |
 | a redirect to another `'modal'` page (create, then confirm) | shown in the same dialog, in place of the form's entry |
-| nothing (the network failed) | `ultimate:navigation-error`, never re-sent; its default reloads the tab — the page and its modal both asked for again, since a hash alone is only scrolled to |
+| nothing (the network failed) | `ultimate:navigation-error`, never re-sent; its default keeps the modal open and says so beside the form. An answer that cannot be read reloads the tab, the page and its modal both, since a hash alone is only scrolled to |
 | anything else (a download, another principal) | as on any page — [What happens to the answer](#what-happens-to-the-answer) |
 
 A `'modal'` page's form on its own full page is an ordinary page form: a re-render there is a

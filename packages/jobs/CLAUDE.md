@@ -220,9 +220,9 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `driver-pg-ddl.ts` | `SQL_JOBS_TABLE` (the ONE install), `JOBS_TABLE_STORAGE` (fillfactor 80), the hot tables' autovacuum as `tableStorage()` in `JOBS_STORAGE` |
 | `driver-pg-rows.ts` | a Postgres row → a wire record: `JobRow`/`StepRow`/`BackfillRow` and their mappings |
 | `driver-memory.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled` (`burialTeller`) |
-| `retry.ts` / `retry-default.ts` | the dead-letter decision over core's `backoffDelay`; the app's default (`jobs.maxAttempts`/`backoff`), resolved when `handle.retry` is READ |
-| `retry-classification.ts` | the other half: what the thrown error says, and the stop reason |
-| `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` (a v30 boolean names its mapping) |
+| `retry.ts` / `retry-default.ts` | the dead-letter decision; the app's default, resolved when `handle.retry` is READ |
+| `retry-classification.ts` | what the thrown error says, and the stop reason |
+| `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` |
 | `execute-unwind.ts` / `execute-ctx.ts` | a saga failed for good; caller ctx |
 | `execute-report.ts` | a failed attempt's visibility: a dead letter to the tracker, a retry to `jobs_retried_total` (tracker only under `retry.report: 'every-attempt'`) |
 | `execute.ts` (+`-result.ts`) / `run-deadline.ts` | `executeJob`: one claimed job run and settled; its deadline: cancel, then fail |
@@ -282,6 +282,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `partitions.ts` | `partitions()` + `.schedule`: db's `partitionMaintenance` per partitioned entity, job clock; `isPartitionsJob` (by identity — a `cronJob()` has the same shape) |
 | `webhook-receiver.ts` / `-route.ts` / `-types.ts` / `-errors.ts` | `webhookReceiver()` and `webhookReceiverRoutes`; the route; `ReceivedEvent`, `WebhookInbound`; its three refusals |
 | `webhook-scheme*.ts` | the `verify` helpers |
+| `sim-*.ts` | the crash simulator, every driver; `sim-rules-fixture.ts` quotes the docs. `JOBS_SIM_SEED=<n>` |
 
 Commands: `bun test ./packages/jobs/` · `bun run --filter @ultimat3/jobs typecheck`. Test harnesses:
 history, "Moved 2026-10-01 — test harnesses".

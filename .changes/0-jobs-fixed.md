@@ -11,3 +11,7 @@
 - `@ultimat3/time`: a scheduled run in the hour a spring clock change skips is found from any moment of that day, and never replaces a run that exists.
 - `@ultimat3/notify`: `if`, `unless` and the preference gate are decided once per entry, inside the step that sends: a channel skipped now no longer fires when a later channel's `wait` ends.
 - `@ultimat3/notify`: a digest retry after an opt-out no longer loses another recipient's digest, and a late first event no longer drops the events that joined its window.
+- `@ultimat3/jobs`: an enqueue sent after a cancel runs once the cancelled run has been undone, and a cancel that lands as its row is claimed is no longer ignored.
+- `@ultimat3/jobs`: a limiter whose store fails no longer spends an attempt or the expiry of a job that never ran.
+- `@ultimat3/jobs`: `x jobs retry` answers `X_JOB_DUPLICATE` when an enqueue takes the key first.
+- `@ultimat3/testing`: `simulateJobs` and `crashProof` move the pause before an unanswered step write by their own clock.
