@@ -35,11 +35,6 @@ export class LimiterDeclarationInvalidError extends UltimateError {
 
 export type LimiterRefusal = 'rate' | 'concurrency';
 
-export interface UnstartedRun {
-  readonly job: string;
-  readonly runId: string;
-}
-
 /**
  * Who spent the limiter: a `job({ limiter })` run, deferred by `executeJob` on a refusal, or a
  * `withLimiter` CALL, whose caller holds the refusal and nothing ran. The cause says which.
@@ -116,9 +111,6 @@ const refusalFix = (input: {
  * held slot's poll interval — never a promise the budget is free by then.
  */
 export class LimiterRefusedError extends UltimateError {
-  /** The run this refusal kept from starting. A call's (`withLimiter`) has none: its run had. */
-  readonly unstarted: UnstartedRun | undefined;
-
   constructor(input: {
     limiter: string;
     job: string;
@@ -128,7 +120,6 @@ export class LimiterRefusedError extends UltimateError {
     declared?: LimiterDeclared;
     /** The budget has room, and every slot of it this start reached for went to another one. */
     contended?: boolean;
-    unstarted?: UnstartedRun;
   }) {
     const what =
       input.refusal === 'rate'
@@ -149,32 +140,8 @@ export class LimiterRefusedError extends UltimateError {
         retryAfterSeconds: input.retryAfterSeconds,
       },
     });
-    this.unstarted = input.unstarted;
   }
 }
-
-/**
- * The runs a FAILING store kept from their body, by what it threw. Beside the error and not on a
- * wrapper around it: the row and the log keep the store's own code and fix.
- */
-const unadmitted = new WeakMap<object, UnstartedRun>();
-
-/** The lease store threw while `run` was still asking for its slot: its body was never entered. */
-export const failedBeforeBody = (error: unknown, run: UnstartedRun): void => {
-  if (typeof error === 'object' && error !== null) unadmitted.set(error, run);
-};
-
-/**
- * Whether `error` says THIS run was kept from its body, by a refusal or by a store that failed: what
- * hands it back uncounted, its `expiresAt` standing. Both halves are compared, because a body may run
- * another job's handle and pass its refusal on, and by then this run has started. Anything unmarked
- * reads as started — a late run is the cheap mistake, and one buried after it charged a card is not.
- */
-export const refusedBeforeBody = (error: unknown, job: string, runId: string): boolean => {
-  if (typeof error !== 'object' || error === null) return false;
-  const run = error instanceof LimiterRefusedError ? error.unstarted : unadmitted.get(error);
-  return run?.job === job && run.runId === runId;
-};
 
 /**
  * A job spends a limiter and the installed driver has no `leases`, so the budget would hold per

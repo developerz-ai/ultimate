@@ -40,17 +40,54 @@ const slotAnswerLost = (driver: JobDriver): JobDriver => {
   };
 };
 
+/** The slot is asked for and the answer comes only once `answer` is called: a stalled database. */
+const slotAnswerLate = (driver: JobDriver): { late: JobDriver; answer: () => Promise<void> } => {
+  const { leases } = driver;
+  if (leases === undefined)
+    return expect.unreachable('the harness hands every driver a lease store');
+  const { promise, resolve } = Promise.withResolvers<void>();
+  return {
+    late: {
+      ...driver,
+      leases: {
+        ...leases,
+        acquire: async (...asked) => {
+          await promise;
+          return leases.acquire(...asked);
+        },
+      },
+    },
+    // Long enough for the slot to be granted, and for a body to start on it if one is going to.
+    answer: async () => {
+      resolve();
+      await Bun.sleep(50);
+    },
+  };
+};
+
 export function limiterExpiryScenarios(label: string, harness: ExpiryHarness): void {
   /** One refused attempt, then a claim past `expiresAt`: who was handed out, who was buried. */
   const refusedThenLate = async (
-    options: { limiter?: JobLimiter; drained?: true; storeDown?: true; attempts?: number },
+    options: {
+      limiter?: JobLimiter;
+      drained?: true;
+      store?: 'down' | 'stalled';
+      attempts?: number;
+    },
     run: (args: JobRunArgs<object>) => Promise<unknown>,
   ) => {
     const driver = await harness.driver();
-    installJobDriver(options.storeDown ? slotAnswerLost(driver) : driver);
+    const stalled = slotAnswerLate(driver);
+    installJobDriver(
+      options.store === undefined
+        ? driver
+        : options.store === 'down'
+          ? slotAnswerLost(driver)
+          : stalled.late,
+    );
     try {
       // A peer elsewhere in the fleet holds the vendor's one slot.
-      if (options.storeDown === undefined) {
+      if (options.store === undefined) {
         await driver.leases?.acquire(limiterLeaseKey('vendor', 'concurrency'), 1, HOUR, 'peer');
       }
       const handle = job({
@@ -60,6 +97,7 @@ export function limiterExpiryScenarios(label: string, harness: ExpiryHarness): v
         idempotencyKey: () => 'k',
         retry: { attempts: options.attempts ?? 3, jitter: 'none' },
         ...(options.limiter === undefined ? {} : { limiter: options.limiter }),
+        ...(options.store === 'stalled' ? { timeout: 20 } : {}),
         run: run as never,
       }) as unknown as AnyJobHandle;
       await driver.enqueue({
@@ -89,6 +127,7 @@ export function limiterExpiryScenarios(label: string, harness: ExpiryHarness): v
         handle,
         ctx: ctxOf({ role: 'worker', buildId: 'test', signal: drain.signal }),
       });
+      if (options.store === 'stalled') await stalled.answer();
       await harness.elapse(driver, 120_000);
       const again = await claim(driver);
       return { outcome, code, again: again.length, buried: buried.map((row) => row.lastError) };
@@ -152,7 +191,7 @@ export function limiterExpiryScenarios(label: string, harness: ExpiryHarness): v
     let ran = 0;
     const vendor = limiter('vendor', { concurrency: 1 });
     const { outcome, again, buried } = await refusedThenLate(
-      { limiter: vendor, storeDown: true, attempts: 1 },
+      { limiter: vendor, store: 'down', attempts: 1 },
       async () => {
         ran += 1;
       },
@@ -166,9 +205,46 @@ export function limiterExpiryScenarios(label: string, harness: ExpiryHarness): v
     });
   });
 
+  test(`${label}: its timeout passing while the slot is asked for started nothing, then or later`, async () => {
+    let ran = 0;
+    const vendor = limiter('vendor', { concurrency: 1 });
+    const answered = await refusedThenLate(
+      { limiter: vendor, store: 'stalled', attempts: 1 },
+      async () => {
+        ran += 1;
+      },
+    );
+    // Neither dead on its only attempt nor late; and the slot that came after all starts no body,
+    // because the row had been handed back by then.
+    expect({ ...answered, ran }).toEqual({
+      outcome: 'retried',
+      code: 'X_JOB_TIMEOUT',
+      again: 0,
+      buried: ['expired'],
+      ran: 0,
+    });
+  });
+
+  test(`${label}: its timeout passing inside a body that waits on a slot is an attempt like any other`, async () => {
+    let charged = 0;
+    const { outcome, again, buried } = await refusedThenLate({ store: 'stalled' }, () => {
+      charged += 1;
+      return withLimiter(limiter('vendor', { concurrency: 1 }), () => {
+        charged += 10;
+      });
+    });
+    // Started, so it is tried again; and the call its limiter let through too late is the retry's.
+    expect({ outcome, again, buried, charged }).toEqual({
+      outcome: 'retried',
+      again: 1,
+      buried: [],
+      charged: 1,
+    });
+  });
+
   test(`${label}: the same failure inside the body is an attempt like any other`, async () => {
     let charged = 0;
-    const { outcome, again, buried } = await refusedThenLate({ storeDown: true }, () => {
+    const { outcome, again, buried } = await refusedThenLate({ store: 'down' }, () => {
       charged += 1;
       return withLimiter(limiter('vendor', { concurrency: 1 }), () => 'receipt');
     });

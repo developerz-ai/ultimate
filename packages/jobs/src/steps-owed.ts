@@ -6,10 +6,17 @@
 import { COMPENSATE_PREFIX, UNWINDING_STEP } from './errors-saga';
 import type { StepRecord } from './steps-store';
 
-/** `StepRecord.event` of a step declared with `compensate`: owed once it has `completed`. */
-export const OWES_UNDO = 'compensate';
+/**
+ * `StepRecord.event` of a step declared with `compensate`: owed once it has `completed`. A wait keeps
+ * the app's own event name in the same field, so the mark is no name an event may have
+ * (`isUndoMark`, refused by `step.waitForEvent`).
+ */
+export const OWES_UNDO = `${COMPENSATE_PREFIX}owed`;
 /** The same for a `once` step: owed from `started` on, because whether it ran is then unknown. */
-export const OWES_UNDO_ONCE = 'compensate-once';
+export const OWES_UNDO_ONCE = `${COMPENSATE_PREFIX}owed-once`;
+
+export const isUndoMark = (event: string): boolean =>
+  event === OWES_UNDO || event === OWES_UNDO_ONCE;
 
 type Marked = Pick<StepRecord, 'name' | 'status' | 'event'>;
 

@@ -94,6 +94,7 @@ local function enqueue_one(P, a, o)
         request[${ENQUEUE_ARITY + 1}] = id
         if waits then request[1], request[6] = waits[1], waits[6] end
         redis.call('HSET', steps, '${NEXT_RUN_STEP}', cjson.encode(request))
+        redis.call('ZADD', P .. ':behind', a[o + 8], holder)
         if not stamp or stamp < id then redis.call('HSET', held, 'debounced', id) end
         redis.call('SET', fence, holder)
         redis.call('HDEL', P .. ':debounce', nk)
@@ -105,6 +106,7 @@ local function enqueue_one(P, a, o)
         local request = {}
         for i = 0, ${ENQUEUE_ARITY} - 1 do request[i + 1] = a[o + i] end
         redis.call('HSET', steps, '${NEXT_RUN_STEP}', cjson.encode(request))
+        redis.call('ZADD', P .. ':behind', a[o + 8], holder)
         redis.call('HSET', held, 'debounced', id)
         redis.call('SET', fence, holder)
         redis.call('HDEL', P .. ':debounce', nk)
@@ -163,6 +165,7 @@ local function started(P, runId)
 end
 local function start_next(P, id, nk, runId)
   local steps = P .. ':steps:' .. runId
+  redis.call('ZREM', P .. ':behind', id)
   local recorded = redis.call('HGET', steps, '${NEXT_RUN_STEP}')
   if not recorded then return end
   redis.call('HDEL', steps, '${NEXT_RUN_STEP}')

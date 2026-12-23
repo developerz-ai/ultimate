@@ -27,7 +27,13 @@ export const seedsFrom = (first: number, count: number): readonly number[] =>
   Array.from({ length: count }, (_, index) => first + index);
 
 /** Seeds that walk into a bug this package shipped until 2026-12, each caught with it put back. */
-export const SIM_BUG_SEEDS: readonly number[] = [4, 5, 7, 11, 18, 49, 56, 57, 72];
+export const SIM_BUG_SEEDS: readonly number[] = [
+  4, 5, 7, 11, 18, 49, 56, 57, 72,
+  // The job's `timeout` passes while its limiter is still being asked.
+  1277774977,
+  // More lapsed leases than free slots: Redis handed out the one that ended first.
+  171456068,
+];
 /** Seeds that cancel a run while it owes an undo: one in two hundred does. */
 export const SIM_CANCEL_SEEDS: readonly number[] = [383, 926, 1043, 1059, 1182, 1609, 2478, 3047];
 

@@ -50,6 +50,9 @@ export const NEXT_REQUEST = `jsonb_build_object('id', $1::uuid, 'queue', $3::tex
  * waited on it, and `x jobs retry` revives both; if newer input of the key ran in between, that old
  * edit is dropped here (`fenced`), as a stale publish is.
  *
+ * Nor is one started whose row exists: published again after an older worker ended the holder, it met
+ * a free key and was inserted then (`driver-pg-stranded.ts`).
+ *
  * No `on conflict` on the row: the one that held the key left the live index in this very statement.
  * Were it ever to meet another, the statement fails whole, the lease lapses, the ending is tried again.
  */
@@ -73,6 +76,7 @@ export const startNextRun = (ended: string): string => `next_run as (
          coalesce(n.o->>'stamp', n.o->>'id')::uuid
     from next_run n join ${ended} e on e.run_id = n.run_id
    where n.attempts = 1 and n.o is not null
+     and not exists (select 1 from x_jobs p where p.id = (n.o->>'id')::uuid)
      and (n.o->>'fenced' is null or not exists (
        select 1 from x_jobs l
         where l.name = e.name and coalesce(l.tenant_id, '') = coalesce(e.tenant_id, '')

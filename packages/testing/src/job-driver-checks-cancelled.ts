@@ -17,7 +17,7 @@ let minted = 0;
 const LONG_AGO = 1;
 const WORKER = 'w-cancel';
 /** `StepRecord.event` of a step declared with a compensator: owed an undo once `completed`. */
-const OWES_UNDO = 'compensate';
+const OWES_UNDO = 'compensate:owed';
 
 type Sent = EnqueueRequest & { readonly id: string; readonly runId: string };
 

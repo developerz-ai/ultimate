@@ -15,8 +15,8 @@ import {
 import { endCancelled } from './cancel-end';
 import { nowMs } from './clock';
 import type { ClaimedJob, JobDriver, SettleBy } from './driver';
-import { LEASE_LAPSED_FINAL_ATTEMPT } from './driver';
-import { JobCompensationFailedError, UNWINDING_STEP } from './errors-saga';
+import { claimOf, LEASE_LAPSED_FINAL_ATTEMPT } from './driver';
+import { COMPENSATE_PREFIX, JobCompensationFailedError, UNWINDING_STEP } from './errors-saga';
 import { drainedBy } from './execute-ctx';
 import type { JobExecution, JobOutcome } from './execute-result';
 import type { AnyJobHandle } from './job';
@@ -26,7 +26,7 @@ import { failureForRow, rateLimitDeferralMs } from './retry-classification';
 import type { AnnounceOptions } from './settled';
 import { announceSettled, settledCode } from './settled';
 import type { StepRunner } from './steps';
-import { unwindMark } from './steps-owed';
+import { owedUndos, type UnwindMark, unwindMark } from './steps-owed';
 
 /** What the attempt that failed for good knows about its own failure. Absent: already unwinding. */
 export interface UnwindFailure {
@@ -99,6 +99,44 @@ function endings(options: UnwindSettleOptions) {
         settlement: { outcome, error, code },
       }),
   };
+}
+
+/** A cancel turned this run round (`cancel-pg.ts`), as far as the attempt has read its steps. */
+export const cancelledMark = (runner: StepRunner): UnwindMark | undefined => {
+  const mark = unwindMark(runner.known()?.find((step) => step.name === UNWINDING_STEP));
+  return mark?.cancelled === true ? mark : undefined;
+};
+
+/**
+ * A cancelled run whose job no longer declares `compensates`: a release dropped it while the run was
+ * owed an undo, and there is no compensator left to call. It ends as what it is, cancelled. Each step
+ * still owed gets the record its undo would have had, saying why there was none — that is what lets
+ * the store end the row — and the log names them, because somebody may have money to give back.
+ */
+export async function endUndeclared(
+  options: UnwindSettleOptions,
+  mark: UnwindMark,
+): Promise<JobExecution> {
+  const { driver, claimed, handle, runner, landed } = options;
+  const owed = owedUndos(runner.known() ?? []);
+  const at = nowMs(options.clock);
+  for (const step of owed) {
+    await driver.steps.put(
+      {
+        runId: claimed.runId,
+        name: `${COMPENSATE_PREFIX}${step}`,
+        status: 'completed',
+        output: { undone: false, reason: 'the job no longer declares compensates' },
+        startedAt: at,
+        completedAt: at,
+        attempts: 1,
+      },
+      { job: handle.name, jobId: claimed.id, ...claimOf(claimed) },
+    );
+  }
+  landed(await endCancelled(driver, claimed), 'cancelled');
+  logger.warn('jobs.unwind.undeclared', { job: handle.name, jobId: claimed.id, notUndone: owed });
+  return endings(options).finish('interrupted', { error: mark.error, cancelled: true });
 }
 
 /** An unknown `once` step stops the unwind on any attempt: only a person can answer it. */
@@ -204,7 +242,7 @@ export async function unwindAndSettle(
     return finish(settledAs, { error: message, ...codeOf(thrown), stopReason: 'terminal' });
   }
 
-  if (unwindMark(runner.known()?.find((step) => step.name === UNWINDING_STEP))?.cancelled) {
+  if (cancelledMark(runner) !== undefined) {
     landed(await endCancelled(driver, claimed), 'cancelled');
     // info: a rare outcome — the run was cancelled, and this is every step it had completed undone.
     logger.info('jobs.unwind.cancelled', {

@@ -71,11 +71,8 @@ select id, run_id, ${stopping('x_jobs')} as stopping from x_jobs
 export const SQL_CANCEL = cancelEnd('id = $1', JOB_ROW_COLUMNS, '$2');
 /** The moves before it, for a running row and for a run that owes an undo: `cancel-pg.ts`. */
 export const SQL_CANCEL_HOLD = cancelHold('id = $1');
-/** `$2` the reason, `$3` whether the row was held. */
-export const SQL_CANCEL_UNDO = cancelUndo('id = $1', JOB_ROW_COLUMNS, {
-  reason: '$2',
-  held: '$3',
-});
+/** `$2` the reason. */
+export const SQL_CANCEL_UNDO = cancelUndo('id = $1', JOB_ROW_COLUMNS, { reason: '$2' });
 export const SQL_CANCEL_AGAIN = cancelAgain('id = $1');
 
 /**

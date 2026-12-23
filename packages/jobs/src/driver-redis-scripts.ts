@@ -79,11 +79,19 @@ return 0
 `.trim();
 
 /**
+ * How many lapsed leases of a queue a claim puts in `runAt` order. Their set is kept by when each lease
+ * ENDED, so the order is read off the rows themselves, a read each: 256 is more than a dead worker
+ * holds, and past it the leases that ended first are the ones ordered.
+ */
+const LAPSED_WEIGHED = 256;
+
+/**
  * `SQL_CLAIM`. `ARGV`: namespace, now (`NOW_OF`), limit, visibility ms, worker, `'1'` to answer the
  * horizon (`SQL_CLAIM_IDLE`), an ended row's time to live (`ENDED`), the count of `dropExhausted`
  * names, those names, the count of `settleOwed` names, those names, then the queues.
  * Candidates are every due row of each queue — ready, delayed, suspended, or running past its
- * lease — at most `limit` from each source, ordered by `runAt` and cut at `limit`. A running row
+ * lease — at most `limit` from each source (`LAPSED_WEIGHED` of the last), ordered by `runAt` and cut
+ * at `limit`. A running row
  * on its final attempt is BURIED (`dead`, or `failed` for a dropped name) and never handed out;
  * a waiting row past its `expiresAt` that no body started (`SQL_CLAIM` says how each half knows) is
  * settled `failed` with `JOB_EXPIRED` and answered the same. Either burial of a `settleOwed` name
@@ -128,7 +136,8 @@ if limit > 0 then
         table.insert(candidates, { id = found[j], runAt = tonumber(found[j + 1]) })
       end
     end
-    local lapsed = redis.call('ZRANGEBYSCORE', P .. ':run:' .. queue, '-inf', now, 'LIMIT', 0, limit)
+    local lapsed = redis.call('ZRANGEBYSCORE', P .. ':run:' .. queue, '-inf', now,
+      'LIMIT', 0, math.max(limit, ${LAPSED_WEIGHED}))
     for _, id in ipairs(lapsed) do
       local runAt = tonumber(redis.call('HGET', P .. ':job:' .. id, 'runAt'))
       if runAt and runAt <= now then table.insert(candidates, { id = id, runAt = runAt }) end

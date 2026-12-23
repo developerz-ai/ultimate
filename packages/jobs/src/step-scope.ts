@@ -25,6 +25,41 @@ export const inJobRun = <T>(end: AbortSignal, body: () => T): T =>
 export const inStep = <T>(name: string, ceiling: AbortSignal, body: () => T): T =>
   scope.run({ step: name, ends: [...ends(), ceiling] }, body);
 
+/** One attempt's wait at its own `job({ limiter })`: whose body, and whether it was let in. */
+interface Admission {
+  readonly job: string;
+  readonly runId: string;
+  entered: boolean;
+}
+
+/** By the attempt's own end. An attempt with no limiter has none, and reads as entered. */
+const admissions = new WeakMap<AbortSignal, Admission>();
+
+/**
+ * A job's limiter starts asking for its budget: until the returned function is called, the attempt's
+ * body has not been entered. Only the first of an attempt is recorded — a body may run another job's
+ * handle, or its own again, and by then it has started.
+ */
+export function awaitBody(job: string, runId: string): () => void {
+  const [attempt] = ends();
+  const asked: Admission = { job, runId, entered: false };
+  if (attempt !== undefined && !admissions.has(attempt)) admissions.set(attempt, asked);
+  return () => {
+    asked.entered = true;
+  };
+}
+
+/**
+ * Whether the attempt `end` belongs to was kept from its body by its own limiter: refused, failed by
+ * the store, or out of time while it asked. Recorded and not read off what was thrown — a deadline
+ * looks the same on either side of the body. Anything not recorded reads as started: a late run is the
+ * cheap mistake, and one buried after it charged a card is not.
+ */
+export const keptFromBody = (end: AbortSignal, job: string, runId: string): boolean => {
+  const asked = admissions.get(end);
+  return asked?.entered === false && asked.job === job && asked.runId === runId;
+};
+
 /** The name of the step whose body is running here, or `undefined` outside every step body. */
 export const currentStep = (): string | undefined => scope.get()?.step;
 

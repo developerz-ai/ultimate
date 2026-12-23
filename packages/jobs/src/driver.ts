@@ -307,6 +307,14 @@ export interface JobDriver {
    * makes the hook at-least-once across a crash. A driver without one runs it at most once.
    */
   readonly settleDebt?: SettleDebt;
+  /**
+   * Start the runs that wait behind one that ENDED (`EnqueueRequest.compensates`), at most `limit`,
+   * for the jobs named; answers how many. Every settle of this release starts its own, so there are
+   * some only where a worker of an older one ended the run: a roll, or one rolled back. Asked by the
+   * worker on its own time (`worker-chores.ts`), started once whoever asks. Optional: a store no two
+   * releases share, as the memory driver's, has none.
+   */
+  startStranded?(names: readonly string[], limit: number): Promise<number>;
   readonly introspect?: JobIntrospection;
   /**
    * A tenant's own read and cancel of ONE job, fenced on the tenant inside the store — what

@@ -21,6 +21,18 @@ export class StepNameReservedError extends UltimateError {
   }
 }
 
+/** `step.waitForEvent` on the mark a compensated step's own record carries. */
+export class EventNameReservedError extends UltimateError {
+  constructor(input: { job: string; step: string; event: string }) {
+    super({
+      code: 'X_JOB_DECLARATION_INVALID',
+      cause: `job "${input.job}" step "${input.step}" waits for an event named "${input.event}", which is how a step's record says that its compensate is still owed`,
+      fix: `step.waitForEvent('${input.step}', '<another name>', …)   # in job('${input.job}'), and the same name where the event is published`,
+      meta: { job: input.job, step: input.step, event: input.event },
+    });
+  }
+}
+
 /** `step.run(…, { compensate })` in a job that never declared it compensates. */
 export class StepCompensateUndeclaredError extends UltimateError {
   constructor(input: { job: string; step: string }) {

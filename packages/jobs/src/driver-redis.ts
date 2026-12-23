@@ -60,6 +60,7 @@ import {
 } from './driver-redis-scripts';
 import { redisSettleDebt } from './driver-redis-settle';
 import { redisStepStore, stepsOf } from './driver-redis-steps';
+import { REDIS_START_STRANDED } from './driver-redis-stranded';
 import { JobDuplicateError } from './errors';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
 import { redisTenantJobs } from './job-status-redis';
@@ -219,6 +220,8 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
     name: 'redis',
     steps: redisStepStore({ ns, run, client }),
     tenantJobs: redisTenantJobs({ run, stamp, endedTtlMs: deadTtlMs }),
+    startStranded: async (_names, limit) =>
+      Number(await run(REDIS_START_STRANDED, [stamp(), limit])),
     settleDebt: redisSettleDebt({
       run,
       ...(injected === undefined ? {} : { clock: injected }),

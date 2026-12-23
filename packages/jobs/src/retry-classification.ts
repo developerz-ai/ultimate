@@ -12,6 +12,7 @@ import {
   statedDelayMs,
 } from '@ultimat3/core';
 import { finiteDurationMs } from './clock';
+import type { ClaimedJob } from './driver';
 import { appendToOperatorLine, CALLER_FIX_SEPARATOR } from './failure-row';
 import type { Random, RetryDecision, RetryPolicy } from './retry';
 import { backoffDelayMs, DEFAULT_RETRY, nextRetry } from './retry';
@@ -122,21 +123,29 @@ export function rateLimitDeferralMs(
 
 /** The least a run waits on a store that just failed it: a policy with no delay would spin on it. */
 const STORE_FAILED_WAIT_MS = 1_000;
+/** Where that stops growing for a store that stays down. A policy's own longer delay still stands. */
+const STORE_DOWN_WAIT_MS = 60_000;
 
 /**
- * How long a run kept from its body by its limiter's FAILING store waits to be admitted again
- * (`refusedBeforeBody`): the policy's backoff, its attempt uncounted — what the worker's own admission
+ * How long a run kept from its body by its limiter's FAILING store — or one that answered past the
+ * job's `timeout` — waits to be admitted again (`keptFromBody`): the policy's backoff, its attempt uncounted — what the worker's own admission
  * does when `job.concurrency`'s store fails (`worker-admit.ts`). Counted, a database blip spent the
  * attempts of jobs that never ran, and dead-lettered one on its last. `undefined` for a code every
  * retry would meet again: that one fails as an attempt, and is seen.
+ *
+ * The wait doubles with every claim that spent no attempt, up to a minute: uncounted, the attempt says
+ * nothing of how often the run has been here, and the claim's ordinal does. A sleep and a drain are
+ * such claims too, so a long run waits longer on its first blip; a store that is gone is asked once a
+ * minute and not once a second, and each time is a line in the log (`jobs.attempt.unadmitted`).
  */
 export function unadmittedDeferralMs(
   policy: RetryPolicy,
-  attempt: number,
+  { attempt, claim }: Pick<ClaimedJob, 'attempt' | 'claim'>,
   error: unknown,
 ): number | undefined {
   if (classifyThrown(error) === 'terminal') return undefined;
-  return Math.max(STORE_FAILED_WAIT_MS, backoffDelayMs(policy, attempt));
+  const doubled = STORE_FAILED_WAIT_MS * 2 ** Math.max(0, claim - attempt);
+  return Math.max(Math.min(doubled, STORE_DOWN_WAIT_MS), backoffDelayMs(policy, attempt));
 }
 
 /**

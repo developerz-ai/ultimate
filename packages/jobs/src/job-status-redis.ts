@@ -32,7 +32,7 @@ return redis.call('HMGET', job, ${STATUS_FIELDS})
 `.trim();
 
 /** `owedUndos()` over the run's step hash: a completed step whose compensator has not run. */
-const OWES = `
+export const OWES = `
 local function owes(steps)
   local done, marked = {}, {}
   for _, text in ipairs(redis.call('HVALS', steps)) do
@@ -86,6 +86,7 @@ if owed and redis.call('HEXISTS', steps, '${UNWINDING_STEP}') == 0 then
   redis.call('ZREM', P .. ':park:' .. held[2], id)
   redis.call('ZREM', P .. ':run:' .. held[2], id)
   redis.call('ZADD', P .. ':wait:' .. held[2], runAt, id)
+  redis.call('ZADD', P .. ':behind', now, id)
   redis.call('HDEL', steps, '${NEXT_RUN_STEP}')
 elseif owed and not is_stopping(steps) then
   local ok, mark = pcall(cjson.decode, redis.call('HGET', steps, '${UNWINDING_STEP}'))
@@ -105,6 +106,7 @@ elseif LIVE[held[1]] and not owed then
   end
   if redis.call('HGET', P .. ':idem', held[3]) == id then redis.call('HDEL', P .. ':idem', held[3]) end
   ended(P, id, held[3], held[4], tonumber(ARGV[7]), nil, now)
+  redis.call('ZREM', P .. ':behind', id)
   if is_stopping(steps) then start_next(P, id, held[3], held[4]) end
 end
 return redis.call('HMGET', job, ${STATUS_FIELDS})

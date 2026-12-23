@@ -12,7 +12,7 @@ import { COMPENSATE_PREFIX, UNWINDING_STEP } from './errors-saga';
 import { CANCELLED_UNWIND, OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
 
 /** `owedUndos()`, over the run of `row`: a primary-key range of the run's own steps. */
-const owes = (row: string): string => `exists (
+export const owes = (row: string): string => `exists (
      select 1 from x_job_steps s
       where s.run_id = ${row}.run_id
         and (s.event = '${OWES_UNDO}' and s.status = 'completed'
@@ -26,6 +26,13 @@ const unwinding = (row: string): string => `exists (
      select 1 from x_job_steps m where m.run_id = ${row}.run_id and m.name = '${UNWINDING_STEP}')`;
 
 /**
+ * A row no worker holds: waiting, or taken from its worker by `cancelHold` a moment ago. Columns only,
+ * which a write that waited on the row lock reads again, so a claim that landed in between is seen.
+ */
+const UNHELD = `(state in ('ready', 'delayed', 'suspended')
+        or (state = 'running' and claimed_by is null))`;
+
+/**
  * End a waiting run that owes no undo: the plain cancel, and the last write of one whose undo is done
  * (`cancel-end.ts`). That one starts what was enqueued behind it since (`startNextRun`).
  */
@@ -36,7 +43,7 @@ with ended as (
      set state = 'cancelled', visible_at = null, claimed_by = null,
          last_error = coalesce(${reason}, last_error), updated_at = now()
    where ${fence} and state in ('ready', 'delayed', 'running', 'suspended')
-     and state <> 'running' and not ${owes('x_jobs')}
+     and ${UNHELD} and not ${owes('x_jobs')}
   returning *
 ), ${startNextRun('ended')}
 select ${columns}, (select count(woke) from started_next)::int as woken from ended
@@ -45,33 +52,37 @@ select ${columns}, (select count(woke) from started_next)::int as woken from end
 /**
  * Take a running row out of its worker's hands, and decide nothing: from here no step of it can be
  * recorded, so the next statement's snapshot holds every step there will be. In one statement the
- * two raced — a charge recorded between the snapshot and the row lock was cancelled over. Not due
- * before the lease it was running under would have lapsed: by then the worker's next renewal has
- * been refused, so the body has been stopped before its steps are undone. A run already undoing
- * itself is left to finish.
+ * two raced — a charge recorded between the snapshot and the row lock was cancelled over. A run
+ * already undoing itself is left to finish.
  *
- * A crash right here leaves the row to be claimed again: the cancel was never answered.
+ * It stays `running`, under the lease it had and with nobody holding it. Cut right here — the pool
+ * exhausted, the pod killed — the cancel was never answered and the row is what a dead worker leaves:
+ * reclaimed when that lease lapses, buried on its final attempt. Written back to `ready` it was a due
+ * row, which no claim compares with `max_attempts`: a job of one attempt ran a second time.
  */
 export const cancelHold = (fence: string): string =>
   `
 update x_jobs
-   set state = 'ready', claimed_by = null, run_at = greatest(visible_at, now()),
-       visible_at = null, updated_at = now()
+   set claimed_by = null, updated_at = now()
  where ${fence} and state = 'running'
    and not (${unwinding('x_jobs')} and ${owes('x_jobs')})
 returning id
 `.trim();
 
 /**
- * Turn round a waiting run that owes an undo. `reason` is the statement's own placeholder, and
- * `held` whether `cancelHold` moved the row: then its `run_at` is that lease's end, and stands. An
- * edit that waited on the run is stopped with it (`NEXT_RUN_STEP`): what is recorded from here on was
- * sent after the cancel, and runs.
+ * Turn round a run that owes an undo and nobody holds. `reason` is the statement's own placeholder.
+ * One just taken from its worker is not due before the lease it was running under would have lapsed:
+ * by then the worker's next renewal has been refused, so the body has been stopped before its steps
+ * are undone. An edit that waited on the run is stopped with it (`NEXT_RUN_STEP`): what is recorded
+ * from here on was sent after the cancel, and runs.
+ *
+ * `debounced_id` is set, to the row's own id when nothing was: that puts the run in the partial index
+ * `driver-pg-stranded.ts` finds it by, should a worker of an older release be the one that ends it.
  */
 export const cancelUndo = (
   fence: string,
   columns: string,
-  { reason, held }: { readonly reason: string; readonly held: string },
+  { reason }: { readonly reason: string },
 ): string =>
   `
 with turned as (
@@ -80,7 +91,7 @@ with turned as (
          jsonb_build_object('error', coalesce(${reason}::text, '${CANCELLED_UNWIND}'), 'cancelled', true),
          now(), now(), 1
     from x_jobs
-   where ${fence} and state in ('ready', 'delayed', 'suspended') and ${owes('x_jobs')}
+   where ${fence} and ${UNHELD} and ${owes('x_jobs')}
      for update of x_jobs
   on conflict (run_id, name) do nothing
   returning run_id
@@ -89,8 +100,10 @@ with turned as (
    where s.run_id = t.run_id and s.name = '${NEXT_RUN_STEP}'
 )
 update x_jobs
-   set state = 'ready', run_at = case when ${held}::boolean then run_at else now() end,
+   set state = 'ready',
+       run_at = case when state = 'running' then greatest(visible_at, now()) else now() end,
        visible_at = null, claimed_by = null, expires_at = null,
+       debounced_id = coalesce(debounced_id, id),
        last_error = coalesce(${reason}::text, last_error), updated_at = now()
  where ${fence} and run_id in (select run_id from turned)
 returning ${columns}
@@ -141,10 +154,10 @@ export async function pgCancel<R>(
   reason: string | undefined,
 ): Promise<R | undefined> {
   for (let tries = 0; tries < 3; tries += 1) {
-    const held = (await exec().query(statements.hold, fence)).length > 0;
+    await exec().query(statements.hold, fence);
     const [ended] = await exec().query<R>(statements.end, [...fence, reason ?? null]);
     if (ended !== undefined) return ended;
-    const [turned] = await exec().query<R>(statements.undo, [...fence, reason ?? null, held]);
+    const [turned] = await exec().query<R>(statements.undo, [...fence, reason ?? null]);
     if (turned !== undefined) return turned;
     const [left] = await exec().query<{ undoing: boolean }>(statements.again, fence);
     if (left === undefined || left.undoing) return undefined;

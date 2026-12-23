@@ -36,11 +36,8 @@ export const SQL_JOB_CANCEL_FOR = cancelEnd(FENCE, STATUS_COLUMNS, '$4');
 
 /** The running row held first, and the run that owes an undo turned round: `cancel-pg.ts`. */
 export const SQL_JOB_CANCEL_HOLD_FOR = cancelHold(FENCE);
-/** `$1`–`$3` the fence, `$4` the reason, `$5` whether the row was held. */
-export const SQL_JOB_CANCEL_UNDO_FOR = cancelUndo(FENCE, STATUS_COLUMNS, {
-  reason: '$4',
-  held: '$5',
-});
+/** `$1`–`$3` the fence, `$4` the reason. */
+export const SQL_JOB_CANCEL_UNDO_FOR = cancelUndo(FENCE, STATUS_COLUMNS, { reason: '$4' });
 /** `$1`–`$3` the fence. */
 export const SQL_JOB_CANCEL_AGAIN_FOR = cancelAgain(FENCE);
 

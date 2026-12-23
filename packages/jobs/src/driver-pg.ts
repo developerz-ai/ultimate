@@ -63,6 +63,7 @@ import {
   SQL_STEP_PUT,
   SQL_TRY_ADVISORY_LOCK,
 } from './driver-pg-sql';
+import { startStrandedPg } from './driver-pg-stranded';
 import { JOBS_WAKE_CHANNEL, SQL_WAKE } from './driver-pg-wake-sql';
 import { DriverUnavailableError, JobDuplicateError, LeaseLostError } from './errors';
 import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './errors-requeue';
@@ -289,6 +290,7 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     backfills: postgresBackfillLedger(exec),
     leases: postgresLeaseStore(exec),
     settleDebt: postgresSettleDebt(exec),
+    startStranded: (names, limit) => startStrandedPg(exec(), names, limit),
     introspect,
     tenantJobs: pgTenantJobs(exec),
     async wake(queue) {

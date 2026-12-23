@@ -26,9 +26,8 @@ import { callerActor, callerServices, callerSignal, drainedBy } from './execute-
 import { reportAttemptFailure } from './execute-report';
 import type { JobExecution } from './execute-result';
 import type { UnwindSettleOptions } from './execute-unwind';
-import { unwindAndSettle } from './execute-unwind';
+import { cancelledMark, endUndeclared, unwindAndSettle } from './execute-unwind';
 import type { AnyJobHandle } from './job';
-import { refusedBeforeBody } from './limiter-errors';
 import { createProgressReporter } from './progress';
 import { isFinalAttempt, isUnwindAttempt } from './retry';
 import {
@@ -43,7 +42,7 @@ import { createRunSignal } from './run-signal';
 import { reportSettleMiss } from './settle-miss';
 import { encodeSettleResult } from './settle-result';
 import { announceSettled, settledCode } from './settled';
-import { inJobRun } from './step-scope';
+import { inJobRun, keptFromBody } from './step-scope';
 import type { EventLookup } from './steps';
 import { isStepSuspension, stepRunner } from './steps';
 import { isUnwindReached } from './steps-suspension';
@@ -252,6 +251,8 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     if (handle.compensates && (await runner.unwinding())) {
       return await unwindAndSettle(unwinder(), undefined);
     }
+    const stopped = handle.compensates ? undefined : cancelledMark(runner);
+    if (stopped !== undefined) return await endUndeclared(unwinder(), stopped);
     completed = true;
   } catch (error) {
     // Before ANY settle: the last value a body reported is written while the row is still this
@@ -278,6 +279,8 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       });
     }
 
+    const stopped = handle.compensates || drainedBy(signal) ? undefined : cancelledMark(runner);
+    if (stopped !== undefined) return await endUndeclared(unwinder(), stopped);
     const message = renderThrowable(error);
     // The code beside the message: a caller judging the failure (`x exercise`) reads a coded
     // refusal by its code, as it reads an action's, and the message alone had lost it.
@@ -285,18 +288,17 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     const coded = thrownCode === undefined ? {} : { code: thrownCode };
     // Unwinding already: the replay stopped at its first incomplete step (`UnwindReached`) or
     // ended any other way. Never retried forward — a drain still hands the attempt back.
-    const unstarted = refusedBeforeBody(error, handle.name, claimed.runId);
+    const unstarted = keptFromBody(cancel.signal, handle.name, claimed.runId);
     if (
       handle.compensates &&
       !drainedBy(signal) &&
-      // Refused by its own `limiter`, the body never ran and nothing is registered to undo.
+      // Kept out by its own `limiter`, the body never ran and nothing is registered to undo.
       !unstarted &&
       (isUnwindReached(error) || (await runner.unwinding().catch(() => false)))
     ) {
       return await unwindAndSettle(unwinder(message), undefined);
     }
-    // Handed back uncounted, by a drain or a rate limit. Refused by its own `limiter` the body was
-    // never entered, so the row keeps its `expiresAt`; from inside the body, the run has started.
+    // Handed back uncounted. Kept out of its body, the row keeps its `expiresAt` too.
     const uncounted = {
       ...by(),
       error: failureForRow(error),
@@ -335,11 +337,10 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     // A rate-limit refusal is "not yet": rescheduled for its Retry-After with the attempt
     // UNCOUNTED, like a suspension — but left in the ready bucket (no park): it is a job still
     // waiting, and it belongs in `queue_depth`. Counted, a backlog of rate-limited `llm()` jobs was
-    // dead-lettered for having waited. A limiter whose STORE failed kept the body out the same way.
+    // dead-lettered for having waited. A limiter whose STORE failed, or answered too late, is the same.
     const refusedMs = rateLimitDeferralMs(handle.retry, claimed.attempt, error);
     const deferMs =
-      refusedMs ??
-      (unstarted ? unadmittedDeferralMs(handle.retry, claimed.attempt, error) : undefined);
+      refusedMs ?? (unstarted ? unadmittedDeferralMs(handle.retry, claimed, error) : undefined);
     if (deferMs !== undefined) {
       landed(await driver.nack(claimed.id, { ...uncounted, delayMs: deferMs }), 'retried');
       const { id: jobId, attempt } = claimed;

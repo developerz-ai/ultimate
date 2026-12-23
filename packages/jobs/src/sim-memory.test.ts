@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   expectSimHolds,
   huntSimSeeds,
+  SIM_BUG_SEEDS,
   SIM_CANCEL_SEEDS,
   seedsFrom,
   simHuntSeconds,
@@ -22,8 +23,7 @@ import { memorySimStore } from './sim-store-fixture';
 
 const MEMORY = { store: memorySimStore, compared: false, suite: 'sim-memory.test.ts' } as const;
 
-/** `SIM_BUG_SEEDS` are among the first eighty. */
-const SEEDS = [...seedsFrom(1, 80), ...SIM_CANCEL_SEEDS];
+const SEEDS = [...new Set([...seedsFrom(1, 80), ...SIM_BUG_SEEDS, ...SIM_CANCEL_SEEDS])];
 
 describe('the queue under a seeded schedule of crashes', () => {
   test('keeps every documented promise on every fixed seed', async () => {

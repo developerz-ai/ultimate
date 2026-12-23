@@ -12,14 +12,14 @@ import { DEFAULT_VISIBILITY_TIMEOUT_MS, jobDriver } from './driver';
 import type { HeldLease, LeaseStore } from './leases';
 import type { JobLimiter } from './limiter';
 import type { LimiterRefusal, LimiterSpender } from './limiter-errors';
-import { failedBeforeBody, LimiterRefusedError, LimiterUnenforceableError } from './limiter-errors';
+import { LimiterRefusedError, LimiterUnenforceableError } from './limiter-errors';
 import { didWork, limiterFrame } from './limiter-frame';
 import { type Grant, grant } from './limiter-grant';
 import { onHeldAdmission, whileHolding } from './limiter-held';
 import type { Limiter } from './limits';
 import { concurrencyLimiter } from './limits';
 import { type IntervalScheduler, type RenewalTimer, startRenewalTimer } from './renewal-timer';
-import { onGivenUp } from './step-scope';
+import { awaitBody, onGivenUp, refuseIfOver } from './step-scope';
 import type { StepStore } from './steps-store';
 
 export interface LimiterGateOptions {
@@ -177,7 +177,6 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
         spender,
         declared: limiter,
         contended,
-        ...(spender === 'job' ? { unstarted: { job, runId } } : {}),
       });
     /** The lease, or the refusal its answer earns: `spentFor` dates one that is really spent. */
     const leaseOf = (
@@ -193,6 +192,7 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
     if (store === undefined) {
       throw new LimiterUnenforceableError({ limiter: limiter.name, job, driver, spender });
     }
+    const entered = spender === 'job' ? awaitBody(job, runId) : undefined;
     const fast = local.tryAcquire(key);
     if (fast === undefined) {
       throw refused('concurrency', LIMITER_CONCURRENCY_RETRY_SECONDS);
@@ -226,13 +226,16 @@ export function limiterGate(limiter: JobLimiter, options: LimiterGateOptions): L
           return Number.isFinite(opens) ? (opens - at) / 1_000 : rateSpacing();
         });
       }
+      // Granted after the job gave up asking: the row has been handed back, and the next attempt is
+      // the one that starts. A body let in here would be the second of two.
+      refuseIfOver();
     } catch (error) {
       // Never started: this process's count and the fleet slot go back.
       fast.abandon();
       if (slot !== undefined) await releaseSlot(store, slot, limiter.name, job);
-      if (spender === 'job') failedBeforeBody(error, { job, runId });
       throw error;
     }
+    entered?.();
 
     const renewal =
       slot === undefined

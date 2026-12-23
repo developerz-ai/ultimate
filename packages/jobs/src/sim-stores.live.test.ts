@@ -21,12 +21,10 @@ const redisUrl = Bun.env['TEST_REDIS_URL'] ?? '';
 const HUNT_MS = simHuntSeconds() * 1_000;
 
 /**
- * What a bare Redis driver does not do: it has no operator's `retry`, and with more lapsed leases
- * than free slots it hands them out by lease end where memory and Postgres go by `runAt`.
+ * What a bare Redis driver does not do: it has no operator's `retry`.
  */
 const forRedis = (program: SimProgram): SimProgram => ({
   ...program,
-  slots: 8,
   commands: program.commands.filter((command) => command.do !== 'retry'),
 });
 

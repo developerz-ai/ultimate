@@ -135,6 +135,48 @@ describe('a cancel and the step it lands on, on Postgres', () => {
     expect(taken).toBe(1);
   });
 
+  /** Every statement after the first is refused: an exhausted pool, a timeout, a pod killed there. */
+  const cut = () => {
+    let sent = 0;
+    const executor: PgExecutor = {
+      query: (text, values) => {
+        sent += 1;
+        return sent === 1
+          ? pg.executor.query(text, values)
+          : Promise.reject(new TypeError('connection reset'));
+      },
+    };
+    return pgTenantJobs(() => executor).cancel(query(), 'changed my mind');
+  };
+  const ask = { queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w2' };
+
+  test('cut after its first statement, it never runs a job more often than it declares', async () => {
+    await pg.executor.query('update x_jobs set max_attempts = 1', []);
+    await expect(cut()).rejects.toThrow('connection reset');
+    // The body has been stopped, and nobody may start it again before its lease would have lapsed.
+    expect(
+      await driver.heartbeat(claimed.id, { ...claimOf(claimed), visibilityTimeoutMs: 1 }),
+    ).toBe(false);
+    expect(await driver.claim(ask)).toEqual([]);
+    await pg.age(60_000);
+    // A lapsed final attempt, as of a worker that died: buried, and not attempt 2 of 1.
+    expect(await driver.claim(ask)).toEqual([]);
+    expect((await driver.introspect?.job(claimed.id))?.state).toBe('dead');
+  });
+
+  test('sent again after such a cut, it ends the run, or turns it round', async () => {
+    await expect(cut()).rejects.toThrow('connection reset');
+    expect((await cancel())?.state).toBe('cancelled');
+  });
+
+  test('a run that owes an undo, cut there, is turned round by the next cancel', async () => {
+    await charge();
+    await expect(cut()).rejects.toThrow('connection reset');
+    const turned = await cancel();
+    expect([turned?.state, turned?.runAt]).toEqual(['ready', claimed.visibleAt]);
+    expect((await names()).sort()).toEqual(['charge', 'unwinding']);
+  });
+
   test('the three statements are one cancel: the undo is sent only for a run that owes one', async () => {
     let undos = 0;
     await cancel(SQL_JOB_CANCEL_UNDO_FOR, async () => {

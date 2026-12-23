@@ -55,9 +55,11 @@ export function simTime(owner: () => unknown, random: SimRandom): SimTime {
     return () => armed.delete(timer);
   };
 
+  /** Not the simulation's: a store's own client, or what an earlier test file of this process left. */
+  const foreign = (): boolean => !passthrough && owner() === undefined;
   const handles = new WeakMap<object, () => void>();
   const simulated = (run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): unknown => {
-    if (passthrough) return setTimeout(run, ms, ...args);
+    if (passthrough || foreign()) return setTimeout(run, ms, ...args);
     const handle = { unref: () => handle, ref: () => handle, hasRef: () => false };
     handles.set(
       handle,
@@ -71,7 +73,7 @@ export function simTime(owner: () => unknown, random: SimRandom): SimTime {
     else cancel();
   };
   Object.assign(globalThis, { setTimeout: simulated, clearTimeout: cancelled });
-  Math.random = random.unit;
+  Math.random = () => (foreign() ? unit() : random.unit());
 
   const under = async <T>(real: boolean, work: () => Promise<T>): Promise<T> => {
     const before = passthrough;
