@@ -32,7 +32,6 @@ export const ADOPTION_GLOBS: readonly string[] = [
 
 export const skipAdoptionPath = (path: string): boolean =>
   path === 'CHANGELOG.md' ||
-  path.startsWith('.changes/') ||
   path.startsWith('docs/changelog/') ||
   path.startsWith('docs/plans/') ||
   path.startsWith('docs/history/');

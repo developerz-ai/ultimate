@@ -23,7 +23,7 @@ describe('unit · a release refuses a working tree with changes in it', () => {
 
   test('every porcelain status shape yields its path, the leading space included', () => {
     const porcelain = [
-      ' M CHANGELOG.md',
+      ' M docs/changelog/unreleased.md',
       'M  scripts/release.ts',
       '?? scratch.ts',
       'R  a.ts -> b.ts',
@@ -31,7 +31,7 @@ describe('unit · a release refuses a working tree with changes in it', () => {
       .concat('MM packages/core/package.json')
       .join('\n');
     expect(dirtyPaths(porcelain)).toEqual([
-      'CHANGELOG.md',
+      'docs/changelog/unreleased.md',
       'scripts/release.ts',
       'scratch.ts',
       'a.ts -> b.ts',
@@ -49,13 +49,13 @@ describe('unit · a release refuses a working tree with changes in it', () => {
   });
 
   test('the release notes alone are not dirt: the bump promotes them', () => {
-    expect(treeDirtyFindings(' M CHANGELOG.md', RERUN)).toEqual([]);
+    expect(treeDirtyFindings(' M docs/changelog/unreleased.md', RERUN)).toEqual([]);
   });
 
   test('the release notes do not excuse anything beside them', () => {
-    const [finding] = treeDirtyFindings(' M CHANGELOG.md\n M README.md', RERUN);
+    const [finding] = treeDirtyFindings(' M docs/changelog/unreleased.md\n M README.md', RERUN);
     expect(finding?.cause).toContain('1 uncommitted change(s)');
-    expect(finding?.cause).not.toContain('CHANGELOG.md');
+    expect(finding?.cause).not.toContain('docs/changelog/unreleased.md');
   });
 
   test('a long list is capped, and says how many it left out', () => {

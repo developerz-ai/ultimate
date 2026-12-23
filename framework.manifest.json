@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "buildId": "ad6bc4240f679acd88e190e59ffe8a1cd251b38a319798dbd7d41246b1856858",
+  "buildId": "d1f7a4836149f94f27957b9ca36759af6c30e3672a72b1e5866dbf1cb0eedf0b",
   "tiers": {
     "0": [
       "core",
@@ -1120,11 +1120,6 @@
       "code": "X_CDP_TIMEOUT",
       "owner": "scraping",
       "at": "packages/scraping/src/cdp-error-codes.ts"
-    },
-    {
-      "code": "X_CHANGELOG_FRAGMENT_INVALID",
-      "owner": "scripts",
-      "at": "scripts/lib/changelog-fragment-release.ts"
     },
     {
       "code": "X_CHANGELOG_HIGHLIGHTS_MISSING",
@@ -5284,7 +5279,7 @@
     {
       "code": "X_RELEASE_UNRELEASED_MISSING",
       "owner": "scripts",
-      "at": "scripts/lib/release-changelog.ts"
+      "at": "scripts/lib/changelog-pending.ts"
     },
     {
       "code": "X_RELEASE_VERSION_INVALID",

@@ -14,7 +14,7 @@ describe('unit · a major waits for its window', () => {
       [
         '# Changelog',
         '',
-        '## [Unreleased]',
+        '# Unreleased',
         '',
         '- next',
         '',

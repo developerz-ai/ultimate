@@ -101,7 +101,7 @@ A security fix that cannot be made non-breaking may ship a major inside the wind
 bun run scripts/release.ts --bump major --security GHSA-xxxx-xxxx-xxxx --dry-run --json
 ```
 
-The advisory id (a `GHSA-…` or `CVE-…`) is recorded under the heading of the release's `docs/changelog/<version>.md` (under `[Unreleased]` in `CHANGELOG.md` before the bump) as `> **Security exception:** \`<id>\``, and the bump commit's body carries `Security-Exception: <id>`. The same recorded line lets a removal skip its deprecation minor.
+The advisory id (a `GHSA-…` or `CVE-…`) is recorded under the heading of the release's `docs/changelog/<version>.md` (in `docs/changelog/unreleased.md` before the bump) as `> **Security exception:** \`<id>\``, and the bump commit's body carries `Security-Exception: <id>`. The same recorded line lets a removal skip its deprecation minor.
 
 ## Who decides
 

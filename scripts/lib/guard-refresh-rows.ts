@@ -9,7 +9,7 @@ export const GUARD_REFRESH_PAGE = 'wiki/Upgrading.md';
 /** `packages/cli/src/templates/guard-<stem>.ts`, never its test: the test is the framework's own. */
 const TEMPLATE_FILE = /^packages\/cli\/src\/templates\/guard-([a-z0-9-]+)\.ts$/;
 
-/** One release range's changed guards: `to` undefined is `[Unreleased]`, the tree past `from`. */
+/** One release range's changed guards: `to` undefined is unreleased, the tree past `from`. */
 export interface GuardChange {
   readonly from: string;
   readonly to: string | undefined;

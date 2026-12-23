@@ -17,7 +17,7 @@ the next page first. To file an issue for a maintainer, use the raw-task file yo
 
 Read everything merged since the last release (`git log <data.lastTag>..origin/main` — `lastTag`
 already carries its `v`), the diffs of
-`data.shipping` and `## [Unreleased]`, then ask: does someone using the published packages get
+`data.shipping` and `docs/changelog/unreleased.md`, then ask: does someone using the published packages get
 something real from a release now?
 
 - Usually yes: a fix they can hit, a feature they can use, a dependency change that reaches what
@@ -77,12 +77,12 @@ raw task saying the lane has no `next` branch. `cannot_tell` is never read as gr
    full page, so read `&page=2` before saying none) and look for the title
    `chore: release <next>` or `release: <next>`, `<next>` being `data.next`. One open is that release in
    flight: change nothing, and say so.
-2. Write the notes under `## [Unreleased]` in `CHANGELOG.md`, replacing `Nothing yet.`: `### Highlights`
+2. Write the notes in `docs/changelog/unreleased.md`, under its title: `### Highlights`
    first (at most five plain bullets a user cares about), then `### Added`, `### Changed` or `### Fixed`
    over what `data.shipping` lists. A Dependabot-only window names each bumped runtime dependency and
-   its new range under `### Changed`. `CHANGELOG.md` is the one file the bump accepts already edited.
-3. Run `data.command` with `--dry-run` first. A refusal you cannot fix from its `fix:` line: put
-   `Nothing yet.` back so the tree is unchanged, report it, stop. Then run `data.command`
+   its new range under `### Changed`. It is the one file the bump accepts already edited.
+3. Run `data.command` with `--dry-run` first. A refusal you cannot fix from its `fix:` line: take
+   your notes out again so the tree is unchanged, report it, stop. Then run `data.command`
    (`bun run scripts/release.ts --version <next>`), `bun run scripts/release.ts --check <next>` and
    `bun run scripts/changelog-check.ts --json`. Anything still red after the bump goes in `PR.md`:
    CI holds that pull request, and nobody hand-edits a stamped file.

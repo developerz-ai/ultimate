@@ -30,9 +30,9 @@ export function datedVersions(changelog: Changelog): ReadonlySet<string> {
 }
 
 // "unreleased" with a version inside the 40 characters either side of it — across a line break,
-// because prose wraps at 100 columns — but never the changelog's own `[Unreleased]` heading name,
-// which is a place, not a claim.
-const WORD = /(?<![[\w])unreleased\b/gi;
+// because prose wraps at 100 columns — but never the changelog's own `[Unreleased]` heading name or
+// `unreleased.md`, which is a place, not a claim.
+const WORD = /(?<![[\w])unreleased\b(?!\.md)/gi;
 const VERSION = /\d+\.\d+\.\d+/g;
 const WINDOW = 40;
 

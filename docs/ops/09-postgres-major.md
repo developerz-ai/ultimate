@@ -62,4 +62,4 @@ with the old cluster.
 |---|---|
 | 1 | `bun run verify` |
 | 2 | `bun run scripts/reference-app-gate.ts` |
-| 3 | a `CHANGELOG.md` `[Unreleased]` line under `### Changed`: the test services' new major, and the server range the framework is now tested on |
+| 3 | a `docs/changelog/unreleased.md` line under `### Changed`: the test services' new major, and the server range the framework is now tested on |

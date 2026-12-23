@@ -17,10 +17,9 @@ npm view @ultimat3/core version
 ```
 
 A Closed row whose release is newer than the [footer](_Footer)'s is fixed in the repository and in **no published release** yet; if you
-are on an earlier version, treat those rows as open and take the workaround. `[Unreleased]` in
-[`CHANGELOG.md`](https://github.com/developerz-ai/ultimate/blob/main/CHANGELOG.md) is the source of
-truth for what the next release carries, and most of what it fixes was never a row here. Read that section rather than this sentence: `grep -n '^## '
-CHANGELOG.md` finds its bounds, and it changes on any commit.
+are on an earlier version, treat those rows as open and take the workaround. [`docs/changelog/unreleased.md`](https://github.com/developerz-ai/ultimate/blob/main/docs/changelog/unreleased.md)
+is the source of truth for what the next release carries, and most of what it fixes was never a row
+here.
 
 **Publication is not a gap.** All 32 workspaces are on the registry, every one with a provenance attestation, `As of 2026-11-10` by `bun run scripts/registry-audit.ts --json`, which `registry-audit.yml` re-runs daily;
 `@ultimat3/scraping` was the last never-published package and was bootstrapped by hand at 2.0.0

@@ -12,5 +12,5 @@ export const MAX_UNTAGGED_SECTIONS = 3;
 
 /** The released, bare-semver sections, newest first: the versions a release tag can name. */
 export const releasedVersions = (changelog: Changelog): readonly string[] =>
-  // `[Unreleased]` parses to `unreleased`, which no semver pattern matches.
+  // The pending notes parse to `unreleased`, which no semver pattern matches.
   changelog.map((section) => section.version).filter((version) => /^\d+\.\d+\.\d+$/.test(version));

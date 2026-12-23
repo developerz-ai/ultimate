@@ -356,19 +356,18 @@ appears in the real list by existing on disk, whether or not anyone updates this
 Each is cloned at its HEAD, upgraded by this tree's own `x upgrade` from loopback, and checked before
 and after; only a new red is a finding. The adopter canary asks the same of npm after the release.
 
-**`## [Unreleased]` in `CHANGELOG.md` IS the release notes.** Each change writes its note as one
-file, `.changes/<issue>-<slug>.md`: a `### Added`, `### Changed`, `### Deprecated`, `### Removed`,
-`### Fixed`, `### Security` or `### Highlights` line, a blank line, then its bullets — the block it
-would have been under `[Unreleased]`, so two open pull requests never edit one line (#1484). Every
-rule and the release read `[Unreleased]` with the fragments folded in, each under its heading in
-file-name order. Validate them before a bump with `bun run changelog-check --json`: one the fold
-cannot read is `X_CHANGELOG_FRAGMENT_INVALID`, and the release itself refuses to start over one, or
-over a fragment git does not track. Step 1 moves that body to `docs/changelog/<version>.md`, adds its row to the index table in
-`CHANGELOG.md` and opens a fresh empty `[Unreleased]`. `CHANGELOG.md` is the index, one file per
-release holds its notes; a release section written into the index, or a table row out of step with
-its file, is `X_DOC_CHANGELOG_SECTION_INVALID`, fixed by `bun run scripts/changelog-index.ts --write`.
-A release with nothing under `[Unreleased]` and no commit since the previous tag is **refused**
-(`X_DOC_CHANGELOG_SECTION_INVALID`), never published as an empty section.
+**`docs/changelog/unreleased.md` IS the release notes.** Each change adds its bullet there, under
+`### Highlights`, `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or
+`### Security`; with nothing pending the file is its `# Unreleased` title alone. Any other line is
+refused by `bun run changelog-check --json` and by the release. The file merges by union
+(`.gitattributes`), so two branches that each add a bullet keep both when merged locally: a heading
+that doubles is one block in the release, and a note an earlier release holds is not announced twice.
+Step 1 moves the notes to `docs/changelog/<version>.md`, adds its row to the index table in
+`CHANGELOG.md` and resets `unreleased.md` to its title. `CHANGELOG.md` is only the index; notes or a
+release section written into it, or a table row out of step with its file, is
+`X_DOC_CHANGELOG_SECTION_INVALID` (`bun run scripts/changelog-index.ts --write` repairs a section or
+a row). A release with nothing pending and no commit since the previous tag is **refused** under the
+same code, never published as an empty section.
 
 **The major window** ([`wiki/Stability.md`](wiki/Stability.md)): from v30, at most one major per 90
 days, counted between the dated `## X.0.0` headings. `--bump major` (or `--version X.0.0`) inside it
@@ -416,9 +415,9 @@ behind that trigger.
    The counts are checked against that major's own file, `docs/changelog/<major>.0.0.md` —
    `bun run scripts/changelog-check.ts --json`.
 1. `bun run scripts/release.ts --bump patch|minor|major` — bumps every package in lockstep and
-   **promotes** `## [Unreleased]` to `docs/changelog/<version>.md`, headed `## X.Y.Z - <date>`, with its
-   row in the `CHANGELOG.md` index and a fresh empty `[Unreleased]`, and deletes the `.changes/`
-   fragments it promoted. Commit subjects since the
+   **promotes** `docs/changelog/unreleased.md` to `docs/changelog/<version>.md`, headed
+   `## X.Y.Z - <date>`, with its row in the `CHANGELOG.md` index, and resets `unreleased.md` to its
+   title. Commit subjects since the
    previous tag are appended **inside** that file under
    `### Commits`. Dry it first: `--bump patch --dry-run --json` computes the promotion, refuses on
    the same findings, names the three writes below, and writes nothing.
@@ -509,7 +508,7 @@ tooling, `bun.lock`, `.github/`, docs, the wiki and the tracked apps ship nothin
 |---|---|
 | `awaiting_tag` | the tree is stamped past the last tag: a release PR merged and `release-tag.yml` has not tagged it yet |
 | `nothing_ships` | no commit in the window changes a published file |
-| `major_needs_a_maintainer` | a `BREAKING —` line under `[Unreleased]`, or a `!:` subject: a major's `wiki/Upgrading.md` walkthrough is a maintainer's judgement |
+| `major_needs_a_maintainer` | a pending `BREAKING —` line, or a `!:` subject: a major's `wiki/Upgrading.md` walkthrough is a maintainer's judgement |
 | `settling` | the oldest shipping commit is younger than `--settle-hours` (default 24); `.data.dueAt` says when |
 
 Otherwise `.data.due` is `true`, which says shipping commits have waited and leaves the call to the judge, and the bump is still the prose rule (`BREAKING —` or `!:` major, `### Added` or a
@@ -528,7 +527,7 @@ Every field of `DueDecision` in `scripts/lib/release-due-rule.ts`, one row each:
 | `inert` | number | window commits that ship nothing |
 | `dueAt` | string | ISO-8601 UTC, when a settling window becomes due |
 | `command` | string | the one command to run next, e.g. `bun run scripts/release.ts --version <next>` |
-| `notes` | array | what `[Unreleased]` owes first — a Dependabot-only window: a `### Changed` line per bumped dependency |
+| `notes` | array | what `unreleased.md` owes first — a Dependabot-only window: a `### Changed` line per bumped dependency |
 | `breaking` | array | the verbatim `BREAKING —` lines and `!:` subjects that forced a major, empty on every other decision, and the list the maintainer issue pastes |
 | `headSha` | string | HEAD's SHA when the decision resolved, the anchor an ask body quotes |
 | `windowOpensOn` | string | `YYYY-MM-DD`, on a `major_needs_a_maintainer` decision made before the next major window opens ([Stability](wiki/Stability.md)); the maintainer's call waits for that date |

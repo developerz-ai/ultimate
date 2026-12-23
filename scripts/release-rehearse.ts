@@ -12,7 +12,7 @@ import { report } from './lib/log';
 import { importsStampReader, type SourceFile, stampReaders } from './lib/stamp-readers';
 
 /**
- * The changelog side of a bump, dropped under `--rehearse`: a pull request's `[Unreleased]` may
+ * The changelog side of a bump, dropped under `--rehearse`: a pull request's pending notes may
  * hold nothing yet, and promoting it is the release PR's own act. Everything stamped from the
  * manifests (manifests, chart, `framework.manifest.json`, `bun.lock`, the footer, the API lock)
  * is still written — that is the version a test can bake in.

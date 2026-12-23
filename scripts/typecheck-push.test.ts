@@ -88,7 +88,7 @@ describe('pushTypecheck', () => {
         'docs/a.md',
         'wiki/B.md',
         '.github/workflows/ci.yml',
-        '.changes/1-a.md',
+        'docs/changelog/unreleased.md',
         'lefthook.yml',
       ]),
     ).toEqual({ mode: 'none' });

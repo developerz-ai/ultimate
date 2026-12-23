@@ -23,7 +23,7 @@ const changelog = (lines: readonly string[]): string =>
   [
     '# Changelog',
     '',
-    '## [Unreleased]',
+    '# Unreleased',
     '',
     '### Changed',
     '',
@@ -100,7 +100,7 @@ describe('pairing', () => {
       upgrading({}),
     );
     expect(kinds(gaps).join('\n')).toContain(
-      '1 BREAKING line(s) in [Unreleased] name no Upgrading entry',
+      '1 BREAKING line(s) in docs/changelog/unreleased.md name no Upgrading entry',
     );
     expect(kinds(gaps).join('\n')).toContain('row 2 named by no BREAKING line');
     expect(pairingFinding(gaps[0] ?? expect.unreachable()).code).toBe('X_DOC_MIGRATION_UNPAIRED');
@@ -146,15 +146,15 @@ describe('pairing', () => {
 
 describe('the in-flight major, before its release', () => {
   // The walkthrough is headed with the version it WILL be (`29.x → 30.0.0`) and CHANGELOG.md has no
-  // `## 30.0.0` yet: its lines sit under [Unreleased]. Until 2026-11-03 that walkthrough paired
+  // `## 30.0.0` yet: its lines are pending. Until 2026-11-03 that walkthrough paired
   // with nothing, so a drifted key passed every PR and failed only at the release commit.
   const inFlight = (page: string): string =>
     page.replace('23.x → 24.0.0, entry by entry — **unreleased**', '23.x → 24.0.0, entry by entry');
 
-  test('a walkthrough naming the next major pairs against [Unreleased]', () => {
+  test('a walkthrough naming the next major pairs against the pending notes', () => {
     const drifted = changelog(['- **BREAKING — (#1) one.** text', '- **BREAKING — (#3) three.**']);
     expect(kinds(check(drifted, inFlight(upgrading({})))).join('\n')).toContain(
-      "[Unreleased]'s BREAKING lines and the Entry by entry table",
+      "docs/changelog/unreleased.md's BREAKING lines and the Entry by entry table",
     );
     expect(check(changelog(KEYED), inFlight(upgrading({})))).toEqual([]);
   });
@@ -211,7 +211,7 @@ describe('a release file', () => {
   test('a finding names the docs/changelog/ file and the line inside it', () => {
     const file = 'docs/changelog/24.0.0.md';
     const sections = [
-      ...parseChangelog('## [Unreleased]\n\nNothing yet.\n'),
+      ...parseChangelog('# Unreleased\n'),
       ...parseChangelog('## 24.0.0 - x\n\n### Changed\n\n- **BREAKING — unkeyed.**\n', file),
     ];
     const page = upgrading({}).replace(

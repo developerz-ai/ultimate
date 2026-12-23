@@ -37,9 +37,9 @@ and the walkthrough lives there.
 
 ## The changelog is the record; the wiki section is the walkthrough
 
-The changelog is `[Unreleased]` in the `CHANGELOG.md` index — each pending change a `.changes/*.md`
-fragment folded into it — and one `docs/changelog/<version>.md` per release
-(`scripts/lib/changelog-store.ts`), so "`CHANGELOG.md`" below means the release's file.
+The changelog is `docs/changelog/unreleased.md`, where a pending change's note waits, and one
+`docs/changelog/<version>.md` per release (`scripts/lib/changelog-store.ts`); `CHANGELOG.md` is the
+index. "`CHANGELOG.md`" below means the release's file.
 
 Link across, never duplicate. A table copied into both disagrees with itself by the next patch.
 
@@ -49,7 +49,7 @@ Link across, never duplicate. A table copied into both disagrees with itself by 
 | why the change was necessary, at length, with the measurement behind it | the one diff a reader pastes |
 | the issue number | where in an app the affected spelling hides, and what finds it |
 
-6.0.0's 43-name table is the standing temptation: it lives under `[Unreleased]` in `CHANGELOG.md`
+6.0.0's 43-name table is the standing temptation: it lives in the release's file
 and the wiki section links to it by anchor. Copying it would give a reader two lists to reconcile
 the first time one gains a row.
 
@@ -97,7 +97,7 @@ Re-derive the counts, never increment them:
 
 ```sh
 grep -cE '^(- \*\*|### )BREAKING —' docs/changelog/<major>.0.0.md   # one major
-cat docs/changelog/*.md | grep -cE '^(- \*\*|### )BREAKING —'  # every retained release
+cat docs/changelog/[0-9]*.md | grep -cE '^(- \*\*|### )BREAKING —'  # every retained release
 ```
 
 An **entry** is a line marked `BREAKING —`, which is what makes the number reproducible. It is not

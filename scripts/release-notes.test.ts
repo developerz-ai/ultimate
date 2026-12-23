@@ -12,9 +12,7 @@ const TEXT = [
   '',
   'Preamble that belongs to no release.',
   '',
-  '## [Unreleased]',
-  '',
-  'Nothing yet.',
+  '# Unreleased',
   '',
   '## 1.2.0 - 2026-10-01',
   '',
@@ -43,9 +41,11 @@ describe('unit · release-notes · one section, and only that one', () => {
     expect(sectionBody(CHANGELOG, '1.1.0')).toBe('### Fixed\n\n- an older thing');
   });
 
-  test('[Unreleased] with only its placeholder is empty, never "Nothing yet."', () => {
+  test('nothing pending is an empty body', () => {
     expect(sectionBody(CHANGELOG, UNRELEASED_VERSION)).toBe('');
-    const filled = parseChangelog(TEXT.replace('Nothing yet.', '### Fixed\n\n- pending'));
+    const filled = parseChangelog(
+      TEXT.replace('# Unreleased\n', '# Unreleased\n\n### Fixed\n\n- pending\n'),
+    );
     expect(sectionBody(filled, UNRELEASED_VERSION)).toBe('### Fixed\n\n- pending');
   });
 
@@ -132,9 +132,7 @@ describe('unit · release-notes · a highlighted section is a short Release body
   const highlightedText = [
     '# Changelog',
     '',
-    '## [Unreleased]',
-    '',
-    'Nothing yet.',
+    '# Unreleased',
     '',
     '## 30.0.0 - 2026-11-10',
     '',

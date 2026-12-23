@@ -39,6 +39,8 @@ Each row is a read of the repository or of GitHub; each red one is an `X_FINISHE
 
 `As of 2026-12-23` fixes ship on the latest major only (owner's decision, [`SECURITY.md`](../../SECURITY.md)): maintenance lanes are gone, and `lanes-exist` reads `next` alone.
 
+`As of 2026-12-23` pending release notes are bullets in [`docs/changelog/unreleased.md`](../changelog/unreleased.md), not one file per change under `.changes/` (#1484, owner's decision): the folder needed a fold, a cleanup and a code of its own.
+
 Two readings are decisions, flagged so a later plan can overturn them in one constant each:
 `FRAMEWORK_ONLY_STEPS` (`scripts/finished-gate.ts`) holds `roadmap` alone, so a tracked app's skip
 of any other step — `dummy/docs-site`'s `job` included — is red; and `DECIDED_HEADINGS` /

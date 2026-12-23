@@ -4,7 +4,7 @@ name: release-tag
 # (or to `release/<major>.x`, an older major's line: no fix ships there, wiki/Stability.md)
 # — its subject matches `scripts/lib/release-subject.ts` (`chore: release X.Y.Z (#N)`) — and the
 # version it stamps has no tag yet, this workflow cuts that release as a maintainer used to by hand: the ANNOTATED tag on the commit ci.yml judged, the GitHub Release with that version's
-# CHANGELOG.md section as its notes, and a dispatch of release.yml at the tag.
+# docs/changelog/ file as its notes, and a dispatch of release.yml at the tag.
 #
 # The hand step is what went wrong, for humans and the bot alike: a lightweight tag (which
 # `--follow-tags` never pushes and release-preflight refuses), a Release cut before the bump
@@ -147,7 +147,7 @@ jobs:
         run: bun run scripts/release.ts --check "$VERSION" --json
 
       # Multi-line, so written as a delimited output: `cut` reads it without a checkout.
-      - name: the release notes are that version's CHANGELOG.md section
+      - name: the release notes are that version's docs/changelog/ file
         id: notes
         if: steps.release.outputs.cut == 'true'
         env:

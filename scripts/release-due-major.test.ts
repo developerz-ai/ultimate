@@ -38,7 +38,7 @@ const NOW = Date.UTC(2026, 9, 14, 12);
 
 const MANIFEST = (version: string): string =>
   `${JSON.stringify({ name: '@ultimat3/core', version, files: ['src', '!src/**/*.test.ts'] }, null, 2)}\n`;
-const CHANGELOG = '# Changelog\n\n## [Unreleased]\n\nNothing yet.\n';
+const UNRELEASED = '# Unreleased\n';
 const RELEASE_1_0_0 = '## 1.0.0 - 2026-10-01\n\n- first\n';
 /** A repository with one publishable package, released and tagged at 1.0.0. */
 async function released() {
@@ -102,7 +102,7 @@ async function released() {
     {
       'packages/core/package.json': MANIFEST('1.0.0'),
       'packages/core/src/a.ts': 'export const a = 1;\n',
-      'CHANGELOG.md': CHANGELOG,
+      'docs/changelog/unreleased.md': UNRELEASED,
       'docs/changelog/1.0.0.md': RELEASE_1_0_0,
     },
     'chore: release 1.0.0 (#1)',
@@ -135,7 +135,7 @@ describe('unit · release-due · the pending-major issue twin', () => {
     await land(
       {
         'packages/core/src/a.ts': 'export const a = 2;\n',
-        'CHANGELOG.md': CHANGELOG.replace('Nothing yet.', BREAKING),
+        'docs/changelog/unreleased.md': `${UNRELEASED}\n### Changed\n\n${BREAKING}\n`,
       },
       'fix(core): two',
     );
@@ -166,7 +166,7 @@ describe('unit · release-due · the pending-major issue twin', () => {
     await land(
       {
         'packages/core/src/a.ts': 'export const a = 2;\n',
-        'CHANGELOG.md': CHANGELOG.replace('Nothing yet.', BREAKING),
+        'docs/changelog/unreleased.md': `${UNRELEASED}\n### Changed\n\n${BREAKING}\n`,
       },
       'fix(core): two',
     );
@@ -228,7 +228,7 @@ describe('unit · release-due · the pending-major issue twin', () => {
     await land(
       {
         'packages/core/src/a.ts': 'export const a = 2;\n',
-        'CHANGELOG.md': CHANGELOG.replace('Nothing yet.', BREAKING),
+        'docs/changelog/unreleased.md': `${UNRELEASED}\n### Changed\n\n${BREAKING}\n`,
       },
       'fix(core): two',
     );
@@ -257,7 +257,7 @@ describe('unit · release-due · the next lane proposes a major, never cuts one'
   async function stable(): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), 'release-due-next-'));
     madeDirs.push(dir);
-    await Bun.write(join(dir, 'CHANGELOG.md'), CHANGELOG);
+    await Bun.write(join(dir, 'docs/changelog/unreleased.md'), UNRELEASED);
     await Bun.write(join(dir, 'docs/changelog/31.0.0.md'), '## 31.0.0 - 2026-11-10\n\n- stable\n');
     await Bun.write(join(dir, 'docs/changelog/31.30.0.md'), '## 31.30.0 - 2026-11-15\n\n- minor\n');
     return dir;

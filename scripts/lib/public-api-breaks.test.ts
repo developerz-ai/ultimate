@@ -13,41 +13,39 @@ const changelog = (text: string) => [
 ];
 
 describe('public-api-breaks · a declared break', () => {
-  test('a BREAKING item under [Unreleased] naming the symbol, on its line or below it', () => {
+  test('a pending BREAKING item naming the symbol, on its line or below it', () => {
     const log = changelog(
-      '## [Unreleased]\n\n- **BREAKING —** (#1) the renderer\n  now takes `render(width: string)`.\n- other\n',
+      '# Unreleased\n\n- **BREAKING —** (#1) the renderer\n  now takes `render(width: string)`.\n- other\n',
     );
     expect(declaredBreak(log, '2.0.0', 'render')).toBe(true);
   });
 
   test('a name only in a following, non-breaking item is not declared', () => {
-    const log = changelog('## [Unreleased]\n\n- **BREAKING —** (#1) x\n- `render` got faster\n');
+    const log = changelog('# Unreleased\n\n- **BREAKING —** (#1) x\n- `render` got faster\n');
     expect(declaredBreak(log, '2.0.0', 'render')).toBe(false);
   });
 
   test('a `### BREAKING —` heading covers the items under it', () => {
-    const log = changelog(
-      '## [Unreleased]\n\n### BREAKING — (#2) renames\n\n- `render` → `paint`\n',
-    );
+    const log = changelog('# Unreleased\n\n### BREAKING — (#2) renames\n\n- `render` → `paint`\n');
     expect(declaredBreak(log, '2.0.0', 'render')).toBe(true);
   });
 
   test('a whole word only: `renderAll` does not declare `render`', () => {
-    const log = changelog('## [Unreleased]\n\n- **BREAKING —** (#1) `renderAll` changed\n');
+    const log = changelog('# Unreleased\n\n- **BREAKING —** (#1) `renderAll` changed\n');
     expect(declaredBreak(log, '2.0.0', 'render')).toBe(false);
   });
 
   // A symbol name is matched as text: `$`, `.` and `\` mean themselves, never a pattern.
   test('a name is literal: every RegExp metacharacter in it, the backslash included', () => {
-    const log = changelog('## [Unreleased]\n\n- **BREAKING —** (#1) `aXb` and `7` changed\n');
+    const log = changelog('# Unreleased\n\n- **BREAKING —** (#1) `aXb` and `7` changed\n');
     expect(declaredBreak(log, '2.0.0', 'a.b')).toBe(false);
     expect(declaredBreak(log, '2.0.0', '\\d')).toBe(false);
-    const named = changelog('## [Unreleased]\n\n- **BREAKING —** (#1) `$x`, `a.b`, `\\d`\n');
+    const named = changelog('# Unreleased\n\n- **BREAKING —** (#1) `$x`, `a.b`, `\\d`\n');
     for (const name of ['$x', 'a.b', '\\d']) expect(declaredBreak(named, '2.0.0', name)).toBe(true);
   });
 
   test("the current version's own section counts; an older one does not", () => {
-    const log = changelog('## [Unreleased]\n\nNothing yet.\n');
+    const log = changelog('# Unreleased\n');
     expect(declaredBreak(log, '1.0.0', 'old')).toBe(true);
     expect(declaredBreak(log, '1.0.1', 'old')).toBe(false);
   });
