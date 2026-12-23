@@ -68,7 +68,7 @@ const VIEWS: Readonly<Record<string, readonly [string, string]>> = {
   ],
   saved: [
     '<input name="note" value="server"><select name="status"><option value="open">Open</option><option value="closed">Closed</option></select><input type="checkbox" name="done">',
-    '<input name="note" value="server" onInput={on()} onChange={on()} /><select name="status" onChange={on()}><option value="open">Open</option><option value="closed">Closed</option></select><input type="checkbox" name="done" onChange={on()} />',
+    '<input name="note" value="server" onInput={on(save)} onChange={on(save)} /><select name="status" onChange={on(save)}><option value="open">Open</option><option value="closed">Closed</option></select><input type="checkbox" name="done" onChange={on(save)} />',
   ],
   scroller: [
     `<div style="height:60px;overflow:auto"><p style="height:900px">Long</p></div>`,
@@ -90,6 +90,7 @@ export function mount(el: HTMLElement, props: { view: string }): () => void {
   const [size, setSize] = createSignal('s');
   const say = (event: any) => w.__heard.push(event.type + ':' + (event.currentTarget.type === 'checkbox' ? event.currentTarget.checked : event.currentTarget.value));
   const on = (set?: (value: string) => void) => (event: any) => { say(event); set?.(event.currentTarget.value); };
+  const save = () => void fetch('/store', { method: 'POST' });
   const onCheck = (set: (value: boolean) => void) => (event: any) => { say(event); set(event.currentTarget.checked); };
   const views: Record<string, () => any> = {
 ${Object.entries(VIEWS)
@@ -157,6 +158,9 @@ describe.skipIf(chrome === undefined && !required)('mountOver keeps what the vis
           return new Response(asset.code, {
             headers: { 'content-type': 'text/javascript', 'cache-control': 'no-store' },
           });
+        }
+        if (url.pathname === '/store') {
+          return new Response('ok', { headers: { 'cache-control': 'no-store' } });
         }
         const view = url.pathname.slice(1);
         const strategy = url.searchParams.get('hydrate') === 'idle' ? 'idle' : 'visible';
@@ -387,6 +391,12 @@ addEventListener('error', (event) => __errors.push(String(event.message)));
         await page().evaluate(
           `new Promise((r) => document.readyState === 'complete' ? r(1) : addEventListener('load', () => r(1)))`,
         );
+        // Loaded again, not the old page woken up with its island still in it: that one has no mount.
+        expect(
+          await read(
+            `[document.querySelectorAll('[data-x-mounted]').length, performance.getEntriesByType('navigation')[0].type]`,
+          ),
+        ).toEqual([0, 'back_forward']);
       };
       await back();
       // The browser's own doing, and the premise of the case: the server sent none of it.
