@@ -16,6 +16,7 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
+| [32.2.2](docs/changelog/32.2.2.md) | 2026-12-23 | Uploaded files, untrusted Markdown, highlighted code and SVG sizes are read in one pass: a crafted input of tens of kilobytes could hold the process for seconds. Upgrade; no code change needed. |
 | [32.2.1](docs/changelog/32.2.1.md) | 2026-12-20 | The `vendored-guards` codemod moves every import of a guard copy it renames, and reports a guard that imports a copy it deleted. An app with interdependent vendored guards no longer upgrades into a red typecheck. |
 | [32.2.0](docs/changelog/32.2.0.md) | 2026-12-20 | `x upgrade --plan --json` previews every breaking entry a hop carries, marked codemod or manual. Four new codemods ship: `filtered-write-chain`, `all-bounded`, `on-mount` and `dependabot-group`. |
 | [32.1.1](docs/changelog/32.1.1.md) | 2026-12-19 | Each e2e test file runs in its own browser context, so cookies, sign-ins, service workers and offline state no longer leak into the next file. |
