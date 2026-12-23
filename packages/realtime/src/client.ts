@@ -16,7 +16,8 @@ import type { ClientSocket, LiveClientOptions, LiveHandle, LiveQueryRef } from '
 import { applyFrame, type ClientFrameTarget } from './client-frames';
 import { liveHandle } from './client-handle';
 import { DEFAULT_HEARTBEAT_MS, Heartbeat } from './client-heartbeat';
-import { failed, RefusedDials, reportToConsole } from './client-refusal';
+import { failed, RefusedDials, refusesSession, reportToConsole } from './client-refusal';
+import { ClientStatus } from './client-status';
 import type { JsonObject, JsonValue } from './json';
 import { type Registration, RowWindows, unnamedType } from './live-rows';
 import { RecordStore } from './record-store';
@@ -51,7 +52,7 @@ export class LiveClient {
   readonly #windows: RowWindows;
   readonly #channels: ChannelBook;
   readonly #heartbeat: Heartbeat;
-  readonly #statusListeners = new Set<() => void>();
+  readonly #status = new ClientStatus();
   /** The page's record store every window renders out of. */
   readonly store: RecordStore;
 
@@ -63,10 +64,7 @@ export class LiveClient {
   #armedByNode = false;
   /** Set by `close()`: an explicit teardown must not be undone by the close it just triggered. */
   #closed = false;
-  #connected = false;
   readonly #refused = new RefusedDials();
-  #reconnectAt: number | null = null;
-  #update: string | null = null;
 
   constructor(options: LiveClientOptions) {
     this.#options = options;
@@ -77,7 +75,8 @@ export class LiveClient {
     this.#channels = new ChannelBook({
       store: this.store,
       send: (frame) => this.#send(frame),
-      connected: () => this.#connected,
+      connected: () => this.#status.connected,
+      refusal: () => this.#refused.standing,
       catchUp: options.catchUp,
       report: (error) => this.#onError(error),
       // A failed catch-up retries on the reconnect curve this client already dials on.
@@ -106,30 +105,26 @@ export class LiveClient {
   }
 
   get connected(): boolean {
-    return this.#connected;
+    return this.#status.connected;
   }
 
   /** Epoch ms of the next reconnect attempt; `null` while the socket is up. */
   reconnectAt(): number | null {
-    return this.#reconnectAt;
+    return this.#status.reconnectAt;
   }
 
   /** The buildId the server announced, or `null` while this build is current. */
   appUpdateAvailable(): string | null {
-    return this.#update;
+    return this.#status.update;
   }
 
   /** Called after `connected`, `reconnectAt()` or `appUpdateAvailable()` moves. */
   onStatus(listener: () => void): () => void {
-    this.#statusListeners.add(listener);
-    return () => {
-      this.#statusListeners.delete(listener);
-    };
+    return this.#status.onChange(listener);
   }
 
   connect(): void {
     this.#closed = false;
-    this.#refused.standing = undefined;
     this.#cancelReconnect();
     // The socket we are replacing goes first. Left open, its `onMessage` keeps running: every
     // patch frame applies twice, and the node holds two sockets for one client — double presence
@@ -158,16 +153,14 @@ export class LiveClient {
       // and the one handler that had none. A replaced socket opening late would otherwise mark the
       // live connection up and replay every subscription onto whatever socket is current.
       if (this.#socket !== socket) return;
-      this.#setStatus({ connected: true, reconnectAt: null });
       // `hello` announces the connection and nothing else. Each cursor rides its own `subscribe`
-      // frame below, which is the only place resume is decided — sending it here too shipped every
+      // frame (`#up`), which is the only place resume is decided — sending it here too shipped every
       // cursor twice per reconnect, once into a field the node discards.
       this.#send(this.#hello());
-      for (const registration of this.#registrations.values()) this.#sendSubscribe(registration);
-      // Channel membership lives on the node's socket and `hello` carries none of it, so every
-      // channel is re-announced here — each from its own cursor, so the node replays the rest.
-      this.#channels.resubscribe();
       this.#heartbeat.start(this.#clock.now().getTime());
+      // A refused session opens a socket too, to say so. After one, the node's first word decides:
+      // every redial would otherwise read as a connection, and replay the outbox, for two frames.
+      if (!this.#refused.doubted) this.#up();
     });
     socket.onMessage((data) => {
       // A frame speaks only for its own socket, as `onClose` does: a replaced socket still draining
@@ -175,10 +168,12 @@ export class LiveClient {
       if (this.#socket !== socket) return;
       // The curve resets on the node's first word, not on the open: a proxy or an overloaded node
       // that accepts the upgrade and drops it at once would otherwise reset it every time, and the
-      // tab redialled every half second for as long as that lasted.
-      this.#attempt = 0;
+      // tab redialled every half second for as long as that lasted. A refused session is no such
+      // word: it reset the curve on every dial, and the page gave up within the second.
+      const frame = decode(data);
       this.#heartbeat.saw(this.#clock.now().getTime());
-      applyFrame(decode(data), this.#frameTarget);
+      if (!refusesSession(frame)) this.#admitted();
+      applyFrame(frame, this.#frameTarget);
     });
     socket.onClose(() => {
       // A close speaks only for its own socket: `connect()` may already have installed a newer one,
@@ -187,11 +182,27 @@ export class LiveClient {
       if (this.#socket !== socket) return;
       this.#socket = null;
       this.#offline();
-      if (this.#refused.closed()) return this.#deny(this.#refused.standing);
       // A `reconnect` frame armed the server's own delay before closing us; rescheduling here would
       // replace the delay the node assigned with a local backoff and re-cluster the herd it spread.
       if (this.#reconnectTimer === null) this.#scheduleReconnect(null);
     });
+  }
+
+  /** The connection is one: every read and channel is announced on it, from its own cursor. */
+  #up(): void {
+    this.#status.set({ connected: true, reconnectAt: null });
+    for (const registration of this.#registrations.values()) this.#sendSubscribe(registration);
+    // Channel membership lives on the node's socket and `hello` carries none of it, so every
+    // channel is re-announced here — each from its own cursor, so the node replays the rest.
+    this.#channels.resubscribe();
+  }
+
+  /** The node's word, and not a refusal of this page's session. */
+  #admitted(): void {
+    this.#attempt = 0;
+    const held = this.#refused.doubted;
+    this.#refused.admitted();
+    if (held) this.#up();
   }
 
   /**
@@ -203,7 +214,7 @@ export class LiveClient {
     // The reopen replays every registration, so a timer left armed would send one twice.
     for (const cancel of this.#retries.values()) cancel();
     this.#retries.clear();
-    this.#setStatus({ connected: false });
+    this.#status.set({ connected: false });
     // Told once, not two ways: a `useConnection().offline` that flips while a live window still
     // reads 'live' is one dead socket rendered as two states. A refused one stays refused.
     for (const registration of this.#registrations.values()) {
@@ -214,9 +225,10 @@ export class LiveClient {
     this.#channels.offline();
   }
 
-  /** The session is refused for good: a retry, a tab that comes back or a new principal re-asks. */
+  /** The session is refused, and has been for long enough to say so. The redials go on. */
   #deny(error: unknown): void {
-    if (this.#refused.news()) this.#onError(error);
+    if (!this.#refused.heard(error, this.#clock.now().getTime())) return;
+    this.#onError(error);
     for (const registration of this.#registrations.values()) failed(registration, error);
     this.#channels.refuse(error);
   }
@@ -229,7 +241,7 @@ export class LiveClient {
   close(code = 1000, reason = 'client closed'): void {
     this.#closed = true;
     this.#cancelReconnect();
-    this.#setStatus({ reconnectAt: null });
+    this.#status.set({ reconnectAt: null });
     this.#attempt = 0;
     const socket = this.#socket;
     this.#socket = null;
@@ -244,8 +256,8 @@ export class LiveClient {
    * herd is spread, so it is kept — and only while a reconnect is actually armed.
    */
   wake(): void {
-    if (this.#closed || this.#connected) return;
-    if (!this.#refused.standing && (this.#reconnectTimer === null || this.#armedByNode)) return;
+    if (this.#closed || this.#status.connected) return;
+    if (this.#reconnectTimer === null || this.#armedByNode) return;
     this.#cancelReconnect();
     this.#attempt = 0;
     try {
@@ -274,7 +286,7 @@ export class LiveClient {
       ids: [],
       cursor: null,
       // 'loading' is a promise that rows are on their way; with no socket, nothing is on its way.
-      state: this.#refused.standing ? 'failed' : this.#connected ? 'loading' : 'offline',
+      state: this.#refused.standing ? 'failed' : this.#status.connected ? 'loading' : 'offline',
       error: this.#refused.standing,
       notify: () => {
         for (const listener of listeners) listener();
@@ -282,7 +294,7 @@ export class LiveClient {
     };
     this.#registrations.set(sid, registration);
     const close = this.#windows.open(registration);
-    if (this.#connected) this.#sendSubscribe(registration);
+    if (this.#status.connected) this.#sendSubscribe(registration);
     let open = true;
     const unsubscribe = (): void => {
       if (!open) return;
@@ -349,12 +361,12 @@ export class LiveClient {
       // The client's clock, never `Date.now()`: a cursor's `at` is what decides a delta resume
       // against a re-snapshot, so the frame path reads the same clock every other path does.
       now: () => this.#clock.now().getTime(),
-      setUpdate: (buildId) => this.#setStatus({ update: buildId }),
+      setUpdate: (buildId) => this.#status.set({ update: buildId }),
       followHeartbeat: (intervalMs) => this.#heartbeat.follow(intervalMs),
       scheduleReconnect: (afterMs) => this.#scheduleReconnect(afterMs),
       retryLater: (registration, afterMs) => this.#retryLater(registration, afterMs),
       closeSocket: (code, reason) => this.#socket?.close(code, reason),
-      refused: (error) => this.#refused.heard(error),
+      refused: (error) => this.#deny(error),
       report: (error) => this.#onError(error),
     };
   }
@@ -376,7 +388,7 @@ export class LiveClient {
   #retryNow(registration: Registration): boolean {
     if (this.#refused.standing) this.wake();
     const held = this.#registrations.get(registration.sid) === registration;
-    if (!held || !this.#connected || registration.state !== 'failed') return false;
+    if (!held || !this.#status.connected || registration.state !== 'failed') return false;
     this.#retries.get(registration.sid)?.();
     this.#retries.delete(registration.sid);
     registration.state = 'loading';
@@ -412,7 +424,7 @@ export class LiveClient {
    */
   #beat(): void {
     this.#send(this.#hello());
-    this.#channels.beat();
+    if (this.#status.connected) this.#channels.beat();
   }
 
   /**
@@ -443,7 +455,7 @@ export class LiveClient {
       serverDelayMs ?? policyDelay(this.#options.backoff ?? browserBackoff, this.#attempt + 1, rng);
     this.#attempt += 1;
     this.#armedByNode = serverDelayMs !== null;
-    this.#setStatus({ reconnectAt: this.#clock.now().getTime() + delay });
+    this.#status.set({ reconnectAt: this.#clock.now().getTime() + delay });
     const schedule = this.#options.scheduler ?? timeoutScheduler;
     this.#reconnectTimer = schedule(() => {
       // Cleared before dialling, not after: the attempt's own close must be free to arm the next
@@ -472,27 +484,5 @@ export class LiveClient {
 
   #send(frame: Frame): void {
     this.#socket?.send(encode(frame));
-  }
-
-  /** One status write, one notification — and none for a write that changed nothing. */
-  #setStatus(next: {
-    connected?: boolean;
-    reconnectAt?: number | null;
-    update?: string | null;
-  }): void {
-    let moved = false;
-    if (next.connected !== undefined && next.connected !== this.#connected) {
-      this.#connected = next.connected;
-      moved = true;
-    }
-    if (next.reconnectAt !== undefined && next.reconnectAt !== this.#reconnectAt) {
-      this.#reconnectAt = next.reconnectAt;
-      moved = true;
-    }
-    if (next.update !== undefined && next.update !== this.#update) {
-      this.#update = next.update;
-      moved = true;
-    }
-    if (moved) for (const listener of this.#statusListeners) listener();
   }
 }

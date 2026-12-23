@@ -9,6 +9,7 @@
 import { type Clock, finiteOption, systemClock } from '@ultimat3/core/page';
 import type { ClientSocket } from './client-contract';
 import { DEFAULT_HEARTBEAT_MS, Heartbeat } from './client-heartbeat';
+import { refusesSession } from './client-refusal';
 import type { SyncTarget } from './page-store';
 import type { AttachedPort, PortLike, PortMessage } from './socket-port';
 import { PortRouter } from './socket-routes';
@@ -55,6 +56,8 @@ export class SocketEngine {
   #reconnect: (() => void) | null = null;
   #reaper: (() => void) | null = null;
   #hello: Frame | null = null;
+  /** The node has said a word on THIS socket that is not a refusal of its session. */
+  #admitted = false;
   #update: string | null = null;
 
   constructor(options: SocketEngineOptions) {
@@ -92,6 +95,7 @@ export class SocketEngine {
       port,
       open: false,
       asked: false,
+      unanswered: false,
       lastSeen: this.#now(),
       topics: new Set(),
       lives: new Map(),
@@ -141,19 +145,34 @@ export class SocketEngine {
       return;
     }
     if (frame.type === 'hello') {
-      // The tab's beat is this engine's ping: answer it, and add the one thing a beat learns.
-      this.#post(attached, { t: 'frame', data: encode(this.#helloReply()) });
-      if (this.#update !== null) {
-        const update: Frame = {
-          type: 'update-available',
-          v: PROTOCOL_VERSION,
-          buildId: this.#update,
-        };
-        this.#post(attached, { t: 'frame', data: encode(update) });
-      }
+      // Never on behalf of a node that has not spoken: a tab reads the answer as being let in.
+      if (this.#admitted) this.#answer(attached);
+      else attached.unanswered = true;
       return;
     }
     if (frame.type === 'subscribe') this.#router.subscribe(attached, frame);
+  }
+
+  /** The tab's beat is this engine's ping: answered, with the one thing a beat learns. */
+  #answer(attached: AttachedPort): void {
+    attached.unanswered = false;
+    this.#post(attached, { t: 'frame', data: encode(this.#helloReply()) });
+    if (this.#update === null) return;
+    const update: Frame = { type: 'update-available', v: PROTOCOL_VERSION, buildId: this.#update };
+    this.#post(attached, { t: 'frame', data: encode(update) });
+  }
+
+  /**
+   * The node's first word on this socket. The curve starts over here and not on the open, as the
+   * tab's own does: a refused session opens a socket too, and so does a proxy with no node behind.
+   */
+  #welcomed(): void {
+    if (this.#admitted) return;
+    this.#admitted = true;
+    this.#attempt = 0;
+    for (const attached of this.#ports.values()) {
+      if (attached.unanswered && attached.open) this.#answer(attached);
+    }
   }
 
   /** Release the port itself: a tab that said `bye`, or one silent for three beats. */
@@ -172,9 +191,10 @@ export class SocketEngine {
     } catch {
       return;
     }
+    if (frame.type === 'hello') this.#hello = frame;
+    if (!refusesSession(frame)) this.#welcomed();
     switch (frame.type) {
       case 'hello':
-        this.#hello = frame;
         // The node names the beat. Every tab hears the same number on its next beat (this frame is
         // what `#helloReply` answers with), so the socket and the ports keep one rhythm.
         if (frame.heartbeatMs !== undefined) this.#heartbeat.follow(frame.heartbeatMs);
@@ -214,7 +234,7 @@ export class SocketEngine {
     socket.onOpen(() => {
       if (this.#socket !== socket) return;
       this.#up = true;
-      this.#attempt = 0;
+      this.#admitted = false;
       socket.send(encode(this.#ownHello()));
       this.#heartbeat.start(this.#now());
       for (const attached of this.#ports.values()) {

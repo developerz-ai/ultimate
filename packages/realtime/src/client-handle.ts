@@ -21,7 +21,8 @@ export function liveHandle<R extends object>(
     rows: () => rows() as readonly R[],
     state: (): LiveState => registration.state,
     cursor: (): LiveCursor | null => registration.cursor,
-    error: (): unknown => registration.error,
+    // Only while it IS one: a refusal the node has since taken back is not this read's error.
+    error: (): unknown => (registration.state === 'failed' ? registration.error : undefined),
     retry,
     onChange: (listener) => {
       listeners.add(listener);

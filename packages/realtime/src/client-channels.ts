@@ -47,6 +47,8 @@ export interface ChannelBookDeps {
   readonly store: RecordStore;
   send(frame: SubscribeFrame): void;
   connected(): boolean;
+  /** The refusal of this page's session that stands, if one does: a new hold reads as the rest. */
+  refusal?(): unknown;
   /**
    * Re-run the channel's catch-up read and answer its records UNADOPTED (`channel-catch-up.ts`): the
    * book adopts them in one notification with the frames it held behind the read.
@@ -80,6 +82,7 @@ export class ChannelBook {
     const topic = ref.topic(params);
     let entry = this.#byTopic.get(topic);
     if (entry === undefined) {
+      const refusal = this.#deps.refusal?.();
       entry = {
         topic,
         name: ref.name,
@@ -87,8 +90,8 @@ export class ChannelBook {
         params,
         holders: new Map(),
         listeners: new Set(),
-        state: this.#deps.connected() ? 'joining' : 'offline',
-        error: undefined,
+        state: refusal !== undefined ? 'failed' : this.#deps.connected() ? 'joining' : 'offline',
+        error: refusal,
         epoch: null,
         contiguous: null,
         above: new Set(),
@@ -121,7 +124,8 @@ export class ChannelBook {
     return {
       topic,
       state: () => held.state,
-      error: () => held.error,
+      // Only while it IS one: a refusal the node has since taken back is not this seat's error.
+      error: () => (held.state === 'failed' ? held.error : undefined),
       onChange: (listener) => {
         held.listeners.add(listener);
         return () => {

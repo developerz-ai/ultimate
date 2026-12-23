@@ -1,7 +1,8 @@
 // A live read under a session the node refuses, end to end: a real listener, the real WebSocket, the
 // engine every tab dials through and the page's client. A browser is told nothing about a refused
 // upgrade — a socket that never opened — so the read stayed on its skeleton for ever, redialling,
-// with a clean console. The node now says why on the socket, and closes it.
+// with a clean console. The node now says why on the socket, and closes it. How long it must say so,
+// and at what pace it is asked, is `client-refusal.test.ts`'s, on a virtual clock.
 
 import { afterEach, expect, test } from 'bun:test';
 import { frozenClock, type UltimateError, userActor } from '@ultimat3/core';
@@ -24,18 +25,22 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** The client's and the engine's redials, fired by hand; a beat or a reaper (10 s) is never one. */
-function redials() {
-  const armed = new Set<() => void>();
+/**
+ * The client's and the engine's redials, fired by hand, the clock moved by the wait each one was
+ * armed for. A beat or a reaper (10 s) is never one.
+ */
+function redials(clock: ReturnType<typeof frozenClock>) {
+  const armed = new Map<() => void, number>();
   const schedule: Scheduler = (run, ms) => {
     if (ms >= 10_000) return () => undefined;
-    armed.add(run);
+    armed.set(run, ms);
     return () => armed.delete(run);
   };
   const fire = (): void => {
-    for (const run of [...armed]) if (armed.delete(run)) run();
+    clock.advance(Math.max(0, ...armed.values()));
+    for (const run of [...armed.keys()]) if (armed.delete(run)) run();
   };
-  return { schedule, fire, pending: () => armed.size };
+  return { schedule, fire };
 }
 
 const denied: SyncAuthenticator = async () => null;
@@ -77,7 +82,7 @@ async function page(session: () => SyncAuthenticator) {
   );
   const target = { url: `ws://localhost:${server.port}${node.path}`, buildId: BUILD };
   const clock = frozenClock(1_000);
-  const timers = redials();
+  const timers = redials(clock);
   const said: unknown[] = [];
   const host = openHost({
     workerUrl: undefined,
@@ -104,46 +109,37 @@ async function page(session: () => SyncAuthenticator) {
   );
   client.connect();
   const feed = client.subscribeLive({ name: 'feed' }, null);
+  // Turns of the loop, not time: the listener is this process's, and every redial is fired by hand.
   const until = async (done: () => boolean): Promise<void> => {
-    // Turns of the loop, not time: the listener is this process's, and every redial is fired by hand.
     for (let turn = 0; turn < 20_000 && !done(); turn += 1) {
       timers.fire();
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  return { client, feed, said, timers, until, dials: () => dials, node };
+  return { client, feed, said, clock, until, dials: () => dials, node };
 }
 
-test('a session refused for good: the read fails with the code, said once, and nothing redials', async () => {
-  const { client, feed, said, timers, until, dials } = await page(() => denied);
+test('a session refused for good: the read fails with the code, said once, and goes on asking', async () => {
+  const { client, feed, said, clock, until, dials } = await page(() => denied);
+  const began = clock.now().getTime();
   await until(() => feed.state() === 'failed');
   expect(feed.state()).toBe('failed');
+  expect(clock.now().getTime() - began).toBeGreaterThanOrEqual(30_000);
   expect(feed.error()).toBeUltimateError('X_SOCKET_UNAUTHENTICATED');
-  expect(said).toHaveLength(1);
+  // A read opened after the refusal is told at once, not left waiting for the next dial.
+  expect(client.subscribeLive({ name: 'feed' }, null).state()).toBe('failed');
+  const asked = dials();
+  await until(() => dials() >= asked + 5);
+  expect([feed.state(), dials() - asked, said.length]).toEqual(['failed', 5, 1]);
   expect(said[0]).toBeUltimateError('X_SOCKET_UNAUTHENTICATED');
   expect((said[0] as UltimateError).fix).toContain('authenticate');
-  // Asked a few times first — a token may be in the middle of a refresh — and then no more.
-  // The engine's own timer dials for a tab that is asking, and none is.
-  timers.fire();
-  expect([dials(), timers.pending(), client.reconnectAt()]).toEqual([3, 0, null]);
-  // A read opened after the refusal is told at once, not left waiting for a socket nobody dials.
-  expect(client.subscribeLive({ name: 'feed' }, null).state()).toBe('failed');
 });
 
-test('a retry, a return to the tab and a new session each ask the node again', async () => {
+test('a session that comes back heals the read with nobody touching the page', async () => {
   let session = denied;
-  const { client, feed, said, until, dials } = await page(() => session);
-  let settled = 0;
-  feed.onChange(() => {
-    if (feed.state() === 'failed') settled += 1;
-  });
+  const { feed, until } = await page(() => session);
   await until(() => feed.state() === 'failed');
-  client.wake();
-  await until(() => settled === 2);
-  // Asked once more, and refused once more: still one line.
-  expect([feed.state(), dials(), said.length]).toEqual(['failed', 4, 1]);
   session = admitted;
-  feed.retry();
   await until(() => feed.state() === 'live');
   expect(feed.rows()).toEqual([{ id: 'p1' }]);
   expect(feed.error()).toBeUndefined();

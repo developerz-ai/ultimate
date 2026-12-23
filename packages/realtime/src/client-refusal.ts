@@ -1,42 +1,49 @@
 // The node refusing the PAGE rather than one read: its session, said on a socket it then closes
-// (`sync-upgrade.ts`). Believed after a few dials in a row, because a token may be mid-refresh — and
-// then for good: redialling a session that is gone kept every live read on its skeleton for ever.
+// (`sync-upgrade.ts`). Believed only after half a minute of it, because a token may be mid-refresh,
+// and never the end of it: the page says `failed` and goes on asking, so a session that comes back
+// heals every read by itself.
 
 import type { Registration } from './live-rows';
+import type { Frame } from './sync-protocol';
 
+/** Both, before a refusal is news: a slow curve makes few dials, a slept laptop one long gap. */
 const DIALS = 3;
+const SPAN_MS = 30_000;
 
 /** The default reporter: `console.error`, never core's `logger` — that writes `process.stderr`. */
 export const reportToConsole = (error: unknown): void => {
   console.error(error);
 };
 
+/** Whether this frame is the node refusing the session: no word of welcome, whatever it follows. */
+export const refusesSession = (frame: Frame): boolean =>
+  frame.type === 'ack' && frame.error?.code === 'X_SOCKET_UNAUTHENTICATED';
+
 export class RefusedDials {
-  /** The refusal that stands: nothing dials until the page has a reason to ask again. */
+  /** The refusal every live read and channel shows, until the node admits this page. */
   standing: unknown;
-  /** The open socket's, until it closes. */
-  #heard: unknown;
   #inARow = 0;
-  #said = false;
+  #since = 0;
 
-  heard(error: unknown): void {
-    this.#heard = error;
+  /** The last word was a refusal: an open socket is one more dial, not yet a connection. */
+  get doubted(): boolean {
+    return this.#inARow > 0;
   }
 
-  /** The socket closed. `true` when it was one refusal too many. */
-  closed(): boolean {
-    this.#inARow = this.#heard === undefined ? 0 : this.#inARow + 1;
-    if (this.#inARow >= DIALS) this.standing = this.#heard;
-    this.#heard = undefined;
-    if (this.#inARow === 0) this.#said = false;
-    return this.standing !== undefined;
+  /** One more refused dial. `true` for the one that makes it stand. */
+  heard(error: unknown, now: number): boolean {
+    if (this.#inARow === 0) this.#since = now;
+    this.#inARow += 1;
+    if (this.standing !== undefined) return false;
+    if (this.#inARow < DIALS || now - this.#since < SPAN_MS) return false;
+    this.standing = error;
+    return true;
   }
 
-  /** Whether this refusal is news: a tab that comes back asks again, and is not a second line. */
-  news(): boolean {
-    const first = !this.#said;
-    this.#said = true;
-    return first;
+  /** The node said anything else: this page is let in. */
+  admitted(): void {
+    this.#inARow = 0;
+    this.standing = undefined;
   }
 }
 
