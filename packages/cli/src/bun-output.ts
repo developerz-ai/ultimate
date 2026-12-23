@@ -31,6 +31,38 @@ export const plainBunOutput = (output: string): string =>
     ? output.replace(MARKED, (_line, mark: string) => WORDS.get(mark) ?? mark).replace(COLOUR, '')
     : output;
 
+/** `4 tests failed:`, then those four lines again: bun ends a run of more than 20 tests so. */
+const RECAP = /^(\d+) tests? (skipped|todo|failed):$/;
+const AGAIN: ReadonlyMap<string, string> = new Map([
+  ['skipped', '(skip) '],
+  ['todo', '(todo) '],
+  ['failed', '(fail) '],
+]);
+
+/**
+ * `plainBunOutput`, each test said once: for a reader that counts tests or asks whose they are. Read
+ * as more of the run, bun's closing list doubled every failure and put it under the last file, which
+ * had passed. A list is its heading and exactly as many lines of its kind; less is a test's own text.
+ */
+export function bunOutputOnce(output: string): string {
+  const lines = plainBunOutput(output).split('\n');
+  const kept: string[] = [];
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at] ?? '';
+    const [, count = '0', kind = ''] = RECAP.exec(line) ?? [];
+    const again = lines.slice(at + 1, at + 1 + Number(count));
+    const mark = AGAIN.get(kind);
+    if (
+      mark !== undefined &&
+      again.length === Number(count) &&
+      again.every((one) => one.startsWith(mark))
+    )
+      at += again.length;
+    else kept.push(line);
+  }
+  return kept.join('\n');
+}
+
 /** Bun prints `<path>:` before it loads a file, `(run #2)` after it under `--rerun-each`. */
 const HEADER = /^(?:::group::)?(\S.*):(?: \(run #\d+\))?$/;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;

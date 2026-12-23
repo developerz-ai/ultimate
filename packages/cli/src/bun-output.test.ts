@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import { tempTree } from '@ultimat3/testing';
-import { headerPath, plainBunOutput, testFileHeader } from './bun-output';
+import { bunOutputOnce, headerPath, plainBunOutput, testFileHeader } from './bun-output';
 import { execOutput } from './exec';
 import { hasBunSummary } from './mcp-test-output';
 import { testRunOf } from './mcp-test-run';
@@ -24,6 +24,8 @@ const FILES = {
   'load.test.ts': `${BUN}throw new Error('at load');\n`,
   'skips.test.ts': `${BUN}test.skip('s', () => {});\ntest.todo('later');\n`,
   'empty.test.ts': 'export {};\n',
+  // Past 20 tests bun ends the run with its skips, its todos and its failures listed again.
+  'many.test.ts': `${BUN}for (let at = 0; at < 25; at += 1) test('t' + at, () => {});\n`,
   'group.test.ts': `import { describe, expect, test } from 'bun:test';
 describe('group', () => {
   test('holds', () => {});
@@ -129,6 +131,16 @@ describe.each([
     expect(testRunOf(result).failures.map((one) => one.test)).toEqual(['group > breaks']);
   });
 
+  test('bun’s closing list of a long run is no second failure, and no failure of the last file', async () => {
+    const run30 = await run(['red.test.ts', 'skips.test.ts', 'many.test.ts']);
+    expect(plainBunOutput(run30.output)).toContain('1 tests failed:\n(fail) red');
+    expect(failingFiles(run30.output, run30.files)).toEqual(['red.test.ts']);
+    const failures = testFailures();
+    failures.scan(run30.output);
+    expect(failures.read()).toMatchObject({ count: 1, files: ['red.test.ts'] });
+    expect(testRunOf(run30.result).failures.map((one) => one.test)).toEqual(['red']);
+  });
+
   test('a run cut short has no summary, and the file it stopped in is the last one named', async () => {
     const { files, output } = await run(['fine.test.ts', 'leaves.test.ts', 'red.test.ts']);
     expect(hasBunSummary(output)).toBe(false);
@@ -162,6 +174,14 @@ describe('a line that only looks like bun’s', () => {
   test('a mark a test printed itself is text, coloured or not', () => {
     const own = '✓ migrated 3 rows\n\u001b[32m✓ done\u001b[39m\n';
     expect(plainBunOutput(own)).toBe('✓ migrated 3 rows\n✓ done\n');
+  });
+
+  test('a heading with fewer lines under it than it counts is a test’s own text', () => {
+    const own = '2 tests failed:\n(fail) one\n 1 fail\n';
+    expect(bunOutputOnce(own)).toBe(own);
+    expect(bunOutputOnce(`(fail) one\n(fail) two\n\n${own.replace(' 1 fail', '(fail) two')}`)).toBe(
+      '(fail) one\n(fail) two\n\n',
+    );
   });
 
   test('output with no escape in it comes back as it is', () => {

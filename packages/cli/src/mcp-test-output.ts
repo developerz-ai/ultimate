@@ -3,7 +3,7 @@
 // report a crashed runner as a green run, is worth pinning on its own.
 
 import type { TestRun } from '@ultimat3/mcp';
-import { plainBunOutput } from './bun-output';
+import { bunOutputOnce, plainBunOutput } from './bun-output';
 
 const TAIL_LINES = 20;
 const FAIL_LINE = /^\(fail\)\s+(.*?)(?:\s+\[[\d.]+\s*m?s\])?$/;
@@ -34,7 +34,7 @@ const tailOf = (output: string): string => {
  * would turn a runner that crashed before it started into a green run.
  */
 export function parseBunTest(printed: string, durationMs: number): TestRun {
-  const output = plainBunOutput(printed);
+  const output = bunOutputOnce(printed);
   const passed = lastCount(output, 'pass');
   const failed = lastCount(output, 'fail');
   if (!hasBunSummary(output)) {

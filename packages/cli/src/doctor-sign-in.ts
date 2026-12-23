@@ -1,8 +1,7 @@
 // `x doctor`'s sign-in check: an app with pages a visitor must sign in for, and no `auth.signInPath`.
 // A browser that is refused one then gets a 401 page whose "Sign in" link is `/`, and the page it
-// wanted is forgotten. A warning: such an app works, it only leaves its visitors at a wall. An app
-// still signed in by `x new`'s development viewer, with no sign-in page, has none to name, and its
-// boot says so.
+// wanted is forgotten. A warning: it only leaves its visitors at a wall. An app on `x new`'s
+// development viewer, with no sign-in page, has none to name.
 
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';

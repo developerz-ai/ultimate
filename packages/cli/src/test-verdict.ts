@@ -5,7 +5,7 @@
 import { errorDocsUrl } from '@ultimat3/core';
 import type { TestService } from '@ultimat3/testing';
 import { TEST_SERVICE_ENV, TEST_SERVICES_START } from '@ultimat3/testing';
-import { headerPath, plainBunOutput } from './bun-output';
+import { bunOutputOnce, headerPath } from './bun-output';
 import type { Finding } from './output';
 import { quoteArg } from './shell-quote';
 import { TEST_PORTS } from './templates/scaffold-test-services';
@@ -31,7 +31,7 @@ export function fileSections(
   const known = new Set(files.map(normalPath));
   const sections = new Map<string, string[]>();
   let current: string[] | undefined;
-  for (const line of plainBunOutput(output).split('\n')) {
+  for (const line of bunOutputOnce(output).split('\n')) {
     const path = headerPath(line);
     if (path !== undefined && known.has(normalPath(path))) {
       current = sections.get(normalPath(path)) ?? [];

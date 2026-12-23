@@ -3,7 +3,7 @@
 // by file, the lines themselves capped. A coverage step with hundreds of red slices holds no more
 // than that, and another program's `(fail)` is never read as a failing test.
 
-import { plainBunOutput, testFileHeader } from './bun-output';
+import { bunOutputOnce, testFileHeader } from './bun-output';
 
 /** How much of the step's output a timed-out step keeps: what a reader of a red step looks at first. */
 export const OUTPUT_TAIL_CHARS = 4_000;
@@ -49,7 +49,7 @@ export function testFailures(from?: FailedTests): TestFailures {
   return {
     scan(text) {
       let file: string | undefined;
-      for (const raw of plainBunOutput(text).split('\n')) {
+      for (const raw of bunOutputOnce(text).split('\n')) {
         const line = raw.trimEnd();
         const header = testFileHeader(line);
         if (header !== undefined) file = header;
