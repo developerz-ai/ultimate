@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite": "^0.6.3",
     "@types/bun": "1.5.0",
     "@ultimat3/scraping": "33.1.4",
     "@ultimat3/testing": "33.1.4",
