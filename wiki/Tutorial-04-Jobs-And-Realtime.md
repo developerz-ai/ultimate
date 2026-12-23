@@ -74,12 +74,13 @@ bunx x g task daily-digest --feature todo
   + apps/web/app/todo/jobs/daily-digest-job.job.test.ts
   + apps/web/app/todo/jobs/daily-digest-job.test.ts
   + apps/web/api/index.ts
+  + apps/web/exercise.ts
   + x.manifest.json
   + openapi.json
-✓ wrote 9 file(s) for task daily-digest
+✓ wrote 10 file(s) for task daily-digest
 ```
 
-`--feature todo` puts the task in the existing slice; without it the generator opens a `daily-digest` slice of its own. Either way the task and its job are added to `apps/web/api/index.ts`, which is what names them.
+`--feature todo` puts the task in the existing slice; without it the generator opens a `daily-digest` slice of its own. Either way the task and its job are added to `apps/web/api/index.ts`, which is what names them. `apps/web/exercise.ts` gets an `off` entry for the job: the gate runs it once you delete that, when the body is written.
 
 ```ts
 import { type JobHandle, task } from '@ultimat3/jobs';
