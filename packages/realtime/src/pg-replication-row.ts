@@ -2,7 +2,7 @@
 // becomes the `before`/`after` the matcher's predicates are written against, plus the properties
 // `after` could not carry. Split out of `pg-replication.ts`, which decides ordering and nothing else.
 
-import { logger, renderThrowable } from '@ultimat3/core';
+import { logger, renderFixShellArg, renderThrowable } from '@ultimat3/core';
 import { tenantColumnOfTable, tenantIn } from './change-tenant';
 import { ReplicationProtocolError } from './errors';
 import { isRow, type LiveRow } from './json';
@@ -68,7 +68,7 @@ function unread(
     const where = columns[0] === undefined ? 'a value' : `a value in ${columns[0]}`;
     logger.error('realtime.change_unread', {
       cause: `a row of "${table}" holds ${where} its entity refuses, so its change went out without the row and every list that shows it is read again: ${renderThrowable(thrown)}`,
-      fix: `psql "$DATABASE_URL" -c 'TABLE "${table}" LIMIT 20'   # find the value, then correct the row or widen the column in the entity`,
+      fix: `psql "$DATABASE_URL" -c 'TABLE "${renderFixShellArg(table, '<table>')}" LIMIT 20'   # find the value, then correct the row or widen the column in the entity`,
       table,
     });
   }
