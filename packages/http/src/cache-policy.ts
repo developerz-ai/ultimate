@@ -41,6 +41,10 @@ export const offersSharedCache = (declared: string): boolean => {
   return STATES_FRESHNESS.test(declared) && !WITHHOLDS.test(declared);
 };
 
+/** Whether a `cache-control` already keeps the response out of every shared cache. */
+export const withholdsSharedCache = (header: string | null): boolean =>
+  header !== null && WITHHOLDS.test(header);
+
 /**
  * Authenticated responses are never shared-cacheable; that default is not overridable.
  *

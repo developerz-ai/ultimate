@@ -10,7 +10,8 @@ import type { ImageSize } from './raster';
 const SVG_HEAD_BYTES = 65_536;
 /** `TextDecoder` already strips a leading BOM, so only real whitespace is left to skip. */
 const SVG_WHITESPACE = ' \t\n\r\f\v';
-const SVG_PIXELS = /^\s*(\d*\.?\d+)(?:px)?\s*$/i;
+/** One way to read each digit run: `\d*\.?\d+` splits a long one at every position before it fails. */
+const SVG_PIXELS = /^\s*(\d+(?:\.\d+)?|\.\d+)(?:px)?\s*$/i;
 
 const svgHead = (bytes: Uint8Array): string =>
   new TextDecoder().decode(bytes.subarray(0, SVG_HEAD_BYTES));

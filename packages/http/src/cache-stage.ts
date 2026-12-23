@@ -9,11 +9,12 @@ import {
   PRIVATE_CACHE,
   replayableExchange,
   reviewedHint,
+  withholdsSharedCache,
 } from './cache-policy';
 import type { RequestContext } from './context';
 import { addVary, applyCacheHeaders, NO_STORE, SHARED_CACHE_VARY } from './response';
 
-export const finalizeCacheHeaders = (response: Response, ctx: RequestContext): void => {
+const decideCacheHeaders = (response: Response, ctx: RequestContext): void => {
   const declared = response.headers.get('cache-control');
   // The EXCHANGE first, before any hint or declaration: a POST's answer or a refusal is never
   // a shared cache's to replay, whatever the route or the handler offered (`replayableExchange`).
@@ -44,4 +45,21 @@ export const finalizeCacheHeaders = (response: Response, ctx: RequestContext): v
     return;
   }
   addVary(response, SHARED_CACHE_VARY);
+};
+
+/** A handler's `setCookie()` waits on the context; a `Response` it built carries its own. */
+const setsCookie = (response: Response, ctx: RequestContext): boolean =>
+  ctx.headers.has('set-cookie') || response.headers.has('set-cookie');
+
+/**
+ * A response that sets a cookie is one visitor's, whoever asked and whatever was declared: the
+ * request that earns a session, a cart or a sign-in state is by nature an anonymous one, so the
+ * actor cannot tell it from a page. `immutable` is not exempt here as it is above: it speaks for
+ * the body, and the cookie is beside it.
+ */
+export const finalizeCacheHeaders = (response: Response, ctx: RequestContext): void => {
+  decideCacheHeaders(response, ctx);
+  if (setsCookie(response, ctx) && !withholdsSharedCache(response.headers.get('cache-control'))) {
+    applyCacheHeaders(response, PRIVATE_CACHE);
+  }
 };

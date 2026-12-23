@@ -8,6 +8,7 @@ import {
   MARKDOWN_MAX_BLOCK_DEPTH,
   MARKDOWN_MAX_CHARS,
   MARKDOWN_MAX_INLINE_DEPTH,
+  MARKDOWN_MAX_PADDED_CELLS,
   type MarkdownBlock,
   type MarkdownInline,
 } from './markdown-tree';
@@ -211,5 +212,46 @@ describe('the working set', () => {
 
   test('snake_case is not emphasis', () => {
     expect(parseInline('a_b_c')).toEqual([{ kind: 'text', text: 'a_b_c' }]);
+  });
+});
+
+describe('unit · a body is read in time linear in its length', () => {
+  // User-written text, parsed on the server during a render and again in every reader's tab. Each of
+  // these grew fourfold per doubling: 64 KB of the first took 7 s. Linear, all of them are far under
+  // the bound on any machine, so it measures the shape and not the hardware.
+  const N = 200_000;
+  const columns = Math.floor(Math.sqrt(N));
+  test.each([
+    ['a heading and a run of spaces', `# a${' '.repeat(N)}x`],
+    ['a heading and runs of closing marks', `# a${' #'.repeat(N / 2)}x`],
+    ['a delimiter row and a run of spaces', `a|b\n--${' '.repeat(N)}x`],
+    ['a delimiter row of many cells', `a|b\n${'|-'.repeat(N / 2)}x`],
+    [
+      'a wide table of one-cell rows',
+      `${'a|'.repeat(columns)}\n${'-|'.repeat(columns)}\n${'|\n'.repeat(N / 2)}`,
+    ],
+    ['addresses ending in brackets', `http://a${')'.repeat(2_030)} `.repeat(N / 2_040)],
+  ])('%s', (_label, body) => {
+    const started = performance.now();
+    parseMarkdown(body);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  test('a closing run is dropped, and one that touches the text is the text', () => {
+    expect(parseMarkdown('## a  ##  ')).toEqual(parseMarkdown('## a'));
+    expect(parseMarkdown('## a#')).toEqual([
+      { kind: 'heading', level: 2, children: [{ kind: 'text', text: 'a#' }] },
+    ]);
+    expect(parseMarkdown('####### a')[0]?.kind).toBe('paragraph');
+  });
+
+  test('a short row is filled to the header, until one body has added its share of cells', () => {
+    const table = parseMarkdown('a|b|c\n-|-|-\n1|2')[0];
+    expect(table?.kind === 'table' && table.rows[0]?.length).toBe(3);
+    const wide = parseMarkdown(
+      `${'a|'.repeat(200)}\n${'-|'.repeat(200)}\n${'1|\n'.repeat(1_000)}`,
+    )[0];
+    const cells = wide?.kind === 'table' ? wide.rows.reduce((sum, row) => sum + row.length, 0) : 0;
+    expect(cells).toBeLessThan(1_000 * 2 + MARKDOWN_MAX_PADDED_CELLS);
   });
 });

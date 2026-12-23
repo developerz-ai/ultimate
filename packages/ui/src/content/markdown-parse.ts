@@ -6,22 +6,45 @@ import { parseInline } from './markdown-inline';
 import {
   MARKDOWN_MAX_BLOCK_DEPTH,
   MARKDOWN_MAX_CHARS,
+  MARKDOWN_MAX_PADDED_CELLS,
   type MarkdownBlock,
   type MarkdownListItem,
   type TableAlign,
 } from './markdown-tree';
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const ATX = /^ {0,3}(#{1,6})(?=[ \t]|$)/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const DELIMITER_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const DELIMITER_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/;
 const TASK = /^\[([ xX])\][ \t]+/;
 const INDENTED = /^(?: {4}|\t)/;
 
 const isBlank = (line: string): boolean => line.trim() === '';
+
+const isPad = (char: string | undefined): boolean => char === ' ' || char === '\t';
+
+/** An ATX heading's text: outer spaces and a closing run of `#` dropped, each end read once. */
+function headingText(line: string, from: number): string {
+  let start = from;
+  while (isPad(line[start])) start += 1;
+  let end = line.length;
+  while (end > start && isPad(line[end - 1])) end -= 1;
+  let closing = end;
+  while (closing > start && line[closing - 1] === '#') closing -= 1;
+  if (closing < end && closing > start && isPad(line[closing - 1])) {
+    end = closing;
+    while (end > start && isPad(line[end - 1])) end -= 1;
+  }
+  return line.slice(start, end);
+}
+
+/** What one body may still spend on filling short table rows out to their header's width. */
+interface Budget {
+  cells: number;
+}
 
 /** A line that ends a paragraph by starting something else. */
 function interrupts(line: string): boolean {
@@ -68,7 +91,7 @@ const text = (lines: readonly string[]): MarkdownBlock => ({
   text: lines.join('\n'),
 });
 
-function parseLines(lines: readonly string[], depth: number): MarkdownBlock[] {
+function parseLines(lines: readonly string[], depth: number, budget: Budget): MarkdownBlock[] {
   const out: MarkdownBlock[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -102,7 +125,7 @@ function parseLines(lines: readonly string[], depth: number): MarkdownBlock[] {
     const atx = ATX.exec(line);
     if (atx !== null) {
       const level = (atx[1]?.length ?? 1) as 1 | 2 | 3 | 4 | 5 | 6;
-      out.push({ kind: 'heading', level, children: parseInline(atx[2] ?? '') });
+      out.push({ kind: 'heading', level, children: parseInline(headingText(line, atx[0].length)) });
       i += 1;
       continue;
     }
@@ -130,13 +153,13 @@ function parseLines(lines: readonly string[], depth: number): MarkdownBlock[] {
       out.push(
         depth + 1 >= MARKDOWN_MAX_BLOCK_DEPTH
           ? text(inner)
-          : { kind: 'quote', children: parseLines(inner, depth + 1) },
+          : { kind: 'quote', children: parseLines(inner, depth + 1, budget) },
       );
       continue;
     }
     const item = ITEM.exec(line);
     if (item !== null) {
-      i = parseList(lines, i, depth, out);
+      i = parseList(lines, i, depth, out, budget);
       continue;
     }
     // A table: a header row, then a delimiter row with as many cells.
@@ -148,8 +171,14 @@ function parseLines(lines: readonly string[], depth: number): MarkdownBlock[] {
         const rows: string[][] = [];
         let j = i + 2;
         while (j < lines.length && !isBlank(lines[j] ?? '') && (lines[j] ?? '').includes('|')) {
-          const row = cells(lines[j] ?? '');
-          rows.push(head.map((_, c) => row[c] ?? ''));
+          const row = cells(lines[j] ?? '').slice(0, head.length);
+          // Cells grow as columns times rows, which a body can make far larger than itself.
+          const missing = head.length - row.length;
+          if (missing <= budget.cells) {
+            budget.cells -= missing;
+            for (let c = 0; c < missing; c += 1) row.push('');
+          }
+          rows.push(row);
           j += 1;
         }
         out.push({
@@ -194,6 +223,7 @@ function parseList(
   start: number,
   depth: number,
   out: MarkdownBlock[],
+  budget: Budget,
 ): number {
   const first = ITEM.exec(lines[start] ?? '');
   const marker = first?.[2] ?? '-';
@@ -238,7 +268,7 @@ function parseList(
     if (task !== null) body[0] = (body[0] ?? '').slice(task[0].length);
     items.push({
       checked: task === null ? null : task[1] !== ' ',
-      children: nested ? parseLines(body, depth + 1) : [text(body)],
+      children: nested ? parseLines(body, depth + 1, budget) : [text(body)],
     });
     i = j;
     if (isBlank(lines[i] ?? 'x')) {
@@ -257,11 +287,12 @@ function parseList(
  */
 export function parseMarkdown(source: string): readonly MarkdownBlock[] {
   const normal = source.replace(/\r\n?/g, '\n');
-  if (normal.length <= MARKDOWN_MAX_CHARS) return parseLines(normal.split('\n'), 0);
+  const budget: Budget = { cells: MARKDOWN_MAX_PADDED_CELLS };
+  if (normal.length <= MARKDOWN_MAX_CHARS) return parseLines(normal.split('\n'), 0, budget);
   const cut = normal.lastIndexOf('\n', MARKDOWN_MAX_CHARS);
   const at = cut <= 0 ? MARKDOWN_MAX_CHARS : cut;
   return [
-    ...parseLines(normal.slice(0, at).split('\n'), 0),
+    ...parseLines(normal.slice(0, at).split('\n'), 0, budget),
     { kind: 'text', text: normal.slice(at).replace(/^\n/, '') },
   ];
 }
