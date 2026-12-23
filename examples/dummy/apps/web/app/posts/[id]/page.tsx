@@ -185,8 +185,15 @@ export const config = defineRoute({
    * runtime 2,482.
    * why: +5,928 B is an error boundary at each island's root, so an uncaught error in one island
    * no longer freezes the other two, which share its Solid instance.
+   *
+   * raised 214.5kb → 225kb, measured 229,822 B (2026-12-23, the same sum) — the three islands and
+   * the banner 99,830 + the page boot 87,307 + the router 38,866 + the vitals beacon 1,202 + the
+   * inline runtime 2,617.
+   * why: the router +4,885 B, a form submitted without a page load and a draft Back keeps; the
+   * islands, which keep what was typed or picked before they mounted (`mountOver`); the page boot
+   * +2,173 B, a refused realtime session that heals.
    */
-  budget: { js: '214.5kb' },
+  budget: { js: '225kb' },
   /**
    * `postById` is a read, so it comes off the query client — `client` posts actions, and the two
    * registries are separate keys on `Api` precisely so this cannot be confused.
