@@ -24,6 +24,25 @@ export function encodeToken(text: string): string {
   return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
 
+/** What travels as it is: every id a uuid, a slug or a nanoid spells, dotted ones included. */
+const PLAIN = /^[\w-]+(?:\.[\w-]+)*$/;
+
+/** A uuid is 36 characters. Past this a part is somebody's text, and a subject must fit one line. */
+const MAX_TOKEN = 256;
+
+/**
+ * Data as part of a subject, which has a grammar and a longest length. A plain id travels as it
+ * always has, anything else as one base64url token, and one past `MAX_TOKEN` as its digest: nobody
+ * reads a value back off a subject. A `~` is in no plain id and no base64url one, so a digest is
+ * never another id's token.
+ */
+export function subjectToken(text: string): string {
+  if (text === '') return '_';
+  const token = PLAIN.test(text) ? text : encodeToken(text);
+  if (token.length <= MAX_TOKEN) return token;
+  return `~${new Bun.CryptoHasher('sha256').update(token).digest('base64url')}`;
+}
+
 export function decodeToken(token: string): string {
   const padded = token.replaceAll('-', '+').replaceAll('_', '/');
   const binary = atob(padded.padEnd(padded.length + ((4 - (padded.length % 4)) % 4), '='));
