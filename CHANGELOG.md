@@ -16,6 +16,7 @@ Pending notes are the files in `.changes/`, one per change.
 
 | Version | Date | Summary |
 |---|---|---|
+| [33.1.4](docs/changelog/33.1.4.md) | 2026-12-23 | **Upgrade if your app takes uploads or shows Markdown a visitor wrote.** A crafted upload, mail attachment or Markdown text of tens of kilobytes could hold the process for seconds. Each is now read once. |
 | [33.1.3](docs/changelog/33.1.3.md) | 2026-12-21 | `@ultimat3/testing`: `tab.goto()` in e2e tests waits for the new page to load, so a check right after it reads the new page, not the one being left. A navigation that never commits fails with `X_CDP_TIMEOUT` instead of passing on the old page. |
 | [33.1.2](docs/changelog/33.1.2.md) | 2026-12-21 | `@ultimat3/testing`: closing a browser test's tab after the browser has already died no longer throws a second error that hides the test's own failure. |
 | [33.1.1](docs/changelog/33.1.1.md) | 2026-12-21 | `@ultimat3/ui`'s colour tokens compile on Sass 2: `role($name, $alpha)` hands `rgb()` its alpha as a number. |

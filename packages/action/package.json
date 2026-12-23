@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/action",
-  "version": "33.1.3",
+  "version": "33.1.4",
   "description": "The action primitive: one declaration projected to route, OpenAPI, client, MCP tool, job handle, tests",
   "keywords": [
     "ultimate",
@@ -49,13 +49,13 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/cache": "33.1.3",
-    "@ultimat3/core": "33.1.3",
-    "@ultimat3/db": "33.1.3",
-    "@ultimat3/entity": "33.1.3",
-    "@ultimat3/http": "33.1.3",
-    "@ultimat3/policy": "33.1.3",
-    "@ultimat3/schema": "33.1.3",
-    "@ultimat3/storage": "33.1.3"
+    "@ultimat3/cache": "33.1.4",
+    "@ultimat3/core": "33.1.4",
+    "@ultimat3/db": "33.1.4",
+    "@ultimat3/entity": "33.1.4",
+    "@ultimat3/http": "33.1.4",
+    "@ultimat3/policy": "33.1.4",
+    "@ultimat3/schema": "33.1.4",
+    "@ultimat3/storage": "33.1.4"
   }
 }
