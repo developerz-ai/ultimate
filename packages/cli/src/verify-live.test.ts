@@ -175,7 +175,13 @@ describe('one line says which stack the suites got', () => {
         ok: true,
         code: 0,
         stdout:
-          listed && started ? psLine('shop-test', 'postgres', root) : running ? 'postgres\n' : '',
+          command[0] === 'bun'
+            ? ' 1 pass\n 0 fail\nRan 1 test across 1 file. [1.00ms]\n'
+            : listed && started
+              ? psLine('shop-test', 'postgres', root)
+              : running
+                ? 'postgres\n'
+                : '',
         stderr: '',
         durationMs: 0,
       };
