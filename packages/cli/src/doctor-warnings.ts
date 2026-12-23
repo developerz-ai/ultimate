@@ -5,7 +5,7 @@
 import { errorDocsUrl } from '@ultimat3/core';
 import { reservedEnvFindings } from './doctor-env-reserved';
 import { unflooredStepFindings } from './doctor-floor';
-import { pinRangeFindings } from './doctor-pins';
+import { pinMixedFindings, pinRangeFindings } from './doctor-pins';
 import { portWarnings } from './doctor-port';
 import type { DoctorProbe } from './doctor-probe';
 import { rowSecurityOffFindings } from './doctor-row-security';
@@ -25,9 +25,11 @@ const MERGE_DRIVER_UNSET: Finding = {
 /** The probes that only warn on `main`. Asked inside an app only; outside one there is no app. */
 export async function doctorWarnings(probe: DoctorProbe): Promise<readonly Finding[]> {
   if (probe.root === undefined) return [];
+  const pins = await probe.pins();
   return [
-    // A ranged pin moves one package on the next install.
-    ...pinRangeFindings(await probe.pins()),
+    // A ranged pin moves one package on the next install; two exact versions have moved already.
+    ...pinRangeFindings(pins),
+    ...pinMixedFindings(pins),
     // An app's own name the framework reads too (`FRAMEWORK_ENV`).
     ...reservedEnvFindings(await probe.envNames()),
     // Static, so asked whatever the database answered: raw tenant SQL with the policy off.

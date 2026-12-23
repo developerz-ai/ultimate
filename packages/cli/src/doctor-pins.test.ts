@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
 import { planNewApp } from './cmd-new';
-import { PIN_RANGE, pinProbe, pinRangeFindings } from './doctor-pins';
+import { PIN_RANGE, pinMixedFindings, pinProbe, pinRangeFindings } from './doctor-pins';
 import { SHAPE_OVERLAYS } from './templates/shapes';
 import { readPins } from './upgrade-pins';
 
@@ -36,6 +36,39 @@ describe('unit · x doctor framework pins', () => {
     ]);
     // The installed version where there is one, the range's own floor where there is not.
     expect(findings[0]?.fix).toContain('"@ultimat3/core": "31.14.0", "@ultimat3/cli": "31.4.0"');
+  });
+});
+
+describe('unit · x doctor on two exact versions in one app', () => {
+  test('the manifest left behind is named, with the newest version to write', () => {
+    const findings = pinMixedFindings({
+      pins: [
+        pin('package.json', '@ultimat3/core', '33.1.10'),
+        pin('packages/i18n/package.json', '@ultimat3/i18n', '33.1.9'),
+        pin('packages/ui/package.json', '@ultimat3/ui', 'npm:@ultimat3/ui@33.1.0'),
+      ],
+      installed: new Map(),
+      lines: new Map([['packages/i18n/package.json', new Map([['@ultimat3/i18n', 6]])]]),
+    });
+    expect(findings.map((finding) => [finding.code, finding.at])).toEqual([
+      ['X_PACKAGE_DUPLICATED', 'packages/i18n/package.json'],
+      ['X_PACKAGE_DUPLICATED', 'packages/ui/package.json'],
+    ]);
+    expect(findings[0]?.fix).toContain(
+      'edit packages/i18n/package.json:6 — write "@ultimat3/i18n": "33.1.10"',
+    );
+    expect(findings[1]?.fix).toContain('"@ultimat3/ui": "npm:@ultimat3/ui@33.1.10"');
+  });
+
+  test('one version everywhere, a range and a local link are not a mixed set', () => {
+    const pins = [
+      pin('package.json', '@ultimat3/core', '33.1.4'),
+      pin('apps/web/package.json', '@ultimat3/http', '33.1.4'),
+      pin('apps/web/package.json', '@ultimat3/ui', '^33.0.0'),
+      pin('apps/admin/package.json', '@ultimat3/admin', 'workspace:*'),
+    ];
+    expect(pinMixedFindings({ pins, installed: new Map() })).toEqual([]);
+    expect(pinMixedFindings({ pins: [], installed: new Map() })).toEqual([]);
   });
 });
 

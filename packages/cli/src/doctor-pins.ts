@@ -1,6 +1,7 @@
 // `x doctor`'s pin check: an `@ultimat3/*` dependency written as a range (`^31.0.0`, `latest`) in
 // any of the app's manifests. The framework moves in lockstep and `x new` pins exactly; a range is a
 // silent upgrade on the next install, and two of them drift into the mixed set `x upgrade` refuses.
+// Two exact versions side by side are that set already.
 
 // why: Bun exposes no path-join primitive; Bun.file takes one already joined.
 import { join } from 'node:path';
@@ -8,9 +9,11 @@ import { errorDocsUrl } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { Finding } from './output';
 import { readManifests, readPins } from './upgrade-pins';
-import { pinVersion, type UpgradePin } from './upgrade-plan';
+import { compareVersions, pinVersion, type UpgradePin } from './upgrade-plan';
 
 export const PIN_RANGE = 'X_FRAMEWORK_PIN_RANGE';
+/** What `x i18n check` and the permission step name the same install by (`duplicate-packages.ts`). */
+const PACKAGE_DUPLICATED = 'X_PACKAGE_DUPLICATED';
 
 /** What an installed package's manifest must say to name the version `bun install` resolved. */
 const INSTALLED = t.object({ version: t.string });
@@ -70,6 +73,39 @@ export function pinRangeFindings(fact: PinFact): readonly Finding[] {
       cause: `${file} pins ${pins.map((pin) => `${pin.name} ${pin.spec}`).join(', ')} as a range; the framework releases in lockstep, so the next install may move one package without the rest`,
       fix: `edit ${file}:${line} — write ${exact.join(', ')}; then: bun install && x doctor --json`,
       docs: errorDocsUrl(PIN_RANGE),
+      at: file,
+    };
+  });
+}
+
+/**
+ * The rule for exact pins, pure: one finding per manifest holding a version older than the newest
+ * pinned anywhere in the app. A package at the older version brings its own `@ultimat3/core`, so
+ * the install holds two, and what one registers the other never sees: a pin a hand-made bump missed
+ * dropped an app's second language from its manifest with every check green.
+ */
+export function pinMixedFindings(fact: PinFact): readonly Finding[] {
+  const exact = fact.pins.flatMap((pin) => {
+    const { prefix, version } = aliasOf(pin.spec);
+    return !LOCAL.test(pin.spec.trim()) && EXACT.test(version) ? [{ pin, prefix, version }] : [];
+  });
+  const newest = exact
+    .map((one) => one.version)
+    .sort(compareVersions)
+    .at(-1);
+  if (newest === undefined) return [];
+  const older = Map.groupBy(
+    exact.filter((one) => compareVersions(one.version, newest) < 0),
+    (one) => one.pin.file,
+  );
+  return [...older].map(([file, pins]) => {
+    const line = fact.lines?.get(file)?.get(pins[0]?.pin.name ?? '') ?? 1;
+    const write = pins.map((one) => `"${one.pin.name}": "${one.prefix}${newest}"`).join(', ');
+    return {
+      code: PACKAGE_DUPLICATED,
+      cause: `${file} pins ${pins.map((one) => `${one.pin.name} ${one.version}`).join(', ')} beside ${newest} elsewhere in this app; the framework releases in lockstep, so the install holds two copies of what they share and one never sees what the other registered`,
+      fix: `edit ${file}:${line} — write ${write}; then: bun install && x doctor --json`,
+      docs: errorDocsUrl(PACKAGE_DUPLICATED),
       at: file,
     };
   });
