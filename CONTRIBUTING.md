@@ -11,7 +11,7 @@ may decide: [GOVERNANCE.md](GOVERNANCE.md). Conduct: [CODE_OF_CONDUCT.md](CODE_O
 ## 🚀 Setup
 
 ```sh
-bun run setup    # bun version check, install, .env.development.local, git hooks
+bun run setup    # bun version check, install, .env.development.local
 bun run verify   # the gate: 21 steps, one command, no --only and no --skip. Green = shippable
 ```
 
