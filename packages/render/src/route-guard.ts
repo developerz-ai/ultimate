@@ -5,7 +5,7 @@
  * guard, and reading the erased key as "undeclared" served a gated page to everyone.
  */
 
-import { renderCauseValue } from '@ultimat3/core';
+import { isJsonObject, renderCauseValue } from '@ultimat3/core';
 import { RouteModeInvalidError } from './errors';
 
 /** What a caller that bypassed the types — a cast, plain JS, a merge — may really have handed over. */
@@ -13,9 +13,6 @@ interface DeclaredAccess {
   readonly policy?: unknown;
   readonly cache?: unknown;
 }
-
-const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null;
 
 /** Called by `defineRoute` on the raw declaration, before an absent key and an erased one look alike. */
 export function assertRouteAccess(def: DeclaredAccess): void {
@@ -30,7 +27,7 @@ export function assertRouteAccess(def: DeclaredAccess): void {
 
 /** A guard names a permission. Nothing else is one, and none of it may read as "public". */
 function assertGuard(policy: unknown): void {
-  if (isObject(policy) && namesPermission(policy)) return;
+  if (isJsonObject(policy) && namesPermission(policy)) return;
   throw new RouteModeInvalidError(
     `policy: ${renderCauseValue(policy)} is not a guard, and a route must not lose or loosen one in silence — with none the page is public, with one naming no permission every signed-in visitor passes`,
     "policy: { permission: 'org:read' }   // the permission this page requires — or delete the key: a merged default is kept, and a page with none is public",

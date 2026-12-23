@@ -214,6 +214,8 @@ describe('unit · the migrate Job holds the schema owner`s URL, so its pod is fe
 
   test('its file comes before the Job`s, so an applier that keeps the order creates it first', () => {
     const files = Object.keys(kustomizeObjects(facts([])));
+    expect(files).toContain('networkpolicies.yaml');
+    expect(files).toContain('migrate-job.yaml');
     expect(files.indexOf('networkpolicies.yaml')).toBeLessThan(files.indexOf('migrate-job.yaml'));
   });
 });

@@ -121,6 +121,21 @@ describe('the list rule', () => {
     expect(gaps(`the gate — 7 steps: ${full}`)).toEqual([]);
   });
 
+  test('a workflow part`s `only:` is a selection; the same list anywhere else is still a claim', () => {
+    const list = STEPS.filter((step) => step !== 'contract').join(',');
+    const ask = (path: string, text: string) =>
+      checkGateSteps({ pages: [{ path, text }, page('`x verify` runs 7 steps')], steps: STEPS });
+    const workflow = '.github/workflows/ci.yml';
+    expect(ask(workflow, `          - part: static\n            only: ${list}\n`)).toEqual([]);
+    for (const [path, text] of [
+      [workflow, `# the gate: ${list}`],
+      [workflow, `run: bun run verify # only: ${list}`],
+      ['wiki/Fixture-2.md', `only: ${list}`],
+    ] as const) {
+      expect([path, ask(path, text).map((gap) => gap.detail)]).toEqual([path, ['omits contract']]);
+    }
+  });
+
   test('reports an enumeration that omits an inserted step, and names it', () => {
     const [gap] = gaps('the gate — 7 steps: typecheck, lint, contract, contract-diff, roadmap');
     expect(gap?.kind).toBe('list');

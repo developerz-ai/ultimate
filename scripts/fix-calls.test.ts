@@ -2,12 +2,14 @@
 // the last block reads the real tree: the members the rule holds `db.<entity>` to are the ones a
 // real handle answers.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { clearRegistry, database, entity, memoryDriver, uuid } from '@ultimat3/entity';
 import type { ReceiverMembers } from './fix-calls';
 import { callsOn, fixCallGaps, fixLines, receiverMembers } from './fix-calls';
 import { ANY_TABLE, FIX_RECEIVERS, INTERPOLATED } from './lib/fix-receivers';
-import { repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 afterAll(() => {
   clearRegistry();

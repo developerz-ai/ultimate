@@ -1,6 +1,8 @@
 // The simulator's one source of chance: a seeded stream (mulberry32), split by label so a draw
 // added to the program generator never moves a pick of the schedule.
 
+import { fnv1a } from '@ultimat3/core';
+
 export interface SimRandom {
   /** A whole number in [0, below). */
   int(below: number): number;
@@ -10,16 +12,8 @@ export interface SimRandom {
   unit(): number;
 }
 
-const hash = (text: string): number => {
-  let state = 0x811c9dc5;
-  for (let at = 0; at < text.length; at += 1) {
-    state = Math.imul(state ^ text.charCodeAt(at), 0x01000193);
-  }
-  return state >>> 0;
-};
-
 export function simRandom(seed: number, label: string): SimRandom {
-  let state = (hash(`${label}:${seed}`) ^ seed) >>> 0;
+  let state = (fnv1a(`${label}:${seed}`) ^ seed) >>> 0;
   const unit = (): number => {
     state = (state + 0x6d2b79f5) >>> 0;
     let mixed = Math.imul(state ^ (state >>> 15), state | 1);

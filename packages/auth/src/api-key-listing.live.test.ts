@@ -5,7 +5,7 @@
 // Skips unless `TEST_DATABASE_URL` is set. It works in a database of its own, dropped at the end.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { frozenClock } from '@ultimat3/core';
+import { frozenClock, probeDatabaseName } from '@ultimat3/core';
 import { type PostgresClient, postgresClient, raw, sql } from '@ultimat3/db';
 import { listOrgApiKeys } from './api-key-listing';
 import { issueApiKey, verifyApiKey } from './api-keys';
@@ -14,7 +14,7 @@ import { postgresAuthAdapter } from './builtin-adapter';
 import { AUTH_TABLES } from './tables';
 
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
-const NAME = `auth_key_names_${crypto.randomUUID().replaceAll('-', '')}`;
+const NAME = probeDatabaseName('x_auth_key_names_probe');
 const ORG = '00000000-0000-7000-8000-00000000c001';
 const MOVED = '00000000-0000-7000-8000-00000000c002';
 const clock = frozenClock(1_700_000_000_000);

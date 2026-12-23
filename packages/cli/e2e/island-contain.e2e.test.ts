@@ -103,6 +103,11 @@ const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
 const BUILD_MS = 30_000;
 const WAIT_MS = 15_000;
 
+// At file scope: a hook in a skipped block never runs, and what was registered would stay.
+afterAll(() => {
+  clearRoutes();
+});
+
 interface Report {
   readonly kind: string;
   readonly message: string;
@@ -192,7 +197,6 @@ describe.skipIf(chrome === undefined && !required)('an uncaught error in a group
     await browser?.close();
     server?.stop(true);
     app?.[Symbol.dispose]();
-    clearRoutes();
   }, E2E_BROWSER_OPEN_MS);
 
   const TIMEOUT_MS = 8 * DEFAULT_CDP_TIMEOUT_MS + 2 * WAIT_MS;

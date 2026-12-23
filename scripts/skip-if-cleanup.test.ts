@@ -45,6 +45,18 @@ describe.skipIf(true)('live', () => {
     expect(cleanupFiles(one(nested))[0]?.cleared).toBe(false);
   });
 
+  test('a reset in a string is a page`s, and one in a comment nobody`s: neither resets this process', () => {
+    const quoted = `import { afterAll, describe } from 'bun:test';
+describe.skipIf(true)('e2e', () => {
+  // clearRegistry() is the server's to call
+  beforeEach(() => page.evaluate('sessionStorage.clear()'));
+});
+`;
+    expect(cleanupFiles(one(quoted))).toEqual([]);
+    const beside = quoted.replace('beforeEach(', 'afterAll(() => clearRegistry());\n  beforeEach(');
+    expect(cleanupFiles(one(beside))[0]?.unreached).toEqual(['clearRegistry']);
+  });
+
   test('a file-scope hook that returns early on the skip condition leaks identically', () => {
     // The second route, and the reason the rule is not "is the call inside a describe". One of
     // the 19 was exactly this shape, and a nesting-only rule reads straight past it.

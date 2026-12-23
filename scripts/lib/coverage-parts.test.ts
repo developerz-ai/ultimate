@@ -1,7 +1,7 @@
 // A unit cut into parts and folded back: the weight-band plan, a part's document, and the fold the
 // bar judges — lines exactly, functions at the best part's count, a missing part refused.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun ships no temp-directory primitive; the artifact directories are a real tree on disk.
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
@@ -27,7 +27,9 @@ import {
   unitOfName,
 } from './coverage-parts';
 import { readWeights, unitPlan, unitsToGate } from './coverage-units';
-import { repoRoot } from './run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
+
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const files = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts', 'e.test.ts', 'f.test.ts'];
 // The per-file cost is a parameter: these cases ask how BANDS are cut, so they pass none (`0`), and

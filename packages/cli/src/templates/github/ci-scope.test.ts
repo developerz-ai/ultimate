@@ -330,9 +330,9 @@ describe('unit · what each scope runs', () => {
     expect(steps.at(-1)?.run).toBe('bun run verify --changed --base "$BASE"');
     expect(steps.at(-1)?.env?.['BASE']).toBe(expr('needs.plan.outputs.base'));
     const runs = steps.flatMap((step) => step.run ?? []);
-    expect(runs.findIndex((run) => run.includes('git -c credential.helper='))).toBeLessThan(
-      runs.indexOf('bun run setup'),
-    );
+    const fetched = runs.findIndex((run) => run.includes('git -c credential.helper='));
+    expect(fetched).toBeGreaterThanOrEqual(0);
+    expect(runs.indexOf('bun run setup')).toBeGreaterThan(fetched);
   });
 
   // The pattern the step trusts, against the table `x verify --changed` reads: a path the step calls

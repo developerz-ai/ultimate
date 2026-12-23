@@ -4,6 +4,7 @@
 
 import type { ErrorRetry } from '@ultimat3/core';
 import {
+  backoffDelay,
   classifyThrown,
   isUltimateError,
   jitterStatedDelay,
@@ -144,8 +145,12 @@ export function unadmittedDeferralMs(
   error: unknown,
 ): number | undefined {
   if (classifyThrown(error) === 'terminal') return undefined;
-  const doubled = STORE_FAILED_WAIT_MS * 2 ** Math.max(0, claim - attempt);
-  return Math.max(Math.min(doubled, STORE_DOWN_WAIT_MS), backoffDelayMs(policy, attempt));
+  const wait = backoffDelay({
+    attempt: claim - attempt + 1,
+    base: STORE_FAILED_WAIT_MS,
+    max: STORE_DOWN_WAIT_MS,
+  });
+  return Math.max(wait, backoffDelayMs(policy, attempt));
 }
 
 /**

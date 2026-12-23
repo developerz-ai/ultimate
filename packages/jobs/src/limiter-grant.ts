@@ -3,6 +3,8 @@
 // that is used up and for a slot another worker took a moment sooner; only the holders tell them
 // apart, and a run put off for a budget nobody had spent waited out the whole window.
 
+import type { Random } from '@ultimat3/core';
+import { backoffDelay } from '@ultimat3/core';
 import type { HeldLease, LeaseStore } from './leases';
 
 /**
@@ -22,12 +24,13 @@ export type Grant =
   | { readonly outcome: 'contended' };
 
 /**
- * `Math.random`, so a crowd that lost one race together does not run the next one together too: the
+ * Full jitter, so a crowd that lost one race together does not run the next one together too: the
  * store hands out the LOWEST free slot, and workers asking in step all ask for the same one.
  */
-const pause = (tries: number): Promise<void> =>
+const pause = (tries: number, random: Random): Promise<void> =>
   new Promise((resolve) => {
-    setTimeout(resolve, Math.random() * Math.min(2 ** tries, LONGEST_WAIT_MS));
+    const delay = { attempt: tries, base: 2, max: LONGEST_WAIT_MS, jitter: 'full' } as const;
+    setTimeout(resolve, backoffDelay({ ...delay, random }));
   });
 
 export async function grant(
@@ -36,6 +39,7 @@ export async function grant(
   limit: number,
   ttlMs: number,
   holder: string,
+  random: Random = Math.random,
 ): Promise<Grant> {
   for (let tries = 1; ; tries += 1) {
     const lease = await store.acquire(key, limit, ttlMs, holder);
@@ -43,6 +47,6 @@ export async function grant(
     const holders = await store.holders(key);
     if (holders.length >= limit) return { outcome: 'spent', holders };
     if (tries >= GRANT_TRIES) return { outcome: 'contended' };
-    await pause(tries);
+    await pause(tries, random);
   }
 }

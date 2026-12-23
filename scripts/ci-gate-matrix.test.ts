@@ -2,7 +2,7 @@
 // steps beside the compiler, the services a level names, and a rewrite that touches only its rows.
 // That ci.yml HOLDS these rows is `ci-workflow-shape.test.ts`'s question.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { MIN_SPLIT_PARTS, verifyPlan } from '../packages/cli/src/verify-plan';
 import { SHARDABLE_STEPS } from '../packages/cli/src/verify-shard';
 import { VERIFY_STEP_NAMES } from '../packages/cli/src/verify-step';
@@ -15,7 +15,9 @@ import {
   withGateRows,
 } from './ci-gate-matrix';
 import { partGaps } from './lib/ci-parts';
-import { repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const named = (prefix: string) =>
   gateParts().filter((part) => part.part === prefix || part.part.startsWith(`${prefix}-`));

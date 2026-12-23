@@ -2,8 +2,8 @@
 // nothing with the checkout it came from. Every git run here reads that checkout and writes only the
 // clone, whose push URL answers nothing and which holds no `.env` with a value in it.
 
-// why: Bun has no recursive copy, existence check, realpath or remove; the clone is managed here.
-import { cpSync, existsSync, realpathSync, rmSync } from 'node:fs';
+// why: Bun has no recursive copy, existence check or remove; the clone is managed here.
+import { cpSync, existsSync, rmSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { basename, join } from 'node:path';
 import { quoteArg } from '../../packages/cli/src/shell-quote';
@@ -100,6 +100,15 @@ async function standAlone(from: string, parent: string, own: string): Promise<vo
 }
 
 /**
+ * Whether `dir` is in the repository at `top`, both as git spells them: on Windows a temp directory
+ * has a short name (`RUNNER~1`) and git answers the long one, so a path is never compared with it.
+ */
+async function sameRepository(top: string, dir: string, env: Env): Promise<boolean> {
+  const own = await git(dir, env, 'rev-parse', '--show-toplevel');
+  return own.ok && own.output.trim() === top;
+}
+
+/**
  * `source` cloned under `into`; answers the app's root there. An app this framework tracks is moved
  * out into a repository of its own first: inside the clone its `@ultimat3/*` pins resolve to the
  * committed packages beside it, never to npm's or to the tarballs under test.
@@ -124,7 +133,7 @@ export async function cloneApp(
   );
   must(cloned.ok, source.dir, 'git clone failed', cloned.output);
   let root = join(clone, source.prefix);
-  if (source.prefix !== '' && realpathSync(source.top) === realpathSync(framework)) {
+  if (source.prefix !== '' && (await sameRepository(source.top, framework, env))) {
     const own = join(into, 'app');
     await standAlone(root, clone, own);
     rmSync(clone, { recursive: true, force: true });

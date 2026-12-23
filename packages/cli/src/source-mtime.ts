@@ -7,11 +7,11 @@
 import { readdir } from 'node:fs/promises';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { APP_CONFIG_FILE } from '@ultimat3/core';
+import { APP_CONFIG_FILE, SURFACES } from '@ultimat3/core';
 import { isGenerated, isTest } from './source-files';
 
 /** Where an app keeps what a page can import: `SOURCE_GLOBS`' directories, whole. */
-const SOURCE_DIRS = ['apps', 'packages', 'site', 'app', 'api', 'shared'] as const;
+const SOURCE_DIRS = ['apps', 'packages', ...SURFACES];
 
 /**
  * Root files that move a route's bytes: the config (pwa, theme, surfaces), the lockfile and

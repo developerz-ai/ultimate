@@ -170,8 +170,8 @@ until 2026-08, naming a tool no catalog contained (`llm.test.ts`, `agent.test.ts
   2026-08-23`.** `AI_ERROR_RETRY`. It rendered `retry: "terminal"` in every problem document while
   the gateway three lines away was backing off and trying again. `retryable`, not `retry-after`:
   `statedDelayMs` and `@ultimat3/http`'s `retryAfterOf` read one field, `meta.retryAfterSeconds`, and
-  neither wire format here parsed `Retry-After` off a 429 then — so there was no time to name. **From
-  33.2.0 both do** (`As of 2026-12`): an instance whose host named the wait carries `retry-after` and
+  neither wire format here parsed `Retry-After` off a 429 then — so there was no time to name. **Both do
+  now** (`As of 2026-12`): an instance whose host named the wait carries `retry-after` and
   the seconds; the code's own class stays `retryable`. The code's
   other half, "no configured provider serves this model", is an `app.config.ts` edit and carries a
   per-instance `retry: 'terminal'` from `AiProviderUnavailableError({ unserved: true })`; registering

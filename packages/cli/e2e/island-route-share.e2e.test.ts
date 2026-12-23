@@ -57,6 +57,11 @@ const required = process.env['E2E_BROWSER_REQUIRED'] === '1';
 const BUILD_MS = 30_000;
 const WAIT_MS = 15_000;
 
+// At file scope: a hook in a skipped block never runs, and what was registered would stay.
+afterAll(() => {
+  clearRoutes();
+});
+
 describe.skipIf(chrome === undefined && !required)('islands sharing one Solid download', () => {
   let app: FixtureApp | undefined;
   let bundle: IslandBundle | undefined;
@@ -133,7 +138,6 @@ describe.skipIf(chrome === undefined && !required)('islands sharing one Solid do
     await browser?.close();
     server?.stop(true);
     app?.[Symbol.dispose]();
-    clearRoutes();
   }, E2E_BROWSER_OPEN_MS);
 
   const TIMEOUT_MS = 6 * DEFAULT_CDP_TIMEOUT_MS + WAIT_MS;

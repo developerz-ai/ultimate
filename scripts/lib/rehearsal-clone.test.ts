@@ -7,6 +7,7 @@ import { existsSync, readlinkSync, symlinkSync } from 'node:fs';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { tempTree, tempTrees } from '../../packages/testing/src/temp-tree';
+import { toPosix } from './posix-path';
 import { appSource, changesIn, cloneApp, holdsSecrets, NO_PUSH } from './rehearsal-clone';
 import { requireDisk, snapshotTree } from './rehearsal-pack';
 
@@ -124,10 +125,12 @@ describe('the tree as a release would pack it', () => {
     const into = trees.make('rehearsal-snap-');
     await snapshotTree(tree.path, into);
     expect(
-      (await Array.fromAsync(new Bun.Glob('**/*').scan({ cwd: into, dot: true }))).sort(),
+      (await Array.fromAsync(new Bun.Glob('**/*').scan({ cwd: into, dot: true })))
+        .map(toPosix)
+        .sort(),
     ).toEqual(['packages/a/src/index.ts', 'packages/a/src/new.ts']);
     expect(await Bun.file(join(into, 'packages/a/src/index.ts')).text()).toBe('edited\n');
-    expect(readlinkSync(join(into, 'packages/a/link.ts'))).toBe('src/index.ts');
+    expect(toPosix(readlinkSync(join(into, 'packages/a/link.ts')))).toBe('src/index.ts');
   });
 
   test('a full disk is refused before anything is written', () => {
