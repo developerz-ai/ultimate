@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(); the scratch copy must live outside the checkout.
 import { tmpdir } from 'node:os';
-import { BASE_REF, baseRef } from './lib/base-ref';
+import { BASE_REF } from './lib/base-ref';
 import { importPinSource, pinRows } from './lib/pin-rows';
 import {
   expectedRedLine,
@@ -324,14 +324,27 @@ describe('the tables that live inside a script', () => {
   });
 });
 
-describe('the real tree, against origin/main', () => {
+// This is a maintenance line: main has lowered its pins since the line was cut, so against main's tip
+// every row here reads as raised and no 30.x patch could pass its CI. A raise is one since the line's.
+const LANE_REF = 'origin/release/30.x';
+
+const laneRef = async (root: string): Promise<string | undefined> => {
+  const held = () =>
+    run(['git', 'rev-parse', '--verify', '--quiet', `${LANE_REF}^{commit}`], { cwd: root });
+  if ((await held()).ok) return LANE_REF;
+  const spec = '+refs/heads/release/30.x:refs/remotes/origin/release/30.x';
+  await run(['git', 'fetch', '--no-tags', '--depth=1', 'origin', spec], { cwd: root });
+  return (await held()).ok ? LANE_REF : undefined;
+};
+
+describe('the real tree, against the line it is on', () => {
   test(
-    'every pin raised since origin/main states why',
+    'every pin raised since origin/release/30.x states why',
     async () => {
       const root = repoRoot();
-      const base = await baseRef(root);
-      expect(base).toBe(BASE_REF);
-      const tables = await readPinTables(root, BASE_REF);
+      const base = await laneRef(root);
+      expect(base).toBe(LANE_REF);
+      const tables = await readPinTables(root, LANE_REF);
       // The script-held tables are read too, not only the `*-pins.ts` glob.
       const paths = tables.map((one) => one.path);
       expect(paths).toContain('scripts/doc-commands.ts');

@@ -94,4 +94,30 @@ describe('highlight', () => {
     expect(findLanguage('ts', [])).toBeUndefined();
     expect(findLanguage('ts', undefined)).toBeUndefined();
   });
+
+  // Each rule is retried at every word, so one whose lookahead scans ahead without a bound reads a
+  // long run once per word in it: 32 KB of either took over a second.
+  test.each(['yaml', 'html'])('a long run that never becomes a %s key is read once', (name) => {
+    const language = findLanguage(name, allLanguages);
+    if (language === undefined) expect.unreachable(`no ${name} language`);
+    const text = 'a-'.repeat(100_000);
+    const started = performance.now();
+    expect(
+      highlight(text, language)
+        .map((token) => token.text)
+        .join(''),
+    ).toBe(text);
+    expect(performance.now() - started).toBeLessThan(4_000);
+  });
+
+  test.each([
+    ['yaml', ': 1', 'property'],
+    ['html', '="1"', 'attribute'],
+  ] as const)('a %s key is coloured as one up to 128 characters', (name, rest, kind) => {
+    const language = findLanguage(name, allLanguages);
+    if (language === undefined) expect.unreachable(`no ${name} language`);
+    const first = (length: number) => highlight(`${'k'.repeat(length)}${rest}`, language)[0];
+    expect(first(128)).toEqual({ kind, text: 'k'.repeat(128) });
+    expect(first(400)?.kind).toBe('plain');
+  });
 });
