@@ -28,7 +28,8 @@ const IMMUTABLE = /(?:^|,)\s*immutable\b/i;
 // is every cookie session — as soon as it carries explicit freshness or a revalidation rule. So
 // `max-age=3600` alone is an offer too, unless the same header withholds it.
 const STATES_FRESHNESS = /(?:^|,)\s*(?:max-age=|must-revalidate\b|proxy-revalidate\b)/i;
-const WITHHOLDS = /(?:^|,)\s*(?:private\b|no-store\b)/i;
+// `private="x-foo"` withholds one FIELD and still offers the response (RFC 9111 §5.2.2.7).
+const WITHHOLDS = /(?:^|,)\s*(?:private(?!\s*=)|no-store)\b/i;
 
 /**
  * Whether a `cache-control` a HANDLER wrote offers the response to a shared cache. A render mode

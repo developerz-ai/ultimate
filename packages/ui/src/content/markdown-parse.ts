@@ -12,11 +12,13 @@ import {
   type TableAlign,
 } from './markdown-tree';
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// `[^\n]` and never `.`: a line may hold U+2028, `.` stops at it, and what follows is then tried
+// again from every space before it.
+const FENCE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
 const ATX = /^ {0,3}(#{1,6})(?=[ \t]|$)/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?/;
-const ITEM = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
+const ITEM = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)([^\n]*))?$/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const DELIMITER_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/;
 const TASK = /^\[([ xX])\][ \t]+/;

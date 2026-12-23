@@ -223,6 +223,9 @@ describe('unit · a body is read in time linear in its length', () => {
   const columns = Math.floor(Math.sqrt(N));
   test.each([
     ['a heading and a run of spaces', `# a${' '.repeat(N)}x`],
+    ['a list item, spaces and a line separator', `- ${' '.repeat(N)}\u2028x`],
+    ['a fence and a line separator', `${'`'.repeat(N)}\u2028x`],
+    ['a tilde fence and a line separator', `${'~'.repeat(N)}\u2028x`],
     ['a heading and runs of closing marks', `# a${' #'.repeat(N / 2)}x`],
     ['a delimiter row and a run of spaces', `a|b\n--${' '.repeat(N)}x`],
     ['a delimiter row of many cells', `a|b\n${'|-'.repeat(N / 2)}x`],

@@ -12,7 +12,13 @@ import {
   withholdsSharedCache,
 } from './cache-policy';
 import type { RequestContext } from './context';
-import { addVary, applyCacheHeaders, NO_STORE, SHARED_CACHE_VARY } from './response';
+import {
+  addVary,
+  applyCacheHeaders,
+  dropCdnDirectives,
+  NO_STORE,
+  SHARED_CACHE_VARY,
+} from './response';
 
 const decideCacheHeaders = (response: Response, ctx: RequestContext): void => {
   const declared = response.headers.get('cache-control');
@@ -47,19 +53,35 @@ const decideCacheHeaders = (response: Response, ctx: RequestContext): void => {
   addVary(response, SHARED_CACHE_VARY);
 };
 
-/** A handler's `setCookie()` waits on the context; a `Response` it built carries its own. */
-const setsCookie = (response: Response, ctx: RequestContext): boolean =>
-  ctx.headers.has('set-cookie') || response.headers.has('set-cookie');
+/**
+ * The final answer of the `cache-headers` stage. A handler may also write its header on the context,
+ * which the `response` stage merges LAST: left there it would replace the reviewed answer, so it is
+ * taken off the context and reviewed as any other declaration is.
+ */
+export const finalizeCacheHeaders = (response: Response, ctx: RequestContext): void => {
+  const accumulated = ctx.headers.get('cache-control');
+  if (accumulated !== null) {
+    ctx.headers.delete('cache-control');
+    response.headers.set('cache-control', accumulated);
+  }
+  decideCacheHeaders(response, ctx);
+};
+
+const OFFERS_ANYTHING = /(?:^|,)\s*(?:public|s-maxage|immutable|private)\b/i;
 
 /**
  * A response that sets a cookie is one visitor's, whoever asked and whatever was declared: the
  * request that earns a session, a cart or a sign-in state is by nature an anonymous one, so the
- * actor cannot tell it from a page. `immutable` is not exempt here as it is above: it speaks for
- * the body, and the cookie is beside it.
+ * actor cannot tell it from a page. `immutable` is not exempt here as it is in `offersSharedCache`:
+ * it speaks for the body, and the cookie is beside it. Asked once every cookie is on the response.
  */
-export const finalizeCacheHeaders = (response: Response, ctx: RequestContext): void => {
-  decideCacheHeaders(response, ctx);
-  if (setsCookie(response, ctx) && !withholdsSharedCache(response.headers.get('cache-control'))) {
-    applyCacheHeaders(response, PRIVATE_CACHE);
-  }
+export const withholdCookieResponse = (response: Response): void => {
+  if (!response.headers.has('set-cookie')) return;
+  dropCdnDirectives(response.headers);
+  const declared = response.headers.get('cache-control');
+  if (withholdsSharedCache(declared)) return;
+  const narrower = declared !== null && !OFFERS_ANYTHING.test(declared);
+  applyCacheHeaders(response, PRIVATE_CACHE);
+  // `no-cache` or `no-transform` says something `max-age=0` does not, so it is kept beside `private`.
+  if (narrower) response.headers.set('cache-control', `private, ${declared}`);
 };

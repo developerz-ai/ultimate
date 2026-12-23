@@ -19,6 +19,28 @@ export const decodeCharacterReferences = (text: string): string =>
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
+const DOCTYPE = /<!doctype/i;
+/** A named reference that is not one of XML's own five. Bounded: no DTD names one this long. */
+const NAMED_REFERENCE = /&(?!(?:amp|lt|gt|quot|apos);|#)[^;\s&<]{1,64};/;
+/** Encodings in which a byte below 0x80 is always that ASCII character. */
+const ASCII_TRANSPARENT =
+  /^(?:utf-?8|(?:us-)?ascii|iso[-_]?8859[-_]?\d+|latin\d|(?:windows|cp|x-cp)-?125\d|koi8-[ru]|macintosh)$/i;
+const NON_ASCII = /[^\0-\x7f]/;
+
+/**
+ * Whether a parser may read characters here that this text does not show. Two ways in: a DOCTYPE
+ * naming a DTD the browser ships (XHTML's) defines entities, so `&colon;` is `:` with no `<!ENTITY>`
+ * in sight; and a declared multi-byte encoding lets one byte swallow the `]` or `<` after it, so a
+ * section ends for the browser where it did not end for a UTF-8 reading.
+ */
+export function readsUnlikeItsText(text: string): boolean {
+  if (NAMED_REFERENCE.test(text) && DOCTYPE.test(text)) return true;
+  if (!text.trimStart().startsWith('<?xml')) return false;
+  const declaration = text.slice(0, Math.max(0, text.indexOf('?>')));
+  const encoding = /encoding[ \t\r\n]*=[ \t\r\n]*["']([^"']*)["']/i.exec(declaration)?.[1];
+  return encoding !== undefined && !ASCII_TRANSPARENT.test(encoding.trim()) && NON_ASCII.test(text);
+}
+
 /** Constructs that hold no attributes: `[opening, closing]`, longest opening first. */
 const SKIPPED = [
   ['<!--', '-->'],
@@ -100,8 +122,9 @@ function scanAttributes(text: string, from: number): number | true {
  * declaration is judged on whether it names the namespace at all; so is one cut inside a
  * comment or a quote.
  */
-export function hasSvgNamespace(text: string): boolean {
-  if (!decodeCharacterReferences(text).includes(SVG_NAMESPACE)) return false;
+export function hasSvgNamespace(text: string, decoded = decodeCharacterReferences(text)): boolean {
+  // A pre-filter, not a URL check: it can only answer "no" when the identifier is nowhere.
+  if (!decoded.includes(SVG_NAMESPACE)) return false;
   let at = 0;
   for (;;) {
     const open = text.indexOf('<', at);
@@ -114,12 +137,7 @@ export function hasSvgNamespace(text: string): boolean {
       continue;
     }
     if (text[open + 1] === '!') return true;
-    const nameEnd = skipName(text, open + 1);
-    if (nameEnd === open + 1) {
-      at = nameEnd;
-      continue;
-    }
-    const next = scanAttributes(text, nameEnd);
+    const next = scanAttributes(text, skipName(text, open + 1));
     if (next === true) return true;
     at = next;
   }
