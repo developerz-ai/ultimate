@@ -208,7 +208,9 @@ Paste the edit the `fix:` prints: the new figure, and the bytes and the reason o
 ```
 
 Then `x manifest`: `x.manifest.json` carries the budget. Raise by what was measured, never by a round
-guess, and never cut a feature to stay under the old figure.
+guess, and never cut a feature to stay under the old figure. `x upgrade` does this by itself (`island-budgets`)
+for the scaffold's own dashboard, resource and offline pages while their budget block is as `x new` wrote it, and
+moves a `page.test.ts` that pins the old figure; a budget you wrote or raised is yours.
 
 ## 31.x → 32.0.0, entry by entry
 

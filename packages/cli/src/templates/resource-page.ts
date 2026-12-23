@@ -46,25 +46,31 @@ import { LINE_WIDTH, wrapImport } from './wrap';
  * island 89,842 + inline 955, over 70kb by 19,117 B. why: Solid 2 (solid-js + @solidjs/web 2.0.5):
  * its runtime is larger than 1.9's — a signal alone costs ~24 kB minified, which every island
  * pays — and the form's Form/Input/Button compile to Solid 2's DOM output. ~3.4 kB of headroom.
+ *
+ * Raised to 95kb (97,280) on 2026-12-23, measured by `x build --target static` on a fresh `x new`
+ * under `file:` links, Bun 1.5.0: 93,782 B — the island 92,692 + inline 1,090, inside 92kb by
+ * 426 B. why: an island keeps what a visitor typed, picked or focused before it mounted
+ * (`mountOver`, 33.2.0). ~3.4 kB of headroom again. A raise moves the old block's hash into
+ * `codemods/island-budgets.ts`, or the apps that hold it stay on it.
  */
-export const RESOURCE_PAGE_BUDGET = '92kb';
-export const RESOURCE_PAGE_MEASURED = '90,797 B';
-export const RESOURCE_PAGE_BUDGET_BLOCK = `  // measured: ${RESOURCE_PAGE_MEASURED} (\`x build --target static\`, Bun 1.4.4) — the form island and the
+export const RESOURCE_PAGE_BUDGET = '95kb';
+export const RESOURCE_PAGE_MEASURED = '93,782 B';
+export const RESOURCE_PAGE_BUDGET_BLOCK = `  // measured: ${RESOURCE_PAGE_MEASURED} (\`x build --target static\`, Bun 1.5.0) — the form island and the
   // \`visible\` runtime. why: the form is Solid, @ultimat3/ui's Form/Input/Button and the transport.
   // A raise states its own measured bytes and why here, in the same diff (\`X_BUDGET_EXCEEDED\`).
   budget: { js: '${RESOURCE_PAGE_BUDGET}' },`;
 
 /**
  * The block for named columns, whose form is another weight. Measured 2026-12-23 by `x build
- * --target static` over seven column sets on 33.1.3: 76,057 B for one text column, +15,140 B when
- * an amount brings `@ultimat3/money`, +1,455 B when a yes/no brings `Checkbox`, about 130 B per
- * further column. The budget is that sum plus the ~3 kB of headroom the default pair's has, so a
+ * --target static`: 78,648 B for one text column on 33.2.0, which is +2,591 B on 33.1.3; over seven
+ * column sets there, +15,140 B when an amount brings `@ultimat3/money`, +1,455 B when a yes/no
+ * brings `Checkbox`, about 130 B per further column. The budget is that sum plus the ~3 kB of headroom the default pair's has, so a
  * resource is not born over its own budget, and one with no amount is not handed 15 kB it never uses.
  */
 export const resourceBudgetBlock = (shape: RowShape): string => {
   if (isDefaultColumns(shape.columns)) return RESOURCE_PAGE_BUDGET_BLOCK;
   const bytes =
-    76_057 +
+    78_648 +
     (hasType(shape, 'money') ? 15_140 : 0) +
     (hasType(shape, 'boolean') ? 1_455 : 0) +
     130 * (shape.columns.length - 1);

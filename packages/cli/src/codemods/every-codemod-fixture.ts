@@ -37,6 +37,7 @@ import { FORMAT_HOOK_EDITS } from './format-edited-hook';
 import { RULES_FILE } from './helm-alerts-deploy';
 import { MIGRATE_JOB_31_28_LINES } from './migrate-job-stock';
 import { before314, undo } from './scaffold-prose-fixture';
+import { DASHBOARD_33_1 } from './shipped-budgets-fixture';
 
 type Files = Readonly<Record<string, string>>;
 
@@ -350,6 +351,10 @@ const SINCE_33_2: Readonly<Record<string, () => Files>> = {
   'ci-frozen-install': () => ({
     'bin/setup.ts': `const root = 1;\n${FROZEN_SETUP_EDIT.from}`,
     [CI_WORKFLOW_PATH]: '    steps:\n      - run: bun install\n      - run: bun run verify\n',
+  }),
+  'island-budgets': () => ({
+    'apps/web/app/dashboard/page.tsx': `export const config = defineRoute({\n${DASHBOARD_33_1}\n});\n`,
+    'apps/web/app/dashboard/page.test.ts': "expect(page.config.budget.js).toBe('60kb');\n",
   }),
   'dockerignore-tests': () => ({ 'docker/Dockerfile.dockerignore': '**/.env\nnode_modules\n' }),
 };

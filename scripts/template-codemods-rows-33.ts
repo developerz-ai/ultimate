@@ -252,4 +252,11 @@ export const TEMPLATE_CODEMOD_ROWS_33: readonly TemplateCodemodRow[] = [
   ...['.claude/hooks/format-edited.ts', `${CLI_TEMPLATES}/scaffold-claude-hook.ts`].map(
     (template) => ({ template, since: '33.2.0', none: HOOK_SPELLING_WHY }),
   ),
+  ...[
+    'apps/web/app/dashboard/page.tsx',
+    'packages/cli/src/templates/resource-page.ts',
+    'packages/cli/src/templates/scaffold-dashboard-shared.ts',
+    'packages/cli/src/templates/shapes/dashboard-motion.ts',
+    'packages/cli/src/templates/shapes/offline.ts',
+  ].map((template) => ({ template, since: '33.2.0', codemod: 'island-budgets' })),
 ];

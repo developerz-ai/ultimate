@@ -34,7 +34,11 @@ export const OFFLINE_BUDGET = `  // measured: 158,171 B (\`bunx x verify --only 
   // raised 158kb → 182kb, measured: 184,234 B (2026-12-09, CI's scaffold smoke on #1712) — the page
   // boot 85,751 + the island 97,111 + inline 1,372. why: Solid 2 (solid-js + @solidjs/web 2.0.5),
   // whose runtime every island carries: a signal alone costs ~24 kB minified (+23,028 B here).
-  budget: { js: '182kb' },`;
+  // raised 182kb → 188kb, measured: 188,794 B (2026-12-23; x build --target static) — the page boot
+  // 87,307 + the island 99,980 + inline 1,507. why: an island keeps what a visitor typed, picked or
+  // focused before it mounted (+2,869 B), and the page boot grew by 1,556 B since 32.0.0. The
+  // ~3 kB above it is room for a Bun or framework update.
+  budget: { js: '188kb' },`;
 
 const lan = (): string => `## 📶 Offline, and on your LAN
 

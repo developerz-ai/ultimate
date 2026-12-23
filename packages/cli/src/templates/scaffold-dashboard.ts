@@ -11,7 +11,7 @@
 //                 invented numbers would teach the wrong thing to every app that starts here.
 //
 // One island on the page, the theme toggle (`scaffold-shell.ts`); the tiles, charts and table are
-// server markup, which is what keeps the route inside its 60kb budget.
+// server markup, which is what keeps the route inside its budget.
 
 import type { GeneratedFile, NameSet } from './naming';
 import { bareDashboardFiles } from './scaffold-dashboard-bare';

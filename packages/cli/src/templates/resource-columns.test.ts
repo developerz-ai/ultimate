@@ -120,14 +120,16 @@ describe('unit · the columns x g resource is given reach every file that spells
 });
 
 describe('unit · the page budget of a resource with named columns', () => {
-  // Bytes from `x build --target static` over real scaffolds (`resource-page.ts`), framework 33.1.3.
+  // Bytes from `x build --target static` over real scaffolds (`resource-page.ts`). One text column,
+  // with an amount and with a yes/no: 33.2.0, each 2,591 to 2,593 B over 33.1.3. The other three:
+  // 33.1.3's own, plus that growth.
   test.each([
-    [['name:text'], 76_057],
-    [['name:text', 'n:integer'], 76_294],
-    [['name:text', 'on:boolean'], 77_512],
-    [['name:text', 'fee:money'], 91_191],
-    [[...'abcdefghij'].map((name) => `${name}:text`), 77_201],
-    [WORDS, 93_980],
+    [['name:text'], 78_648],
+    [['name:text', 'n:integer'], 78_885],
+    [['name:text', 'on:boolean'], 80_103],
+    [['name:text', 'fee:money'], 93_784],
+    [[...'abcdefghij'].map((name) => `${name}:text`), 79_792],
+    [WORDS, 96_571],
   ])('%p holds its measured weight, with room and without 15 kB to spare', (words, measured) => {
     const page = resource(words).get('apps/web/app/invoices/page.tsx') ?? '';
     const budget = Number(/budget: \{ js: '(\d+)kb' \}/.exec(page)?.[1]) * 1024;

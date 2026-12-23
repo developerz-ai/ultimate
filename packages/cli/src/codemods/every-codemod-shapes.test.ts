@@ -28,10 +28,6 @@ const GAPS: Readonly<Record<string, Gap>> = {
     shapes: ['behind a condition', 'with tabs', 'with double quotes'],
     why: 'by its rule: a toggle that is not x new’s text is the app’s, and works as it stands',
   },
-  'solid-2-budgets': {
-    shapes: ['in a function', 'with tabs', 'with double quotes'],
-    why: 'by its rule: it knows a shipped budget block by its hash, any other is the author’s',
-  },
 };
 
 type Files = Readonly<Record<string, string>>;
