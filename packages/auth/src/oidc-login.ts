@@ -10,6 +10,7 @@
 import type { Clock } from '@ultimat3/core';
 import { ConfigInvalidError, renderFixShellArg } from '@ultimat3/core';
 import type { Auth } from './auth';
+import type { AuthRouteCaller } from './identity-provider-route-core';
 import type { TokenEndpointAuth } from './oauth';
 import { oauthEnvPrefix } from './oauth-discovery';
 import type { OAuthClientCredentials, OAuthFetch } from './oauth-exchange';
@@ -17,6 +18,7 @@ import type { OAuthGrantContext } from './oauth-grant-context';
 import type { OAuthGrants } from './oauth-login';
 import { oauthStartPath } from './oauth-paths';
 import type { OAuthProfile } from './oauth-profile';
+import { stateEmailDomains } from './oauth-registry';
 import {
   type AuthRouteDescriptor,
   type OAuthLoginRoutes,
@@ -128,6 +130,8 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
   const id = options.id ?? 'oidc';
   // Judged here, at the call: a pattern no router can mount must not wait for the first sign-in.
   const back = callbackPath(options.redirectPath);
+  // Now, not at its first sign-in: until then nothing in this process says what the issuer proves.
+  stateEmailDomains(id, options.emailDomains);
   const credentials = credentialsOf(options);
   const discovery = oidcDiscovery({
     id,
@@ -209,7 +213,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
       name,
       auth: 'public' as const,
       meta: Object.freeze({ name, auth: 'public' as const }),
-      async handle(request: Request): Promise<Response> {
+      async handle(request: Request, caller?: AuthRouteCaller): Promise<Response> {
         let ready: OAuthLoginRoutes;
         try {
           ready = await routes();
@@ -217,7 +221,7 @@ export function oidcLogin(auth: OidcAuthSource, options: OidcLoginOptions): Oidc
           // The handshake cookie is left alone: nothing proved this request is its browser's.
           return oauthLoginRefusal(error);
         }
-        return await ready[which].handle(request);
+        return await ready[which].handle(request, caller);
       },
     });
   };

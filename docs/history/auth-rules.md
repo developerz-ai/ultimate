@@ -172,3 +172,15 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 
 - **`verifyApiKey` refuses an `env` segment that is not the stored prefix's, and touches
   `lastUsedAt` at most once per `API_KEY_TOUCH_MS`** — above the seam, so both adapters agree.
+
+## `emailDomains` is what lets a registered issuer vouch for an address
+
+- **`emailDomains` is what lets a registered issuer vouch for an address** (`email-domain-trust.ts`,
+  shared with SAML). Without it (`oauth-link-rules.ts`): the org its sign-in names, or an account it
+  already signs in; one outside every org only when the sign-in names no org.
+- An account it MAKES is unstamped, and `AuthAccount.unprovenEmail` says so on the link. The stamp
+  alone could not: an app stamps a row when somebody clicks its "verify your email", and that person
+  is the address's owner, not the account's. So every door that proves an address and holds no session
+  asks `assertNotHeld`, and what the app says of the issuer today (`issuerProvenFor`) outranks the
+  record. Wiring states its domains when it is BUILT (`stateEmailDomains`): `oidcLogin` registers its
+  provider at the first request, too late for a process whose first sign-in is somebody else's.

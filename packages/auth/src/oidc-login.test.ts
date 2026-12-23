@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ConfigInvalidError, type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
 import { type Auth, defineAuth } from './auth';
+import type { AuthRouteCaller } from './identity-provider-route-core';
 import { installTotpReplay } from './limiter-install';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
 import type { OAuthProvider } from './oauth';
@@ -14,6 +15,7 @@ import { registeredOAuthProviders, restoreOAuthProviders } from './oauth-registr
 import { type OidcDevIdp, type OidcDevUser, oidcDevIdp } from './oidc-dev-idp';
 import { OIDC_DISCOVERY_COOLDOWN_MS } from './oidc-discovery';
 import { type OidcLogin, type OidcLoginOptions, oidcLogin } from './oidc-login';
+import { verifySession } from './session';
 
 const NOW = '2026-12-18T12:00:00.000Z';
 const ORIGIN = 'https://app.test';
@@ -82,14 +84,18 @@ interface Attempt {
 }
 
 /** Start → the issuer's authorize leg → callback, as one browser. `tamper` edits the callback URL. */
-async function attempt(login: OidcLogin, tamper?: (url: URL) => void): Promise<Attempt> {
-  const started = await login.start.handle(new Request(`${ORIGIN}${login.start.path}`));
+async function attempt(
+  login: OidcLogin,
+  tamper?: (url: URL) => void,
+  caller?: AuthRouteCaller,
+): Promise<Attempt> {
+  const started = await login.start.handle(new Request(`${ORIGIN}${login.start.path}`), caller);
   expect(started.status).toBe(302);
   const cookie = (started.headers.getSetCookie()[0] ?? '').split(';')[0] ?? '';
   const consented = await idp.authorize.handle(new Request(started.headers.get('location') ?? ''));
   const url = new URL(consented.headers.get('location') ?? '');
   tamper?.(url);
-  const response = await login.callback.handle(new Request(url, { headers: { cookie } }));
+  const response = await login.callback.handle(new Request(url, { headers: { cookie } }), caller);
   return { response, code: await codeOf(response), callbackUrl: url.toString(), cookie };
 
   async function codeOf(answer: Response): Promise<string | null> {
@@ -132,11 +138,36 @@ describe('unit · oidcLogin signs a person in through a discovered issuer', () =
     expect(first.response.headers.getSetCookie().join('\n')).toContain('x_session');
     const stored = await adapter.findUserByEmail('ada@corp.test');
     expect(stored?.roles).toEqual(['g:eng']);
-    expect(stored?.emailVerifiedAt).not.toBeNull();
+    // No `emailDomains`: her account, and no proof of the address to anybody else.
+    expect(stored?.emailVerifiedAt).toBeNull();
 
     expect((await attempt(login)).response.status).toBe(303);
     expect(fetched('/.well-known/openid-configuration')).toBe(1);
     expect(fetched('/jwks')).toBe(1);
+  });
+
+  test('the address the mount hands a leg is the stored session\u2019s, unless clientIp names one', async () => {
+    const stored = async (login: OidcLogin): Promise<string | null | undefined> => {
+      const { response } = await attempt(login, undefined, { ip: '203.0.113.7' });
+      const cookie = response.headers.getSetCookie().find((one) => one.includes('x_session')) ?? '';
+      const token = decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1).split(';')[0] ?? '');
+      return (await verifySession(auth.sessions, token)).ip;
+    };
+    expect(await stored(signIn())).toBe('203.0.113.7');
+    // An app that reads its own proxy header still decides, and one that finds none falls back.
+    expect(await stored(signIn({ clientIp: () => '198.51.100.9' }))).toBe('198.51.100.9');
+    expect(await stored(signIn({ clientIp: () => null }))).toBe('203.0.113.7');
+  });
+
+  test('an issuer that states the domain stamps the address, on a first sign-in or a later one', async () => {
+    await attempt(signIn());
+    expect((await adapter.findUserByEmail('ada@corp.test'))?.emailVerifiedAt).toBeNull();
+    const stated = signIn({ emailDomains: ['corp.test'] });
+    expect((await attempt(stated)).response.status).toBe(303);
+    expect((await adapter.findUserByEmail('ada@corp.test'))?.emailVerifiedAt).not.toBeNull();
+    user = { ...ada, sub: 'grace-1', email: 'grace@corp.test' };
+    await attempt(stated);
+    expect((await adapter.findUserByEmail('grace@corp.test'))?.emailVerifiedAt).not.toBeNull();
   });
 
   test('a public client (no clientSecret) sends no secret; a confidential one sends its own', async () => {

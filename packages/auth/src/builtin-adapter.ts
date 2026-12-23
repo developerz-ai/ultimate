@@ -165,10 +165,10 @@ export class PostgresAuthAdapter implements AuthAdapter {
         ? insert
         : sql`with created as (${insert}), linked as (
       insert into x_accounts (id, user_id, provider, provider_account_id, access_token,
-                              refresh_token, expires_at, created_at)
+                              refresh_token, expires_at, created_at, unproven_email)
       values (${account.id}, ${input.id}, ${account.provider}, ${account.providerAccountId},
               ${account.accessToken}, ${account.refreshToken}, ${account.expiresAt},
-              ${account.createdAt})
+              ${account.createdAt}, ${account.unprovenEmail ?? null})
       ) select * from created`,
     );
     // An empty `returning` means no row landed. A user fabricated from `{}` would travel back
@@ -357,13 +357,13 @@ export class PostgresAuthAdapter implements AuthAdapter {
   async linkAccount(account: AuthAccount): Promise<AuthAccount> {
     const row = await this.#db.one<Row>(sql`
       insert into x_accounts (id, user_id, provider, provider_account_id, access_token,
-                              refresh_token, expires_at, created_at)
+                              refresh_token, expires_at, created_at, unproven_email)
       values (${account.id}, ${account.userId}, ${account.provider}, ${account.providerAccountId},
               ${account.accessToken}, ${account.refreshToken}, ${account.expiresAt},
-              ${account.createdAt})
+              ${account.createdAt}, ${account.unprovenEmail ?? null})
       on conflict (provider, provider_account_id) do update
         set access_token = excluded.access_token, refresh_token = excluded.refresh_token,
-            expires_at = excluded.expires_at
+            expires_at = excluded.expires_at, unproven_email = excluded.unproven_email
       returning *`);
     return row === null ? account : toAccount(row);
   }

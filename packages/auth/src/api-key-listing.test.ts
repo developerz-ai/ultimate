@@ -41,6 +41,9 @@ describe('unit · the name on an api key', () => {
     expect(stored?.name).toBe('CI deploys');
     expect(describeApiKey(named.record).name).toBe('CI deploys');
     expect(describeApiKey(plain.record).name).toBeNull();
+    // A listed key, which carries no hash, is described as the whole record is.
+    const { keyHash: _hash, ...listed } = named.record;
+    expect(describeApiKey(listed)).toEqual(describeApiKey(named.record));
   });
 
   test('is no part of the credential: not the token, not the hash, not the actor', async () => {

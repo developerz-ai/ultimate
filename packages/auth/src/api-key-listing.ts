@@ -23,6 +23,8 @@ export const MAX_API_KEY_PAGE = 200;
 export type ApiKeyStatus = 'active' | 'revoked' | 'expired';
 
 export interface OrgApiKey extends ApiKeySummary {
+  /** `null` for a key nobody named. */
+  readonly name: string | null;
   /** The user the key was issued to; `null` for the org's own. */
   readonly userId: string | null;
   readonly status: ApiKeyStatus;
@@ -74,6 +76,7 @@ export async function listOrgApiKeys(
   // Field by field, never a spread: an adapter that answered whole records still leaks no hash.
   const rows = page.rows.map((key) => ({
     ...describeApiKey(key),
+    name: key.name ?? null,
     userId: key.userId,
     status: statusOf(key, nowMs),
   }));

@@ -80,6 +80,10 @@ export const toAccount = (row: Row): AuthAccount => ({
   refreshToken: textOrNull(row, 'refresh_token'),
   expiresAt: dateOrNull(row, 'expires_at'),
   createdAt: date(row, 'created_at'),
+  // Absent for none, as the memory store reads.
+  ...(textOrNull(row, 'unproven_email') === null
+    ? {}
+    : { unprovenEmail: text(row, 'unproven_email') }),
 });
 
 export const toVerification = (row: Row): AuthVerification => ({

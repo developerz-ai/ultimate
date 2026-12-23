@@ -18,12 +18,29 @@ const DETAIL_LIMIT = 300;
  */
 const READ_LIMIT = 4 * 1024;
 
+/** Text an endpoint sent, as an error may repeat it. */
+export type DetailScreen = (text: string) => string;
+
+/**
+ * The one way an endpoint's words reach an error: the credential out, THEN the cut. Cut first, a key
+ * lying across the limit keeps its first half, which no longer matches and is still a leak. A 200's
+ * `error`, an SSE frame and a body that is no JSON go through it as a 4xx does. A closure, so what
+ * reads the answer never holds the key.
+ */
+export const detailScreen =
+  (apiKey: string): DetailScreen =>
+  (text) =>
+    withoutKey(text, apiKey).slice(0, DETAIL_LIMIT);
+
+/** For an answer read without the request that asked for it: no credential is known, the cut holds. */
+export const unkeyedDetail: DetailScreen = detailScreen('');
+
 /**
  * The provider's own message, when it sent one — it names the offending field, we name the fix.
  * Falls back to the raw text because a proxy or a gateway timeout page is not JSON and is still
  * the best evidence there is. One reader for every transport, the embedder included.
  */
-export async function detailOf(response: Response): Promise<string> {
+export async function detailOf(response: Response, screen: DetailScreen): Promise<string> {
   const body = await boundedText(response.body);
   try {
     const parsed: unknown = JSON.parse(body);
@@ -31,13 +48,13 @@ export async function detailOf(response: Response): Promise<string> {
       const error = (parsed as Record<string, unknown>)['error'];
       if (typeof error === 'object' && error !== null) {
         const message = (error as Record<string, unknown>)['message'];
-        if (typeof message === 'string') return message.slice(0, DETAIL_LIMIT);
+        if (typeof message === 'string') return screen(message);
       }
     }
   } catch {
     // Not JSON — a proxy or a gateway timeout page, or a body cut at the read limit.
   }
-  return body === '' ? response.statusText : body.slice(0, DETAIL_LIMIT);
+  return screen(body === '' ? response.statusText : body);
 }
 
 /** What an in-band `error` says: its fields, and the HTTP status it states, when it states one. */

@@ -207,8 +207,8 @@ export function apiKeyActor(
 export interface ApiKeySummary {
   readonly id: string;
   readonly prefix: string;
-  /** `null` for a key nobody named. */
-  readonly name: string | null;
+  /** `null` for a key nobody named. `describeApiKey` always says; a summary written by hand may not. */
+  readonly name?: string | null;
   readonly scopes: readonly string[];
   readonly lastUsedAt: Date | null;
   readonly expiresAt: Date | null;
@@ -216,7 +216,8 @@ export interface ApiKeySummary {
   readonly createdAt: Date;
 }
 
-export function describeApiKey(record: ApiKeyListing): ApiKeySummary {
+/** Of a whole record or a listed one, which carries no hash: neither reaches the summary. */
+export function describeApiKey(record: AuthApiKeyRecord | ApiKeyListing): ApiKeySummary {
   return {
     id: record.id,
     prefix: record.prefix,

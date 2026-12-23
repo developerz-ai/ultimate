@@ -27,7 +27,16 @@ import {
   oauthCredentials,
 } from './oauth-exchange';
 import { type OAuthGrantContext, oauthGrantContext } from './oauth-grant-context';
-import { isUnscopedIssuer, oauthIssuerUnscoped, unscopedIssuerMayLink } from './oauth-link-rules';
+import {
+  clearUnproven,
+  isUnscopedIssuer,
+  mayOpenHeld,
+  oauthAddressHeld,
+  oauthIssuerUnscoped,
+  unprovenEmailOf,
+  unprovenMaker,
+  unscopedIssuerMayLink,
+} from './oauth-link-rules';
 import { type OAuthProfile, readOAuthProfile } from './oauth-profile';
 import { resolveActor } from './policy-bridge';
 import { loginFailed } from './rate-limit';
@@ -206,6 +215,16 @@ async function createUserFor(auth: Auth, input: OAuthSignInInput): Promise<AuthU
     });
   }
   const id = uuidV7(auth.clock);
+  // The word of an issuer the app named no domains for makes an account for the people it signs in,
+  // and proves the address to nobody else: unstamped, and said on the link.
+  const proven = !isUnscopedIssuer(input.profile);
+  if (!proven) {
+    logger.warn('auth.oauth.user_created_without_email_domains', {
+      provider: input.profile.provider,
+      userId: id,
+      seam: 'oidcLogin(auth, { emailDomains })',
+    });
+  }
   const created = await auth.adapter.createUser({
     id,
     email,
@@ -218,11 +237,11 @@ async function createUserFor(auth: Auth, input: OAuthSignInInput): Promise<AuthU
     externalId: grants.externalId ?? null,
     // Both in the creating write. Written second, a process that died between the two left a row
     // no door opens: no password to sign in with, and an address nobody may link to.
-    emailVerifiedAt: auth.clock.now(),
-    account: accountFor(auth, id, input),
+    emailVerifiedAt: proven ? auth.clock.now() : null,
+    account: accountFor(auth, id, input, proven ? undefined : email),
     createdAt: auth.clock.now(),
   });
-  return created.emailVerifiedAt === null
+  return proven && created.emailVerifiedAt === null
     ? await stampVerified(auth, created, input.profile.provider)
     : created;
 }
@@ -239,17 +258,23 @@ async function stampVerified(auth: Auth, user: AuthUser, provider: string): Prom
  * between the read and this write. Only the linked account proves that: an address lost to anybody
  * else stays the refused write it is, and the next attempt meets the link rules.
  */
-async function createOrJoin(auth: Auth, input: OAuthSignInInput): Promise<AuthUser> {
+async function createOrJoin(auth: Auth, input: OAuthSignInInput): Promise<ResolvedUser> {
   try {
-    return await createUserFor(auth, input);
+    return { user: await createUserFor(auth, input), made: true };
   } catch (error) {
     if (!isUltimateError(error) || error.code !== 'X_AUTH_WRITE_FAILED') throw error;
     const { provider, providerAccountId } = input.profile;
     // A failed read answers "no winner": the write's own error is the one worth reporting.
     const winner = await auth.adapter.findAccount(provider, providerAccountId).catch(() => null);
     if (winner === null) throw error;
-    return await userForAccount(auth, winner);
+    return { user: await userForAccount(auth, winner), made: true };
   }
+}
+
+interface ResolvedUser {
+  readonly user: AuthUser;
+  /** Whether this identity's own first sign-in made the account, rather than joining one. */
+  readonly made: boolean;
 }
 
 /**
@@ -260,8 +285,9 @@ async function createOrJoin(auth: Auth, input: OAuthSignInInput): Promise<AuthUs
  * local account that never verified its own email hands the login to whoever registered that
  * address first, so both halves must have proven it before they are treated as one person.
  *
- * An issuer the app gave no `emailDomains` proves less than that, and links to nothing another org
- * or another provider answers for (`oauth-link-rules.ts`).
+ * An issuer the app gave no `emailDomains` proves less than that: it links to nothing another org or
+ * another provider answers for, and an account it made is opened by nobody who only proved the
+ * address (`oauth-link-rules.ts`).
  *
  * `auth.link` is the app's one say in that. `'never'` skips the address step entirely and refuses
  * a collision; `'verified-email'` — the default — is the both-halves-proven rule below.
@@ -270,12 +296,12 @@ async function resolveUser(
   auth: Auth,
   input: OAuthSignInInput,
   linked: AuthAccount | null,
-): Promise<AuthUser> {
+): Promise<ResolvedUser> {
   const { provider, emailVerified } = input.profile;
   const email = profileEmail(input.profile);
-  if (linked !== null) return await userForAccount(auth, linked);
+  if (linked !== null) return { user: await userForAccount(auth, linked), made: false };
 
-  if (email === null) return await createUserFor(auth, input);
+  if (email === null) return { user: await createUserFor(auth, input), made: true };
   const existing = await auth.adapter.findUserByEmail(email);
   if (existing === null) return await createOrJoin(auth, input);
   if (existing.disabledAt !== null) throw loginFailed();
@@ -287,14 +313,27 @@ async function resolveUser(
   // strict policy confirmed an account exists at an address its caller never proved. `disabledAt`
   // above is generic and reveals nothing, which is why it can be asked first.
   if (auth.link === 'never') throw oauthLinkingDisabled(provider, email);
+  const joined = { user: existing, made: false };
+  const accounts = await auth.adapter.listAccounts(existing.id);
+  // Whoever stamped the row since: an app's own "verify your email" is clicked by the address's
+  // owner, on an account the issuer that made it still signs in to.
+  const maker = unprovenMaker(existing, accounts);
+  if (maker !== null) {
+    if (mayOpenHeld(existing, maker, provider, input.grants)) return joined;
+    throw oauthAddressHeld(maker, email);
+  }
+  // Its own account, made before the app named the domains that prove it now.
+  const own = ({ provider: by, unprovenEmail }: AuthAccount): boolean =>
+    by === provider && unprovenEmail === email;
+  if (accounts.some(own)) return joined;
   // It did vouch, and the local account never did: say so, because this caller owns the address.
   // However empty the row looks. A sign-in cut before its stamp and an account whose owner signed
   // out read the same: sessions and passkeys are deleted, and nothing stored says they existed.
   if (existing.emailVerifiedAt === null) {
     throw oauthAccountNotLinked(provider, email, existing.passwordHash !== null);
   }
-  if (!isUnscopedIssuer(input.profile)) return existing;
-  if (!(await unscopedIssuerMayLink(auth, existing, provider, input.grants))) {
+  if (!isUnscopedIssuer(input.profile)) return joined;
+  if (!unscopedIssuerMayLink(existing, accounts, provider, input.grants)) {
     throw oauthIssuerUnscoped(provider, email);
   }
   logger.warn('auth.oauth.linked_without_email_domains', {
@@ -302,10 +341,15 @@ async function resolveUser(
     userId: existing.id,
     seam: 'oidcLogin(auth, { emailDomains })',
   });
-  return existing;
+  return joined;
 }
 
-function accountFor(auth: Auth, userId: string, input: OAuthSignInInput): AuthAccount {
+function accountFor(
+  auth: Auth,
+  userId: string,
+  input: OAuthSignInInput,
+  unprovenEmail: string | undefined,
+): AuthAccount {
   return {
     id: uuidV7(auth.clock),
     userId,
@@ -327,6 +371,7 @@ function accountFor(auth: Auth, userId: string, input: OAuthSignInInput): AuthAc
     refreshToken: null,
     expiresAt: input.tokens.expiresAt,
     createdAt: auth.clock.now(),
+    ...(unprovenEmail === undefined ? {} : { unprovenEmail }),
   };
 }
 
@@ -345,13 +390,29 @@ export async function signInWithOAuth(auth: Auth, input: OAuthSignInInput): Prom
   }
 
   const linked = await auth.adapter.findAccount(provider, input.profile.providerAccountId);
-  const resolved = await resolveUser(auth, input, linked);
-  const user =
+  const { user: resolved, made } = await resolveUser(auth, input, linked);
+  const granted =
     input.grants === undefined ? resolved : await applyGrants(auth, resolved, input.grants);
+  const unscoped = isUnscopedIssuer(input.profile);
+  // This sign-in, for this address: what the app said since of the issuer that made the account is
+  // proof from the next sign-in on, never of an address the row was given meanwhile.
+  const proves =
+    !unscoped && input.profile.emailVerified && profileEmail(input.profile) === granted.email;
+  // An account just joined, or never stamped: the only two an unproven word can still be held against.
+  if (proves && !made && (linked === null || granted.emailVerifiedAt === null)) {
+    await clearUnproven(auth, granted);
+  }
+  const user =
+    proves && granted.emailVerifiedAt === null
+      ? await stampVerified(auth, granted, provider)
+      : granted;
+  let unproven: string | undefined;
+  if (!proves && linked !== null) unproven = await unprovenEmailOf(auth, user, linked);
+  else if (made && unscoped) unproven = user.email;
   // Linked before the MFA gate on purpose: the second factor is finished on another request,
   // and that request must find the identity already attached. A re-link refreshes the tokens
   // and keeps the row's own identity — the provider account never changes hands.
-  const account = accountFor(auth, user.id, input);
+  const account = accountFor(auth, user.id, input, unproven);
   await auth.adapter.linkAccount(
     linked === null ? account : { ...account, id: linked.id, createdAt: linked.createdAt },
   );

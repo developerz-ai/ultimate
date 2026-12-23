@@ -31,7 +31,7 @@ import { oauthExchangeFailed, oauthProviderUnknown } from './oauth-errors';
 import type { OAuthClientCredentials, OAuthFetch } from './oauth-exchange';
 import { oauthCredentials } from './oauth-exchange';
 import type { ResolveOAuthGrants } from './oauth-login';
-import { hasOAuthProvider } from './oauth-registry';
+import { hasOAuthProvider, stateEmailDomains } from './oauth-registry';
 import { callbackPath } from './sign-in-callback-path';
 
 /**
@@ -90,8 +90,9 @@ export interface OAuthLoginOptions {
   /** Narrower scopes than the provider's defaults, when the app wants less. */
   readonly scopes?: readonly string[] | undefined;
   /**
-   * The client address recorded on the session. Defaults to none: the only honest source is a
-   * trusted-proxy chain, and this package cannot see one. `@ultimat3/http` can, and passes it.
+   * The client address recorded on the session, when the app reads one itself. Absent, or answering
+   * nothing: the address the mount hands the leg (`handle(request, { ip: request.ctx.ip })`), which
+   * `@ultimat3/http` resolved through the trusted-proxy chain. Neither: none is recorded.
    */
   readonly clientIp?: ((request: Request) => string | null | undefined) | undefined;
   /**
@@ -212,6 +213,11 @@ const asGet = (descriptor: SignInRouteDescriptor): AuthRouteDescriptor =>
  * ```
  */
 export function oauthLogin(auth: Auth, options: OAuthLoginOptions = {}): OAuthLoginRoutes {
+  // Said when built, so an account one of these issuers made is judged before its next callback.
+  for (const id of auth.providers) {
+    const domains = options.emailDomains?.(id);
+    if (domains !== undefined) stateEmailDomains(id, domains);
+  }
   const routes = signInRoutes(auth, options, {
     callbackPath: callbackPath(options.callbackPath),
     resolve(segment, leg) {

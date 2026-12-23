@@ -317,7 +317,12 @@ address. Left out, an issuer the app registered links only to an account of the 
 grants name, one it already signs in, or, when the grants name no org, one with no org and no other
 provider. The last is logged (`auth.oauth.linked_without_email_domains`); any other account at that
 address is
-`X_UNAUTHENTICATED`, its `fix:` naming the option. The two built-ins need none.
+`X_UNAUTHENTICATED`, its `fix:` naming the option. The two built-ins need none. An account such an
+issuer makes is created unstamped, the address recorded on its link (`AuthAccount.unprovenEmail`):
+its own people sign in to it, and any other proof of the address (another provider,
+`signInWithLink`, `updatePrivileges` with a `passwordHash` and no session of theirs, an invite
+accepted with no session) is `X_UNAUTHENTICATED` until `emailDomains` cover it. An `AuthAdapter` of
+your own stores the field with the link and overwrites it on every `linkAccount`, absent included.
 
 **Public clients** (`As of 2026-10-18`). `tokenEndpointAuth` on the provider — or on
 `discoverOAuthProvider({ tokenEndpointAuth })`, or per exchange on `credentials` — says how the

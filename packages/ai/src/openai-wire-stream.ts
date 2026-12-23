@@ -3,6 +3,7 @@
 // non-streamed answer and the field readers both share) at its line ceiling.
 
 import { renderThrowable } from '@ultimat3/core';
+import { type DetailScreen, unkeyedDetail } from './error-body';
 import type { ChatAnswer, ReadCalls } from './openai-wire';
 import {
   asRecord,
@@ -54,8 +55,11 @@ export class ChatCompletionStream {
   /** Characters of content, reasoning and arguments streamed — output no `usage` has counted. */
   private streamedChars = 0;
 
-  constructor(provider: string) {
+  private readonly screen: DetailScreen;
+
+  constructor(provider: string, screen: DetailScreen = unkeyedDetail) {
     this.provider = provider;
+    this.screen = screen;
   }
 
   /** Chunks this frame produced, in order. An unknown field yields nothing — the format grows. */
@@ -66,13 +70,13 @@ export class ChatCompletionStream {
       return this.end();
     }
     const payload = this.payloadOf(frame);
-    throwInBandError(payload, this.provider);
+    throwInBandError(payload, this.provider, this.screen);
     this.received = true;
     const usage = parseOpenAiUsage(payload['usage']);
     if (usage !== undefined) this.usage = usage;
     const choice = asRecord(Array.isArray(payload['choices']) ? payload['choices'][0] : undefined);
     if (choice === undefined) return [];
-    throwInBandError(choice, this.provider);
+    throwInBandError(choice, this.provider, this.screen);
     const chunks = this.onDelta(asRecord(choice['delta']) ?? {});
     this.onFinish(choice['finish_reason']);
     return chunks;
@@ -267,13 +271,13 @@ export class ChatCompletionStream {
     try {
       parsed = JSON.parse(frame.data);
     } catch (error) {
-      throw malformed(this.provider, `${where}: ${renderThrowable(error)}`);
+      throw malformed(this.provider, this.screen(`${where}: ${renderThrowable(error)}`));
     }
     const record = asRecord(parsed);
     // The same coded refusal the catch above produces, thrown where the frame is known: a bare
     // `SyntaxError` in shipped source carries no code, no cause and no fix.
     if (record === undefined) {
-      throw malformed(this.provider, `${where}: frame data is not an object`);
+      throw malformed(this.provider, this.screen(`${where}: frame data is not an object`));
     }
     return record;
   }

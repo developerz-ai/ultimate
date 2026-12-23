@@ -96,6 +96,47 @@ export const AUTH_ADAPTER_CREDENTIAL_CHECKS: readonly AuthAdapterCheck[] = [
     },
   },
   {
+    // `unprovenEmail` is optional on the seam: an adapter that drops it is judged by the issuer's
+    // configuration. One that keeps it must also move and clear it, or an address proven since
+    // stays closed to its owner.
+    name: 'a linked account keeps the address its issuer never proved until a relink clears it',
+    async run({ adapter }) {
+      const [id, email] = [crypto.randomUUID(), emailOf('unproven')];
+      const account: AuthAccount = {
+        id: crypto.randomUUID(),
+        userId: id,
+        provider: 'corp',
+        providerAccountId: idOf('sub'),
+        accessToken: null,
+        refreshToken: null,
+        expiresAt: null,
+        createdAt: new Date('2026-08-09T12:00:00.000Z'),
+      };
+      const marked = { ...account, unprovenEmail: email };
+      const { createdAt } = account;
+      await adapter.createUser({
+        id,
+        email,
+        passwordHash: null,
+        orgId: null,
+        roles: [],
+        createdAt,
+        account: marked,
+      });
+      await adapter.linkAccount(marked);
+      const stored = async () => (await adapter.listAccounts(id)).map((row) => row.unprovenEmail);
+      const [kept] = await stored();
+      if (kept === undefined) return;
+      expect(kept).toBe(email);
+      expect((await adapter.findAccount('corp', account.providerAccountId))?.unprovenEmail).toBe(
+        email,
+      );
+      expect((await adapter.linkAccount(account)).unprovenEmail).toBeUndefined();
+      expect(await stored()).toEqual([undefined]);
+      expect((await adapter.linkAccount(marked)).unprovenEmail).toBe(email);
+    },
+  },
+  {
     name: 'listApiKeys answers newest first, then by id descending',
     async run({ adapter }) {
       const owner = crypto.randomUUID();

@@ -6,7 +6,7 @@
 // order, or stops half way. An LLM response is untrusted input, so every field is parsed and
 // nothing is cast.
 
-import { inBandErrorOf } from './error-body';
+import { type DetailScreen, inBandErrorOf, unkeyedDetail } from './error-body';
 import { AiTransportError } from './errors';
 import type { StopDetails, StopReason, TokenUsage } from './provider';
 import type { MalformedToolCall } from './tool-arguments';
@@ -146,14 +146,18 @@ export function parseOpenAiUsage(raw: unknown): TokenUsage | undefined {
 }
 
 /** One non-streamed chat completion. Refusal is read BEFORE anything else trusts the content. */
-export function parseChatCompletion(raw: unknown, provider: string): ChatAnswer {
+export function parseChatCompletion(
+  raw: unknown,
+  provider: string,
+  screen: DetailScreen = unkeyedDetail,
+): ChatAnswer {
   const record = asRecord(raw);
   if (record === undefined) throw malformed(provider, 'the response body is not a JSON object');
-  throwInBandError(record, provider);
+  throwInBandError(record, provider, screen);
   const choice = asRecord(Array.isArray(record['choices']) ? record['choices'][0] : undefined);
   if (choice === undefined) throw malformed(provider, 'the response carried no choices');
   // OpenRouter documents `error?` on the choice too: half an answer beside it is not an answer.
-  throwInBandError(choice, provider);
+  throwInBandError(choice, provider, screen);
   const message = asRecord(choice['message']) ?? {};
   // Non-empty, as the stream decides it: a gateway that always serialises the field sends
   // `"refusal": ""` beside a real answer, and that body must not refuse here and answer streamed.
@@ -234,7 +238,11 @@ export function collect(
  * reports a fault it noticed after the headers were sent. Parsed as a message it would read as an
  * empty, successful answer, which is the one outcome nothing downstream can detect.
  */
-export function throwInBandError(payload: Record<string, unknown>, provider: string): void {
+export function throwInBandError(
+  payload: Record<string, unknown>,
+  provider: string,
+  screen: DetailScreen,
+): void {
   const error = inBandErrorOf(payload);
   if (error === undefined) return;
   const type = typeof error.fields['type'] === 'string' ? error.fields['type'] : 'api_error';
@@ -247,7 +255,7 @@ export function throwInBandError(payload: Record<string, unknown>, provider: str
       ERROR_STATUS.get(type) ??
       (code === undefined ? undefined : ERROR_STATUS.get(code)) ??
       500,
-    detail: error.message ?? type,
+    detail: screen(error.message ?? type),
   });
 }
 

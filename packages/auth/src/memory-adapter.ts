@@ -26,6 +26,9 @@ import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
 import { distinctUserIds } from './users-by-ids';
 
+const withoutUnproven = ({ unprovenEmail: _moved, ...account }: AuthAccount): AuthAccount =>
+  account;
+
 const verificationKey = (purpose: string, identifier: string): string => `${purpose}:${identifier}`;
 
 /**
@@ -327,10 +330,13 @@ export class MemoryAuthAdapter implements AuthAdapter {
       existing === undefined
         ? account
         : {
-            ...existing,
+            ...withoutUnproven(existing),
             accessToken: account.accessToken,
             refreshToken: account.refreshToken,
             expiresAt: account.expiresAt,
+            ...(account.unprovenEmail === undefined
+              ? {}
+              : { unprovenEmail: account.unprovenEmail }),
           };
     this.#accounts.set(key, stored);
     return stored;

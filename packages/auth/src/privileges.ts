@@ -5,6 +5,7 @@
 import type { AuthUser, UserPatch } from './adapter';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
+import { assertNotHeld } from './oauth-link-rules';
 import {
   type IssuedSession,
   remainingMaxAgeSeconds,
@@ -65,6 +66,12 @@ export async function updatePrivileges(
   const changed = changedFields(patch);
   const own = session !== undefined && session.userId === userId ? session : undefined;
   const credentialChanged = changed.includes('passwordHash');
+  // A reset proves the inbox, not that the account at the address is its owner's: on one an unproven
+  // issuer made, the new password would be a second key beside that issuer's. Signed in, it is theirs.
+  if (typeof patch.passwordHash === 'string' && own === undefined) {
+    const holder = await auth.adapter.findUserById(userId);
+    if (holder !== null) await assertNotHeld(auth, holder);
+  }
   const user = await auth.adapter.updateUser(userId, patch);
   if (user === null) throw authWriteFailed('updateUser', 'x_users');
   if (changed.length === 0) return { user, changed, sessionsRevoked: 0 };

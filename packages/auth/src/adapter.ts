@@ -200,6 +200,14 @@ export interface AuthAccount {
   readonly refreshToken: string | null;
   readonly expiresAt: Date | null;
   readonly createdAt: Date;
+  /**
+   * The address this identity made its account with, when nothing but the word of an issuer not
+   * proven for it (`emailDomains`) said it was the person's: while the account still holds that
+   * address, no other proof of it opens the account. Absent otherwise. Written at every sign-in, as
+   * the tokens are. Optional so an adapter written before it still binds: one that drops it leaves
+   * an account that issuer made to be judged by the issuer's configuration alone.
+   */
+  readonly unprovenEmail?: string | undefined;
 }
 
 export interface AccountStore {

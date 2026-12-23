@@ -93,6 +93,9 @@ const X_ACCOUNTS_TABLE = `create table if not exists x_accounts (
   unique (provider, provider_account_id)
 )`;
 
+/** `AuthAccount.unprovenEmail`, on `X_USERS_UPGRADE`'s rule: additive and nullable. */
+const X_ACCOUNTS_UPGRADE = 'alter table x_accounts add column if not exists unproven_email text';
+
 // One live token per (purpose, identifier): issuing a new one overwrites the old.
 const X_VERIFICATIONS_TABLE = `create table if not exists x_verifications (
   id                    text primary key,
@@ -174,6 +177,7 @@ export const AUTH_TABLES: readonly string[] = Object.freeze([
   X_USERS_UPGRADE,
   X_SESSIONS_TABLE,
   X_ACCOUNTS_TABLE,
+  X_ACCOUNTS_UPGRADE,
   X_VERIFICATIONS_TABLE,
   X_API_KEYS_TABLE,
   X_API_KEYS_UPGRADE,

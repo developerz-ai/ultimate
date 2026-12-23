@@ -109,7 +109,7 @@ bound to its provider. An id token is verified against the provider's JWKS. An i
 | `redirect_uri` origin | `oauthLogin(auth, { baseUrl })`, else `APP_URL`. With neither the start leg answers `X_ENV_MISSING` — never the request's `Host` |
 | a refused leg's body | `code`, `title`, `docs`, one fixed `cause`, `fix: x errors explain <CODE> --json`. The authored cause and fix are the `auth.oauth.refused` log line |
 | `discoverOAuthProvider` | refuses a document whose `issuer` is not the one asked for (a trailing slash aside) |
-| `emailDomains: ['corp.example']` on `oidcLogin`, `discoverOAuthProvider` or `oidcIdentityProvider` (`As of 2026-12`) | the exact domains this issuer may vouch for; list each subdomain. An address outside them is unverified, whatever the issuer says: it neither links nor creates an account. An empty list or a wildcard is `X_CONFIG_INVALID`. **State it for every issuer one customer or company runs.** Left out, an issuer you registered links to an account of the org its sign-in names (`orgId` from `toActor` or `resolveGrants`) or one it already signs in. An account outside every org, signed in by no other provider, is linked only by an issuer whose sign-in names no org: your own, first-party one (logged `auth.oauth.linked_without_email_domains`). Any other account at the address is `X_UNAUTHENTICATED`, its `fix:` naming the option. `github` and `google` need none |
+| `emailDomains: ['corp.example']` on `oidcLogin`, `discoverOAuthProvider` or `oidcIdentityProvider` (`As of 2026-12`) | the exact domains this issuer may vouch for; list each subdomain. An address outside them is unverified, whatever the issuer says: it neither links nor creates an account. An empty list or a wildcard is `X_CONFIG_INVALID`. **State it for every issuer one customer or company runs.** Left out, an issuer you registered links to an account of the org its sign-in names (`orgId` from `toActor` or `resolveGrants`) or one it already signs in. An account outside every org, signed in by no other provider, is linked only by an issuer whose sign-in names no org: your own, first-party one (logged `auth.oauth.linked_without_email_domains`). Any other account at the address is `X_UNAUTHENTICATED`, its `fix:` naming the option. An account it makes is its own people's, and [opens to no other proof of the address](#an-account-an-issuer-made). `github` and `google` need none |
 | an account whose address was never verified (`As of 2026-12`) | never linked, by any provider, however unused it looks: [what an operator does](#an-account-whose-address-was-never-verified) |
 | a first sign-in (`As of 2026-12`) | the user, the verified stamp and the provider account are one write: cut short, it leaves nothing and the next attempt starts over. An `AuthAdapter` of your own stores `CreateUserInput.account` and `emailVerifiedAt` in the write that creates the row |
 | a public client (`As of 2026-10-18`) | `tokenEndpointAuth: 'none'` on the provider, `discoverOAuthProvider` or `credentials`: no `<PROVIDER>_CLIENT_SECRET` is read and no `client_secret` is sent; PKCE still is. `'client_secret_basic'` sends the pair in `Authorization: Basic`. Absent: `'client_secret_post'`, unchanged |
@@ -117,8 +117,8 @@ bound to its provider. An id token is verified against the provider's JWKS. An i
 
 ### An account whose address was never verified
 
-**It is refused (`X_UNAUTHENTICATED`, "never verified it"), and nothing heals it on its own**
-(`As of 2026-12`). Before the first sign-in was one write, one cut short could leave such a row and
+**It is refused (`X_UNAUTHENTICATED`, "never verified it"), and nobody but an identity already linked
+to it heals it** (`As of 2026-12`): that sign-in stamps the address its provider vouches for. Before the first sign-in was one write, one cut short could leave such a row and
 lock its person out. An account somebody used and signed out of looks the same: sessions and passkeys
 are deleted, and no column says they existed. So a person decides, not the sign-in. With a password
 on the account, its owner signs in with it and confirms the address. With none, an operator:
@@ -180,6 +180,45 @@ on the account, its owner signs in with it and confirms the address. With none, 
 
    Never for an account an admin disabled: `reopen` would undo that. The next provider sign-in then
    links under the rules above.
+
+### An account an issuer made
+
+**An address only an issuer without `emailDomains` for it vouched for is proven to nobody else**
+(`As of 2026-12`). A first sign-in through one creates the account unstamped (`emailVerifiedAt` null,
+logged `auth.oauth.user_created_without_email_domains`) and records the address on the link
+(`x_accounts.unproven_email`).
+
+| Who asks | Answer |
+|---|---|
+| the people that issuer signs in, under any subject; an issuer you registered that maps them to the same org | signed in, as before |
+| anyone else who proves the address: Google, GitHub, another issuer, a mailed sign-in link, `updatePrivileges` with a new password and no session of theirs, an invite accepted with no session | `X_UNAUTHENTICATED`, naming the issuer; the `fix:` names `emailDomains`. Stamping `emailVerifiedAt` yourself does not change it |
+| the issuer owns the address's domain | state it (`emailDomains: ['corp.example']`). Each person's next sign-in through it stamps the address, and every other way in opens |
+
+An account an earlier release made is judged the same way when its issuer has no `emailDomains`, the
+link is as old as the account (60 seconds), and neither GitHub nor Google signs in to it too. List them,
+one id per issuer without `emailDomains`:
+
+```sql
+select a.provider, u.id, u.email, u.org_id, u.email_verified_at,
+       (select string_agg(distinct o.provider, ', ') from x_accounts o
+         where o.user_id = u.id and o.provider <> a.provider) as also_linked
+  from x_accounts a join x_users u on u.id = a.user_id
+ where a.provider in ('<issuer id>')
+   and (a.unproven_email = u.email or (a.unproven_email is null
+        and abs(extract(epoch from a.created_at - u.created_at)) <= 60))
+ order by a.provider, u.email;
+```
+
+Addresses on the issuer's own domains need `emailDomains` and nothing more. For any other address, ask
+the person at it, a row with `also_linked` first:
+
+- **Not their account:** delete it, API keys first (step 3 above). The address is free.
+- **Theirs, and the issuer must not open it:** delete its link, then close, prove and reopen (step 4
+  above): the issuer's sessions, passkeys and API keys outlive the link.
+
+  ```sql
+  delete from x_accounts where user_id = '<id>' and provider = '<issuer id>';
+  ```
 
 ### One OIDC issuer — `oidcLogin`
 

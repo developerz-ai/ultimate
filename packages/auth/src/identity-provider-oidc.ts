@@ -27,7 +27,7 @@ import {
 } from './oauth-exchange';
 import { oauthGrantContext } from './oauth-grant-context';
 import { readOAuthProfile } from './oauth-profile';
-import { oauthEmailDomains } from './oauth-registry';
+import { oauthEmailDomains, stateEmailDomains } from './oauth-registry';
 
 export interface OidcIdentityProviderConfig {
   /** A registered `OAuthProvider` id (`registerOAuthProvider`, or a built-in). */
@@ -96,6 +96,7 @@ export function oidcIdentityProvider(config: OidcIdentityProviderConfig): Identi
   // At construction, as `samlIdentityProvider` screens the same option.
   const emailDomains =
     config.emailDomains === undefined ? undefined : oauthEmailDomains(id, config.emailDomains);
+  if (emailDomains !== undefined) stateEmailDomains(id, emailDomains);
   const provider: IdentityProvider = {
     id,
     protocol: 'oidc',

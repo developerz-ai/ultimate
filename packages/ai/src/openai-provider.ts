@@ -14,7 +14,7 @@ import { readAnswerBody } from './answer-body';
 import { billedCall } from './billed';
 import { providerFailure } from './context-overflow';
 import { costOf, exactCostOf } from './cost';
-import { detailOf, withoutKey } from './error-body';
+import { type DetailScreen, detailOf, detailScreen } from './error-body';
 import { AiKeyMissingError, AiRequestInvalidError, AiTransportError } from './errors';
 import type { AiFetch } from './fetch-seam';
 import { resolveModel } from './model-resolve';
@@ -143,14 +143,15 @@ class OpenAiProvider implements Provider {
     if (requiresStreaming({ ...request, model })) return this.assemble(request);
     const cache = { baseUrl: this.config.baseUrl, cacheRows: this.cacheRows };
     const cacheRule = promptCacheRule('openai', cache.baseUrl, model, cache.cacheRows);
-    const response = await this.send(
+    const { response, screen } = await this.send(
       model,
       chatCompletionBody({ request, model, stream: false, provider: this.name, ...cache }),
       false,
       request,
       sessionHeaders(request, cacheRule),
     );
-    const answer = parseChatCompletion(await readAnswerBody(response, this.name), this.name);
+    const body = await readAnswerBody(response, this.name, screen);
+    const answer = parseChatCompletion(body, this.name, screen);
     return this.result(request, model, answer);
   }
 
@@ -158,7 +159,7 @@ class OpenAiProvider implements Provider {
     const model = resolveModel('provider', request.model);
     const cache = { baseUrl: this.config.baseUrl, cacheRows: this.cacheRows };
     const cacheRule = promptCacheRule('openai', cache.baseUrl, model, cache.cacheRows);
-    const response = await this.send(
+    const { response, screen } = await this.send(
       model,
       chatCompletionBody({ request, model, stream: true, provider: this.name, ...cache }),
       true,
@@ -172,7 +173,7 @@ class OpenAiProvider implements Provider {
         detail: 'a streaming response arrived with no body',
       });
     }
-    const completion = new ChatCompletionStream(this.name);
+    const completion = new ChatCompletionStream(this.name, screen);
     // A stream that stops before `done` is billed what arrived; the prompt estimated only if read.
     trackStreamBill(request, () => {
       const usage = completion.partialUsage(estimateInputTokens(request));
@@ -236,9 +237,10 @@ class OpenAiProvider implements Provider {
     streaming: boolean,
     request: GenerateRequest,
     extra: Readonly<Record<string, string>>,
-  ): Promise<Response> {
+  ): Promise<{ readonly response: Response; readonly screen: DetailScreen }> {
     const { signal } = request;
     const apiKey = this.apiKey();
+    const screen = detailScreen(apiKey);
     const doFetch: AiFetch = this.config.fetch ?? fetch;
     const url = this.url();
     // The app-wide egress proxy, asked as `anthropic-provider.ts` asks it: this is not `outbound()`.
@@ -272,12 +274,12 @@ class OpenAiProvider implements Provider {
         status: response.status,
         // The endpoint's own message, with the credential scrubbed out of it — `error-body.ts`
         // says why, and both providers call the same pair.
-        detail: withoutKey(await detailOf(response), apiKey),
+        detail: await detailOf(response, screen),
         envVar: API_KEY_ENV,
         headers: response.headers,
       });
     }
-    return response;
+    return { response, screen };
   }
 
   /**

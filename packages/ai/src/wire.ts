@@ -8,8 +8,8 @@
 // half way. Imports from provider.ts are types only — the dependency runs one way.
 
 import { renderThrowable } from '@ultimat3/core';
-import type { InBandError } from './error-body';
-import { inBandErrorOf } from './error-body';
+import type { DetailScreen, InBandError } from './error-body';
+import { inBandErrorOf, unkeyedDetail } from './error-body';
 import { AiTransportError } from './errors';
 import type { StopDetails, StopReason, StreamChunk, TokenUsage } from './provider';
 import type { SseFrame } from './sse';
@@ -124,10 +124,13 @@ const ERROR_STATUS: ReadonlyMap<string, number> = new Map(
  * on either transport, and one copy of the mapping is what keeps the gateway's retry decision the
  * same on both. The twin of `openai-wire.ts`'s.
  */
-export function throwInBandError(payload: Record<string, unknown>): void {
+export function throwInBandError(
+  payload: Record<string, unknown>,
+  screen: DetailScreen = unkeyedDetail,
+): void {
   const error = inBandErrorOf(payload);
   if (error === undefined) return;
-  throw inBandFailure(error);
+  throw inBandFailure(error, screen);
 }
 
 /**
@@ -173,6 +176,11 @@ export class MessageStream {
   private started = false;
   /** Characters of text, thinking and tool arguments streamed — output `usage` has not counted yet. */
   private streamedChars = 0;
+  private readonly screen: DetailScreen;
+
+  constructor(screen: DetailScreen = unkeyedDetail) {
+    this.screen = screen;
+  }
 
   /** Chunks this frame produced, in order. Unknown events yield nothing — the API adds them. */
   push(frame: SseFrame): readonly StreamChunk[] {
@@ -247,7 +255,7 @@ export class MessageStream {
     } catch (error) {
       throw new AiTransportError({
         provider: 'anthropic',
-        detail: `unreadable "${frame.event}" frame: ${renderThrowable(error)}`,
+        detail: this.screen(`unreadable "${frame.event}" frame: ${renderThrowable(error)}`),
       });
     }
     const record = asRecord(parsed);
@@ -256,7 +264,7 @@ export class MessageStream {
       // `SyntaxError` in shipped source carries no code, no cause and no fix.
       throw new AiTransportError({
         provider: 'anthropic',
-        detail: `unreadable "${frame.event}" frame: frame data is not an object`,
+        detail: this.screen(`unreadable "${frame.event}" frame: frame data is not an object`),
       });
     }
     return record;
@@ -352,18 +360,18 @@ export class MessageStream {
    * the report. A body has no such signal, which is why `throwInBandError` reads the object first.
    */
   private onError(payload: Record<string, unknown>): never {
-    throw inBandFailure(inBandErrorOf(payload));
+    throw inBandFailure(inBandErrorOf(payload), this.screen);
   }
 }
 
-function inBandFailure(error: InBandError | undefined): AiTransportError {
+function inBandFailure(error: InBandError | undefined, screen: DetailScreen): AiTransportError {
   const named = error?.fields['type'];
   const type = typeof named === 'string' ? named : 'api_error';
   return new AiTransportError({
     provider: 'anthropic',
     // The status it states, as `openai-wire.ts` reads it, else the one its type implies.
     status: error?.status ?? ERROR_STATUS.get(type),
-    detail: error?.message ?? type,
+    detail: screen(error?.message ?? type),
   });
 }
 

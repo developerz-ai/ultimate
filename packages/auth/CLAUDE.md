@@ -95,11 +95,11 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - Link by address only when the provider **and** the local account both verified it
   (`link: 'verified-email'`, default; `'never'` is the only other value). **An unverified account is
   never linked, however unused it looks**: sessions and passkeys are deleted, so their absence proves
-  nothing. No path heals one; the operator's steps are in `wiki/Auth.md`.
+  nothing. Only an identity already linked heals one; operator steps: `wiki/Auth.md`.
 - **A first provider sign-in is ONE write** (`CreateUserInput.account` + `emailVerifiedAt`).
 - **`emailDomains` is what lets a registered issuer vouch for an address** (`email-domain-trust.ts`,
-  shared with SAML). Without it (`oauth-link-rules.ts`): the org its sign-in names, or an account it
-  already signs in; one outside every org only when the sign-in names no org.
+  shared with SAML). Without it (`oauth-link-rules.ts`) **an account it made
+  opens to no other proof of the address**: a new door calls `assertNotHeld`. †
 - **One sign-in route implementation** (`identity-provider-route-core.ts`) at
   `/auth/sso/:provider[/callback]` (the callback movable only by `callbackPath`); failure is coded JSON, success a 303 to `successPath`. †
 - **A built-in callback hands `X_MFA_REQUIRED` on by `mfaPath` only**: 303 + the challenge in

@@ -16,7 +16,7 @@ import {
 import { outboundResponse } from '@ultimat3/core/outbound';
 import type { Embedder } from './embeddings';
 import { normalizeVector } from './embeddings';
-import { detailOf, withoutKey } from './error-body';
+import { detailOf, detailScreen, withoutKey } from './error-body';
 import { AiKeyMissingError, AiTransportError, EmbedderDimMismatchError } from './errors';
 import type { AiFetch } from './fetch-seam';
 
@@ -166,7 +166,7 @@ export class RemoteEmbedder implements Embedder {
         status: response.status,
         // The shared reader and the shared scrub: a proxy echoing the bearer header into its 4xx
         // body put the key into an error that reaches a log, a span and a problem document.
-        detail: withoutKey(await detailOf(response), apiKey),
+        detail: await detailOf(response, detailScreen(apiKey)),
         envVar: API_KEY_ENV,
       });
     }

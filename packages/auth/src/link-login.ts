@@ -9,6 +9,7 @@ import type { Auth, LoginResult } from './auth';
 import { normaliseEmail } from './email';
 import { AuthError, authWriteFailed } from './errors';
 import { mfaChallengeRequired } from './mfa-challenge';
+import { assertNotHeld } from './oauth-link-rules';
 import { resolveActor } from './policy-bridge';
 import { createSession, sessionCookie } from './session';
 import { verificationPurpose } from './verification-purposes';
@@ -169,6 +170,7 @@ export async function signInWithLink(auth: Auth, input: LinkSignInInput): Promis
   const existing = await auth.adapter.findUserByEmail(email);
   if (existing === null && input.signUp === undefined) throw linkSignInRefused(input.purpose);
   if (existing !== null && existing.disabledAt !== null) throw linkSignInRefused(input.purpose);
+  if (existing !== null) await assertNotHeld(auth, existing);
   if (existing !== null && existing.emailVerifiedAt === null) throw linkAccountUnverified();
   const user = existing ?? (await signUpWith(auth, email, input.signUp ?? {}));
 
