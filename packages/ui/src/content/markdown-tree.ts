@@ -5,6 +5,8 @@
 export const MARKDOWN_MAX_CHARS = 262_144;
 /** Quotes and lists nest at most this deep; deeper lines are paragraph text. */
 export const MARKDOWN_MAX_BLOCK_DEPTH = 8;
+/** Empty cells one body may add to fill short table rows; past it a short row stays short. */
+export const MARKDOWN_MAX_PADDED_CELLS = 16_384;
 /** Emphasis, links and strikethrough nest at most this deep; deeper delimiters are text. */
 export const MARKDOWN_MAX_INLINE_DEPTH = 12;
 /** A link destination longer than this is not a link: it is read in one bounded scan. */

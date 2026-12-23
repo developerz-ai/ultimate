@@ -21,7 +21,7 @@ import {
 import { leadingWhitespacePastLimit, xmlBodyPastWindow } from './errors-sniff';
 import { HEIF_CONTAINER, ISO_BMFF_CONTAINER, ISO_BMFF_TYPES, sniffIsoBmff } from './iso-bmff';
 import { assertSafeKey } from './path';
-import { decodeCharacterReferences, hasSvgNamespace } from './svg-namespace';
+import { decodeCharacterReferences, hasSvgNamespace, readsUnlikeItsText } from './svg-namespace';
 
 export const DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -211,9 +211,11 @@ const PAGE_MARKERS = [
  * A data document — a namespace of its own, no DTD, no stylesheet — stays plain text.
  */
 function activeMarkupType(text: string): 'text/html' | 'image/svg+xml' | undefined {
-  const scanned = decodeCharacterReferences(text).toLowerCase();
+  if (readsUnlikeItsText(text)) return 'text/html';
+  const decoded = decodeCharacterReferences(text);
+  const scanned = decoded.toLowerCase();
   if (PAGE_MARKERS.some((marker) => scanned.includes(marker))) return 'text/html';
-  return hasSvgNamespace(text) ? 'image/svg+xml' : undefined;
+  return hasSvgNamespace(text, decoded) ? 'image/svg+xml' : undefined;
 }
 
 function sniffBytes(bytes: Uint8Array, truncated: boolean): string | undefined {

@@ -365,8 +365,9 @@
  * `cli/src/island-plugin-path.ts` is gone — 1.5.0's `Bun.build` takes a plugin path holding `..`.
  * raised 1837 → 1838, measured 1838 (2026-12-20, plan 101 sweep 3), then 1838 → 1839 on main: the one on
  * `SERVING_ROLE_CEILING` (`cli/src/messages-retire.ts`).
+ * raised 1839 → 1840, measured 1840 (2026-12-23): the one on `SERVING_ROLE_CEILING`.
  * raised 1839 → 1844, measured 1844 (2026-12-23, production sweep, this change alone): the four on
  * `SERVING_ROLE_CEILING`, and `mcp/src/failure-report.ts`, the cause an MCP failure leaves in the log
  * and the error monitor where the caller is told a fixed sentence.
  */
-export const WEB_ROLE_CEILING = 1844;
+export const WEB_ROLE_CEILING = 1845;

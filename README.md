@@ -12,9 +12,6 @@
 [![npm provenance](https://img.shields.io/badge/npm-provenance%20%28SLSA%29-blue)](https://www.npmjs.com/package/@ultimat3/core#provenance)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/developerz-ai/ultimate/badge)](https://scorecard.dev/viewer/?uri=github.com/developerz-ai/ultimate)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Maintained by developerz.ai](https://img.shields.io/badge/maintained%20by-developerz.ai-6f42c1)](https://developerz.ai)
-[![npm downloads](https://img.shields.io/npm/dm/%40ultimat3%2Fcore?label=downloads)](https://www.npmjs.com/package/@ultimat3/core)
-[![Bun](https://img.shields.io/badge/runtime-Bun%20%E2%89%A5%201.5-f9f1e1?logo=bun&logoColor=black)](https://bun.com)
 
 </div>
 
@@ -48,7 +45,7 @@ A number written into a file goes stale on the next commit; the command does not
 | what npm serves; every package is there, with a provenance attestation | `npm view @ultimat3/core version` · `bun run scripts/registry-audit.ts --json` |
 | a fresh scaffold is green on its first gate run, every push | the `scaffold-smoke` job in [`ci.yml`](.github/workflows/ci.yml) |
 | the gate's steps, in order, each with a verdict | `bun run x -- verify --json` |
-| `x new` writes 197 files you never edit (164 with `--no-example`), asks 0 questions | `bun run scripts/generator-counts.ts --json` |
+| `x new` writes 196 files you never edit (163 with `--no-example`), asks 0 questions | `bun run scripts/generator-counts.ts --json` |
 | a rolling restart on Kubernetes drops no request: 0 of 9,201, `As of 2026-11-10` | the `deploy-proof` job in [`ci.yml`](.github/workflows/ci.yml), `docker/deploy-proof/run.sh` |
 | realtime recovery on one node, from a forced restart | [`scripts/bench/results/README.md`](scripts/bench/results/README.md), each run dated in its JSON and held to the prose by [`scripts/bench-claims.ts`](scripts/bench-claims.ts) |
 | every `X_*` code, its owner and its fix | `bun run x -- errors explain <CODE> --json` |
@@ -60,7 +57,7 @@ A number written into a file goes stale on the next commit; the command does not
 | packages, versioned and published in lockstep | 32 | `bun run scripts/list-workspaces.ts --json` |
 | steps in the gate, `x verify` | 21 | `bun run x -- verify --json` |
 | coverage, per package and `create-ultimate` | ≥ 95% lines and functions; `cli/` pinned at 95% / 94.3%; `scripts/` pinned at 86% / 91% | `bun run coverage` |
-| test files beside their source | 5,300+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
+| test files beside their source | 5,200+ | `git ls-files '*.test.ts' '*.test.tsx' \| grep -cE '^(packages\|scripts)/'` |
 | `X_*` codes, each with a cause and a `fix:` | 1,400+ | `jq '.errorCodes \| length' framework.manifest.json` |
 <!-- end generated -->
 

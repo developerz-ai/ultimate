@@ -171,6 +171,49 @@ describe('xhtml-namespaced xml is not accepted as application/xml', () => {
     expect(upload(body)).not.toBe('no-error-thrown');
   });
 
+  // What the browser reads is not what the text shows: an entity of a DTD it ships, and a declared
+  // encoding whose lead byte swallows the bracket after it. Chrome ran the script in each.
+  const XHTML_DTD = '<!DOCTYPE d PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "x">';
+  test.each([
+    [
+      'an entity of a DTD the browser ships, in the SVG namespace',
+      `${XHTML_DTD}<d><script xmlns="http&colon;//www.w3.org/2000/svg">alert(1)</script></d>`,
+    ],
+    [
+      'the same entity in the XHTML namespace',
+      `${XHTML_DTD}<d><script xmlns="http&colon;//www.w3.org/1999/xhtml">alert(1)</script></d>`,
+    ],
+    [
+      'a declared encoding of more than one byte',
+      `<?xml version="1.0" encoding="GBK"?><d><![CDATA[\u3043]]><!-- ]]><script xmlns="${NS}">alert(1)</script><!-- --></d>`,
+    ],
+    [
+      'the same behind a long declaration',
+      `<?xml version="1.0"${' '.repeat(2_000)}encoding = 'Shift_JIS'?><d>\u3043</d>`,
+    ],
+  ])('%s is refused as a page', (_label, body) => {
+    expect(sniffContentType(bytesOf(body))).toBe('text/html');
+    expect(upload(body)).not.toBe('no-error-thrown');
+  });
+
+  test.each([
+    [
+      'a document type with only its own five entities',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist><string>a &amp; b &#38; c</string></plist>',
+    ],
+    [
+      'a single-byte encoding',
+      '<?xml version="1.0" encoding="ISO-8859-1"?><invoice><name>Jos\u00e9</name></invoice>',
+    ],
+    [
+      'ASCII under any encoding',
+      '<?xml version="1.0" encoding="GB18030"?><order><id>1</id></order>',
+    ],
+  ])('%s is still data', (_label, body) => {
+    expect(sniffContentType(bytesOf(body))).toBe('text/plain');
+    expect(upload(body)).toBe('no-error-thrown');
+  });
+
   // Zero padding is legal in an XML character reference and a browser decodes it, so a scan that
   // capped the digit count read `&#x000000003a;` as text while the parser read `:`.
   test.each([
