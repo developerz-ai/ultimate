@@ -210,12 +210,37 @@ describe('route access', () => {
     }
   });
 
-  test('another permission and a gate added are internal: they open nothing', () => {
-    expect(accessOf(gated, { ...gated, permissions: ['org:write'] })).toEqual([
+  // Whoever holds the new permission alone was refused by the committed rule.
+  test('one permission for another is an exposure, alone or in a pair', () => {
+    const pair = { ...gated, permissions: ['admin:read', 'posts:read'] };
+    const swapped = { ...gated, permissions: ['admin:read', 'other:read'] };
+    expect(diffOf(pair, swapped).exposed).toEqual([
+      {
+        kind: 'additive',
+        path: 'routes./members.permissions',
+        detail:
+          'permission changed admin:read + posts:read -> admin:read + other:read; visitors with other:read and without posts:read are served',
+        exposes: {
+          url: '/members',
+          fact: 'permissions',
+          was: ['admin:read', 'posts:read'],
+          now: ['admin:read', 'other:read'],
+        },
+      },
+    ]);
+    const renamed = diffOf(gated, { ...gated, permissions: ['org:write'] });
+    expect(renamed.hasBreaking).toBe(false);
+    expect((renamed.exposed ?? []).map((change) => change.detail)).toEqual([
+      'permission changed org:read -> org:write; visitors with org:write and without org:read are served',
+    ]);
+  });
+
+  test('a gate added and one more permission are internal: they open nothing', () => {
+    expect(accessOf(gated, { ...gated, permissions: ['org:read', 'org:write'] })).toEqual([
       {
         kind: 'internal',
         path: 'routes./members.permissions',
-        detail: 'permission changed org:read -> org:write',
+        detail: 'gate tightened org:read -> org:read + org:write',
       },
     ]);
     expect(accessOf(open, gated)).toEqual([

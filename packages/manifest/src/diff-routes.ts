@@ -151,11 +151,17 @@ function diffAccess(path: string, route: RouteFact, next: RouteFact): readonly M
 
   const at = `${path}.permissions`;
   const move = `${ruleOf(was)} -> ${ruleOf(now)}`;
-  if (gained.length > 0) {
-    const detail = `${was.length === 0 ? 'gate added' : 'permission changed'} ${move}`;
+  if (lost.length === 0) {
+    const detail = `${was.length === 0 ? 'gate added' : 'gate tightened'} ${move}`;
     return [...cache, { kind: 'internal', path: at, detail }];
   }
   const exposes = { url: route.url, fact: 'permissions', was, now } as const;
+  // One permission for another opens it to whoever holds the new one alone. Often a rename, and only
+  // the author knows: said, never judged.
+  if (gained.length > 0) {
+    const detail = `permission changed ${move}; visitors with ${gained.join(' + ')} and without ${lost.join(' + ')} are served`;
+    return [...cache, { kind: 'additive', path: at, detail, exposes }];
+  }
   if (now.length > 0) {
     const detail = `gate loosened ${move}; visitors without ${lost.join(' + ')} are served`;
     return [...cache, { kind: 'additive', path: at, detail, exposes }];

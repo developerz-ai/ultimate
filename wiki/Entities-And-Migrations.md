@@ -1251,11 +1251,11 @@ is the shape a table already has, `As of 2026-08`.
 | `bytes()` | `bytea` | `Uint8Array`, normalised across both drivers |
 | `arrayOf(column)` | `<element>[]` | `readonly T[]`, each member parsed by the element column. Elements: `uuid`, `text` (and `url`, `enumerated`, `tz`, `locale`), `integer`, `boolean`, `timestamp`, `decimal`, `date`, `bigint`, each optionally `.nullable()`. The row is the same on both drivers: a driver that returns an array as its text literal (`Bun.SQL` does for `uuid[]`) is read by the column's declaration |
 
-**Text Postgres stores as written, or a refusal.** `text()` and `url()` refuse a string carrying
-U+0000 (`X_INVARIANT_VIOLATED`, `column.format`; SQLSTATE 22021 otherwise) and, `As of 2026-12`, one
-with half a surrogate pair: `title.slice(0, 80)` can cut an emoji in two, which Postgres stored as
-U+FFFD. Cut by character: `[...title].slice(0, 80).join('')`. `t.string` refuses both at the wire
-first, as a 400.
+**Text Postgres stores as written.** `text()` and `url()` refuse a string carrying U+0000
+(`X_INVARIANT_VIOLATED`, `column.format`; SQLSTATE 22021 otherwise). Half a surrogate pair,
+`title.slice(0, 80)` through an emoji, is stored as U+FFFD by both drivers and logged once per process
+(`entity.text.half_character`); from the next major it is refused too. Cut by character:
+`[...title].slice(0, 80).join('')`. `t.string` refuses both at the wire first, as a 400.
 
 Chain: `.primaryKey()` · `.nullable()` · `.unique()` · `.default(v)` · `.defaultNow()` ·
 `.onUpdateNow()` · `.references(() => other.id, { onDelete })` · `.tenant()` · `.column(name)` ·
