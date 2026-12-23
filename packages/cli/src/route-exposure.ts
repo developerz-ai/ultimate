@@ -1,5 +1,5 @@
-// What `contract-diff` says of a page that opened: its gate gone or loosened, or one visitor's page
-// a shared cache may now keep. Said and not failed on `main`. One finding per old → new rule, at
+// What `contract-diff` says of a page that opened: its gate gone, loosened or another one, or one
+// visitor's page a shared cache may now keep. Said and not failed on `main`. One finding per old → new rule, at
 // the file the pages share, because one edit to a shared function opens every page it builds; and
 // one line per page, for `--json`.
 
@@ -78,7 +78,7 @@ function findingOf(pages: readonly OpenedPage[]): Finding {
   return {
     code: CODE,
     cause: causeOf(first.exposure, namedPages(pages)),
-    fix: `${restoreOf(first, places)} Only if the page is meant to be open: x manifest, then commit ${MANIFEST_FILENAME}`,
+    fix: `${restoreOf(first, places)} Only if the change is meant: x manifest, then commit ${MANIFEST_FILENAME}`,
     docs: errorDocsUrl(CODE),
     ...(at === undefined ? {} : { at }),
   };
@@ -110,8 +110,11 @@ function causeOf({ fact, was, now }: PageExposure, pages: string): string {
   }
   const move = `${ruleOf(was)} -> ${ruleOf(now)}`;
   if (now.length === 0) return `gate removed, ${move}: everyone is served ${pages}`;
-  const lost = was.filter((permission) => !now.includes(permission));
-  return `gate loosened, ${move}: visitors without ${lost.join(' + ')} are served ${pages}`;
+  const lost = was.filter((permission) => !now.includes(permission)).join(' + ');
+  const gained = now.filter((permission) => !was.includes(permission)).join(' + ');
+  return gained === ''
+    ? `gate loosened, ${move}: visitors without ${lost} are served ${pages}`
+    : `permission changed, ${move}: visitors with ${gained} and without ${lost} are served ${pages}`;
 }
 
 /** Opens with the rule to paste back: the version or the manifest is the last thing to edit. */

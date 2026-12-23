@@ -84,7 +84,7 @@ describe('unit · contract-diff says a page opened', () => {
       {
         code: CODE,
         cause: `gate removed, org:read -> public: everyone is served /members (${pageOf('members')} + ${WRAPPER})`,
-        fix: `policy: { permission: 'org:read' }   // put it back in ${pageOf('members')} or ${WRAPPER}. Only if the page is meant to be open: x manifest, then commit ${MANIFEST_FILENAME}`,
+        fix: `policy: { permission: 'org:read' }   // put it back in ${pageOf('members')} or ${WRAPPER}. Only if the change is meant: x manifest, then commit ${MANIFEST_FILENAME}`,
         docs: expect.stringContaining(CODE),
         at: pageOf('members'),
       },
@@ -150,10 +150,22 @@ describe('unit · contract-diff says a page opened', () => {
     expect(finding).not.toHaveProperty('at');
   });
 
-  test('a gate added, another permission and an older manifest say nothing', async () => {
+  test('another permission says who it lets in, and leaves the step green: it may be a rename', async () => {
     const other = await opened(['members'], { policy: { permission: 'org:write' } });
-    expect(other).toEqual({ ok: true, findings: [], output: expect.any(String) });
-    expect((await opened(['members'], gated, {})).findings).toEqual([]);
+    expect(other.ok).toBe(true);
+    expect(other.findings.map((one) => one.code)).toEqual([CODE]);
+    expect(other.findings[0]?.cause).toStartWith(
+      'permission changed, org:read -> org:write: visitors with org:write and without org:read are served /members (',
+    );
+    expect(other.findings[0]?.fix).toStartWith(
+      "policy: { permission: 'org:read' }   // put it back in ",
+    );
+    expect(other.findings[0]?.fix).toContain('Only if the change is meant: x manifest');
+  });
+
+  test('a gate added and an older manifest say nothing', async () => {
+    const added = await opened(['members'], gated, {});
+    expect(added).toEqual({ ok: true, findings: [], output: expect.any(String) });
 
     const older = JSON.parse(JSON.stringify(built())) as { routes: Record<string, unknown>[] };
     for (const route of older.routes) for (const key of ['permissions', 'cache']) delete route[key];

@@ -386,7 +386,7 @@ const CLI_FIXES: Readonly<Record<CliErrorCode, string>> = {
   X_ROUTE_PARAM_UNKNOWN:
     'x verify --only boundaries --json   # each warning names the file, the line and the param its directory declares',
   X_ROUTE_EXPOSED:
-    'x routes --json   # names the file: put back the policy or cache the finding names; only if the page is meant to be open: x manifest, then commit x.manifest.json',
+    'x routes --json   # names the file: put back the policy or cache the finding names; only if the change is meant: x manifest, then commit x.manifest.json',
 };
 
 const isCliCode = (code: string): code is CliErrorCode =>
