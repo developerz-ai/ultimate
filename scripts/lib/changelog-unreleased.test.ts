@@ -1,8 +1,9 @@
 // The unreleased-entry rule, pure and over a real throwaway git repository: shipped source with no
-// `[Unreleased]` line is refused, and a test-only, docs-only, release or labelled change is not.
+// pending note is refused, and a test-only, docs-only, release or labelled change is not.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { TEMP_TREE_GIT_ENV, tempTrees } from '../../packages/testing/src/temp-tree';
+import { parseChangelog } from './changelog-sections';
 import {
   addedUnreleasedEntries,
   eventLabels,
@@ -13,43 +14,37 @@ import {
 import { judgesPullRequest, unreleasedCheck } from './changelog-unreleased-git';
 import { run } from './run';
 
-const INDEX = (body: string) =>
-  `# Changelog\n\nPreamble.\n\n## [Unreleased]\n\n${body}\n\n## Releases\n\n| Version |\n`;
-const EMPTY = INDEX('Nothing yet.');
-const WRITTEN = INDEX('### Fixed\n\n- The cache bus keeps its subscription across a reconnect.');
+const NOTES = 'docs/changelog/unreleased.md';
+const EMPTY = '# Unreleased\n';
+const NOTE = '- The cache bus keeps its subscription across a reconnect.';
+const WRITTEN = `${EMPTY}\n### Fixed\n\n${NOTE}\n`;
 
 const input = (over: Partial<Parameters<typeof unreleasedGap>[0]>) =>
   unreleasedGap({
     changed: ['packages/cache/src/bus.ts'],
     added: [],
-    baseIndex: EMPTY,
-    headIndex: EMPTY,
+    base: parseChangelog(EMPTY),
+    head: parseChangelog(EMPTY),
     labels: [],
     ...over,
   });
 
 describe('unreleasedGap', () => {
-  test('shipped source with no new [Unreleased] line is X_CHANGELOG_UNRELEASED_EMPTY', () => {
+  test('shipped source with no new pending note is X_CHANGELOG_UNRELEASED_EMPTY', () => {
     const finding = input({});
     expect(finding?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
     expect(finding?.cause).toContain('packages/cache/src/bus.ts');
     expect(finding?.fix).toStartWith('git diff --name-only origin/main');
+    expect(finding?.fix).toContain(`add to ${NOTES}`);
   });
 
-  test('a new line under [Unreleased] answers it', () => {
-    expect(input({ headIndex: WRITTEN })).toBeUndefined();
-  });
-
-  test('a .changes/ fragment this change added answers it, and the fix asks for one', () => {
-    expect(input({ added: ['.changes/1484-cache-bus.md'] })).toBeUndefined();
-    expect(input({ added: ['.changes/nested/x.md'] })?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
-    expect(input({})?.fix).toContain('add .changes/<issue>-<slug>.md');
+  test('a new line in unreleased.md answers it', () => {
+    expect(input({ head: parseChangelog(WRITTEN) })).toBeUndefined();
   });
 
   test('a line the base already had is not this change writing one', () => {
-    expect(input({ baseIndex: WRITTEN, headIndex: WRITTEN })?.code).toBe(
-      'X_CHANGELOG_UNRELEASED_EMPTY',
-    );
+    const written = parseChangelog(WRITTEN);
+    expect(input({ base: written, head: written })?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
   });
 
   test('tests, a package README and docs owe no line', () => {
@@ -68,13 +63,13 @@ describe('unreleasedGap', () => {
     ).toBeUndefined();
   });
 
-  test('a release PR — it adds docs/changelog/<version>.md and empties [Unreleased] — passes', () => {
+  test('a release PR — it adds docs/changelog/<version>.md and empties unreleased.md — passes', () => {
     expect(
       input({
-        changed: ['packages/cli/src/version.ts', 'docs/changelog/31.30.0.md', 'CHANGELOG.md'],
+        changed: ['packages/cli/src/version.ts', 'docs/changelog/31.30.0.md', NOTES],
         added: ['docs/changelog/31.30.0.md'],
-        baseIndex: WRITTEN,
-        headIndex: EMPTY,
+        base: parseChangelog(WRITTEN),
+        head: parseChangelog(EMPTY),
       }),
     ).toBeUndefined();
   });
@@ -97,12 +92,12 @@ describe('the parts', () => {
     expect(isShippedSource('examples/dummy/packages/core/src/a.ts')).toBe(false);
   });
 
-  test('addedUnreleasedEntries reads [Unreleased] only, and bullets only', () => {
+  test('addedUnreleasedEntries reads the pending notes only, and bullets only', () => {
     const released = `${EMPTY}\n## 31.29.0 - 2026-11-15\n\n- an old line\n`;
-    expect(addedUnreleasedEntries(EMPTY, released)).toEqual([]);
-    expect(addedUnreleasedEntries(EMPTY, WRITTEN)).toEqual([
-      '- The cache bus keeps its subscription across a reconnect.',
-    ]);
+    const added = (head: string) =>
+      addedUnreleasedEntries(parseChangelog(EMPTY), parseChangelog(head));
+    expect(added(released)).toEqual([]);
+    expect(added(WRITTEN)).toEqual([NOTE]);
   });
 
   test('eventLabels reads a pull_request payload and nothing else', () => {
@@ -136,7 +131,7 @@ const git = async (cwd: string, ...args: string[]) => {
 async function repo(): Promise<string> {
   const dir = trees.make('changelog-unreleased-');
   await git(dir, 'init', '-q', '-b', 'work');
-  await Bun.write(`${dir}/CHANGELOG.md`, EMPTY);
+  await Bun.write(`${dir}/${NOTES}`, EMPTY);
   await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 1;\n');
   await git(dir, 'add', '.');
   await git(dir, 'commit', '-q', '-m', 'base');
@@ -158,24 +153,32 @@ describe('unreleasedCheck, over a real repository', () => {
     const dir = await repo();
     await Bun.write(`${dir}/packages/cache/src/new.ts`, 'export const b = 1;\n');
     expect((await unreleasedCheck(dir, {})).finding?.cause).toContain('packages/cache/src/new.ts');
-    await Bun.write(`${dir}/CHANGELOG.md`, WRITTEN);
+    await Bun.write(`${dir}/${NOTES}`, WRITTEN);
     await git(dir, 'add', '.');
     await git(dir, 'commit', '-q', '-m', 'work');
     expect((await unreleasedCheck(dir, {})).finding).toBeUndefined();
   });
 
-  test('a committed .changes/ fragment answers a shipped source edit, with CHANGELOG.md untouched', async () => {
+  test('a line main already had does not answer for this change', async () => {
+    const dir = await repo();
+    await Bun.write(`${dir}/${NOTES}`, WRITTEN);
+    await git(dir, 'add', '.');
+    await git(dir, 'commit', '-q', '-m', 'an earlier change');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 3;\n');
+    expect((await unreleasedCheck(dir, {})).finding?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
+  });
+
+  // A union merge across a release puts shipped notes back in the file: they are not this change's.
+  test('a note a release already shipped does not answer for this change', async () => {
     const dir = await repo();
     await Bun.write(`${dir}/packages/cache/src/bus.ts`, 'export const a = 4;\n');
-    await Bun.write(
-      `${dir}/.changes/1484-bus.md`,
-      '### Fixed\n\n- The bus keeps its subscription.\n',
-    );
-    await git(dir, 'add', '.');
-    await git(dir, 'commit', '-q', '-m', 'work');
-    const checked = await unreleasedCheck(dir, { GITHUB_BASE_REF: 'main' });
-    expect(checked.finding).toBeUndefined();
-    expect(await Bun.file(`${dir}/CHANGELOG.md`).text()).toBe(EMPTY);
+    await Bun.write(`${dir}/docs/changelog/1.0.0.md`, `## 1.0.0 - 2026-11-10\n\n${NOTE}\n`);
+    await git(dir, 'add', 'docs/changelog/1.0.0.md');
+    await git(dir, 'commit', '-q', '-m', 'released');
+    await git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await Bun.write(`${dir}/${NOTES}`, WRITTEN);
+    expect((await unreleasedCheck(dir, {})).finding?.code).toBe('X_CHANGELOG_UNRELEASED_EMPTY');
   });
 
   test('the label on the event payload opts out', async () => {
@@ -203,7 +206,7 @@ describe('unreleasedCheck, over a real repository', () => {
   async function repoWithOrigin(): Promise<string> {
     const origin = trees.make('changelog-origin-');
     await git(origin, 'init', '-q', '-b', 'main');
-    await Bun.write(`${origin}/CHANGELOG.md`, EMPTY);
+    await Bun.write(`${origin}/${NOTES}`, EMPTY);
     await Bun.write(`${origin}/packages/cache/src/bus.ts`, 'export const a = 1;\n');
     await git(origin, 'add', '.');
     await git(origin, 'commit', '-q', '-m', 'origin base');

@@ -50,8 +50,7 @@ const MANIFEST = (version: string): string =>
  */
 const DEP_BUMP = (version: string): string =>
   `${JSON.stringify({ name: '@ultimat3/core', version, dep: '1.1.0', files: ['src', '!src/**/*.test.ts'] }, null, 2)}\n`;
-const CHANGELOG =
-  '# Changelog\n\n## [Unreleased]\n\nNothing yet.\n\n## 1.0.0 - 2026-10-01\n\n- first\n';
+const UNRELEASED = '# Unreleased\n';
 
 /** A repository with one publishable package, released and tagged at 1.0.0 — or untagged. */
 async function released(options: { readonly tag: boolean } = { tag: true }) {
@@ -117,7 +116,7 @@ async function released(options: { readonly tag: boolean } = { tag: true }) {
     {
       'packages/core/package.json': MANIFEST('1.0.0'),
       'packages/core/src/a.ts': 'export const a = 1;\n',
-      'CHANGELOG.md': CHANGELOG,
+      'docs/changelog/unreleased.md': UNRELEASED,
     },
     'chore: release 1.0.0 (#1)',
   );

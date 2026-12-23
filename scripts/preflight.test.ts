@@ -240,7 +240,7 @@ async function repo(): Promise<string> {
   await git(dir, 'init', '-q', '-b', 'work');
   for (const pkg of ['cli', 'core']) await Bun.write(`${dir}/packages/${pkg}/src/a.ts`, '1;\n');
   await Bun.write(`${dir}/packages/cli/src/a.test.ts`, '// beside a.ts\n');
-  await Bun.write(`${dir}/CHANGELOG.md`, '# Changelog\n\n## [Unreleased]\n\nNothing yet.\n');
+  await Bun.write(`${dir}/docs/changelog/unreleased.md`, '# Unreleased\n');
   await Bun.write(`${dir}/.gitignore`, 'node_modules/\n');
   await git(dir, 'add', '.');
   await git(dir, 'commit', '-q', '-m', 'base');

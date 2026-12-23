@@ -34,9 +34,10 @@ name: ci
 
 on:
   push:
-    # `next` holds the breaks that wait for the major window, `release/<major>.x` the maintained
-    # majors (wiki/Stability.md): each is a branch something publishes from, so each is gated on
-    # push. Never `release/*`: a bump branch's push would run it and release-tag.yml would tag it.
+    # `next` holds the breaks that wait for the major window (wiki/Stability.md). `release/<major>.x`
+    # is an older major's line: no fix ships there, and release-tag.yml, which holds any release of
+    # one off `latest`, starts only on this workflow's verdict. Never `release/*`: a bump branch's
+    # push would run it and release-tag.yml would tag it.
     branches: [main, next, 'release/[0-9]+.x']
   pull_request:
   workflow_dispatch:

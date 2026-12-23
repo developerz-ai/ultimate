@@ -1,12 +1,13 @@
-// The maintenance lane (SECURITY.md, wiki/Stability.md): a `release/<major>.x` branch ships patches
-// of its own major and nothing else. Pure — `scripts/release.ts` reads the branch and asks here
-// before a manifest moves; release-tag.yml holds the same rule for a line cut before this file.
+// A `release/<major>.x` branch is an older major's line, and fixes ship on the latest major only
+// (SECURITY.md). A bump run there anyway is held to a patch of that major, the one release
+// `dist-tag.ts` keeps off npm's `latest`. Pure: `scripts/release.ts` asks before a manifest moves,
+// and release-tag.yml holds the same rule before a tag exists.
 
 import type { Finding } from './log';
 
 const MAINTENANCE_BRANCH = /^release\/([0-9]+)\.x$/;
 
-/** The major a `release/<major>.x` branch maintains; undefined for every other branch name. */
+/** The major a `release/<major>.x` branch is the line of; undefined for every other branch name. */
 export const maintenanceMajor = (branch: string | undefined): number | undefined => {
   const match = branch === undefined ? null : MAINTENANCE_BRANCH.exec(branch);
   return match === null ? undefined : Number.parseInt(match[1] ?? '', 10);
@@ -25,16 +26,13 @@ export const laneOf = (
   return maintenanceMajor(tracked) === undefined ? undefined : tracked;
 };
 
-/** The branch a major's maintenance line lives on: one spelling, for the script and the docs. */
-export const maintenanceBranch = (major: number): string => `release/${major}.x`;
-
 const lineOf = (version: string): string => version.split('.').slice(0, 2).join('.');
 
 /**
  * On `release/<N>.x`, the version must be a patch of the tree's own `N.Y` line. A minor there is a
- * feature release of an unsupported line, a major there is a second major nobody windowed, and a
- * tree at another major means the branch carries the wrong history: all three refused. `undefined`
- * or any other branch is no lane, so nothing here touches a bump on main.
+ * feature release of an unsupported line, a major there would take npm's `latest` from an older
+ * major's history, and a tree at another major means the branch carries the wrong history: all
+ * three refused. `undefined` or any other branch is no such line, so a bump on main is untouched.
  */
 export function laneFindings(input: {
   readonly branch: string | undefined;
@@ -52,8 +50,8 @@ export function laneFindings(input: {
   return [
     {
       code: 'X_RELEASE_LANE_PATCH_ONLY',
-      cause: `${input.branch} is the ${major}.x maintenance line, and ${input.current} -> ${input.version} is not a patch of ${major}.x: the line ships security patches of its own major only (SECURITY.md)`,
-      fix: `bun run scripts/release.ts --bump patch --dry-run --json   # on ${input.branch} at a ${major}.x tree; a minor or a major is cut on main`,
+      cause: `${input.branch} is the line of an older major, ${major}.x, and ${input.current} -> ${input.version} is not a patch of it: everything else ships on the latest major only (SECURITY.md)`,
+      fix: 'git switch main && bun run scripts/release.ts --bump patch --dry-run --json   # a fix, a minor and a major are all cut there',
       at: 'scripts/release.ts',
     },
   ];

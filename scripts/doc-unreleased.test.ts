@@ -2,6 +2,7 @@
 // releases, the `main`-cell rewrite `release.ts --bump` performs, then the committed tree.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { tempTree } from '../packages/testing/src/temp-tree';
 import {
   atRelease,
   checkUnreleasedPhrases,
@@ -15,10 +16,10 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const PENDING = parseChangelog(
-  '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- a fix\n\n## 1.0.0 - 2026-01-01\n',
+  '# Changelog\n\n# Unreleased\n\n### Fixed\n\n- a fix\n\n## 1.0.0 - 2026-01-01\n',
 );
 const RELEASED = parseChangelog(
-  '# Changelog\n\n## [Unreleased]\n\n## 1.1.0 - 2026-02-01\n\n- a fix\n',
+  '# Changelog\n\n# Unreleased\n\n## 1.1.0 - 2026-02-01\n\n- a fix\n',
 );
 
 const lines = (path: string, text: string): readonly string[] =>
@@ -70,7 +71,7 @@ describe('the phrases', () => {
 });
 
 describe('when the rule applies', () => {
-  test('at a release commit or with [Unreleased] empty, never between releases', () => {
+  test('at a release commit or with nothing pending, never between releases', () => {
     expect(atRelease(PENDING, undefined)).toBe(false);
     expect(atRelease(PENDING, '1.0.0')).toBe(true);
     expect(atRelease(RELEASED, undefined)).toBe(true);
@@ -106,6 +107,14 @@ describe('the release wiring', () => {
 });
 
 describe('the committed tree', () => {
+  test('a tree with no unreleased.md is unread, never a release with nothing stale', async () => {
+    await using tree = tempTree('doc-unreleased-');
+    const findings = await docUnreleasedFindings(tree.path);
+    expect(findings.map((one) => [one.code, one.at])).toEqual([
+      ['X_CORPUS_UNSCANNED', 'docs/changelog/unreleased.md'],
+    ]);
+  });
+
   test('carries no stale phrase at its own release state', async () => {
     expect(await docUnreleasedFindings(repoRoot())).toEqual([]);
   });

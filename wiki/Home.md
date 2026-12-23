@@ -129,7 +129,7 @@ Follow in order. Each page states what it was executed against in its own first 
 | [Observability](Observability) | counters, gauges, histograms, process and pool gauges, `MetricExporter`, the Prometheus body, `/metrics` on its own port, and what the chart still cannot reach |
 | [Known gaps](Known-Gaps) | every defect and unfinished seam in the published release, named |
 | [Upgrading](Upgrading) | one section per major with every manual edit, the newest first, each as a checklist, version skew — and how `x upgrade` walks them, one major per run |
-| [Stability](Stability) | what semver covers and what it does not, one major per 90 days from v30, the support window, deprecation, the security exception |
+| [Stability](Stability) | what semver covers and what it does not, one major per 90 days from v30, which major gets fixes, deprecation, the security exception |
 | [Troubleshooting](Troubleshooting) | symptom → cause → fix |
 | [FAQ](FAQ) | why Bun only, why no GraphQL, is it production ready |
 | [Contributing](Contributing) | a pointer: `CONTRIBUTING.md` is the one contributor guide |

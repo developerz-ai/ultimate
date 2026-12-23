@@ -1,22 +1,15 @@
 // `releaseResult` over a fixture repository and a scripted git: every refusal in the order the run
 // reaches it, the dry run that writes nothing, and the real bump that stamps every manifest and
-// promotes [Unreleased]. The subprocesses are a table, so no test here touches this checkout.
+// promotes the pending notes. The subprocesses are a table, so no test here touches this checkout.
 
 import { describe, expect, test } from 'bun:test';
 import { tempTree } from '../packages/testing/src/temp-tree';
 import { parseScriptArgs } from './lib/args';
-import { blobId } from './lib/changelog-fragment-release';
 import type { RunResult } from './lib/run';
 import { type ReleaseDeps, releaseResult } from './release';
 
 const INDEX = [
   '# Changelog',
-  '',
-  '## [Unreleased]',
-  '',
-  '### Added',
-  '',
-  '- a thing.',
   '',
   '## Releases',
   '',
@@ -25,12 +18,13 @@ const INDEX = [
   '| [1.2.0](docs/changelog/1.2.0.md) | 2026-08-10 | — |',
   '',
 ].join('\n');
+const NOTES = '# Unreleased\n\n### Added\n\n- a thing.\n';
 
 const manifest = (name: string, version: string, deps: Record<string, string> = {}): string =>
   `${JSON.stringify({ name, version, dependencies: deps }, null, 2)}\n`;
 
 /** A repo-shaped tree: two lockstep packages at `version`, a changelog index and one release. */
-async function seed(root: string, input: { core?: string; index?: string } = {}): Promise<void> {
+async function seed(root: string, input: { core?: string; notes?: string } = {}): Promise<void> {
   await Bun.write(
     `${root}/package.json`,
     JSON.stringify({ name: 'fixture', private: true, workspaces: ['packages/*'] }),
@@ -43,19 +37,10 @@ async function seed(root: string, input: { core?: string; index?: string } = {})
     `${root}/packages/schema/package.json`,
     manifest('@ultimat3/schema', '1.2.0', { '@ultimat3/core': '1.2.0', other: '^3.0.0' }),
   );
-  await Bun.write(`${root}/CHANGELOG.md`, input.index ?? INDEX);
+  await Bun.write(`${root}/CHANGELOG.md`, INDEX);
+  await Bun.write(`${root}/docs/changelog/unreleased.md`, input.notes ?? NOTES);
   await Bun.write(`${root}/docs/changelog/1.2.0.md`, '## 1.2.0 - 2026-08-10\n\n- first\n');
 }
-
-/** The cleanup's git lines for one promoted note, committed as `text`, each answered as done. */
-const removes = (path: string, text: string): Readonly<Record<string, string>> => ({
-  [`git --literal-pathspecs ls-files -z -s -- ${path}`]: indexed([path, text]),
-  [`git --literal-pathspecs rm -q --cached -- ${path}`]: '',
-});
-
-/** `ls-files -z -s` for fragments committed as written. */
-const indexed = (...entries: readonly (readonly [string, string])[]): string =>
-  entries.map(([path, text]) => `100644 ${blobId(text)} 0\t${path}\0`).join('');
 
 const answer = (command: readonly string[], ok: boolean, output = ''): RunResult => ({
   command,
@@ -72,10 +57,6 @@ interface Script {
   upstream?: string;
   log?: string;
   gh?: string;
-  /** `git ls-files -z -s -- .changes`: the fragments git tracks, with their blob ids. */
-  tracked?: string;
-  /** Any other git line, answered as written: `hash-object`, `cat-file` and `rm` of a fragment. */
-  git?: Readonly<Record<string, string>>;
 }
 
 /** git and gh by table: an absent row is a command that failed. */
@@ -86,8 +67,6 @@ function scripted(script: Script): { deps: Omit<ReleaseDeps, 'root'>; ran: strin
     'git branch --show-current': script.branch,
     'git rev-parse --abbrev-ref @{upstream}': script.upstream,
     'git log --pretty=format:%s v1.2.0..HEAD': script.log,
-    'git ls-files -z -s -- .changes': script.tracked,
-    ...script.git,
   };
   return {
     ran,
@@ -173,18 +152,20 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
     );
   });
 
-  test('a bump branch named like a maintenance line is refused', async () => {
+  test("a bump branch named like an older major's line is refused", async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
     const { result, codes } = await release(tree.path, ['--bump', 'minor'], {
       ...CLEAN,
       branch: 'release/1.3.0',
     });
-    expect(result.summary).toBe('refusing to release: the branch is named like a maintenance line');
+    expect(result.summary).toBe(
+      "refusing to release: the branch is named like an older major's line",
+    );
     expect(codes).toEqual(['X_RELEASE_BRANCH_NAME']);
   });
 
-  test('a minor on a maintenance lane is refused: the lane ships patches only', async () => {
+  test("a minor on an older major's line is refused", async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
     const { result, codes } = await release(tree.path, ['--bump', 'minor'], {
@@ -192,18 +173,42 @@ describe('releaseResult · refusals, in the order the run reaches them', () => {
       branch: 'fix/thing',
       upstream: 'origin/release/1.x',
     });
-    expect(result.summary).toBe(
-      'refusing to release: release/1.x ships patches of its own major only',
-    );
+    expect(result.summary).toBe("refusing to release: release/1.x is an older major's line");
     expect(codes).toEqual(['X_RELEASE_LANE_PATCH_ONLY']);
   });
 
-  test('a changelog with no [Unreleased] cannot be promoted, and nothing is written', async () => {
+  test('no index to add the row to is refused before a manifest moves', async () => {
     await using tree = tempTree('release-result-');
-    await seed(tree.path, { index: '# Changelog\n\n## Releases\n' });
+    await seed(tree.path);
+    await Bun.file(`${tree.path}/CHANGELOG.md`).delete();
     const { result } = await release(tree.path, ['--bump', 'minor']);
-    expect(result.summary).toBe('refusing to release: CHANGELOG.md cannot be promoted');
-    expect(await Bun.file(`${tree.path}/packages/core/package.json`).text()).toContain('"1.2.0"');
+    expect(result.findings?.map((one) => one.at)).toEqual(['CHANGELOG.md']);
+    const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
+    expect(core.version).toBe('1.2.0');
+  });
+
+  // Every shape the release would misfile or lose is refused, dry run included, before a file moves.
+  test('pending notes that are not headings and bullets cannot be promoted', async () => {
+    for (const [notes, code] of [
+      ['', 'X_RELEASE_UNRELEASED_MISSING'],
+      ['# Unreleased\n\n### Fixes\n\n- a typo in the kind.\n', 'X_DOC_CHANGELOG_SECTION_INVALID'],
+    ] as const) {
+      await using tree = tempTree('release-result-');
+      await seed(tree.path, { notes });
+      for (const argv of [
+        ['--bump', 'minor', '--dry-run'],
+        ['--bump', 'minor'],
+      ]) {
+        const { result, codes } = await release(tree.path, argv);
+        expect(result.summary).toBe(
+          'refusing to release: docs/changelog/unreleased.md cannot be promoted',
+        );
+        expect(codes).toEqual([code]);
+      }
+      const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
+      expect(core.version).toBe('1.2.0');
+      expect(await Bun.file(`${tree.path}/docs/changelog/unreleased.md`).text()).toBe(notes);
+    }
   });
 });
 
@@ -249,6 +254,7 @@ describe('releaseResult · the bump', () => {
     expect(ran.some((line) => line.startsWith('gh issue list'))).toBe(true);
     expect(await Bun.file(`${tree.path}/packages/schema/package.json`).text()).toBe(before);
     expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).exists()).toBe(false);
+    expect(await Bun.file(`${tree.path}/docs/changelog/unreleased.md`).text()).toBe(NOTES);
   });
 
   test('a clone without the previous tag says so, and a failed ask lookup is one line, not a failure', async () => {
@@ -269,13 +275,7 @@ describe('releaseResult · the bump', () => {
   test('the real bump stamps every manifest, repins exact siblings only, and promotes the changelog', async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path, { core: '1.1.0' });
-    // A pending note waits in .changes/ (#1484): promoted with [Unreleased], then removed.
-    await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
-    const { deps, ran } = scripted({
-      ...CLEAN,
-      tracked: indexed(['.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n']),
-      git: removes('.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n'),
-    });
+    const { deps } = scripted(CLEAN);
     const result = await releaseResult(parseScriptArgs(['--version', '1.3.0']), {
       ...deps,
       root: tree.path,
@@ -293,72 +293,18 @@ describe('releaseResult · the bump', () => {
     expect(core.version).toBe('1.3.0');
     expect(schema.dependencies).toEqual({ '@ultimat3/core': '1.3.0', other: '^3.0.0' });
     const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
-    expect(notes).toContain('a thing.');
-    expect(notes).toContain('### Fixed\n\n- a fragment fix.');
-    // Removed by git, staged for the release commit: HEAD still holds it.
-    expect(ran).toContain('git --literal-pathspecs rm -q --cached -- .changes/7-fragment.md');
-    const removed = result.lines?.find((line) => line.startsWith('  fragments 1 promoted'));
-    expect(removed).toContain('git --literal-pathspecs checkout HEAD -- <path>');
+    expect(notes).toStartWith('## 1.3.0 - 2026-09-01\n\n### Added\n\n- a thing.\n');
+    expect(await Bun.file(`${tree.path}/docs/changelog/unreleased.md`).text()).toBe(
+      '# Unreleased\n',
+    );
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toContain('docs/changelog/1.3.0.md');
     expect(result.lines).toContain('  api-lock  written');
-  });
-
-  // A `text eol=crlf` checkout (or any clean filter) holds other bytes than the blob: git's clean
-  // conversion vouches for the file, and the release notes carry the text git holds.
-  test('a fragment whose file differs from its blob only by git clean conversion promotes the committed text', async () => {
-    await using tree = tempTree('release-result-');
-    await seed(tree.path);
-    const onDisk = '### Fixed\r\n\r\n- a fix, $Id: as checked out $\r\n';
-    const committed = '### Fixed\n\n- a fix, $Id$\n';
-    await Bun.write(`${tree.path}/.changes/7-fragment.md`, onDisk);
-    const id = blobId(committed);
-    const { result, ran } = await release(tree.path, ['--version', '1.3.0'], {
-      ...CLEAN,
-      tracked: indexed(['.changes/7-fragment.md', committed]),
-      git: {
-        'git hash-object --stdin --path=.changes/7-fragment.md': id,
-        [`git --no-replace-objects cat-file blob ${id}`]: committed,
-        ...removes('.changes/7-fragment.md', committed),
-      },
-    });
-    expect(result.findings?.map((one) => one.code)).not.toContain('X_CHANGELOG_FRAGMENT_INVALID');
-    const notes = await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).text();
-    expect(notes).toContain('- a fix, $Id$');
-    expect(notes).not.toContain('as checked out');
-    expect(ran).toContain('git --literal-pathspecs rm -q --cached -- .changes/7-fragment.md');
-  });
-
-  // A malformed fragment is skipped by the fold: promoting the rest and deleting both lost a note.
-  test('a malformed fragment beside a valid one refuses the bump before any file moves', async () => {
-    await using tree = tempTree('release-result-');
-    await seed(tree.path);
-    await Bun.write(`${tree.path}/.changes/1-good.md`, '### Fixed\n\n- a good fix.\n');
-    await Bun.write(`${tree.path}/.changes/2-bad.md`, '### Fixes\n\n- a typo in the type.\n');
-    const tracked = indexed(
-      ['.changes/1-good.md', '### Fixed\n\n- a good fix.\n'],
-      ['.changes/2-bad.md', '### Fixes\n\n- a typo in the type.\n'],
-    );
-    const { result, codes } = await release(tree.path, ['--version', '1.3.0'], {
-      ...CLEAN,
-      tracked,
-    });
-    expect(result.ok).toBe(false);
-    expect(codes).toEqual(['X_CHANGELOG_FRAGMENT_INVALID']);
-    expect(await Bun.file(`${tree.path}/.changes/1-good.md`).exists()).toBe(true);
-    expect(await Bun.file(`${tree.path}/.changes/2-bad.md`).exists()).toBe(true);
-    expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).exists()).toBe(false);
-    const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
-    expect(core.version).toBe('1.2.0');
   });
 
   test('a derived write that fails makes the bump fail, and a rehearsal leaves the changelog alone', async () => {
     await using tree = tempTree('release-result-');
     await seed(tree.path);
-    await Bun.write(`${tree.path}/.changes/7-fragment.md`, '### Fixed\n\n- a fragment fix.\n');
-    const { deps, ran } = scripted({
-      ...CLEAN,
-      tracked: indexed(['.changes/7-fragment.md', '### Fixed\n\n- a fragment fix.\n']),
-    });
+    const { deps, ran } = scripted(CLEAN);
     const finding = { code: 'X_LOCKFILE_STALE', cause: 'no lockfile', fix: 'bun install' };
     const result = await releaseResult(parseScriptArgs(['--bump', 'minor', '--rehearse']), {
       ...deps,
@@ -371,7 +317,7 @@ describe('releaseResult · the bump', () => {
     expect(result.findings).toEqual([finding, finding]);
     expect(await Bun.file(`${tree.path}/docs/changelog/1.3.0.md`).exists()).toBe(false);
     expect(await Bun.file(`${tree.path}/CHANGELOG.md`).text()).toBe(INDEX);
-    expect(await Bun.file(`${tree.path}/.changes/7-fragment.md`).exists()).toBe(true);
+    expect(await Bun.file(`${tree.path}/docs/changelog/unreleased.md`).text()).toBe(NOTES);
     expect(ran.some((line) => line.startsWith('gh '))).toBe(false);
     const core = await Bun.file(`${tree.path}/packages/core/package.json`).json();
     expect(core.version).toBe('1.3.0');

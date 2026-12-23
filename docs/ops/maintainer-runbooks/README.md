@@ -16,7 +16,6 @@ running app's incidents are [`../06-runbooks.md`](../06-runbooks.md).
 | [`review-bot-disagrees.md`](./review-bot-disagrees.md) | an open review thread on a PR whose gate is green | `.dz/briefs/audit.md` |
 | [`model-or-key-retired.md`](./model-or-key-retired.md) | the maintainer bot's runs stop leaving evidence | `.dz/briefs/evidence.md` |
 | [`next-behind.md`](./next-behind.md) | the `next-sync: main is not merged into next` issue; health row `next-sync` | no brief: `next-sync.yml` files the issue |
-| [`superseded-major-lane.md`](./superseded-major-lane.md) | `bun run scripts/release-maint.ts --check --json` not `ok`; health row `maint-lane` | `.dz/briefs/release-due.md` |
 | [`maintainer-down.md`](./maintainer-down.md) | no bot comment, review or issue for N days | no brief: the bot cannot report its own absence, so a person reads it |
 
 ## The rules every page keeps

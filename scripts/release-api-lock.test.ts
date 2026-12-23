@@ -150,10 +150,8 @@ async function releaseTree(): Promise<string> {
   const dir = await tree();
   await Bun.write(`${dir}/package.json`, '{ "name": "fixture", "private": true }');
   await Bun.write(`${dir}/packages/core/package.json`, CORE_MANIFEST);
-  await Bun.write(
-    `${dir}/CHANGELOG.md`,
-    '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- one.\n\n## Releases\n',
-  );
+  await Bun.write(`${dir}/CHANGELOG.md`, '# Changelog\n\n## Releases\n');
+  await Bun.write(`${dir}/docs/changelog/unreleased.md`, '# Unreleased\n\n### Added\n\n- one.\n');
   return dir;
 }
 

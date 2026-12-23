@@ -68,8 +68,8 @@ const cut = runsOf('cut');
 const at = (shell: string, needle: string): number => shell.indexOf(needle);
 
 describe('unit · release-tag.yml starts only on a green push run of a release commit', () => {
-  // `release/<major>.x` since v30 (wiki/Stability.md): a maintenance major's bump PR merges there,
-  // and merging it is that release exactly as on main. `next` is not here: it publishes no release.
+  // `release/<major>.x` stays so that a release of an older major meets the lane step below, which
+  // keeps it off `latest`; no fix ships there (SECURITY.md). `next` is not here: it releases nothing.
   // Never `release/*`: the 31.1.0 bump branch was `release/31.1.0`, ci.yml ran on its push, and
   // v31.1.0 was tagged on the PR head instead of main's merge commit (#1054).
   test('workflow_run of ci, completed, on main or a release/<major>.x branch — and no other trigger', () => {
@@ -79,7 +79,7 @@ describe('unit · release-tag.yml starts only on a green push run of a release c
     expect(workflow.on?.workflow_run?.branches).toEqual(['main', MAINTENANCE_BRANCH_GLOB]);
   });
 
-  // The other half: a maintenance line's push must still run ci.yml, or release-tag.yml never fires
+  // The other half: an older line's push must still run ci.yml, or release-tag.yml never fires
   // for its release commit; and no broader `release/*` may, or a bump branch's push runs it too.
   test('ci.yml is gated on push to main, next and release/<major>.x — never release/*', () => {
     expect(ci.on?.push?.branches).toEqual(['main', 'next', MAINTENANCE_BRANCH_GLOB]);
@@ -113,8 +113,8 @@ describe('unit · release-tag.yml starts only on a green push run of a release c
       }
     }
     expect(offenders).toEqual([]);
-    // release-tag.yml, ci.yml and workflow-lint.yml: a scan that found none proves nothing.
-    expect(named).toBeGreaterThanOrEqual(3);
+    // release-tag.yml and ci.yml: a scan that found none proves nothing.
+    expect(named).toBeGreaterThanOrEqual(2);
   });
 
   test('prepare requires success, a push, main, this repository and a release subject', () => {
@@ -243,12 +243,12 @@ describe('unit · release-tag.yml cuts the release the one way this repo cuts it
   });
 });
 
-// The maintenance lane's own check, RUN, not grepped: main's copy of this file is the one every
+// The older major's own check, RUN, not grepped: main's copy of this file is the one every
 // line meets (workflow_run reads the default branch's), while release.yml runs from the tag and a
 // line cut from an old tag carries that tag's scripts. `bun` and `jq` are stubs on PATH answering
 // the tag scripts/dist-tag.ts would; the step's own shell decides. Two cases run the real script and
 // the real jq, with only the registry's answer stubbed, so the step's jq filter is exercised too.
-describe('unit · maint · release-tag.yml refuses a maintenance release that is not a maint-<major> patch', () => {
+describe('unit · maint · release-tag.yml refuses an older major that is not a maint-<major> patch', () => {
   const lane = stepsOf('prepare').find((step) => step.id === 'lane');
 
   afterAll(() => rm(bin, { recursive: true, force: true }));
@@ -297,7 +297,7 @@ describe('unit · maint · release-tag.yml refuses a maintenance release that is
   );
 
   test.skipIf(process.platform === 'win32')(
-    'maint: the same patch earning latest is refused — a maintenance line never moves latest',
+    'maint: the same patch earning latest is refused — an older major never moves latest',
     async () => {
       const { code, out } = await runLane('release/30.x', '30.9.1', 'latest');
       expect(code).toBe(1);
@@ -368,7 +368,7 @@ describe('unit · maint · release-tag.yml refuses a maintenance release that is
       for (const version of ['30.10.0', '31.0.0', '31.0.1']) {
         const { code, out } = await runLane('release/30.x', version, 'maint-30');
         expect(code).toBe(1);
-        expect(out).toContain('patches of 30.x only');
+        expect(out).toContain(`${version} is not a patch of 30.x`);
       }
     },
   );

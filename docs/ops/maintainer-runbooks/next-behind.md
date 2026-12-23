@@ -1,6 +1,6 @@
 # `next` is behind `main`
 
-**`next` carries the breaks the next major ships, so a fix it lacks is a fix that major loses.**
+**`next` carries the breaks of the next major, so a fix it lacks is a fix that major loses.**
 `.github/workflows/next-sync.yml` merges `main` into it every Sunday. A week it could not is one open
 issue, `next-sync: main is not merged into next`, and a red run.
 
@@ -29,5 +29,5 @@ with it. The same change made on both sides takes `main`'s.
 ## Never
 
 - `git merge -X theirs`, or `main`'s tree over `next`: a parked break vanishes with no conflict to show for it.
-- `git push --force` to `next`. Its commits are what the next major ships.
+- `git push --force` to `next`. Its commits are the next major.
 - Edit `bun.lock` by hand. Resolve the manifests and run the script again.

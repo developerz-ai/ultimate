@@ -61,7 +61,6 @@ what each answer means.
 | a release is due — shipping commits nobody released | `bun run scripts/release-due.ts --json` — `.data.due`, `.data.reason`, `.data.command`, `.data.headSha` |
 | the OIDC trusted publisher is attached, `Environment: npm-publish` | `NPM_CONFIG_OTP=<code> bun run scripts/trust-publishers.ts --check --json` — without a fresh OTP every package reads as missing |
 | the `npm-publish` environment's `v*` tag rule and empty reviewer list | `gh api repos/developerz-ai/ultimate/environments/npm-publish --jq '.protection_rules, .deployment_branch_policy'`, then `gh api repos/developerz-ai/ultimate/environments/npm-publish/deployment-branch-policies` — expect `[]`, `custom_branch_policies: true`, and one entry `{"name":"v*","type":"tag"}` — a person with an admin token; the one boundary fact here no automation reads |
-| a superseded major's maintenance lane: `release/<N>.x` on origin, `maint-<N>` on npm, inside its window | `bun run scripts/release-maint.ts --major <N> --dry-run --json` — every step `done` is a lane in place · `git ls-remote --heads origin 'release/*'` · `npm view @ultimat3/core dist-tags` |
 | which majors have shipped, and what each one breaks | `ls docs/changelog/` · [`CHANGELOG.md`](CHANGELOG.md), the index · [`wiki/Upgrading.md`](wiki/Upgrading.md), one section per major |
 
 ## Lockstep versioning — the rule
@@ -357,19 +356,18 @@ appears in the real list by existing on disk, whether or not anyone updates this
 Each is cloned at its HEAD, upgraded by this tree's own `x upgrade` from loopback, and checked before
 and after; only a new red is a finding. The adopter canary asks the same of npm after the release.
 
-**`## [Unreleased]` in `CHANGELOG.md` IS the release notes.** Each change writes its note as one
-file, `.changes/<issue>-<slug>.md`: a `### Added`, `### Changed`, `### Deprecated`, `### Removed`,
-`### Fixed`, `### Security` or `### Highlights` line, a blank line, then its bullets — the block it
-would have been under `[Unreleased]`, so two open pull requests never edit one line (#1484). Every
-rule and the release read `[Unreleased]` with the fragments folded in, each under its heading in
-file-name order. Validate them before a bump with `bun run changelog-check --json`: one the fold
-cannot read is `X_CHANGELOG_FRAGMENT_INVALID`, and the release itself refuses to start over one, or
-over a fragment git does not track. Step 1 moves that body to `docs/changelog/<version>.md`, adds its row to the index table in
-`CHANGELOG.md` and opens a fresh empty `[Unreleased]`. `CHANGELOG.md` is the index, one file per
-release holds its notes; a release section written into the index, or a table row out of step with
-its file, is `X_DOC_CHANGELOG_SECTION_INVALID`, fixed by `bun run scripts/changelog-index.ts --write`.
-A release with nothing under `[Unreleased]` and no commit since the previous tag is **refused**
-(`X_DOC_CHANGELOG_SECTION_INVALID`), never published as an empty section.
+**`docs/changelog/unreleased.md` IS the release notes.** Each change adds its bullet there, under
+`### Highlights`, `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed` or
+`### Security`; with nothing pending the file is its `# Unreleased` title alone. Any other line is
+refused by `bun run changelog-check --json` and by the release. The file merges by union
+(`.gitattributes`), so two branches that each add a bullet keep both when merged locally: a heading
+that doubles is one block in the release, and a note an earlier release holds is not announced twice.
+Step 1 moves the notes to `docs/changelog/<version>.md`, adds its row to the index table in
+`CHANGELOG.md` and resets `unreleased.md` to its title. `CHANGELOG.md` is only the index; notes or a
+release section written into it, or a table row out of step with its file, is
+`X_DOC_CHANGELOG_SECTION_INVALID` (`bun run scripts/changelog-index.ts --write` repairs a section or
+a row). A release with nothing pending and no commit since the previous tag is **refused** under the
+same code, never published as an empty section.
 
 **The major window** ([`wiki/Stability.md`](wiki/Stability.md)): from v30, at most one major per 90
 days, counted between the dated `## X.0.0` headings. `--bump major` (or `--version X.0.0`) inside it
@@ -391,32 +389,23 @@ an id with no row, or a row naming another release is `X_DOC_WORKAROUND_UNTABLED
 
 **Branches and dist-tags.** `main` ships minors and patches under `latest`; `next` holds the breaks
 and is gated on push; `next-sync.yml` merges `main` into it weekly (a conflict or a workflow-file change
-opens one issue with the push command, closed by the next clean run). A superseded major
-from v30 keeps a **maintenance lane** for six calendar months from its successor's opening release
-(SECURITY.md): the branch `release/<major>.x` and the npm dist-tag `maint-<major>`, both derived from
-the dated headings in `docs/changelog/` (`maintWindows`, `scripts/lib/release-maint.ts`) — 30's runs
-2026-11-10 to 2027-05-10. `ci.yml` and `release-tag.yml` match exactly `release/[0-9]+.x`, and
-`scripts/release.ts` refuses any other `release/*` name (`X_RELEASE_BRANCH_NAME`).
+opens one issue with the push command, closed by the next clean run). Fixes, security fixes included,
+ship on the latest major only ([`SECURITY.md`](SECURITY.md)), so a superseded major keeps no branch
+and gets no patch: 32.2.3, 31.63.4 and 30.9.2 are the last of 32.x, 31.x and 30.x.
 
-| Step | Command | Who |
+**The release workflows never move `latest` to an older major**, on npm or on GitHub. No such release
+is planned; the guards stay for the one somebody cuts anyway:
+
+| Guard | What it holds | Proven by |
 |---|---|---|
-| see the lane a major is owed, and what is missing | `bun run scripts/release-maint.ts --major <N> --dry-run --json` — `.data.steps[]`, each `pending` or `done` | anyone |
-| cut it: `release/<N>.x` on origin at the commit of the last `v<N>.*` tag (`gh api …/git/refs`), then `npm dist-tag add <pkg>@<newest N.x on npm> maint-<N>` for every publishable workspace | `NPM_CONFIG_OTP=<code> bun run scripts/release-maint.ts --major <N> --json` — idempotent: a step already true is skipped, so a run stopped by an expired OTP is re-run (`X_MAINT_LANE_WRITE_FAILED`); a major with no open window is refused (`X_MAINT_LANE_REFUSED`) | a maintainer: `gh` with write access, npm with 2FA |
-| ship a security patch on it | on `release/<N>.x`, or a branch tracking it (`git switch -c chore/release-<v> origin/release/<N>.x`): `bun run scripts/release.ts --bump patch`, PR into `release/<N>.x` — on a line cut from a tag that carries `scripts/lib/release-lane.ts` (31 on), a minor, a major, or a tree at another major is refused there (`X_RELEASE_LANE_PATCH_ONLY`) | as any release |
-| close it once the window ends | `git push origin --delete release/<N>.x`; the dist-tag stays on the last N.x | a maintainer |
+| `scripts/dist-tag.ts`, in `release.yml`'s `check` job | the tag of every `npm publish`, read against npm's `latest`: `latest` for the current major, `maint-<major>` for an older one, `next` for a prerelease. No answer from the registry is no publish | `scripts/dist-tag.test.ts`, `scripts/release-workflow-shape.test.ts` |
+| `release-tag.yml`, before a tag exists | a version from `release/<major>.x` that is not a patch of that major, or that would not publish under `maint-<major>`, is refused. `workflow_run` runs `main`'s copy, so a line cut from an old tag meets it whatever scripts it carries | `scripts/release-tag-workflow-shape.test.ts` |
+| `release-tag.yml`, creating the Release | `--latest` is true for a release from `main` and false for any other | `scripts/release-tag-release-step.test.ts` |
+| `scripts/release.ts` | on `release/<major>.x` anything but a patch of that major (`X_RELEASE_LANE_PATCH_ONLY`), and a bump on any other `release/*` branch (`X_RELEASE_BRANCH_NAME`) | `scripts/release.test.ts` |
+| `scripts/registry-audit.ts` | a tree on an older major is audited against `maint-<major>`, so no fix line it prints moves `latest` back | `scripts/registry-audit-maint.test.ts` |
 
-A bump PR merged to `release/<major>.x` is released exactly as on `main` (`release-tag.yml` runs on
-both), and `release.yml` publishes it with `npm publish --tag` from `scripts/dist-tag.ts`: `latest`
-while that major is current, `maint-<major>` once its successor ships, `next` for a prerelease.
-`release-tag.yml` — main's copy, which every line meets — refuses to tag a version from
-`release/<N>.x` that is not an `N.Y.Z` patch or that `scripts/dist-tag.ts` would not put under
-`maint-<N>`, before the tag exists (`scripts/release-tag-workflow-shape.test.ts`): `release.yml`
-runs from the tag, and a line cut from an old tag carries that tag's scripts, so the guard lives
-where every line meets it. The publish is the same OIDC trusted-publisher run as any release, never
-a token. `bun run scripts/registry-audit.ts` audits `latest` and every `maint-*` tag; the daily
-checkup's maintenance-lane row (`scripts/lib/health-maint.ts`) is red while a window is open and its
-branch or dist-tag is absent (`X_MAINT_LANE_ABSENT`), and once it has closed with the branch still
-up (`X_MAINT_LANE_EXPIRED`).
+`ci.yml` and `release-tag.yml` start on `release/[0-9]+.x` because the second and third guards sit
+behind that trigger.
 
 0. **On a major only:** `wiki/Upgrading.md` already carries a `## <previous major>.x → <new major>`
    section, written when the first breaking change landed — releasing it is deleting `unreleased`
@@ -426,9 +415,9 @@ up (`X_MAINT_LANE_EXPIRED`).
    The counts are checked against that major's own file, `docs/changelog/<major>.0.0.md` —
    `bun run scripts/changelog-check.ts --json`.
 1. `bun run scripts/release.ts --bump patch|minor|major` — bumps every package in lockstep and
-   **promotes** `## [Unreleased]` to `docs/changelog/<version>.md`, headed `## X.Y.Z - <date>`, with its
-   row in the `CHANGELOG.md` index and a fresh empty `[Unreleased]`, and deletes the `.changes/`
-   fragments it promoted. Commit subjects since the
+   **promotes** `docs/changelog/unreleased.md` to `docs/changelog/<version>.md`, headed
+   `## X.Y.Z - <date>`, with its row in the `CHANGELOG.md` index, and resets `unreleased.md` to its
+   title. Commit subjects since the
    previous tag are appended **inside** that file under
    `### Commits`. Dry it first: `--bump patch --dry-run --json` computes the promotion, refuses on
    the same findings, names the three writes below, and writes nothing.
@@ -519,7 +508,7 @@ tooling, `bun.lock`, `.github/`, docs, the wiki and the tracked apps ship nothin
 |---|---|
 | `awaiting_tag` | the tree is stamped past the last tag: a release PR merged and `release-tag.yml` has not tagged it yet |
 | `nothing_ships` | no commit in the window changes a published file |
-| `major_needs_a_maintainer` | a `BREAKING —` line under `[Unreleased]`, or a `!:` subject: a major's `wiki/Upgrading.md` walkthrough is a maintainer's judgement |
+| `major_needs_a_maintainer` | a pending `BREAKING —` line, or a `!:` subject: a major's `wiki/Upgrading.md` walkthrough is a maintainer's judgement |
 | `settling` | the oldest shipping commit is younger than `--settle-hours` (default 24); `.data.dueAt` says when |
 
 Otherwise `.data.due` is `true`, which says shipping commits have waited and leaves the call to the judge, and the bump is still the prose rule (`BREAKING —` or `!:` major, `### Added` or a
@@ -538,7 +527,7 @@ Every field of `DueDecision` in `scripts/lib/release-due-rule.ts`, one row each:
 | `inert` | number | window commits that ship nothing |
 | `dueAt` | string | ISO-8601 UTC, when a settling window becomes due |
 | `command` | string | the one command to run next, e.g. `bun run scripts/release.ts --version <next>` |
-| `notes` | array | what `[Unreleased]` owes first — a Dependabot-only window: a `### Changed` line per bumped dependency |
+| `notes` | array | what `unreleased.md` owes first — a Dependabot-only window: a `### Changed` line per bumped dependency |
 | `breaking` | array | the verbatim `BREAKING —` lines and `!:` subjects that forced a major, empty on every other decision, and the list the maintainer issue pastes |
 | `headSha` | string | HEAD's SHA when the decision resolved, the anchor an ask body quotes |
 | `windowOpensOn` | string | `YYYY-MM-DD`, on a `major_needs_a_maintainer` decision made before the next major window opens ([Stability](wiki/Stability.md)); the maintainer's call waits for that date |
@@ -616,7 +605,7 @@ published is the signal; `bun run scripts/registry-audit.ts --json` names each g
 | `concurrency.cancel-in-progress: false` | an npm publish cannot be undone |
 | `release-tag.yml` on ci.yml's green push run of the release commit to `main` or a `release/<major>.x` branch (`release/[0-9]+.x`) | merging the release PR is the release, and only the release commit is tagged: a read-only `prepare` job, then a `cut` job with no checkout and no install — an annotated tag, a Release from the changelog section with `--verify-tag`, a dispatch of this workflow — held by `scripts/release-tag-workflow-shape.test.ts` |
 | `scripts/release.ts --check <version>` in the `check` job | the tag and the manifests must be the same version, and a major is inside its window — see below |
-| `npm publish --tag "$DIST_TAG"`, the tag from `scripts/dist-tag.ts` in the `check` job | a maintenance release of an older major never moves `latest`; held by `scripts/release-workflow-shape.test.ts` |
+| `npm publish --tag "$DIST_TAG"`, the tag from `scripts/dist-tag.ts` in the `check` job | a release of an older major never moves `latest`; held by `scripts/release-workflow-shape.test.ts` |
 | ci.yml's whole run `success` on the tagged commit | nothing reaches the registry unverified: the framework gate (`verify`, the merge of every `gate` part) AND every tracked app, scaffold, per-package coverage bar and container build of the same run. It read the `verify` job alone until 2026-10, so a tag with a red app gate published. The workflow used to re-run `verify` itself with no services: the 21.0.0 run executed 10 of 342 live tests |
 | a package already on npm at the version is skipped | a failed publish is resumable (`gh run rerun <run-id> --failed`) |
 

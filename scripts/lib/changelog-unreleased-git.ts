@@ -1,12 +1,14 @@
 // The reads behind `changelog-unreleased.ts`: the diff since `origin/main` (`changed-files.ts`),
-// CHANGELOG.md at that base and on disk, and the pull request's labels from `GITHUB_EVENT_PATH`.
+// the pending notes at that base and on disk, and the pull request's labels from `GITHUB_EVENT_PATH`.
 // A pull request in CI (`GITHUB_BASE_REF` set, as `contract-diff` reads it) is refused on a gap;
 // anywhere else the gap is reported and never blocks.
 
 import type { GitRunner } from './base-ref';
 import { textAt } from './base-ref';
 import { changedSinceBase } from './changed-files';
-import { CHANGELOG_PATH } from './changelog-format';
+import { UNRELEASED_PATH } from './changelog-format';
+import { parseChangelog } from './changelog-sections';
+import { loadChangelog } from './changelog-store';
 import { eventLabels, unreleasedGap } from './changelog-unreleased';
 import type { Finding } from './log';
 import { run } from './run';
@@ -40,16 +42,13 @@ export async function unreleasedCheck(
   runner: GitRunner = run,
 ): Promise<UnreleasedCheck> {
   const diff = await changedSinceBase(root, runner);
-  const baseIndex =
-    diff.base === undefined ? '' : ((await textAt(root, diff.base, CHANGELOG_PATH, runner)) ?? '');
-  const headIndex = await Bun.file(`${root}/${CHANGELOG_PATH}`)
-    .text()
-    .catch(() => '');
+  const base =
+    diff.base === undefined ? undefined : await textAt(root, diff.base, UNRELEASED_PATH, runner);
   const finding = unreleasedGap({
     changed: diff.base === undefined ? undefined : diff.changed,
     added: diff.added,
-    baseIndex,
-    headIndex,
+    base: parseChangelog(base ?? '', UNRELEASED_PATH),
+    head: await loadChangelog(root),
     labels: await runLabels(env),
   });
   return { finding, blocking: judgesPullRequest(env) };

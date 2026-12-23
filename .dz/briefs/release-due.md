@@ -17,7 +17,7 @@ the next page first. To file an issue for a maintainer, use the raw-task file yo
 
 Read everything merged since the last release (`git log <data.lastTag>..origin/main` — `lastTag`
 already carries its `v`), the diffs of
-`data.shipping` and `## [Unreleased]`, then ask: does someone using the published packages get
+`data.shipping` and `docs/changelog/unreleased.md`, then ask: does someone using the published packages get
 something real from a release now?
 
 - Usually yes: a fix they can hit, a feature they can use, a dependency change that reaches what
@@ -71,31 +71,18 @@ maintainer carrying `data.nextLane.prTitle` and `data.nextLane.steps`, unless an
 request already says so. On every other `data.nextLane.reason` do nothing; `no_next` also files one
 raw task saying the lane has no `next` branch. `cannot_tell` is never read as green.
 
-## A superseded major's lane: every run, release or not
-
-```bash
-bun run scripts/release-maint.ts --check --json
-```
-
-Each major superseded in the last six months keeps `release/<N>.x` and npm's `maint-<N>`
-(`SECURITY.md`). No workflow cuts one: npm's publishing identity moves no dist-tag, so a person with
-npm 2FA does. After 33.0.0 nobody was told. On `X_MAINT_LANE_ABSENT` or `X_MAINT_LANE_EXPIRED` file one
-raw task for a maintainer, titled `Maintenance lane: <N>.x`, carrying the findings and
-`docs/ops/maintainer-runbooks/superseded-major-lane.md`, unless an open issue already says so. Any
-other code is an unread answer: report it, file nothing.
-
 ## Cut the release, when one is needed
 
 1. Bump PR already open? `curl` the open pulls (`/pulls?state=open&per_page=100`; 100 rows back is a
    full page, so read `&page=2` before saying none) and look for the title
    `chore: release <next>` or `release: <next>`, `<next>` being `data.next`. One open is that release in
    flight: change nothing, and say so.
-2. Write the notes under `## [Unreleased]` in `CHANGELOG.md`, replacing `Nothing yet.`: `### Highlights`
+2. Write the notes in `docs/changelog/unreleased.md`, under its title: `### Highlights`
    first (at most five plain bullets a user cares about), then `### Added`, `### Changed` or `### Fixed`
    over what `data.shipping` lists. A Dependabot-only window names each bumped runtime dependency and
-   its new range under `### Changed`. `CHANGELOG.md` is the one file the bump accepts already edited.
-3. Run `data.command` with `--dry-run` first. A refusal you cannot fix from its `fix:` line: put
-   `Nothing yet.` back so the tree is unchanged, report it, stop. Then run `data.command`
+   its new range under `### Changed`. It is the one file the bump accepts already edited.
+3. Run `data.command` with `--dry-run` first. A refusal you cannot fix from its `fix:` line: take
+   your notes out again so the tree is unchanged, report it, stop. Then run `data.command`
    (`bun run scripts/release.ts --version <next>`), `bun run scripts/release.ts --check <next>` and
    `bun run scripts/changelog-check.ts --json`. Anything still red after the bump goes in `PR.md`:
    CI holds that pull request, and nobody hand-edits a stamped file.

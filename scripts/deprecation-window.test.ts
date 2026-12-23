@@ -92,7 +92,7 @@ async function released(version: string, index: string, extra: Record<string, st
   };
   await run(['init', '--quiet', '-b', 'main']);
   await write({
-    'CHANGELOG.md': '# Changelog\n\n## [Unreleased]\n\nNothing yet.\n',
+    'docs/changelog/unreleased.md': '# Unreleased\n',
     [`docs/changelog/${version}.md`]: `## ${version} - 2026-11-10\n\n- x\n`,
     'packages/core/src/index.ts': index,
     ...extra,
@@ -135,12 +135,12 @@ describe('unit · deprecation-window · against a release tag', () => {
     expect(await deprecationWindowFindings(dir, options)).toEqual([]);
   });
 
-  test('an advisory recorded under [Unreleased] excuses a removal', async () => {
+  test('an advisory recorded with the pending notes excuses a removal', async () => {
     const { dir, write } = await released('31.0.0', 'export const a = 1;\n');
     await write({
       'packages/core/src/index.ts': 'export const b = 2;\n',
-      'CHANGELOG.md':
-        '# Changelog\n\n## [Unreleased]\n\n> **Security exception:** `CVE-2026-1234` — why\n',
+      'docs/changelog/unreleased.md':
+        '# Unreleased\n\n> **Security exception:** `CVE-2026-1234` — why\n',
     });
     expect(await deprecationWindowFindings(dir, options)).toEqual([]);
   });

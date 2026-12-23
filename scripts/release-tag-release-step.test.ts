@@ -1,6 +1,5 @@
 // What release-tag.yml's `cut` job tells GitHub, RUN and not grepped: which Release is marked
-// latest, and that a new major asks for the previous one's maintenance lane. `gh` is a stub on PATH
-// that prints its arguments, so the step's own shell decides.
+// latest. `gh` is a stub on PATH that prints its arguments, so the step's own shell decides.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun has no mkdtemp, chmod or recursive remove.
@@ -67,32 +66,6 @@ describe.skipIf(process.platform === 'win32')(
       expect(out).toContain('<--latest=false>');
       expect(out).toContain('--title v32.2.2 --latest=false --notes-file notes.md');
       expect(code).toBe(1);
-    });
-  },
-);
-
-describe.skipIf(process.platform === 'win32')(
-  'unit · release-tag.yml, the lane it asks for',
-  () => {
-    const ask = step("ask for the superseded major's maintenance lane");
-
-    test('only the first release of a major asks', () => {
-      expect(ask.if).toBe(
-        "steps.tag.outputs.created == 'true' && endsWith(needs.prepare.outputs.version, '.0.0')",
-      );
-    });
-
-    test('the issue names the previous major and the command that cuts its lane', () => {
-      const { code, out } = run(ask, { VERSION: '34.0.0', ...ask.env });
-      expect(out).toContain('<Maintenance lane: 33.x>');
-      expect(out).toContain('scripts/release-maint.ts --json --major 33');
-      expect(code).toBe(0);
-    });
-
-    test('an issue GitHub refuses leaves the release green and says what to run', () => {
-      const { code, out } = run(ask, { VERSION: '34.0.0', ...ask.env, GH_EXIT: '1' });
-      expect(out).toContain('::warning::no lane issue was filed for 33.x');
-      expect(code).toBe(0);
     });
   },
 );

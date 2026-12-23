@@ -5,7 +5,6 @@
 
 import { timingSafeEqual } from '../../packages/core/src/timing-safe-equal';
 import type { AlarmIssue, AuditDoc, CiDoc, DependabotPr, RunRow } from './health-narrow';
-import type { Finding } from './log';
 
 /** The three ways a row can answer. `unverdicted` is a re-run, never a filing. */
 export type Verdict = 'healthy' | 'unhealthy' | 'unverdicted';
@@ -26,7 +25,6 @@ export const ROW_IDS = [
   'bench',
   'compat',
   'next-sync',
-  'maint-lane',
   'registry-trust',
   'private-names-secret',
   'docs-site-origin',
@@ -62,8 +60,6 @@ export interface RowVerdict {
   readonly fix?: string;
   /** The stale `dz/*` branches the `stale-branches` row lists; deleting them is an operator's act, never the row's. */
   readonly branches?: readonly StaleBranch[];
-  /** The maint-lane row's own coded findings, one per window its lane breaks. */
-  readonly findings?: readonly Finding[];
 }
 
 /** One `dz/*` branch with no open pull request: merged, closed, or idle past the bound. */

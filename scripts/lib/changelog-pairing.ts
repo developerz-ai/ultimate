@@ -3,7 +3,7 @@
 // number a walkthrough cites is a row it has. The count rule proves both sides hold as many; only a
 // key proves line 57 and row 57 are the same change.
 
-import { BREAKING_ENTRY, UPGRADING_PATH } from './changelog-format';
+import { BREAKING_ENTRY, UNRELEASED_PATH, UPGRADING_PATH } from './changelog-format';
 import type { Changelog } from './changelog-sections';
 import type { Finding } from './log';
 import { siteAt } from './site-at';
@@ -26,7 +26,7 @@ const LISTED = 8;
 export const FIRST_PAIRED_MAJOR = 23;
 
 export interface BreakingLine {
-  /** The file the line is in: `CHANGELOG.md` for [Unreleased], else `docs/changelog/X.Y.Z.md`. */
+  /** The file the line is in: `docs/changelog/unreleased.md` or `docs/changelog/X.Y.Z.md`. */
   readonly file: string;
   readonly line: number;
   readonly key: number | undefined;
@@ -168,14 +168,14 @@ const listed = (items: readonly (number | string)[]): string =>
 function pairSection(walk: Walkthrough, lines: readonly BreakingLine[]): readonly PairingGap[] {
   const gaps: PairingGap[] = [];
   const first = lines[0];
-  const at = `${first?.file ?? 'CHANGELOG.md'}:${String(first?.line ?? 1)}`;
-  const name = walk.section === 'unreleased' ? '[Unreleased]' : walk.section;
+  const at = `${first?.file ?? UNRELEASED_PATH}:${String(first?.line ?? 1)}`;
+  const name = walk.section === 'unreleased' ? UNRELEASED_PATH : walk.section;
   const unkeyedLines = lines.filter((one) => one.key === undefined);
   const unkeyed = unkeyedLines.map((one) => one.line);
   if (unkeyed.length > 0) {
     gaps.push({
       kind: 'unpaired',
-      at: `${unkeyedLines[0]?.file ?? 'CHANGELOG.md'}:${String(unkeyed[0])}`,
+      at: `${unkeyedLines[0]?.file ?? UNRELEASED_PATH}:${String(unkeyed[0])}`,
       detail: `${String(unkeyed.length)} BREAKING line(s) in ${name} name no Upgrading entry — no "(#N)" after the dash, at line ${listed(unkeyed)}`,
     });
   }
@@ -242,7 +242,7 @@ export interface PairedSection {
   readonly lines: readonly BreakingLine[];
 }
 
-/** The major one past the newest released `## X.Y.Z` heading: the major [Unreleased] is building. */
+/** The major one past the newest released `## X.Y.Z` heading: the major the pending notes build. */
 function inFlightMajor(sections: ReadonlyMap<string, readonly BreakingLine[]>): number | undefined {
   const majors = [...sections.keys()]
     .map((version) => /^(\d+)\.\d+\.\d+$/.exec(version)?.[1])
@@ -252,7 +252,7 @@ function inFlightMajor(sections: ReadonlyMap<string, readonly BreakingLine[]>): 
 
 /**
  * Every walkthrough with the section it migrates. The in-flight major's walkthrough is headed with
- * the version it WILL be (`29.x → 30.0.0`) while its lines still sit under [Unreleased]; read by
+ * the version it WILL be (`29.x → 30.0.0`) while its lines are still pending; read by
  * its heading alone it paired with nothing, so drift there surfaced only at the release commit.
  * A released section of that version wins, and only the major right after the newest released
  * one is in flight: a walkthrough two majors ahead is a typo, not a plan.

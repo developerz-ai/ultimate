@@ -37,9 +37,9 @@ and the walkthrough lives there.
 
 ## The changelog is the record; the wiki section is the walkthrough
 
-The changelog is `[Unreleased]` in the `CHANGELOG.md` index — each pending change a `.changes/*.md`
-fragment folded into it — and one `docs/changelog/<version>.md` per release
-(`scripts/lib/changelog-store.ts`), so "`CHANGELOG.md`" below means the release's file.
+The changelog is `docs/changelog/unreleased.md`, where a pending change's note waits, and one
+`docs/changelog/<version>.md` per release (`scripts/lib/changelog-store.ts`); `CHANGELOG.md` is the
+index. "`CHANGELOG.md`" below means the release's file.
 
 Link across, never duplicate. A table copied into both disagrees with itself by the next patch.
 
@@ -49,7 +49,7 @@ Link across, never duplicate. A table copied into both disagrees with itself by 
 | why the change was necessary, at length, with the measurement behind it | the one diff a reader pastes |
 | the issue number | where in an app the affected spelling hides, and what finds it |
 
-6.0.0's 43-name table is the standing temptation: it lives under `[Unreleased]` in `CHANGELOG.md`
+6.0.0's 43-name table is the standing temptation: it lives in the release's file
 and the wiki section links to it by anchor. Copying it would give a reader two lists to reconcile
 the first time one gains a row.
 
@@ -97,7 +97,7 @@ Re-derive the counts, never increment them:
 
 ```sh
 grep -cE '^(- \*\*|### )BREAKING —' docs/changelog/<major>.0.0.md   # one major
-cat docs/changelog/*.md | grep -cE '^(- \*\*|### )BREAKING —'  # every retained release
+cat docs/changelog/[0-9]*.md | grep -cE '^(- \*\*|### )BREAKING —'  # every retained release
 ```
 
 An **entry** is a line marked `BREAKING —`, which is what makes the number reproducible. It is not
@@ -121,10 +121,9 @@ by the 2026-11-09 ruling, so v31 itself is never refused). Until the window open
 is the major. A removal ships its `@deprecated` alias on `main` for at least one minor first
 (`scripts/deprecation-window.ts`, `X_RELEASE_UNDEPRECATED_REMOVAL`). The only exception is a
 security fix that cannot be non-breaking: `bun run scripts/release.ts --bump major --security
-GHSA-xxxx-xxxx-xxxx`, which records the advisory under the section heading. At a major, cut
-`release/<major>.x` from the release commit by hand (a convention; no script does it): the previous major's security patches merge there,
-and merging their bump PR is that release, published under `maint-<major>`
-(`scripts/dist-tag.ts`).
+GHSA-xxxx-xxxx-xxxx`, which records the advisory under the section heading. The
+previous major gets no fix from the day its successor ships ([`SECURITY.md`](../../SECURITY.md)):
+there is no branch to cut for it and no dist-tag to move.
 
 Every release section from 30.0.0 opens with `### Highlights`, at most five plain bullets: the
 GitHub Release body is those, the Upgrading anchor and a link to the full section

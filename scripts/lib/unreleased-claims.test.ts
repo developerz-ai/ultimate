@@ -5,13 +5,9 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './run';
 import { UNRELEASED_CLAIM_PINS } from './unreleased-claim-pins';
 import { claimGaps, datedVersions, treeClaims, unreleasedClaims } from './unreleased-claims';
 
-const CHANGELOG = [
-  '## [Unreleased]',
-  '',
-  '## 21.0.0 - 2026-09-23',
-  '',
-  '## 20.2.1 - 2026-09-19',
-].join('\n');
+const CHANGELOG = ['# Unreleased', '', '## 21.0.0 - 2026-09-23', '', '## 20.2.1 - 2026-09-19'].join(
+  '\n',
+);
 const DATED = datedVersions(parseChangelog(CHANGELOG));
 
 describe('unit · "unreleased" beside a version CHANGELOG.md has dated', () => {
@@ -32,6 +28,7 @@ describe('unit · "unreleased" beside a version CHANGELOG.md has dated', () => {
   test('the [Unreleased] heading name, an undated version and a far version are not claims', () => {
     const text = [
       'it lives under `[Unreleased]` in CHANGELOG.md, beside 21.0.0',
+      '`docs/changelog/unreleased.md`, beside 21.0.0',
       '22.0.0 (unreleased) is the next major',
       `21.0.0 ${'x'.repeat(60)} unreleased`,
     ].join('\n');

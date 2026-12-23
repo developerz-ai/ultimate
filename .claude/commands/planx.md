@@ -107,7 +107,7 @@ Execution follows [`feature.md` § Work as a hive mind](feature.md#work-as-a-hiv
 
 - **Coordinator + ≤ 4 workers per sweep.** Coordinator owns git, the gate, the PR, the reviews and the merge; it does not code.
 - **The file set is the lock.** The sweep table names each agent's **exclusive paths**; no path in two agents' sets. Two agents that must edit one file are one agent.
-- **Shared files are coordinator-only:** `CHANGELOG.md` + `wiki/Upgrading.md` (they move together: `bun run changelog-check`), `wiki/Error-Codes*.md` + `packages/http/src/error-map.ts` (`bun run new-error-code` writes both), `framework.manifest.json` (`bun run manifest`, once), `bun.lock`, `status.yml`.
+- **Shared files are coordinator-only:** `docs/changelog/unreleased.md` + `wiki/Upgrading.md` (they move together: `bun run changelog-check`), `wiki/Error-Codes*.md` + `packages/http/src/error-map.ts` (`bun run new-error-code` writes both), `framework.manifest.json` (`bun run manifest`, once), `bun.lock`, `status.yml`.
 - **Workers are long-lived.** A sweep with more slices than 4 re-tasks a finished worker via `SendMessage` (keeps context + lock); never a fifth spawn.
 - **Workers never spawn, never git**, run checks narrowed to their own files; the coordinator runs `bun run verify` once per sweep.
 

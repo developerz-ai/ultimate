@@ -1,8 +1,8 @@
-// Two CHANGELOG.md rules from wiki/Stability.md: every release section from 30.0.0 opens with a
+// Two changelog rules from wiki/Stability.md: every release section from 30.0.0 opens with a
 // `### Highlights` of at most five bullets (the Release body), and once the major that opens the
 // window has shipped a `BREAKING —` entry may not reach `main` while it is closed — it waits on `next`.
 
-import { CHANGELOG_PATH } from './changelog-format';
+import { UNRELEASED_PATH } from './changelog-format';
 import { type Changelog, UNRELEASED } from './changelog-sections';
 import type { Finding } from './log';
 import { nextMajorWindow, recordedException } from './major-window';
@@ -70,10 +70,10 @@ export function targetBranch(
 
 /**
  * Once the window's opening major (`WINDOW_OPENS_AT_MAJOR`) ships, `main` ships minors and
- * patches only while the window is closed: a `BREAKING —` entry under [Unreleased] there is a
+ * patches only while the window is closed: a pending `BREAKING —` entry there is a
  * break that skipped `next`. Once the window opens, `next`
- * merging into `main` IS the major, so the rule lets it through; an advisory recorded under
- * [Unreleased] is the security exception. No target (a local run) reads nothing.
+ * merging into `main` IS the major, so the rule lets it through; an advisory recorded
+ * with the pending notes is the security exception. No target (a local run) reads nothing.
  */
 export function breakingOnMainFindings(input: {
   readonly changelog: Changelog;
@@ -90,9 +90,9 @@ export function breakingOnMainFindings(input: {
   return [
     {
       code: 'X_BREAKING_ON_MAIN',
-      cause: `[Unreleased] holds ${count} \`BREAKING —\` ${count === 1 ? 'entry' : 'entries'} on a change to main, and the next major window opens on ${window.opensOn}: until then main ships minors and patches only (wiki/Stability.md)`,
+      cause: `${UNRELEASED_PATH} holds ${count} \`BREAKING —\` ${count === 1 ? 'entry' : 'entries'} on a change to main, and the next major window opens on ${window.opensOn}: until then main ships minors and patches only (wiki/Stability.md)`,
       fix: 'git rebase --onto next main   # then retarget the pull request to next: gh pr edit --base next',
-      at: `${CHANGELOG_PATH}:${unreleased?.line ?? 1}`,
+      at: `${UNRELEASED_PATH}:${unreleased?.line ?? 1}`,
     },
   ];
 }

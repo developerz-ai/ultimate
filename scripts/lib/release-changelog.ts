@@ -1,16 +1,14 @@
-// `[Unreleased]` promoted to the version being released — its own `docs/changelog/X.Y.Z.md`, a
-// row in the CHANGELOG.md index, a fresh `[Unreleased]` — and the date it is stamped with. The
+// The pending notes promoted to the version being released — its own `docs/changelog/X.Y.Z.md` and
+// a row in the CHANGELOG.md index — and the date it is stamped with. The
 // changelog half of `scripts/release.ts`, split out so that script stays under the size ceiling.
 
-import { isUnreleasedPlaceholder, UNRELEASED_PLACEHOLDER } from './changelog-format';
+import { CHANGELOG_PATH, UNRELEASED_PATH } from './changelog-format';
 import { withReleaseTable } from './changelog-index';
-import { type Changelog, parseChangelog } from './changelog-sections';
+import { EMPTY_UNRELEASED, pendingBody } from './changelog-pending';
+import { type Changelog, parseChangelog, UNRELEASED } from './changelog-sections';
 import { type ChangelogFile, versionFile } from './changelog-store';
 import type { Finding } from './log';
 import { withSecurityException } from './major-window';
-
-export const UNRELEASED_HEADING = '## [Unreleased]';
-export { UNRELEASED_PLACEHOLDER } from './changelog-format';
 
 /**
  * The commit subjects go INSIDE the promoted section, under a heading no hand-written section uses.
@@ -24,9 +22,9 @@ export const commitBlock = (subjects: readonly string[]): readonly string[] =>
     : ['### Commits', '', ...subjects.map((subject) => `- ${subject}`), ''];
 
 /**
- * PROMOTE, never append. `[Unreleased]` IS the release notes — hand-written as each change lands,
- * migration and all — so a release renames that heading to the version and opens a fresh empty
- * `[Unreleased]` above it.
+ * PROMOTE, never append. `docs/changelog/unreleased.md` IS the release notes — hand-written as each
+ * change lands, migration and all — so its notes become the version's own file, `CHANGELOG.md` gains
+ * the row, and the caller resets it to its title.
  *
  * What appending produced is commit 8fe7c56d — `git show 8fe7c56d:CHANGELOG.md`, this script's own
  * output for `release: 6.0.0`: seven `BREAKING —` entries still under `## [Unreleased]`, a
@@ -37,16 +35,12 @@ export const commitBlock = (subjects: readonly string[]): readonly string[] =>
  * `git show v6.0.0:CHANGELOG.md` does NOT show this: the tag points at 93443aeb, a human repairing
  * 8fe7c56d by hand. Read the tag and the bug is invisible; read 8fe7c56d and it is the whole diff.
  *
- * Promotion cannot produce either shape ON ITS OWN: one heading is renamed rather than duplicated.
- * It can still be ASKED for a version the page already holds — `--version 6.0.0` re-run after a
- * botched release, or run against 93443aeb, where a human had already written that section by hand
- * — and renaming `[Unreleased]` to a heading that exists puts a second one directly above it. That
- * is refused, not written: `checkChangelog` would red on the result, and it would red after 47
- * manifests, the chart and CHANGELOG.md had already moved.
+ * Promotion cannot produce either shape ON ITS OWN, but it can be ASKED for a version that already
+ * has its file — `--version 6.0.0` re-run after a botched release. That is refused, not written:
+ * `checkChangelog` would red on the result after 47 manifests and the chart had already moved.
  *
- * Since 31.3.0 the promoted section is its own file, `docs/changelog/X.Y.Z.md`, and the index gains
- * its row in the same write; `--security` records its advisory in that file. The `changelog` it
- * returns is the after-state every later step reads (the Stability page's next-window line).
+ * `--security` records its advisory in the new file. The `changelog` returned is the after-state
+ * every later step reads (the Stability page's next-window line).
  */
 export function promoteUnreleased(input: {
   readonly index: string;
@@ -66,48 +60,36 @@ export function promoteUnreleased(input: {
       findings: [
         {
           code: 'X_DOC_CHANGELOG_SECTION_INVALID',
-          cause: `${held.file}:${held.line} already holds \`## ${held.heading}\`, so promoting [Unreleased] to ${input.version} would write a second section for one version`,
+          cause: `${held.file}:${held.line} already holds \`## ${held.heading}\`, so promoting ${UNRELEASED_PATH} to ${input.version} would write a second section for one version`,
           fix: `bun run scripts/release.ts --bump patch --dry-run --json   # a version docs/changelog/ does not hold yet; or delete ${held.file} if that release never shipped`,
           at: `${held.file}:${held.line}`,
         },
       ],
     };
   }
-  const lines = input.index.split('\n');
-  const at = lines.findIndex((line) => /^## \[Unreleased\]/i.test(line));
-  if (at === -1) {
+  if (input.index.trim() === '') {
     return {
       findings: [
         {
-          code: 'X_RELEASE_UNRELEASED_MISSING',
-          cause: 'CHANGELOG.md has no `## [Unreleased]` heading, so there is nothing to promote',
-          fix: "grep -n '^## ' CHANGELOG.md   # add `## [Unreleased]` above the first, the newest version, under the preamble",
-          at: 'CHANGELOG.md',
+          code: 'X_DOC_CHANGELOG_SECTION_INVALID',
+          cause: `${CHANGELOG_PATH} is missing or empty, so ${input.version} has no index to add its row to`,
+          fix: 'git checkout HEAD -- CHANGELOG.md',
+          at: CHANGELOG_PATH,
         },
       ],
     };
   }
-  let end = lines.length;
-  for (let index = at + 1; index < lines.length; index += 1) {
-    if ((lines[index] ?? '').startsWith('## ')) {
-      end = index;
-      break;
-    }
-  }
-  const body = lines
-    .slice(at + 1, end)
-    .filter((line) => !isUnreleasedPlaceholder(line))
-    .join('\n')
-    .trim();
+  const pending = input.changelog.find((section) => section.version === UNRELEASED);
+  const body = pendingBody(pending?.lines ?? []);
   const commits = commitBlock(input.subjects);
   if (body.length === 0 && commits.length === 0) {
     return {
       findings: [
         {
           code: 'X_DOC_CHANGELOG_SECTION_INVALID',
-          cause: `[Unreleased] is empty and no commit landed since the previous tag, so ${input.version} would ship a section that says nothing`,
-          fix: "grep -n '^## \\[Unreleased\\]' CHANGELOG.md   # write the release notes under that heading, then run this again",
-          at: 'CHANGELOG.md',
+          cause: `${UNRELEASED_PATH} is empty and no commit landed since the previous tag, so ${input.version} would ship a section that says nothing`,
+          fix: `git log --oneline -20   # write the release notes in ${UNRELEASED_PATH}, then run this again`,
+          at: UNRELEASED_PATH,
         },
       ],
     };
@@ -117,21 +99,13 @@ export function promoteUnreleased(input: {
   section.push(...commits);
   const path = versionFile(input.version);
   const text = `${withSecurityException(section.join('\n'), input.version, input.security).trimEnd()}\n`;
-  const reset = [
-    ...lines.slice(0, at),
-    UNRELEASED_HEADING,
-    '',
-    UNRELEASED_PLACEHOLDER,
-    '',
-    ...lines.slice(end),
-  ].join('\n');
-  // The after-state: the fresh [Unreleased], the new release, then every release before it.
+  // The after-state: nothing pending, the new release, then every release before it.
   const changelog = [
-    ...parseChangelog(reset).filter((one) => !one.released),
+    ...parseChangelog(EMPTY_UNRELEASED, UNRELEASED_PATH),
     ...parseChangelog(text, path),
     ...input.changelog.filter((one) => one.released),
   ];
-  return { index: withReleaseTable(reset, changelog), file: { path, text }, changelog };
+  return { index: withReleaseTable(input.index, changelog), file: { path, text }, changelog };
 }
 
 /**

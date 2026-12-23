@@ -61,8 +61,8 @@ carries the evidence:
 | a dependency or Bun bump | the release notes read, `bun run verify` green |
 | docs | the command that contradicted the old claim, and its output |
 
-`bun run verify` green before the PR opens. A user-visible change gets a line under
-`## [Unreleased]` in `CHANGELOG.md`.
+`bun run verify` green before the PR opens. A user-visible change gets a line in
+`docs/changelog/unreleased.md`.
 
 **Never bump the version here** — `release-due` decides that, and merging its bump is the release.
 **Never ship a breaking change from this checkup**: an improvement nobody asked for is not worth a

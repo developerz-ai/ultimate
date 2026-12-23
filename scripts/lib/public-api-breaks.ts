@@ -87,7 +87,7 @@ function breakingEntries(lines: readonly string[]): readonly string[] {
 const escapeName = (name: string): string => name.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
 
 /**
- * Whether a `BREAKING —` entry names `name` (as a whole word), under [Unreleased] or in the
+ * Whether a `BREAKING —` entry names `name` (as a whole word), among the pending notes or in the
  * current version's own section — the two places a break on its way to a release is declared.
  */
 export function declaredBreak(changelog: Changelog, version: string, name: string): boolean {

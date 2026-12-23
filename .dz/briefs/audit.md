@@ -36,7 +36,7 @@ through `SECURITY.md`'s private channel and is the owner's to decide, never a pu
 ## Fix: at most three PRs
 
 Highest grade first. One PR per finding: the failing-first test (red on `main`, green with the
-fix), then the fix, `bun run verify` green, a `CHANGELOG.md` `[Unreleased]` line under `### Fixed`.
+fix), then the fix, `bun run verify` green, a `docs/changelog/unreleased.md` line under `### Fixed`.
 A review thread that disagrees: `docs/ops/maintainer-runbooks/review-bot-disagrees.md`.
 
 Findings past the third: one issue each, titled `audit <YYYY-MM>: <finding>`, with the `file:line`

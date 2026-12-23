@@ -83,7 +83,7 @@ export const recordedException = (changelog: Changelog, version: string): string
 
 /**
  * The owner's early release rulings (wiki/Stability.md), one major each: a ruling excuses its own
- * version alone, and only while its line stands in that version's section (or `[Unreleased]`
+ * version alone, and only while its line stands in that version's section (or the pending notes
  * before the bump), so the record ships with the release it excused.
  */
 const OWNER_RELEASE_RULINGS: ReadonlyMap<string, string> = new Map([

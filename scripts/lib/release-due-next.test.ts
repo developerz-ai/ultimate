@@ -19,7 +19,7 @@ const CHANGELOG = parseChangelog(
   [
     '# Changelog',
     '',
-    '## [Unreleased]',
+    '# Unreleased',
     '',
     '## 31.30.0 - 2026-11-15',
     '',

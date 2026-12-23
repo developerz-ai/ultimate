@@ -1,5 +1,5 @@
 // The decision `scripts/release-due.ts` reports: given the commits since the last tag, the
-// changelog's [Unreleased] and the clock, is a release due, of what kind, and if not, why not.
+// changelog's pending notes and the clock, is a release due, of what kind, and if not, why not.
 // Pure — git, the manifests and the clock are the caller's — so every branch is a fixture.
 
 import type { Bump } from '../release';
@@ -81,7 +81,7 @@ export interface DueInput {
   /** The version the publishable manifests are stamped at. */
   readonly stamped: string;
   readonly commits: readonly WindowCommit[];
-  /** `## [Unreleased]`'s body, placeholder removed. */
+  /** The pending notes: the body of `docs/changelog/unreleased.md`. */
   readonly unreleased: string;
   readonly nowMs: number;
   readonly settleHours: number;
@@ -126,7 +126,7 @@ export interface DueDecision {
   readonly command?: string;
   /** What the releaser owes the changelog before running `command`. */
   readonly notes: readonly string[];
-  /** Verbatim entries that triggered a major decision: `BREAKING —` lines from [Unreleased] and
+  /** Verbatim entries that triggered a major decision: pending `BREAKING —` lines and
    * `!:` shipping-commit subjects. Empty on every non-major decision. The release-due bot reads
    * this list instead of re-extracting the entries from `detail` prose on every firing. */
   readonly breaking: readonly string[];
@@ -155,8 +155,8 @@ export function bumpOf(unreleased: string, shipping: readonly ShippingCommit[]):
   return 'patch';
 }
 
-/** The verbatim entries that triggered a major decision: `BREAKING —` lines from
- * [Unreleased], then `!:` shipping-commit subjects. Empty on every non-major decision, so callers
+/** The verbatim entries that triggered a major decision: `BREAKING —` lines from the pending
+ * notes, then `!:` shipping-commit subjects. Empty on every non-major decision, so callers
  * (the release-due bot) can read it directly instead of re-extracting from `detail` prose. */
 function breakingEntries(
   unreleased: string,
@@ -172,16 +172,16 @@ function breakingEntries(
 const isDependabotOnly = (shipping: readonly ShippingCommit[]): boolean =>
   shipping.length > 0 && shipping.every((commit) => commit.author === DEPENDABOT);
 
-/** What [Unreleased] owes before the bump, since `release.ts` promotes it verbatim. */
+/** What the pending notes owe before the bump, since `release.ts` promotes them verbatim. */
 function changelogNotes(unreleased: string, shipping: readonly ShippingCommit[]): string[] {
   if (unreleased !== '') return [];
   if (isDependabotOnly(shipping)) {
     return [
-      'Dependabot-only window: [Unreleased] in CHANGELOG.md says nothing. Before bumping, add a `### Changed` entry under `## [Unreleased]` naming each bumped dependency and the version it moved to.',
+      'Dependabot-only window: docs/changelog/unreleased.md says nothing. Before bumping, add a `### Changed` entry there naming each bumped dependency and the version it moved to.',
     ];
   }
   return [
-    '[Unreleased] in CHANGELOG.md is empty, so the release notes would be the commit subjects alone. Write them under `## [Unreleased]` before bumping.',
+    'docs/changelog/unreleased.md is empty, so the release notes would be the commit subjects alone. Write them there before bumping.',
   ];
 }
 
@@ -269,7 +269,7 @@ export function releaseDue(input: DueInput): DueDecision {
       due: false,
       reason: 'major_needs_a_maintainer',
       ...(closed ? { windowOpensOn: opensOn } : {}),
-      detail: `a breaking change is pending (a \`BREAKING —\` line under [Unreleased], or a \`!:\` subject): ${next} needs a maintainer to judge its wiki/Upgrading.md walkthrough${windowNote}${majorNote}`,
+      detail: `a breaking change is pending (a \`BREAKING —\` line in docs/changelog/unreleased.md, or a \`!:\` subject): ${next} needs a maintainer to judge its wiki/Upgrading.md walkthrough${windowNote}${majorNote}`,
       command: `bun run scripts/release.ts --version ${next} --dry-run --json`,
     };
   }

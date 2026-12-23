@@ -18,8 +18,7 @@ import { posixRelative } from './posix-path';
 import { readStampPages, readStamps, rewriteStamps, STAMP_PAGE } from './version-stamp-scan';
 import { listWorkspaces, publishFloorFindings } from './workspaces';
 
-/** `fragments` is a performed write only: the promoted notes the release removed with `git rm`. */
-export type ReleaseWriteKind = 'manifest' | 'lockfile' | 'stamps' | 'fragments';
+export type ReleaseWriteKind = 'manifest' | 'lockfile' | 'stamps';
 
 /**
  * One row per write: the file, the command that performs it ALONE, and the code a tree that still

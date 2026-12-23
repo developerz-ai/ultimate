@@ -16,19 +16,15 @@ import { repoRoot } from './lib/run';
 
 const SCRIPT = 'changelog-index';
 
-/**
- * What `--write` writes: the released sections moved out, the table rebuilt — from CHANGELOG.md as
- * written, never from its folded reading, or every pending `.changes/` note would be copied into
- * the file and then read twice.
- */
+/** What `--write` writes: the released sections moved out, the table rebuilt. */
 export function rewrittenIndex(read: ChangelogRead): {
   readonly index: string;
   readonly moved: readonly ChangelogFile[];
   readonly findings: readonly Finding[];
 } {
-  const move = moveReleasedSections(read.raw, read.files);
+  const move = moveReleasedSections(read.index, read.files);
   const files = [...read.files, ...move.moved];
-  const index = withReleaseTable(move.index, assembleChangelog(move.index, files));
+  const index = withReleaseTable(move.index, assembleChangelog('', files));
   return { index, moved: move.moved, findings: [...move.findings, ...indexFindings(index, files)] };
 }
 
@@ -40,14 +36,14 @@ if (import.meta.main) {
     const { index, moved, findings } = rewrittenIndex(read);
     // Release files first: an index row never links a file that is not there yet.
     for (const file of moved) await Bun.write(`${root}/${file.path}`, file.text);
-    if (index !== read.raw) await Bun.write(`${root}/${CHANGELOG_PATH}`, index);
+    if (index !== read.index) await Bun.write(`${root}/${CHANGELOG_PATH}`, index);
     report(
       {
         ok: findings.length === 0,
         script: SCRIPT,
-        summary: `${moved.length} section(s) moved to docs/changelog/, ${CHANGELOG_PATH} ${index === read.raw ? 'unchanged' : 'rewritten'}`,
+        summary: `${moved.length} section(s) moved to docs/changelog/, ${CHANGELOG_PATH} ${index === read.index ? 'unchanged' : 'rewritten'}`,
         findings,
-        data: { moved: moved.map((file) => file.path), indexWritten: index !== read.raw },
+        data: { moved: moved.map((file) => file.path), indexWritten: index !== read.index },
       },
       args.json,
     );

@@ -14,9 +14,9 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { CHART_FILE, setChartVersions } from './chart-version';
 import { rewriteMainCells } from './doc-unreleased';
 import { flagBool, flagString, parseScriptArgs, type ScriptArgs } from './lib/args';
-import { fragmentRefusals, removeFragments } from './lib/changelog-fragment-release';
-import { CHANGES_DIR, foldFragments } from './lib/changelog-fragments';
+import { CHANGELOG_PATH, UNRELEASED_PATH } from './lib/changelog-format';
 import { highlightFindings } from './lib/changelog-highlights';
+import { EMPTY_UNRELEASED, pendingFindings } from './lib/changelog-pending';
 import { type Changelog, parseChangelog } from './lib/changelog-sections';
 import { assembleChangelog, readChangelogFiles } from './lib/changelog-store';
 import type { Finding, ScriptResult } from './lib/log';
@@ -29,7 +29,6 @@ import { releaseInvocation, repinFrameworkDeps, setOwnVersion } from './lib/rele
 import { badFlagFinding, isBump, RELEASE_FLAGS, readReleaseVersion } from './lib/release-version';
 import {
   performReleaseWrites,
-  type ReleaseWrite,
   releaseCheckFindings,
   stampReleaseFiles,
 } from './lib/release-writes';
@@ -150,7 +149,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   if (floor.length > 0) return refusal('refusing: no publishable workspace', floor);
 
   const read = await readChangelogFiles(root);
-  const changelog = assembleChangelog(read.index, read.files);
+  const changelog = assembleChangelog(read.unreleased, read.files);
   const date = releaseDate(deps.now);
   const check = flagString(args, 'check');
   if (check !== undefined) {
@@ -200,10 +199,10 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     });
   }
 
-  // Under `--dry-run` too. `release/*` is the maintenance lines' namespace, and both workflows run
-  // on `release/<major>.x`: a bump branch named like one is how v31.1.0 got tagged off main (#1054).
+  // Under `--dry-run` too. `release/*` names an older major's line, and both workflows run on
+  // `release/<major>.x`: a bump branch named like one is how v31.1.0 got tagged off main (#1054).
   // A detached HEAD prints nothing and names no branch; a git that could not run refuses nothing.
-  // On a `release/<major>.x` line the bump is a patch of that major, or nothing (SECURITY.md).
+  // On a `release/<major>.x` line a bump wider than a patch of it could take npm's `latest`.
   const branch = await run(['git', 'branch', '--show-current'], { cwd: root });
   const branchName = branch.ok ? branch.output.trim() : undefined;
   const upstream = await run(['git', 'rev-parse', '--abbrev-ref', '@{upstream}'], { cwd: root });
@@ -213,8 +212,8 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   if (misnamed.length > 0) {
     return refusal(
       lane.length > 0
-        ? `refusing to release: ${line} ships patches of its own major only`
-        : 'refusing to release: the branch is named like a maintenance line',
+        ? `refusing to release: ${line} is an older major's line`
+        : "refusing to release: the branch is named like an older major's line",
       misnamed,
       { version, current, dryRun },
     );
@@ -231,28 +230,11 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   const published = new Set(publishable.map((workspace) => join(workspace.path, 'package.json')));
   const manifests = await workspaceManifests(root);
 
-  // Under `--dry-run` too, and before a file moves: the fold skips a fragment it cannot read, and
-  // the release would then delete it unpromoted; and a fragment git does not track (ignored, or
-  // never added) would be published from this machine alone and deleted with no trace. What is
-  // promoted is the text git indexes for each fragment, never the bytes this checkout wrote.
-  const fragments = await fragmentRefusals(root, read.fragments, run);
-  if (fragments.findings.length > 0) {
-    return refusal(
-      'refusing to release: a .changes/ fragment cannot be promoted',
-      fragments.findings,
-      {
-        version,
-        current,
-        dryRun,
-      },
-    );
-  }
-
   // Computed before a single manifest is rewritten, and under `--dry-run` too: a changelog that
   // cannot be promoted is a release that must not start, and finding that out after 47 files have
   // moved is the expensive order to find it out in.
   const promoted = promoteUnreleased({
-    index: foldFragments(read.raw, fragments.verified),
+    index: read.index,
     changelog,
     version,
     date,
@@ -261,14 +243,14 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
   });
   // A section from 30.0.0 without its Highlights would red the gate the moment it exists: read
   // off the new release file itself, the one the Release body is cut from.
-  const unpromotable = unlessRehearsed(
-    rehearse,
-    'findings' in promoted
+  const unpromotable = unlessRehearsed(rehearse, [
+    ...pendingFindings(read.unreleased),
+    ...('findings' in promoted
       ? promoted.findings
-      : highlightFindings(parseChangelog(promoted.file.text, promoted.file.path)),
-  );
+      : highlightFindings(parseChangelog(promoted.file.text, promoted.file.path))),
+  ]);
   if (unpromotable.length > 0) {
-    return refusal('refusing to release: CHANGELOG.md cannot be promoted', unpromotable, {
+    return refusal(`refusing to release: ${UNRELEASED_PATH} cannot be promoted`, unpromotable, {
       version,
       current,
       dryRun,
@@ -288,8 +270,6 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
     );
   }
 
-  let kept: readonly Finding[] = [];
-  let cleanup: readonly ReleaseWrite[] = [];
   if (!dryRun) {
     // Own version for the published manifests, pins for all; then the Helm chart, which is not a
     // workspace — `appVersion` is the default `image.tag`, so a chart left behind names an image tag
@@ -305,7 +285,7 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
         rewrite: (raw: string) => setChartVersions(raw, version),
         optional: true,
       },
-      // The release's own file, then the index that links it: [Unreleased] reset, one row added.
+      // The release's own file, the index row that links it, then the pending notes' file reset.
       // A rehearsal stops before this side (`release-rehearse.ts`): it is the release PR's own act.
       ...unlessRehearsed(rehearse, [
         ...('findings' in promoted
@@ -316,9 +296,10 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
                 rewrite: () => promoted.file.text,
                 create: true,
               },
-              { path: join(root, 'CHANGELOG.md'), rewrite: () => promoted.index },
+              { path: join(root, CHANGELOG_PATH), rewrite: () => promoted.index },
+              { path: join(root, UNRELEASED_PATH), rewrite: () => EMPTY_UNRELEASED },
             ]),
-        // The same step as the promotion: a Known-Gaps `main` cell names what [Unreleased] carried,
+        // The same step as the promotion: a Known-Gaps `main` cell names what was pending,
         // and this release is where it shipped (`doc-unreleased.ts` refuses one left behind).
         {
           path: join(root, 'wiki/Known-Gaps.md'),
@@ -345,27 +326,13 @@ export async function releaseResult(args: ScriptArgs, deps: ReleaseDeps): Promis
         lines: stamped.written.map((path) => `  wrote     ${path}`),
       };
     }
-    // Promoted into the release file above, so no fragment may stay to be promoted twice. A
-    // rehearsal promotes nothing, so it removes nothing.
-    // A fragment edited while the release ran is kept, and said: the run goes on, not ok. The
-    // removal is `git rm`, staged for the release commit, so each removed note stays in HEAD.
-    if (!rehearse && fragments.verified.length > 0) {
-      kept = await removeFragments(root, fragments.verified, run);
-      const removed = fragments.verified.length - kept.length;
-      const detail = `${String(removed)} promoted fragment(s) removed with git rm, staged for the release commit (git --literal-pathspecs checkout HEAD -- <path> brings one back until it is made)`;
-      cleanup = [{ kind: 'fragments', at: CHANGES_DIR, facts: removed, detail }];
-    }
   }
 
   // AFTER the manifests, never before: all three of these are derived from what the loop above
   // just wrote, so a run that computed them first would record the version this release is leaving.
-  const written = dryRun
+  const performed = dryRun
     ? { writes: [], findings: [] }
     : await (deps.performWrites ?? performReleaseWrites)(root, version, date);
-  const performed = {
-    writes: [...written.writes, ...cleanup],
-    findings: [...written.findings, ...kept],
-  };
   // Last of the derived files: the public API lock, the surface read above at this version, so the
   // next release's breaks are judged against this one.
   const apiLock = dryRun
