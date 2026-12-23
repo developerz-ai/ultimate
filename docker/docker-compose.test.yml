@@ -96,7 +96,14 @@ services:
         echo 'echo "host replication all samenet scram-sha-256" >> "$$PGDATA/pg_hba.conf"'
         > /docker-entrypoint-initdb.d/replication.sh && exec docker-entrypoint.sh "$$@"
       - postgres
-    command: ['postgres']
+    # pgvector 1.0 flipped hnsw.iterative_scan's default from off to strict_order. The recall suite
+    # asserts a search leaves the pinned session reading its default ('off'), so hold the old
+    # default here rather than let the image's new one leak through. This is a server argument, not
+    # an initdb one: the setting needs the extension loaded, which happens after initdb.
+    command:
+      - postgres
+      - -c
+      - hnsw.iterative_scan=off
     ports: ['127.0.0.1:15432:5432']
 
   # A PHYSICAL standby of `postgres`, streaming, for the suites that pause its replay
