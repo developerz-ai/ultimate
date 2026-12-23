@@ -6,14 +6,31 @@
 import { assertCoded } from '@ultimat3/core';
 import type { Channel, Topic } from './channel-decl';
 import type { ChannelEventsFrame } from './channel-wire';
+import { TopicForbiddenError } from './errors';
 import { InProcessTransport, type Transport } from './fanout';
 import type { JsonObject } from './json';
 import { PROTOCOL_VERSION } from './sync-protocol';
 
 const CHANNEL_SUBJECT_PREFIX = 'x.channel';
 
-/** The transport subject one topic's `events` frames ride — what a node's bridge subscribes to. */
-export const channelSubject = (name: Topic): string => `${CHANNEL_SUBJECT_PREFIX}.${name}`;
+/** A topic is part of a bus subject, and a server reads a subject only so long. */
+const MAX_TOPIC_LENGTH = 2_048;
+
+/**
+ * The transport subject one topic's `events` frames ride — what a node's bridge subscribes to. The
+ * length is held here and not in `topic()`: every node routes rows through that one, all channels
+ * of a table in one pass, and a single long value would cost each of them the change.
+ */
+export function channelSubject(name: Topic): string {
+  if (name.length > MAX_TOPIC_LENGTH) {
+    throw new TopicForbiddenError({
+      topic: `${name.slice(0, 80)}…`,
+      actorId: null,
+      reason: `it is ${name.length} characters, over the ${MAX_TOPIC_LENGTH} a topic may be`,
+    });
+  }
+  return `${CHANNEL_SUBJECT_PREFIX}.${name}`;
+}
 
 /** One `events` frame onto `transport`: the single encoding, for the hub and for a publisher. */
 export async function sendChannelEvent(

@@ -129,4 +129,19 @@ describe('publishChannelEvent', () => {
       code: 'X_TOPIC_FORBIDDEN',
     });
   });
+
+  test('a topic over 2,048 characters refuses before the bus is asked', async () => {
+    const bus = new InProcessTransport();
+    setChannelTransport(bus);
+    const heard: string[] = [];
+    await bus.subscribe('x.channel.>', (_payload, subject) => heard.push(subject));
+    const longest = 'a'.repeat(2_048 - 'feed.'.length);
+
+    await publishChannelEvent(feed, { orgId: longest }, { n: 1 });
+    await expect(
+      publishChannelEvent(feed, { orgId: `${longest}a` }, { n: 2 }),
+    ).rejects.toMatchObject({ code: 'X_TOPIC_FORBIDDEN' });
+
+    expect(heard).toEqual([`x.channel.feed.${longest}`]);
+  });
 });
