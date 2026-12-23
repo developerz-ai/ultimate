@@ -807,6 +807,7 @@ Only an app that relied on the old behaviour has anything to do:
 | any other `HeadTag` attribute drops as `attributePair` does: `on*`, `srcdoc`, a non-http(s) `href` or `src` on `base` or `script` | nothing to migrate: these never belonged in a document |
 | `disk.delete` still leaves a variant's bytes, now unreadable once its source is gone | an erasure of one object also calls `deleteVariants({ disk, key })` |
 | a websocket upgrade from an unlisted origin is refused whatever `sec-fetch-site` it carries | add a sibling host to `allowedOrigins` |
+| the page's live socket is dialled with `&refused=frame` after `?build=` | a test that pins the whole address expects it too; nothing else reads it. A 33.1.x server ignores it |
 | stored `isr` entries re-render once, for the new key | nothing |
 | an `isr` route's `isr.query.undeclared` log line is gone | remove an alert keyed on it |
 | a public text answer of 1 KiB to 256 KiB with a declared length leaves as gzip with a weak `etag`; a signed-in one only when `immutable` | a handler that must not be coded sets `no-transform` |

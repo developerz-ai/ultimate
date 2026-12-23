@@ -2,14 +2,15 @@
 // the key set its id tokens verify against.
 //
 // Nothing is fetched at construction (the boot scan and `x build` import an app with no network);
-// the first caller starts the one discovery, concurrent callers join it, and a failure is kept for a
-// short cooldown, then asked again: a down issuer costs sign-ins, never a restart, and never a
-// request per visitor.
+// the first caller starts the one discovery, concurrent callers join it, and an issuer that keeps
+// failing is asked less and less often: it costs sign-ins, never a restart, and never a request per
+// visitor.
 //
 // The key set's own TTL, single-flight and refresh-once-on-unknown-`kid` are `jwks.ts`'s.
 
 import type { Clock } from '@ultimat3/core';
 import {
+  backoffDelay,
   ConfigInvalidError,
   liveClock,
   renderFixShellArg,
@@ -28,8 +29,23 @@ import {
   registerOAuthProvider,
 } from './oauth-registry';
 
-/** No discovery this soon after a failed one (`JWKS_FAILURE_COOLDOWN_MS`, for the document). */
+/** The longest an issuer that keeps failing is left alone (`JWKS_FAILURE_COOLDOWN_MS`, for keys). */
 export const OIDC_DISCOVERY_COOLDOWN_MS = 30 * 1000;
+/**
+ * One dropped connection is no outage: the sign-in after it, and the one after that, ask again at
+ * once. A page nobody could sign in from for 30 seconds over one 503 is worse than two requests.
+ */
+const ASKED_AGAIN_AT_ONCE = 2;
+
+/** How long the issuer is left alone after `failures` in a row: 0, 0, 1 s, 2 s, 4 s … 30 s. */
+const cooldownAfter = (failures: number): number =>
+  failures <= ASKED_AGAIN_AT_ONCE
+    ? 0
+    : backoffDelay({
+        attempt: failures - ASKED_AGAIN_AT_ONCE,
+        base: 1000,
+        max: OIDC_DISCOVERY_COOLDOWN_MS,
+      });
 
 export interface OidcDiscoveryOptions {
   /** The registry id and the URL segment: `/auth/sso/<id>`. Also names the two env vars. */
@@ -59,8 +75,9 @@ export interface OidcDiscovery {
   /** Throws `X_CONFIG_INVALID` for an unset issuer or a bad `emailDomains`. No network: a boot guard. */
   assertConfigured(): void;
   /**
-   * The one discovery, shared by every concurrent caller. A failed one answers every caller for
-   * `OIDC_DISCOVERY_COOLDOWN_MS`, then the next asks the issuer again.
+   * The one discovery, shared by every concurrent caller. A failed one is asked again by the next;
+   * from the third in a row its failure answers every caller for a while first, a second and then
+   * twice as long each time, `OIDC_DISCOVERY_COOLDOWN_MS` at most.
    */
   ready(): Promise<DiscoveredIssuer>;
 }
@@ -117,7 +134,7 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
     });
   };
 
-  let failed: { readonly at: number; readonly error: unknown } | undefined;
+  let failed: { readonly at: number; readonly error: unknown; readonly times: number } | undefined;
 
   /**
    * The document, or the failure a recent caller already met: both legs are public, so unrated an
@@ -126,7 +143,7 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
    * that hangs up must not fail the others, let alone start their cooldown.
    */
   const fetchIssuer = async (): Promise<OAuthProvider> => {
-    if (failed !== undefined && clock.monotonic() < failed.at + OIDC_DISCOVERY_COOLDOWN_MS) {
+    if (failed !== undefined && clock.monotonic() < failed.at + cooldownAfter(failed.times)) {
       throw failed.error;
     }
     try {
@@ -144,7 +161,7 @@ export function oidcDiscovery(options: OidcDiscoveryOptions): OidcDiscovery {
       failed = undefined;
       return provider;
     } catch (error) {
-      failed = { at: clock.monotonic(), error };
+      failed = { at: clock.monotonic(), error, times: (failed?.times ?? 0) + 1 };
       throw error;
     }
   };

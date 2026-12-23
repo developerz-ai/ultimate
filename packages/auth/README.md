@@ -1244,7 +1244,7 @@ checks and the session are `oauthLogin`'s. `As of 2026-12`
 
 | It owns (mechanism) | The app owns (convention) |
 |---|---|
-| discovery on the FIRST request, single-flight, a failure remembered for 30 s — nothing is fetched at import | `toActor(claims, context)`: who this person is here (`{ roles, orgId, scopes, externalId }`), or a thrown coded error to refuse them |
+| discovery on the FIRST request, single-flight, a failure asked again by the next sign-in and from the third in a row after 1 s, 2 s, 4 s … 30 s — nothing is fetched at import | `toActor(claims, context)`: who this person is here (`{ roles, orgId, scopes, externalId }`), or a thrown coded error to refuse them |
 | the provider's registration, and enabling it (no `defineAuth({ providers })` entry needed) | the issuer and client values, and where they come from |
 | the key set: cached per TTL, refreshed ONCE on an unknown `kid`, then the token is refused | the landing page (`successPath`), the second-factor page (`mfaPath`) |
 | descriptors mountable before any of it ran: `start.path` = `/auth/sso/<id>`, `callback.path` = `redirectPath` with the id filled in | listing `<ID>_ISSUER` in its boot guard's keys (`assertConfigured()` remains for a hand-written guard) |
@@ -1273,7 +1273,7 @@ export const oidc = oidcLogin(appAuth, {
 |---|---|---|
 | `state` is not this browser's, a callback URL used twice, the id token's `nonce` is another handshake's | `X_OAUTH_STATE_INVALID` | 400 |
 | id token expired, forged, or signed by a `kid` the refreshed key set does not hold | `X_OAUTH_TOKEN_INVALID` | 400 |
-| the issuer did not answer discovery (asked again after 30 s) | `X_OAUTH_EXCHANGE_FAILED` | 502 |
+| the issuer did not answer discovery (asked again by the next sign-in; from the third failure in a row, after 1 s and up to 30 s) | `X_OAUTH_EXCHANGE_FAILED` | 502 |
 | `issuer` is empty — at `assertConfigured()` and on each leg, never at import | `X_CONFIG_INVALID` | 500 |
 | the id is registered for another issuer | `X_OAUTH_PROVIDER_DUPLICATE` | 502 |
 

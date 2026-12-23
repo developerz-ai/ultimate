@@ -107,7 +107,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   `readMfaChallenge`, `clearMfaChallengeCookie`, `MFA_CHALLENGE_COOKIE` — all public). Never a URL, body or log
   line. No `mfaPath` → 401 with the `mfaPath` fix; a non-local path is `X_CONFIG_INVALID`.
 - **`oidcLogin(auth, { issuer, toActor })` composes `oauthLogin`, never a second flow** (`oidc-*.ts`):
-  discovery lazy + single-flight, a failure held `OIDC_DISCOVERY_COOLDOWN_MS`, one `providerJwks`,
+  discovery lazy + single-flight, failures back off to `OIDC_DISCOVERY_COOLDOWN_MS`, one `providerJwks`,
   `toActor` IS `resolveGrants`. Nothing fetched at import; empty issuer or blank `clientId` =
   `X_CONFIG_INVALID` on `assertConfigured()` and each leg. `oidcDevIdp()` (`@ultimat3/auth/oidc-dev`, off the barrel) throws outside `isLocal({ fallback: 'production' })`.
 - Refresh is **not implemented**, so the framework **stores no provider token**: `accountFor`

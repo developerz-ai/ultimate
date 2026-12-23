@@ -13,7 +13,6 @@ import type { OAuthFetch } from './oauth-exchange';
 import { codeOf } from './oauth-login-fixture';
 import { registeredOAuthProviders, restoreOAuthProviders } from './oauth-registry';
 import { type OidcDevIdp, type OidcDevUser, oidcDevIdp } from './oidc-dev-idp';
-import { OIDC_DISCOVERY_COOLDOWN_MS } from './oidc-discovery';
 import { type OidcLogin, type OidcLoginOptions, oidcLogin } from './oidc-login';
 import { verifySession } from './session';
 
@@ -341,7 +340,7 @@ describe('unit · oidcLogin refuses what it cannot bind to this browser', () => 
 });
 
 describe('unit · oidcLogin before the issuer answered', () => {
-  test('an issuer that is down answers a coded refusal, and recovers once the cooldown passed', async () => {
+  test('an issuer that is down answers a coded refusal, and the next sign-in after it is back works', async () => {
     const login = signIn();
     down = true;
     const refused = await login.start.handle(new Request(`${ORIGIN}${login.start.path}`));
@@ -351,12 +350,8 @@ describe('unit · oidcLogin before the issuer answered', () => {
     // The operator's cause is in the log, never in an anonymous caller's body.
     expect(body.cause).not.toContain(idp.issuer);
     expect(refusedLine()).toContain('discovery');
-    down = false;
-    expect((await login.start.handle(new Request(`${ORIGIN}${login.start.path}`))).status).toBe(
-      502,
-    );
     expect(fetched('/.well-known/openid-configuration')).toBe(1);
-    clock.advance(OIDC_DISCOVERY_COOLDOWN_MS);
+    down = false;
     expect((await attempt(login)).response.status).toBe(303);
   });
 

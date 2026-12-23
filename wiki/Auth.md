@@ -229,7 +229,7 @@ writes it.
 
 | The framework owns | The app owns |
 |---|---|
-| discovery on the FIRST request, single-flight; a failure is remembered for 30 s — nothing fetched at import | `toActor(claims, context)`: `{ roles, orgId, scopes, externalId }`, or a thrown coded error to refuse |
+| discovery on the FIRST request, single-flight; a failure is asked again by the next sign-in, from the third in a row after 1 s, 2 s, 4 s … 30 s — nothing fetched at import | `toActor(claims, context)`: `{ roles, orgId, scopes, externalId }`, or a thrown coded error to refuse |
 | registering and enabling the provider — no `defineAuth({ providers })` entry | the issuer and client values: `<ID>_CLIENT_ID` / `<ID>_CLIENT_SECRET` read per request when omitted |
 | the key set: cached per TTL, refreshed ONCE on an unknown `kid`, then the token is refused | `successPath`, `mfaPath` |
 | `start` (`/auth/sso/<id>`) and `callback` mountable before any of that ran | listing `<ID>_ISSUER` in its boot guard's keys (`assertConfigured()` remains for a hand-written guard) |
@@ -254,7 +254,7 @@ export const oidc = oidcLogin(appAuth, {
 |---|---|
 | `state` not this browser's, a callback used twice, another handshake's `nonce` | `X_OAUTH_STATE_INVALID` (400) |
 | id token expired, forged, or signed by a `kid` the refreshed set does not hold | `X_OAUTH_TOKEN_INVALID` (400) |
-| discovery unanswered — the issuer is asked again 30 s later, and every request until then gets this answer | `X_OAUTH_EXCHANGE_FAILED` (502) |
+| discovery unanswered — the next sign-in asks the issuer again; from the third failure in a row it is left alone for 1 s, 2 s, 4 s … 30 s, and every request until then gets this answer | `X_OAUTH_EXCHANGE_FAILED` (502) |
 | `issuer` empty, or a `clientId` passed blank — at `assertConfigured()` and each leg, never at import | `X_CONFIG_INVALID` (500) |
 | the id registered for another issuer | `X_OAUTH_PROVIDER_DUPLICATE` (502) |
 

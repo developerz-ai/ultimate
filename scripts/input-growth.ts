@@ -56,8 +56,7 @@ const only = (row: InputRow): string =>
   `bun run scripts/input-growth.ts --only ${quoteArg(row.name)}`;
 
 /** A regex of the reader's that is, on its own, a good part of the cost: the line to open. */
-function culprit(growth: Growth, files: readonly CorpusFile[]): string | undefined {
-  const text = growth.shape.build(growth.size);
+function regexAt(growth: Growth, text: string, files: readonly CorpusFile[]): string | undefined {
   let worst: { readonly at: string; readonly ms: number } | undefined;
   for (const file of files) {
     for (const site of regexSites(file.stripped)) {
@@ -67,6 +66,20 @@ function culprit(growth: Growth, files: readonly CorpusFile[]): string | undefin
     }
   }
   return worst?.at;
+}
+
+/** One reading can miss it: another shape's cost is the loop around it, or the engine kept a match. */
+const CULPRIT_READINGS = 3;
+
+function culprit(found: readonly Growth[], files: readonly CorpusFile[]): string | undefined {
+  for (const growth of found) {
+    for (let reading = 0; reading < CULPRIT_READINGS; reading += 1) {
+      // A length not read before: a second look at the same text can cost nothing.
+      const at = regexAt(growth, growth.shape.build(growth.size + reading * 32), files);
+      if (at !== undefined) return at;
+    }
+  }
+  return undefined;
 }
 
 const costOf = ({ source, flags }: RegexSite, text: string): number => {
@@ -84,8 +97,13 @@ const seconds = (ms: number): string => {
 const atLimit = ({ size, ms, ratio }: Growth, limit: number): string =>
   seconds(ms * (limit / size) ** (Math.log(ratio) / Math.log(SPAN)));
 
-function slowFinding(row: InputRow, worst: Growth, files: readonly CorpusFile[]): Finding {
-  const at = culprit(worst, files);
+function slowFinding(
+  row: InputRow,
+  worst: Growth,
+  found: readonly Growth[],
+  files: readonly CorpusFile[],
+): Finding {
+  const at = culprit(found, files);
   const { size, ms, ratio, shape } = worst;
   return {
     code: 'X_INPUT_GROWTH_SUPERLINEAR',
@@ -130,7 +148,7 @@ export async function sweepRow(row: InputRow, files: readonly CorpusFile[]): Pro
   const held = shapes.filter(({ label }) => known?.skip.test(label) !== true);
   const { found } = await measureGrowth(row.run, held, { limit });
   const findings: Finding[] = [];
-  if (found[0] !== undefined) findings.push(slowFinding(row, found[0], own));
+  if (found[0] !== undefined) findings.push(slowFinding(row, found[0], found, own));
   if (known !== undefined && !(await stillSlow(row, known))) {
     findings.push(freshFinding(row, known.why));
   }
