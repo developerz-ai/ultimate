@@ -1,6 +1,6 @@
 # Stability
 
-**From v31: at most one major every 90 days, the previous major gets security fixes for 6 months after its successor, and a removal is deprecated for at least one minor first.** Each rule is refused by a script, not remembered by a person — the table at the bottom names the code.
+**From v31: at most one major every 90 days, and a removal is deprecated for at least one minor first. Fixes, security fixes included, ship on the latest major only.** The cadence and the deprecation are refused by a script, not remembered by a person — the table at the bottom names the code.
 
 **Next major window:** opens on `2027-03-20`, 90 days after 33.0.0 (2026-12-20). The bump that ships a major rewrites this line (`scripts/release.ts`).
 
@@ -43,7 +43,6 @@ Never "stable forever": a covered surface can change, in a scheduled major, with
 | major | at most once per 90 days from v31, counted from the heading date of the previous major's `docs/changelog/<major>.0.0.md` | `next`, merged into `main` when the window opens | `latest` |
 | minor | weekly, when something shipped | `main` | `latest` |
 | patch to the current major | as needed | `main` | `latest` |
-| patch to the previous major | security fixes only, until 6 months after its successor shipped | `release/<major>.x` | `maint-<major>` |
 | prerelease of the next major — **planned, nothing ships one yet** | `release-tag.yml` cuts only `X.Y.Z` release commits, so no workflow publishes from `next` | `next` | `next` (`scripts/dist-tag.ts` already names it) |
 
 **v31 started the stability cadence**, dated 2026-11-10 by the heading of `docs/changelog/31.0.0.md`. It was the exception that starts the clock: it carried every break queued before the promise bound anyone (74, [Upgrading](Upgrading#30x--3100-entry-by-entry)), and `scripts/release.ts` does not refuse it (`WINDOW_OPENS_AT_MAJOR` in `scripts/lib/major-window.ts`). From it on, a `BREAKING —` entry waits on `next` and a removal ships its deprecation minor first.
@@ -75,15 +74,11 @@ The next 90-day window is counted from the 33.0.0 release date. Each ruling is o
 | Solid | newest `2.x` | `compat.yml` cell `solid-2`, weekly | supported |
 <!-- end generated -->
 
-## The support window
+## Which major gets fixes
 
-| Major | Status | Security fixes until |
-|---|---|---|
-| the current major (`npm view @ultimat3/core version`) | every fix | its successor ships, then 6 months more |
-| the previous major | security fixes, as patches on `release/<major>.x` | 6 months after the current major's `## X.0.0` date |
-| anything older | none | [Upgrading](Upgrading), one major per `x upgrade` run |
+**The latest one, and no other.** Every fix, security fixes included, ships on the latest major (`npm view @ultimat3/core version`). An app on an older one upgrades, one major per `x upgrade` run ([Upgrading](Upgrading)), and an advisory names the latest version as the patch. 32.2.3, 31.63.4 and 30.9.2 are the last releases of 32.x, 31.x and 30.x.
 
-`release/<major>.x` is cut by `bun run scripts/release-maint.ts --major <N>` (idempotent, `--dry-run` first) at the major's last tag, with `maint-<N>` on every package; on it `scripts/release.ts` ships patches only (`X_RELEASE_LANE_PATCH_ONLY`). Its name is enforced: `ci.yml` and `release-tag.yml` match exactly `release/[0-9]+.x`, and `scripts/release.ts --bump` refuses any other `release/*` branch (`X_RELEASE_BRANCH_NAME`). A bump PR's own branch is `chore/release-X.Y.Z`, never `release/X.Y.Z` (#1054). Once it exists, a patch is `latest` while its major is current and `maint-<major>` once its successor ships. `scripts/dist-tag.ts` decides the tag from the registry's `latest`, and `npm publish` never runs without it.
+No release of an older major is planned, and the release workflows never move `latest` to one. `npm publish` never runs without the tag `scripts/dist-tag.ts` reads from the registry, which is `maint-<major>` for an older major, and `release-tag.yml` marks a GitHub Release latest only when it is cut from `main`. A bump PR's branch is `chore/release-X.Y.Z`: `scripts/release.ts` refuses `release/X.Y.Z` (`X_RELEASE_BRANCH_NAME`), and on an older major's `release/<major>.x` anything but a patch of it (`X_RELEASE_LANE_PATCH_ONLY`).
 
 ## Deprecation
 
@@ -95,7 +90,6 @@ A removal or a rename ships its alias, marked `@deprecated`, on `main` for at le
 |---|---|
 | `main` | minors and patches only while the window is closed; a `BREAKING —` changelog entry there is refused |
 | `next` | every breaking change waiting for the window. `next-sync.yml` merges `main` into it weekly (version stamps, `bun.lock` and a major that already shipped are resolved by `scripts/next-sync.ts`; any other conflict, or a workflow-file change the job token may not push, opens one issue with the exact command, closed by the next clean merge), so it never falls behind a fix; `ci.yml` gates every push to it. `scripts/release-due.ts` proposes it as the `chore: release X.0.0` PR once the window opens; a person merges |
-| `release/<major>.x` | the previous major's security patches |
 
 A change with both kinds of edit splits into two pull requests: the non-breaking half to `main`, the break to `next`.
 
@@ -121,6 +115,6 @@ The maintainer bot judges whether a release is due and which kind (`.dz/briefs/r
 | no break on `main` while the window is closed | `bun run changelog-check` and the gate, on the pull request's base branch | `X_BREAKING_ON_MAIN` |
 | a removal was deprecated first | `bun run scripts/deprecation-window.ts` and the gate | `X_RELEASE_UNDEPRECATED_REMOVAL` |
 | every release from 30.0.0 opens with Highlights, the Release body | `bun run changelog-check` and the gate, over `docs/changelog/` | `X_CHANGELOG_HIGHLIGHTS_MISSING` |
-| a bump branch is `chore/release-X.Y.Z`; `release/*` is only `release/<major>.x` | `scripts/release.ts --bump`; `ci.yml` and `release-tag.yml` filter on `release/[0-9]+.x` (`scripts/release-tag-workflow-shape.test.ts`) | `X_RELEASE_BRANCH_NAME` |
+| a bump branch is `chore/release-X.Y.Z`, never `release/*` | `scripts/release.ts --bump`; `ci.yml` and `release-tag.yml` filter on `release/[0-9]+.x` (`scripts/release-tag-workflow-shape.test.ts`) | `X_RELEASE_BRANCH_NAME` |
 | the supported runtimes are the ones `compat.yml` and the gate run | `scripts/compat-table.test.ts`, in the gate's `unit` step | `X_COMPAT_TABLE_DRIFT` |
-| a maintenance publish never moves `latest` | `scripts/dist-tag.ts` in `release.yml`; `scripts/registry-audit.ts` audits `latest` and each `maint-*` tag | `X_REGISTRY_LATEST_DRIFT` |
+| an older major never moves npm's `latest` | `scripts/dist-tag.ts`, in `release-tag.yml` before the tag and in `release.yml` before the publish; `scripts/registry-audit.ts` audits `latest` daily | `X_REGISTRY_LATEST_DRIFT` |

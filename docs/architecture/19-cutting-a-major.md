@@ -121,10 +121,9 @@ by the 2026-11-09 ruling, so v31 itself is never refused). Until the window open
 is the major. A removal ships its `@deprecated` alias on `main` for at least one minor first
 (`scripts/deprecation-window.ts`, `X_RELEASE_UNDEPRECATED_REMOVAL`). The only exception is a
 security fix that cannot be non-breaking: `bun run scripts/release.ts --bump major --security
-GHSA-xxxx-xxxx-xxxx`, which records the advisory under the section heading. At a major, cut
-`release/<major>.x` from the release commit by hand (a convention; no script does it): the previous major's security patches merge there,
-and merging their bump PR is that release, published under `maint-<major>`
-(`scripts/dist-tag.ts`).
+GHSA-xxxx-xxxx-xxxx`, which records the advisory under the section heading. The
+previous major gets no fix from the day its successor ships ([`SECURITY.md`](../../SECURITY.md)):
+there is no branch to cut for it and no dist-tag to move.
 
 Every release section from 30.0.0 opens with `### Highlights`, at most five plain bullets: the
 GitHub Release body is those, the Upgrading anchor and a link to the full section
