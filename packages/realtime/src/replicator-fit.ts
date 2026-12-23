@@ -56,6 +56,36 @@ function say(table: string, bytes: number, limit: number, omitted: readonly stri
 /** For a test: what was said is forgotten. */
 export const forgetOversized = (): void => tables.clear();
 
+/** Most characters of a tenant id a frame with nothing else in it still carries. */
+const BARE_TENANT = 1_024;
+
+/**
+ * The change with nothing left to refuse: its table, its place in the stream, and the tenant if
+ * that is an id and not a text. With none, every tenant's lists of the table are read again.
+ */
+export const bareEnvelope = (
+  { table, op, lsn, txid, at, orgId, before, after }: ChangeEvent,
+  { seq, producer, source, from }: EnvelopeStamp,
+): string =>
+  encodeEnvelope(
+    {
+      table,
+      op,
+      lsn,
+      txid,
+      at,
+      orgId: orgId === null || orgId.length > BARE_TENANT ? null : orgId,
+      before: before === null ? null : ({} as LiveRow),
+      after: after === null ? null : ({} as LiveRow),
+      write: null,
+      oversized: true,
+    },
+    seq,
+    producer,
+    source,
+    from,
+  );
+
 /** The change as the bus carries it: whole when it fits `limit` (none known: always). */
 export function fitEnvelope(
   change: ChangeEvent,
@@ -88,5 +118,6 @@ export function fitEnvelope(
     if (bytesOf(text) <= limit) break;
   }
   say(change.table, bytes, limit, [...gone]);
-  return text;
+  // The tenant id alone may be what does not fit.
+  return bytesOf(text) <= limit ? text : bareEnvelope(change, stamp);
 }

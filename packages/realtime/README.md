@@ -697,11 +697,24 @@ made it — a key already queued collapses as always, and nothing queued is ever
   over 3,900 bytes, holding whitespace or with an empty token is `X_TRANSPORT_PROTOCOL`; a topic
   over 2,048 characters is `X_TOPIC_FORBIDDEN`. The server hangs up on such a line, and a
   subscription is sent again on every reconnect: one was a node with no live updates at all.
-  Data in a subject goes through `subjectToken` (ordinary ids as they are, else one base64url token).
+  Data in a subject goes through `subjectToken`: ordinary ids as they are, else one base64url token,
+  and past 256 characters a fixed-size digest (`~` and 43 characters). A node reads the table and the
+  tenant from the envelope, never from the subject, so builds that spell it differently interoperate.
+- **No row, tenant or table stops the feed.** A change the bus refuses twice while it is up goes out
+  bare, with its table and tenant and no row; refused again, the run's count goes out with a hole in
+  it, every node reads its lists again, and the change is passed over (`stats().skipped`,
+  `realtime.change_skipped` once per table: the table and the size, never a value;
+  `replicator-refusal.ts`). A bus that will not take the count either has told nobody, and one that
+  is away (`X_TRANSPORT_UNAVAILABLE`) has refused nothing: the change waits for both. A row its own entity
+  refuses goes out as its key and its tenant (`realtime.change_unread`). A **table** with no entity or
+  no text id still ends the stream: that is a declaration to fix, and it is said at the first change.
 - **A session the node refuses reaches the page** (`client-refusal.ts`): a browser cannot read a 401
   on an upgrade, so the page's dial (`refused=frame`) is answered on the socket. After three in a row
-  every live read and channel is `failed` with `X_SOCKET_UNAUTHENTICATED`, said once in the console,
-  and nothing redials until a `retry()`, a return to the tab or a new principal. A 503 still retries.
+  that span 30 seconds every live read and channel, a later one included, is `failed` with
+  `X_SOCKET_UNAUTHENTICATED`, said once in the console. A refusal never resets the backoff and never
+  ends it: the dials go on at the capped delay, and the first one let in heals them all. After a
+  refusal an open socket is not `connected` until the node's first word, and the shared engine
+  answers no tab's `hello` before that word.
 - A `recordPublisher`'s changes are sequenced too (`source: 'publisher'`): a hole in one is a
   gap; a new publisher is not, because publishers run side by side. **A replicator restart
   chains — a deploy too** (envelope v2): a run's first envelope carries `from`, where its feed

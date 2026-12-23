@@ -15,6 +15,7 @@ const changeFor = (orgId: string | null): ChangeEvent => ({
   txid: '1',
   orgId,
   at: 0,
+  write: null,
 });
 
 const ODD = [

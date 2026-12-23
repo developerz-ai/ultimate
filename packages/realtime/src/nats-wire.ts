@@ -16,13 +16,25 @@ const UNSPELLABLE = /[\s\p{Cc}]/u;
 
 const PLAIN = /^[\w-]+(?:\.[\w-]+)*$/;
 
+/** A uuid is 36 characters. Past this a part is somebody's text, and all of them must fit a line. */
+const MAX_TOKEN = 256;
+
+/** A `~` is in no plain name and no base64url one, so a digest is never another value's token. */
+const digest = (token: string): string =>
+  `~${new Bun.CryptoHasher('sha256').update(token).digest('base64url')}`;
+
 /**
  * Data as part of a subject. What a uuid, a slug, a nanoid or a dotted name spells travels as it
- * always has; anything else is one base64url token. The one encoder for it: a presence key is
+ * always has; anything else is one base64url token, and one past `MAX_TOKEN` is its digest: nobody
+ * reads a value back off a subject, and a tenant id of 3,900 characters was refused on every run,
+ * with every other tenant's changes waiting behind it. The one encoder for it: a presence key is
  * `encodeToken` outright, because it is decoded again.
  */
-export const subjectToken = (text: string): string =>
-  text === '' ? '_' : PLAIN.test(text) ? text : encodeToken(text);
+export function subjectToken(text: string): string {
+  if (text === '') return '_';
+  const token = PLAIN.test(text) ? text : encodeToken(text);
+  return token.length > MAX_TOKEN ? digest(token) : token;
+}
 
 const encoder = new TextEncoder();
 

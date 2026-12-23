@@ -5,7 +5,7 @@
 import { logger, renderThrowable, uuidV7 } from '@ultimat3/core';
 import type { ChangeEvent } from './changefeed';
 import type { Channel } from './channel-decl';
-import { carriesTable, routable, updatesFor } from './channel-records';
+import { carriesTable, routable, type TopicUpdate, updatesFor } from './channel-records';
 import { renderRecords } from './channel-render';
 import { ChannelRing, type RecordsEntry } from './channel-ring';
 import { type Audience, admitsTenant, rowTenant } from './channel-tenant';
@@ -66,15 +66,17 @@ export class ChannelLogs {
       return this.invalidate(change.table);
     }
     let frames = 0;
-    let updates: ReturnType<typeof updatesFor>;
-    try {
-      updates = updatesFor(channels, change);
-    } catch (error) {
-      logger.warn('channel.records_unkeyed', {
-        table: change.table,
-        error: renderThrowable(error),
-      });
-      return 0;
+    const updates: TopicUpdate[] = [];
+    for (const channel of channels) {
+      try {
+        updates.push(...updatesFor([channel], change));
+      } catch (error) {
+        logger.warn('channel.records_unkeyed', {
+          channel: channel.name,
+          table: change.table,
+          error: renderThrowable(error),
+        });
+      }
     }
     for (const update of updates) {
       const open = this.#byTopic.get(update.topic);

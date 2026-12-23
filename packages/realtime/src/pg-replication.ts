@@ -394,7 +394,8 @@ export class PgReplicationStream {
     if ((op === 'update' || op === 'delete') && relation.replicaIdentity !== 'f') {
       this.#partialBefore += 1;
     }
-    const { before, after, omitted } = replicatedImages(relation, oldTuple, newTuple, unchanged);
+    const read = replicatedImages(relation, oldTuple, newTuple, unchanged);
+    const { before, after, omitted } = read;
     const event: ChangeEvent = {
       table: relation.name,
       op,
@@ -406,6 +407,7 @@ export class PgReplicationStream {
       at: transaction.commitAt,
       write: transaction.write ?? null,
       ...(omitted.length === 0 ? {} : { omitted }),
+      ...(read.unread === true ? { oversized: true as const } : {}),
     };
     await handlers.onChange(event);
     this.#lastLsn = lsn;

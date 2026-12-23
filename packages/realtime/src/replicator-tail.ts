@@ -80,14 +80,17 @@ export function parseTail(payload: string): Tail | null {
 }
 
 /**
- * Best effort, and never a rejection. A bus that is away refuses it, and the reconnect that ends
- * that says it again.
+ * Best effort, and never a rejection: whether the bus took it. One that is away refuses it, and the
+ * reconnect that ends that says it again.
  */
-export async function sayTail(transport: Transport, tail: Tail): Promise<void> {
+export async function sayTail(transport: Transport, tail: Tail): Promise<boolean> {
   try {
     await transport.publish(TAIL_SUBJECT, encodeTail(tail));
+    return true;
   } catch (thrown) {
-    if (busAway(thrown)) return;
-    logger.warn('replicator.tail_unpublished', { error: renderThrowable(thrown) });
+    if (!busAway(thrown)) {
+      logger.warn('replicator.tail_unpublished', { error: renderThrowable(thrown) });
+    }
+    return false;
   }
 }

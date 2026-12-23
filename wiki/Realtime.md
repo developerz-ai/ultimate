@@ -198,11 +198,13 @@ holds **ids**; the rows come from the page's one `RecordStore`, so a write to a 
 any path re-renders every list showing it. A non-live query uses the same hook: drop `live`, and
 name its entity (`{ name, entity: 'post' }`) so its rows are store records too.
 
-**A session the sync node refuses reaches the page** (`As of 2026-12`). After three refused dials in a
-row every live read and channel is `failed` with `X_SOCKET_UNAUTHENTICATED`, said once in the
-console, in place of a skeleton for ever: render the `failed` state with a sign-in link. Nothing
-redials until a `retry()`, a return to the tab or a new sign-in. A node that is away or draining
-is still retried. A refused **origin** is not reported this way ([known gap](Known-Gaps#open)).
+**A session the sync node refuses reaches the page** (`As of 2026-12`). After 30 seconds of refused
+dials (at least three) every live read and channel is `failed` with `X_SOCKET_UNAUTHENTICATED`, said
+once in the console, in place of a skeleton for ever: render the `failed` state with a sign-in link.
+One opened later reads the same. The page goes on dialling, every 2 to 4 seconds, so a session that
+comes back heals all of them with no tab switch and no reload. A shorter refusal, a token in the
+middle of a refresh, shows nothing. A node that is away or draining is retried the same way and
+never `failed`. A refused **origin** is not reported this way ([known gap](Known-Gaps#open)).
 
 **Two limits, `As of 2026-09-22`.** `x build` sees realtime only in the island's **own** graph. An
 island that reaches it through a package, rather than importing it, calls
@@ -476,6 +478,19 @@ With `NATS_URL` set every role holds a connection, and only two cannot work with
 node reads the affected windows again, and the replicator logs `realtime.change_oversized` once per
 table with the columns. A channel event or a presence value is refused to its caller with the size:
 publish an id and let the page re-read.
+
+**No row, tenant or table stops the feed** (`As of 2026-12`). Whatever one change holds, the changes
+behind it go out:
+
+| The change | What the replicator does | What a page sees |
+|---|---|---|
+| its tenant id, or its table, is longer than 256 characters | names it by a fixed-size digest in the bus subject; the envelope carries it whole, and that is what a node reads | the change |
+| it holds a value its entity refuses: `infinity` in a timestamp, an enum value the code no longer names | sends its key and its tenant, and logs `realtime.change_unread` once per table | that tenant's lists of the table are read again; each reads the same row, so its own error is there |
+| the bus is up and refuses it every time it is offered | sends it with no row, then tells every node that one is missing and passes over it: `realtime.change_skipped`, once per table, with the table and the size | every list is read again |
+| the bus is away, or takes nothing at all | waits, `/readyz` false: no node could be told | the change, once the bus is back |
+
+A column used as a channel param may hold more than the 2,048 characters a topic can: that row is on
+no topic of **that** channel, which nobody could have joined, and on every other channel as usual.
 
 ### A bus outage, seen from an open page
 

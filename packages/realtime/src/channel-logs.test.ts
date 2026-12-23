@@ -5,7 +5,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { userActor } from '@ultimat3/core';
 import { clearRegistry, entity, text, uuid } from '@ultimat3/entity';
-import { channel } from './channel-decl';
+import { type Channel, channel } from './channel-decl';
 import { ChannelLogs } from './channel-logs';
 import { clearChannels } from './channel-registry';
 import { OPEN_POLICY } from './policy-fake-fixture';
@@ -45,7 +45,7 @@ class FakeWs implements WsLike {
 
 const TOPIC = 'logs-feed.o1';
 
-function seated(): { logs: ChannelLogs; socket: SyncSocket; ws: FakeWs; epoch: string } {
+function seated() {
   const sockets = new SocketRegistry();
   const logs = new ChannelLogs(sockets, 4);
   const ws = new FakeWs();
@@ -62,8 +62,26 @@ function seated(): { logs: ChannelLogs; socket: SyncSocket; ws: FakeWs; epoch: s
   for (const id of ['p1', 'p2']) {
     ring.append([{ type: 'channel_logs_posts', key: id, row: { id, orgId: 'o1', title: id } }], []);
   }
-  return { logs, socket, ws, epoch: ring.epoch };
+  return { logs, sockets, socket, ws, epoch: ring.epoch };
 }
+
+test('a channel that cannot say where a change belongs does not take it from the others', () => {
+  const { logs, sockets, socket, ws } = seated();
+  sockets.joinTopic(socket, TOPIC);
+  const broken = { ...feed, paramsOf: () => feed.topic({ orgId: 'not a segment' }) as never };
+  logs.deliverChange([broken as Channel, feed], {
+    table: 'channel_logs_posts',
+    op: 'insert',
+    before: null,
+    after: { id: 'p3', orgId: 'o1', title: 'three' },
+    lsn: '03',
+    txid: '1',
+    orgId: 'o1',
+    at: 0,
+    write: null,
+  });
+  expect(ws.frames.map((frame) => [frame.type, frame['seq']])).toEqual([['records', 3]]);
+});
 
 describe('resume', () => {
   test('a resume that is already CURRENT is answered: the frame at its cursor, carrying nothing', () => {

@@ -17,11 +17,12 @@ import { ReplicationFailedError } from './errors';
 import { encodeResync, RESYNC_SUBJECT } from './replication-resync';
 import type { Replicator, ReplicatorOptions, ReplicatorStats } from './replicator-contract';
 import { type DeadlineOutcome, withinStopDeadline } from './replicator-deadline';
-import { fitEnvelope } from './replicator-fit';
+import { bareEnvelope, fitEnvelope } from './replicator-fit';
 import { handOver } from './replicator-handover';
 import { heldBy } from './replicator-heartbeat';
 import { busAway, fencedOut, PUBLISH_RETRY_DELAYS_MS } from './replicator-publish';
 import { connectionLost, RedialCurve } from './replicator-reconnect';
+import { RefusedChange, saySkipped } from './replicator-refusal';
 import { ResyncDebt } from './replicator-resync';
 import { changeSubject, normalize } from './replicator-subject';
 import { sayTail } from './replicator-tail';
@@ -46,19 +47,6 @@ interface Run {
   /** The last `seq` it got onto the bus. */
   sent: number;
 }
-
-/** The change a run could not publish, kept until one goes out. */
-interface Refusal {
-  readonly table: string;
-  readonly lsn: string;
-  readonly error: string;
-  times: number;
-  /** Times in a row the bus was up and refused it: the change itself is what it will not take. */
-  stuck: number;
-}
-
-/** Refusals of one change by a bus that is up, before it goes out with nothing left to refuse. */
-const STUCK_AFTER = 2;
 
 export { STOP_DEADLINE_MS } from './replicator-deadline';
 
@@ -109,7 +97,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
   const curve = new RedialCurve((count) => retryDelayMs(count), options.rng ?? Math.random);
   /** Counts the starts a `stop()` stopped waiting for — read by the `begin` it gave up on. */
   let givenUp = 0;
-  let refusal: Refusal | null = null;
+  const refusal = new RefusedChange();
   const resync = new ResyncDebt<Run>();
 
   const bounded = (goodbye: Promise<void>) => withinStopDeadline(schedule, goodbye);
@@ -186,13 +174,32 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
   };
 
   /**
-   * The most this change may weigh. A bus that names no limit and refuses the same change run after
-   * run gets it with nothing left to refuse: no single row holds back the ones behind it.
+   * One change onto the bus, whole. One it has refused run after run goes out bare instead, on the
+   * framework's own subject (`subjectOf` may be what it will not take). `false`: that was refused
+   * too, by a bus that then took the count with a hole in it, so every node knows it missed one and
+   * the change is passed over. A bus that takes neither has told nobody: it is asked again.
    */
-  const limitFor = (change: ChangeEvent): number | undefined =>
-    refusal !== null && refusal.lsn === change.lsn && refusal.stuck >= STUCK_AFTER
-      ? 0
-      : options.transport.maxPayloadBytes;
+  const carried = async (run: Run, change: ChangeEvent): Promise<boolean> => {
+    const stamp = { seq, producer, from: seq === 1 ? run.from : undefined };
+    try {
+      if (refusal.stuck(change)) {
+        await publishThroughBlip(run, changeSubject(change), bareEnvelope(change, stamp));
+      } else {
+        const envelope = fitEnvelope(change, stamp, options.transport.maxPayloadBytes);
+        await publishThroughBlip(run, subjectOf(change), envelope);
+      }
+      return true;
+    } catch (thrown) {
+      const live = (): boolean => current === run && run.over === null;
+      const last = live() && refusal.stuck(change);
+      if (last && (await sayTail(options.transport, { producer, sent: seq }))) {
+        saySkipped(change, thrown);
+        return false;
+      }
+      refusal.refused(change, thrown, live());
+      throw thrown;
+    }
+  };
 
   const changeHandler =
     (run: Run) =>
@@ -215,40 +222,19 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       }
       await withSpan('realtime.replicate', async () => {
         seq += 1;
-        try {
-          const from = seq === 1 ? run.from : undefined;
-          const envelope = fitEnvelope(change, { seq, producer, from }, limitFor(change));
-          await publishThroughBlip(run, subjectOf(change), envelope);
-        } catch (thrown) {
-          const error = renderThrowable(thrown);
-          const same = refusal !== null && refusal.lsn === change.lsn;
-          refusal = {
-            table: change.table,
-            lsn: change.lsn,
-            error,
-            times: same ? (refusal?.times ?? 0) + 1 : 1,
-            stuck: busAway(thrown) ? 0 : same ? (refusal?.stuck ?? 0) + 1 : 1,
-          };
-          throw thrown;
-        }
+        const sent = await carried(run, change);
         lastLsn = change.lsn;
         run.sent = seq;
-        published += 1;
+        if (sent) published += 1;
+        else skipped += 1;
         // Progress: the next death waits the base delay again, and nothing is owed any more.
         curve.progress();
-        if (refusal !== null) {
-          refusal = null;
+        if (refusal.owed) {
+          refusal.clear();
           if (pumping) failure = null;
         }
       });
     };
-
-  /** What `stats().failure` says while a change keeps being refused: which one, and how often. */
-  const describeFailure = (reason: string): string =>
-    refusal === null
-      ? reason
-      : `${refusal.table} at lsn ${refusal.lsn} could not be published ` +
-        `(${refusal.times} time(s) in a row): ${refusal.error}`;
 
   const begin = async (): Promise<boolean> => {
     const givenUpAtEntry = givenUp;
@@ -320,7 +306,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
     // AFTER the feed is pumping, never before: `pumping` is what `start()` answers `true` from and
     // what `stop()` reads to decide there is anything to tear down.
     pumping = true;
-    if (refusal === null) failure = null;
+    if (!refusal.owed) failure = null;
     // Now, not on the next change: a quiet table would stay stale until its next write.
     void sayResync(run).catch((thrown: unknown) => {
       logger.warn('replicator.resync_unpublished', {
@@ -362,7 +348,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
    */
   const retry = (lost: boolean): void => {
     if (stopped) return;
-    const wait = curve.next(lost && refusal === null);
+    const wait = curve.next(lost && !refusal.owed);
     cancelRetry = schedule(() => {
       cancelRetry = undefined;
       // `pumping` already: the owner called `start()` itself while this timer was armed.
@@ -374,7 +360,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
           else retry(false);
         },
         (thrown: unknown) => {
-          failure = describeFailure(renderThrowable(thrown));
+          failure = refusal.describe(renderThrowable(thrown));
           logger.warn('replicator.restart_failed', { key: options.lock.key, error: failure });
           retry(connectionLost(thrown));
         },
@@ -395,7 +381,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
    */
   const lost = (reason: string): void => {
     pumping = false;
-    failure = describeFailure(reason);
+    failure = refusal.describe(reason);
     unwatch();
     logger.error('replicator.stream_ended', { key: options.lock.key, error: failure });
     // The feed first: it must be silent before the grant it ran under is given up. Anything its
@@ -446,7 +432,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
       }
       // An orderly stop is not a failure, whatever the last stream died of.
       failure = null;
-      refusal = null;
+      refusal.clear();
       if (!pumping) return;
       pumping = false;
       const run = current;
@@ -470,7 +456,7 @@ export function changeFeedReplicator(options: ReplicatorOptions): Replicator {
     get running(): boolean {
       // Replicating, not merely connected: a stream that is up while the change it owes is still
       // being refused has published nothing, and must not read as ready between two of its deaths.
-      return pumping && refusal === null;
+      return pumping && !refusal.owed;
     },
 
     lastLsn(): string | null {

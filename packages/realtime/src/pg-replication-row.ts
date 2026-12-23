@@ -2,6 +2,7 @@
 // becomes the `before`/`after` the matcher's predicates are written against, plus the properties
 // `after` could not carry. Split out of `pg-replication.ts`, which decides ordering and nothing else.
 
+import { logger, renderThrowable } from '@ultimat3/core';
 import { tenantColumnOfTable, tenantIn } from './change-tenant';
 import { ReplicationProtocolError } from './errors';
 import { isRow, type LiveRow } from './json';
@@ -14,6 +15,8 @@ export interface ReplicatedImages {
   readonly after: LiveRow | null;
   /** Properties missing from `after` because Postgres logged no value for them. Usually empty. */
   readonly omitted: readonly string[];
+  /** The row holds a value its entity refuses: only the key and the tenant are here (`unread`). */
+  readonly unread?: true;
 }
 
 /**
@@ -27,6 +30,98 @@ export interface ReplicatedImages {
  * consumer re-reads the row rather than adopting a partial one.
  */
 export function replicatedImages(
+  relation: PgRelation,
+  oldTuple: PhysicalRow | null,
+  newTuple: PhysicalRow | null,
+  unchanged: readonly string[],
+): ReplicatedImages {
+  try {
+    return images(relation, oldTuple, newTuple, unchanged);
+  } catch (thrown) {
+    // A table with no entity or no id is a declaration to fix, whichever row shows it first.
+    if (thrown instanceof ReplicationProtocolError) throw thrown;
+    return unread(relation, oldTuple, newTuple, thrown);
+  }
+}
+
+const tables = new Set<string>();
+
+/** For a test: what was said is forgotten. */
+export const forgetUnread = (): void => tables.clear();
+
+/**
+ * One row the entity's own columns refuse: `infinity` in a timestamp, a state the code no longer
+ * names. Thrown, it ended the stream, and Postgres sent it again to every one after: no tenant's
+ * lists moved until somebody edited that row. So it goes on as the change it is, with its key and
+ * its tenant, and the nodes read the lists that show it — where the same refusal is that list's.
+ */
+function unread(
+  relation: PgRelation,
+  oldTuple: PhysicalRow | null,
+  newTuple: PhysicalRow | null,
+  thrown: unknown,
+): ReplicatedImages {
+  const table = relation.name;
+  if (!tables.has(table)) {
+    tables.add(table);
+    const columns = [newTuple, oldTuple].flatMap((tuple) => refusedIn(relation, tuple));
+    const where = columns[0] === undefined ? 'a value' : `a value in ${columns[0]}`;
+    logger.error('realtime.change_unread', {
+      cause: `a row of "${table}" holds ${where} its entity refuses, so its change went out without the row and every list that shows it is read again: ${renderThrowable(thrown)}`,
+      fix: `psql "$DATABASE_URL" -c 'TABLE "${table}" LIMIT 20'   # find the value, then correct the row or widen the column in the entity`,
+      table,
+    });
+  }
+  const before = keyOf(relation, oldTuple);
+  const after = keyOf(relation, newTuple);
+  return {
+    before,
+    after,
+    omitted: omittedProperties(relation, after ?? before ?? {}),
+    unread: true,
+  };
+}
+
+const reads = (relation: PgRelation, physical: PhysicalRow): boolean => {
+  try {
+    entityRow(relation, physical, 'after');
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The column without which the row reads: the parser that refused it does not say its name. */
+function refusedIn(relation: PgRelation, physical: PhysicalRow | null): readonly string[] {
+  if (physical === null || reads(relation, physical)) return [];
+  return Object.keys(physical).filter((name) => {
+    const { [name]: _refused, ...rest } = physical;
+    return reads(relation, rest);
+  });
+}
+
+/** The columns that say whose row it is and which: each one read on its own, or left out. */
+function keyOf(relation: PgRelation, physical: PhysicalRow | null): LiveRow | null {
+  if (physical === null) return null;
+  const row: PhysicalRow = {};
+  for (const [name, value] of Object.entries(physical)) {
+    const tenant = tenantColumnOfTable(relation.name);
+    try {
+      const read = entityRow(relation, { [name]: value }, 'after');
+      for (const property of ['id', tenant]) {
+        const key = property === null ? undefined : read[property];
+        if (property !== null && key !== undefined) row[property] = key;
+      }
+    } catch {
+      // The refused value itself, which is what is being left out.
+    }
+  }
+  const id = row['id'];
+  if (typeof id === 'number') row['id'] = String(id);
+  return row as LiveRow;
+}
+
+function images(
   relation: PgRelation,
   oldTuple: PhysicalRow | null,
   newTuple: PhysicalRow | null,

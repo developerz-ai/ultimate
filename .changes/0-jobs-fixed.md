@@ -15,3 +15,6 @@
 - `@ultimat3/jobs`: a limiter whose store fails no longer spends an attempt or the expiry of a job that never ran.
 - `@ultimat3/jobs`: `x jobs retry` answers `X_JOB_DUPLICATE` when an enqueue takes the key first.
 - `@ultimat3/testing`: `simulateJobs` and `crashProof` move the pause before an unanswered step write by their own clock.
+- `@ultimat3/jobs`: a job whose `timeout` passes while its `limiter` is still being asked has not started: no attempt is spent, `expiresAt` stands, and a slot that comes late starts nothing.
+- `@ultimat3/jobs`: a `limiter()` whose store stays down is asked less and less often, from 1 second up to 60, and each wait is logged. It was asked every second for ever.
+- `@ultimat3/jobs`: the Redis driver hands out lapsed leases by `runAt`, as Postgres and memory do.

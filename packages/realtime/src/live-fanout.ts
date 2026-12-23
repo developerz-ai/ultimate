@@ -65,9 +65,10 @@ export async function fanoutChange(
   }
   if (change.op === 'truncate') return await truncated(deps, entry, change);
   // Too big for the bus: a value it lacks may be the one that changed, so the window is re-read —
-  // this one, and not a list of another tenant's.
+  // this one, and not a list of another tenant's. One that names no tenant could be anybody's: a
+  // re-read shows nobody a row, so here that opens every window rather than none (`canAffect`).
   if (change.oversized === true) {
-    const { columns: _columns, ...shape } = entry.shape;
+    const { columns: _columns, tenantTables: _tables, ...shape } = entry.shape;
     return canAffect(shape, change) ? await truncated(deps, entry, change) : { sent: 0, stale: 0 };
   }
   // Screened, not trusted: a frame carrying anything but a digest is refused WHOLE by the decoder,

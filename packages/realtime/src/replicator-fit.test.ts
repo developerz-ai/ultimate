@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { logger, userActor } from '@ultimat3/core';
+import { entity, entityForTable, text as textColumn } from '@ultimat3/entity';
 import { t } from '@ultimat3/schema';
 import { RingChangeBuffer } from './change-buffer';
 import type { ChangeEvent } from './changefeed';
@@ -13,7 +14,7 @@ import { topic } from './channel-ref';
 import { InProcessTransport } from './fanout';
 import { LiveQueryRegistry } from './live-query';
 import { encodeEnvelope, parseEnvelope, SeqGapDetector } from './replicator-envelope';
-import { fitEnvelope, forgetOversized } from './replicator-fit';
+import { bareEnvelope, fitEnvelope, forgetOversized } from './replicator-fit';
 import { change, rig, turns } from './replicator-rig-fixture';
 import { SyncSocket } from './socket';
 
@@ -78,18 +79,19 @@ describe('what goes out', () => {
 });
 
 describe('what is read again', () => {
-  const page = async (orgId: string) => {
+  const fitted = () => fitEnvelope(doc(), stamp, LIMIT);
+  const page = async (orgId: string, table = 'docs', sent = fitted()) => {
     let reads = 0;
     const registry = new LiveQueryRegistry({ source: new RingChangeBuffer() }).register({
       name: 'titles',
-      entities: ['docs'],
+      entities: [table],
       columns: ['id', 'title'],
       snapshot: async () => {
         reads += 1;
         return { rows: [{ id: 'd1' }], lsn: '01' };
       },
       visible: () => true,
-      matcher: () => ({ entities: ['docs'], match: () => ({ patches: [], refill: false }) }),
+      matcher: () => ({ entities: [table], match: () => ({ patches: [], refill: false }) }),
     });
     const socket = new SyncSocket({
       ws: {
@@ -105,12 +107,29 @@ describe('what is read again', () => {
     });
     await registry.subscribe({ socket, name: 'titles', input: {}, sid: 's1' });
     const before = reads;
-    await registry.deliver(parseEnvelope(fitEnvelope(doc(), stamp, LIMIT))?.change ?? doc());
+    await registry.deliver(parseEnvelope(sent)?.change ?? doc());
     return reads - before;
   };
 
   test('the tenant’s own window is, and another tenant’s is left alone', async () => {
     expect([await page('acme'), await page('globex')]).toEqual([1, 0]);
+  });
+
+  test('a frame that could not even name its tenant is every tenant’s, of that table alone', async () => {
+    const table = 'fit_notes';
+    if (entityForTable(table) === undefined) {
+      entity(table, {
+        tenant: 'orgId',
+        columns: { id: textColumn().primaryKey(), orgId: textColumn() },
+      });
+    }
+    const note = doc({ table, after: { id: 'n1', orgId: 'acme' }, orgId: 't'.repeat(5_000) });
+    const bare = bareEnvelope(note, stamp);
+    expect([await page('acme', table, bare), await page('globex', table, bare)]).toEqual([1, 1]);
+    expect(await page('acme', 'docs', bare)).toBe(0);
+    // A re-read shows nobody a row. A ROW that names no tenant still opens no tenant's window.
+    const row = encodeEnvelope({ ...note, orgId: null }, 2, 'p');
+    expect(await page('acme', table, row)).toBe(0);
   });
 
   test('a topic is found by the row, unless its param or the record’s key is what was left out', () => {
