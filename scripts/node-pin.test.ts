@@ -1,7 +1,7 @@
 // Single responsibility: `mise.toml` is the toolchain a mise-managed checkout resolves (#1398) —
 // Node pinned once there, read by every `actions/setup-node` in `.github/`, and Bun read from
-// `.bun-version` through mise's idiomatic-file setting, never pinned a second time. `tsc`, `biome`
-// and `lefthook` launch through `#!/usr/bin/env node`: a checkout with no global Node failed before
+// `.bun-version` through mise's idiomatic-file setting, never pinned a second time. `tsc` and
+// `biome` launch through `#!/usr/bin/env node`: a checkout with no global Node failed before
 // typecheck or lint started.
 
 import { describe, expect, test } from 'bun:test';

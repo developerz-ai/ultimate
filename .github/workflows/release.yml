@@ -256,8 +256,7 @@ jobs:
           no-cache: true
 
       # `--ignore-scripts`: this job holds `id-token: write`, and a dependency's install script
-      # (lefthook's postinstall, which Bun trusts by default) has no business running beside it.
-      # Publishing runs only this repo's scripts and `npm publish`; it needs no git hooks.
+      # has no business running beside it. Publishing runs only this repo's scripts and `npm publish`.
       - name: install
         run: bun install --frozen-lockfile --ignore-scripts
 

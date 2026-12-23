@@ -423,7 +423,7 @@ Measured over runs of 2026-11-24..27: a full pull-request run was ~120 billed ru
 | `flake-hunt.yml`: two rounds per suite, not three | a third `unit` round was ~20 of ~83 a night; seven nights still shuffle fourteen orders per suite | ~27 a night |
 | the deploy workflows publish only when a shipped path changed since their last green run (`scripts/lib/ci/deploy-due.ts`) | a docs-only push rebuilt the demo image and redeployed the site | ~3 (demo) / ~1 (site) per such push |
 | `codeql.yml`, an advanced setup that ignores prose and cancels a superseded PR run | default setup ran 112 times in 3.5 days, ~7 min each, docs-only pushes too | ~7 per prose-only push or superseded PR run |
-| `lefthook.yml` pre-push runs `bun run changelog-check` | the changelog rules were among the reds; ~1 s locally | one avoided red round each |
+| `lefthook.yml` pre-push runs `bun run changelog-check` (every git hook removed 2026-12-23: each repeated a CI check; `bun run preflight` is the on-demand run) | the changelog rules were among the reds; ~1 s locally | one avoided red round each |
 
 Kept as they were: `reference-app-verify` (the docs site builds `wiki/`, and a job-level `if` cannot
 pick one row of a matrix), and the `flaky` and `release-rehearsal` due checks (folding them into

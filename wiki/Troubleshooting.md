@@ -61,7 +61,7 @@ The `--json` form is the same content as the terminal form. Paste the JSON into 
 | `X_FEATURE_REQUIRED` | `x g query` or `x g backfill` named no slice with an `entity.ts`: neither creates a table | run the printed line: `--feature <closest slice>`, or `x g resource <name>` for a new table |
 | Tier violation in a framework package | imported sideways or upward | `bun run boundaries`; consult the tier table in [Project layout](Project-Layout#framework-package-tiers) |
 
-Boundaries run on pre-push and inside `x verify`. They are build errors, never lint warnings.
+Boundaries run inside `x verify`. They are build errors, never lint warnings.
 
 ## Budgets, SEO, i18n
 
